@@ -1014,8 +1014,9 @@ function maybeFill(quotes, krBids, krAsks) {
   const now = Date.now();
 
   if (quotes.bid && now - lastFillAt.bid > FILL_COOLDOWN_MS && paperPosition < MAX_POSITION) {
-    // Competitive if our bid >= Kuru's best bid (we'd be at the touch or inside)
-    if (quotes.bid.price >= krBestBid) {
+    // Only fill when we're at-or-better than Kuru's best bid AND Kuru's best ask has dropped to
+    // or below our bid (counterparty crossed into our level). Models a passive maker getting hit.
+    if (quotes.bid.price >= krBestBid && krBestAsk <= quotes.bid.price) {
       const aggBps = (quotes.bid.price - krBestBid) / krBestBid * 10000;
       const prob = 0.05 + Math.min(0.20, aggBps * 0.04);
       if (Math.random() < prob) {
@@ -1027,7 +1028,7 @@ function maybeFill(quotes, krBids, krAsks) {
     }
   }
   if (quotes.ask && now - lastFillAt.ask > FILL_COOLDOWN_MS && paperPosition > -MAX_POSITION) {
-    if (quotes.ask.price <= krBestAsk) {
+    if (quotes.ask.price <= krBestAsk && krBestBid >= quotes.ask.price) {
       const aggBps = (krBestAsk - quotes.ask.price) / krBestAsk * 10000;
       const prob = 0.05 + Math.min(0.20, aggBps * 0.04);
       if (Math.random() < prob) {
