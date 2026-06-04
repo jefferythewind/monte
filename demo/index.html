@@ -44,23 +44,16 @@
   header {
     display: flex;
     justify-content: space-between;
-    align-items: flex-end;
-    margin-bottom: 28px;
-    padding-bottom: 18px;
+    align-items: center;
+    margin-bottom: 16px;
+    padding-bottom: 12px;
     border-bottom: 1px solid var(--border);
   }
   .title-block h1 {
-    margin: 0 0 6px;
+    margin: 0;
     font-size: 20px;
     font-weight: 500;
     letter-spacing: -0.01em;
-  }
-  .title-block .sub {
-    font-family: ui-monospace, 'Berkeley Mono', SFMono-Regular, Menlo, monospace;
-    font-size: 11px;
-    color: var(--text-faint);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
   }
   .status-line {
     display: flex;
@@ -638,7 +631,6 @@
   <header>
     <div class="title-block">
       <h1>MON market maker — live demo</h1>
-      <div class="sub">Cross-venue paper trading · Coinbase fair value → Kuru quotes · live tunable edge</div>
     </div>
     <div class="status-line">
       <span class="conn"><span class="dot" id="cb-dot"></span>Coinbase ws</span>
@@ -693,9 +685,9 @@
         <div class="ctrl-row">
           <div class="ctrl-head">
             <span>Required edge</span>
-            <span class="ctrl-val"><span id="ctrl-edge">15.0</span> bps</span>
+            <span class="ctrl-val"><span id="ctrl-edge">20.0</span> bps</span>
           </div>
-          <input type="range" id="edge-slider" min="1" max="25" step="0.5" value="15" />
+          <input type="range" id="edge-slider" min="1" max="25" step="0.5" value="20" />
           <div class="ctrl-scale"><span>1 bps</span><span>25 bps</span></div>
         </div>
       </div>
@@ -780,7 +772,7 @@ const KURU_PRICE_SCALE = 1e18;
 const KURU_SIZE_SCALE = 1e10;
 
 // Strategy (ports the Rust reference: LinearCombination(Midpoint, PriceForSize) → Quoter)
-let   BASELINE_EDGE_BPS = 15;           // half-spread base; user-controlled via slider (1-25)
+let   BASELINE_EDGE_BPS = 20;           // half-spread base; user-controlled via slider (1-25)
 const PROP_SKEW_ENTRY   = 0.5;          // matches Rust prop_skew_entry
 const PROP_SKEW_EXIT    = 0.25;         // matches Rust prop_skew_exit
 const MAX_POSITION      = 50_000;       // notional cap (paper units)
