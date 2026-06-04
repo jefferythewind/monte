@@ -523,6 +523,44 @@
     color: var(--purple-hi);
     font-weight: 500;
   }
+  .pos-fill.cap { background: var(--warn); opacity: 0.75; box-shadow: 0 0 8px rgba(245,158,11,0.55); }
+
+  .mode-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 3px;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    background: rgba(110,84,255,0.10);
+    color: var(--purple-soft);
+    border: 1px solid rgba(110,84,255,0.25);
+    width: fit-content;
+  }
+  .mode-pill.reduce {
+    background: rgba(245,158,11,0.12);
+    color: var(--warn);
+    border-color: rgba(245,158,11,0.35);
+    box-shadow: 0 0 6px rgba(245,158,11,0.18);
+  }
+  .mode-pill .mode-dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: currentColor;
+  }
+  .mode-pill .mode-side {
+    color: var(--text-faint);
+    text-transform: none;
+    letter-spacing: 0.04em;
+  }
+  .mode-pill.reduce .mode-side { color: var(--warn); opacity: 0.85; }
+
+  .edge-row.suppressed .edge-val { color: var(--text-faint); text-decoration: line-through; opacity: 0.55; }
+  .edge-row.suppressed .edge-name { color: var(--text-faint); opacity: 0.7; }
+  .edge-skew-bar.suppressed-bid .edge-fill-bid { background: var(--text-faint); opacity: 0.25; }
+  .edge-skew-bar.suppressed-ask .edge-fill-ask { background: var(--text-faint); opacity: 0.25; }
   .fills-row {
     margin-top: 4px;
     display: flex;
@@ -679,6 +717,11 @@
       </div>
       <div class="strat-cell">
         <div class="lbl">Position (paper)</div>
+        <div class="mode-pill" id="mode-pill">
+          <span class="mode-dot"></span>
+          <span id="mode-name">NORMAL</span>
+          <span class="mode-side" id="mode-side">both sides</span>
+        </div>
         <div class="pos-meter">
           <div class="pos-track">
             <div class="pos-tick center"></div>
@@ -703,7 +746,7 @@
     <b>Coinbase MON-USD</b> — public level2 stream over <code>wss://ws-feed.exchange.coinbase.com</code>. Two signals are computed from this book each tick: <code>Midpoint</code> = (bestBid+bestAsk)/2 and <code>PriceForSize(q)</code> = midpoint of the bid/ask depth-walks until cumulative size ≥ q. Purple ticks on the CB side mark which levels each depth-walk consumes; the brighter tick is where it lands.<br/>
     <b>Kuru MON-USDC</b> — live orderbook stream over <code>wss://ws.kuru.io/ws</code>, subscribed to market <code>0x065c9d28e428a0db40191a54d33d5b7c71a9c394</code>. The server emits a fresh full book on every onchain event (OrderCreated / OrderCancelled / Trade).<br/>
     <b>Strategy.</b> Ports the reference Rust pipeline: <code>fair = w_mid·Midpoint + w_pfs·PriceForSize</code> → <code>skewed_edges(position)</code> → <code>bid = fair·(1−buyEdge); ask = fair·(1+sellEdge)</code>. Weighting and baseline edge are live-tunable in the Strategy cell (defaults 0.2/0.8 and 5 bps). When paper position goes long the buy edge widens and the sell edge tightens (and vice versa) — visible as asymmetry in the elbow connectors and the edge-skew bar in the strategy strip.<br/>
-    <b>Paper fills.</b> Whenever our quote is competitive against Kuru's top of book, the demo probabilistically marks a fill. Fills move the position meter, which re-skews the edges on the next tick. <b>Nothing is signed or submitted onchain.</b>
+    <b>Paper fills.</b> Whenever our quote is competitive against Kuru's top of book, the demo probabilistically marks a fill. Fills move the position meter, which re-skews the edges on the next tick. When <code>|position| ≥ max_position</code> the Quoter flips into <b>ReducePosition</b> mode — only the flattening side is quoted, sized to <code>|position|</code> — matching the Rust reference. <b>Nothing is signed or submitted onchain.</b>
   </footer>
 
 <script>
@@ -922,17 +965,27 @@ function computeStrategy(cbBidsArr, cbAsksArr) {
     fair = SIG_W_MID * mid + SIG_W_PFS * pfs.price;
   }
   const edges = skewedEdges(paperPosition, BASELINE_EDGE_BPS, MAX_POSITION, PROP_SKEW_ENTRY, PROP_SKEW_EXIT);
+
+  // Mode: ReducePosition when |position| has hit the cap. Quote only the flattening side,
+  // size clipped to |position| (matches the Rust Quoter's clipped_quantity path).
+  const mode = Math.abs(paperPosition) >= MAX_POSITION ? 'ReducePosition' : 'Normal';
+  const reduceSide = mode === 'ReducePosition' ? (paperPosition > 0 ? 'ask' : 'bid') : null;
+
   let quotes = null;
   if (fair != null) {
     const sz = QUOTE_SIZE_BASE + Math.floor(Math.random() * QUOTE_SIZE_JITTER);
     const bidPx = fair * (1 - edges.buyEdge  / 10000);
     const askPx = fair * (1 + edges.sellEdge / 10000);
-    quotes = {
-      bid: { side: 'bid', price: bidPx, size: sz },
-      ask: { side: 'ask', price: askPx, size: sz }
-    };
+    let bidQ = { side: 'bid', price: bidPx, size: sz };
+    let askQ = { side: 'ask', price: askPx, size: sz };
+    if (mode === 'ReducePosition') {
+      const clip = Math.abs(paperPosition);
+      if (reduceSide === 'ask') { bidQ = null; askQ.size = Math.min(askQ.size, clip); }
+      else                       { askQ = null; bidQ.size = Math.min(bidQ.size, clip); }
+    }
+    quotes = { bid: bidQ, ask: askQ };
   }
-  return { mid, pfs, fair, edges, quotes };
+  return { mid, pfs, fair, edges, quotes, mode, reduceSide };
 }
 
 // Probabilistic paper-fill against live Kuru top of book. Cooldown so fills feel spaced out.
@@ -943,7 +996,7 @@ function maybeFill(quotes, krBids, krAsks) {
   if (!krBestBid || !krBestAsk) return;
   const now = Date.now();
 
-  if (now - lastFillAt.bid > FILL_COOLDOWN_MS && paperPosition < MAX_POSITION) {
+  if (quotes.bid && now - lastFillAt.bid > FILL_COOLDOWN_MS && paperPosition < MAX_POSITION) {
     // Competitive if our bid >= Kuru's best bid (we'd be at the touch or inside)
     if (quotes.bid.price >= krBestBid) {
       const aggBps = (quotes.bid.price - krBestBid) / krBestBid * 10000;
@@ -956,7 +1009,7 @@ function maybeFill(quotes, krBids, krAsks) {
       }
     }
   }
-  if (now - lastFillAt.ask > FILL_COOLDOWN_MS && paperPosition > -MAX_POSITION) {
+  if (quotes.ask && now - lastFillAt.ask > FILL_COOLDOWN_MS && paperPosition > -MAX_POSITION) {
     if (quotes.ask.price <= krBestAsk) {
       const aggBps = (krBestAsk - quotes.ask.price) / krBestAsk * 10000;
       const prob = 0.05 + Math.min(0.20, aggBps * 0.04);
@@ -1020,7 +1073,7 @@ function ladderRowForPrice(ladder, price) {
 }
 
 function updateStrategyStrip(strat) {
-  const { mid, pfs, fair, edges, quotes } = strat;
+  const { mid, pfs, fair, edges, quotes, mode, reduceSide } = strat;
   // Signal stack
   elt('sig-mid').textContent = mid != null ? `$${fmt(mid, 5)}` : '—';
   elt('sig-pfs').textContent = pfs.price != null ? `$${fmt(pfs.price, 5)}` : '—';
@@ -1043,18 +1096,43 @@ function updateStrategyStrip(strat) {
   }
 
   // Skewed edges
-  elt('edge-buy').textContent  = `−${fmt(edges.buyEdge,  1)} bps`;
-  elt('edge-sell').textContent = `+${fmt(edges.sellEdge, 1)} bps`;
+  const bidSuppressed = mode === 'ReducePosition' && reduceSide === 'ask';
+  const askSuppressed = mode === 'ReducePosition' && reduceSide === 'bid';
+  elt('edge-buy').textContent  = bidSuppressed ? '— suppressed' : `−${fmt(edges.buyEdge,  1)} bps`;
+  elt('edge-sell').textContent = askSuppressed ? '— suppressed' : `+${fmt(edges.sellEdge, 1)} bps`;
+  const buyRow  = elt('edge-buy').closest('.edge-row');
+  const sellRow = elt('edge-sell').closest('.edge-row');
+  buyRow.classList.toggle('suppressed',  bidSuppressed);
+  sellRow.classList.toggle('suppressed', askSuppressed);
+
   // edge-skew-bar: scale fills relative to 2× baseline (max possible widened edge ≈ base·1.5)
   const scale = Math.max(0.5, BASELINE_EDGE_BPS * (1 + Math.max(PROP_SKEW_ENTRY, PROP_SKEW_EXIT)) * 2);
   const bidFrac = Math.min(1, edges.buyEdge  / scale) * 50;
   const askFrac = Math.min(1, edges.sellEdge / scale) * 50;
   elt('edge-fill-bid').style.width = `${bidFrac}%`;
   elt('edge-fill-ask').style.width = `${askFrac}%`;
+  const skewBar = document.querySelector('.edge-skew-bar');
+  skewBar.classList.toggle('suppressed-bid', bidSuppressed);
+  skewBar.classList.toggle('suppressed-ask', askSuppressed);
+
   if (quotes) {
-    elt('edge-prices').textContent = `$${fmt(quotes.bid.price, 6)} · $${fmt(quotes.ask.price, 6)}`;
+    const bidStr = quotes.bid ? `$${fmt(quotes.bid.price, 6)}` : '—';
+    const askStr = quotes.ask ? `$${fmt(quotes.ask.price, 6)}` : '—';
+    elt('edge-prices').textContent = `${bidStr} · ${askStr}`;
   } else {
     elt('edge-prices').textContent = '— · —';
+  }
+
+  // Mode pill
+  const pill = elt('mode-pill');
+  if (mode === 'ReducePosition') {
+    pill.classList.add('reduce');
+    elt('mode-name').textContent = 'REDUCE POSITION';
+    elt('mode-side').textContent = reduceSide === 'ask' ? '· ask only (flatten long)' : '· bid only (flatten short)';
+  } else {
+    pill.classList.remove('reduce');
+    elt('mode-name').textContent = 'NORMAL';
+    elt('mode-side').textContent = '· both sides';
   }
 
   // Position meter
@@ -1067,6 +1145,7 @@ function updateStrategyStrip(strat) {
   posEl.style.width = `${widthPct}%`;
   posEl.classList.toggle('long', paperPosition > 0);
   posEl.classList.toggle('short', paperPosition < 0);
+  posEl.classList.toggle('cap', Math.abs(paperPosition) >= MAX_POSITION);
   const markerLeft = 50 + posFrac * 50;
   markEl.style.left = `${markerLeft}%`;
   elt('pos-current').textContent = `${paperPosition > 0 ? '+' : ''}${fmtInt(paperPosition)}`;
@@ -1147,8 +1226,8 @@ function renderBook() {
   const pfsAskPrice = strat.pfs.askIdx >= 0 ? cbAsksArr[strat.pfs.askIdx]?.price : null;
 
   // Snap quote prices to ladder
-  const quoteBidPxSnapped = strat.quotes ? snapToTick(strat.quotes.bid.price, ladder.tick) : null;
-  const quoteAskPxSnapped = strat.quotes ? snapToTick(strat.quotes.ask.price, ladder.tick) : null;
+  const quoteBidPxSnapped = strat.quotes?.bid ? snapToTick(strat.quotes.bid.price, ladder.tick) : null;
+  const quoteAskPxSnapped = strat.quotes?.ask ? snapToTick(strat.quotes.ask.price, ladder.tick) : null;
 
   // Maxes for normalization (independent per venue)
   let maxCB = 0, maxKR = 0;
@@ -1274,14 +1353,14 @@ function drawConnectors(svg) {
   const sourceRow = fairRow || cbMidRow;
   const paperBidRow = document.querySelector('.row-kr[data-paper-bid="1"]');
   const paperAskRow = document.querySelector('.row-kr[data-paper-ask="1"]');
-  if (!sourceRow || !paperBidRow || !paperAskRow) { svg.innerHTML = ''; return; }
+  if (!sourceRow || (!paperBidRow && !paperAskRow)) { svg.innerHTML = ''; return; }
 
   const wrap = svg.parentElement;
   const wrapRect = wrap.getBoundingClientRect();
 
   const midRect = sourceRow.getBoundingClientRect();
-  const bidRect = paperBidRow.getBoundingClientRect();
-  const askRect = paperAskRow.getBoundingClientRect();
+  const bidRect = paperBidRow ? paperBidRow.getBoundingClientRect() : null;
+  const askRect = paperAskRow ? paperAskRow.getBoundingClientRect() : null;
 
   svg.setAttribute('width', wrapRect.width);
   svg.setAttribute('height', wrapRect.height);
@@ -1291,15 +1370,16 @@ function drawConnectors(svg) {
   const startX = midRect.right - wrapRect.left - Math.max(48, midRect.width * 0.28);
   const startY = midRect.top + midRect.height / 2 - wrapRect.top;
 
-  const bidEndX = bidRect.left - wrapRect.left;
-  const askEndX = askRect.left - wrapRect.left;
-  const bidEndY = bidRect.top + bidRect.height / 2 - wrapRect.top;
-  const askEndY = askRect.top + askRect.height / 2 - wrapRect.top;
+  const bidEndX = bidRect ? bidRect.left - wrapRect.left : null;
+  const askEndX = askRect ? askRect.left - wrapRect.left : null;
+  const bidEndY = bidRect ? bidRect.top + bidRect.height / 2 - wrapRect.top : null;
+  const askEndY = askRect ? askRect.top + askRect.height / 2 - wrapRect.top : null;
 
-  const elbowX = Math.min(bidEndX, askEndX) - 14;
+  const candidateEndXs = [bidEndX, askEndX].filter(x => x != null);
+  const elbowX = Math.min(...candidateEndXs) - 14;
 
-  const askPath = `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${askEndY} L ${askEndX} ${askEndY}`;
-  const bidPath = `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${bidEndY} L ${bidEndX} ${bidEndY}`;
+  const askPath = askRect ? `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${askEndY} L ${askEndX} ${askEndY}` : null;
+  const bidPath = bidRect ? `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${bidEndY} L ${bidEndX} ${bidEndY}` : null;
 
   const { buyEdge, sellEdge, prop } = lastSignals.edges;
   // Stroke widths reflect the relative edge (wider edge = thicker stroke = more "pushed away")
@@ -1319,9 +1399,35 @@ function drawConnectors(svg) {
              fill="var(--warn)" opacity="0.9">pos ${posSign}${posPct}%</text>`
     : '';
 
+  // REDUCE-mode marker: when one side is suppressed, badge the source anchor.
+  const oneSided = !bidPath || !askPath;
+  const reduceBadge = oneSided
+    ? `<text x="${startX + 12}" y="${startY + 12}" font-family="ui-monospace,monospace" font-size="9"
+             fill="var(--warn)" opacity="0.95" font-weight="600">REDUCE · ${!bidPath ? 'ask only' : 'bid only'}</text>`
+    : '';
+
   // Per-side bps labels — placed at the elbow on each side's branch.
-  const askLabelY = (startY + askEndY) / 2;
-  const bidLabelY = (startY + bidEndY) / 2;
+  const askLabelY = askEndY != null ? (startY + askEndY) / 2 : null;
+  const bidLabelY = bidEndY != null ? (startY + bidEndY) / 2 : null;
+
+  const askText = askPath
+    ? `<text x="${elbowX - 4}" y="${askLabelY}" font-family="ui-monospace,monospace" font-size="10" text-anchor="end"
+             fill="var(--purple-soft)" opacity="0.9" dominant-baseline="middle">+${fmt(sellEdge,1)} bps</text>`
+    : '';
+  const bidText = bidPath
+    ? `<text x="${elbowX - 4}" y="${bidLabelY}" font-family="ui-monospace,monospace" font-size="10" text-anchor="end"
+             fill="var(--purple-soft)" opacity="0.9" dominant-baseline="middle">−${fmt(buyEdge,1)} bps</text>`
+    : '';
+  const askPathSvg = askPath
+    ? `<path d="${askPath}" stroke="var(--purple-hi)" stroke-width="${skewedAskW.toFixed(2)}" fill="none"
+              stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"
+              stroke-dasharray="${askDash}" opacity="0.95" />`
+    : '';
+  const bidPathSvg = bidPath
+    ? `<path d="${bidPath}" stroke="var(--purple-hi)" stroke-width="${skewedBidW.toFixed(2)}" fill="none"
+              stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"
+              stroke-dasharray="${bidDash}" opacity="0.95" />`
+    : '';
 
   svg.innerHTML = `
     <defs>
@@ -1332,19 +1438,12 @@ function drawConnectors(svg) {
     <line x1="0" y1="${startY}" x2="${wrapRect.width}" y2="${startY}"
           stroke="rgba(110,84,255,0.18)" stroke-width="1" stroke-dasharray="3,4" />
     <circle cx="${startX}" cy="${startY}" r="3.5" fill="var(--purple-hi)" />
-    <path d="${askPath}" stroke="var(--purple-hi)" stroke-width="${skewedAskW.toFixed(2)}" fill="none"
-          stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"
-          stroke-dasharray="${askDash}"
-          opacity="0.95" />
-    <path d="${bidPath}" stroke="var(--purple-hi)" stroke-width="${skewedBidW.toFixed(2)}" fill="none"
-          stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"
-          stroke-dasharray="${bidDash}"
-          opacity="0.95" />
-    <text x="${elbowX - 4}" y="${askLabelY}" font-family="ui-monospace,monospace" font-size="10" text-anchor="end"
-          fill="var(--purple-soft)" opacity="0.9" dominant-baseline="middle">+${fmt(sellEdge,1)} bps</text>
-    <text x="${elbowX - 4}" y="${bidLabelY}" font-family="ui-monospace,monospace" font-size="10" text-anchor="end"
-          fill="var(--purple-soft)" opacity="0.9" dominant-baseline="middle">−${fmt(buyEdge,1)} bps</text>
+    ${askPathSvg}
+    ${bidPathSvg}
+    ${askText}
+    ${bidText}
     ${banner}
+    ${reduceBadge}
   `;
 }
 
