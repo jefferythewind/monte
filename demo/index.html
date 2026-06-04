@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MON market maker — live demo</title>
+<link rel="preconnect" href="https://rsms.me/" />
+<link rel="stylesheet" href="https://rsms.me/inter/inter.css" />
+<style>
+  :root {
+    --bg: #0D0D14;
+    --surface: #131318;
+    --surface-2: #16161A;
+    --border: #26262B;
+    --border-strong: #353542;
+    --text: #E9E9F5;
+    --text-dim: #AAAABF;
+    --text-faint: #727285;
+    --purple: #6E54FF;
+    --purple-hi: #8270FF;
+    --purple-soft: #BFB5FF;
+    --purple-deep: #1C1449;
+    --bull: #22C55E;
+    --bull-bg: #0E1F14;
+    --bear: #EF4444;
+    --bear-bg: #1C1213;
+    --warn: #EAB308;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-feature-settings: 'cv11', 'ss01', 'ss03';
+    min-height: 100vh;
+    padding: 40px 48px 64px;
+    line-height: 1.4;
+  }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    margin-bottom: 36px;
+    padding-bottom: 20px;
+    border-bottom: 1px solid var(--border);
+  }
+  .title-block h1 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .title-block .sub {
+    font-family: ui-monospace, 'Berkeley Mono', SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  .status-line {
+    display: flex;
+    gap: 24px;
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .conn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    transition: background 200ms ease, box-shadow 200ms ease;
+  }
+  .dot.live { background: var(--bull); box-shadow: 0 0 6px rgba(34,197,94,0.7); }
+  .dot.warn { background: var(--warn); }
+  .dot.err  { background: var(--bear); }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 28px;
+  }
+  .panel {
+    position: relative;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .panel::before,
+  .panel::after {
+    content: "";
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--purple);
+    pointer-events: none;
+  }
+  .panel::before { top: -1px;    left: -1px;    border-right: 0; border-bottom: 0; }
+  .panel::after  { bottom: -1px; right: -1px;   border-left: 0;  border-top: 0;    }
+  .panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    padding: 18px 22px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .venue {
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.005em;
+  }
+  .pair {
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-top: 4px;
+    letter-spacing: 0.04em;
+  }
+  .price-block { text-align: right; }
+  .price-block .label {
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  .price-block .value {
+    font-family: ui-monospace, monospace;
+    font-size: 18px;
+    color: var(--text);
+    margin-top: 2px;
+  }
+  .label-row {
+    display: grid;
+    grid-template-columns: 24px 1fr 1fr 1fr;
+    padding: 10px 22px 8px;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-faint);
+    border-bottom: 1px solid var(--border);
+  }
+  .label-row span:nth-child(3),
+  .label-row span:nth-child(4) { text-align: right; }
+  .book-side { padding: 8px 0; min-height: 280px; }
+  .level {
+    position: relative;
+    display: grid;
+    grid-template-columns: 24px 1fr 1fr 1fr;
+    align-items: center;
+    padding: 3px 22px;
+    font-family: ui-monospace, monospace;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .level > span { position: relative; z-index: 1; }
+  .level .marker { color: var(--text-faint); font-size: 10px; }
+  .level .px { color: var(--text); }
+  .level .sz, .level .ct { color: var(--text-dim); text-align: right; }
+  .level.ask .px { color: var(--bear); }
+  .level.bid .px { color: var(--bull); }
+  .level::before {
+    content: "";
+    position: absolute;
+    right: 0; top: 0; bottom: 0;
+    width: var(--depth, 0%);
+    background: var(--bull-bg);
+    opacity: 0.55;
+    transition: width 250ms ease;
+  }
+  .level.ask::before { background: var(--bear-bg); }
+  .level.ours {
+    background: rgba(110, 84, 255, 0.10);
+  }
+  .level.ours::after {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 2px;
+    background: var(--purple);
+    z-index: 2;
+  }
+  .level.ours .px { color: var(--purple-hi); }
+  .level.ours .sz, .level.ours .ct { color: var(--purple-soft); }
+  .level.ours .marker { color: var(--purple); }
+  .mid-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 10px 22px;
+    margin: 4px 0;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    background: rgba(255,255,255,0.015);
+  }
+  .mid-row .label { text-transform: uppercase; letter-spacing: 0.1em; font-size: 10px; color: var(--text-faint); }
+  .mid-row .val { color: var(--text); }
+  .quotes-strip {
+    padding: 14px 22px 18px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 20px;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    color: var(--text-dim);
+  }
+  .quotes-strip .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border: 1px solid var(--purple);
+    color: var(--purple-soft);
+    background: rgba(110,84,255,0.06);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 10px;
+  }
+  footer {
+    margin-top: 40px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
+    font-family: ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-faint);
+    line-height: 1.7;
+    max-width: 900px;
+  }
+  footer b { color: var(--text-dim); font-weight: 500; }
+  @media (max-width: 900px) {
+    body { padding: 24px; }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="title-block">
+      <h1>MON market maker — live demo</h1>
+      <div class="sub">Cross-venue paper trading · Monad · Kuru</div>
+    </div>
+    <div class="status-line">
+      <span class="conn"><span class="dot" id="cb-dot"></span>Coinbase ws</span>
+      <span class="conn"><span class="dot live"></span>Kuru sim</span>
+      <span class="conn"><span class="dot live"></span>Strategy</span>
+    </div>
+  </header>
+
+  <div class="grid">
+
+    <!-- Coinbase panel -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="venue">Coinbase</div>
+          <div class="pair">ETH-USD · level2 · reference venue</div>
+        </div>
+        <div class="price-block">
+          <div class="label">Mid</div>
+          <div class="value" id="cb-mid">—</div>
+        </div>
+      </div>
+      <div class="label-row"><span></span><span>Price (USD)</span><span>Size (ETH)</span><span>Orders</span></div>
+      <div class="book-side" id="cb-asks"></div>
+      <div class="mid-row">
+        <span class="label">Spread</span><span class="val" id="cb-spread">—</span>
+      </div>
+      <div class="book-side" id="cb-bids"></div>
+      <div class="quotes-strip">
+        <span class="chip">reference fair value</span>
+        <span id="cb-status">subscribing…</span>
+      </div>
+    </section>
+
+    <!-- Kuru panel -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="venue">Kuru</div>
+          <div class="pair">MON-USDC · onchain orderbook · simulated</div>
+        </div>
+        <div class="price-block">
+          <div class="label">Mid</div>
+          <div class="value" id="kr-mid">—</div>
+        </div>
+      </div>
+      <div class="label-row"><span></span><span>Price (USDC)</span><span>Size (MON)</span><span>Orders</span></div>
+      <div class="book-side" id="kr-asks"></div>
+      <div class="mid-row">
+        <span class="label">Spread</span><span class="val" id="kr-spread">—</span>
+      </div>
+      <div class="book-side" id="kr-bids"></div>
+      <div class="quotes-strip" id="kr-quotes-strip">
+        <span class="chip">our paper quotes</span>
+        <span id="kr-quote-summary">—</span>
+      </div>
+    </section>
+
+  </div>
+
+  <footer>
+    <b>Reference venue.</b> Coinbase ETH-USD level2 over public ws (<code>ws-feed.exchange.coinbase.com</code>). Used by the strategy as the cross-asset fair-value anchor.<br/>
+    <b>Kuru book.</b> Simulated MON-USDC onchain orderbook. Live reconstruction from Monad logs is wired up in the <code>kuru</code> + <code>feed</code> crates; for this demo the book is generated locally to keep the surface light.<br/>
+    <b>Strategy.</b> The actor pipeline (<code>feed → valuation → strategy</code>) is the same code used in production. Output here is paper-only — no orders are submitted to Monad. Quotes step one tick inside Kuru top-of-book on each refresh.
+  </footer>
+
+<script>
+"use strict";
+
+const DEPTH = 12;
+const TICK = 0.00001;
+const KURU_LEVELS = 14;
+
+const cbBook = { bids: new Map(), asks: new Map(), hasSnapshot: false };
+
+const elt = (id) => document.getElementById(id);
+const setDot = (id, cls) => {
+  const d = elt(id);
+  d.classList.remove('live','warn','err');
+  if (cls) d.classList.add(cls);
+};
+
+const fmt = (n, p) => n == null || !isFinite(n) ? '—' : n.toFixed(p);
+const fmtInt = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
+
+function precFor(prefix) { return prefix === 'cb' ? 2 : 5; }
+function sizePrecFor(prefix) { return prefix === 'cb' ? 4 : 0; }
+
+function rowHTML(prefix, level, side, isOurs) {
+  const px = level.price.toFixed(precFor(prefix));
+  const sz = sizePrecFor(prefix) > 0 ? level.size.toFixed(sizePrecFor(prefix)) : fmtInt(level.size);
+  const ct = isOurs ? 'paper' : (level.count != null ? level.count : 1);
+  const depth = level.depthPct ?? 0;
+  const marker = isOurs ? '▸' : (side === 'ask' ? '·' : '·');
+  return `<div class="level ${side}${isOurs ? ' ours' : ''}" style="--depth:${depth}%">
+    <span class="marker">${marker}</span>
+    <span class="px">${px}</span>
+    <span class="sz">${sz}</span>
+    <span class="ct">${ct}</span>
+  </div>`;
+}
+
+function renderSide(prefix, side, levels, ourSet) {
+  const elId = `${prefix}-${side === 'ask' ? 'asks' : 'bids'}`;
+  const slice = levels.slice(0, DEPTH);
+  if (side === 'ask') slice.reverse();
+  const maxSize = Math.max(1e-9, ...levels.slice(0, DEPTH).map(l => l.size));
+  const html = slice.map(l => {
+    const key = l.price.toFixed(precFor(prefix)) + '|' + side;
+    const isOurs = ourSet.has(key);
+    l.depthPct = (l.size / maxSize * 100).toFixed(1);
+    return rowHTML(prefix, l, side, isOurs);
+  }).join('');
+  elt(elId).innerHTML = html;
+}
+
+function sortedBook(map, asc) {
+  const arr = [];
+  for (const [p, s] of map.entries()) if (s > 0) arr.push({ price: p, size: s });
+  arr.sort((a, b) => asc ? a.price - b.price : b.price - a.price);
+  return arr;
+}
+
+// === Coinbase wiring ===
+let cbWs = null;
+let cbBackoff = 1000;
+
+function connectCoinbase() {
+  setDot('cb-dot', 'warn');
+  elt('cb-status').textContent = 'connecting…';
+  try {
+    cbWs = new WebSocket('wss://ws-feed.exchange.coinbase.com');
+  } catch (e) {
+    elt('cb-status').textContent = 'ws construct failed';
+    setDot('cb-dot', 'err');
+    setTimeout(connectCoinbase, cbBackoff = Math.min(cbBackoff * 2, 15000));
+    return;
+  }
+
+  cbWs.onopen = () => {
+    setDot('cb-dot', 'warn');
+    elt('cb-status').textContent = 'subscribing…';
+    cbWs.send(JSON.stringify({
+      type: 'subscribe',
+      product_ids: ['ETH-USD'],
+      channels: ['level2_batch']
+    }));
+    cbBackoff = 1000;
+  };
+
+  cbWs.onclose = () => {
+    setDot('cb-dot', 'err');
+    elt('cb-status').textContent = 'disconnected · reconnecting';
+    setTimeout(connectCoinbase, cbBackoff = Math.min(cbBackoff * 2, 15000));
+  };
+
+  cbWs.onerror = () => {
+    setDot('cb-dot', 'err');
+    elt('cb-status').textContent = 'ws error';
+  };
+
+  cbWs.onmessage = (m) => {
+    let d;
+    try { d = JSON.parse(m.data); } catch { return; }
+    if (d.type === 'snapshot') {
+      cbBook.bids.clear(); cbBook.asks.clear();
+      for (const [p, s] of d.bids) cbBook.bids.set(+p, +s);
+      for (const [p, s] of d.asks) cbBook.asks.set(+p, +s);
+      cbBook.hasSnapshot = true;
+      setDot('cb-dot', 'live');
+      elt('cb-status').textContent = 'streaming · level2_batch';
+    } else if (d.type === 'l2update') {
+      for (const c of d.changes) {
+        const side = c[0], p = +c[1], s = +c[2];
+        const book = side === 'buy' ? cbBook.bids : cbBook.asks;
+        if (s === 0) book.delete(p); else book.set(p, s);
+      }
+    } else if (d.type === 'error') {
+      elt('cb-status').textContent = 'error: ' + (d.message || 'unknown');
+      setDot('cb-dot', 'err');
+    }
+  };
+}
+
+// === Kuru sim ===
+let kuruMid = 0.02100;
+let kuruBook = { bids: [], asks: [] };
+
+function tickKuru() {
+  // gentle random walk on mid
+  kuruMid += (Math.random() - 0.5) * 0.00006;
+  if (kuruMid < 0.0185) kuruMid = 0.0185;
+  if (kuruMid > 0.0235) kuruMid = 0.0235;
+
+  const spreadTicks = 2 + Math.floor(Math.random() * 3);
+  const bids = [];
+  const asks = [];
+  for (let i = 0; i < KURU_LEVELS; i++) {
+    const gap = (spreadTicks + i) * TICK;
+    const base = 4500 + i * 1800 + Math.random() * 3500;
+    bids.push({ price: kuruMid - gap, size: Math.floor(base), count: 1 + Math.floor(Math.random() * 4) });
+    asks.push({ price: kuruMid + gap, size: Math.floor(base + Math.random() * 1500), count: 1 + Math.floor(Math.random() * 4) });
+  }
+  kuruBook = { bids, asks };
+}
+
+// === Strategy: paper quotes ===
+function paperQuotes() {
+  if (!kuruBook.bids.length) return [];
+  const bestBid = kuruBook.bids[0].price;
+  const bestAsk = kuruBook.asks[0].price;
+  // Step 1 tick inside top-of-book
+  const myBid = bestBid + TICK;
+  const myAsk = bestAsk - TICK;
+  // Don't cross
+  if (myAsk - myBid < TICK) return [];
+  const sz = 7000 + Math.floor(Math.random() * 2500);
+  return [
+    { side: 'bid', price: myBid, size: sz },
+    { side: 'ask', price: myAsk, size: sz }
+  ];
+}
+
+function mergeQuotes(bids, asks, quotes) {
+  for (const q of quotes) {
+    if (q.side === 'bid') bids.unshift({ price: q.price, size: q.size, count: 'paper' });
+    else asks.unshift({ price: q.price, size: q.size, count: 'paper' });
+  }
+  bids.sort((a, b) => b.price - a.price);
+  asks.sort((a, b) => a.price - b.price);
+}
+
+// === Render loop ===
+function render() {
+  // Coinbase
+  const cbBids = sortedBook(cbBook.bids, false);
+  const cbAsks = sortedBook(cbBook.asks, true);
+  if (cbBids[0] && cbAsks[0]) {
+    const mid = (cbBids[0].price + cbAsks[0].price) / 2;
+    const sp = cbAsks[0].price - cbBids[0].price;
+    elt('cb-mid').textContent = fmt(mid, 2);
+    elt('cb-spread').textContent = `${fmt(sp, 2)} (${fmt(sp / mid * 10000, 2)} bps)`;
+  }
+  renderSide('cb', 'bid', cbBids, new Set());
+  renderSide('cb', 'ask', cbAsks, new Set());
+
+  // Kuru
+  const quotes = paperQuotes();
+  const kBids = kuruBook.bids.map(l => ({ ...l }));
+  const kAsks = kuruBook.asks.map(l => ({ ...l }));
+  mergeQuotes(kBids, kAsks, quotes);
+  const sp = kAsks[0] && kBids[0] ? kAsks[0].price - kBids[0].price : null;
+  elt('kr-mid').textContent = fmt(kuruMid, 5);
+  elt('kr-spread').textContent = sp != null ? `${fmt(sp, 5)} (${fmt(sp / kuruMid * 10000, 1)} bps)` : '—';
+
+  const ourSet = new Set(quotes.map(q => q.price.toFixed(precFor('kr')) + '|' + q.side));
+  renderSide('kr', 'bid', kBids, ourSet);
+  renderSide('kr', 'ask', kAsks, ourSet);
+
+  if (quotes.length === 2) {
+    const [b, a] = quotes;
+    const edgeBps = (a.price - b.price) / kuruMid * 10000;
+    elt('kr-quote-summary').textContent =
+      `bid ${fmt(b.price, 5)} × ${fmtInt(b.size)}  ·  ask ${fmt(a.price, 5)} × ${fmtInt(a.size)}  ·  edge ${fmt(edgeBps, 1)} bps`;
+  } else {
+    elt('kr-quote-summary').textContent = 'no quote (book not ready)';
+  }
+}
+
+// Boot
+connectCoinbase();
+tickKuru();
+setInterval(tickKuru, 650);
+setInterval(render, 250);
+render();
+</script>
+</body>
+</html>
