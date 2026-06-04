@@ -210,6 +210,8 @@
     font-family: ui-monospace, monospace;
     font-size: 12px;
     color: var(--text-dim);
+    align-items: center;
+    flex-wrap: wrap;
   }
   .quotes-strip .chip {
     display: inline-flex;
@@ -231,9 +233,10 @@
     font-size: 11px;
     color: var(--text-faint);
     line-height: 1.7;
-    max-width: 900px;
+    max-width: 980px;
   }
   footer b { color: var(--text-dim); font-weight: 500; }
+  footer code { color: var(--text-dim); }
   @media (max-width: 900px) {
     body { padding: 24px; }
     .grid { grid-template-columns: 1fr; }
@@ -248,7 +251,7 @@
     </div>
     <div class="status-line">
       <span class="conn"><span class="dot" id="cb-dot"></span>Coinbase ws</span>
-      <span class="conn"><span class="dot live"></span>Kuru sim</span>
+      <span class="conn"><span class="dot" id="kr-dot"></span>Kuru ws</span>
       <span class="conn"><span class="dot live"></span>Strategy</span>
     </div>
   </header>
@@ -260,14 +263,14 @@
       <div class="panel-head">
         <div>
           <div class="venue">Coinbase</div>
-          <div class="pair">ETH-USD · level2 · reference venue</div>
+          <div class="pair">MON-USD · level2 · reference venue</div>
         </div>
         <div class="price-block">
           <div class="label">Mid</div>
           <div class="value" id="cb-mid">—</div>
         </div>
       </div>
-      <div class="label-row"><span></span><span>Price (USD)</span><span>Size (ETH)</span><span>Orders</span></div>
+      <div class="label-row"><span></span><span>Price (USD)</span><span>Size (MON)</span><span>Orders</span></div>
       <div class="book-side" id="cb-asks"></div>
       <div class="mid-row">
         <span class="label">Spread</span><span class="val" id="cb-spread">—</span>
@@ -284,7 +287,7 @@
       <div class="panel-head">
         <div>
           <div class="venue">Kuru</div>
-          <div class="pair">MON-USDC · onchain orderbook · simulated</div>
+          <div class="pair">MON-USDC · onchain orderbook</div>
         </div>
         <div class="price-block">
           <div class="label">Mid</div>
@@ -297,28 +300,31 @@
         <span class="label">Spread</span><span class="val" id="kr-spread">—</span>
       </div>
       <div class="book-side" id="kr-bids"></div>
-      <div class="quotes-strip" id="kr-quotes-strip">
+      <div class="quotes-strip">
         <span class="chip">our paper quotes</span>
         <span id="kr-quote-summary">—</span>
+        <span id="kr-status" style="color:var(--text-faint)">subscribing…</span>
       </div>
     </section>
 
   </div>
 
   <footer>
-    <b>Reference venue.</b> Coinbase ETH-USD level2 over public ws (<code>ws-feed.exchange.coinbase.com</code>). Used by the strategy as the cross-asset fair-value anchor.<br/>
-    <b>Kuru book.</b> Simulated MON-USDC onchain orderbook. Live reconstruction from Monad logs is wired up in the <code>kuru</code> + <code>feed</code> crates; for this demo the book is generated locally to keep the surface light.<br/>
-    <b>Strategy.</b> The actor pipeline (<code>feed → valuation → strategy</code>) is the same code used in production. Output here is paper-only — no orders are submitted to Monad. Quotes step one tick inside Kuru top-of-book on each refresh.
+    <b>Coinbase MON-USD</b> — public level2 stream over <code>wss://ws-feed.exchange.coinbase.com</code>. Used by the strategy as the cross-venue fair-value anchor.<br/>
+    <b>Kuru MON-USDC</b> — live orderbook stream over <code>wss://ws.kuru.io/ws</code>, subscribed to <code>0x065c9d28e428a0db40191a54d33d5b7c71a9c394</code>. Server emits one full book per market event (OrderCreated / OrderCancelled / Trade) — we just render the latest.<br/>
+    <b>Strategy.</b> Same actor-pipeline shape as the production bot (<code>feed → valuation → strategy</code>); the page runs a stripped JS version. Quotes step inside Kuru top-of-book each tick. <b>Paper-only</b> — nothing is signed or submitted onchain.
   </footer>
 
 <script>
 "use strict";
 
 const DEPTH = 12;
-const TICK = 0.00001;
-const KURU_LEVELS = 14;
+const KURU_MARKET = "0x065c9d28e428a0db40191a54d33d5b7c71a9c394";
+const KURU_PRICE_SCALE = 1e18;
+const KURU_SIZE_SCALE = 1e10;
 
 const cbBook = { bids: new Map(), asks: new Map(), hasSnapshot: false };
+const kuruBookState = { bids: [], asks: [] };
 
 const elt = (id) => document.getElementById(id);
 const setDot = (id, cls) => {
@@ -330,15 +336,16 @@ const setDot = (id, cls) => {
 const fmt = (n, p) => n == null || !isFinite(n) ? '—' : n.toFixed(p);
 const fmtInt = (n) => n.toLocaleString('en-US', { maximumFractionDigits: 0 });
 
-function precFor(prefix) { return prefix === 'cb' ? 2 : 5; }
-function sizePrecFor(prefix) { return prefix === 'cb' ? 4 : 0; }
+// Coinbase MON-USD: ~$0.02 → 5 decimals
+// Kuru MON-USDC:    ~0.0187 → 6 decimals
+function priceDecimals(prefix) { return prefix === 'cb' ? 5 : 6; }
 
 function rowHTML(prefix, level, side, isOurs) {
-  const px = level.price.toFixed(precFor(prefix));
-  const sz = sizePrecFor(prefix) > 0 ? level.size.toFixed(sizePrecFor(prefix)) : fmtInt(level.size);
-  const ct = isOurs ? 'paper' : (level.count != null ? level.count : 1);
+  const px = level.price.toFixed(priceDecimals(prefix));
+  const sz = fmtInt(level.size);
+  const ct = isOurs ? 'paper' : (level.count != null ? level.count : '·');
   const depth = level.depthPct ?? 0;
-  const marker = isOurs ? '▸' : (side === 'ask' ? '·' : '·');
+  const marker = isOurs ? '▸' : '·';
   return `<div class="level ${side}${isOurs ? ' ours' : ''}" style="--depth:${depth}%">
     <span class="marker">${marker}</span>
     <span class="px">${px}</span>
@@ -353,7 +360,7 @@ function renderSide(prefix, side, levels, ourSet) {
   if (side === 'ask') slice.reverse();
   const maxSize = Math.max(1e-9, ...levels.slice(0, DEPTH).map(l => l.size));
   const html = slice.map(l => {
-    const key = l.price.toFixed(precFor(prefix)) + '|' + side;
+    const key = l.price.toFixed(priceDecimals(prefix)) + '|' + side;
     const isOurs = ourSet.has(key);
     l.depthPct = (l.size / maxSize * 100).toFixed(1);
     return rowHTML(prefix, l, side, isOurs);
@@ -361,7 +368,7 @@ function renderSide(prefix, side, levels, ourSet) {
   elt(elId).innerHTML = html;
 }
 
-function sortedBook(map, asc) {
+function sortedMap(map, asc) {
   const arr = [];
   for (const [p, s] of map.entries()) if (s > 0) arr.push({ price: p, size: s });
   arr.sort((a, b) => asc ? a.price - b.price : b.price - a.price);
@@ -389,7 +396,7 @@ function connectCoinbase() {
     elt('cb-status').textContent = 'subscribing…';
     cbWs.send(JSON.stringify({
       type: 'subscribe',
-      product_ids: ['ETH-USD'],
+      product_ids: ['MON-USD'],
       channels: ['level2_batch']
     }));
     cbBackoff = 1000;
@@ -429,39 +436,116 @@ function connectCoinbase() {
   };
 }
 
-// === Kuru sim ===
-let kuruMid = 0.02100;
-let kuruBook = { bids: [], asks: [] };
+// === Kuru wiring ===
+let kuruWs = null;
+let kuruBackoff = 1000;
+let kuruEventCount = 0;
+let kuruLastEventAt = 0;
 
-function tickKuru() {
-  // gentle random walk on mid
-  kuruMid += (Math.random() - 0.5) * 0.00006;
-  if (kuruMid < 0.0185) kuruMid = 0.0185;
-  if (kuruMid > 0.0235) kuruMid = 0.0235;
-
-  const spreadTicks = 2 + Math.floor(Math.random() * 3);
-  const bids = [];
-  const asks = [];
-  for (let i = 0; i < KURU_LEVELS; i++) {
-    const gap = (spreadTicks + i) * TICK;
-    const base = 4500 + i * 1800 + Math.random() * 3500;
-    bids.push({ price: kuruMid - gap, size: Math.floor(base), count: 1 + Math.floor(Math.random() * 4) });
-    asks.push({ price: kuruMid + gap, size: Math.floor(base + Math.random() * 1500), count: 1 + Math.floor(Math.random() * 4) });
+function decodeKuruLevels(arr) {
+  const out = [];
+  for (const [pRaw, sRaw] of arr) {
+    const size = sRaw / KURU_SIZE_SCALE;
+    if (size <= 0) continue;
+    out.push({ price: pRaw / KURU_PRICE_SCALE, size });
   }
-  kuruBook = { bids, asks };
+  return out;
 }
+
+function applyKuruSnapshot(data) {
+  if (!data) return;
+  const bids = decodeKuruLevels(data.b || []);
+  const asks = decodeKuruLevels(data.a || []);
+  bids.sort((a, b) => b.price - a.price);
+  asks.sort((a, b) => a.price - b.price);
+  kuruBookState.bids = bids;
+  kuruBookState.asks = asks;
+  kuruEventCount++;
+  kuruLastEventAt = Date.now();
+}
+
+function connectKuru() {
+  setDot('kr-dot', 'warn');
+  elt('kr-status').textContent = 'connecting…';
+  try {
+    kuruWs = new WebSocket('wss://ws.kuru.io/ws');
+  } catch (e) {
+    elt('kr-status').textContent = 'ws construct failed';
+    setDot('kr-dot', 'err');
+    setTimeout(connectKuru, kuruBackoff = Math.min(kuruBackoff * 2, 15000));
+    return;
+  }
+
+  kuruWs.onopen = () => {
+    setDot('kr-dot', 'warn');
+    elt('kr-status').textContent = 'subscribing…';
+    kuruWs.send(JSON.stringify({
+      type: 'subscribe',
+      channel: 'orderbook',
+      market: KURU_MARKET
+    }));
+    kuruBackoff = 1000;
+  };
+
+  kuruWs.onclose = () => {
+    setDot('kr-dot', 'err');
+    elt('kr-status').textContent = 'disconnected · reconnecting';
+    setTimeout(connectKuru, kuruBackoff = Math.min(kuruBackoff * 2, 15000));
+  };
+
+  kuruWs.onerror = () => {
+    setDot('kr-dot', 'err');
+    elt('kr-status').textContent = 'ws error';
+  };
+
+  kuruWs.onmessage = (m) => {
+    let d;
+    try { d = JSON.parse(m.data); } catch { return; }
+    // Subscription ack containing initial snapshot
+    if (d.type === 'subscribed' && d.data) {
+      applyKuruSnapshot(d.data);
+      setDot('kr-dot', 'live');
+      elt('kr-status').textContent = 'streaming · orderbook';
+      return;
+    }
+    if (d.type === 'error') {
+      elt('kr-status').textContent = 'error: ' + (d.message || 'unknown');
+      setDot('kr-dot', 'err');
+      return;
+    }
+    // Event with embedded book state (orderbook channel echoes full b/a)
+    if (d.b && d.a) {
+      applyKuruSnapshot(d);
+    }
+  };
+}
+
+// Heartbeat: if no events for >12s, show staleness
+setInterval(() => {
+  if (kuruLastEventAt && Date.now() - kuruLastEventAt > 12000) {
+    setDot('kr-dot', 'warn');
+    elt('kr-status').textContent = `idle · last event ${(Date.now()-kuruLastEventAt)/1000|0}s ago`;
+  } else if (kuruLastEventAt) {
+    elt('kr-status').textContent = `streaming · ${kuruEventCount} events`;
+  }
+}, 1500);
 
 // === Strategy: paper quotes ===
 function paperQuotes() {
-  if (!kuruBook.bids.length) return [];
-  const bestBid = kuruBook.bids[0].price;
-  const bestAsk = kuruBook.asks[0].price;
-  // Step 1 tick inside top-of-book
-  const myBid = bestBid + TICK;
-  const myAsk = bestAsk - TICK;
-  // Don't cross
-  if (myAsk - myBid < TICK) return [];
-  const sz = 7000 + Math.floor(Math.random() * 2500);
+  const bids = kuruBookState.bids;
+  const asks = kuruBookState.asks;
+  if (!bids.length || !asks.length) return [];
+  const bestBid = bids[0].price;
+  const bestAsk = asks[0].price;
+  const spread = bestAsk - bestBid;
+  if (spread <= 0) return [];
+  // Step a quarter of the spread inside top-of-book.
+  const step = Math.max(spread * 0.25, 1e-6);
+  const myBid = bestBid + step;
+  const myAsk = bestAsk - step;
+  if (myAsk - myBid < 1e-7) return [];
+  // Quote size scaled to fit visibly on the book (~10k MON).
+  const sz = 8000 + Math.floor(Math.random() * 3000);
   return [
     { side: 'bid', price: myBid, size: sz },
     { side: 'ask', price: myAsk, size: sz }
@@ -480,35 +564,45 @@ function mergeQuotes(bids, asks, quotes) {
 // === Render loop ===
 function render() {
   // Coinbase
-  const cbBids = sortedBook(cbBook.bids, false);
-  const cbAsks = sortedBook(cbBook.asks, true);
+  const cbBids = sortedMap(cbBook.bids, false);
+  const cbAsks = sortedMap(cbBook.asks, true);
   if (cbBids[0] && cbAsks[0]) {
     const mid = (cbBids[0].price + cbAsks[0].price) / 2;
     const sp = cbAsks[0].price - cbBids[0].price;
-    elt('cb-mid').textContent = fmt(mid, 2);
-    elt('cb-spread').textContent = `${fmt(sp, 2)} (${fmt(sp / mid * 10000, 2)} bps)`;
+    elt('cb-mid').textContent = fmt(mid, 5);
+    elt('cb-spread').textContent = `${fmt(sp, 5)} (${fmt(sp / mid * 10000, 1)} bps)`;
+  } else {
+    elt('cb-mid').textContent = '—';
+    elt('cb-spread').textContent = '—';
   }
   renderSide('cb', 'bid', cbBids, new Set());
   renderSide('cb', 'ask', cbAsks, new Set());
 
   // Kuru
   const quotes = paperQuotes();
-  const kBids = kuruBook.bids.map(l => ({ ...l }));
-  const kAsks = kuruBook.asks.map(l => ({ ...l }));
+  const kBids = kuruBookState.bids.map(l => ({ ...l }));
+  const kAsks = kuruBookState.asks.map(l => ({ ...l }));
   mergeQuotes(kBids, kAsks, quotes);
-  const sp = kAsks[0] && kBids[0] ? kAsks[0].price - kBids[0].price : null;
-  elt('kr-mid').textContent = fmt(kuruMid, 5);
-  elt('kr-spread').textContent = sp != null ? `${fmt(sp, 5)} (${fmt(sp / kuruMid * 10000, 1)} bps)` : '—';
+  if (kBids[0] && kAsks[0]) {
+    const mid = (kBids[0].price + kAsks[0].price) / 2;
+    const sp = kAsks[0].price - kBids[0].price;
+    elt('kr-mid').textContent = fmt(mid, 6);
+    elt('kr-spread').textContent = `${fmt(sp, 6)} (${fmt(sp / mid * 10000, 1)} bps)`;
+  } else {
+    elt('kr-mid').textContent = '—';
+    elt('kr-spread').textContent = '—';
+  }
 
-  const ourSet = new Set(quotes.map(q => q.price.toFixed(precFor('kr')) + '|' + q.side));
+  const ourSet = new Set(quotes.map(q => q.price.toFixed(priceDecimals('kr')) + '|' + q.side));
   renderSide('kr', 'bid', kBids, ourSet);
   renderSide('kr', 'ask', kAsks, ourSet);
 
-  if (quotes.length === 2) {
+  if (quotes.length === 2 && kuruBookState.bids[0] && kuruBookState.asks[0]) {
     const [b, a] = quotes;
-    const edgeBps = (a.price - b.price) / kuruMid * 10000;
+    const mid = (kuruBookState.bids[0].price + kuruBookState.asks[0].price) / 2;
+    const edgeBps = (a.price - b.price) / mid * 10000;
     elt('kr-quote-summary').textContent =
-      `bid ${fmt(b.price, 5)} × ${fmtInt(b.size)}  ·  ask ${fmt(a.price, 5)} × ${fmtInt(a.size)}  ·  edge ${fmt(edgeBps, 1)} bps`;
+      `bid ${fmt(b.price, 6)} × ${fmtInt(b.size)}  ·  ask ${fmt(a.price, 6)} × ${fmtInt(a.size)}  ·  edge ${fmt(edgeBps, 1)} bps`;
   } else {
     elt('kr-quote-summary').textContent = 'no quote (book not ready)';
   }
@@ -516,8 +610,7 @@ function render() {
 
 // Boot
 connectCoinbase();
-tickKuru();
-setInterval(tickKuru, 650);
+connectKuru();
 setInterval(render, 250);
 render();
 </script>
