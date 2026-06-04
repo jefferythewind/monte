@@ -27,6 +27,8 @@
     --bear-bg: rgba(239,68,68,0.16);
     --bear-bg-strong: rgba(239,68,68,0.35);
     --warn: #EAB308;
+    --coinbase-blue: #4D7BFF;
+    --kuru-green: #34D399;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
@@ -123,6 +125,8 @@
     font-weight: 500;
     letter-spacing: -0.005em;
   }
+  .venue-head.left .venue-name { color: var(--coinbase-blue); }
+  .venue-head.right .venue-name { color: var(--kuru-green); }
   .venue-pair {
     font-family: ui-monospace, monospace;
     font-size: 11px;
@@ -743,18 +747,18 @@ function drawConnectors(svg) {
   svg.setAttribute('height', wrapRect.height);
   svg.setAttribute('viewBox', `0 0 ${wrapRect.width} ${wrapRect.height}`);
 
-  // Start: right edge of cb mid price column
-  const startX = midRect.right - wrapRect.left - 12;
+  // Start: deep inside the price column, near where the price text sits.
+  const startX = midRect.right - wrapRect.left - Math.max(48, midRect.width * 0.28);
   const startY = midRect.top + midRect.height / 2 - wrapRect.top;
 
-  // End: somewhere into the Kuru bar area
-  const bidEndX = bidRect.left - wrapRect.left + Math.min(60, bidRect.width * 0.35);
-  const askEndX = askRect.left - wrapRect.left + Math.min(60, askRect.width * 0.35);
+  // End: exactly at the left edge of the Kuru row (before any bar or label).
+  const bidEndX = bidRect.left - wrapRect.left;
+  const askEndX = askRect.left - wrapRect.left;
   const bidEndY = bidRect.top + bidRect.height / 2 - wrapRect.top;
   const askEndY = askRect.top + askRect.height / 2 - wrapRect.top;
 
-  // Elbow x sits midway between price column edge and bar; use price-row right edge as anchor.
-  const elbowX = midRect.right - wrapRect.left + 18;
+  // Elbow x sits just inside the Kuru row's left edge, so the horizontal stub stays short.
+  const elbowX = Math.min(bidEndX, askEndX) - 14;
 
   const askPath = `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${askEndY} L ${askEndX} ${askEndY}`;
   const bidPath = `M ${startX} ${startY} L ${elbowX} ${startY} L ${elbowX} ${bidEndY} L ${bidEndX} ${bidEndY}`;
@@ -774,8 +778,9 @@ function drawConnectors(svg) {
     <path d="${bidPath}" stroke="var(--purple-hi)" stroke-width="1.6" fill="none"
           stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"
           opacity="0.95" />
-    <text x="${elbowX + 6}" y="${startY - 6}"
+    <text x="${elbowX}" y="${startY - 8}"
           font-family="ui-monospace, monospace" font-size="10"
+          text-anchor="middle"
           fill="var(--purple-soft)" opacity="0.85">±${EDGE_BPS} bps</text>
   `;
 }
