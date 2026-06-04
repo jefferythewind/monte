@@ -290,12 +290,8 @@
     letter-spacing: 0.12em;
     color: var(--purple-hi);
   }
-  /* Combined CB MID + FAIR (when they snap to the same row) */
-  .row-px.cb-mid.fair::before {
-    content: "← CB MID + FAIR";
-    color: var(--purple-hi);
-  }
-  .row-px.cb-mid.fair::after { content: none; }
+  /* Combined CB MID + FAIR (when they snap to the same row) — just say FAIR */
+  .row-px.cb-mid.fair::before { content: none; }
 
   /* fill flash on paper rows */
   @keyframes paperFlash {
@@ -1316,9 +1312,11 @@ function drawConnectors(svg) {
   const askDash = sellEdge < BASELINE_EDGE_BPS ? '5,4' : '';
 
   // Position-skew banner color: amber when skewed, purple at flat.
+  const posPct = (prop * 100).toFixed(0);
+  const posSign = prop > 0 ? '+' : (prop < 0 ? '' : '');
   const banner = Math.abs(prop) > 0.02
     ? `<text x="${startX + 12}" y="${startY - 6}" font-family="ui-monospace,monospace" font-size="9"
-             fill="var(--warn)" opacity="0.9">skew · pos ${(prop * 100).toFixed(0)}%</text>`
+             fill="var(--warn)" opacity="0.9">pos ${posSign}${posPct}%</text>`
     : '';
 
   // Per-side bps labels — placed at the elbow on each side's branch.
@@ -1342,9 +1340,9 @@ function drawConnectors(svg) {
           stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ah)"
           stroke-dasharray="${bidDash}"
           opacity="0.95" />
-    <text x="${elbowX + 4}" y="${askLabelY}" font-family="ui-monospace,monospace" font-size="10"
+    <text x="${elbowX - 4}" y="${askLabelY}" font-family="ui-monospace,monospace" font-size="10" text-anchor="end"
           fill="var(--purple-soft)" opacity="0.9" dominant-baseline="middle">+${fmt(sellEdge,1)} bps</text>
-    <text x="${elbowX + 4}" y="${bidLabelY}" font-family="ui-monospace,monospace" font-size="10"
+    <text x="${elbowX - 4}" y="${bidLabelY}" font-family="ui-monospace,monospace" font-size="10" text-anchor="end"
           fill="var(--purple-soft)" opacity="0.9" dominant-baseline="middle">−${fmt(buyEdge,1)} bps</text>
     ${banner}
   `;
