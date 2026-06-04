@@ -693,10 +693,10 @@
         <div class="ctrl-row">
           <div class="ctrl-head">
             <span>Required edge</span>
-            <span class="ctrl-val"><span id="ctrl-edge">8.0</span> bps</span>
+            <span class="ctrl-val"><span id="ctrl-edge">15.0</span> bps</span>
           </div>
-          <input type="range" id="edge-slider" min="0" max="10" step="0.5" value="8" />
-          <div class="ctrl-scale"><span>0 bps</span><span>10 bps</span></div>
+          <input type="range" id="edge-slider" min="1" max="25" step="0.5" value="15" />
+          <div class="ctrl-scale"><span>1 bps</span><span>25 bps</span></div>
         </div>
       </div>
       <div class="strat-cell">
@@ -780,7 +780,7 @@ const KURU_PRICE_SCALE = 1e18;
 const KURU_SIZE_SCALE = 1e10;
 
 // Strategy (ports the Rust reference: LinearCombination(Midpoint, PriceForSize) → Quoter)
-let   BASELINE_EDGE_BPS = 8;            // half-spread base; user-controlled via slider (0-10)
+let   BASELINE_EDGE_BPS = 15;           // half-spread base; user-controlled via slider (1-25)
 const PROP_SKEW_ENTRY   = 0.5;          // matches Rust prop_skew_entry
 const PROP_SKEW_EXIT    = 0.25;         // matches Rust prop_skew_exit
 const MAX_POSITION      = 50_000;       // notional cap (paper units)
