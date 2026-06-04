@@ -693,9 +693,9 @@
         <div class="ctrl-row">
           <div class="ctrl-head">
             <span>Required edge</span>
-            <span class="ctrl-val"><span id="ctrl-edge">5.0</span> bps</span>
+            <span class="ctrl-val"><span id="ctrl-edge">8.0</span> bps</span>
           </div>
-          <input type="range" id="edge-slider" min="0" max="10" step="0.5" value="5" />
+          <input type="range" id="edge-slider" min="0" max="10" step="0.5" value="8" />
           <div class="ctrl-scale"><span>0 bps</span><span>10 bps</span></div>
         </div>
       </div>
@@ -780,7 +780,7 @@ const KURU_PRICE_SCALE = 1e18;
 const KURU_SIZE_SCALE = 1e10;
 
 // Strategy (ports the Rust reference: LinearCombination(Midpoint, PriceForSize) → Quoter)
-let   BASELINE_EDGE_BPS = 5;            // half-spread base; user-controlled via slider (0-10)
+let   BASELINE_EDGE_BPS = 8;            // half-spread base; user-controlled via slider (0-10)
 const PROP_SKEW_ENTRY   = 0.5;          // matches Rust prop_skew_entry
 const PROP_SKEW_EXIT    = 0.25;         // matches Rust prop_skew_exit
 const MAX_POSITION      = 50_000;       // notional cap (paper units)
@@ -788,8 +788,11 @@ const PFS_TARGET_QTY    = 50_000;       // PriceForSize target on Coinbase (in M
 let   SIG_W_PFS         = 0.8;          // user-controlled via slider (0-1); SIG_W_MID = 1 - SIG_W_PFS
 let   SIG_W_MID         = 1 - SIG_W_PFS;
 
-const ROWS_ABOVE_MID = 14;
-const ROWS_BELOW_MID = 14;
+// Ladder: variable tick — first INNER_ROWS each side at INNER_BPS per row, then OUTER_ROWS at OUTER_BPS per row.
+const INNER_ROWS_PER_SIDE = 5;
+const OUTER_ROWS_PER_SIDE = 9;
+const INNER_BPS = 1;
+const OUTER_BPS = 2;
 const QUOTE_SIZE_BASE = 9000;
 const QUOTE_SIZE_JITTER = 2000;
 const FILL_COOLDOWN_MS = 1500;
@@ -1047,33 +1050,66 @@ function maybeFill(quotes, krBids, krAsks) {
 }
 
 // ===== Unified ladder render =====
-// Build a price ladder anchored on CB mid with tick = 1 bp at that price.
+// Build a price ladder anchored on CB mid. Inner rows (closest to mid) are 1 bp apart, outer
+// rows are 2 bps apart — so the visible band widens without using more rows. Each row tracks
+// its bps offset from CB mid and the width of its bucket (1 or 2 bps).
 function buildLadder(cbMid) {
   if (!cbMid) return null;
-  const tickBps = 1.0;
-  const tick = cbMid * tickBps / 10000;
-  const midIdx = Math.round(cbMid / tick); // for snapping
-  // Generate prices from midIdx + ABOVE down to midIdx - BELOW
-  const rows = [];
-  for (let i = ROWS_ABOVE_MID; i >= -ROWS_BELOW_MID; i--) {
-    const px = (midIdx + i) * tick;
-    rows.push({ price: px, idxOffset: i });
+  const baseTick = cbMid / 10000; // 1 bp in price units
+  // Build bps offsets top → bottom (asks first, then 0, then bids).
+  const offsets = [];
+  // Outer above: e.g. ... 22, 20, 18, 16, 14, 12, 10, 8, 6  (largest first)
+  for (let i = OUTER_ROWS_PER_SIDE; i >= 1; i--) {
+    offsets.push(INNER_ROWS_PER_SIDE * INNER_BPS + i * OUTER_BPS - (OUTER_BPS - 1));
   }
-  return { tick, tickBps, rows };
+  // Inner above: 5, 4, 3, 2, 1
+  for (let i = INNER_ROWS_PER_SIDE; i >= 1; i--) offsets.push(i * INNER_BPS);
+  // Mid
+  offsets.push(0);
+  // Inner below: -1, -2, -3, -4, -5
+  for (let i = 1; i <= INNER_ROWS_PER_SIDE; i++) offsets.push(-i * INNER_BPS);
+  // Outer below: -6, -8, -10, ...
+  for (let i = 1; i <= OUTER_ROWS_PER_SIDE; i++) {
+    offsets.push(-(INNER_ROWS_PER_SIDE * INNER_BPS + i * OUTER_BPS - (OUTER_BPS - 1)));
+  }
+  const innerBound = INNER_ROWS_PER_SIDE * INNER_BPS;
+  const rows = offsets.map((bps, idx) => ({
+    price: cbMid + bps * baseTick,
+    bpsOffset: bps,
+    widthBps: Math.abs(bps) <= innerBound ? INNER_BPS : OUTER_BPS,
+    idxOffset: Math.floor(offsets.length / 2) - idx, // unique row id; descending
+  }));
+  return { baseTick, tick: baseTick, cbMid, rows };
 }
 
-function snapToTick(price, tick) {
-  return Math.round(price / tick) * tick;
+// Find the ladder row whose bps bucket contains `price` (nearest wins on overlap).
+function findRowIndex(ladder, price) {
+  if (price == null || !ladder) return -1;
+  const bps = (price - ladder.cbMid) / ladder.cbMid * 10000;
+  let best = -1, bestDist = Infinity;
+  for (let i = 0; i < ladder.rows.length; i++) {
+    const r = ladder.rows[i];
+    const d = Math.abs(bps - r.bpsOffset);
+    if (d <= r.widthBps / 2 + 1e-9 && d < bestDist) {
+      best = i; bestDist = d;
+    }
+  }
+  return best;
 }
 
-function aggregateAtLadder(levels, tick, ladderPrices) {
-  // Map price → aggregated size on ladder
+function snapToLadder(price, ladder) {
+  const i = findRowIndex(ladder, price);
+  return i < 0 ? null : ladder.rows[i].price;
+}
+
+function aggregateAtLadder(levels, ladder) {
   const out = new Map();
-  for (const p of ladderPrices) out.set(p.toFixed(8), 0);
+  for (const r of ladder.rows) out.set(r.price.toFixed(8), 0);
   for (const l of levels) {
-    const snapped = snapToTick(l.price, tick);
-    const key = snapped.toFixed(8);
-    if (out.has(key)) out.set(key, out.get(key) + l.size);
+    const i = findRowIndex(ladder, l.price);
+    if (i < 0) continue;
+    const key = ladder.rows[i].price.toFixed(8);
+    out.set(key, out.get(key) + l.size);
   }
   return out;
 }
@@ -1086,12 +1122,7 @@ function fmtQty(n) {
 
 // Find ladder row index whose snapped price matches a given target price.
 function ladderRowForPrice(ladder, price) {
-  if (price == null) return -1;
-  const snap = snapToTick(price, ladder.tick);
-  for (let i = 0; i < ladder.rows.length; i++) {
-    if (Math.abs(ladder.rows[i].price - snap) < ladder.tick / 2) return i;
-  }
-  return -1;
+  return findRowIndex(ladder, price);
 }
 
 function updateStrategyStrip(strat) {
@@ -1234,13 +1265,13 @@ function renderBook() {
 
   const ladder = buildLadder(cbMid);
   const ladderPrices = ladder.rows.map(r => r.price);
-  elt('tick-info').textContent = `${ladder.tickBps.toFixed(1)} bps / tick`;
+  elt('tick-info').textContent = `${INNER_BPS}/${OUTER_BPS} bps / tick`;
 
   // Aggregate book sizes onto the ladder.
-  const cbBidAgg = aggregateAtLadder(cbBidsArr, ladder.tick, ladderPrices);
-  const cbAskAgg = aggregateAtLadder(cbAsksArr, ladder.tick, ladderPrices);
-  const krBidAgg = aggregateAtLadder(krBidsArr, ladder.tick, ladderPrices);
-  const krAskAgg = aggregateAtLadder(krAsksArr, ladder.tick, ladderPrices);
+  const cbBidAgg = aggregateAtLadder(cbBidsArr, ladder);
+  const cbAskAgg = aggregateAtLadder(cbAsksArr, ladder);
+  const krBidAgg = aggregateAtLadder(krBidsArr, ladder);
+  const krAskAgg = aggregateAtLadder(krAsksArr, ladder);
 
   // Cumulative sizes for the depth-chart bars. For each side we accumulate from the touch outward:
   //   ask cumulative grows as we go UP from cbMid; bid cumulative grows as we go DOWN from cbMid.
@@ -1284,9 +1315,9 @@ function renderBook() {
   const pfsBidPrice = strat.pfs.bidIdx >= 0 ? cbBidsArr[strat.pfs.bidIdx]?.price : null;
   const pfsAskPrice = strat.pfs.askIdx >= 0 ? cbAsksArr[strat.pfs.askIdx]?.price : null;
 
-  // Snap quote prices to ladder
-  const quoteBidPxSnapped = strat.quotes?.bid ? snapToTick(strat.quotes.bid.price, ladder.tick) : null;
-  const quoteAskPxSnapped = strat.quotes?.ask ? snapToTick(strat.quotes.ask.price, ladder.tick) : null;
+  // Find which ladder row each paper quote falls into (-1 if outside the visible band).
+  const quoteBidIdx = findRowIndex(ladder, strat.quotes?.bid?.price);
+  const quoteAskIdx = findRowIndex(ladder, strat.quotes?.ask?.price);
 
   // Maxes for normalization (independent per venue), using cumulative depth.
   let maxCB = 0, maxKR = 0;
@@ -1298,23 +1329,24 @@ function renderBook() {
   maxCB = maxCB || 1;
   maxKR = maxKR || 1;
 
-  const cbMidSnap = snapToTick(cbMid, ladder.tick);
-  const krMidSnap = krMid ? snapToTick(krMid, ladder.tick) : null;
-  const fairSnap = strat.fair != null ? snapToTick(strat.fair, ladder.tick) : null;
+  const cbMidIdx = findRowIndex(ladder, cbMid);
+  const krMidIdx = krMid ? findRowIndex(ladder, krMid) : -1;
+  const fairIdx  = strat.fair != null ? findRowIndex(ladder, strat.fair) : -1;
 
   // For PFS markers we need per-row "is in walk" / "is the landing row" flags.
-  const pfsBidSnap = pfsBidPrice != null ? snapToTick(pfsBidPrice, ladder.tick) : null;
-  const pfsAskSnap = pfsAskPrice != null ? snapToTick(pfsAskPrice, ladder.tick) : null;
+  const pfsBidIdx_ladder = pfsBidPrice != null ? findRowIndex(ladder, pfsBidPrice) : -1;
+  const pfsAskIdx_ladder = pfsAskPrice != null ? findRowIndex(ladder, pfsAskPrice) : -1;
 
   const now = Date.now();
 
   // Build grid HTML
   const rowsHtml = [];
-  for (const row of ladder.rows) {
+  for (let i = 0; i < ladder.rows.length; i++) {
+    const row = ladder.rows[i];
     const p = row.price;
     const key = p.toFixed(8);
-    const isAsk = p > cbMid;
-    const isBid = p < cbMid;
+    const isAsk = row.bpsOffset > 0;
+    const isBid = row.bpsOffset < 0;
     const side = isAsk ? 'ask' : (isBid ? 'bid' : 'mid');
 
     const cbSzRaw = (isAsk ? cbAskAgg.get(key) : cbBidAgg.get(key)) || 0;
@@ -1325,29 +1357,23 @@ function renderBook() {
     const cbW = cbSz > 0 ? Math.max(2, cbSz / maxCB * 92) : 0;
     const krW = krSz > 0 ? Math.max(2, krSz / maxKR * 92) : 0;
 
-    const isPaperBid = quoteBidPxSnapped != null && Math.abs(p - quoteBidPxSnapped) < ladder.tick / 2;
-    const isPaperAsk = quoteAskPxSnapped != null && Math.abs(p - quoteAskPxSnapped) < ladder.tick / 2;
+    const isPaperBid = i === quoteBidIdx;
+    const isPaperAsk = i === quoteAskIdx;
     const isPaper = isPaperBid || isPaperAsk;
 
-    const isCBMidRow = Math.abs(p - cbMidSnap) < ladder.tick / 2;
-    const isKRMidRow = krMidSnap != null && Math.abs(p - krMidSnap) < ladder.tick / 2 && !isCBMidRow;
-    const isFairRow  = fairSnap != null && Math.abs(p - fairSnap) < ladder.tick / 2;
+    const isCBMidRow = i === cbMidIdx;
+    const isKRMidRow = krMidIdx >= 0 && i === krMidIdx && !isCBMidRow;
+    const isFairRow  = fairIdx >= 0 && i === fairIdx;
 
-    // PFS depth walk membership: for bid side, rows with p between pfsBidSnap and cbMid; for ask, rows between cbMid and pfsAskSnap.
+    // PFS depth walk membership: bid walk = rows between cbMidIdx and pfsBidIdx_ladder (inclusive of pfs edge); ask walk = rows between pfsAskIdx_ladder and cbMidIdx.
     let isPfsWalk = false, isPfsEdge = false, pfsTag = '';
-    if (isBid && pfsBidSnap != null && p >= pfsBidSnap - ladder.tick * 0.5) {
+    if (isBid && pfsBidIdx_ladder >= 0 && i <= pfsBidIdx_ladder) {
       isPfsWalk = true;
-      if (Math.abs(p - pfsBidSnap) < ladder.tick / 2) {
-        isPfsEdge = true;
-        pfsTag = `PFS BID`;
-      }
+      if (i === pfsBidIdx_ladder) { isPfsEdge = true; pfsTag = `PFS BID`; }
     }
-    if (isAsk && pfsAskSnap != null && p <= pfsAskSnap + ladder.tick * 0.5) {
+    if (isAsk && pfsAskIdx_ladder >= 0 && i >= pfsAskIdx_ladder) {
       isPfsWalk = true;
-      if (Math.abs(p - pfsAskSnap) < ladder.tick / 2) {
-        isPfsEdge = true;
-        pfsTag = `PFS ASK`;
-      }
+      if (i === pfsAskIdx_ladder) { isPfsEdge = true; pfsTag = `PFS ASK`; }
     }
 
     const cbBar = cbSz > 0
