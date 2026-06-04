@@ -115,14 +115,18 @@
   }
   .venue-head.left {
     border-right: 1px solid var(--border);
+    border-bottom: 2px solid rgba(77, 123, 255, 0.45);
     text-align: left;
-    background: rgba(77, 123, 255, 0.06);
+    background: rgba(77, 123, 255, 0.12);
+    box-shadow: inset 2px 0 0 rgba(77, 123, 255, 0.55);
   }
   .venue-head.right {
     border-left: 1px solid var(--border);
+    border-bottom: 2px solid rgba(52, 211, 153, 0.45);
     flex-direction: row-reverse;
     text-align: right;
-    background: rgba(52, 211, 153, 0.06);
+    background: rgba(52, 211, 153, 0.12);
+    box-shadow: inset -2px 0 0 rgba(52, 211, 153, 0.55);
   }
   .venue-head.center {
     padding: 14px 12px;
@@ -183,12 +187,30 @@
     font-family: ui-monospace, monospace;
     font-size: 12px;
   }
-  .row-cb { justify-content: flex-end; padding-right: 14px; border-right: 1px solid var(--border); }
-  .row-kr { justify-content: flex-start; padding-left: 14px; border-left: 1px solid var(--border); }
+  .row-cb {
+    justify-content: flex-end;
+    padding-right: 14px;
+    border-right: 1px solid var(--border);
+    background: rgba(77, 123, 255, 0.025);
+    box-shadow: inset 2px 0 0 rgba(77, 123, 255, 0.22);
+  }
+  .row-kr {
+    justify-content: flex-start;
+    padding-left: 14px;
+    border-left: 1px solid var(--border);
+    background: rgba(52, 211, 153, 0.025);
+    box-shadow: inset -2px 0 0 rgba(52, 211, 153, 0.22);
+  }
   .row-px {
     justify-content: center;
     color: var(--text-dim);
     font-size: 12px;
+  }
+  /* Per-row rails on the price column: tinted when that venue has actual size at this price. */
+  .row-px.rail-cb { box-shadow: inset 2px 0 0 rgba(77, 123, 255, 0.55); }
+  .row-px.rail-kr { box-shadow: inset -2px 0 0 rgba(52, 211, 153, 0.55); }
+  .row-px.rail-cb.rail-kr {
+    box-shadow: inset 2px 0 0 rgba(77, 123, 255, 0.55), inset -2px 0 0 rgba(52, 211, 153, 0.55);
   }
   .row-cb .bar, .row-kr .bar {
     position: absolute;
@@ -1220,6 +1242,43 @@ function renderBook() {
   const krBidAgg = aggregateAtLadder(krBidsArr, ladder.tick, ladderPrices);
   const krAskAgg = aggregateAtLadder(krAsksArr, ladder.tick, ladderPrices);
 
+  // Cumulative sizes for the depth-chart bars. For each side we accumulate from the touch outward:
+  //   ask cumulative grows as we go UP from cbMid; bid cumulative grows as we go DOWN from cbMid.
+  // The bar/label use cumulative; the raw per-row size is still used to decide rail tints.
+  const cbBidCum = new Map(), cbAskCum = new Map(), krBidCum = new Map(), krAskCum = new Map();
+  {
+    let aCB = 0, aKR = 0;
+    for (let i = ladder.rows.length - 1; i >= 0; i--) {
+      const r = ladder.rows[i];
+      const k = r.price.toFixed(8);
+      if (r.price > cbMid) {
+        aCB += cbAskAgg.get(k) || 0;
+        aKR += krAskAgg.get(k) || 0;
+        cbAskCum.set(k, aCB);
+        krAskCum.set(k, aKR);
+      } else {
+        cbAskCum.set(k, 0);
+        krAskCum.set(k, 0);
+      }
+    }
+  }
+  {
+    let aCB = 0, aKR = 0;
+    for (let i = 0; i < ladder.rows.length; i++) {
+      const r = ladder.rows[i];
+      const k = r.price.toFixed(8);
+      if (r.price < cbMid) {
+        aCB += cbBidAgg.get(k) || 0;
+        aKR += krBidAgg.get(k) || 0;
+        cbBidCum.set(k, aCB);
+        krBidCum.set(k, aKR);
+      } else {
+        cbBidCum.set(k, 0);
+        krBidCum.set(k, 0);
+      }
+    }
+  }
+
   // PFS depth walk: which CB ladder rows are consumed up to PFS target?
   // We mark all rows from best-bid down through pfsBidIdx (inclusive) and best-ask up through pfsAskIdx (inclusive).
   const pfsBidPrice = strat.pfs.bidIdx >= 0 ? cbBidsArr[strat.pfs.bidIdx]?.price : null;
@@ -1229,12 +1288,12 @@ function renderBook() {
   const quoteBidPxSnapped = strat.quotes?.bid ? snapToTick(strat.quotes.bid.price, ladder.tick) : null;
   const quoteAskPxSnapped = strat.quotes?.ask ? snapToTick(strat.quotes.ask.price, ladder.tick) : null;
 
-  // Maxes for normalization (independent per venue)
+  // Maxes for normalization (independent per venue), using cumulative depth.
   let maxCB = 0, maxKR = 0;
   for (const p of ladderPrices) {
     const k = p.toFixed(8);
-    maxCB = Math.max(maxCB, cbBidAgg.get(k) || 0, cbAskAgg.get(k) || 0);
-    maxKR = Math.max(maxKR, krBidAgg.get(k) || 0, krAskAgg.get(k) || 0);
+    maxCB = Math.max(maxCB, cbBidCum.get(k) || 0, cbAskCum.get(k) || 0);
+    maxKR = Math.max(maxKR, krBidCum.get(k) || 0, krAskCum.get(k) || 0);
   }
   maxCB = maxCB || 1;
   maxKR = maxKR || 1;
@@ -1258,8 +1317,10 @@ function renderBook() {
     const isBid = p < cbMid;
     const side = isAsk ? 'ask' : (isBid ? 'bid' : 'mid');
 
-    const cbSz = (isAsk ? cbAskAgg.get(key) : cbBidAgg.get(key)) || 0;
-    const krSz = (isAsk ? krAskAgg.get(key) : krBidAgg.get(key)) || 0;
+    const cbSzRaw = (isAsk ? cbAskAgg.get(key) : cbBidAgg.get(key)) || 0;
+    const krSzRaw = (isAsk ? krAskAgg.get(key) : krBidAgg.get(key)) || 0;
+    const cbSz = (isAsk ? cbAskCum.get(key) : cbBidCum.get(key)) || 0;
+    const krSz = (isAsk ? krAskCum.get(key) : krBidCum.get(key)) || 0;
 
     const cbW = cbSz > 0 ? Math.max(2, cbSz / maxCB * 92) : 0;
     const krW = krSz > 0 ? Math.max(2, krSz / maxKR * 92) : 0;
@@ -1323,6 +1384,8 @@ function renderBook() {
     else if (isKRMidRow) pxCls += ' kr-mid';
     if (isFairRow) pxCls += ' fair';
     if (isPaper) pxCls += ' paper';
+    if (cbSzRaw > 0) pxCls += ' rail-cb';
+    if (krSzRaw > 0 || isPaper) pxCls += ' rail-kr';
 
     const pxStr = p.toFixed(6);
 
