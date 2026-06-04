@@ -283,18 +283,19 @@
     font-weight: 500;
   }
   .row-px.fair::after {
-    content: "FAIR →";
+    content: "FAIR";
     position: absolute;
-    right: 8px;
+    left: 8px;
     font-size: 9px;
     letter-spacing: 0.12em;
     color: var(--purple-hi);
   }
   /* Combined CB MID + FAIR (when they snap to the same row) */
-  .row-px.cb-mid.fair::after {
-    content: "= FAIR";
+  .row-px.cb-mid.fair::before {
+    content: "← CB MID + FAIR";
     color: var(--purple-hi);
   }
+  .row-px.cb-mid.fair::after { content: none; }
 
   /* fill flash on paper rows */
   @keyframes paperFlash {
@@ -347,6 +348,71 @@
     font-size: 11px;
     color: var(--purple-soft);
     line-height: 1.5;
+  }
+
+  /* Strategy controls (sliders) */
+  .ctrl-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px 0 2px;
+    border-top: 1px dashed rgba(255,255,255,0.04);
+  }
+  .ctrl-row:first-of-type { border-top: 0; padding-top: 2px; }
+  .ctrl-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-family: ui-monospace, monospace;
+    font-size: 10px;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+  }
+  .ctrl-head .ctrl-val {
+    color: var(--purple-hi);
+    font-size: 11px;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+  .ctrl-row input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    outline: none;
+    cursor: pointer;
+    margin: 2px 0;
+  }
+  .ctrl-row input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    background: var(--purple);
+    border-radius: 50%;
+    border: 2px solid var(--surface-2);
+    cursor: pointer;
+    box-shadow: 0 0 6px rgba(110,84,255,0.5);
+  }
+  .ctrl-row input[type="range"]::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    background: var(--purple);
+    border-radius: 50%;
+    border: 2px solid var(--surface-2);
+    cursor: pointer;
+    box-shadow: 0 0 6px rgba(110,84,255,0.5);
+  }
+  .ctrl-scale {
+    display: flex;
+    justify-content: space-between;
+    font-family: ui-monospace, monospace;
+    font-size: 9px;
+    color: var(--text-faint);
+    letter-spacing: 0.05em;
   }
   .sig-row {
     display: grid;
@@ -516,7 +582,7 @@
   <header>
     <div class="title-block">
       <h1>MON market maker — live demo</h1>
-      <div class="sub">Cross-venue paper trading · Coinbase fair value → Kuru quotes · 5 bps target</div>
+      <div class="sub">Cross-venue paper trading · Coinbase fair value → Kuru quotes · live tunable edge</div>
     </div>
     <div class="status-line">
       <span class="conn"><span class="dot" id="cb-dot"></span>Coinbase ws</span>
@@ -560,17 +626,28 @@
       <div class="strat-cell">
         <div class="lbl">Strategy</div>
         <div class="name">LinearComb quoter</div>
-        <div class="formula">
-          fair = 0.2·mid + 0.8·pfs(q=<span id="cfg-pfs-q">50k</span>)<br/>
-          bid = fair·(1−buyEdge); ask = fair·(1+sellEdge)<br/>
-          edges skewed from position (entry=0.5, exit=0.25)
+        <div class="ctrl-row">
+          <div class="ctrl-head">
+            <span>Fair weighting</span>
+            <span class="ctrl-val">mid <span id="ctrl-w-mid">0.20</span> · pfs <span id="ctrl-w-pfs">0.80</span></span>
+          </div>
+          <input type="range" id="weight-slider" min="0" max="1" step="0.05" value="0.8" />
+          <div class="ctrl-scale"><span>all mid</span><span>all pfs(q=<span id="cfg-pfs-q">50k</span>)</span></div>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head">
+            <span>Required edge</span>
+            <span class="ctrl-val"><span id="ctrl-edge">5.0</span> bps</span>
+          </div>
+          <input type="range" id="edge-slider" min="0" max="10" step="0.5" value="5" />
+          <div class="ctrl-scale"><span>0 bps</span><span>10 bps</span></div>
         </div>
       </div>
       <div class="strat-cell">
         <div class="lbl">Signal stack · Coinbase</div>
         <div class="sig-row" id="row-mid">
           <span class="sig-name">Midpoint</span>
-          <span class="sig-w">w=0.2</span>
+          <span class="sig-w" id="sig-mid-w">w=0.20</span>
           <span class="sig-val" id="sig-mid">—</span>
         </div>
         <div class="sig-row" id="row-pfs">
@@ -629,7 +706,7 @@
   <footer>
     <b>Coinbase MON-USD</b> — public level2 stream over <code>wss://ws-feed.exchange.coinbase.com</code>. Two signals are computed from this book each tick: <code>Midpoint</code> = (bestBid+bestAsk)/2 and <code>PriceForSize(q)</code> = midpoint of the bid/ask depth-walks until cumulative size ≥ q. Purple ticks on the CB side mark which levels each depth-walk consumes; the brighter tick is where it lands.<br/>
     <b>Kuru MON-USDC</b> — live orderbook stream over <code>wss://ws.kuru.io/ws</code>, subscribed to market <code>0x065c9d28e428a0db40191a54d33d5b7c71a9c394</code>. The server emits a fresh full book on every onchain event (OrderCreated / OrderCancelled / Trade).<br/>
-    <b>Strategy.</b> Ports the reference Rust pipeline: <code>fair = 0.2·Midpoint + 0.8·PriceForSize</code> → <code>skewed_edges(position)</code> → <code>bid = fair·(1−buyEdge); ask = fair·(1+sellEdge)</code>. Baseline edge 5 bps. When paper position goes long the buy edge widens and the sell edge tightens (and vice versa) — visible as asymmetry in the elbow connectors and the edge-skew bar in the strategy strip.<br/>
+    <b>Strategy.</b> Ports the reference Rust pipeline: <code>fair = w_mid·Midpoint + w_pfs·PriceForSize</code> → <code>skewed_edges(position)</code> → <code>bid = fair·(1−buyEdge); ask = fair·(1+sellEdge)</code>. Weighting and baseline edge are live-tunable in the Strategy cell (defaults 0.2/0.8 and 5 bps). When paper position goes long the buy edge widens and the sell edge tightens (and vice versa) — visible as asymmetry in the elbow connectors and the edge-skew bar in the strategy strip.<br/>
     <b>Paper fills.</b> Whenever our quote is competitive against Kuru's top of book, the demo probabilistically marks a fill. Fills move the position meter, which re-skews the edges on the next tick. <b>Nothing is signed or submitted onchain.</b>
   </footer>
 
@@ -642,13 +719,13 @@ const KURU_PRICE_SCALE = 1e18;
 const KURU_SIZE_SCALE = 1e10;
 
 // Strategy (ports the Rust reference: LinearCombination(Midpoint, PriceForSize) → Quoter)
-const BASELINE_EDGE_BPS = 5;            // half-spread base; matches user's 5 bps request
+let   BASELINE_EDGE_BPS = 5;            // half-spread base; user-controlled via slider (0-10)
 const PROP_SKEW_ENTRY   = 0.5;          // matches Rust prop_skew_entry
 const PROP_SKEW_EXIT    = 0.25;         // matches Rust prop_skew_exit
 const MAX_POSITION      = 50_000;       // notional cap (paper units)
 const PFS_TARGET_QTY    = 50_000;       // PriceForSize target on Coinbase (in MON)
-const SIG_W_MID         = 0.2;
-const SIG_W_PFS         = 0.8;
+let   SIG_W_PFS         = 0.8;          // user-controlled via slider (0-1); SIG_W_MID = 1 - SIG_W_PFS
+let   SIG_W_MID         = 1 - SIG_W_PFS;
 
 const ROWS_ABOVE_MID = 14;
 const ROWS_BELOW_MID = 14;
@@ -951,7 +1028,8 @@ function updateStrategyStrip(strat) {
   // Signal stack
   elt('sig-mid').textContent = mid != null ? `$${fmt(mid, 5)}` : '—';
   elt('sig-pfs').textContent = pfs.price != null ? `$${fmt(pfs.price, 5)}` : '—';
-  elt('sig-pfs-w').textContent = `w=0.8 · q=${fmtQty(PFS_TARGET_QTY)}`;
+  elt('sig-mid-w').textContent = `w=${SIG_W_MID.toFixed(2)}`;
+  elt('sig-pfs-w').textContent = `w=${SIG_W_PFS.toFixed(2)} · q=${fmtQty(PFS_TARGET_QTY)}`;
   elt('cfg-pfs-q').textContent = fmtQty(PFS_TARGET_QTY);
 
   if (pfs.price == null) {
@@ -972,7 +1050,7 @@ function updateStrategyStrip(strat) {
   elt('edge-buy').textContent  = `−${fmt(edges.buyEdge,  1)} bps`;
   elt('edge-sell').textContent = `+${fmt(edges.sellEdge, 1)} bps`;
   // edge-skew-bar: scale fills relative to 2× baseline (max possible widened edge ≈ base·1.5)
-  const scale = (BASELINE_EDGE_BPS * (1 + Math.max(PROP_SKEW_ENTRY, PROP_SKEW_EXIT))) * 2;
+  const scale = Math.max(0.5, BASELINE_EDGE_BPS * (1 + Math.max(PROP_SKEW_ENTRY, PROP_SKEW_EXIT)) * 2);
   const bidFrac = Math.min(1, edges.buyEdge  / scale) * 50;
   const askFrac = Math.min(1, edges.sellEdge / scale) * 50;
   elt('edge-fill-bid').style.width = `${bidFrac}%`;
@@ -1230,8 +1308,9 @@ function drawConnectors(svg) {
   const { buyEdge, sellEdge, prop } = lastSignals.edges;
   // Stroke widths reflect the relative edge (wider edge = thicker stroke = more "pushed away")
   const baseW = 1.6;
-  const skewedBidW = baseW * (0.7 + buyEdge  / BASELINE_EDGE_BPS * 0.5);
-  const skewedAskW = baseW * (0.7 + sellEdge / BASELINE_EDGE_BPS * 0.5);
+  const safeBase = Math.max(0.5, BASELINE_EDGE_BPS);
+  const skewedBidW = baseW * (0.7 + buyEdge  / safeBase * 0.5);
+  const skewedAskW = baseW * (0.7 + sellEdge / safeBase * 0.5);
   // Dashing: when edge widens beyond baseline, use solid; when tighter, dashed.
   const bidDash = buyEdge  < BASELINE_EDGE_BPS ? '5,4' : '';
   const askDash = sellEdge < BASELINE_EDGE_BPS ? '5,4' : '';
@@ -1271,7 +1350,41 @@ function drawConnectors(svg) {
   `;
 }
 
+// ===== Controls =====
+function bindControls() {
+  const wSlider = elt('weight-slider');
+  const eSlider = elt('edge-slider');
+  const wMidLbl = elt('ctrl-w-mid');
+  const wPfsLbl = elt('ctrl-w-pfs');
+  const eLbl    = elt('ctrl-edge');
+
+  function refreshWeightLabels() {
+    wMidLbl.textContent = SIG_W_MID.toFixed(2);
+    wPfsLbl.textContent = SIG_W_PFS.toFixed(2);
+  }
+  function refreshEdgeLabel() {
+    eLbl.textContent = BASELINE_EDGE_BPS.toFixed(1);
+  }
+
+  // Initial sync from slider defaults
+  wSlider.value = SIG_W_PFS;
+  eSlider.value = BASELINE_EDGE_BPS;
+  refreshWeightLabels();
+  refreshEdgeLabel();
+
+  wSlider.addEventListener('input', () => {
+    SIG_W_PFS = parseFloat(wSlider.value);
+    SIG_W_MID = 1 - SIG_W_PFS;
+    refreshWeightLabels();
+  });
+  eSlider.addEventListener('input', () => {
+    BASELINE_EDGE_BPS = parseFloat(eSlider.value);
+    refreshEdgeLabel();
+  });
+}
+
 // Boot
+bindControls();
 connectCoinbase();
 connectKuru();
 setInterval(renderBook, 250);
