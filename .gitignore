@@ -30,3 +30,6 @@ examples/*_capture*.csv
 .DS_Store
 *.swp
 .vercel
+
+# local data files that are not supposed to be committed
+local_*.txt

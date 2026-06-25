@@ -378,8 +378,17 @@ fn market_data_partition_root(market_data_root: &Path, coin: &str) -> PathBuf {
         .join(coin)
 }
 
+/// Normalise a Hyperliquid coin string.
+///
+/// For builder-deployed perp (BDP) markets the coin is `"<dex>:<asset>"`. The
+/// dex namespace is case-sensitive on Hyperliquid (`xyz` ≠ `XYZ`) so we must
+/// preserve it verbatim; only the asset portion gets uppercased.
 fn normalize_hyperliquid_coin(value: &str) -> String {
-    value.trim().to_ascii_uppercase()
+    let trimmed = value.trim();
+    match trimmed.split_once(':') {
+        Some((dex, asset)) => format!("{dex}:{}", asset.to_ascii_uppercase()),
+        None => trimmed.to_ascii_uppercase(),
+    }
 }
 
 fn normalize_hyperliquid_symbol(value: &str) -> String {
