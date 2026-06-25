@@ -13,7 +13,7 @@
       "symbol": "ETHUSDCP"
     },
     {
-      "coin": "GOLD",
+      "coin": "xyz:GOLD",
       "symbol": "GOLDUSDCP"
     }
   ]
