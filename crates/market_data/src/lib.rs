@@ -6,6 +6,7 @@
 //! consumers.
 
 pub mod avro_files;
+mod background_avro_writer;
 pub mod binance;
 pub mod bybit;
 pub mod clickhouse;

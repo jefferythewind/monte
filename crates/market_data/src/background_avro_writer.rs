@@ -1,17 +1,28 @@
-use super::writer::RotatingAvroWriterInner;
-use super::*;
+use anyhow::{Context, Result, anyhow};
+use apache_avro::types::Value;
 use std::{sync::mpsc, thread};
 
 const BACKGROUND_WRITER_QUEUE_CAPACITY: usize = 65_536;
 
 type WriterReply<T> = std::result::Result<T, String>;
 
-pub(super) struct BackgroundRotatingAvroWriter {
-    sender: mpsc::SyncSender<WriterCommand>,
-    handle: Option<thread::JoinHandle<()>>,
+pub(crate) trait BackgroundAvroWriterBackend: Send + 'static {
+    type FileState: Send + 'static;
+
+    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()>;
+    fn flush(&mut self) -> Result<()>;
+    fn close(&mut self) -> Result<()>;
+    fn close_expired(&mut self, now_ns: i64) -> Result<()>;
+    fn current_file_state(&self) -> Option<Self::FileState>;
 }
 
-enum WriterCommand {
+pub(crate) struct BackgroundAvroWriter<W: BackgroundAvroWriterBackend> {
+    sender: mpsc::SyncSender<WriterCommand<W::FileState>>,
+    handle: Option<thread::JoinHandle<()>>,
+    label: &'static str,
+}
+
+enum WriterCommand<FileState> {
     Append {
         timestamp_ns: i64,
         value: Value,
@@ -27,67 +38,72 @@ enum WriterCommand {
         reply: mpsc::Sender<WriterReply<()>>,
     },
     CurrentFileState {
-        reply: mpsc::Sender<WriterReply<Option<PersistedOpenFile>>>,
+        reply: mpsc::Sender<WriterReply<Option<FileState>>>,
     },
     Shutdown {
         reply: mpsc::Sender<WriterReply<()>>,
     },
 }
 
-impl BackgroundRotatingAvroWriter {
-    pub(super) fn spawn(writer: RotatingAvroWriterInner) -> Result<Self> {
+impl<W: BackgroundAvroWriterBackend> BackgroundAvroWriter<W> {
+    pub(crate) fn spawn(
+        label: &'static str,
+        thread_name: impl Into<String>,
+        writer: W,
+    ) -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(BACKGROUND_WRITER_QUEUE_CAPACITY);
         let handle = thread::Builder::new()
-            .name("kuru-avro-writer".to_string())
+            .name(thread_name.into())
             .spawn(move || background_writer_loop(writer, receiver))
-            .context("failed to spawn Kuru Avro writer")?;
+            .with_context(|| format!("failed to spawn {label}"))?;
         Ok(Self {
             sender,
             handle: Some(handle),
+            label,
         })
     }
 
-    pub(super) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+    pub(crate) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
         self.sender
             .send(WriterCommand::Append {
                 timestamp_ns,
                 value,
             })
-            .context("failed to queue Kuru Avro append")
+            .with_context(|| format!("failed to queue append for {}", self.label))
     }
 
-    pub(super) fn flush(&mut self) -> Result<()> {
+    pub(crate) fn flush(&mut self) -> Result<()> {
         self.request(|reply| WriterCommand::Flush { reply })
     }
 
-    pub(super) fn close(&mut self) -> Result<()> {
+    pub(crate) fn close(&mut self) -> Result<()> {
         self.request(|reply| WriterCommand::Close { reply })
     }
 
-    pub(super) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+    pub(crate) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
         self.request(|reply| WriterCommand::CloseExpired { now_ns, reply })
     }
 
-    pub(super) fn current_file_state(&mut self) -> Result<Option<PersistedOpenFile>> {
+    pub(crate) fn current_file_state(&mut self) -> Result<Option<W::FileState>> {
         self.request(|reply| WriterCommand::CurrentFileState { reply })
     }
 
     fn request<T>(
         &self,
-        build_command: impl FnOnce(mpsc::Sender<WriterReply<T>>) -> WriterCommand,
+        build_command: impl FnOnce(mpsc::Sender<WriterReply<T>>) -> WriterCommand<W::FileState>,
     ) -> Result<T> {
         let (reply, response) = mpsc::channel();
         self.sender
             .send(build_command(reply))
-            .context("failed to send command to Kuru Avro writer")?;
+            .with_context(|| format!("failed to send command to {}", self.label))?;
         response
             .recv()
-            .context("Kuru Avro writer dropped command response")?
+            .with_context(|| format!("{} dropped command response", self.label))?
             .map_err(|error| anyhow!(error))
     }
 }
 
-impl Drop for BackgroundRotatingAvroWriter {
+impl<W: BackgroundAvroWriterBackend> Drop for BackgroundAvroWriter<W> {
     fn drop(&mut self) {
         let (reply, response) = mpsc::channel();
         if self.sender.send(WriterCommand::Shutdown { reply }).is_ok() {
@@ -99,9 +115,9 @@ impl Drop for BackgroundRotatingAvroWriter {
     }
 }
 
-fn background_writer_loop(
-    mut writer: RotatingAvroWriterInner,
-    receiver: mpsc::Receiver<WriterCommand>,
+fn background_writer_loop<W: BackgroundAvroWriterBackend>(
+    mut writer: W,
+    receiver: mpsc::Receiver<WriterCommand<W::FileState>>,
 ) {
     let mut error: Option<String> = None;
     for command in receiver {
@@ -110,10 +126,10 @@ fn background_writer_loop(
                 timestamp_ns,
                 value,
             } => {
-                if error.is_none() {
-                    if let Err(err) = writer.append(timestamp_ns, value) {
-                        error = Some(format!("{err:#}"));
-                    }
+                if error.is_none()
+                    && let Err(err) = writer.append(timestamp_ns, value)
+                {
+                    error = Some(format!("{err:#}"));
                 }
             }
             WriterCommand::Flush { reply } => {
@@ -151,10 +167,10 @@ fn background_writer_loop(
     }
 }
 
-fn run_writer_command<T>(
-    writer: &mut RotatingAvroWriterInner,
+fn run_writer_command<W: BackgroundAvroWriterBackend, T>(
+    writer: &mut W,
     error: &mut Option<String>,
-    command: impl FnOnce(&mut RotatingAvroWriterInner) -> Result<T>,
+    command: impl FnOnce(&mut W) -> Result<T>,
 ) -> WriterReply<T> {
     if let Some(error) = error.clone() {
         return Err(error);

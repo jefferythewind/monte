@@ -1,4 +1,5 @@
 use super::*;
+use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
 
 #[derive(Clone, Copy)]
 pub(super) enum DatasetKind {
@@ -23,6 +24,16 @@ impl DatasetKind {
 }
 
 pub(super) struct RotatingAvroWriter {
+    mode: RotatingAvroWriterMode,
+}
+
+enum RotatingAvroWriterMode {
+    #[allow(dead_code)]
+    Direct(RotatingAvroWriterInner),
+    Background(BackgroundAvroWriter<RotatingAvroWriterInner>),
+}
+
+pub(super) struct RotatingAvroWriterInner {
     dataset_kind: DatasetKind,
     schema: &'static Schema,
     codec: Codec,
@@ -43,7 +54,121 @@ struct OpenAvroFile {
 }
 
 impl RotatingAvroWriter {
+    #[allow(dead_code)]
     pub(super) fn new(
+        dataset_kind: DatasetKind,
+        schema: &'static Schema,
+        codec: Codec,
+        data_dir: PathBuf,
+        market: &MarketConfig,
+        instance_address: Address20,
+        segment_duration: Option<Duration>,
+        resume_state: Option<PersistedOpenFile>,
+    ) -> Self {
+        Self {
+            mode: RotatingAvroWriterMode::Direct(RotatingAvroWriterInner::new(
+                dataset_kind,
+                schema,
+                codec,
+                data_dir,
+                market,
+                instance_address,
+                segment_duration,
+                resume_state,
+            )),
+        }
+    }
+
+    pub(super) fn new_background(
+        dataset_kind: DatasetKind,
+        schema: &'static Schema,
+        codec: Codec,
+        data_dir: PathBuf,
+        market: &MarketConfig,
+        instance_address: Address20,
+        segment_duration: Option<Duration>,
+        resume_state: Option<PersistedOpenFile>,
+    ) -> Result<Self> {
+        Ok(Self {
+            mode: RotatingAvroWriterMode::Background(BackgroundAvroWriter::spawn(
+                "Perpl Avro writer",
+                "perpl-avro-writer",
+                RotatingAvroWriterInner::new(
+                    dataset_kind,
+                    schema,
+                    codec,
+                    data_dir,
+                    market,
+                    instance_address,
+                    segment_duration,
+                    resume_state,
+                ),
+            )?),
+        })
+    }
+
+    pub(super) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        match &mut self.mode {
+            RotatingAvroWriterMode::Direct(writer) => writer.append(timestamp_ns, value),
+            RotatingAvroWriterMode::Background(writer) => writer.append(timestamp_ns, value),
+        }
+    }
+
+    pub(super) fn flush(&mut self) -> Result<()> {
+        match &mut self.mode {
+            RotatingAvroWriterMode::Direct(writer) => writer.flush(),
+            RotatingAvroWriterMode::Background(writer) => writer.flush(),
+        }
+    }
+
+    pub(super) fn close(&mut self) -> Result<()> {
+        match &mut self.mode {
+            RotatingAvroWriterMode::Direct(writer) => writer.close(),
+            RotatingAvroWriterMode::Background(writer) => writer.close(),
+        }
+    }
+
+    pub(super) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        match &mut self.mode {
+            RotatingAvroWriterMode::Direct(writer) => writer.close_expired(now_ns),
+            RotatingAvroWriterMode::Background(writer) => writer.close_expired(now_ns),
+        }
+    }
+
+    pub(super) fn current_file_state(&mut self) -> Result<Option<PersistedOpenFile>> {
+        match &mut self.mode {
+            RotatingAvroWriterMode::Direct(writer) => Ok(writer.current_file_state()),
+            RotatingAvroWriterMode::Background(writer) => writer.current_file_state(),
+        }
+    }
+}
+
+impl BackgroundAvroWriterBackend for RotatingAvroWriterInner {
+    type FileState = PersistedOpenFile;
+
+    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        RotatingAvroWriterInner::append(self, timestamp_ns, value)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        RotatingAvroWriterInner::flush(self)
+    }
+
+    fn close(&mut self) -> Result<()> {
+        RotatingAvroWriterInner::close(self)
+    }
+
+    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        RotatingAvroWriterInner::close_expired(self, now_ns)
+    }
+
+    fn current_file_state(&self) -> Option<Self::FileState> {
+        RotatingAvroWriterInner::current_file_state(self)
+    }
+}
+
+impl RotatingAvroWriterInner {
+    fn new(
         dataset_kind: DatasetKind,
         schema: &'static Schema,
         codec: Codec,
@@ -75,7 +200,7 @@ impl RotatingAvroWriter {
         }
     }
 
-    pub(super) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
         let window_start_ns = self.segment_start_for(timestamp_ns);
         self.ensure_open(window_start_ns)?;
         self.current
@@ -87,7 +212,7 @@ impl RotatingAvroWriter {
         Ok(())
     }
 
-    pub(super) fn flush(&mut self) -> Result<()> {
+    fn flush(&mut self) -> Result<()> {
         if let Some(current) = self.current.as_mut() {
             current
                 .writer
@@ -97,11 +222,11 @@ impl RotatingAvroWriter {
         Ok(())
     }
 
-    pub(super) fn close(&mut self) -> Result<()> {
+    fn close(&mut self) -> Result<()> {
         self.close_current()
     }
 
-    pub(super) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
         if self
             .current
             .as_ref()
@@ -113,7 +238,7 @@ impl RotatingAvroWriter {
         Ok(())
     }
 
-    pub(super) fn current_file_state(&self) -> Option<PersistedOpenFile> {
+    fn current_file_state(&self) -> Option<PersistedOpenFile> {
         self.current
             .as_ref()
             .map(|current| PersistedOpenFile {

@@ -24,8 +24,8 @@ impl App {
                         .cloned()
                         .map(PersistedOrder::from_active_order)
                         .collect(),
-                    event_file: market.event_writer.current_file_state(),
-                    snapshot_file: market.snapshot_writer.current_file_state(),
+                    event_file: market.event_writer.current_file_state()?,
+                    snapshot_file: market.snapshot_writer.current_file_state()?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

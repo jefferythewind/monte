@@ -40,6 +40,9 @@ Each live writer:
 - Reads `MARKET_DATA_ROOT` for the root output directory. `DATA_DIR` is accepted
   only as a legacy fallback.
 - Writes Avro OCF event files under `MARKET_DATA_ROOT/<exchange>/...`.
+- Queues Avro row appends onto bounded background writer threads before live
+  publication; rotation, shutdown, and clean exits wait for queued rows before
+  finalizing files.
 - Creates active files as `STARTNS.avro`.
 - Starts the first CEX websocket file at the capture start timestamp.
 - Rotates at even `SEGMENT_SECONDS` boundaries when configured, falling back to

@@ -75,7 +75,7 @@ impl App {
                 .transpose()?
                 .unwrap_or_default();
             let codec = config.avro_codec.codec();
-            let event_writer = RotatingAvroWriter::new(
+            let event_writer = RotatingAvroWriter::new_background(
                 DatasetKind::OrderEvent,
                 event_schema,
                 codec,
@@ -84,8 +84,8 @@ impl App {
                 config.instance_address,
                 config.segment_duration,
                 cp_market.and_then(|market| market.event_file.clone()),
-            );
-            let snapshot_writer = RotatingAvroWriter::new(
+            )?;
+            let snapshot_writer = RotatingAvroWriter::new_background(
                 DatasetKind::OrderBookSnapshot,
                 snapshot_schema,
                 codec,
@@ -94,7 +94,7 @@ impl App {
                 config.instance_address,
                 config.segment_duration,
                 cp_market.and_then(|market| market.snapshot_file.clone()),
-            );
+            )?;
             markets.insert(
                 market_cfg.id,
                 MarketRuntime {
@@ -244,7 +244,7 @@ impl App {
             .transpose()?
             .unwrap_or_default();
         let codec = self.config.avro_codec.codec();
-        let event_writer = RotatingAvroWriter::new(
+        let event_writer = RotatingAvroWriter::new_background(
             DatasetKind::OrderEvent,
             self.event_schema,
             codec,
@@ -253,8 +253,8 @@ impl App {
             self.config.instance_address,
             self.config.segment_duration,
             cp_market.and_then(|market| market.event_file.clone()),
-        );
-        let snapshot_writer = RotatingAvroWriter::new(
+        )?;
+        let snapshot_writer = RotatingAvroWriter::new_background(
             DatasetKind::OrderBookSnapshot,
             self.snapshot_schema,
             codec,
@@ -263,7 +263,7 @@ impl App {
             self.config.instance_address,
             self.config.segment_duration,
             cp_market.and_then(|market| market.snapshot_file.clone()),
-        );
+        )?;
         self.markets.insert(
             market_cfg.id,
             MarketRuntime {
@@ -794,8 +794,8 @@ impl App {
                         .cloned()
                         .map(PersistedOrder::from_active_order)
                         .collect(),
-                    event_file: market.event_writer.current_file_state(),
-                    snapshot_file: market.snapshot_writer.current_file_state(),
+                    event_file: market.event_writer.current_file_state()?,
+                    snapshot_file: market.snapshot_writer.current_file_state()?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

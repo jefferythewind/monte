@@ -1,4 +1,5 @@
 use crate::avro_files::{finalize_avro_file, live_segment_end_for, live_segment_start_for};
+use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
@@ -73,24 +74,24 @@ impl CategoryApp {
                 .iter()
                 .filter(|market| market.category == category)
                 .map(|market| {
-                    (
+                    Ok((
                         market.symbol.clone(),
                         MarketRuntime {
                             publisher: publisher.clone(),
                             publisher_session_id: publisher_session_id.clone(),
-                            writer: RotatingAvroWriter::new(
+                            writer: RotatingAvroWriter::new_background(
                                 schema,
                                 config.avro_codec.codec(),
                                 config.data_dir.clone(),
                                 market,
                                 capture_start_ns,
                                 config.segment_duration,
-                            ),
+                            )?,
                             sequence_number: 0,
                         },
-                    )
+                    ))
                 })
-                .collect::<HashMap<_, _>>();
+                .collect::<Result<HashMap<_, _>>>()?;
             if markets.is_empty() {
                 continue;
             }
@@ -237,14 +238,14 @@ impl CategoryApp {
             MarketRuntime {
                 publisher: self.publisher.clone(),
                 publisher_session_id: self.publisher_session_id.clone(),
-                writer: RotatingAvroWriter::new(
+                writer: RotatingAvroWriter::new_background(
                     self.schema,
                     config.avro_codec.codec(),
                     config.data_dir.clone(),
                     &market,
                     capture_start_ns,
                     config.segment_duration,
-                ),
+                )?,
                 sequence_number: 0,
             },
         );
@@ -354,7 +355,7 @@ impl CategoryApp {
 struct MarketRuntime {
     publisher: BestEffortNatsPublisher,
     publisher_session_id: String,
-    writer: RotatingAvroWriter,
+    writer: BackgroundAvroWriter<RotatingAvroWriter>,
     sequence_number: i64,
 }
 
@@ -841,6 +842,28 @@ impl RotatingAvroWriter {
         }
     }
 
+    fn new_background(
+        schema: &'static Schema,
+        codec: Codec,
+        data_dir: PathBuf,
+        market: &MarketConfig,
+        capture_start_ns: i64,
+        segment_duration: Option<Duration>,
+    ) -> Result<BackgroundAvroWriter<Self>> {
+        BackgroundAvroWriter::spawn(
+            "Binance Avro writer",
+            "binance-avro-writer",
+            Self::new(
+                schema,
+                codec,
+                data_dir,
+                market,
+                capture_start_ns,
+                segment_duration,
+            ),
+        )
+    }
+
     fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
         let segment_start_ns = self.segment_start_for(timestamp_ns);
         self.ensure_open(segment_start_ns)?;
@@ -975,6 +998,30 @@ impl RotatingAvroWriter {
             self.capture_start_ns,
             self.segment_duration_ns,
         )
+    }
+}
+
+impl BackgroundAvroWriterBackend for RotatingAvroWriter {
+    type FileState = ();
+
+    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        RotatingAvroWriter::append(self, timestamp_ns, value)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        Ok(())
+    }
+
+    fn close(&mut self) -> Result<()> {
+        RotatingAvroWriter::close(self)
+    }
+
+    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        RotatingAvroWriter::close_expired(self, now_ns)
+    }
+
+    fn current_file_state(&self) -> Option<Self::FileState> {
+        None
     }
 }
 

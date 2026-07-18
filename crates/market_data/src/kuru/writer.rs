@@ -1,4 +1,5 @@
 use super::*;
+use crate::background_avro_writer::{BackgroundAvroWriter, BackgroundAvroWriterBackend};
 
 #[derive(Clone, Copy)]
 pub(super) enum DatasetKind {
@@ -28,7 +29,7 @@ pub(super) struct RotatingAvroWriter {
 
 enum RotatingAvroWriterMode {
     Direct(RotatingAvroWriterInner),
-    Background(BackgroundRotatingAvroWriter),
+    Background(BackgroundAvroWriter<RotatingAvroWriterInner>),
 }
 
 pub(super) struct RotatingAvroWriterInner {
@@ -84,7 +85,9 @@ impl RotatingAvroWriter {
         resume_state: Option<PersistedOpenFile>,
     ) -> Result<Self> {
         Ok(Self {
-            mode: RotatingAvroWriterMode::Background(BackgroundRotatingAvroWriter::spawn(
+            mode: RotatingAvroWriterMode::Background(BackgroundAvroWriter::spawn(
+                "Kuru Avro writer",
+                "kuru-avro-writer",
                 RotatingAvroWriterInner::new(
                     dataset_kind,
                     schema,
@@ -131,6 +134,30 @@ impl RotatingAvroWriter {
             RotatingAvroWriterMode::Direct(writer) => Ok(writer.current_file_state()),
             RotatingAvroWriterMode::Background(writer) => writer.current_file_state(),
         }
+    }
+}
+
+impl BackgroundAvroWriterBackend for RotatingAvroWriterInner {
+    type FileState = PersistedOpenFile;
+
+    fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
+        RotatingAvroWriterInner::append(self, timestamp_ns, value)
+    }
+
+    fn flush(&mut self) -> Result<()> {
+        RotatingAvroWriterInner::flush(self)
+    }
+
+    fn close(&mut self) -> Result<()> {
+        RotatingAvroWriterInner::close(self)
+    }
+
+    fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        RotatingAvroWriterInner::close_expired(self, now_ns)
+    }
+
+    fn current_file_state(&self) -> Option<Self::FileState> {
+        RotatingAvroWriterInner::current_file_state(self)
     }
 }
 

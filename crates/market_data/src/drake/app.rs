@@ -203,7 +203,7 @@ impl App {
             .transpose()?
             .unwrap_or_default();
         let codec = self.config.avro_codec.codec();
-        let event_writer = RotatingAvroWriter::new(
+        let event_writer = RotatingAvroWriter::new_background(
             DatasetKind::OrderEvent,
             self.event_schema,
             codec,
@@ -212,8 +212,8 @@ impl App {
             self.config.trading_address,
             self.config.segment_duration,
             cp_market.and_then(|market| market.event_file.clone()),
-        );
-        let snapshot_writer = RotatingAvroWriter::new(
+        )?;
+        let snapshot_writer = RotatingAvroWriter::new_background(
             DatasetKind::OrderBookSnapshot,
             self.snapshot_schema,
             codec,
@@ -222,7 +222,7 @@ impl App {
             self.config.trading_address,
             self.config.segment_duration,
             cp_market.and_then(|market| market.snapshot_file.clone()),
-        );
+        )?;
         self.order_book_markets
             .insert(address_hex(&market_cfg.order_book_address), market_cfg.id);
         self.markets.insert(

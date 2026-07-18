@@ -194,6 +194,11 @@ backpopulation run and exits after finalizing files through that block. If
 checkpoint, catches up to the confirmed head, subscribes to new heads, and keeps
 running. `START_BLOCK` is only valid together with `END_BLOCK`.
 
+In live mode, Avro row appends are queued onto bounded background writer
+threads so RPC/websocket ingestion and book reduction do not block on Avro file
+I/O. Flush, checkpoint, rotation, and shutdown paths wait for queued appends
+before recording file state or finalizing files.
+
 The Rust program is not responsible for:
 
 - Matching orders locally.
@@ -658,6 +663,11 @@ bounded historical backfill and exits after finalizing files through that block.
 If `END_BLOCK` is omitted, it resumes from its checkpoint, catches up to the
 confirmed head, subscribes to websocket `newHeads`, and keeps running.
 `START_BLOCK` is only valid together with `END_BLOCK`.
+
+In live mode, Avro row appends are queued onto bounded background writer
+threads so RPC/websocket ingestion and book reduction do not block on Avro file
+I/O. Flush, checkpoint, rotation, and shutdown paths wait for queued appends
+before recording file state or finalizing files.
 
 ### Event Source
 
