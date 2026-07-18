@@ -87,24 +87,22 @@ impl App {
             let normalizer = normalizer_from_active_orders(orders.values(), &params)?;
 
             let codec = config.avro_codec.codec();
-            let incremental_writer = RotatingAvroWriter::new(
+            let incremental_writer = new_rotating_writer(
+                &config,
                 DatasetKind::Incremental,
                 incremental_schema,
                 codec,
-                config.data_dir.clone(),
                 market_cfg,
-                config.segment_duration,
                 cp_market.and_then(|m| m.incremental_file.clone()),
-            );
-            let snapshot_writer = RotatingAvroWriter::new(
+            )?;
+            let snapshot_writer = new_rotating_writer(
+                &config,
                 DatasetKind::Snapshot,
                 snapshot_schema,
                 codec,
-                config.data_dir.clone(),
                 market_cfg,
-                config.segment_duration,
                 cp_market.and_then(|m| m.snapshot_file.clone()),
-            );
+            )?;
 
             markets.insert(
                 address_hex(&market_cfg.address),
@@ -268,24 +266,22 @@ impl App {
         let normalizer = normalizer_from_active_orders(orders.values(), &params)?;
 
         let codec = self.config.avro_codec.codec();
-        let incremental_writer = RotatingAvroWriter::new(
+        let incremental_writer = new_rotating_writer(
+            &self.config,
             DatasetKind::Incremental,
             self.incremental_schema,
             codec,
-            self.config.data_dir.clone(),
             &market_cfg,
-            self.config.segment_duration,
             cp_market.and_then(|m| m.incremental_file.clone()),
-        );
-        let snapshot_writer = RotatingAvroWriter::new(
+        )?;
+        let snapshot_writer = new_rotating_writer(
+            &self.config,
             DatasetKind::Snapshot,
             self.snapshot_schema,
             codec,
-            self.config.data_dir.clone(),
             &market_cfg,
-            self.config.segment_duration,
             cp_market.and_then(|m| m.snapshot_file.clone()),
-        );
+        )?;
 
         self.markets.insert(
             address_hex(&market_cfg.address),
@@ -519,6 +515,7 @@ impl App {
         }
 
         if let Some(avro_value) = avro_value {
+            market.publish_live_incremental_event(&event);
             market
                 .incremental_writer
                 .append(event.timestamp_ns, avro_value)
@@ -528,7 +525,6 @@ impl App {
                         market.config.symbol
                     )
                 })?;
-            market.publish_live_incremental_event(&event);
         }
 
         self.checkpoint.last_position = Some(PersistedPosition::from_event(&event));
@@ -545,13 +541,13 @@ impl App {
                     .expect("snapshot boundary set");
                 if should_write_timestamp(snapshot_time, write_start_ns, write_end_ns) {
                     let snapshot_value = build_snapshot_avro(snapshot_time, market)?;
+                    market.publish_live_snapshot(snapshot_time);
                     market
                         .snapshot_writer
                         .append(snapshot_time, snapshot_value)
                         .with_context(|| {
                             format!("failed to append snapshot row for {}", market.config.symbol)
                         })?;
-                    market.publish_live_snapshot(snapshot_time);
                 }
             }
         }
@@ -577,8 +573,8 @@ impl App {
                         .cloned()
                         .map(PersistedOrder::from_active_order)
                         .collect(),
-                    incremental_file: market.incremental_writer.current_file_state(),
-                    snapshot_file: market.snapshot_writer.current_file_state(),
+                    incremental_file: market.incremental_writer.current_file_state()?,
+                    snapshot_file: market.snapshot_writer.current_file_state()?,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -676,5 +672,36 @@ impl App {
             self.config.write_start_ns,
             self.config.write_end_ns,
         )
+    }
+}
+
+fn new_rotating_writer(
+    config: &Config,
+    dataset_kind: DatasetKind,
+    schema: &'static Schema,
+    codec: Codec,
+    market: &MarketConfig,
+    resume_state: Option<PersistedOpenFile>,
+) -> Result<RotatingAvroWriter> {
+    if config.end_block.is_none() {
+        RotatingAvroWriter::new_background(
+            dataset_kind,
+            schema,
+            codec,
+            config.data_dir.clone(),
+            market,
+            config.segment_duration,
+            resume_state,
+        )
+    } else {
+        Ok(RotatingAvroWriter::new(
+            dataset_kind,
+            schema,
+            codec,
+            config.data_dir.clone(),
+            market,
+            config.segment_duration,
+            resume_state,
+        ))
     }
 }

@@ -39,10 +39,11 @@ pub(crate) mod normalize;
 mod rpc;
 mod types;
 mod writer;
+mod writer_background;
 
 use self::{
     app::*, avro::*, checkpoint::*, config::*, decode::*, market::*, normalize::*, rpc::*,
-    types::*, writer::*,
+    types::*, writer::*, writer_background::*,
 };
 
 const DEFAULT_MARKET_SYMBOL: &str = "MON/USDC";

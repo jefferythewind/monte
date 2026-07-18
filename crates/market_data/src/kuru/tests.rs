@@ -154,6 +154,74 @@ fn snapshot_metadata_uses_last_applied_market_position() {
     assert_eq!(optional_long(&fields, "lastLogIndex"), Some(2));
 }
 
+#[test]
+fn background_writer_flush_waits_for_queued_appends() {
+    let temp_dir = std::env::temp_dir().join(format!(
+        "algo-mm-kuru-bg-writer-{}",
+        Utc::now().timestamp_nanos_opt().unwrap()
+    ));
+    let market_cfg = MarketConfig {
+        symbol: "MON/USDC".to_string(),
+        address: [9; 20],
+    };
+    let schema: &'static Schema = Box::leak(Box::new(
+        Schema::parse_str(include_str!("../../schemas/kuru_market_event.avsc")).unwrap(),
+    ));
+    let timestamp_ns = 1_782_061_500_000_000_000;
+    let params = MarketParams {
+        price_precision: 100_000_000,
+        size_precision: BigUint::from(1_000_000_000u64),
+    };
+    let event = DecodedEvent {
+        market_address: market_cfg.address,
+        block_number: 82779718,
+        transaction_index: 2,
+        log_index: 2,
+        timestamp_ns,
+        received_timestamp_ns: timestamp_ns + 1,
+        transaction_hash: [1; 32],
+        block_hash: None,
+        payload: EventPayload::OrderCreated {
+            source_event_type: SourceEventType::OrderCreated,
+            order_id: 42,
+            owner: [2; 20],
+            side: Side::Buy,
+            price_raw: 1_000_000,
+            size_raw: BigUint::from(2_000_000_000u64),
+            flipped_id: 0,
+            flipped_price_raw: 0,
+        },
+    };
+    let value = build_incremental_avro(&event, &params).unwrap();
+
+    let mut writer = RotatingAvroWriter::new_background(
+        DatasetKind::Incremental,
+        schema,
+        Codec::Null,
+        temp_dir.clone(),
+        &market_cfg,
+        None,
+        None,
+    )
+    .unwrap();
+    writer.append(timestamp_ns, value).unwrap();
+    writer.flush().unwrap();
+
+    let state = writer.current_file_state().unwrap().unwrap();
+    let expected_window_start_ns = floor_to_window_start(timestamp_ns);
+    assert_eq!(state.window_start_ns, expected_window_start_ns);
+    let expected_path = market_window_dir(
+        &temp_dir.join(DatasetKind::Incremental.as_str()),
+        &market_cfg.address,
+        expected_window_start_ns,
+    )
+    .join(format!("{expected_window_start_ns}.avro"));
+    assert!(expected_path.exists(), "{}", expected_path.display());
+
+    writer.close().unwrap();
+    let _ = std::fs::remove_dir_all(temp_dir);
+}
+
 fn optional_long(fields: &[(String, Value)], name: &str) -> Option<i64> {
     let value = fields
         .iter()
