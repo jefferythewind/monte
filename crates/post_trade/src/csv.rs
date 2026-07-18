@@ -2,7 +2,7 @@ use crate::{
     ActionRecord, ActionTriggerType, ActionType, BboRecord, FillRecord, PostTradeRecord,
     PostTradeSink, RecordStrategyMode,
 };
-use algo_mm_core::{OrderType, Side, TimeInForce, Timestamp};
+use algo_mm_core::{OrderType, ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp};
 use algo_mm_execution::OrderEvent;
 use std::{
     collections::BTreeMap,
@@ -16,6 +16,15 @@ const CSV_BUFFER_CAPACITY: usize = 1024 * 1024;
 
 const ACTIONS_CSV_HEADER: &[&str] = &[
     "timestamp",
+    "source_event_ts",
+    "feed_receive_ts",
+    "packet_publish_ts",
+    "packet_receive_ts",
+    "decision_ts",
+    "action_enqueue_ts",
+    "rpc_submit_start_ts",
+    "rpc_submit_done_ts",
+    "receipt_poll_start_ts",
     "strategy_id",
     "prod_strategy_id",
     "actor_id",
@@ -43,6 +52,11 @@ const ACTIONS_CSV_HEADER: &[&str] = &[
 
 const RESPONSES_CSV_HEADER: &[&str] = &[
     "timestamp",
+    "receipt_observed_ts",
+    "chain_block_ts",
+    "response_apply_ts",
+    "latest_market_data_source_ts_seen",
+    "latest_market_data_receive_ts_seen",
     "response_type",
     "response_detail",
     "strategy_id",
@@ -79,6 +93,7 @@ pub enum PostTradeResponseRecord {
         venue_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     Rejected {
         timestamp: Timestamp,
@@ -87,6 +102,7 @@ pub enum PostTradeResponseRecord {
         reject_reason: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     CancelAccepted {
         timestamp: Timestamp,
@@ -94,6 +110,7 @@ pub enum PostTradeResponseRecord {
         client_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     CancelRejected {
         timestamp: Timestamp,
@@ -102,6 +119,7 @@ pub enum PostTradeResponseRecord {
         reject_reason: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     ModifyAccepted {
         timestamp: Timestamp,
@@ -109,6 +127,7 @@ pub enum PostTradeResponseRecord {
         client_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     ModifyRejected {
         timestamp: Timestamp,
@@ -117,6 +136,7 @@ pub enum PostTradeResponseRecord {
         reject_reason: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     Expired {
         timestamp: Timestamp,
@@ -124,6 +144,7 @@ pub enum PostTradeResponseRecord {
         client_order_id: String,
         transaction_hash: Option<String>,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
     Fill(FillRecord),
 }
@@ -143,6 +164,22 @@ impl PostTradeResponseRecord {
         prod_strategy_id: u64,
         bbo: Option<BboRecord>,
     ) -> Option<Self> {
+        Self::from_order_event_with_bbo_and_timing(
+            event,
+            fill_record,
+            prod_strategy_id,
+            bbo,
+            ResponseLifecycleTimestamps::default(),
+        )
+    }
+
+    pub fn from_order_event_with_bbo_and_timing(
+        event: &OrderEvent,
+        fill_record: Option<&FillRecord>,
+        prod_strategy_id: u64,
+        bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
+    ) -> Option<Self> {
         match event {
             OrderEvent::Accepted {
                 timestamp,
@@ -156,6 +193,7 @@ impl PostTradeResponseRecord {
                 venue_order_id: venue_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
             OrderEvent::Rejected {
                 timestamp,
@@ -169,6 +207,7 @@ impl PostTradeResponseRecord {
                 reject_reason: reason.clone(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
             OrderEvent::CancelAccepted {
                 timestamp,
@@ -180,6 +219,7 @@ impl PostTradeResponseRecord {
                 client_order_id: client_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
             OrderEvent::CancelRejected {
                 timestamp,
@@ -193,6 +233,7 @@ impl PostTradeResponseRecord {
                 reject_reason: reason.clone(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
             OrderEvent::ModifyAccepted {
                 timestamp,
@@ -205,6 +246,7 @@ impl PostTradeResponseRecord {
                 client_order_id: client_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
             OrderEvent::ModifyRejected {
                 timestamp,
@@ -218,6 +260,7 @@ impl PostTradeResponseRecord {
                 reject_reason: reason.clone(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
             OrderEvent::Expired {
                 timestamp,
@@ -229,8 +272,12 @@ impl PostTradeResponseRecord {
                 client_order_id: client_order_id.to_string(),
                 transaction_hash: transaction_hash.clone(),
                 bbo,
+                timing,
             }),
-            OrderEvent::Filled { .. } => fill_record.cloned().map(Self::Fill),
+            OrderEvent::Filled { .. } => fill_record.cloned().map(|mut record| {
+                record.response_lifecycle_timestamps = timing;
+                Self::Fill(record)
+            }),
         }
     }
 }
@@ -334,11 +381,29 @@ impl<A: Write, R: Write> PostTradeSink for CsvPostTradeWriter<A, R> {
         prod_strategy_id: u64,
         bbo: Option<BboRecord>,
     ) -> Result<(), Self::Error> {
-        if let Some(record) = PostTradeResponseRecord::from_order_event_with_bbo(
+        self.write_order_response_with_timing(
             event,
             fill_record,
             prod_strategy_id,
             bbo,
+            ResponseLifecycleTimestamps::default(),
+        )
+    }
+
+    fn write_order_response_with_timing(
+        &mut self,
+        event: &OrderEvent,
+        fill_record: Option<&FillRecord>,
+        prod_strategy_id: u64,
+        bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
+    ) -> Result<(), Self::Error> {
+        if let Some(record) = PostTradeResponseRecord::from_order_event_with_bbo_and_timing(
+            event,
+            fill_record,
+            prod_strategy_id,
+            bbo,
+            timing,
         ) {
             self.write_response(&record)?;
         }
@@ -387,6 +452,18 @@ impl<J: Write, A: Write, R: Write> PostTradeSink for PostTradeLogWriter<J, A, R>
     ) -> Result<(), Self::Error> {
         self.csv
             .write_order_response_with_bbo(event, fill_record, prod_strategy_id, bbo)
+    }
+
+    fn write_order_response_with_timing(
+        &mut self,
+        event: &OrderEvent,
+        fill_record: Option<&FillRecord>,
+        prod_strategy_id: u64,
+        bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
+    ) -> Result<(), Self::Error> {
+        self.csv
+            .write_order_response_with_timing(event, fill_record, prod_strategy_id, bbo, timing)
     }
 }
 
@@ -553,6 +630,7 @@ fn write_action_csv_row(
     context: &PostTradeCsvContext,
 ) -> io::Result<()> {
     row.field_display(record.timestamp)?;
+    write_action_lifecycle_timestamps(row, record)?;
     row.field_display_escaped(&record.strategy_id)?;
     row.field_display(record.prod_strategy_id)?;
     row.field_display_escaped(&record.actor_id)?;
@@ -582,6 +660,33 @@ fn write_action_csv_row(
     row.field_option_display(record.bbo.best_ask_quantity)
 }
 
+fn write_action_lifecycle_timestamps(
+    row: &mut CsvRow<'_, impl Write>,
+    record: &ActionRecord,
+) -> io::Result<()> {
+    let timestamps = record.lifecycle_timestamps;
+    row.field_option_display(timestamps.source_event_ts)?;
+    row.field_option_display(timestamps.feed_receive_ts)?;
+    row.field_option_display(timestamps.packet_publish_ts)?;
+    row.field_option_display(timestamps.packet_receive_ts)?;
+    row.field_option_display(timestamps.decision_ts)?;
+    row.field_option_display(timestamps.action_enqueue_ts)?;
+    row.field_option_display(timestamps.rpc_submit_start_ts)?;
+    row.field_option_display(timestamps.rpc_submit_done_ts)?;
+    row.field_option_display(timestamps.receipt_poll_start_ts)
+}
+
+fn write_response_lifecycle_timestamps(
+    row: &mut CsvRow<'_, impl Write>,
+    timestamps: ResponseLifecycleTimestamps,
+) -> io::Result<()> {
+    row.field_option_display(timestamps.receipt_observed_ts)?;
+    row.field_option_display(timestamps.chain_block_ts)?;
+    row.field_option_display(timestamps.response_apply_ts)?;
+    row.field_option_display(timestamps.latest_market_data_source_ts_seen)?;
+    row.field_option_display(timestamps.latest_market_data_receive_ts_seen)
+}
+
 fn write_response_csv_row(
     row: &mut CsvRow<'_, impl Write>,
     record: &PostTradeResponseRecord,
@@ -595,9 +700,11 @@ fn write_response_csv_row(
             venue_order_id,
             transaction_hash,
             bbo,
+            timing,
         } => write_response_event_csv_row(
             row,
             *timestamp,
+            *timing,
             "accepted",
             *prod_strategy_id,
             client_order_id,
@@ -615,9 +722,11 @@ fn write_response_csv_row(
             reject_reason,
             transaction_hash,
             bbo,
+            timing,
         } => write_response_event_csv_row(
             row,
             *timestamp,
+            *timing,
             "rejected",
             *prod_strategy_id,
             client_order_id,
@@ -634,12 +743,14 @@ fn write_response_csv_row(
             client_order_id,
             transaction_hash,
             bbo,
+            timing,
         } => {
             let action = context.cancel_action(client_order_id);
             let venue_order_id = action.and_then(|action| action.venue_order_id.as_ref());
             write_response_event_csv_row(
                 row,
                 *timestamp,
+                *timing,
                 "cancel_accepted",
                 *prod_strategy_id,
                 client_order_id,
@@ -658,9 +769,11 @@ fn write_response_csv_row(
             reject_reason,
             transaction_hash,
             bbo,
+            timing,
         } => write_response_event_csv_row(
             row,
             *timestamp,
+            *timing,
             "cancel_rejected",
             *prod_strategy_id,
             client_order_id,
@@ -677,9 +790,11 @@ fn write_response_csv_row(
             client_order_id,
             transaction_hash,
             bbo,
+            timing,
         } => write_response_event_csv_row(
             row,
             *timestamp,
+            *timing,
             "modify_accepted",
             *prod_strategy_id,
             client_order_id,
@@ -697,9 +812,11 @@ fn write_response_csv_row(
             reject_reason,
             transaction_hash,
             bbo,
+            timing,
         } => write_response_event_csv_row(
             row,
             *timestamp,
+            *timing,
             "modify_rejected",
             *prod_strategy_id,
             client_order_id,
@@ -716,9 +833,11 @@ fn write_response_csv_row(
             client_order_id,
             transaction_hash,
             bbo,
+            timing,
         } => write_response_event_csv_row(
             row,
             *timestamp,
+            *timing,
             "expired",
             *prod_strategy_id,
             client_order_id,
@@ -731,6 +850,7 @@ fn write_response_csv_row(
         ),
         PostTradeResponseRecord::Fill(record) => {
             row.field_display(record.timestamp)?;
+            write_response_lifecycle_timestamps(row, record.response_lifecycle_timestamps)?;
             row.field_str("fill")?;
             row.empty_field()?;
             row.field_display_escaped(&record.strategy_id)?;
@@ -763,6 +883,7 @@ fn write_response_csv_row(
 fn write_response_event_csv_row(
     row: &mut CsvRow<'_, impl Write>,
     timestamp: Timestamp,
+    timing: ResponseLifecycleTimestamps,
     response_type: &str,
     prod_strategy_id: u64,
     client_order_id: &str,
@@ -775,6 +896,7 @@ fn write_response_event_csv_row(
 ) -> io::Result<()> {
     if let Some(action) = action {
         row.field_display(timestamp)?;
+        write_response_lifecycle_timestamps(row, timing)?;
         row.field_str(response_type)?;
         row.field_option_str(reject_reason)?;
         row.field_display_escaped(&action.strategy_id)?;
@@ -803,6 +925,7 @@ fn write_response_event_csv_row(
     }
 
     row.field_display(timestamp)?;
+    write_response_lifecycle_timestamps(row, timing)?;
     row.field_str(response_type)?;
     row.field_option_str(reject_reason)?;
     row.empty_field()?;
@@ -1046,7 +1169,10 @@ fn time_in_force_text(time_in_force: TimeInForce) -> &'static str {
 mod tests {
     use super::*;
     use crate::{BboRecord, PostTradeRecord};
-    use algo_mm_core::{ActorId, ClientOrderId, InstrumentId, SignalId, StrategyId, VenueOrderId};
+    use algo_mm_core::{
+        ActionLifecycleTimestamps, ActorId, ClientOrderId, InstrumentId,
+        ResponseLifecycleTimestamps, SignalId, StrategyId, VenueOrderId,
+    };
     use algo_mm_execution::SubmitOrderRequest;
 
     #[test]
@@ -1054,6 +1180,7 @@ mod tests {
         let mut writer = CsvPostTradeWriter::create_in_memory().unwrap();
         let action = ActionRecord {
             timestamp: 100,
+            lifecycle_timestamps: ActionLifecycleTimestamps::default(),
             strategy_id: StrategyId::from("Strategy:s"),
             prod_strategy_id: 42,
             actor_id: ActorId::from("Quoter:q"),
@@ -1154,25 +1281,27 @@ mod tests {
             .unwrap();
 
         let (actions, responses) = writer.into_strings();
-        assert!(actions.contains("timestamp,strategy_id,prod_strategy_id"));
-        assert!(actions.contains("100,Strategy:s,42,Quoter:q,Quoter,normal,submit"));
-        assert!(responses.contains("timestamp,response_type,response_detail,strategy_id"));
+        assert!(actions.contains("timestamp,source_event_ts,feed_receive_ts,packet_publish_ts"));
+        assert!(actions.contains("100,,,,,,,,,,Strategy:s,42,Quoter:q,Quoter,normal,submit"));
         assert!(
-            responses.contains("101,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit")
+            responses.contains("timestamp,receipt_observed_ts,chain_block_ts,response_apply_ts")
         );
-        assert!(responses.contains(
-            "101,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,0,Midpoint:fair,100,true,,,,"
-        ));
-        assert!(responses.contains(
-            "103,rejected,post_only_would_cross_resting_liquidity,Strategy:s,42,Quoter:q,Quoter,2,,0xrejected"
-        ));
-        assert!(responses.contains(
-            "105,cancel_rejected,unknown_simulated_order,Strategy:s,42,Quoter:q,Quoter,1,,0xcancel-rejected"
-        ));
         assert!(
             responses
-                .contains("106,cancel_accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xcancel")
+                .contains("101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit")
         );
+        assert!(responses.contains(
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,0,Midpoint:fair,100,true,,,,"
+        ));
+        assert!(responses.contains(
+            "103,,,,,,rejected,post_only_would_cross_resting_liquidity,Strategy:s,42,Quoter:q,Quoter,2,,0xrejected"
+        ));
+        assert!(responses.contains(
+            "105,,,,,,cancel_rejected,unknown_simulated_order,Strategy:s,42,Quoter:q,Quoter,1,,0xcancel-rejected"
+        ));
+        assert!(responses.contains(
+            "106,,,,,,cancel_accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xcancel"
+        ));
     }
 
     #[test]
@@ -1180,6 +1309,7 @@ mod tests {
         let mut writer = CsvPostTradeWriter::create_in_memory().unwrap();
         let action = ActionRecord {
             timestamp: 100,
+            lifecycle_timestamps: ActionLifecycleTimestamps::default(),
             strategy_id: StrategyId::from("Strategy:s"),
             prod_strategy_id: 42,
             actor_id: ActorId::from("Quoter:q"),
@@ -1225,14 +1355,86 @@ mod tests {
                     best_ask_price: Some(100.5),
                     best_ask_quantity: Some(19.0),
                 }),
+                timing: ResponseLifecycleTimestamps::default(),
             })
             .unwrap();
 
         let (_actions, responses) = writer.into_strings();
         assert!(responses.contains(
-            "101,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
+            "101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,0xsubmit,KURU.MONUSDC,buy,99.98,1000,1000,0,0,0,Midpoint:fair,100,true,,98.5,9,100.5,19"
         ));
         assert!(!responses.contains("99,10,101,20"));
+    }
+
+    #[test]
+    fn csv_writes_lifecycle_timestamps() {
+        let mut writer = CsvPostTradeWriter::create_in_memory().unwrap();
+        let action = ActionRecord {
+            timestamp: 100,
+            lifecycle_timestamps: ActionLifecycleTimestamps {
+                source_event_ts: Some(1),
+                feed_receive_ts: Some(2),
+                packet_publish_ts: Some(3),
+                packet_receive_ts: Some(4),
+                decision_ts: Some(5),
+                action_enqueue_ts: Some(6),
+                rpc_submit_start_ts: Some(7),
+                rpc_submit_done_ts: Some(8),
+                receipt_poll_start_ts: Some(9),
+            },
+            strategy_id: StrategyId::from("Strategy:s"),
+            prod_strategy_id: 42,
+            actor_id: ActorId::from("Quoter:q"),
+            actor_type: "Quoter".to_owned(),
+            strategy_mode: RecordStrategyMode::Normal,
+            action_type: ActionType::Submit,
+            trigger_type: ActionTriggerType::MarketData,
+            client_order_id: Some(ClientOrderId::from("Strategy:s|Quoter:q|buy|1")),
+            venue_order_id: None,
+            instrument: InstrumentId::from("KURU.MONUSDC"),
+            side: Side::Buy,
+            price: Some(99.98),
+            quantity: Some(1000.0),
+            order_type: Some(OrderType::Limit),
+            time_in_force: Some(TimeInForce::Gtc),
+            position_instr: 0.0,
+            strategy_position: 0.0,
+            fair_value_signal_id: SignalId::from("Midpoint:fair"),
+            fair_value: 100.0,
+            fair_value_is_valid: true,
+            bbo: BboRecord {
+                best_bid_price: Some(99.0),
+                best_bid_quantity: Some(10.0),
+                best_ask_price: Some(101.0),
+                best_ask_quantity: Some(20.0),
+            },
+            top_level_signals: Vec::new(),
+        };
+        let client_order_id = action.client_order_id.clone().unwrap().to_string();
+        writer
+            .write_record(PostTradeRecord::Action(action.clone()))
+            .unwrap();
+        writer
+            .write_response(&PostTradeResponseRecord::Accepted {
+                timestamp: 101,
+                prod_strategy_id: 42,
+                client_order_id,
+                venue_order_id: "venue-1".to_owned(),
+                transaction_hash: Some("0xsubmit".to_owned()),
+                bbo: None,
+                timing: ResponseLifecycleTimestamps {
+                    receipt_observed_ts: Some(10),
+                    chain_block_ts: Some(11),
+                    response_apply_ts: Some(12),
+                    latest_market_data_source_ts_seen: Some(13),
+                    latest_market_data_receive_ts_seen: Some(14),
+                },
+            })
+            .unwrap();
+
+        let (actions, responses) = writer.into_strings();
+        assert!(actions.contains("100,1,2,3,4,5,6,7,8,9,Strategy:s"));
+        assert!(responses.contains("101,10,11,12,13,14,accepted"));
     }
 
     impl CsvPostTradeWriter<Vec<u8>, Vec<u8>> {

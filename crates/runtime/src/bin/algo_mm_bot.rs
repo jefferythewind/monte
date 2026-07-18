@@ -1,12 +1,12 @@
 use algo_mm_config::RuntimeConfig;
-use algo_mm_core::{ClientOrderId, InstrumentId, VenueOrderId};
+use algo_mm_core::{ActionLifecycleTimestamps, ClientOrderId, InstrumentId, VenueOrderId};
 use algo_mm_engine::{
     BookSnapshot, ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataPacket,
     VenueEventLoop,
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, ModifyOrderRequest, OrderEvent,
-    SubmitOrderRequest,
+    SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
 use algo_mm_market_data::live_consume::{
     EnvelopeMeta, NatsClient, market_data_subject_for_instrument, parse_market_data_envelope,
@@ -471,6 +471,7 @@ fn run_shadow_live(
         else {
             continue;
         };
+        let packet_receive_ts = now_timestamp_ns();
         stats.messages += 1;
 
         match parse_market_data_envelope(&message.payload) {
@@ -479,7 +480,10 @@ fn run_shadow_live(
                 if let Some(packet) = envelope.packet {
                     stats.packets += 1;
                     let cycles = runtime
-                        .on_market_data_packet(packet)
+                        .on_market_data_packet(
+                            packet,
+                            action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+                        )
                         .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
                     stats.record_market_cycles(&cycles);
                     drain_shadow_venue(&mut runtime, &mut stats)?;
@@ -613,6 +617,7 @@ fn run_kuru_live(
             }
             Err(error) => return Err(CliError::Live(format!("{error:#}"))),
         };
+        let packet_receive_ts = now_timestamp_ns();
         stats.messages += 1;
 
         match parse_market_data_envelope(&message.payload) {
@@ -620,7 +625,10 @@ fn run_kuru_live(
                 stats.record_meta(&envelope.meta);
                 if let Some(packet) = envelope.packet {
                     stats.packets += 1;
-                    let cycles = match runtime.on_market_data_packet(packet) {
+                    let cycles = match runtime.on_market_data_packet(
+                        packet,
+                        action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+                    ) {
                         Ok(cycles) => cycles,
                         Err(error) => {
                             return Err(stop_kuru_live_after_error(
@@ -804,7 +812,8 @@ struct KuruLiveSafetyVenue<C> {
     inner: KuruExecutionVenue<C>,
     live_venue_order_ids: BTreeSet<VenueOrderId>,
     client_venue_order_ids: BTreeMap<ClientOrderId, VenueOrderId>,
-    pending_events: VecDeque<OrderEvent>,
+    pending_events: VecDeque<TimedOrderEvent>,
+    pending_action_lifecycle_timestamps: VecDeque<TimedActionLifecycle>,
 }
 
 impl<C> KuruLiveSafetyVenue<C> {
@@ -814,6 +823,7 @@ impl<C> KuruLiveSafetyVenue<C> {
             live_venue_order_ids: BTreeSet::new(),
             client_venue_order_ids: BTreeMap::new(),
             pending_events: VecDeque::new(),
+            pending_action_lifecycle_timestamps: VecDeque::new(),
         }
     }
 
@@ -872,10 +882,10 @@ impl<C> KuruLiveSafetyVenue<C> {
         }
     }
 
-    fn poll_events(&mut self) -> Vec<OrderEvent> {
+    fn poll_events(&mut self) -> Vec<TimedOrderEvent> {
         let events = self.pending_events.drain(..).collect::<Vec<_>>();
-        for event in events.iter() {
-            self.record_order_event(event);
+        for timed_event in events.iter() {
+            self.record_order_event(&timed_event.event);
         }
         events
     }
@@ -898,11 +908,18 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
                     request.client_order_id, venue_order_id
                 );
                 self.forget_client_order(&request.client_order_id);
-                self.pending_events.push_back(OrderEvent::Expired {
-                    timestamp: request.timestamp,
-                    client_order_id: request.client_order_id,
-                    transaction_hash: None,
-                });
+                let client_order_id = request.client_order_id.clone();
+                self.pending_events
+                    .push_back(TimedOrderEvent::untimed(OrderEvent::Expired {
+                        timestamp: request.timestamp,
+                        client_order_id: client_order_id.clone(),
+                        transaction_hash: None,
+                    }));
+                self.pending_action_lifecycle_timestamps
+                    .push_back(TimedActionLifecycle::new(
+                        client_order_id,
+                        ActionLifecycleTimestamps::default(),
+                    ));
                 return Ok(());
             }
         }
@@ -910,8 +927,28 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {
-        self.pending_events.extend(self.inner.poll());
+        self.poll_with_timing()
+            .into_iter()
+            .map(|timed_event| timed_event.event)
+            .collect()
+    }
+
+    fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
+        self.pending_events.extend(self.inner.poll_with_timing());
         self.poll_events()
+    }
+
+    fn defers_action_records_until_timing(&self) -> bool {
+        self.inner.defers_action_records_until_timing()
+    }
+
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        let mut actions = self
+            .pending_action_lifecycle_timestamps
+            .drain(..)
+            .collect::<Vec<_>>();
+        actions.extend(self.inner.poll_action_lifecycle_timestamps());
+        actions
     }
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {
@@ -1040,6 +1077,8 @@ impl KuruLiveRuntime {
             KuruLiveSafetyVenue::new(runner.venue),
             runner.post_trade_sink,
         );
+        let mut runner = runner;
+        runner.enable_wall_clock_lifecycle_timestamps();
         let clock_config = EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
             .map_err(RuntimeBuildError::from)?;
         let event_loop = VenueEventLoop::live(clock_config);
@@ -1058,10 +1097,12 @@ impl KuruLiveRuntime {
     fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
+        action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let (cycles, order_event_cycles) = {
             let mut handler = KuruLiveRuntimeLoopHandler {
                 runner: &mut self.runner,
+                action_lifecycle_timestamps,
                 cycles: Vec::new(),
                 order_event_cycles: Vec::new(),
             };
@@ -1211,6 +1252,19 @@ fn now_timestamp_ns() -> u64 {
         .min(u128::from(u64::MAX)) as u64
 }
 
+fn action_lifecycle_from_envelope(
+    meta: &EnvelopeMeta,
+    packet_receive_ts: u64,
+) -> ActionLifecycleTimestamps {
+    ActionLifecycleTimestamps {
+        source_event_ts: meta.event_ts_ns,
+        feed_receive_ts: meta.received_ts_ns,
+        packet_publish_ts: meta.published_ts_ns,
+        packet_receive_ts: Some(packet_receive_ts),
+        ..ActionLifecycleTimestamps::default()
+    }
+}
+
 fn strategy_id_for_config(config: &RuntimeConfig) -> Result<String, CliError> {
     config
         .strategy_id
@@ -1300,6 +1354,7 @@ fn record_action_diagnostics(
 
 struct KuruLiveRuntimeLoopHandler<'a> {
     runner: &'a mut KuruLiveRunner,
+    action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
     order_event_cycles: Vec<StrategyEngineOrderEventCycle>,
 }
@@ -1326,7 +1381,10 @@ impl EventLoopHandler for KuruLiveRuntimeLoopHandler<'_> {
         );
         self.cycles.push(
             self.runner
-                .on_market_data_packet(packet)
+                .on_market_data_packet_with_action_lifecycle(
+                    packet,
+                    self.action_lifecycle_timestamps,
+                )
                 .map_err(|error| CliError::Live(format!("{error:?}")))?,
         );
         Ok(())
@@ -1358,8 +1416,10 @@ impl ShadowRuntime {
         let event_loop = VenueEventLoop::live(EventLoopClockConfig::from_signal_configs(
             &config.strategy.signals,
         )?);
+        let mut runner = StrategyRunner::new(engine, ShadowExecutionVenue::default(), sink);
+        runner.enable_wall_clock_lifecycle_timestamps();
         Ok(Self {
-            runner: StrategyRunner::new(engine, ShadowExecutionVenue::default(), sink),
+            runner,
             event_loop,
             last_metrics: None,
             status_sequence: 0,
@@ -1372,10 +1432,12 @@ impl ShadowRuntime {
     fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
+        action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let cycles = {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
+                action_lifecycle_timestamps,
                 cycles: Vec::new(),
             };
             self.event_loop
@@ -1485,6 +1547,7 @@ impl ShadowRuntime {
 
 struct ShadowRuntimeLoopHandler<'a> {
     runner: &'a mut StrategyRunner<ShadowExecutionVenue, RuntimePostTradeSink>,
+    action_lifecycle_timestamps: ActionLifecycleTimestamps,
     cycles: Vec<StrategyEngineCycle>,
 }
 
@@ -1505,7 +1568,10 @@ impl EventLoopHandler for ShadowRuntimeLoopHandler<'_> {
     fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<(), Self::Error> {
         self.cycles.push(
             self.runner
-                .on_market_data_packet(packet)
+                .on_market_data_packet_with_action_lifecycle(
+                    packet,
+                    self.action_lifecycle_timestamps,
+                )
                 .map_err(runner_error)?,
         );
         Ok(())

@@ -1,9 +1,10 @@
 use algo_mm_core::{
-    ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
+    ActionLifecycleTimestamps, ClientOrderId, InstrumentId, OrderType, ResponseLifecycleTimestamps,
+    Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, ModifyOrderRequest,
-    OrderEvent, SubmitOrderRequest,
+    OrderEvent, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -304,6 +305,25 @@ pub enum KuruOrderEvent {
         client_order_id: ClientOrderId,
         transaction_hash: Option<String>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedKuruOrderEvent {
+    pub event: KuruOrderEvent,
+    pub timing: ResponseLifecycleTimestamps,
+}
+
+impl TimedKuruOrderEvent {
+    pub fn new(event: KuruOrderEvent, timing: ResponseLifecycleTimestamps) -> Self {
+        Self { event, timing }
+    }
+
+    pub fn untimed(event: KuruOrderEvent) -> Self {
+        Self {
+            event,
+            timing: ResponseLifecycleTimestamps::default(),
+        }
+    }
 }
 
 pub type KuruBookLevels = Vec<(String, String)>;
@@ -800,6 +820,18 @@ pub trait KuruExecutionClient {
     fn modify_order(&mut self, request: KuruModifyOrderRequest) -> Result<(), KuruClientError>;
     fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError>;
     fn poll_events(&mut self) -> Vec<KuruOrderEvent>;
+    fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
+        self.poll_events()
+            .into_iter()
+            .map(TimedKuruOrderEvent::untimed)
+            .collect()
+    }
+    fn defers_action_records_until_timing(&self) -> bool {
+        false
+    }
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        Vec::new()
+    }
     fn check_health(&mut self) -> Result<(), KuruClientError> {
         Ok(())
     }
@@ -930,6 +962,18 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
         self.inner.poll_events()
     }
 
+    fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
+        self.inner.poll_events_with_timing()
+    }
+
+    fn defers_action_records_until_timing(&self) -> bool {
+        self.inner.defers_action_records_until_timing()
+    }
+
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        self.inner.poll_action_lifecycle_timestamps()
+    }
+
     fn check_health(&mut self) -> Result<(), KuruClientError> {
         self.inner.check_health()
     }
@@ -999,6 +1043,8 @@ pub struct KuruTransactionLog {
 pub struct KuruTransactionReceipt {
     pub tx_hash: String,
     pub timestamp: Timestamp,
+    pub receipt_poll_start_ts: Timestamp,
+    pub chain_block_ts: Option<Timestamp>,
     pub success: bool,
     pub logs: Vec<KuruTransactionLog>,
 }
@@ -1201,6 +1247,14 @@ struct PendingKuruTransactionRequest {
 struct SubmittedKuruTransaction {
     tx_hash: String,
     pending: PendingKuruTransaction,
+    action_timing: ActionLifecycleTimestamps,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingSubmittedKuruTransaction {
+    pending: PendingKuruTransaction,
+    action_timing: ActionLifecycleTimestamps,
+    action_timing_sent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1212,7 +1266,8 @@ enum KuruAsyncSendCommand {
 pub struct KuruAsyncExecutionClient {
     params: KuruOrderBookParams,
     command_tx: mpsc::SyncSender<KuruAsyncSendCommand>,
-    event_rx: mpsc::Receiver<KuruOrderEvent>,
+    event_rx: mpsc::Receiver<TimedKuruOrderEvent>,
+    action_timing_rx: mpsc::Receiver<TimedActionLifecycle>,
     fatal_rx: mpsc::Receiver<KuruClientError>,
     _send_handle: JoinHandle<()>,
     _receipt_handle: JoinHandle<()>,
@@ -1224,6 +1279,7 @@ impl KuruAsyncExecutionClient {
         let (command_tx, command_rx) = mpsc::sync_channel(KURU_ASYNC_COMMAND_QUEUE_CAPACITY);
         let (submitted_tx, submitted_rx) = mpsc::channel();
         let (event_tx, event_rx) = mpsc::channel();
+        let (action_timing_tx, action_timing_rx) = mpsc::channel();
         let (fatal_tx, fatal_rx) = mpsc::channel();
         let receipt_params = params.clone();
         let send_fatal_tx = fatal_tx.clone();
@@ -1237,7 +1293,13 @@ impl KuruAsyncExecutionClient {
         let receipt_handle = thread::Builder::new()
             .name("kuru-receipt-poll".to_owned())
             .spawn(move || {
-                run_kuru_receipt_worker(receipt_client, receipt_params, submitted_rx, event_tx);
+                run_kuru_receipt_worker(
+                    receipt_client,
+                    receipt_params,
+                    submitted_rx,
+                    event_tx,
+                    action_timing_tx,
+                );
             })
             .expect("failed to spawn Kuru receipt poll worker");
 
@@ -1245,6 +1307,7 @@ impl KuruAsyncExecutionClient {
             params,
             command_tx,
             event_rx,
+            action_timing_rx,
             fatal_rx,
             _send_handle: send_handle,
             _receipt_handle: receipt_handle,
@@ -1389,6 +1452,13 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
     }
 
     fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
+        self.poll_events_with_timing()
+            .into_iter()
+            .map(|timed_event| timed_event.event)
+            .collect()
+    }
+
+    fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
         let mut events = Vec::new();
         loop {
             match self.event_rx.try_recv() {
@@ -1398,6 +1468,22 @@ impl KuruExecutionClient for KuruAsyncExecutionClient {
             }
         }
         events
+    }
+
+    fn defers_action_records_until_timing(&self) -> bool {
+        true
+    }
+
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        let mut actions = Vec::new();
+        loop {
+            match self.action_timing_rx.try_recv() {
+                Ok(action) => actions.push(action),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => break,
+            }
+        }
+        actions
     }
 
     fn check_health(&mut self) -> Result<(), KuruClientError> {
@@ -1439,12 +1525,19 @@ fn send_kuru_transaction_with_nonce_retry(
     fatal_tx: &mpsc::Sender<KuruClientError>,
 ) {
     loop {
+        let rpc_submit_start_ts = now_timestamp_ns();
         match client.send_transaction_untracked(request.request.clone()) {
             Ok(submitted) => {
+                let rpc_submit_done_ts = now_timestamp_ns();
                 if submitted_tx
                     .send(SubmittedKuruTransaction {
                         tx_hash: submitted.tx_hash,
                         pending: request.pending,
+                        action_timing: ActionLifecycleTimestamps {
+                            rpc_submit_start_ts: Some(rpc_submit_start_ts),
+                            rpc_submit_done_ts: Some(rpc_submit_done_ts),
+                            ..ActionLifecycleTimestamps::default()
+                        },
                     })
                     .is_err()
                 {
@@ -1479,7 +1572,8 @@ fn run_kuru_receipt_worker(
     client: KuruRpcReceiptClient,
     params: KuruOrderBookParams,
     submitted_rx: mpsc::Receiver<SubmittedKuruTransaction>,
-    event_tx: mpsc::Sender<KuruOrderEvent>,
+    event_tx: mpsc::Sender<TimedKuruOrderEvent>,
+    action_timing_tx: mpsc::Sender<TimedActionLifecycle>,
 ) {
     let mut pending_by_hash = BTreeMap::new();
     let mut pending_hashes = VecDeque::new();
@@ -1499,7 +1593,14 @@ fn run_kuru_receipt_worker(
             match submitted_rx.recv_timeout(KURU_ASYNC_RECEIPT_POLL_INTERVAL) {
                 Ok(submitted) => {
                     pending_hashes.push_back(submitted.tx_hash.clone());
-                    pending_by_hash.insert(submitted.tx_hash, submitted.pending);
+                    pending_by_hash.insert(
+                        submitted.tx_hash,
+                        PendingSubmittedKuruTransaction {
+                            pending: submitted.pending,
+                            action_timing: submitted.action_timing,
+                            action_timing_sent: false,
+                        },
+                    );
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => submitted_disconnected = true,
@@ -1515,11 +1616,36 @@ fn run_kuru_receipt_worker(
             if !pending_by_hash.contains_key(&tx_hash) {
                 continue;
             }
-            match client.transaction_receipt(&tx_hash) {
+            let receipt_poll_start_ts = now_timestamp_ns();
+            if let Some(pending) = pending_by_hash.get_mut(&tx_hash) {
+                if !pending.action_timing_sent {
+                    let mut action_timing = pending.action_timing;
+                    action_timing.receipt_poll_start_ts = Some(receipt_poll_start_ts);
+                    if action_timing_tx
+                        .send(TimedActionLifecycle::new(
+                            pending.pending.client_order_id.clone(),
+                            action_timing,
+                        ))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    pending.action_timing_sent = true;
+                }
+            }
+            match client.transaction_receipt(&tx_hash, receipt_poll_start_ts) {
                 Ok(Some(receipt)) => {
                     if let Some(pending) = pending_by_hash.remove(&tx_hash) {
-                        for event in events_for_kuru_receipt(&pending, &receipt, &params) {
-                            if event_tx.send(event).is_err() {
+                        let timing = ResponseLifecycleTimestamps {
+                            receipt_observed_ts: Some(receipt.timestamp),
+                            chain_block_ts: receipt.chain_block_ts,
+                            ..ResponseLifecycleTimestamps::default()
+                        };
+                        for event in events_for_kuru_receipt(&pending.pending, &receipt, &params) {
+                            if event_tx
+                                .send(TimedKuruOrderEvent::new(event, timing))
+                                .is_err()
+                            {
                                 return;
                             }
                         }
@@ -1539,7 +1665,7 @@ fn run_kuru_receipt_worker(
 
 fn drain_submitted_kuru_transactions(
     submitted_rx: &mpsc::Receiver<SubmittedKuruTransaction>,
-    pending_by_hash: &mut BTreeMap<String, PendingKuruTransaction>,
+    pending_by_hash: &mut BTreeMap<String, PendingSubmittedKuruTransaction>,
     pending_hashes: &mut VecDeque<String>,
     submitted_disconnected: &mut bool,
 ) {
@@ -1547,7 +1673,14 @@ fn drain_submitted_kuru_transactions(
         match submitted_rx.try_recv() {
             Ok(submitted) => {
                 pending_hashes.push_back(submitted.tx_hash.clone());
-                pending_by_hash.insert(submitted.tx_hash, submitted.pending);
+                pending_by_hash.insert(
+                    submitted.tx_hash,
+                    PendingSubmittedKuruTransaction {
+                        pending: submitted.pending,
+                        action_timing: submitted.action_timing,
+                        action_timing_sent: false,
+                    },
+                );
             }
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -1798,6 +1931,22 @@ impl KuruRpcTransactionClient {
         parse_hex_u128(&self.rpc::<String>(method, params)?)
     }
 
+    fn block_timestamp_ns(
+        &self,
+        block_number: Option<&str>,
+    ) -> Result<Option<Timestamp>, KuruClientError> {
+        let Some(block_number) = block_number else {
+            return Ok(None);
+        };
+        let Some(block) = self
+            .rpc_nullable::<KuruRpcBlock>("eth_getBlockByNumber", json!([block_number, false]))?
+        else {
+            return Ok(None);
+        };
+        let seconds = parse_hex_u64(&block.timestamp)?;
+        Ok(seconds.checked_mul(1_000_000_000))
+    }
+
     fn rpc<T: for<'de> Deserialize<'de>>(
         &self,
         method: &str,
@@ -1929,11 +2078,23 @@ impl KuruTransactionClient for KuruRpcTransactionClient {
             let Some(tx_hash) = self.pending_receipts.pop_front() else {
                 break;
             };
+            let receipt_poll_start_ts = now_timestamp_ns();
             match self.rpc_nullable::<KuruRpcTransactionReceipt>(
                 "eth_getTransactionReceipt",
                 json!([tx_hash]),
             ) {
-                Ok(Some(receipt)) => receipts.push(receipt.into_kuru_receipt()),
+                Ok(Some(receipt)) => {
+                    let receipt_observed_ts = now_timestamp_ns();
+                    let chain_block_ts = self
+                        .block_timestamp_ns(receipt.block_number.as_deref())
+                        .ok()
+                        .flatten();
+                    receipts.push(receipt.into_kuru_receipt(
+                        receipt_poll_start_ts,
+                        receipt_observed_ts,
+                        chain_block_ts,
+                    ));
+                }
                 Ok(None) => self.pending_receipts.push_back(tx_hash),
                 Err(error) => {
                     eprintln!("failed to poll Kuru receipt for {tx_hash}: {error}");
@@ -1967,12 +2128,38 @@ impl KuruRpcReceiptClient {
     fn transaction_receipt(
         &self,
         tx_hash: &str,
+        receipt_poll_start_ts: Timestamp,
     ) -> Result<Option<KuruTransactionReceipt>, KuruClientError> {
-        self.rpc_nullable::<KuruRpcTransactionReceipt>(
+        let receipt = self.rpc_nullable::<KuruRpcTransactionReceipt>(
             "eth_getTransactionReceipt",
             json!([tx_hash]),
-        )
-        .map(|receipt| receipt.map(KuruRpcTransactionReceipt::into_kuru_receipt))
+        )?;
+        let Some(receipt) = receipt else {
+            return Ok(None);
+        };
+        let receipt_observed_ts = now_timestamp_ns();
+        let chain_block_ts = self.block_timestamp_ns(receipt.block_number.as_deref())?;
+        Ok(Some(receipt.into_kuru_receipt(
+            receipt_poll_start_ts,
+            receipt_observed_ts,
+            chain_block_ts,
+        )))
+    }
+
+    fn block_timestamp_ns(
+        &self,
+        block_number: Option<&str>,
+    ) -> Result<Option<Timestamp>, KuruClientError> {
+        let Some(block_number) = block_number else {
+            return Ok(None);
+        };
+        let Some(block) = self
+            .rpc_nullable::<KuruRpcBlock>("eth_getBlockByNumber", json!([block_number, false]))?
+        else {
+            return Ok(None);
+        };
+        let seconds = parse_hex_u64(&block.timestamp)?;
+        Ok(seconds.checked_mul(1_000_000_000))
     }
 
     fn rpc_nullable<T: for<'de> Deserialize<'de>>(
@@ -2031,14 +2218,28 @@ struct KuruRpcError {
 struct KuruRpcTransactionReceipt {
     transaction_hash: String,
     status: String,
+    #[serde(rename = "blockNumber")]
+    block_number: Option<String>,
     logs: Vec<KuruRpcLog>,
 }
 
+#[derive(Deserialize)]
+struct KuruRpcBlock {
+    timestamp: String,
+}
+
 impl KuruRpcTransactionReceipt {
-    fn into_kuru_receipt(self) -> KuruTransactionReceipt {
+    fn into_kuru_receipt(
+        self,
+        receipt_poll_start_ts: Timestamp,
+        receipt_observed_ts: Timestamp,
+        chain_block_ts: Option<Timestamp>,
+    ) -> KuruTransactionReceipt {
         KuruTransactionReceipt {
             tx_hash: self.transaction_hash,
-            timestamp: now_timestamp_ns(),
+            timestamp: receipt_observed_ts,
+            receipt_poll_start_ts,
+            chain_block_ts,
             success: self.status == "0x1",
             logs: self
                 .logs
@@ -2819,9 +3020,30 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {
-        self.pending_events
-            .extend(self.client.poll_events().into_iter().map(OrderEvent::from));
-        self.pending_events.drain(..).collect()
+        self.poll_with_timing()
+            .into_iter()
+            .map(|timed_event| timed_event.event)
+            .collect()
+    }
+
+    fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
+        let pending_events = self.pending_events.drain(..).map(TimedOrderEvent::untimed);
+        let client_events = self
+            .client
+            .poll_events_with_timing()
+            .into_iter()
+            .map(|timed_event| {
+                TimedOrderEvent::new(OrderEvent::from(timed_event.event), timed_event.timing)
+            });
+        pending_events.chain(client_events).collect()
+    }
+
+    fn defers_action_records_until_timing(&self) -> bool {
+        self.client.defers_action_records_until_timing()
+    }
+
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        self.client.poll_action_lifecycle_timestamps()
     }
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {
@@ -3711,6 +3933,8 @@ mod tests {
             .push_receipt(KuruTransactionReceipt {
                 tx_hash: "0xtx1".to_owned(),
                 timestamp: 300,
+                receipt_poll_start_ts: 250,
+                chain_block_ts: None,
                 success: true,
                 logs: vec![order_created_log(42)],
             });
@@ -3739,6 +3963,8 @@ mod tests {
             .push_receipt(KuruTransactionReceipt {
                 tx_hash: "0xtx1".to_owned(),
                 timestamp: 300,
+                receipt_poll_start_ts: 250,
+                chain_block_ts: None,
                 success: true,
                 logs: vec![
                     order_created_log(42),
@@ -3781,6 +4007,8 @@ mod tests {
             .push_receipt(KuruTransactionReceipt {
                 tx_hash: "0xtx1".to_owned(),
                 timestamp: 300,
+                receipt_poll_start_ts: 250,
+                chain_block_ts: None,
                 success: false,
                 logs: Vec::new(),
             });

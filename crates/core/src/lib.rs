@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 macro_rules! id_type {
     ($name:ident) => {
@@ -49,6 +50,36 @@ id_type!(VenueOrderId);
 
 /// Event timestamp in nanoseconds since the Unix epoch.
 pub type Timestamp = u64;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActionLifecycleTimestamps {
+    pub source_event_ts: Option<Timestamp>,
+    pub feed_receive_ts: Option<Timestamp>,
+    pub packet_publish_ts: Option<Timestamp>,
+    pub packet_receive_ts: Option<Timestamp>,
+    pub decision_ts: Option<Timestamp>,
+    pub action_enqueue_ts: Option<Timestamp>,
+    pub rpc_submit_start_ts: Option<Timestamp>,
+    pub rpc_submit_done_ts: Option<Timestamp>,
+    pub receipt_poll_start_ts: Option<Timestamp>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResponseLifecycleTimestamps {
+    pub receipt_observed_ts: Option<Timestamp>,
+    pub chain_block_ts: Option<Timestamp>,
+    pub response_apply_ts: Option<Timestamp>,
+    pub latest_market_data_source_ts_seen: Option<Timestamp>,
+    pub latest_market_data_receive_ts_seen: Option<Timestamp>,
+}
+
+pub fn wall_timestamp_ns() -> Timestamp {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is before Unix epoch")
+        .as_nanos()
+        .min(u128::from(Timestamp::MAX)) as Timestamp
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

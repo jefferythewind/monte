@@ -1,7 +1,10 @@
 use crate::{MarketDataPacket, StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle};
-use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
+use algo_mm_core::{
+    ActionLifecycleTimestamps, BookEvent, ClientOrderId, InstrumentId, ResponseLifecycleTimestamps,
+    SignalId, Timestamp, wall_timestamp_ns,
+};
 use algo_mm_execution::{
-    ExecutionError, ExecutionVenue, OrderEvent, OrderManagerError, OrderRequest,
+    ExecutionError, ExecutionVenue, OrderEvent, OrderManagerError, OrderRequest, TimedOrderEvent,
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, PostTradeSink};
@@ -12,6 +15,11 @@ pub struct StrategyRunner<V, S> {
     pub engine: StrategyEngine,
     pub venue: V,
     pub post_trade_sink: S,
+    wall_clock_lifecycle_timestamps: bool,
+    current_action_lifecycle_timestamps: ActionLifecycleTimestamps,
+    latest_market_data_source_ts_seen: Option<Timestamp>,
+    latest_market_data_receive_ts_seen: Option<Timestamp>,
+    pending_action_records: BTreeMap<ClientOrderId, ActionRecord>,
 }
 
 #[derive(Debug)]
@@ -43,7 +51,16 @@ where
             engine,
             venue,
             post_trade_sink,
+            wall_clock_lifecycle_timestamps: false,
+            current_action_lifecycle_timestamps: ActionLifecycleTimestamps::default(),
+            latest_market_data_source_ts_seen: None,
+            latest_market_data_receive_ts_seen: None,
+            pending_action_records: BTreeMap::new(),
         }
+    }
+
+    pub fn enable_wall_clock_lifecycle_timestamps(&mut self) {
+        self.wall_clock_lifecycle_timestamps = true;
     }
 
     pub fn on_book_update(
@@ -73,6 +90,24 @@ where
         let cycle = self.engine.on_market_data_packet(packet)?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
+    }
+
+    pub fn on_market_data_packet_with_action_lifecycle(
+        &mut self,
+        packet: MarketDataPacket,
+        lifecycle_timestamps: ActionLifecycleTimestamps,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let previous = self.current_action_lifecycle_timestamps;
+        self.current_action_lifecycle_timestamps = lifecycle_timestamps;
+        self.latest_market_data_source_ts_seen = lifecycle_timestamps
+            .source_event_ts
+            .or(self.latest_market_data_source_ts_seen);
+        self.latest_market_data_receive_ts_seen = lifecycle_timestamps
+            .packet_receive_ts
+            .or(self.latest_market_data_receive_ts_seen);
+        let result = self.on_market_data_packet(packet);
+        self.current_action_lifecycle_timestamps = previous;
+        result
     }
 
     pub fn on_market_data_packet_with_start_time(
@@ -176,8 +211,10 @@ where
             fair_values,
             books,
         )?;
-        self.send_requests(&cycle.order_requests[prior_order_request_count..])?;
-        self.write_action_records(&cycle.action_records[prior_action_record_count..])?;
+        self.send_requests_and_write_action_records(
+            &cycle.order_requests[prior_order_request_count..],
+            &cycle.action_records[prior_action_record_count..],
+        )?;
         Ok(())
     }
 
@@ -212,14 +249,42 @@ where
         Ok(cycle)
     }
 
+    fn on_timed_order_event(
+        &mut self,
+        timed_event: TimedOrderEvent,
+    ) -> Result<StrategyEngineOrderEventCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.on_order_event(timed_event.event)?;
+        let timing = self.complete_response_timing(timed_event.timing);
+        self.handle_order_event_cycle_outputs_with_timing(&cycle, timing)?;
+        Ok(cycle)
+    }
+
+    fn on_timed_order_event_with_context(
+        &mut self,
+        timed_event: TimedOrderEvent,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Result<StrategyEngineOrderEventCycle, StrategyRunnerError<S::Error>> {
+        let cycle =
+            self.engine
+                .on_order_event_with_context(timed_event.event, fair_values, books)?;
+        let timing = self.complete_response_timing(timed_event.timing);
+        self.handle_order_event_cycle_outputs_with_timing(&cycle, timing)?;
+        Ok(cycle)
+    }
+
     pub fn poll_venue(
         &mut self,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
         self.venue.check_health()?;
+        self.write_ready_deferred_action_records()?;
         let mut cycles = Vec::new();
-        for event in self.venue.poll() {
-            cycles.push(self.on_order_event(event)?);
+        let timed_events = self.venue.poll_with_timing();
+        self.write_ready_deferred_action_records()?;
+        for timed_event in timed_events {
+            cycles.push(self.on_timed_order_event(timed_event)?);
         }
+        self.write_ready_deferred_action_records()?;
         self.venue.check_health()?;
         Ok(cycles)
     }
@@ -230,10 +295,14 @@ where
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
         self.venue.check_health()?;
+        self.write_ready_deferred_action_records()?;
         let mut cycles = Vec::new();
-        for event in self.venue.poll() {
-            cycles.push(self.on_order_event_with_context(event, fair_values, books)?);
+        let timed_events = self.venue.poll_with_timing();
+        self.write_ready_deferred_action_records()?;
+        for timed_event in timed_events {
+            cycles.push(self.on_timed_order_event_with_context(timed_event, fair_values, books)?);
         }
+        self.write_ready_deferred_action_records()?;
         self.venue.check_health()?;
         Ok(cycles)
     }
@@ -242,8 +311,7 @@ where
         &mut self,
         cycle: &StrategyEngineCycle,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
-        self.send_requests(&cycle.order_requests)?;
-        self.write_action_records(&cycle.action_records)?;
+        self.send_requests_and_write_action_records(&cycle.order_requests, &cycle.action_records)?;
         Ok(())
     }
 
@@ -251,34 +319,113 @@ where
         &mut self,
         cycle: &StrategyEngineOrderEventCycle,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
-        if let Some(fill_record) = &cycle.fill_record {
+        let timing = self.complete_response_timing(ResponseLifecycleTimestamps::default());
+        self.handle_order_event_cycle_outputs_with_timing(cycle, timing)
+    }
+
+    fn handle_order_event_cycle_outputs_with_timing(
+        &mut self,
+        cycle: &StrategyEngineOrderEventCycle,
+        response_timing: ResponseLifecycleTimestamps,
+    ) -> Result<(), StrategyRunnerError<S::Error>> {
+        let timed_fill_record = cycle.fill_record.as_ref().map(|record| {
+            let mut record = record.clone();
+            record.response_lifecycle_timestamps = response_timing;
+            record
+        });
+        if let Some(fill_record) = &timed_fill_record {
             self.post_trade_sink
                 .write_fill(fill_record.clone())
                 .map_err(StrategyRunnerError::PostTrade)?;
         }
         if let Some(event) = cycle.response_order_event.as_ref() {
             self.post_trade_sink
-                .write_order_response_with_bbo(
+                .write_order_response_with_timing(
                     event,
-                    cycle.fill_record.as_ref(),
+                    timed_fill_record.as_ref(),
                     self.engine.prod_strategy_id,
                     cycle.response_bbo,
+                    response_timing,
                 )
                 .map_err(StrategyRunnerError::PostTrade)?;
         }
-        self.send_requests(&cycle.order_requests)?;
-        self.write_action_records(&cycle.action_records)?;
+        self.send_requests_and_write_action_records(&cycle.order_requests, &cycle.action_records)?;
         Ok(())
     }
 
-    fn send_requests(
+    fn send_requests_and_write_action_records(
         &mut self,
         requests: &[OrderRequest],
+        records: &[ActionRecord],
     ) -> Result<(), StrategyRunnerError<S::Error>> {
+        let mut records = records.to_vec();
+        if self.wall_clock_lifecycle_timestamps
+            || self.current_action_lifecycle_timestamps != ActionLifecycleTimestamps::default()
+        {
+            let decision_ts = wall_timestamp_ns();
+            for record in &mut records {
+                record.lifecycle_timestamps = self.current_action_lifecycle_timestamps;
+                record.lifecycle_timestamps.decision_ts = Some(decision_ts);
+            }
+        }
+        let defer_action_records = self.venue.defers_action_records_until_timing();
         for request in requests {
-            self.venue.send(request.clone())?;
+            if let Some(record) = records
+                .iter_mut()
+                .find(|record| record.client_order_id.as_ref() == Some(request.client_order_id()))
+            {
+                if self.wall_clock_lifecycle_timestamps {
+                    record.lifecycle_timestamps.action_enqueue_ts = Some(wall_timestamp_ns());
+                }
+                if defer_action_records {
+                    if let Some(client_order_id) = record.client_order_id.clone() {
+                        self.pending_action_records
+                            .insert(client_order_id, record.clone());
+                    }
+                }
+            }
+            if let Err(error) = self.venue.send(request.clone()) {
+                self.pending_action_records
+                    .remove(request.client_order_id());
+                return Err(error.into());
+            }
+        }
+        if defer_action_records {
+            self.write_ready_deferred_action_records()?;
+        } else {
+            self.write_action_records(&records)?;
         }
         Ok(())
+    }
+
+    fn write_ready_deferred_action_records(&mut self) -> Result<(), StrategyRunnerError<S::Error>> {
+        let mut ready_records = Vec::new();
+        for timed_action in self.venue.poll_action_lifecycle_timestamps() {
+            let Some(mut record) = self
+                .pending_action_records
+                .remove(&timed_action.client_order_id)
+            else {
+                continue;
+            };
+            merge_action_lifecycle_timestamps(
+                &mut record.lifecycle_timestamps,
+                timed_action.timing,
+            );
+            ready_records.push(record);
+        }
+        self.write_action_records(&ready_records)
+    }
+
+    fn complete_response_timing(
+        &self,
+        mut timing: ResponseLifecycleTimestamps,
+    ) -> ResponseLifecycleTimestamps {
+        if self.wall_clock_lifecycle_timestamps {
+            timing.response_apply_ts = Some(wall_timestamp_ns());
+        }
+        timing.latest_market_data_source_ts_seen = self.latest_market_data_source_ts_seen;
+        timing.latest_market_data_receive_ts_seen = self.latest_market_data_receive_ts_seen;
+        timing
     }
 
     fn write_action_records(
@@ -291,5 +438,38 @@ where
                 .map_err(StrategyRunnerError::PostTrade)?;
         }
         Ok(())
+    }
+}
+
+fn merge_action_lifecycle_timestamps(
+    target: &mut ActionLifecycleTimestamps,
+    source: ActionLifecycleTimestamps,
+) {
+    if source.source_event_ts.is_some() {
+        target.source_event_ts = source.source_event_ts;
+    }
+    if source.feed_receive_ts.is_some() {
+        target.feed_receive_ts = source.feed_receive_ts;
+    }
+    if source.packet_publish_ts.is_some() {
+        target.packet_publish_ts = source.packet_publish_ts;
+    }
+    if source.packet_receive_ts.is_some() {
+        target.packet_receive_ts = source.packet_receive_ts;
+    }
+    if source.decision_ts.is_some() {
+        target.decision_ts = source.decision_ts;
+    }
+    if source.action_enqueue_ts.is_some() {
+        target.action_enqueue_ts = source.action_enqueue_ts;
+    }
+    if source.rpc_submit_start_ts.is_some() {
+        target.rpc_submit_start_ts = source.rpc_submit_start_ts;
+    }
+    if source.rpc_submit_done_ts.is_some() {
+        target.rpc_submit_done_ts = source.rpc_submit_done_ts;
+    }
+    if source.receipt_poll_start_ts.is_some() {
+        target.receipt_poll_start_ts = source.receipt_poll_start_ts;
     }
 }

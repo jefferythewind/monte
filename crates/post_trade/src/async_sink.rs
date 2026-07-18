@@ -1,4 +1,5 @@
 use crate::{BboRecord, FillRecord, PostTradeRecord, PostTradeSink};
+use algo_mm_core::ResponseLifecycleTimestamps;
 use algo_mm_execution::OrderEvent;
 use std::convert::Infallible;
 use std::fmt;
@@ -110,6 +111,7 @@ where
             fill_record: fill_record.cloned(),
             prod_strategy_id,
             bbo: None,
+            timing: ResponseLifecycleTimestamps::default(),
         });
         Ok(())
     }
@@ -126,6 +128,25 @@ where
             fill_record: fill_record.cloned(),
             prod_strategy_id,
             bbo,
+            timing: ResponseLifecycleTimestamps::default(),
+        });
+        Ok(())
+    }
+
+    fn write_order_response_with_timing(
+        &mut self,
+        event: &OrderEvent,
+        fill_record: Option<&FillRecord>,
+        prod_strategy_id: u64,
+        bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
+    ) -> Result<(), Self::Error> {
+        self.enqueue(PostTradeWriteCommand::OrderResponse {
+            event: event.clone(),
+            fill_record: fill_record.cloned(),
+            prod_strategy_id,
+            bbo,
+            timing,
         });
         Ok(())
     }
@@ -147,6 +168,7 @@ enum PostTradeWriteCommand {
         fill_record: Option<FillRecord>,
         prod_strategy_id: u64,
         bbo: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
     },
 }
 
@@ -166,11 +188,13 @@ fn run_writer<S>(
                 fill_record,
                 prod_strategy_id,
                 bbo,
-            } => sink.write_order_response_with_bbo(
+                timing,
+            } => sink.write_order_response_with_timing(
                 &event,
                 fill_record.as_ref(),
                 prod_strategy_id,
                 bbo,
+                timing,
             ),
         };
         if let Err(error) = result {
@@ -185,7 +209,8 @@ mod tests {
     use super::*;
     use crate::{ActionRecord, ActionTriggerType, ActionType, BboRecord, RecordStrategyMode};
     use algo_mm_core::{
-        ActorId, ClientOrderId, InstrumentId, OrderType, Side, SignalId, StrategyId, TimeInForce,
+        ActionLifecycleTimestamps, ActorId, ClientOrderId, InstrumentId, OrderType, Side, SignalId,
+        StrategyId, TimeInForce,
     };
     use std::sync::{Arc, Condvar, Mutex};
 
@@ -200,6 +225,7 @@ mod tests {
         async_sink
             .write_action(ActionRecord {
                 timestamp: 100,
+                lifecycle_timestamps: ActionLifecycleTimestamps::default(),
                 strategy_id: StrategyId::from("Strategy:s"),
                 prod_strategy_id: 42,
                 actor_id: ActorId::from("Quoter:q"),
@@ -322,6 +348,7 @@ mod tests {
     fn action() -> ActionRecord {
         ActionRecord {
             timestamp: 100,
+            lifecycle_timestamps: ActionLifecycleTimestamps::default(),
             strategy_id: StrategyId::from("Strategy:s"),
             prod_strategy_id: 42,
             actor_id: ActorId::from("Quoter:q"),

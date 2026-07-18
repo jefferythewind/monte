@@ -9,8 +9,8 @@ pub use csv::{
 
 use algo_mm_actors::StrategyMode;
 use algo_mm_core::{
-    ActorId, BookEvent, ClientOrderId, InstrumentId, OrderType, Side, SignalId, StrategyId,
-    TimeInForce, Timestamp, VenueOrderId,
+    ActionLifecycleTimestamps, ActorId, BookEvent, ClientOrderId, InstrumentId, OrderType,
+    ResponseLifecycleTimestamps, Side, SignalId, StrategyId, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{FillLiquidity, LiveOrder, OrderEvent, OrderRequest};
 use algo_mm_valuation::SignalSnapshot;
@@ -170,6 +170,8 @@ impl DecisionContextRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActionRecord {
     pub timestamp: Timestamp,
+    #[serde(default)]
+    pub lifecycle_timestamps: ActionLifecycleTimestamps,
     pub strategy_id: StrategyId,
     pub prod_strategy_id: u64,
     pub actor_id: ActorId,
@@ -229,6 +231,7 @@ impl ActionRecord {
         match request {
             OrderRequest::Submit(request) => Self {
                 timestamp: request.timestamp,
+                lifecycle_timestamps: ActionLifecycleTimestamps::default(),
                 strategy_id: context.strategy_id,
                 prod_strategy_id: context.prod_strategy_id,
                 actor_id: request.actor_id.clone(),
@@ -263,6 +266,7 @@ impl ActionRecord {
                 let time_in_force = live_order.map(|order| order.time_in_force);
                 Self {
                     timestamp: request.timestamp,
+                    lifecycle_timestamps: ActionLifecycleTimestamps::default(),
                     strategy_id: context.strategy_id,
                     prod_strategy_id: context.prod_strategy_id,
                     actor_id: request.actor_id.clone(),
@@ -289,6 +293,7 @@ impl ActionRecord {
             }
             OrderRequest::Modify(request) => Self {
                 timestamp: request.timestamp,
+                lifecycle_timestamps: ActionLifecycleTimestamps::default(),
                 strategy_id: context.strategy_id,
                 prod_strategy_id: context.prod_strategy_id,
                 actor_id: request.actor_id.clone(),
@@ -319,6 +324,8 @@ impl ActionRecord {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FillRecord {
     pub timestamp: Timestamp,
+    #[serde(default)]
+    pub response_lifecycle_timestamps: ResponseLifecycleTimestamps,
     pub strategy_id: StrategyId,
     pub prod_strategy_id: u64,
     pub actor_id: ActorId,
@@ -364,6 +371,7 @@ impl FillRecord {
 
         Some(Self {
             timestamp: *timestamp,
+            response_lifecycle_timestamps: ResponseLifecycleTimestamps::default(),
             strategy_id: context.strategy_id,
             prod_strategy_id: context.prod_strategy_id,
             actor_id: order.actor_id.clone(),
@@ -447,6 +455,17 @@ pub trait PostTradeSink {
         _bbo: Option<BboRecord>,
     ) -> Result<(), Self::Error> {
         self.write_order_response(event, fill_record, prod_strategy_id)
+    }
+
+    fn write_order_response_with_timing(
+        &mut self,
+        event: &OrderEvent,
+        fill_record: Option<&FillRecord>,
+        prod_strategy_id: u64,
+        bbo: Option<BboRecord>,
+        _timing: ResponseLifecycleTimestamps,
+    ) -> Result<(), Self::Error> {
+        self.write_order_response_with_bbo(event, fill_record, prod_strategy_id, bbo)
     }
 }
 

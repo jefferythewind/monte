@@ -14,7 +14,9 @@ pub use request::{
     CancelOrderRequest, GenericCancel, GenericModify, GenericOrder, ModifyOrderRequest,
     OrderRequest, SubmitOrderRequest,
 };
-pub use venue::{ExecutionVenue, Gateway, RecordingExecutionVenue};
+pub use venue::{
+    ExecutionVenue, Gateway, RecordingExecutionVenue, TimedActionLifecycle, TimedOrderEvent,
+};
 
 #[cfg(test)]
 mod tests;

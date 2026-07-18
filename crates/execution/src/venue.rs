@@ -2,14 +2,62 @@ use crate::{
     CancelOrderRequest, ExecutionError, GenericCancel, GenericModify, GenericOrder,
     ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest,
 };
-use algo_mm_core::Timestamp;
+use algo_mm_core::{
+    ActionLifecycleTimestamps, ClientOrderId, ResponseLifecycleTimestamps, Timestamp,
+};
 use std::collections::VecDeque;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedOrderEvent {
+    pub event: OrderEvent,
+    pub timing: ResponseLifecycleTimestamps,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimedActionLifecycle {
+    pub client_order_id: ClientOrderId,
+    pub timing: ActionLifecycleTimestamps,
+}
+
+impl TimedActionLifecycle {
+    pub fn new(client_order_id: ClientOrderId, timing: ActionLifecycleTimestamps) -> Self {
+        Self {
+            client_order_id,
+            timing,
+        }
+    }
+}
+
+impl TimedOrderEvent {
+    pub fn new(event: OrderEvent, timing: ResponseLifecycleTimestamps) -> Self {
+        Self { event, timing }
+    }
+
+    pub fn untimed(event: OrderEvent) -> Self {
+        Self {
+            event,
+            timing: ResponseLifecycleTimestamps::default(),
+        }
+    }
+}
 
 pub trait ExecutionVenue {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError>;
     fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError>;
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError>;
     fn poll(&mut self) -> Vec<OrderEvent>;
+    fn poll_with_timing(&mut self) -> Vec<TimedOrderEvent> {
+        self.poll()
+            .into_iter()
+            .map(TimedOrderEvent::untimed)
+            .collect()
+    }
+    fn defers_action_records_until_timing(&self) -> bool {
+        false
+    }
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        Vec::new()
+    }
     fn check_health(&mut self) -> Result<(), ExecutionError> {
         Ok(())
     }
