@@ -30,7 +30,9 @@ impl MarketRuntime {
 
     pub(super) fn publish_live_incremental_event(&mut self, event: &DecodedEvent) {
         match self.live_incremental_updates(event) {
-            Ok(updates) => self.publish_live_updates(event.timestamp_ns, updates),
+            Ok(updates) => {
+                self.publish_live_updates(event.timestamp_ns, event.received_timestamp_ns, updates)
+            }
             Err(error) => eprintln!(
                 "failed to build Kuru live market-data update for {}: {error:#}",
                 self.config.symbol
@@ -40,7 +42,11 @@ impl MarketRuntime {
 
     pub(super) fn publish_live_snapshot(&mut self, snapshot_time_ns: i64) {
         match self.live_snapshot_update() {
-            Ok(update) => self.publish_live_updates(snapshot_time_ns, vec![update]),
+            Ok(update) => self.publish_live_updates(
+                snapshot_time_ns,
+                live_received_timestamp_ns(snapshot_time_ns),
+                vec![update],
+            ),
             Err(error) => eprintln!(
                 "failed to build Kuru live market-data snapshot for {}: {error:#}",
                 self.config.symbol
@@ -51,6 +57,7 @@ impl MarketRuntime {
     pub(super) fn publish_live_updates(
         &mut self,
         timestamp_ns: i64,
+        received_timestamp_ns: i64,
         updates: Vec<LiveMarketDataUpdate>,
     ) {
         let sequence_number = self.live_sequence_number;
@@ -61,7 +68,7 @@ impl MarketRuntime {
             sequence_number,
             &self.publisher_session_id,
             timestamp_ns,
-            timestamp_ns,
+            received_timestamp_ns,
         )
         .with_market_type("spot");
         self.publisher.publish_envelope(meta, updates);
@@ -117,6 +124,10 @@ impl MarketRuntime {
             .collect::<Result<Vec<_>>>()?;
         Ok(LiveMarketDataUpdate::BookSnapshot { bids, asks })
     }
+}
+
+fn live_received_timestamp_ns(fallback: i64) -> i64 {
+    Utc::now().timestamp_nanos_opt().unwrap_or(fallback)
 }
 
 pub(super) fn normalizer_from_active_orders<'a>(

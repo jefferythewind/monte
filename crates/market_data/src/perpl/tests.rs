@@ -12,6 +12,7 @@ fn event(payload: RawPayload, log_index: u64) -> DecodedEvent {
         transaction_index: 0,
         log_index,
         timestamp_ns: 1_000_000_000,
+        received_timestamp_ns: 1_000_000_100,
         transaction_hash: [7; 32],
         block_hash: Some([8; 32]),
         payload,

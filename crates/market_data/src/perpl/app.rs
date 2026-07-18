@@ -370,6 +370,7 @@ impl App {
             transaction_index,
             log_index,
             timestamp_ns,
+            received_timestamp_ns: raw.received_timestamp_ns.unwrap_or(timestamp_ns),
             transaction_hash,
             block_hash,
             payload,
@@ -461,7 +462,11 @@ impl App {
             if let Some(live_updates) = live_updates {
                 match live_updates {
                     Ok(updates) if !updates.is_empty() => {
-                        market.publish_live_updates(event.timestamp_ns, updates);
+                        market.publish_live_updates(
+                            event.timestamp_ns,
+                            event.received_timestamp_ns,
+                            updates,
+                        );
                     }
                     Ok(_) => {}
                     Err(error) => eprintln!(
@@ -832,10 +837,10 @@ impl App {
         for market in self.markets.values_mut() {
             let live_updates = market.prune_expired_orders_before(block_number)?;
             if should_publish && !live_updates.is_empty() {
-                market.publish_live_updates(
-                    live_timestamp_ns.expect("should_publish requires a timestamp"),
-                    live_updates,
-                );
+                let timestamp_ns = live_timestamp_ns.expect("should_publish requires a timestamp");
+                let received_timestamp_ns =
+                    Utc::now().timestamp_nanos_opt().unwrap_or(timestamp_ns);
+                market.publish_live_updates(timestamp_ns, received_timestamp_ns, live_updates);
             }
         }
         Ok(())

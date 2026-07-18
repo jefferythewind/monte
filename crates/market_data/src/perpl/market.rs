@@ -50,7 +50,11 @@ impl MarketRuntime {
 
     pub(super) fn publish_live_snapshot(&mut self, snapshot_time_ns: i64) {
         match self.live_snapshot_update() {
-            Ok(update) => self.publish_live_updates(snapshot_time_ns, vec![update]),
+            Ok(update) => self.publish_live_updates(
+                snapshot_time_ns,
+                live_received_timestamp_ns(snapshot_time_ns),
+                vec![update],
+            ),
             Err(error) => eprintln!(
                 "failed to build Perpl live market-data snapshot for {}: {error:#}",
                 self.config.symbol
@@ -61,6 +65,7 @@ impl MarketRuntime {
     pub(super) fn publish_live_updates(
         &mut self,
         timestamp_ns: i64,
+        received_timestamp_ns: i64,
         updates: Vec<LiveMarketDataUpdate>,
     ) {
         let sequence_number = self.live_sequence_number;
@@ -71,7 +76,7 @@ impl MarketRuntime {
             sequence_number,
             &self.publisher_session_id,
             timestamp_ns,
-            timestamp_ns,
+            received_timestamp_ns,
         )
         .with_market_type("perp");
         self.publisher.publish_envelope(meta, updates);
@@ -495,6 +500,10 @@ fn order_book_update(
 
 fn timestamp_from_i64(timestamp_ns: i64) -> Result<Timestamp> {
     Timestamp::try_from(timestamp_ns).context("market-data timestamp is negative")
+}
+
+fn live_received_timestamp_ns(fallback: i64) -> i64 {
+    Utc::now().timestamp_nanos_opt().unwrap_or(fallback)
 }
 
 fn blockchain_attrs_from_event(event: &DecodedEvent) -> BlockchainAttrs {

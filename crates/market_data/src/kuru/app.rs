@@ -440,6 +440,7 @@ impl App {
             transaction_index,
             log_index,
             timestamp_ns,
+            received_timestamp_ns: raw.received_timestamp_ns.unwrap_or(timestamp_ns),
             transaction_hash,
             block_hash,
             payload,

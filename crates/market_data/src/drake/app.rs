@@ -345,6 +345,7 @@ impl App {
             transaction_index,
             log_index,
             timestamp_ns,
+            received_timestamp_ns: raw.received_timestamp_ns.unwrap_or(timestamp_ns),
             transaction_hash,
             block_hash,
             payload,
@@ -442,7 +443,11 @@ impl App {
             if let Some(live_updates) = live_updates {
                 match live_updates {
                     Ok(updates) if !updates.is_empty() => {
-                        market.publish_live_updates(event.timestamp_ns, updates);
+                        market.publish_live_updates(
+                            event.timestamp_ns,
+                            event.received_timestamp_ns,
+                            updates,
+                        );
                     }
                     Ok(_) => {}
                     Err(error) => eprintln!(

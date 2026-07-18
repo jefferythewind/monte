@@ -3,6 +3,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
@@ -85,16 +86,19 @@ impl EvmRpcClient {
         from_block: u64,
         to_block: u64,
     ) -> Result<Vec<RpcLog>> {
-        self.rpc(
-            "eth_getLogs",
-            json!([{
-                "address": address_hex,
-                "fromBlock": to_hex_quantity(from_block),
-                "toBlock": to_hex_quantity(to_block),
-                "topics": [topics0],
-            }]),
-        )
-        .await
+        let mut logs: Vec<RpcLog> = self
+            .rpc(
+                "eth_getLogs",
+                json!([{
+                    "address": address_hex,
+                    "fromBlock": to_hex_quantity(from_block),
+                    "toBlock": to_hex_quantity(to_block),
+                    "topics": [topics0],
+                }]),
+            )
+            .await?;
+        stamp_received_timestamp(&mut logs);
+        Ok(logs)
     }
 
     pub async fn logs_for_address(
@@ -103,15 +107,18 @@ impl EvmRpcClient {
         from_block: u64,
         to_block: u64,
     ) -> Result<Vec<RpcLog>> {
-        self.rpc(
-            "eth_getLogs",
-            json!([{
-                "address": address_hex,
-                "fromBlock": to_hex_quantity(from_block),
-                "toBlock": to_hex_quantity(to_block),
-            }]),
-        )
-        .await
+        let mut logs: Vec<RpcLog> = self
+            .rpc(
+                "eth_getLogs",
+                json!([{
+                    "address": address_hex,
+                    "fromBlock": to_hex_quantity(from_block),
+                    "toBlock": to_hex_quantity(to_block),
+                }]),
+            )
+            .await?;
+        stamp_received_timestamp(&mut logs);
+        Ok(logs)
     }
 
     pub async fn block_info(&self, block_number: u64) -> Result<RpcBlockInfo> {
@@ -166,6 +173,20 @@ impl EvmRpcClient {
     }
 }
 
+fn stamp_received_timestamp(logs: &mut [RpcLog]) {
+    let received_timestamp_ns = now_timestamp_ns();
+    for log in logs {
+        log.received_timestamp_ns = Some(received_timestamp_ns);
+    }
+}
+
+fn now_timestamp_ns() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos().min(i64::MAX as u128) as i64)
+        .unwrap_or(0)
+}
+
 #[derive(Clone)]
 pub struct RpcBlockInfo {
     pub timestamp_ns: i64,
@@ -185,6 +206,8 @@ pub struct RpcLog {
     pub block_hash: Option<String>,
     pub block_timestamp: Option<String>,
     pub removed: Option<bool>,
+    #[serde(skip)]
+    pub received_timestamp_ns: Option<i64>,
 }
 
 pub fn parse_new_head_message(message: Message, subscription_id: &str) -> Result<Option<u64>> {

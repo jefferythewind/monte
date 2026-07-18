@@ -195,6 +195,7 @@ impl ClickHouseLogRow {
             block_hash: Some(self.block_hash),
             block_timestamp: Some(to_hex_quantity(self.block_timestamp_s)),
             removed: Some(false),
+            received_timestamp_ns: None,
         })
     }
 }
