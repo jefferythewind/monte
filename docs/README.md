@@ -1,5 +1,7 @@
 # Algo Trading
 
+This repo contains tools for building algorithmic trading strategies.
+
 Signals and production infrastructure are written in Rust. Research workflows
 are driven from Python, which builds configs, launches Rust binaries, and reads
 the resulting datasets.
