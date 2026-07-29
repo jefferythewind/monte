@@ -4,5 +4,17 @@
   "agreement_path": "CLA.md",
   "signature_branch": "cla-signatures",
   "signature_path": ".github/cla-signatures.json",
-  "signatures": []
+  "signatures": [
+    {
+      "login": "keone",
+      "cla_sha256": "59a2f3aa950a368dc2a8d3853b28a993980b210af897e2fbf1181438749e7b24",
+      "capacity": "entity",
+      "entity_name": "Monad Foundation",
+      "agreement_path": "CLA.md",
+      "signed_at": "2026-07-29T02:22:08Z",
+      "source_pr": 32,
+      "source_comment_id": 5112071001,
+      "source_comment_url": "https://github.com/monad-exp/algo-trading/pull/32#issuecomment-5112071001"
+    }
+  ]
 }
