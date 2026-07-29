@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "repository": "monad-exp/algo-trading",
+  "agreement_path": "CLA.md",
+  "signature_branch": "cla-signatures",
+  "signature_path": ".github/cla-signatures.json",
+  "signatures": []
+}
