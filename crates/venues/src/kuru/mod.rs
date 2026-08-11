@@ -3,8 +3,9 @@ use algo_mm_core::{
     Side, TimeInForce, Timestamp, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, ModifyOrderRequest,
-    OrderEvent, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
+    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity,
+    ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest, TimedActionLifecycle,
+    TimedOrderEvent,
 };
 use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, TradeUpdate};
 use futures_util::{SinkExt, StreamExt};
@@ -816,6 +817,23 @@ impl std::error::Error for KuruClientError {}
 
 pub trait KuruExecutionClient {
     fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError>;
+    /// Gives the client one packet of limit submits to dispatch using its supported transport.
+    /// The default uses the documented single-order calls in request order. Overrides must report
+    /// every client order id dispatched before an error.
+    fn submit_batch(
+        &mut self,
+        requests: Vec<KuruLimitOrderRequest>,
+    ) -> Result<(), BatchSendError<KuruClientError>> {
+        let mut dispatched_client_order_ids = Vec::with_capacity(requests.len());
+        for request in requests {
+            let client_order_id = request.client_order_id.clone();
+            if let Err(error) = self.submit_limit(request) {
+                return Err(BatchSendError::new(error, dispatched_client_order_ids));
+            }
+            dispatched_client_order_ids.push(client_order_id);
+        }
+        Ok(())
+    }
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError>;
     fn modify_order(&mut self, request: KuruModifyOrderRequest) -> Result<(), KuruClientError>;
     fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError>;
@@ -932,6 +950,22 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
             request.size,
         )?;
         self.inner.submit_limit(request)
+    }
+
+    fn submit_batch(
+        &mut self,
+        requests: Vec<KuruLimitOrderRequest>,
+    ) -> Result<(), BatchSendError<KuruClientError>> {
+        for request in &requests {
+            self.check_order(
+                "limit submit",
+                &request.client_order_id,
+                request.price,
+                request.size,
+            )
+            .map_err(BatchSendError::none_dispatched)?;
+        }
+        self.inner.submit_batch(requests)
     }
 
     fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
@@ -2989,7 +3023,58 @@ impl<C> KuruExecutionVenue<C> {
     }
 }
 
+fn to_kuru_limit_batch(
+    requests: &[OrderRequest],
+    market: &KuruMarket,
+) -> Result<Option<Vec<KuruLimitOrderRequest>>, KuruRequestError> {
+    if requests.is_empty() {
+        return Ok(None);
+    }
+    let requests = requests
+        .iter()
+        .map(|request| match request {
+            OrderRequest::Submit(request)
+                if request.order_type == OrderType::Limit
+                    && request.time_in_force == TimeInForce::Gtc =>
+            {
+                Some(request)
+            }
+            OrderRequest::Submit(_) | OrderRequest::Modify(_) | OrderRequest::Cancel(_) => None,
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(requests) = requests else {
+        return Ok(None);
+    };
+    requests
+        .into_iter()
+        .map(|request| to_kuru_limit_order(request, market))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
 impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
+    fn send_batch(
+        &mut self,
+        requests: &[OrderRequest],
+    ) -> Result<(), BatchSendError<ExecutionError>> {
+        let batch = to_kuru_limit_batch(requests, &self.market)
+            .map_err(|error| BatchSendError::none_dispatched(request_error(error)))?;
+        if let Some(batch) = batch {
+            return self
+                .client
+                .submit_batch(batch)
+                .map_err(|error| error.map_error(client_error));
+        }
+        let mut dispatched_client_order_ids = Vec::with_capacity(requests.len());
+        for request in requests {
+            if let Err(error) = self.send(request.clone()) {
+                return Err(BatchSendError::new(error, dispatched_client_order_ids));
+            }
+            dispatched_client_order_ids.push(request.client_order_id().clone());
+        }
+        Ok(())
+    }
+
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
         match (request.order_type, request.time_in_force) {
             (OrderType::Limit, TimeInForce::Gtc) => {
@@ -3347,6 +3432,7 @@ mod tests {
     #[derive(Clone, Debug, PartialEq)]
     enum KuruCall {
         SubmitLimit(KuruLimitOrderRequest),
+        SubmitBatch(Vec<KuruLimitOrderRequest>),
         SubmitIoc(KuruIocOrderRequest),
         Modify(KuruModifyOrderRequest),
         Cancel(KuruCancelOrderRequest),
@@ -3370,6 +3456,16 @@ mod tests {
         fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError> {
             self.calls.push(KuruCall::SubmitLimit(request));
             self.next_error.take().map_or(Ok(()), Err)
+        }
+
+        fn submit_batch(
+            &mut self,
+            requests: Vec<KuruLimitOrderRequest>,
+        ) -> Result<(), BatchSendError<KuruClientError>> {
+            self.calls.push(KuruCall::SubmitBatch(requests));
+            self.next_error
+                .take()
+                .map_or(Ok(()), |error| Err(BatchSendError::none_dispatched(error)))
         }
 
         fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
@@ -3401,11 +3497,16 @@ mod tests {
         sent: Vec<KuruTransactionRequest>,
         receipts: VecDeque<KuruTransactionReceipt>,
         next_hash: u64,
+        fail_after_successful_sends: Option<usize>,
     }
 
     impl FakeTransactionClient {
         fn push_receipt(&mut self, receipt: KuruTransactionReceipt) {
             self.receipts.push_back(receipt);
+        }
+
+        fn fail_after_successful_sends(&mut self, count: usize) {
+            self.fail_after_successful_sends = Some(count);
         }
     }
 
@@ -3414,6 +3515,9 @@ mod tests {
             &mut self,
             request: KuruTransactionRequest,
         ) -> Result<KuruSubmittedTransaction, KuruClientError> {
+            if self.fail_after_successful_sends == Some(self.sent.len()) {
+                return Err(KuruClientError::new("transaction send failed"));
+            }
             self.next_hash += 1;
             self.sent.push(request);
             Ok(KuruSubmittedTransaction {
@@ -3447,6 +3551,46 @@ mod tests {
                 post_only: false,
             })]
         );
+    }
+
+    #[test]
+    fn packet_limit_orders_are_delegated_to_client_batch_option() {
+        let mut venue = KuruExecutionVenue::new(FakeKuruClient::default(), market());
+
+        venue
+            .send_batch(&[
+                OrderRequest::Submit(limit_submit(Side::Buy)),
+                OrderRequest::Submit(limit_submit(Side::Sell)),
+            ])
+            .unwrap();
+
+        assert!(matches!(
+            venue.client().calls.as_slice(),
+            [KuruCall::SubmitBatch(requests)] if requests.len() == 2
+        ));
+    }
+
+    #[test]
+    fn mixed_packet_falls_back_before_converting_limit_prefix() {
+        let mut invalid_limit = limit_submit(Side::Buy);
+        invalid_limit.quantity = 0.0;
+        let cancel = CancelOrderRequest {
+            timestamp: 200,
+            client_order_id: ClientOrderId::from("Strategy:s|Quoter:q|sell|1"),
+            venue_order_id: Some(VenueOrderId::from("11560335")),
+            actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+            instrument: InstrumentId::from("KURU.MONUSDC"),
+            side: Side::Sell,
+        };
+        let requests = [
+            OrderRequest::Submit(invalid_limit),
+            OrderRequest::Cancel(cancel),
+        ];
+
+        assert!(matches!(
+            to_kuru_limit_batch(&requests, &market()),
+            Ok(None)
+        ));
     }
 
     #[test]
@@ -3685,6 +3829,51 @@ mod tests {
     }
 
     #[test]
+    fn guarded_client_delegates_valid_batch() {
+        let market = market();
+        let requests = vec![
+            to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap(),
+            to_kuru_limit_order(&limit_submit(Side::Sell), &market).unwrap(),
+        ];
+        let mut client = GuardedKuruExecutionClient::new(
+            FakeKuruClient::default(),
+            KuruExecutionLimits {
+                max_base_quantity: Some(10.0),
+                max_quote_notional: Some(1_000.0),
+            },
+        );
+
+        client.submit_batch(requests.clone()).unwrap();
+
+        assert_eq!(client.inner().calls, vec![KuruCall::SubmitBatch(requests)]);
+    }
+
+    #[test]
+    fn guarded_client_validates_entire_batch_before_delegating() {
+        let market = market();
+        let valid = to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap();
+        let mut invalid = to_kuru_limit_order(&limit_submit(Side::Sell), &market).unwrap();
+        invalid.size = 11.0;
+        let mut client = GuardedKuruExecutionClient::new(
+            FakeKuruClient::default(),
+            KuruExecutionLimits {
+                max_base_quantity: Some(10.0),
+                max_quote_notional: Some(2_000.0),
+            },
+        );
+
+        let error = client.submit_batch(vec![valid, invalid]).unwrap_err();
+
+        assert!(
+            error
+                .error()
+                .message()
+                .contains("exceeds max_base_quantity")
+        );
+        assert!(client.inner().calls.is_empty());
+    }
+
+    #[test]
     fn guarded_client_rejects_limit_order_over_quantity_before_inner_call() {
         let market = market();
         let request = to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap();
@@ -3814,6 +4003,52 @@ mod tests {
         assert_eq!(word_to_u128(&sent.data[4..36]).unwrap(), 99_500_000);
         assert_eq!(word_to_u128(&sent.data[36..68]).unwrap(), 10_000_000);
         assert_eq!(word_to_u128(&sent.data[68..100]).unwrap(), 0);
+    }
+
+    #[test]
+    fn onchain_client_uses_documented_single_order_calls_for_default_batch() {
+        let market = market();
+        let requests = vec![
+            to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap(),
+            to_kuru_limit_order(&limit_submit(Side::Sell), &market).unwrap(),
+        ];
+        let mut client =
+            KuruOnchainExecutionClient::new(FakeTransactionClient::default(), orderbook_params());
+
+        client.submit_batch(requests).unwrap();
+
+        let [buy, sell] = client.transaction_client().sent.as_slice() else {
+            panic!("expected one documented transaction per order");
+        };
+        assert_eq!(
+            &buy.data[..4],
+            &function_selector("addBuyOrder(uint32,uint96,bool)")
+        );
+        assert_eq!(
+            &sell.data[..4],
+            &function_selector("addSellOrder(uint32,uint96,bool)")
+        );
+    }
+
+    #[test]
+    fn onchain_default_batch_reports_orders_dispatched_before_failure() {
+        let market = market();
+        let requests = vec![
+            to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap(),
+            to_kuru_limit_order(&limit_submit(Side::Sell), &market).unwrap(),
+        ];
+        let first_client_order_id = requests[0].client_order_id.clone();
+        let mut transaction_client = FakeTransactionClient::default();
+        transaction_client.fail_after_successful_sends(1);
+        let mut client = KuruOnchainExecutionClient::new(transaction_client, orderbook_params());
+
+        let error = client.submit_batch(requests).unwrap_err();
+
+        assert_eq!(
+            error.dispatched_client_order_ids(),
+            &[first_client_order_id]
+        );
+        assert_eq!(client.transaction_client().sent.len(), 1);
     }
 
     #[test]

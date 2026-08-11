@@ -5,11 +5,13 @@ use algo_mm_actors::{
 };
 use algo_mm_config::{SignalConfig, StrategyConfig};
 use algo_mm_core::{
-    ActorId, BookEvent, BookLevel, ClientOrderId, OrderType, Side, TimeInForce, VenueOrderId,
+    ActionLifecycleTimestamps, ActorId, BookEvent, BookLevel, ClientOrderId, OrderType, Side,
+    TimeInForce, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderIdentifier, FillLiquidity, OrderEvent, OrderManager, OrderRequest,
-    RecordingExecutionVenue,
+    CancelOrderIdentifier, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity,
+    ModifyOrderRequest, OrderEvent, OrderManager, OrderRequest, RecordingExecutionVenue,
+    SubmitOrderRequest, TimedActionLifecycle,
 };
 use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
 use algo_mm_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
@@ -17,7 +19,7 @@ use algo_mm_valuation::{
     SignalNotification, SignalRegistry, SignalSnapshot, SignalUpdate, SignalValue,
 };
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 #[test]
 fn computes_position_and_pnl_from_process_launch() {
@@ -2426,6 +2428,68 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
     assert!(stale_cancel_reject_cycle.order_requests.is_empty());
 }
 
+#[derive(Default)]
+struct PartiallyFailingDeferredVenue {
+    successful_submits: usize,
+    action_timings: VecDeque<TimedActionLifecycle>,
+}
+
+impl ExecutionVenue for PartiallyFailingDeferredVenue {
+    fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        if self.successful_submits == 1 {
+            return Err(ExecutionError::new("second submit failed"));
+        }
+        self.successful_submits += 1;
+        self.action_timings.push_back(TimedActionLifecycle::new(
+            request.client_order_id,
+            ActionLifecycleTimestamps::default(),
+        ));
+        Ok(())
+    }
+
+    fn modify(&mut self, _request: ModifyOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!("test venue only receives submits")
+    }
+
+    fn cancel(&mut self, _request: CancelOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!("test venue only receives submits")
+    }
+
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        Vec::new()
+    }
+
+    fn defers_action_records_until_timing(&self) -> bool {
+        true
+    }
+
+    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        self.action_timings.drain(..).collect()
+    }
+}
+
+#[test]
+fn runner_retains_deferred_record_for_successful_prefix_when_batch_fails() {
+    let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:runner");
+    let mut runner = runner_before_quotes(options, PartiallyFailingDeferredVenue::default());
+
+    let error = runner
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(5, Side::Buy, 100.0, 99.0, 10_000.0),
+        )
+        .unwrap_err();
+
+    assert!(matches!(error, StrategyRunnerError::Venue(_)));
+    assert_eq!(runner.venue.successful_submits, 1);
+    runner.poll_venue().unwrap();
+    assert_eq!(runner.post_trade_sink.records().len(), 1);
+    assert!(matches!(
+        runner.post_trade_sink.records()[0],
+        PostTradeRecord::Action(_)
+    ));
+}
+
 #[test]
 fn runner_dispatches_requests_and_writes_post_trade_records() {
     let config = StrategyConfig::from_json(
@@ -2515,6 +2579,10 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
 
     assert_eq!(quote_cycle.order_requests.len(), 2);
     assert_eq!(runner.venue.requests().len(), 2);
+    assert_eq!(
+        runner.venue.batches().last(),
+        Some(&quote_cycle.order_requests)
+    );
     assert_eq!(runner.post_trade_sink.records().len(), 2);
     assert!(matches!(
         runner.post_trade_sink.records()[0],
@@ -2650,6 +2718,21 @@ fn stopped_runner_cancels_late_accepted_venue_order_id_submit() {
 fn runner_with_two_pending_quotes(
     options: RuntimeBuildOptions,
 ) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
+    let mut runner = runner_before_quotes(options, RecordingExecutionVenue::new());
+    let quote_cycle = runner
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(5, Side::Buy, 100.0, 99.0, 10_000.0),
+        )
+        .unwrap();
+    assert_eq!(quote_cycle.order_requests.len(), 2);
+    runner
+}
+
+fn runner_before_quotes<V: ExecutionVenue>(
+    options: RuntimeBuildOptions,
+    venue: V,
+) -> StrategyRunner<V, InMemoryPostTradeSink> {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -2694,11 +2777,7 @@ fn runner_with_two_pending_quotes(
     .unwrap();
     let engine =
         StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins()).unwrap();
-    let mut runner = StrategyRunner::new(
-        engine,
-        RecordingExecutionVenue::new(),
-        InMemoryPostTradeSink::new(),
-    );
+    let mut runner = StrategyRunner::new(engine, venue, InMemoryPostTradeSink::new());
 
     runner
         .on_book_update(
@@ -2724,13 +2803,6 @@ fn runner_with_two_pending_quotes(
             BookUpdate::new(4, Side::Sell, 101.0, 0.0, 10_000.0),
         )
         .unwrap();
-    let quote_cycle = runner
-        .on_book_update(
-            "REF.MONUSDC",
-            BookUpdate::new(5, Side::Buy, 100.0, 99.0, 10_000.0),
-        )
-        .unwrap();
-    assert_eq!(quote_cycle.order_requests.len(), 2);
     runner
 }
 

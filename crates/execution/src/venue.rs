@@ -1,5 +1,5 @@
 use crate::{
-    CancelOrderRequest, ExecutionError, GenericCancel, GenericModify, GenericOrder,
+    BatchSendError, CancelOrderRequest, ExecutionError, GenericCancel, GenericModify, GenericOrder,
     ModifyOrderRequest, OrderEvent, OrderRequest, SubmitOrderRequest,
 };
 use algo_mm_core::{
@@ -62,6 +62,25 @@ pub trait ExecutionVenue {
         Ok(())
     }
 
+    /// Dispatches all requests produced by one strategy cycle.
+    ///
+    /// This interface does not promise atomicity. Adapters may override it to let their client use
+    /// a supported batch transport; the default preserves the existing sequential behavior. On
+    /// failure, adapters must identify every request that was already dispatched.
+    fn send_batch(
+        &mut self,
+        requests: &[OrderRequest],
+    ) -> Result<(), BatchSendError<ExecutionError>> {
+        let mut dispatched_client_order_ids = Vec::with_capacity(requests.len());
+        for request in requests {
+            if let Err(error) = self.send(request.clone()) {
+                return Err(BatchSendError::new(error, dispatched_client_order_ids));
+            }
+            dispatched_client_order_ids.push(request.client_order_id().clone());
+        }
+        Ok(())
+    }
+
     fn send(&mut self, request: OrderRequest) -> Result<(), ExecutionError> {
         match request {
             OrderRequest::Submit(request) => self.submit(request),
@@ -96,7 +115,7 @@ pub trait Gateway {
 
 #[derive(Default)]
 pub struct RecordingExecutionVenue {
-    requests: Vec<OrderRequest>,
+    batches: Vec<Vec<OrderRequest>>,
     events: VecDeque<OrderEvent>,
 }
 
@@ -105,8 +124,12 @@ impl RecordingExecutionVenue {
         Self::default()
     }
 
-    pub fn requests(&self) -> &[OrderRequest] {
-        &self.requests
+    pub fn requests(&self) -> Vec<OrderRequest> {
+        self.batches.iter().flatten().cloned().collect()
+    }
+
+    pub fn batches(&self) -> &[Vec<OrderRequest>] {
+        &self.batches
     }
 
     pub fn push_event(&mut self, event: OrderEvent) {
@@ -116,17 +139,25 @@ impl RecordingExecutionVenue {
 
 impl ExecutionVenue for RecordingExecutionVenue {
     fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
-        self.requests.push(OrderRequest::Submit(request));
+        self.batches.push(vec![OrderRequest::Submit(request)]);
         Ok(())
     }
 
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
-        self.requests.push(OrderRequest::Cancel(request));
+        self.batches.push(vec![OrderRequest::Cancel(request)]);
         Ok(())
     }
 
     fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
-        self.requests.push(OrderRequest::Modify(request));
+        self.batches.push(vec![OrderRequest::Modify(request)]);
+        Ok(())
+    }
+
+    fn send_batch(
+        &mut self,
+        requests: &[OrderRequest],
+    ) -> Result<(), BatchSendError<ExecutionError>> {
+        self.batches.push(requests.to_vec());
         Ok(())
     }
 

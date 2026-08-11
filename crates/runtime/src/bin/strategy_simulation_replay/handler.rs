@@ -562,6 +562,22 @@ impl MultiSimulationReplayHandler {
         Ok(())
     }
 
+    fn finish_shared_cycles(
+        &mut self,
+        cycles: &[StrategyEngineCycle],
+        context: &str,
+    ) -> Result<()> {
+        for (case, cycle) in self.cases.iter_mut().zip(cycles) {
+            case.runner.finish_shared_cycle(cycle).map_err(|error| {
+                anyhow!(
+                    "failed to finalize {context} for strategy case {}: {error:?}",
+                    case.name
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     fn record_strategy_cycles(
         &mut self,
         timestamp: Timestamp,
@@ -681,6 +697,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
             {
                 self.profile.empty_signal_tails += 1;
             }
+            self.finish_shared_cycles(&cycles, "time clock")?;
             self.record_strategy_cycles(tick.timestamp_ns, &cycles, &fair_values);
         } else {
             let tail_fair_values = self.snapshots();
@@ -754,6 +771,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
             {
                 self.profile.empty_signal_tails += 1;
             }
+            self.finish_shared_cycles(&cycles, "packet")?;
             self.record_strategy_cycles(timestamp, &cycles, &fair_values);
         } else {
             let tail_fair_values = self.snapshots();
@@ -838,6 +856,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
             {
                 self.profile.empty_signal_tails += 1;
             }
+            self.finish_shared_cycles(&cycles, "time clock")?;
             self.record_strategy_cycles(tick.timestamp_ns, &cycles, &fair_values);
         } else {
             let tail_fair_values = self.snapshots();
@@ -928,6 +947,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
             {
                 self.profile.empty_signal_tails += 1;
             }
+            self.finish_shared_cycles(&cycles, "packet")?;
             self.record_strategy_cycles(timestamp, &cycles, &fair_values);
         } else {
             let tail_fair_values = self.snapshots();

@@ -9,7 +9,7 @@ use algo_mm_execution::{
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, PostTradeSink};
 use algo_mm_valuation::{SignalNotification, SignalSnapshot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct StrategyRunner<V, S> {
     pub engine: StrategyEngine,
@@ -137,7 +137,6 @@ where
             fair_values,
             books,
         )?;
-        self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
     }
 
@@ -186,8 +185,16 @@ where
             fair_values,
             books,
         )?;
-        self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
+    }
+
+    /// Dispatches a shared cycle after the caller has completed any end-of-packet signal tail.
+    /// Callers must finalize each shared cycle exactly once.
+    pub fn finish_shared_cycle(
+        &mut self,
+        cycle: &StrategyEngineCycle,
+    ) -> Result<(), StrategyRunnerError<S::Error>> {
+        self.handle_market_data_cycle_outputs(cycle)
     }
 
     pub fn on_shared_signal_tail(
@@ -200,8 +207,6 @@ where
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
-        let prior_order_request_count = cycle.order_requests.len();
-        let prior_action_record_count = cycle.action_records.len();
         self.engine.on_shared_signal_tail(
             timestamp,
             start_ns,
@@ -211,10 +216,7 @@ where
             fair_values,
             books,
         )?;
-        self.send_requests_and_write_action_records(
-            &cycle.order_requests[prior_order_request_count..],
-            &cycle.action_records[prior_action_record_count..],
-        )?;
+        self.finish_shared_cycle(cycle)?;
         Ok(())
     }
 
@@ -384,11 +386,21 @@ where
                     }
                 }
             }
-            if let Err(error) = self.venue.send(request.clone()) {
-                self.pending_action_records
-                    .remove(request.client_order_id());
-                return Err(error.into());
+        }
+        if !requests.is_empty()
+            && let Err(error) = self.venue.send_batch(requests)
+        {
+            let (error, dispatched_client_order_ids) = error.into_parts();
+            let dispatched_client_order_ids = dispatched_client_order_ids
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            for request in requests {
+                if !dispatched_client_order_ids.contains(request.client_order_id()) {
+                    self.pending_action_records
+                        .remove(request.client_order_id());
+                }
             }
+            return Err(error.into());
         }
         if defer_action_records {
             self.write_ready_deferred_action_records()?;

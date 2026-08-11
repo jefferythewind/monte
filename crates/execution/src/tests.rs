@@ -779,7 +779,9 @@ fn recording_venue_records_requests_and_drains_events() {
     };
     let mut venue = RecordingExecutionVenue::new();
 
-    venue.send(OrderRequest::Submit(submit.clone())).unwrap();
+    venue
+        .send_batch(&[OrderRequest::Submit(submit.clone())])
+        .unwrap();
     venue.push_event(OrderEvent::Accepted {
         timestamp: 101,
         client_order_id: submit.client_order_id.clone(),
@@ -787,7 +789,11 @@ fn recording_venue_records_requests_and_drains_events() {
         transaction_hash: None,
     });
 
-    assert_eq!(venue.requests(), &[OrderRequest::Submit(submit.clone())]);
+    assert_eq!(venue.requests(), vec![OrderRequest::Submit(submit.clone())]);
+    assert_eq!(
+        venue.batches(),
+        &[vec![OrderRequest::Submit(submit.clone())]]
+    );
     assert_eq!(
         venue.poll(),
         vec![OrderEvent::Accepted {
