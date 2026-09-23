@@ -6,6 +6,17 @@
   "signature_path": ".github/cla-signatures.json",
   "signatures": [
     {
+      "login": "jarrodwatts",
+      "cla_sha256": "59a2f3aa950a368dc2a8d3853b28a993980b210af897e2fbf1181438749e7b24",
+      "capacity": "entity",
+      "entity_name": "Monad Foundation",
+      "agreement_path": "CLA.md",
+      "signed_at": "2026-09-23T19:41:32Z",
+      "source_pr": 47,
+      "source_comment_id": 5801677279,
+      "source_comment_url": "https://github.com/monad-exp/algo-trading/pull/47#issuecomment-5801677279"
+    },
+    {
       "login": "keone",
       "cla_sha256": "59a2f3aa950a368dc2a8d3853b28a993980b210af897e2fbf1181438749e7b24",
       "capacity": "entity",
