@@ -28,13 +28,20 @@ struct BlockRef {
 
 async fn block_ref(rpc: &EvmRpcClient, number: u64) -> Result<BlockRef> {
     let block: Value = rpc
-        .rpc("eth_getBlockByNumber", json!([to_hex_quantity(number), false]))
+        .rpc(
+            "eth_getBlockByNumber",
+            json!([to_hex_quantity(number), false]),
+        )
         .await?;
     let hash = block["hash"]
         .as_str()
         .context("missing block hash")?
         .to_owned();
-    let seconds = parse_hex_u64(block["timestamp"].as_str().context("missing block timestamp")?)?;
+    let seconds = parse_hex_u64(
+        block["timestamp"]
+            .as_str()
+            .context("missing block timestamp")?,
+    )?;
     Ok(BlockRef {
         hash,
         timestamp_ns: seconds
@@ -124,7 +131,11 @@ pub(crate) async fn capture_range(
     for market in &config.markets {
         let address = market.address.to_ascii_lowercase();
         let seed_block = block_ref(rpc, start).await?;
-        write_snapshot(root, &address, &snapshot_at(rpc, config, market, start, &seed_block).await?)?;
+        write_snapshot(
+            root,
+            &address,
+            &snapshot_at(rpc, config, market, start, &seed_block).await?,
+        )?;
 
         let mut last_snapshot = start;
         let mut from = start;
@@ -141,7 +152,8 @@ pub(crate) async fn capture_range(
                         .context("block timestamp overflow")?,
                     None => {
                         if cached_block.as_ref().map(|(n, _)| *n) != Some(block_number) {
-                            cached_block = Some((block_number, block_ref(rpc, block_number).await?));
+                            cached_block =
+                                Some((block_number, block_ref(rpc, block_number).await?));
                         }
                         cached_block.as_ref().unwrap().1.timestamp_ns
                     }
@@ -163,7 +175,11 @@ pub(crate) async fn capture_range(
 
             if to >= last_snapshot + snapshot_interval || to == end {
                 let block = block_ref(rpc, to).await?;
-                write_snapshot(root, &address, &snapshot_at(rpc, config, market, to, &block).await?)?;
+                write_snapshot(
+                    root,
+                    &address,
+                    &snapshot_at(rpc, config, market, to, &block).await?,
+                )?;
                 last_snapshot = to;
             }
             from = to + 1;

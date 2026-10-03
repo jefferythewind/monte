@@ -17,6 +17,7 @@ use algo_mm_strategy::{
     StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
 };
 use algo_mm_valuation::SignalRegistry;
+use algo_mm_venues::crystal::{CrystalExecutionLimits, CrystalMarketParams};
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest,
     KuruDepthUpdate, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue, KuruMarket,
@@ -398,13 +399,14 @@ pub fn build_runtime_options_with_prod_strategy_id(
         .strategy_id
         .clone()
         .ok_or(RuntimeBuildError::MissingField("strategy_id"))?;
-    let venue = ensure_kuru_venue(&config.venue)?;
-    let instrument = venue
-        .instrument
-        .clone()
+    let instrument = config
+        .venue
+        .instrument()
+        .cloned()
         .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?;
-    let tick_size = venue
-        .tick_size
+    let tick_size = config
+        .venue
+        .tick_size()
         .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
 
     let options = RuntimeBuildOptions::new(tick_size)
@@ -421,6 +423,7 @@ pub fn build_runtime_options_with_prod_strategy_id(
 fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
     match venue {
         VenueConfig::Kuru(_) => CancelOrderIdentifier::VenueOrderId,
+        VenueConfig::Crystal(_) => CancelOrderIdentifier::VenueOrderId,
     }
 }
 
@@ -447,19 +450,22 @@ pub fn build_kuru_execution_limits(
 ) -> Result<KuruExecutionLimits, RuntimeBuildError> {
     let venue = ensure_kuru_venue(venue)?;
     Ok(KuruExecutionLimits {
-        max_base_quantity: optional_venue_positive_numeric_param(venue, "max_order_quantity")?,
+        max_base_quantity: optional_venue_positive_numeric_param(
+            &venue.params,
+            "max_order_quantity",
+        )?,
         max_quote_notional: optional_venue_positive_numeric_param(
-            venue,
+            &venue.params,
             "max_order_quote_notional",
         )?,
     })
 }
 
 fn optional_venue_positive_numeric_param(
-    venue: &KuruVenueConfig,
+    params: &serde_json::Map<String, serde_json::Value>,
     field: &'static str,
 ) -> Result<Option<f64>, RuntimeBuildError> {
-    let Some(value) = venue.params.get(field) else {
+    let Some(value) = params.get(field) else {
         return Ok(None);
     };
     let Some(value) = value.as_f64() else {
@@ -481,6 +487,71 @@ fn optional_venue_positive_numeric_param(
         });
     }
     Ok(Some(value))
+}
+
+pub fn build_crystal_market_params(
+    venue: &VenueConfig,
+) -> Result<CrystalMarketParams, RuntimeBuildError> {
+    let venue = venue
+        .as_crystal()
+        .ok_or_else(|| RuntimeBuildError::UnsupportedVenue(venue.venue_type().to_owned()))?;
+    let parse = |field: &'static str, value: Option<&String>| {
+        value
+            .ok_or(RuntimeBuildError::MissingField(field))?
+            .parse::<u128>()
+            .map_err(|error| RuntimeBuildError::InvalidField {
+                field,
+                message: error.to_string(),
+            })
+    };
+    let params = CrystalMarketParams {
+        instrument: venue
+            .instrument
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.instrument"))?,
+        market_address: venue
+            .market_address
+            .clone()
+            .ok_or(RuntimeBuildError::MissingField("venue.market_address"))?,
+        base_decimals: venue
+            .base_decimals
+            .ok_or(RuntimeBuildError::MissingField("venue.base_decimals"))?,
+        quote_decimals: venue
+            .quote_decimals
+            .ok_or(RuntimeBuildError::MissingField("venue.quote_decimals"))?,
+        scale_factor: parse("venue.scale_factor", venue.scale_factor.as_ref())?,
+        tick_size: parse("venue.raw_tick_size", venue.raw_tick_size.as_ref())?,
+        max_price: parse("venue.max_price", venue.max_price.as_ref())?,
+        min_size: parse("venue.min_size", venue.min_size.as_ref())?,
+        market_type: venue
+            .market_type
+            .ok_or(RuntimeBuildError::MissingField("venue.market_type"))?,
+    };
+    params
+        .validate()
+        .map_err(|error| RuntimeBuildError::InvalidField {
+            field: "venue",
+            message: error.to_string(),
+        })?;
+    Ok(params)
+}
+
+pub fn build_crystal_execution_limits(
+    venue: &VenueConfig,
+) -> Result<CrystalExecutionLimits, RuntimeBuildError> {
+    let venue = venue
+        .as_crystal()
+        .ok_or_else(|| RuntimeBuildError::UnsupportedVenue(venue.venue_type().to_owned()))?;
+    Ok(CrystalExecutionLimits {
+        max_base_quantity: optional_venue_positive_numeric_param(
+            &venue.params,
+            "max_order_quantity",
+        )?,
+        max_quote_notional: optional_venue_positive_numeric_param(
+            &venue.params,
+            "max_order_quote_notional",
+        )?,
+    })
 }
 
 pub fn build_strategy_engine(
@@ -653,6 +724,9 @@ pub fn open_jsonl_post_trade_sink(
 fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBuildError> {
     match venue {
         VenueConfig::Kuru(config) => Ok(config),
+        VenueConfig::Crystal(_) => Err(RuntimeBuildError::UnsupportedVenue(
+            venue.venue_type().to_owned(),
+        )),
     }
 }
 
@@ -762,6 +836,42 @@ mod tests {
     }
 
     #[test]
+    fn builds_crystal_market_params_and_execution_limits() {
+        let mut config = valid_config();
+        config.venue = VenueConfig::Crystal(algo_mm_config::CrystalVenueConfig {
+            instrument: Some(InstrumentId::from("CRYSTAL.MONUSDC")),
+            tick_size: Some(0.000001),
+            market_address: Some("0x39fAE95717cfD4bdA22317F1c124660A166b6BEc".to_owned()),
+            router_address: Some("0x508254c838B2e936B0631440c5C6E3AB3a4a98BD".to_owned()),
+            vault_address: None,
+            base_decimals: Some(18),
+            quote_decimals: Some(6),
+            scale_factor: Some("1000000000000000000000".to_owned()),
+            raw_tick_size: Some("1".to_owned()),
+            max_price: Some("1000000000000000".to_owned()),
+            min_size: Some("5000000".to_owned()),
+            market_type: Some(1),
+            deposited_balances: Some(false),
+            params: serde_json::Map::from_iter([
+                ("max_order_quantity".to_owned(), serde_json::json!(1.0)),
+                (
+                    "max_order_quote_notional".to_owned(),
+                    serde_json::json!(100.0),
+                ),
+            ]),
+        });
+
+        let params = build_crystal_market_params(&config.venue).unwrap();
+        let limits = build_crystal_execution_limits(&config.venue).unwrap();
+
+        assert_eq!(params.instrument.as_str(), "CRYSTAL.MONUSDC");
+        assert_eq!(params.scale_factor, 1_000_000_000_000_000_000_000);
+        assert_eq!(params.tick_size, 1);
+        assert_eq!(limits.max_base_quantity, Some(1.0));
+        assert_eq!(limits.max_quote_notional, Some(100.0));
+    }
+
+    #[test]
     fn builds_kuru_market_from_venue_config() {
         let config = valid_config();
 
@@ -775,7 +885,9 @@ mod tests {
     #[test]
     fn builds_kuru_execution_limits_from_venue_config() {
         let mut config = valid_config();
-        let VenueConfig::Kuru(venue) = &mut config.venue;
+        let VenueConfig::Kuru(venue) = &mut config.venue else {
+            unreachable!()
+        };
         venue
             .params
             .insert("max_order_quantity".to_owned(), serde_json::json!(0.05));
@@ -833,7 +945,9 @@ mod tests {
     #[test]
     fn builds_guarded_runner_with_external_prod_strategy_id_and_limits() {
         let mut config = valid_config();
-        let VenueConfig::Kuru(venue) = &mut config.venue;
+        let VenueConfig::Kuru(venue) = &mut config.venue else {
+            unreachable!()
+        };
         venue
             .params
             .insert("max_order_quantity".to_owned(), serde_json::json!(0.05));

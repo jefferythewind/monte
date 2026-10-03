@@ -77,9 +77,7 @@ impl CrystalBookState {
     /// base denominated.
     fn to_base(&self, side: Side, price: f64, raw: u128) -> f64 {
         match side {
-            Side::Buy => {
-                raw as f64 / 10_f64.powi(self.market.quote_decimals as i32) / price
-            }
+            Side::Buy => raw as f64 / 10_f64.powi(self.market.quote_decimals as i32) / price,
             Side::Sell => raw as f64 / 10_f64.powi(self.market.base_decimals as i32),
         }
     }
@@ -93,11 +91,8 @@ impl CrystalBookState {
     }
 
     fn attrs(&self, ctx: &CrystalBlockContext) -> BlockchainAttrs {
-        let attrs = BlockchainAttrs::new_optional(
-            ctx.block_number,
-            ctx.transaction_index,
-            ctx.log_index,
-        );
+        let attrs =
+            BlockchainAttrs::new_optional(ctx.block_number, ctx.transaction_index, ctx.log_index);
         match &ctx.transaction_hash {
             Some(hash) => attrs.with_transaction_hash(hash.clone()),
             None => attrs,
@@ -208,9 +203,7 @@ impl CrystalBookState {
                     return; // untracked order: missed a prior event; self-heals
                 }
                 let qty_after = self.quantity_at(side, price_raw);
-                let obu = self.order_book_update(
-                    ctx, side, price, qty_before, qty_after, key, 0.0,
-                );
+                let obu = self.order_book_update(ctx, side, price, qty_before, qty_after, key, 0.0);
                 updates.push(MarketDataUpdate::crystal_order_update(
                     self.instrument.clone(),
                     CrystalSourceEventType::OrderCanceled,
@@ -235,9 +228,8 @@ impl CrystalBookState {
                     None => return, // untracked order: self-heals
                 };
                 let qty_after = self.quantity_at(side, price_raw);
-                let obu = self.order_book_update(
-                    ctx, side, price, qty_before, qty_after, key, remaining,
-                );
+                let obu =
+                    self.order_book_update(ctx, side, price, qty_before, qty_after, key, remaining);
                 updates.push(MarketDataUpdate::crystal_order_update(
                     self.instrument.clone(),
                     CrystalSourceEventType::OrderDecreased,
@@ -262,7 +254,10 @@ impl CrystalBookState {
                 if !tracked {
                     // Untracked maker order: still print the trade, but leave the
                     // book to self-heal. Emit a plain public trade.
-                    updates.push(MarketDataUpdate::trade_update(self.instrument.clone(), trade));
+                    updates.push(MarketDataUpdate::trade_update(
+                        self.instrument.clone(),
+                        trade,
+                    ));
                     return;
                 }
                 if remaining_base <= 0.0 {

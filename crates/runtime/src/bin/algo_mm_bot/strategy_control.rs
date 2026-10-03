@@ -8,7 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[path = "strategy_control/snapshot.rs"]
 mod snapshot;
 pub(crate) use snapshot::StrategyActionDiagnostics;
-pub(crate) use snapshot::{StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot};
+pub(crate) use snapshot::{
+    CrystalVaultSnapshot, StrategyStatusContext, StrategyStatusSnapshot, build_status_snapshot,
+};
 
 const TELEMETRY_QUEUE_CAPACITY: usize = 32;
 const CONTROL_QUEUE_CAPACITY: usize = 16;

@@ -1,7 +1,7 @@
 use crate::{
-    ActorConfig, FeedConfig, GlobalPositionProjectorConfig, KuruVenueConfig, LookaheadConfig,
-    PnlMonitorParams, PnlValuationConfig, PostTradeConfig, SamplerConfig, SignalConfig,
-    StrategyConfig, VenueConfig,
+    ActorConfig, CrystalVenueConfig, FeedConfig, GlobalPositionProjectorConfig, KuruVenueConfig,
+    LookaheadConfig, PnlMonitorParams, PnlValuationConfig, PostTradeConfig, SamplerConfig,
+    SignalConfig, StrategyConfig, VenueConfig,
 };
 use algo_mm_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
@@ -839,6 +839,86 @@ pub(crate) fn validate_strategy_id(
 pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
     match venue {
         VenueConfig::Kuru(config) => validate_kuru_venue(config, errors),
+        VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
+    }
+}
+
+fn validate_crystal_venue(venue: &CrystalVenueConfig, errors: &mut Vec<ValidationError>) {
+    if venue.instrument.is_none() {
+        errors.push(ValidationError::new(
+            "venue.instrument",
+            "missing instrument",
+        ));
+    }
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    for (path, value) in [
+        ("venue.market_address", venue.market_address.as_deref()),
+        ("venue.router_address", venue.router_address.as_deref()),
+        ("venue.scale_factor", venue.scale_factor.as_deref()),
+        ("venue.raw_tick_size", venue.raw_tick_size.as_deref()),
+        ("venue.max_price", venue.max_price.as_deref()),
+        ("venue.min_size", venue.min_size.as_deref()),
+    ] {
+        validate_required_string_option(value, path, errors);
+    }
+    if venue
+        .vault_address
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        errors.push(ValidationError::new(
+            "venue.vault_address",
+            "must not be empty",
+        ));
+    }
+    if venue.vault_address.is_some() && venue.deposited_balances == Some(true) {
+        errors.push(ValidationError::new(
+            "venue.deposited_balances",
+            "cannot be enabled with vault_address",
+        ));
+    }
+    for (path, value) in [
+        ("venue.scale_factor", venue.scale_factor.as_deref()),
+        ("venue.raw_tick_size", venue.raw_tick_size.as_deref()),
+        ("venue.max_price", venue.max_price.as_deref()),
+        ("venue.min_size", venue.min_size.as_deref()),
+    ] {
+        if value.is_some_and(|value| {
+            value
+                .trim()
+                .parse::<u128>()
+                .ok()
+                .is_none_or(|value| value == 0)
+        }) {
+            errors.push(ValidationError::new(
+                path,
+                "must be a positive decimal integer",
+            ));
+        }
+    }
+    if venue.base_decimals.is_none() {
+        errors.push(ValidationError::new(
+            "venue.base_decimals",
+            "missing base decimals",
+        ));
+    }
+    if venue.quote_decimals.is_none() {
+        errors.push(ValidationError::new(
+            "venue.quote_decimals",
+            "missing quote decimals",
+        ));
+    }
+    if venue.market_type.is_none() {
+        errors.push(ValidationError::new(
+            "venue.market_type",
+            "missing market type",
+        ));
+    }
+    if venue.params.contains_key("max_order_quantity") {
+        validate_positive_param(&venue.params, "venue", "max_order_quantity", errors);
+    }
+    if venue.params.contains_key("max_order_quote_notional") {
+        validate_positive_param(&venue.params, "venue", "max_order_quote_notional", errors);
     }
 }
 

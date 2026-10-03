@@ -178,7 +178,10 @@ fn build_seed_snapshot(
                     super::store::StoredSide::Sell => Side::Sell,
                 },
                 price_raw: order.price_raw.parse().context("invalid snapshot price")?,
-                order_id: order.order_id.parse().context("invalid snapshot order id")?,
+                order_id: order
+                    .order_id
+                    .parse()
+                    .context("invalid snapshot order id")?,
                 size_raw: order.size_raw.parse().context("invalid snapshot size")?,
             })
         })

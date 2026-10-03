@@ -194,6 +194,14 @@ pub enum CrystalCall {
 
 impl CrystalCall {
     pub fn encode(&self, market: &str, deposited_balances: bool) -> Result<Vec<u8>> {
+        if matches!(
+            self,
+            Self::Limit { price: 0, .. }
+                | Self::Ioc { price: 0, .. }
+                | Self::Replace { price: 0, .. }
+        ) {
+            return Err(error("Crystal order price cannot be zero"));
+        }
         let market = address(market)?;
         let internal = u128::from(deposited_balances);
         let zero = uint(0);
@@ -265,5 +273,86 @@ impl CrystalCall {
                 ],
             ),
         })
+    }
+}
+
+pub enum CrystalVaultCall {
+    Limit {
+        side: Side,
+        price: u128,
+        size: u128,
+        cloid: u16,
+    },
+    Cancel {
+        cloid: u16,
+    },
+    Replace {
+        side: Side,
+        price: u128,
+        size: u128,
+        cloid: u16,
+    },
+}
+
+impl CrystalVaultCall {
+    pub fn encode(&self) -> Result<Vec<u8>> {
+        Ok(Self::encode_batch(std::slice::from_ref(self))?.0)
+    }
+
+    pub fn encode_batch(calls: &[Self]) -> Result<(Vec<u8>, usize)> {
+        if calls.is_empty() {
+            return Err(error("Crystal Vault batch cannot be empty"));
+        }
+        let action = |action: u128, param1: u128, param2: u128, cloid: u16| -> Result<Vec<Word>> {
+            if !(1..=1023).contains(&cloid) {
+                return Err(error("cloid must be 1..1023"));
+            }
+            Ok(vec![
+                uint(1),
+                uint(action),
+                uint(param1),
+                uint(param2),
+                uint(cloid as u128),
+            ])
+        };
+        let limit = |side: Side, price, size, cloid| {
+            if price == 0 {
+                return Err(error("Crystal Vault order price cannot be zero"));
+            }
+            action(if side == Side::Buy { 4 } else { 5 }, price, size, cloid)
+        };
+        let mut cancels = Vec::new();
+        let mut placements = Vec::new();
+        for call in calls {
+            match *call {
+                Self::Limit {
+                    side,
+                    price,
+                    size,
+                    cloid,
+                } => placements.push(limit(side, price, size, cloid)?),
+                Self::Cancel { cloid } => cancels.push(action(1, 0, 0, cloid)?),
+                Self::Replace {
+                    side,
+                    price,
+                    size,
+                    cloid,
+                } => {
+                    cancels.push(action(1, 0, 0, cloid)?);
+                    placements.push(limit(side, price, size, cloid)?);
+                }
+            }
+        }
+        let action_count = cancels.len() + placements.len();
+        let mut output = call(
+            "execute((bool,uint256,uint256,uint256,uint256)[],uint256)",
+            &[uint(64), uint(0), uint(action_count as u128)],
+        );
+        for action in cancels.into_iter().chain(placements) {
+            for word in action {
+                output.extend_from_slice(&word);
+            }
+        }
+        Ok((output, action_count))
     }
 }

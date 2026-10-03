@@ -48,7 +48,10 @@ pub async fn run_from_env() -> Result<()> {
         "BATCH_BLOCKS must be 1..10000"
     );
     let snapshot_interval = env_u64("CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS", Some(500))?;
-    ensure!(snapshot_interval >= 1, "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1");
+    ensure!(
+        snapshot_interval >= 1,
+        "CRYSTAL_SNAPSHOT_INTERVAL_BLOCKS >= 1"
+    );
 
     if follow {
         // Resume after the newest snapshot already on disk so a restarted

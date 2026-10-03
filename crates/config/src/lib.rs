@@ -61,6 +61,7 @@ impl RuntimeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum VenueConfig {
     Kuru(KuruVenueConfig),
+    Crystal(CrystalVenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -84,6 +85,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Kuru(config))
             }
+            "Crystal" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Crystal(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -93,18 +99,35 @@ impl VenueConfig {
     pub fn venue_type(&self) -> &'static str {
         match self {
             Self::Kuru(_) => "Kuru",
+            Self::Crystal(_) => "Crystal",
         }
     }
 
     pub fn instrument(&self) -> Option<&InstrumentId> {
         match self {
             Self::Kuru(config) => config.instrument.as_ref(),
+            Self::Crystal(config) => config.instrument.as_ref(),
         }
     }
 
     pub fn as_kuru(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
+        match self {
+            Self::Crystal(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn tick_size(&self) -> Option<f64> {
+        match self {
+            Self::Kuru(config) => config.tick_size,
+            Self::Crystal(config) => config.tick_size,
         }
     }
 }
@@ -119,6 +142,38 @@ pub struct KuruVenueConfig {
     pub market_address: Option<String>,
     #[serde(default)]
     pub symbol: Option<String>,
+    #[serde(flatten)]
+    pub params: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct CrystalVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    #[serde(default)]
+    pub market_address: Option<String>,
+    #[serde(default)]
+    pub router_address: Option<String>,
+    #[serde(default)]
+    pub vault_address: Option<String>,
+    #[serde(default)]
+    pub base_decimals: Option<u8>,
+    #[serde(default)]
+    pub quote_decimals: Option<u8>,
+    #[serde(default)]
+    pub scale_factor: Option<String>,
+    #[serde(default)]
+    pub raw_tick_size: Option<String>,
+    #[serde(default)]
+    pub max_price: Option<String>,
+    #[serde(default)]
+    pub min_size: Option<String>,
+    #[serde(default)]
+    pub market_type: Option<u64>,
+    #[serde(default)]
+    pub deposited_balances: Option<bool>,
     #[serde(flatten)]
     pub params: Map<String, Value>,
 }

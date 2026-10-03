@@ -164,7 +164,7 @@ own packet ordering rules itself.
 Live venue adapters. Venue modules translate between external exchange APIs and
 the workspace's normalized execution/feed traits and types. Kuru currently lives
 at `venues::kuru`. Crystal lives at `venues::crystal`.
-The bot JSON currently selects only Kuru.
+The bot JSON selects Kuru or Crystal for live execution.
 Other live adapters should use modules in this crate.
 
 ### `market_data`

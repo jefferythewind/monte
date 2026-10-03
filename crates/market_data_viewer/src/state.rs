@@ -231,9 +231,21 @@ pub(crate) struct ViewerStrategy {
     #[serde(default)]
     pub(crate) cancel_actions_sent: u64,
     #[serde(default)]
+    pub(crate) crystal_vault: Option<ViewerCrystalVault>,
+    #[serde(default)]
     pub(crate) actors: Vec<ViewerStrategyActor>,
     #[serde(default)]
     pub(crate) active_orders: Vec<ViewerStrategyOrder>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct ViewerCrystalVault {
+    pub(crate) vault_address: String,
+    pub(crate) updated_timestamp_ns: u64,
+    pub(crate) quote_balance: f64,
+    pub(crate) base_balance: f64,
+    pub(crate) available_quote_balance: f64,
+    pub(crate) available_base_balance: f64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

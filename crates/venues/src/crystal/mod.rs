@@ -5,10 +5,13 @@ mod events;
 mod rpc;
 mod venue;
 
-pub use abi::{CrystalCall, CrystalMarketParams};
+pub use abi::{CrystalCall, CrystalMarketParams, CrystalVaultCall};
 pub use events::{CrystalEvent, CrystalLog};
 pub use rpc::{CrystalRpcConfig, CrystalRpcTransport};
-pub use venue::CrystalExecutionVenue;
+pub use venue::{
+    CrystalExecutionLimits, CrystalExecutionVenue, CrystalVaultBalances,
+    CrystalVaultExecutionVenue, GuardedCrystalExecutionVenue,
+};
 
 use algo_mm_core::Timestamp;
 use algo_mm_execution::ExecutionError;
@@ -34,7 +37,7 @@ pub struct CrystalReceipt {
 /// A send error must mean no transaction was submitted. An uncertain send must
 /// return its locally computed hash and retain the nonce until reconciled.
 pub trait CrystalTransport {
-    fn send(&mut self, data: Vec<u8>) -> Result<String>;
+    fn send(&mut self, data: Vec<u8>, action_count: usize) -> Result<String>;
     fn poll(&mut self) -> Result<Vec<CrystalReceipt>>;
 }
 
@@ -50,6 +53,30 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
         let transport = CrystalRpcTransport::new(config, &params)?;
         let owner = transport.address();
         Self::new(transport, params, router, owner, deposited_balances)
+    }
+}
+
+impl CrystalVaultExecutionVenue<CrystalRpcTransport> {
+    pub fn from_rpc(
+        config: CrystalRpcConfig,
+        params: CrystalMarketParams,
+        vault: String,
+    ) -> Result<Self> {
+        let router = config.router_address.clone();
+        let transport = CrystalRpcTransport::new_vault(config, &params, vault.clone())?;
+        Self::new(transport, params, router, vault)
+    }
+
+    pub fn balances(&self) -> Result<CrystalVaultBalances> {
+        let [quote, base, available_quote, available_base] =
+            self.inner().transport().vault_balances()?;
+        Ok(CrystalVaultBalances {
+            vault_address: self.inner().owner().to_owned(),
+            quote_balance: self.inner().market().quote(quote),
+            base_balance: self.inner().market().base(base),
+            available_quote_balance: self.inner().market().quote(available_quote),
+            available_base_balance: self.inner().market().base(available_base),
+        })
     }
 }
 

@@ -157,23 +157,60 @@ is a useful credentials/config smoke test before sending orders.
 
 ## Crystal Order Entry
 
-`algo_mm_venues::crystal::CrystalExecutionVenue` implements the existing
+`algo_mm_venues::crystal::CrystalVaultExecutionVenue` implements the existing
 `ExecutionVenue` trait. It accepts standard submit, cancel, and modify requests.
-It can be passed to `StrategyRunner::new(engine, venue, sink)`. The Kuru-specific
-live runner and its JSON venue configuration do not select this adapter.
+`algo_mm_bot --crystal-live` selects it when the venue config contains
+`vault_address`, while retaining the same
+strategy engine, controls, PnL monitoring, order manager, NATS feeds, execution
+limits, post-trade records, and graceful shutdown behavior as Kuru live mode.
+It signs transactions from `CRYSTAL_PRIVATE_KEY` and submits batched actions
+through `CrystalVault.execute`. Without `vault_address`, the direct router
+adapter remains available.
+
+Every strategy cycle is validated completely and then encoded as one vault
+transaction. Submits and cancels each contribute one vault action; a modify is
+an atomic cancel-plus-place and contributes two. If any request is invalid, the
+whole cycle is rejected locally and no transaction is signed or sent.
+
+Use `deploy/crystal-monusdc-runtime.json.example` as the runtime wrapper and a
+behavior-only strategy whose traded instrument is `CRYSTAL.MONUSDC`. The secret
+file must contain `CRYSTAL_RPC_HTTP_URL`, `CRYSTAL_PRIVATE_KEY`,
+`CRYSTAL_MAX_FEE_PER_GAS_WEI`, and optionally
+`CRYSTAL_PRIORITY_FEE_PER_GAS_WEI`, `CRYSTAL_CONFIRMATIONS`,
+`CRYSTAL_GAS_LIMIT_CAP`, and `CRYSTAL_PENDING_TIMEOUT_SECONDS`.
+
+```sh
+target/release/algo_mm_bot \
+  --config /data/runtime/crystal_monusdc/runtime.json \
+  --strategy /data/runtime/crystal_monusdc/strategy.json \
+  --secrets-env /data/runtime/crystal_monusdc/secrets.env \
+  --prod-strategy-id 0 \
+  --crystal-live \
+  --nats-url nats://127.0.0.1:4222
+```
+
+Crystal live starts stopped unless `--start-running` is passed. With
+`--max-messages 0`, it validates the config, connects to RPC, verifies the
+on-chain market metadata, signer nonce, pending transactions, and existing
+client-ID orders. Vault mode also verifies the signer owns the open vault and
+that its router and market match the config. It then exits without connecting
+to NATS or submitting orders.
+
+On shutdown, Crystal live waits up to 120 seconds for confirmed cancellations
+and succeeds only with `open_orders=0`. A timeout is an error requiring manual
+order verification and cancellation before restart.
 
 ### Supported orders
 
-- Post-only GTC limit orders through `limitOrder`.
-- IOC orders through `marketOrder`, with a price limit and partial fills.
-- Cancellation by Crystal client order ID through `cancelOrder`.
-- Post-only replacement and size decrease through `replaceOrder`.
+- Post-only GTC limit orders through vault bid and ask actions.
+- Cancellation by Crystal client order ID through the vault cancel action.
+- Post-only replacement through one atomic cancel-plus-place execution.
 
 Non-post-only GTC orders are rejected. The adapter does not silently convert
-them to a different order type. Native-token funding, token approvals, deposits,
-forwarders, and gas-bounded orders are outside this interface. Use wrapped MON
-for the MON/USDC market. Fund the account and approve the router for wallet
-settlement, or fund its deposited balances for deposited-balance settlement.
+them to a different order type. IOC orders are not supported by the vault
+adapter. Native-token funding, token approvals, deposits, forwarders, and
+gas-bounded orders are outside this interface. Use wrapped MON for the MON/USDC
+market and fund the vault with both base and quote assets.
 
 Prices and quantities are checked before submission. Conversion uses decimal
 integer arithmetic. Off-tick prices, excess precision, invalid sizes, and
@@ -192,7 +229,7 @@ existing client-ID orders. It does not submit transactions.
 ```rust
 use algo_mm_core::InstrumentId;
 use algo_mm_venues::crystal::{
-    CrystalExecutionVenue, CrystalMarketParams, CrystalRpcConfig,
+    CrystalMarketParams, CrystalRpcConfig, CrystalVaultExecutionVenue,
     DEFAULT_ROUTER, MON_USDC_MARKET,
 };
 use std::time::Duration;
@@ -219,13 +256,26 @@ let config = CrystalRpcConfig {
         std::env::var("CRYSTAL_PRIORITY_FEE_PER_GAS_WEI")?.parse()?,
     pending_timeout: Duration::from_secs(120),
 };
-let venue = CrystalExecutionVenue::from_rpc(config, params, false)?;
+let venue = CrystalVaultExecutionVenue::from_rpc(
+    config,
+    params,
+    std::env::var("MON_USDC_VAULT")?,
+)?;
 // Supply this venue to StrategyRunner, or use the ExecutionVenue trait directly.
 ```
 
-The gas limit is the RPC estimate plus 20%, bounded by `gas_limit_cap`.
-`submit`, `modify`, and `cancel` perform blocking RPC calls. Poll the venue
-regularly. For latency-sensitive applications, call it from a dedicated worker.
+The normal gas limit matches the reference Crystal market maker:
+`200000 + (action_count / 2) * 50000`, bounded by `gas_limit_cap`. After a
+submission error or reverted receipt, only the next transaction uses
+`eth_estimateGas + 50000`; later transactions return to the fixed formula. The
+transport submits with `eth_sendRawTransactionSync`, so a cycle's batch send is
+a blocking RPC call. Confirmed receipt and event processing still happens in
+`poll`.
+
+The signer fetches the pending account nonce during startup and allocates later
+nonces locally. Normal quote cycles do not call `eth_getTransactionCount`. An
+explicit nonce rejection invalidates the local sequence; the next send refetches
+the pending nonce before signing.
 
 ### Order state and fills
 

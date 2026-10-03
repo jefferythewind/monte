@@ -212,19 +212,40 @@ fn order_by_order_archive_round_trip() {
         // block 1001: place a new bid id 7.
         StoredEvent {
             size_raw: Some("975000".into()),
-            ..event(1, 0, StoredEventType::OrderPlaced, StoredSide::Buy, "19500000", "7")
+            ..event(
+                1,
+                0,
+                StoredEventType::OrderPlaced,
+                StoredSide::Buy,
+                "19500000",
+                "7",
+            )
         },
         // block 1002: taker sell fills 30 base of bid id 5, leaving 70.
         StoredEvent {
             fill_raw: Some("600000".into()),
             remaining_raw: Some("1400000".into()),
             maker: "0xowner".into(),
-            ..event(2, 0, StoredEventType::Fill, StoredSide::Buy, "20000000", "5")
+            ..event(
+                2,
+                0,
+                StoredEventType::Fill,
+                StoredSide::Buy,
+                "20000000",
+                "5",
+            )
         },
         // block 1003: cancel ask id 6.
         StoredEvent {
             size_raw: Some((50u128 * 10u128.pow(18)).to_string()),
-            ..event(3, 0, StoredEventType::OrderCanceled, StoredSide::Sell, "21000000", "6")
+            ..event(
+                3,
+                0,
+                StoredEventType::OrderCanceled,
+                StoredSide::Sell,
+                "21000000",
+                "6",
+            )
         },
     ];
     write_incrementals(&dir, &address, &events).unwrap();

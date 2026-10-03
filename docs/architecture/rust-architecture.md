@@ -100,6 +100,7 @@ See [Strategies](../concepts/strategies/README.md).
 | Simulation | Historical files | Exchange simulator |
 | Shadow live | Core NATS | Local acknowledgements without fills |
 | Kuru live | Core NATS | Signed Kuru transactions |
+| Crystal live | Core NATS | Signed Crystal router transactions |
 
 Simulation supports multiple instruments and multiple independent strategy cases.
 Batch cases share data decoding and signal evaluation.

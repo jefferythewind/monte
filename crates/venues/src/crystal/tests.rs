@@ -5,7 +5,8 @@ use algo_mm_core::{
     ActorId, ClientOrderId, InstrumentId, OrderType, Side, TimeInForce, VenueOrderId,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionVenue, ModifyOrderRequest, OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionVenue, ModifyOrderRequest, OrderEvent, OrderRequest,
+    SubmitOrderRequest,
 };
 use std::collections::VecDeque;
 
@@ -17,16 +18,18 @@ const QUOTE: u128 = 6_000_000;
 #[derive(Default)]
 struct Mock {
     sent: Vec<Vec<u8>>,
+    action_counts: Vec<usize>,
     receipts: VecDeque<CrystalReceipt>,
     fail_send: bool,
     fail_poll: bool,
 }
 impl CrystalTransport for Mock {
-    fn send(&mut self, data: Vec<u8>) -> Result<String> {
+    fn send(&mut self, data: Vec<u8>, action_count: usize) -> Result<String> {
         if self.fail_send {
             return Err(error("preflight failed"));
         }
         self.sent.push(data);
+        self.action_counts.push(action_count);
         Ok(format!("0x{:064x}", self.sent.len()))
     }
     fn poll(&mut self) -> Result<Vec<CrystalReceipt>> {
@@ -59,6 +62,31 @@ fn venue() -> CrystalExecutionVenue<Mock> {
     )
     .unwrap()
 }
+fn vault_venue() -> CrystalVaultExecutionVenue<Mock> {
+    CrystalVaultExecutionVenue::new(
+        Mock::default(),
+        params(),
+        DEFAULT_ROUTER.into(),
+        OWNER.into(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn guarded_venue_rejects_orders_over_live_limits() {
+    let mut venue = GuardedCrystalExecutionVenue::new(
+        venue(),
+        CrystalExecutionLimits {
+            max_base_quantity: Some(200.0),
+            max_quote_notional: Some(10.0),
+        },
+    );
+
+    let error = venue.submit(submit(Side::Buy)).unwrap_err();
+
+    assert!(error.to_string().contains("max_order_quantity"));
+    assert!(venue.inner().transport().sent.is_empty());
+}
 fn submit(side: Side) -> SubmitOrderRequest {
     SubmitOrderRequest {
         timestamp: 1,
@@ -74,10 +102,13 @@ fn submit(side: Side) -> SubmitOrderRequest {
     }
 }
 fn packed(kind: u8, price: u128, size: u128) -> [u8; 32] {
+    packed_cloid(kind, price, size, 1)
+}
+fn packed_cloid(kind: u8, price: u128, size: u128, cloid: u16) -> [u8; 32] {
     let mut word = [0; 32];
     word[0] = kind << 4;
     word[1..11].copy_from_slice(&price.to_be_bytes()[6..]);
-    word[11..18].copy_from_slice(&((1u64 << 41) | 42).to_be_bytes()[1..]);
+    word[11..18].copy_from_slice(&(((cloid as u64) << 41) | 42).to_be_bytes()[1..]);
     word[18..].copy_from_slice(&size.to_be_bytes()[2..]);
     word
 }
@@ -95,12 +126,15 @@ fn log(name: &str, data: Vec<u8>, index: u64) -> CrystalLog {
     }
 }
 fn order_log(kind: u8, price: u128, size: u128, index: u64) -> CrystalLog {
+    order_log_cloid(kind, price, size, index, 1)
+}
+fn order_log_cloid(kind: u8, price: u128, size: u128, index: u64, cloid: u16) -> CrystalLog {
     log(
         ORDERS,
         [
             uint(32).to_vec(),
             uint(32).to_vec(),
-            packed(kind, price, size).to_vec(),
+            packed_cloid(kind, price, size, cloid).to_vec(),
         ]
         .concat(),
         index,
@@ -214,6 +248,227 @@ fn limit_and_ioc_encode_side_specific_units_and_flags() {
             .encode(MON_USDC_MARKET, false)
             .is_err()
     );
+}
+
+#[test]
+fn vault_adapter_encodes_execute_actions_and_rejects_ioc() {
+    let mut venue = vault_venue();
+    venue.submit(submit(Side::Buy)).unwrap();
+    let data = &venue.inner().transport().sent[0];
+    assert_eq!(
+        &data[..4],
+        &signature("execute((bool,uint256,uint256,uint256,uint256)[],uint256)")[..4]
+    );
+    assert_eq!(read_uint(&data[4..36]).unwrap(), 64);
+    assert_eq!(read_uint(&data[36..68]).unwrap(), 0);
+    assert_eq!(read_uint(&data[68..100]).unwrap(), 1);
+    assert_eq!(read_uint(&data[100..132]).unwrap(), 1);
+    assert_eq!(read_uint(&data[132..164]).unwrap(), 4);
+    assert_eq!(read_uint(&data[164..196]).unwrap(), PRICE);
+    assert_eq!(read_uint(&data[196..228]).unwrap(), QUOTE);
+    assert_eq!(read_uint(&data[228..260]).unwrap(), 1);
+
+    let data = CrystalVaultCall::Replace {
+        side: Side::Sell,
+        price: PRICE,
+        size: BASE,
+        cloid: 7,
+    }
+    .encode()
+    .unwrap();
+    assert_eq!(read_uint(&data[68..100]).unwrap(), 2);
+    assert_eq!(read_uint(&data[132..164]).unwrap(), 1);
+    assert_eq!(read_uint(&data[292..324]).unwrap(), 5);
+
+    let mut request = submit(Side::Buy);
+    request.order_type = OrderType::Ioc;
+    request.time_in_force = TimeInForce::Ioc;
+    request.post_only = false;
+    assert!(vault_venue().submit(request).is_err());
+}
+
+#[test]
+fn vault_batches_a_strategy_cycle_into_one_transaction() {
+    let mut venue = vault_venue();
+    let buy = submit(Side::Buy);
+    let mut sell = submit(Side::Sell);
+    sell.client_order_id = ClientOrderId::from("sell-order");
+    venue
+        .send_batch(&[OrderRequest::Submit(buy), OrderRequest::Submit(sell)])
+        .unwrap();
+    assert_eq!(venue.inner().transport().sent.len(), 1);
+    assert_eq!(venue.inner().transport().action_counts, [2]);
+    assert_eq!(
+        read_uint(&venue.inner().transport().sent[0][68..100]).unwrap(),
+        2
+    );
+    venue
+        .inner_mut()
+        .transport_mut()
+        .receipts
+        .push_back(receipt(
+            1,
+            vec![
+                order_log_cloid(2, PRICE, QUOTE, 0, 1),
+                order_log_cloid(3, PRICE, BASE, 1, 2),
+            ],
+        ));
+    assert!(matches!(
+        venue.poll().as_slice(),
+        [OrderEvent::Accepted { .. }, OrderEvent::Accepted { .. }]
+    ));
+}
+
+#[test]
+fn invalid_vault_batch_sends_nothing_and_rolls_back_state() {
+    let mut venue = vault_venue();
+    let valid = submit(Side::Buy);
+    let mut invalid = submit(Side::Sell);
+    invalid.client_order_id = ClientOrderId::from("sell-order");
+    invalid.price = 0.0;
+    assert!(
+        venue
+            .send_batch(&[
+                OrderRequest::Submit(valid.clone()),
+                OrderRequest::Submit(invalid),
+            ])
+            .is_err()
+    );
+    assert!(venue.inner().transport().sent.is_empty());
+    venue.submit(valid).unwrap();
+}
+
+#[test]
+fn vault_batches_cancel_and_modify_and_reconciles_each_order() {
+    let mut venue = vault_venue();
+    let buy = submit(Side::Buy);
+    let mut sell = submit(Side::Sell);
+    sell.client_order_id = ClientOrderId::from("sell-order");
+    venue
+        .send_batch(&[
+            OrderRequest::Submit(buy.clone()),
+            OrderRequest::Submit(sell.clone()),
+        ])
+        .unwrap();
+    venue
+        .inner_mut()
+        .transport_mut()
+        .receipts
+        .push_back(receipt(
+            1,
+            vec![
+                order_log_cloid(2, PRICE, QUOTE, 0, 1),
+                order_log_cloid(3, PRICE, BASE, 1, 2),
+            ],
+        ));
+    assert_eq!(venue.poll().len(), 2);
+    venue
+        .send_batch(&[
+            OrderRequest::Cancel(CancelOrderRequest {
+                timestamp: 2,
+                client_order_id: buy.client_order_id,
+                venue_order_id: Some(VenueOrderId::from("1")),
+                actor_id: buy.actor_id,
+                instrument: buy.instrument,
+                side: buy.side,
+            }),
+            OrderRequest::Modify(ModifyOrderRequest {
+                timestamp: 2,
+                client_order_id: sell.client_order_id,
+                venue_order_id: Some(VenueOrderId::from("2")),
+                actor_id: sell.actor_id,
+                instrument: sell.instrument,
+                side: sell.side,
+                price: 0.021,
+                quantity: 300.0,
+            }),
+        ])
+        .unwrap();
+    assert_eq!(venue.inner().transport().sent.len(), 2);
+    assert_eq!(venue.inner().transport().action_counts, [2, 3]);
+    let data = &venue.inner().transport().sent[1];
+    assert_eq!(read_uint(&data[132..164]).unwrap(), 1);
+    assert_eq!(read_uint(&data[228..260]).unwrap(), 1);
+    assert_eq!(read_uint(&data[292..324]).unwrap(), 1);
+    assert_eq!(read_uint(&data[388..420]).unwrap(), 2);
+    assert_eq!(read_uint(&data[452..484]).unwrap(), 5);
+    assert_eq!(read_uint(&data[548..580]).unwrap(), 2);
+    venue
+        .inner_mut()
+        .transport_mut()
+        .receipts
+        .push_back(receipt(
+            2,
+            vec![
+                order_log_cloid(0, PRICE, QUOTE, 0, 1),
+                order_log_cloid(1, PRICE, BASE, 1, 2),
+                order_log_cloid(3, 21_000_000, BASE, 2, 2),
+            ],
+        ));
+    assert!(matches!(
+        venue.poll().as_slice(),
+        [
+            OrderEvent::CancelAccepted { .. },
+            OrderEvent::ModifyAccepted { .. }
+        ]
+    ));
+}
+
+#[test]
+fn reverted_vault_batch_rejects_every_order() {
+    let mut venue = vault_venue();
+    let buy = submit(Side::Buy);
+    let mut sell = submit(Side::Sell);
+    sell.client_order_id = ClientOrderId::from("sell-order");
+    venue
+        .send_batch(&[OrderRequest::Submit(buy), OrderRequest::Submit(sell)])
+        .unwrap();
+    let mut reverted = receipt(1, vec![]);
+    reverted.success = false;
+    venue
+        .inner_mut()
+        .transport_mut()
+        .receipts
+        .push_back(reverted);
+    assert!(matches!(
+        venue.poll().as_slice(),
+        [OrderEvent::Rejected { .. }, OrderEvent::Rejected { .. }]
+    ));
+}
+
+#[test]
+fn zero_price_never_reaches_crystal_execution() {
+    assert!(
+        CrystalCall::Limit {
+            side: Side::Buy,
+            price: 0,
+            size: QUOTE,
+            cloid: 1,
+        }
+        .encode(MON_USDC_MARKET, false)
+        .is_err()
+    );
+    for call in [
+        CrystalVaultCall::Limit {
+            side: Side::Buy,
+            price: 0,
+            size: QUOTE,
+            cloid: 1,
+        },
+        CrystalVaultCall::Replace {
+            side: Side::Sell,
+            price: 0,
+            size: BASE,
+            cloid: 1,
+        },
+    ] {
+        assert!(call.encode().is_err());
+    }
+    let mut venue = vault_venue();
+    let mut request = submit(Side::Buy);
+    request.price = 0.0;
+    assert!(venue.submit(request).is_err());
+    assert!(venue.inner().transport().sent.is_empty());
 }
 
 #[test]

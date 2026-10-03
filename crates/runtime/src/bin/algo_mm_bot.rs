@@ -15,7 +15,8 @@ use algo_mm_market_data::live_consume::{
 use algo_mm_market_data::live_publish::nats_addr_from_url;
 use algo_mm_post_trade::{ActionRecord, ActionType};
 use algo_mm_runtime::{
-    RuntimeBuildError, RuntimePostTradeSink, build_guarded_kuru_runner_with_prod_strategy_id,
+    RuntimeBuildError, RuntimePostTradeSink, build_crystal_execution_limits,
+    build_crystal_market_params, build_guarded_kuru_runner_with_prod_strategy_id,
     build_kuru_market, build_strategy_engine_with_prod_strategy_id, open_post_trade_sink,
     process_kuru_market_data_order_fills,
 };
@@ -24,6 +25,10 @@ use algo_mm_strategy::{
     StrategyMode, StrategyRunner, StrategyRunnerError,
 };
 use algo_mm_valuation::SignalRegistry;
+use algo_mm_venues::crystal::{
+    CrystalExecutionVenue, CrystalRpcConfig, CrystalRpcTransport, CrystalVaultBalances,
+    CrystalVaultExecutionVenue, GuardedCrystalExecutionVenue,
+};
 use algo_mm_venues::kuru::{
     GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
     KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,
@@ -45,8 +50,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod strategy_control;
 
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+const CRYSTAL_SHUTDOWN_GRACE: Duration = Duration::from_secs(120);
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const STRATEGY_STATUS_INTERVAL: Duration = Duration::from_millis(250);
+const CRYSTAL_VAULT_ANALYTICS_INTERVAL: Duration = Duration::from_secs(10);
 const LIVE_NATS_POLL_TIMEOUT: Duration = Duration::from_millis(100);
 const SIGINT: i32 = 2;
 const SIGTERM: i32 = 15;
@@ -100,13 +107,27 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         )),
         CliMode::DryRun => {
             let sink = open_post_trade_sink(&config)?;
-            let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
-                &config,
-                NoopKuruClient,
-                sink,
-                &SignalRegistry::with_builtins(),
-                args.prod_strategy_id,
-            )?;
+            match &config.venue {
+                algo_mm_config::VenueConfig::Kuru(_) => {
+                    let _runner = build_guarded_kuru_runner_with_prod_strategy_id(
+                        &config,
+                        NoopKuruClient,
+                        sink,
+                        &SignalRegistry::with_builtins(),
+                        args.prod_strategy_id,
+                    )?;
+                }
+                algo_mm_config::VenueConfig::Crystal(_) => {
+                    let _engine = build_strategy_engine_with_prod_strategy_id(
+                        &config,
+                        &SignalRegistry::with_builtins(),
+                        args.prod_strategy_id,
+                    )?;
+                    let _params = build_crystal_market_params(&config.venue)?;
+                    let _limits = build_crystal_execution_limits(&config.venue)?;
+                    drop(sink);
+                }
+            }
             Ok(format!(
                 "dry-run runtime assembled: {}",
                 args.config_path.to_string_lossy()
@@ -117,6 +138,9 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
         }
         CliMode::KuruLive(settings) => {
             run_kuru_live(&config, &args.config_path, args.prod_strategy_id, settings)
+        }
+        CliMode::CrystalLive(settings) => {
+            run_crystal_live(&config, &args.config_path, args.prod_strategy_id, settings)
         }
     }
 }
@@ -276,6 +300,10 @@ impl CliArgs {
                 "--kuru-live" => {
                     set_mode(&mut mode, CliMode::KuruLive(ShadowLiveSettings::default()))?
                 }
+                "--crystal-live" => set_mode(
+                    &mut mode,
+                    CliMode::CrystalLive(ShadowLiveSettings::default()),
+                )?,
                 "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
                 unknown => {
                     return Err(CliError::Usage(format!(
@@ -286,7 +314,10 @@ impl CliArgs {
             }
         }
 
-        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::KuruLive(_))) {
+        if matches!(
+            mode,
+            Some(CliMode::ShadowLive(_) | CliMode::KuruLive(_) | CliMode::CrystalLive(_))
+        ) {
             let nats_addr = nats_addr_from_url(&nats_label).map_err(|error| {
                 CliError::Usage(format!("invalid NATS address {nats_label}: {error}"))
             })?;
@@ -303,6 +334,7 @@ impl CliArgs {
             mode = Some(match mode {
                 Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
                 Some(CliMode::KuruLive(_)) => CliMode::KuruLive(settings),
+                Some(CliMode::CrystalLive(_)) => CliMode::CrystalLive(settings),
                 other => other.expect("live mode checked above"),
             });
         }
@@ -316,7 +348,7 @@ impl CliArgs {
             secrets_env_path,
             mode: mode.ok_or_else(|| {
                 CliError::Usage(format!(
-                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --kuru-live\n{}",
+                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, --kuru-live, or --crystal-live\n{}",
                     usage()
                 ))
             })?,
@@ -331,6 +363,7 @@ enum CliMode {
     DryRun,
     ShadowLive(ShadowLiveSettings),
     KuruLive(ShadowLiveSettings),
+    CrystalLive(ShadowLiveSettings),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -348,7 +381,7 @@ struct ShadowLiveSettings {
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
     if mode.replace(next).is_some() {
         return Err(CliError::Usage(
-            "choose only one mode: --validate-only, --dry-run, --shadow-live, or --kuru-live"
+            "choose only one mode: --validate-only, --dry-run, --shadow-live, --kuru-live, or --crystal-live"
                 .to_owned(),
         ));
     }
@@ -374,7 +407,7 @@ fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
 }
 
 fn usage() -> &'static str {
-    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT])"
+    "usage: algo_mm_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --kuru-live | --crystal-live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--start-running] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT])"
 }
 
 #[derive(Debug)]
@@ -689,6 +722,159 @@ fn run_kuru_live(
     }
 }
 
+fn run_crystal_live(
+    config: &RuntimeConfig,
+    config_path: &PathBuf,
+    prod_strategy_id: u64,
+    settings: ShadowLiveSettings,
+) -> Result<String, CliError> {
+    install_shutdown_signal_handlers();
+    let sink = open_post_trade_sink(config)?;
+    let subjects = shadow_subjects(config, &settings.subjects)?;
+    let mut runtime = CrystalLiveRuntime::from_config(config, sink, prod_strategy_id)?;
+    runtime.apply_initial_mode(settings.initial_strategy_mode);
+
+    if settings.max_messages == Some(0) {
+        return Ok(format!(
+            "crystal-live runtime assembled: {} subjects={}",
+            config_path.to_string_lossy(),
+            subjects.join(",")
+        ));
+    }
+
+    println!(
+        "crystal-live connecting to {} subscribed to {}",
+        settings.nats_label,
+        subjects.join(",")
+    );
+    let mut client =
+        NatsClient::connect(&settings.nats_addr, "algo-mm-crystal-live-bot", &subjects)
+            .map_err(|error| CliError::Live(format!("{error:#}")))?;
+    let mut stats = ShadowLiveStats::default();
+    let comms = start_strategy_comms(config, prod_strategy_id, &settings)?;
+    runtime.publish_status_force(&comms, now_timestamp_ns());
+
+    loop {
+        if shutdown_requested() {
+            return graceful_shutdown_crystal_live(&mut runtime, &mut stats, "signal");
+        }
+        if let Err(error) = drain_crystal_live_controls(&mut runtime, &comms, &mut stats) {
+            return Err(stop_crystal_live_after_error(
+                &mut runtime,
+                &mut stats,
+                "control_error",
+                error,
+            ));
+        }
+        if let Some(summary) = maybe_handle_crystal_cancel_reject_policy(&mut runtime, &mut stats)?
+        {
+            return Ok(summary);
+        }
+
+        let message = match client.next_message_timeout(LIVE_NATS_POLL_TIMEOUT) {
+            Ok(Some(message)) => message,
+            Ok(None) => {
+                if let Err(error) = drain_crystal_live_venue(&mut runtime, &mut stats) {
+                    return Err(stop_crystal_live_after_error(
+                        &mut runtime,
+                        &mut stats,
+                        "venue_error",
+                        error,
+                    ));
+                }
+                if let Some(summary) =
+                    maybe_handle_crystal_cancel_reject_policy(&mut runtime, &mut stats)?
+                {
+                    return Ok(summary);
+                }
+                runtime.publish_status_if_due(&comms, now_timestamp_ns());
+                continue;
+            }
+            Err(_) if shutdown_requested() => {
+                return graceful_shutdown_crystal_live(&mut runtime, &mut stats, "signal");
+            }
+            Err(error) => return Err(CliError::Live(format!("{error:#}"))),
+        };
+        let packet_receive_ts = now_timestamp_ns();
+        stats.messages += 1;
+
+        match parse_market_data_envelope(&message.payload) {
+            Ok(Some(envelope)) => {
+                stats.record_meta(&envelope.meta);
+                if let Some(packet) = envelope.packet {
+                    stats.packets += 1;
+                    let cycles = match runtime.on_market_data_packet(
+                        packet,
+                        action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
+                    ) {
+                        Ok(cycles) => cycles,
+                        Err(error) => {
+                            return Err(stop_crystal_live_after_error(
+                                &mut runtime,
+                                &mut stats,
+                                "market_data_error",
+                                error,
+                            ));
+                        }
+                    };
+                    stats.record_market_cycles(&cycles);
+                    if let Err(error) = drain_crystal_live_venue(&mut runtime, &mut stats) {
+                        return Err(stop_crystal_live_after_error(
+                            &mut runtime,
+                            &mut stats,
+                            "venue_error",
+                            error,
+                        ));
+                    }
+                    if let Some(summary) =
+                        maybe_handle_crystal_cancel_reject_policy(&mut runtime, &mut stats)?
+                    {
+                        return Ok(summary);
+                    }
+                    runtime.publish_status_if_due(&comms, now_timestamp_ns());
+                }
+            }
+            Ok(None) => stats.heartbeats += 1,
+            Err(error) => {
+                stats.bad_envelopes += 1;
+                eprintln!(
+                    "failed to parse market data envelope on {}: {error:#}",
+                    message.subject
+                );
+            }
+        }
+
+        if settings.status_every_messages > 0
+            && stats
+                .messages
+                .is_multiple_of(settings.status_every_messages)
+        {
+            println!("{}", stats.status_line(runtime.post_trade_metrics()));
+        }
+
+        if settings
+            .max_messages
+            .is_some_and(|max_messages| stats.messages >= max_messages)
+        {
+            runtime.publish_status_force(&comms, now_timestamp_ns());
+            return graceful_shutdown_crystal_live(&mut runtime, &mut stats, "max_messages");
+        }
+    }
+}
+
+fn stop_crystal_live_after_error(
+    runtime: &mut CrystalLiveRuntime,
+    stats: &mut ShadowLiveStats,
+    reason: &str,
+    error: CliError,
+) -> CliError {
+    eprintln!("crystal-live fatal error ({reason}): {error}; attempting graceful shutdown");
+    live_error_after_shutdown_result(
+        error,
+        graceful_shutdown_crystal_live(runtime, stats, reason),
+    )
+}
+
 fn stop_kuru_live_after_error(
     runtime: &mut KuruLiveRuntime,
     stats: &mut ShadowLiveStats,
@@ -802,6 +988,451 @@ fn drain_kuru_live_controls(
         let _ = pending.response_tx.send(response);
         drain_kuru_live_venue(runtime, stats)?;
         runtime.publish_status_if_due(comms, now_timestamp_ns());
+    }
+}
+
+fn graceful_shutdown_crystal_live(
+    runtime: &mut CrystalLiveRuntime,
+    stats: &mut ShadowLiveStats,
+    reason: &str,
+) -> Result<String, CliError> {
+    eprintln!(
+        "crystal-live graceful shutdown requested ({reason}); canceling open orders for up to {}s",
+        CRYSTAL_SHUTDOWN_GRACE.as_secs()
+    );
+    let deadline = Instant::now() + CRYSTAL_SHUTDOWN_GRACE;
+    loop {
+        if let Some(reason) = runtime.cancel_reject_stop_reason() {
+            return Err(CliError::Live(reason));
+        }
+        let cycle = runtime.request_shutdown_cancels(now_timestamp_ns())?;
+        stats.record_market_cycles(std::slice::from_ref(&cycle));
+        drain_crystal_live_venue(runtime, stats)?;
+        if let Some(reason) = runtime.cancel_reject_stop_reason() {
+            return Err(CliError::Live(reason));
+        }
+        let open_orders = runtime.open_order_count();
+        if open_orders == 0 {
+            return Ok(format!(
+                "crystal-live graceful shutdown reason={reason} open_orders={open_orders} {}",
+                stats.status_line(runtime.post_trade_metrics())
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(CliError::Live(format!(
+                "Crystal graceful shutdown timed out with {open_orders} open orders; verify and cancel them before restarting"
+            )));
+        }
+        thread::sleep(SHUTDOWN_POLL_INTERVAL);
+    }
+}
+
+fn maybe_handle_crystal_cancel_reject_policy(
+    runtime: &mut CrystalLiveRuntime,
+    stats: &mut ShadowLiveStats,
+) -> Result<Option<String>, CliError> {
+    if let Some(reason) = runtime.cancel_reject_stop_reason() {
+        return Err(CliError::Live(reason));
+    }
+    if let Some(reason) = runtime.take_cancel_reject_shutdown_reason() {
+        return graceful_shutdown_crystal_live(runtime, stats, &reason).map(Some);
+    }
+    Ok(None)
+}
+
+fn drain_crystal_live_venue(
+    runtime: &mut CrystalLiveRuntime,
+    stats: &mut ShadowLiveStats,
+) -> Result<(), CliError> {
+    loop {
+        let cycles = runtime.poll_venue()?;
+        if cycles.is_empty() {
+            return Ok(());
+        }
+        stats.record_order_event_cycles(&cycles);
+    }
+}
+
+fn drain_crystal_live_controls(
+    runtime: &mut CrystalLiveRuntime,
+    comms: &strategy_control::StrategyComms,
+    stats: &mut ShadowLiveStats,
+) -> Result<(), CliError> {
+    loop {
+        let pending = match comms.control_rx.try_recv() {
+            Ok(pending) => pending,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Ok(()),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()),
+        };
+        let timestamp = now_timestamp_ns();
+        let response = match runtime.apply_control_command(pending.command, comms, timestamp) {
+            Ok((response, cycle)) => {
+                stats.record_market_cycles(std::slice::from_ref(&cycle));
+                if let Some(status) = response.status.clone() {
+                    publish_status_snapshot(comms, status, &mut runtime.last_status_publish);
+                    runtime.status_dirty = false;
+                }
+                response
+            }
+            Err(error) => strategy_control::rejected_response(error),
+        };
+        let _ = pending.response_tx.send(response);
+        drain_crystal_live_venue(runtime, stats)?;
+        runtime.publish_status_if_due(comms, now_timestamp_ns());
+    }
+}
+
+enum CrystalLiveVenue {
+    Direct(GuardedCrystalExecutionVenue<CrystalExecutionVenue<CrystalRpcTransport>>),
+    Vault(GuardedCrystalExecutionVenue<CrystalVaultExecutionVenue<CrystalRpcTransport>>),
+}
+
+impl CrystalLiveVenue {
+    fn has_vault(&self) -> bool {
+        matches!(self, Self::Vault(_))
+    }
+
+    fn vault_balances(&self) -> Result<Option<CrystalVaultBalances>, ExecutionError> {
+        match self {
+            Self::Direct(_) => Ok(None),
+            Self::Vault(venue) => venue.inner().balances().map(Some),
+        }
+    }
+}
+
+impl ExecutionVenue for CrystalLiveVenue {
+    fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        match self {
+            Self::Direct(venue) => venue.submit(request),
+            Self::Vault(venue) => venue.submit(request),
+        }
+    }
+
+    fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
+        match self {
+            Self::Direct(venue) => venue.cancel(request),
+            Self::Vault(venue) => venue.cancel(request),
+        }
+    }
+
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        match self {
+            Self::Direct(venue) => venue.send_batch(requests),
+            Self::Vault(venue) => venue.send_batch(requests),
+        }
+    }
+
+    fn modify(&mut self, request: ModifyOrderRequest) -> Result<(), ExecutionError> {
+        match self {
+            Self::Direct(venue) => venue.modify(request),
+            Self::Vault(venue) => venue.modify(request),
+        }
+    }
+
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        match self {
+            Self::Direct(venue) => venue.poll(),
+            Self::Vault(venue) => venue.poll(),
+        }
+    }
+
+    fn check_health(&mut self) -> Result<(), ExecutionError> {
+        match self {
+            Self::Direct(venue) => venue.check_health(),
+            Self::Vault(venue) => venue.check_health(),
+        }
+    }
+}
+
+type CrystalLiveRunner = StrategyRunner<CrystalLiveVenue, RuntimePostTradeSink>;
+
+struct CrystalLiveRuntime {
+    runner: CrystalLiveRunner,
+    event_loop: VenueEventLoop,
+    last_metrics: Option<StrategyMetrics>,
+    status_sequence: u64,
+    last_status_publish: Option<Instant>,
+    status_dirty: bool,
+    action_diagnostics: strategy_control::StrategyActionDiagnostics,
+    cancel_reject_policy: CancelRejectPolicy,
+    vault_balances: Option<CrystalVaultBalances>,
+    vault_balances_timestamp: Option<u64>,
+    last_vault_analytics_refresh: Option<Instant>,
+}
+
+impl CrystalLiveRuntime {
+    fn from_config(
+        config: &RuntimeConfig,
+        sink: RuntimePostTradeSink,
+        prod_strategy_id: u64,
+    ) -> Result<Self, CliError> {
+        let venue_config = config
+            .venue
+            .as_crystal()
+            .ok_or_else(|| CliError::Live("crystal-live requires a Crystal venue".to_owned()))?;
+        let params = build_crystal_market_params(&config.venue)?;
+        let rpc = CrystalRpcConfig::from_env(
+            venue_config
+                .router_address
+                .clone()
+                .ok_or(RuntimeBuildError::MissingField("venue.router_address"))?,
+        )
+        .map_err(|error| CliError::Live(error.to_string()))?;
+        let limits = build_crystal_execution_limits(&config.venue)?;
+        let venue = if let Some(vault) = &venue_config.vault_address {
+            CrystalLiveVenue::Vault(GuardedCrystalExecutionVenue::new(
+                CrystalVaultExecutionVenue::from_rpc(rpc, params, vault.clone())
+                    .map_err(|error| CliError::Live(error.to_string()))?,
+                limits,
+            ))
+        } else {
+            CrystalLiveVenue::Direct(GuardedCrystalExecutionVenue::new(
+                CrystalExecutionVenue::from_rpc(
+                    rpc,
+                    params,
+                    venue_config.deposited_balances.unwrap_or(false),
+                )
+                .map_err(|error| CliError::Live(error.to_string()))?,
+                limits,
+            ))
+        };
+        let engine = build_strategy_engine_with_prod_strategy_id(
+            config,
+            &SignalRegistry::with_builtins(),
+            prod_strategy_id,
+        )?;
+        let mut runner = StrategyRunner::new(engine, venue, sink);
+        runner.enable_wall_clock_lifecycle_timestamps();
+        let event_loop = VenueEventLoop::live(
+            EventLoopClockConfig::from_signal_configs(&config.strategy.signals)
+                .map_err(RuntimeBuildError::from)?,
+        );
+        Ok(Self {
+            runner,
+            event_loop,
+            last_metrics: None,
+            status_sequence: 0,
+            last_status_publish: None,
+            status_dirty: false,
+            action_diagnostics: strategy_control::StrategyActionDiagnostics::default(),
+            cancel_reject_policy: CancelRejectPolicy::default(),
+            vault_balances: None,
+            vault_balances_timestamp: None,
+            last_vault_analytics_refresh: None,
+        })
+    }
+
+    fn on_market_data_packet(
+        &mut self,
+        packet: MarketDataPacket,
+        action_lifecycle_timestamps: ActionLifecycleTimestamps,
+    ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let cycles = {
+            let mut handler = CrystalLiveRuntimeLoopHandler {
+                runner: &mut self.runner,
+                action_lifecycle_timestamps,
+                cycles: Vec::new(),
+            };
+            self.event_loop
+                .process_live_packet(packet, &mut handler)
+                .map_err(|error| CliError::Live(format!("{error:?}")))?;
+            handler.cycles
+        };
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
+    }
+
+    fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
+        self.runner
+            .poll_venue()
+            .map(|cycles| {
+                self.record_order_event_cycles(&cycles);
+                cycles
+            })
+            .map_err(|error| CliError::Live(format!("{error:?}")))
+    }
+
+    fn request_shutdown_cancels(
+        &mut self,
+        timestamp: u64,
+    ) -> Result<StrategyEngineCycle, CliError> {
+        self.runner
+            .request_shutdown_cancels(timestamp)
+            .map(|cycle| {
+                self.record_market_cycles(std::slice::from_ref(&cycle));
+                cycle
+            })
+            .map_err(|error| CliError::Live(format!("{error:?}")))
+    }
+
+    fn open_order_count(&self) -> usize {
+        self.runner
+            .engine
+            .order_manager
+            .orders()
+            .values()
+            .filter(|order| order.is_open())
+            .count()
+    }
+
+    fn post_trade_metrics(&self) -> algo_mm_post_trade::AsyncPostTradeMetrics {
+        self.runner.post_trade_sink.metrics()
+    }
+
+    fn apply_initial_mode(&mut self, mode: Option<StrategyMode>) {
+        if let Some(mode) = mode {
+            self.runner.engine.strategy.state.mode = mode;
+        }
+    }
+
+    fn publish_status_force(&mut self, comms: &strategy_control::StrategyComms, timestamp: u64) {
+        if self.runner.venue.has_vault()
+            && self
+                .last_vault_analytics_refresh
+                .is_none_or(|last| last.elapsed() >= CRYSTAL_VAULT_ANALYTICS_INTERVAL)
+        {
+            self.last_vault_analytics_refresh = Some(Instant::now());
+            if let Ok(Some(balances)) = self.runner.venue.vault_balances() {
+                self.vault_balances = Some(balances);
+                self.vault_balances_timestamp = Some(timestamp);
+            }
+        }
+        let mut snapshot = next_status_snapshot(
+            &self.runner.engine,
+            self.last_metrics,
+            &mut self.status_sequence,
+            comms,
+            timestamp,
+            self.action_diagnostics,
+        );
+        snapshot.crystal_vault =
+            self.vault_balances
+                .as_ref()
+                .map(|balances| strategy_control::CrystalVaultSnapshot {
+                    vault_address: balances.vault_address.clone(),
+                    updated_timestamp_ns: self.vault_balances_timestamp.unwrap_or(timestamp),
+                    quote_balance: balances.quote_balance,
+                    base_balance: balances.base_balance,
+                    available_quote_balance: balances.available_quote_balance,
+                    available_base_balance: balances.available_base_balance,
+                });
+        publish_status_snapshot(comms, snapshot, &mut self.last_status_publish);
+        self.status_dirty = false;
+    }
+
+    fn publish_status_if_due(&mut self, comms: &strategy_control::StrategyComms, timestamp: u64) {
+        if self.status_dirty || status_publish_due(self.last_status_publish) {
+            self.publish_status_force(comms, timestamp);
+        }
+    }
+
+    fn apply_control_command(
+        &mut self,
+        command: strategy_control::StrategyControlCommand,
+        comms: &strategy_control::StrategyComms,
+        timestamp: u64,
+    ) -> Result<
+        (
+            strategy_control::StrategyControlResponse,
+            StrategyEngineCycle,
+        ),
+        String,
+    > {
+        let message = strategy_control::apply_control_command(
+            &mut self.runner.engine,
+            self.last_metrics,
+            &command,
+        )?;
+        let cycle = self
+            .runner
+            .on_manual_control(timestamp)
+            .map_err(|error| format!("{error:?}"))?;
+        self.record_market_cycles(std::slice::from_ref(&cycle));
+        let mut snapshot = next_status_snapshot(
+            &self.runner.engine,
+            self.last_metrics,
+            &mut self.status_sequence,
+            comms,
+            timestamp,
+            self.action_diagnostics,
+        );
+        snapshot.crystal_vault =
+            self.vault_balances
+                .as_ref()
+                .map(|balances| strategy_control::CrystalVaultSnapshot {
+                    vault_address: balances.vault_address.clone(),
+                    updated_timestamp_ns: self.vault_balances_timestamp.unwrap_or(timestamp),
+                    quote_balance: balances.quote_balance,
+                    base_balance: balances.base_balance,
+                    available_quote_balance: balances.available_quote_balance,
+                    available_base_balance: balances.available_base_balance,
+                });
+        Ok((
+            strategy_control::accepted_response(message, snapshot),
+            cycle,
+        ))
+    }
+
+    fn record_market_cycles(&mut self, cycles: &[StrategyEngineCycle]) {
+        if market_cycles_change_order_state(cycles) {
+            self.status_dirty = true;
+        }
+        for cycle in cycles {
+            record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
+            self.last_metrics = cycle.metrics;
+        }
+    }
+
+    fn record_order_event_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
+        if order_event_cycles_change_order_state(cycles) {
+            self.status_dirty = true;
+        }
+        for cycle in cycles {
+            record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
+            self.last_metrics = cycle.metrics;
+        }
+        self.cancel_reject_policy.record_cycles(cycles, "crystal");
+    }
+
+    fn take_cancel_reject_shutdown_reason(&mut self) -> Option<String> {
+        self.cancel_reject_policy.take_shutdown_reason()
+    }
+
+    fn cancel_reject_stop_reason(&self) -> Option<String> {
+        self.cancel_reject_policy.stop_reason()
+    }
+}
+
+struct CrystalLiveRuntimeLoopHandler<'a> {
+    runner: &'a mut CrystalLiveRunner,
+    action_lifecycle_timestamps: ActionLifecycleTimestamps,
+    cycles: Vec<StrategyEngineCycle>,
+}
+
+impl EventLoopHandler for CrystalLiveRuntimeLoopHandler<'_> {
+    type Error = CliError;
+
+    fn on_clock_tick(&mut self, tick: ClockTick) -> Result<(), Self::Error> {
+        if tick.time_clock {
+            self.cycles.push(
+                self.runner
+                    .on_time_clock(tick.timestamp_ns)
+                    .map_err(|error| CliError::Live(format!("{error:?}")))?,
+            );
+        }
+        Ok(())
+    }
+
+    fn on_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<(), Self::Error> {
+        self.cycles.push(
+            self.runner
+                .on_market_data_packet_with_action_lifecycle(
+                    packet,
+                    self.action_lifecycle_timestamps,
+                )
+                .map_err(|error| CliError::Live(format!("{error:?}")))?,
+        );
+        Ok(())
     }
 }
 
@@ -1011,15 +1642,15 @@ struct CancelRejectPolicy {
 }
 
 impl CancelRejectPolicy {
-    fn record_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle]) {
+    fn record_cycles(&mut self, cycles: &[StrategyEngineOrderEventCycle], venue: &str) {
         for cycle in cycles {
             if let Some(event) = cycle.applied_order_event.as_ref() {
-                self.record_applied_order_event(event);
+                self.record_applied_order_event(event, venue);
             }
         }
     }
 
-    fn record_applied_order_event(&mut self, event: &OrderEvent) {
+    fn record_applied_order_event(&mut self, event: &OrderEvent, venue: &str) {
         match event {
             OrderEvent::CancelRejected { reason, .. } if reason == CANCEL_BATCH_ROLLBACK_REASON => {
             }
@@ -1030,14 +1661,14 @@ impl CancelRejectPolicy {
                 *count += 1;
                 if *count == 3 && self.shutdown_client_order_id.is_none() {
                     eprintln!(
-                        "kuru-live cancel rejected 3 times for {}; requesting graceful shutdown",
+                        "{venue}-live cancel rejected 3 times for {}; requesting graceful shutdown",
                         client_order_id
                     );
                     self.shutdown_client_order_id = Some(client_order_id.clone());
                 }
                 if *count >= 6 && self.stop_client_order_id.is_none() {
                     eprintln!(
-                        "kuru-live cancel rejected 6 times for {}; stopping immediately",
+                        "{venue}-live cancel rejected 6 times for {}; stopping immediately",
                         client_order_id
                     );
                     self.stop_client_order_id = Some(client_order_id.clone());
@@ -1266,7 +1897,7 @@ impl KuruLiveRuntime {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
             self.last_metrics = cycle.metrics;
         }
-        self.cancel_reject_policy.record_cycles(cycles);
+        self.cancel_reject_policy.record_cycles(cycles, "kuru");
     }
 
     fn take_cancel_reject_shutdown_reason(&mut self) -> Option<String> {
@@ -1949,6 +2580,25 @@ mod tests {
     }
 
     #[test]
+    fn parses_crystal_live_args() {
+        let args = CliArgs::parse([
+            "--config".to_owned(),
+            "runtime.json".to_owned(),
+            "--strategy".to_owned(),
+            "strategy.json".to_owned(),
+            "--secrets-env".to_owned(),
+            "secrets.env".to_owned(),
+            "--crystal-live".to_owned(),
+            "--max-messages".to_owned(),
+            "0".to_owned(),
+        ])
+        .unwrap();
+
+        assert!(matches!(args.mode, CliMode::CrystalLive(_)));
+        assert_eq!(args.secrets_env_path, Some(PathBuf::from("secrets.env")));
+    }
+
+    #[test]
     fn parses_start_running_for_live_mode() {
         assert_eq!(
             CliArgs::parse([
@@ -2372,22 +3022,22 @@ mod tests {
     #[test]
     fn batch_rollbacks_do_not_count_or_reset_standalone_cancel_failures() {
         let mut policy = CancelRejectPolicy::default();
-        policy.record_applied_order_event(&cancel_rejected("old"));
+        policy.record_applied_order_event(&cancel_rejected("old"), "kuru");
         for _ in 0..6 {
             let mut event = cancel_rejected("old");
             if let OrderEvent::CancelRejected { reason, .. } = &mut event {
                 *reason = CANCEL_BATCH_ROLLBACK_REASON.into();
             }
-            policy.record_applied_order_event(&event);
+            policy.record_applied_order_event(&event, "kuru");
         }
         assert!(policy.take_shutdown_reason().is_none());
         assert!(policy.stop_reason().is_none());
         assert_eq!(policy.counts.get(&ClientOrderId::from("old")), Some(&1));
-        policy.record_applied_order_event(&cancel_rejected("old"));
-        policy.record_applied_order_event(&cancel_rejected("old"));
+        policy.record_applied_order_event(&cancel_rejected("old"), "kuru");
+        policy.record_applied_order_event(&cancel_rejected("old"), "kuru");
         assert!(policy.take_shutdown_reason().is_some());
         for _ in 0..3 {
-            policy.record_applied_order_event(&cancel_rejected("old"));
+            policy.record_applied_order_event(&cancel_rejected("old"), "kuru");
         }
         assert!(policy.stop_reason().is_some());
     }
@@ -2395,25 +3045,37 @@ mod tests {
     #[test]
     fn cancel_reject_policy_escalates_only_applied_rejects() {
         let mut policy = CancelRejectPolicy::default();
-        policy.record_cycles(&[order_event_cycle(None)]);
+        policy.record_cycles(&[order_event_cycle(None)], "kuru");
         assert!(policy.take_shutdown_reason().is_none());
 
-        policy.record_cycles(&[order_event_cycle(Some(cancel_rejected("client-1")))]);
-        policy.record_cycles(&[order_event_cycle(Some(cancel_rejected("client-1")))]);
+        policy.record_cycles(
+            &[order_event_cycle(Some(cancel_rejected("client-1")))],
+            "kuru",
+        );
+        policy.record_cycles(
+            &[order_event_cycle(Some(cancel_rejected("client-1")))],
+            "kuru",
+        );
         assert!(policy.take_shutdown_reason().is_none());
 
-        policy.record_cycles(&[order_event_cycle(Some(cancel_rejected("client-1")))]);
+        policy.record_cycles(
+            &[order_event_cycle(Some(cancel_rejected("client-1")))],
+            "kuru",
+        );
         assert_eq!(
             policy.take_shutdown_reason(),
             Some("cancel_rejected_threshold client_order_id=client-1 rejects=3".to_owned())
         );
         assert!(policy.stop_reason().is_none());
 
-        policy.record_cycles(&[
-            order_event_cycle(Some(cancel_rejected("client-1"))),
-            order_event_cycle(Some(cancel_rejected("client-1"))),
-            order_event_cycle(Some(cancel_rejected("client-1"))),
-        ]);
+        policy.record_cycles(
+            &[
+                order_event_cycle(Some(cancel_rejected("client-1"))),
+                order_event_cycle(Some(cancel_rejected("client-1"))),
+                order_event_cycle(Some(cancel_rejected("client-1"))),
+            ],
+            "kuru",
+        );
         assert_eq!(
             policy.stop_reason(),
             Some("cancel_rejected_limit client_order_id=client-1 rejects=6".to_owned())

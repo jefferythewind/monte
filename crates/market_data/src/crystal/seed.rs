@@ -151,7 +151,9 @@ pub(super) async fn seed_orders(
                 let (size, next) =
                     order_size_and_next(rpc, config, market, hash, price, pointer).await?;
                 if size > 0 {
-                    sum = sum.checked_add(size).context("Crystal seed size overflow")?;
+                    sum = sum
+                        .checked_add(size)
+                        .context("Crystal seed size overflow")?;
                     orders.push(SeedOrder {
                         side,
                         price_raw: price,
@@ -202,7 +204,12 @@ pub(super) fn seed_snapshot(
         }
         levels
     };
-    BookSnapshot::new(timestamp, market.instrument(), build(Side::Buy), build(Side::Sell))
+    BookSnapshot::new(
+        timestamp,
+        market.instrument(),
+        build(Side::Buy),
+        build(Side::Sell),
+    )
 }
 
 #[cfg(test)]

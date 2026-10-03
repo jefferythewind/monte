@@ -14,63 +14,146 @@ fn client(url: String) -> CrystalRpcTransport {
             private_key_hex: String::new(),
             router_address: super::super::DEFAULT_ROUTER.into(),
             confirmations: 2,
-            gas_limit_cap: 100_000,
+            gas_limit_cap: 1_000_000,
             max_fee_per_gas: 10,
             max_priority_fee_per_gas: 1,
             pending_timeout: Duration::from_secs(60),
         },
         signer: EvmLocalSigner::from_private_key_hex(&key).unwrap(),
         market: super::super::MON_USDC_MARKET.into(),
+        target: super::super::DEFAULT_ROUTER.into(),
+        owner: "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf".into(),
         next_nonce: 0,
         next_block: 10,
         anchor: None,
         pending: HashMap::new(),
         uncertain_send: None,
+        estimate_gas_next: false,
+        nonce_stale: false,
     }
 }
 
 #[test]
 fn ambiguous_broadcast_reserves_nonce_and_does_not_report_rejection() {
-    let (url, server) = mock_rpc(vec![
-        ("eth_getTransactionCount", json!({"result":"0x0"})),
-        ("eth_estimateGas", json!({"result":"0x5208"})),
-        (
-            "eth_sendRawTransaction",
-            json!({"error":{"code":-32000,"message":"upstream timeout"}}),
-        ),
-    ]);
+    let (url, server) = mock_rpc(vec![(
+        "eth_sendRawTransactionSync",
+        json!({"error":{"code":-32000,"message":"upstream timeout"}}),
+    )]);
     let mut client = client(url);
-    let hash = client.send(vec![1, 2, 3, 4]).unwrap();
+    let hash = client.send(vec![1, 2, 3, 4], 1).unwrap();
     assert_eq!(hash.len(), 66);
     assert_eq!(client.next_nonce, 1);
     assert!(client.pending.contains_key(&hash));
     assert_eq!(client.uncertain_send, Some(hash));
-    assert!(client.send(vec![1, 2, 3, 4]).is_err());
+    assert!(client.estimate_gas_next);
+    assert!(client.send(vec![1, 2, 3, 4], 1).is_err());
     server.join().unwrap();
 }
 
 #[test]
 fn preflight_revert_never_broadcasts_or_reserves_nonce() {
-    let (url, server) = mock_rpc(vec![
-        ("eth_getTransactionCount", json!({"result":"0x0"})),
-        (
-            "eth_estimateGas",
-            json!({"error":{"code":3,"message":"execution reverted"}}),
-        ),
-    ]);
+    let (url, server) = mock_rpc(vec![(
+        "eth_estimateGas",
+        json!({"error":{"code":3,"message":"execution reverted"}}),
+    )]);
     let mut client = client(url);
-    assert!(client.send(vec![1]).is_err());
+    client.estimate_gas_next = true;
+    assert!(client.send(vec![1], 1).is_err());
+    assert!(client.estimate_gas_next);
     assert_eq!(client.next_nonce, 0);
     assert!(client.pending.is_empty());
     server.join().unwrap();
 }
 
 #[test]
-fn changed_account_nonce_stops_before_preflight() {
-    let (url, server) = mock_rpc(vec![("eth_getTransactionCount", json!({"result":"0x1"}))]);
+fn nonce_error_refetches_before_the_next_send() {
+    let (url, server) = mock_rpc(vec![
+        (
+            "eth_sendRawTransactionSync",
+            json!({"error":{"code":-32000,"message":"nonce too low"}}),
+        ),
+        ("eth_getTransactionCount", json!({"result":"0x9"})),
+        ("eth_estimateGas", json!({"result":"0x5208"})),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"error":{"code":-32000,"message":"upstream timeout"}}),
+        ),
+    ]);
     let mut client = client(url);
-    assert!(client.send(vec![1]).is_err());
-    assert!(client.pending.is_empty());
+    assert!(client.send(vec![1], 1).is_err());
+    assert!(client.nonce_stale);
+    assert!(client.send(vec![1], 1).is_ok());
+    assert_eq!(client.next_nonce, 10);
+    assert!(!client.nonce_stale);
+    assert_eq!(client.pending.len(), 1);
+    server.join().unwrap();
+}
+
+#[test]
+fn fixed_gas_limit_scales_with_underlying_action_count() {
+    let (url, server) = mock_rpc(vec![]);
+    let mut first = client(url);
+    first.config.gas_limit_cap = 249_999;
+    assert!(first.send(vec![1], 2).is_err());
+    assert_eq!(first.next_nonce, 0);
+    server.join().unwrap();
+
+    let (url, server) = mock_rpc(vec![(
+        "eth_sendRawTransactionSync",
+        json!({"error":{"code":-32000,"message":"upstream timeout"}}),
+    )]);
+    let mut second = client(url);
+    second.config.gas_limit_cap = 250_000;
+    assert!(second.send(vec![1], 2).is_ok());
+    server.join().unwrap();
+}
+
+#[test]
+fn fallback_estimate_adds_fifty_thousand_gas() {
+    let (url, server) = mock_rpc(vec![("eth_estimateGas", json!({"result":"0x5208"}))]);
+    let mut first = client(url);
+    first.config.gas_limit_cap = 70_999;
+    first.estimate_gas_next = true;
+    assert!(first.send(vec![1], 1).is_err());
+    assert_eq!(first.next_nonce, 0);
+    server.join().unwrap();
+
+    let (url, server) = mock_rpc(vec![
+        ("eth_estimateGas", json!({"result":"0x5208"})),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"error":{"code":-32000,"message":"upstream timeout"}}),
+        ),
+    ]);
+    let mut second = client(url);
+    second.config.gas_limit_cap = 71_000;
+    second.estimate_gas_next = true;
+    assert!(second.send(vec![1], 1).is_ok());
+    server.join().unwrap();
+}
+
+#[test]
+fn reads_crystal_vault_balances() {
+    let data = [
+        uint(6_000_000),
+        uint(3_000_000_000_000_000_000),
+        uint(4_000_000),
+        uint(2_000_000_000_000_000_000),
+    ]
+    .concat();
+    let (url, server) = mock_rpc(vec![(
+        "eth_call",
+        json!({"result":format!("0x{}", hex::encode(data))}),
+    )]);
+    assert_eq!(
+        client(url).vault_balances().unwrap(),
+        [
+            6_000_000,
+            3_000_000_000_000_000_000,
+            4_000_000,
+            2_000_000_000_000_000_000,
+        ]
+    );
     server.join().unwrap();
 }
 
@@ -134,6 +217,7 @@ fn confirmed_revert_is_returned_and_pending_hash_is_removed() {
     assert_eq!(client.next_block, 11);
     assert!(client.pending.is_empty());
     assert!(client.uncertain_send.is_none());
+    assert!(client.estimate_gas_next);
     server.join().unwrap();
 }
 

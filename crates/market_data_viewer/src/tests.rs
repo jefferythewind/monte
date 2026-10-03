@@ -229,3 +229,20 @@ fn strategy_status(session_id: &str, sequence: u64, mode: &str) -> ViewerStrateg
     }))
     .unwrap()
 }
+
+#[test]
+fn parses_crystal_vault_strategy_analytics() {
+    let mut status = serde_json::to_value(strategy_status("session-1", 1, "Normal")).unwrap();
+    status["crystal_vault"] = json!({
+        "vault_address": "0x1111111111111111111111111111111111111111",
+        "updated_timestamp_ns": 1780000000000000001_u64,
+        "quote_balance": 100.0,
+        "base_balance": 20.0,
+        "available_quote_balance": 75.0,
+        "available_base_balance": 15.0
+    });
+    let status: ViewerStrategy = serde_json::from_value(status).unwrap();
+    let vault = status.crystal_vault.unwrap();
+    assert_eq!(vault.quote_balance, 100.0);
+    assert_eq!(vault.available_base_balance, 15.0);
+}

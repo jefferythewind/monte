@@ -43,8 +43,20 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) fair_value: Option<f64>,
     pub(crate) submit_actions_sent: u64,
     pub(crate) cancel_actions_sent: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) crystal_vault: Option<CrystalVaultSnapshot>,
     pub(crate) actors: Vec<StrategyActorSnapshot>,
     pub(crate) active_orders: Vec<StrategyOrderSnapshot>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct CrystalVaultSnapshot {
+    pub(crate) vault_address: String,
+    pub(crate) updated_timestamp_ns: Timestamp,
+    pub(crate) quote_balance: f64,
+    pub(crate) base_balance: f64,
+    pub(crate) available_quote_balance: f64,
+    pub(crate) available_base_balance: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -115,6 +127,7 @@ pub(crate) fn build_status_snapshot(
         fair_value: last_metrics.map(|metrics| metrics.fair_value),
         submit_actions_sent: action_diagnostics.submit_actions_sent,
         cancel_actions_sent: action_diagnostics.cancel_actions_sent,
+        crystal_vault: None,
         actors: actor_snapshots(engine),
         active_orders: engine
             .order_manager

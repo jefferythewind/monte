@@ -19,8 +19,7 @@ use std::{
     sync::LazyLock,
 };
 
-pub(crate) const INCREMENTAL_SCHEMA: &str =
-    include_str!("../../schemas/crystal_market_event.avsc");
+pub(crate) const INCREMENTAL_SCHEMA: &str = include_str!("../../schemas/crystal_market_event.avsc");
 pub(crate) const SNAPSHOT_SCHEMA: &str =
     include_str!("../../schemas/crystal_orderbook_snapshot.avsc");
 
@@ -244,7 +243,9 @@ pub(crate) fn write_incrementals(
     let base = partition_root(root, "incremental", market_address);
     let mut start = 0;
     while start < events.len() {
-        let day = events[start].timestamp_ns.div_euclid(crate::avro_files::DAY_NS);
+        let day = events[start]
+            .timestamp_ns
+            .div_euclid(crate::avro_files::DAY_NS);
         let count = events[start..]
             .iter()
             .take_while(|e| e.timestamp_ns.div_euclid(crate::avro_files::DAY_NS) == day)
@@ -347,8 +348,8 @@ pub(crate) fn latest_snapshot_block(root: &Path, market_address: &str) -> Result
 }
 
 pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?;
+    let file =
+        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
     let mut events = Vec::new();
     for value in reader {
@@ -359,8 +360,8 @@ pub(crate) fn read_incremental_file(path: &Path) -> Result<Vec<StoredEvent>> {
 }
 
 pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
-    let file = fs::File::open(path)
-        .with_context(|| format!("failed to open {}", path.display()))?;
+    let file =
+        fs::File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
     let mut snapshots = Vec::new();
     for value in reader {

@@ -17,6 +17,12 @@ cargo run -p algo-mm-market-data-viewer --bin market_data_viewer -- \
 
 Then open `http://127.0.0.1:8787/`.
 
+The strategy cards subscribe to `strategy.*.status`. Crystal vault live status
+adds the vault address, total and available base/quote balances, locked
+collateral, the balance snapshot age, and total vault value marked at the
+strategy fair value. Balance reads are cached for ten seconds; an analytics RPC
+failure retains the last snapshot and does not stop quoting.
+
 The browser UI has a global `Levels` control for the maximum number of visible
 price levels per side across all ladders. It can also be initialized with a URL
 parameter, for example `http://127.0.0.1:8787/?levels=20`. Added ladders are

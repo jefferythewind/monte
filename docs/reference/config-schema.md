@@ -73,7 +73,7 @@ in a separate strategy JSON file and pass it on the command line with
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | yes | Venue config. Currently `{"type": "Kuru", ...}`. |
+| `venue` | yes | Venue config tagged with `"type": "Kuru"` or `"type": "Crystal"`. |
 | `post_trade` | no | Post-trade output config, such as `jsonl_path`. |
 
 `venue` is tagged by `type`. The Kuru venue accepts fields such as
@@ -84,6 +84,14 @@ round Actor order prices to valid exchange ticks.
 The bot injects the separately supplied strategy JSON in memory before schema
 validation and runner construction. Runtime JSON files should not contain
 `strategy` or `strategy_path`.
+
+The Crystal venue additionally requires `router_address`, `base_decimals`,
+`quote_decimals`, decimal-string raw values for `scale_factor`, `raw_tick_size`,
+`max_price`, and `min_size`, plus `market_type`. `deposited_balances` selects
+router deposits instead of wallet settlement. Set `vault_address` to send
+orders through `CrystalVault.execute`; the configured signer must own that
+vault, and `deposited_balances` must be false. Both live venues accept optional
+`max_order_quantity` and `max_order_quote_notional` execution guards.
 
 ## DataCapture Config
 

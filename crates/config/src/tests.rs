@@ -254,6 +254,73 @@ fn parses_valid_runtime_json() {
 }
 
 #[test]
+fn validates_crystal_runtime_json() {
+    let json = valid_runtime_json()
+        .replace("KURU.MONUSDC", "CRYSTAL.MONUSDC")
+        .replace(
+            r#""type": "Kuru",
+    "instrument": "CRYSTAL.MONUSDC",
+    "tick_size": 0.01,
+    "market_address": "0xmarket",
+    "symbol": "MON_USDC""#,
+            r#""type": "Crystal",
+    "instrument": "CRYSTAL.MONUSDC",
+    "tick_size": 0.000001,
+    "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
+    "router_address": "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD",
+    "base_decimals": 18,
+    "quote_decimals": 6,
+    "scale_factor": "1000000000000000000000",
+    "raw_tick_size": "1",
+    "max_price": "1000000000000000",
+    "min_size": "5000000",
+    "market_type": 1,
+    "deposited_balances": false,
+    "max_order_quantity": 1,
+    "max_order_quote_notional": 100"#,
+        );
+
+    let config = RuntimeConfig::from_json(&json).unwrap();
+    let venue = config.venue.as_crystal().unwrap();
+
+    assert_eq!(config.venue.venue_type(), "Crystal");
+    assert_eq!(
+        venue.instrument.as_ref().map(InstrumentId::as_str),
+        Some("CRYSTAL.MONUSDC")
+    );
+    assert_eq!(venue.raw_tick_size.as_deref(), Some("1"));
+    assert_eq!(venue.market_type, Some(1));
+    let vault_json = json.replace(
+        r#""deposited_balances": false"#,
+        r#""vault_address": "0x1111111111111111111111111111111111111111",
+    "deposited_balances": false"#,
+    );
+    assert_eq!(
+        RuntimeConfig::from_json(&vault_json)
+            .unwrap()
+            .venue
+            .as_crystal()
+            .unwrap()
+            .vault_address
+            .as_deref(),
+        Some("0x1111111111111111111111111111111111111111")
+    );
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&vault_json.replace(
+            r#""deposited_balances": false"#,
+            r#""deposited_balances": true"#,
+        )),
+        "venue.deposited_balances: cannot be enabled with vault_address",
+    );
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(
+            &json.replace(r#""raw_tick_size": "1""#, r#""raw_tick_size": "x""#),
+        ),
+        "venue.raw_tick_size: must be a positive decimal integer",
+    );
+}
+
+#[test]
 fn parses_kuru_order_limits() {
     let json = valid_runtime_json().replace(
         r#"  "venue": {

@@ -1,5 +1,7 @@
 use super::*;
 use crate::crystal::events::decode;
+use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
+use std::collections::HashSet;
 
 pub(super) fn apply(
     state: &mut State,
@@ -8,22 +10,25 @@ pub(super) fn apply(
     owner: &str,
     receipt: CrystalReceipt,
 ) -> Result<Vec<OrderEvent>> {
-    let pending = state.pending.remove(&receipt.transaction_hash);
+    let pending = state
+        .pending
+        .remove(&receipt.transaction_hash)
+        .unwrap_or_default();
     let timestamp = receipt.timestamp;
     let tx = Some(receipt.transaction_hash.clone());
     let mut events = Vec::new();
     if !receipt.success {
-        if let Some((id, action)) = pending {
+        let batched = pending.len() > 1;
+        for (id, action) in pending {
             if matches!(action, Action::Modify { .. }) && !state.orders[&id].live {
-                return Ok(events);
+                continue;
             }
-            events.push(rejected(
-                id,
-                action,
-                timestamp,
-                tx,
-                "Crystal transaction reverted",
-            ));
+            let reason = if batched && matches!(action, Action::Cancel) {
+                CANCEL_BATCH_ROLLBACK_REASON
+            } else {
+                "Crystal transaction reverted"
+            };
+            events.push(rejected(id, action, timestamp, tx.clone(), reason));
         }
         return Ok(events);
     }
@@ -40,20 +45,22 @@ pub(super) fn apply(
             decoded.push((index, event));
         }
     }
-    if let Some((id, Action::Submit)) = &pending {
-        let order = state.orders.get_mut(id).unwrap();
-        if order.ioc {
-            order.live = true;
-            events.push(OrderEvent::Accepted {
-                timestamp,
-                client_order_id: id.clone(),
-                venue_order_id: VenueOrderId::from(receipt.transaction_hash.clone()),
-                transaction_hash: tx.clone(),
-            });
+    for (id, action) in &pending {
+        if matches!(action, Action::Submit) {
+            let order = state.orders.get_mut(id).unwrap();
+            if order.ioc {
+                order.live = true;
+                events.push(OrderEvent::Accepted {
+                    timestamp,
+                    client_order_id: id.clone(),
+                    venue_order_id: VenueOrderId::from(receipt.transaction_hash.clone()),
+                    transaction_hash: tx.clone(),
+                });
+            }
         }
     }
-    let mut matched = false;
-    let mut replacement_cancelled_old = false;
+    let mut matched = HashSet::new();
+    let mut replacement_cancelled_old = HashSet::new();
     for (index, event) in decoded {
         match event {
             CrystalEvent::Order {
@@ -67,20 +74,23 @@ pub(super) fn apply(
                 let Some((id, order)) = state.orders.iter_mut().find(|(id, o)| {
                     o.cloid == cloid
                         && cloid != 0
-                        && (o.live || pending.as_ref().is_some_and(|(p, _)| p == *id))
+                        && (o.live || pending.iter().any(|(p, _)| p == *id))
                 }) else {
                     continue;
                 };
                 if order.side != side {
                     return Err(error("Crystal order side mismatch"));
                 }
-                let action = pending.as_ref().filter(|(p, _)| p == id).map(|(_, a)| a);
+                let action = pending.iter().find(|(p, _)| p == id).map(|(_, a)| a);
                 match action {
                     Some(Action::Submit) if kind == 2 || kind == 3 => {
-                        if matched || price != order.raw_price || size != order.raw_size {
+                        if matched.contains(id)
+                            || price != order.raw_price
+                            || size != order.raw_size
+                        {
                             return Err(error("Crystal placement differs from request"));
                         }
-                        matched = true;
+                        matched.insert(id.clone());
                         order.live = true;
                         events.push(OrderEvent::Accepted {
                             timestamp,
@@ -90,10 +100,13 @@ pub(super) fn apply(
                         });
                     }
                     Some(Action::Cancel) if kind <= 1 => {
-                        if matched || price != order.raw_price || size != order.raw_size {
+                        if matched.contains(id)
+                            || price != order.raw_price
+                            || size != order.raw_size
+                        {
                             return Err(error("Crystal cancel differs from tracked order"));
                         }
-                        matched = true;
+                        matched.insert(id.clone());
                         order.live = false;
                         events.push(OrderEvent::CancelAccepted {
                             timestamp,
@@ -107,7 +120,7 @@ pub(super) fn apply(
                         quantity,
                     }) => {
                         if kind <= 1 {
-                            if replacement_cancelled_old
+                            if replacement_cancelled_old.contains(id)
                                 || price != order.raw_price
                                 || size != order.raw_size
                             {
@@ -115,7 +128,7 @@ pub(super) fn apply(
                                     "Crystal replacement cancellation differs from tracked order",
                                 ));
                             }
-                            replacement_cancelled_old = true;
+                            replacement_cancelled_old.insert(id.clone());
                             continue;
                         }
                         let valid = if kind <= 3 {
@@ -125,10 +138,10 @@ pub(super) fn apply(
                                 && price == *next_price
                                 && order.raw_size.checked_sub(size) == Some(*next_size)
                         };
-                        if matched || !valid {
+                        if matched.contains(id) || !valid {
                             return Err(error("Crystal replacement differs from request"));
                         }
-                        matched = true;
+                        matched.insert(id.clone());
                         order.raw_price = *next_price;
                         order.raw_size = *next_size;
                         order.remaining = *quantity;
@@ -211,11 +224,15 @@ pub(super) fn apply(
                 amount_in,
                 amount_out,
             } => {
-                let Some((id, Action::Submit)) = &pending else {
+                let Some((id, _)) = pending.iter().find(|(id, action)| {
+                    matches!(action, Action::Submit)
+                        && state.orders[id].ioc
+                        && state.orders[id].side == side
+                }) else {
                     continue;
                 };
                 let order = state.orders.get_mut(id).unwrap();
-                if !order.ioc || order.side != side || amount_in == 0 || amount_out == 0 {
+                if amount_in == 0 || amount_out == 0 {
                     return Err(error("unexpected Crystal taker trade"));
                 }
                 let (base, quote) = if side == Side::Buy {
@@ -241,7 +258,7 @@ pub(super) fn apply(
             }
         }
     }
-    if let Some((id, action)) = pending {
+    for (id, action) in pending {
         let order = state.orders.get_mut(&id).unwrap();
         if order.ioc {
             order.live = false;
@@ -249,10 +266,10 @@ pub(super) fn apply(
                 events.push(OrderEvent::Expired {
                     timestamp,
                     client_order_id: id,
-                    transaction_hash: tx,
+                    transaction_hash: tx.clone(),
                 });
             }
-        } else if !matched {
+        } else if !matched.contains(&id) {
             if matches!(action, Action::Submit) {
                 return Err(error(
                     "successful Crystal submit has no matching placement event",
@@ -262,9 +279,11 @@ pub(super) fn apply(
                 events.push(OrderEvent::CancelAccepted {
                     timestamp,
                     client_order_id: id,
-                    transaction_hash: tx,
+                    transaction_hash: tx.clone(),
                 });
-            } else if matches!(action, Action::Modify { .. }) && replacement_cancelled_old {
+            } else if matches!(action, Action::Modify { .. })
+                && replacement_cancelled_old.contains(&id)
+            {
                 // Crystal can cancel successfully but fail to rest a replacement
                 // (for example when the new price crosses). The old order is gone.
                 order.live = false;
@@ -273,7 +292,7 @@ pub(super) fn apply(
                 events.push(OrderEvent::Expired {
                     timestamp,
                     client_order_id: id,
-                    transaction_hash: tx,
+                    transaction_hash: tx.clone(),
                 });
             } else if matches!(action, Action::Modify { .. }) && !order.live {
                 // A fill already made the order terminal before this replace.
@@ -282,7 +301,7 @@ pub(super) fn apply(
                     id,
                     action,
                     timestamp,
-                    tx,
+                    tx.clone(),
                     "Crystal call made no matching order change",
                 ));
             }

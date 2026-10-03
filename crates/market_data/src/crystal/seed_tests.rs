@@ -83,7 +83,10 @@ async fn capture_then_replay_matches_chain() {
 
     async fn block(rpc: &EvmRpcClient, n: u64) -> (String, u64) {
         let b: Value = rpc
-            .rpc("eth_getBlockByNumber", serde_json::json!([to_hex_quantity(n), false]))
+            .rpc(
+                "eth_getBlockByNumber",
+                serde_json::json!([to_hex_quantity(n), false]),
+            )
             .await
             .unwrap();
         let hash = b["hash"].as_str().unwrap().to_owned();
@@ -140,18 +143,19 @@ async fn capture_then_replay_matches_chain() {
         .unwrap();
     let expected = decode_snapshot(&market, end_ts, &raw).unwrap();
 
-    let check = |label: &str, levels: &[algo_mm_feed::FeedBookLevel], side_qty: &dyn Fn(f64) -> f64| {
-        for level in levels {
-            let got = side_qty(level.price);
-            let want = level.quantity();
-            let tol = (want.abs() * 1e-6).max(1e-6);
-            assert!(
-                (got - want).abs() <= tol,
-                "{label} @ {}: replay {got} vs chain {want}",
-                level.price
-            );
-        }
-    };
+    let check =
+        |label: &str, levels: &[algo_mm_feed::FeedBookLevel], side_qty: &dyn Fn(f64) -> f64| {
+            for level in levels {
+                let got = side_qty(level.price);
+                let want = level.quantity();
+                let tol = (want.abs() * 1e-6).max(1e-6);
+                assert!(
+                    (got - want).abs() <= tol,
+                    "{label} @ {}: replay {got} vs chain {want}",
+                    level.price
+                );
+            }
+        };
     check("bid", &expected.bids, &|p| feed.buy_book().quantity_at(p));
     check("ask", &expected.asks, &|p| feed.sell_book().quantity_at(p));
     eprintln!(

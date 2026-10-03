@@ -1,0 +1,27 @@
+{
+  "strategy_id": "Strategy:crystal_monusdc_live",
+  "venue": {
+    "type": "Crystal",
+    "instrument": "CRYSTAL.MONUSDC",
+    "tick_size": 0.000001,
+    "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc",
+    "router_address": "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD",
+    "vault_address": "0xREPLACE_WITH_MON_USDC_VAULT",
+    "base_decimals": 18,
+    "quote_decimals": 6,
+    "scale_factor": "1000000000000000000000",
+    "raw_tick_size": "1",
+    "max_price": "1000000000000000",
+    "min_size": "5000000",
+    "market_type": 1,
+    "deposited_balances": false,
+    "max_order_quantity": 300,
+    "max_order_quote_notional": 100
+  },
+  "post_trade": {
+    "jsonl_path": "/data/post_trade/crystal_monusdc/live.jsonl",
+    "actions_csv_path": "/data/post_trade/crystal_monusdc/actions.csv",
+    "responses_csv_path": "/data/post_trade/crystal_monusdc/responses.csv",
+    "async_queue_capacity": 65536
+  }
+}

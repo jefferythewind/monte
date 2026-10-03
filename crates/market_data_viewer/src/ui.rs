@@ -1,4 +1,5 @@
-pub(crate) const INDEX_HTML: &str = concat!(r#"<!doctype html>
+pub(crate) const INDEX_HTML: &str = concat!(
+    r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -518,7 +519,9 @@ main {
     width: 100%;
   }
 }
-"#, include_str!("../../../apps/market-data-viewer/market-filters.css"), r#"
+"#,
+    include_str!("../../../apps/market-data-viewer/market-filters.css"),
+    r#"
 </style>
 </head>
 <body>
@@ -545,7 +548,9 @@ main {
   <div class="ladders" id="ladders"></div>
 </main>
 <script>
-"#, include_str!("../../../apps/market-data-viewer/market-filters.js"), r#"
+"#,
+    include_str!("../../../apps/market-data-viewer/market-filters.js"),
+    r#"
 
 const URL_PARAM_LEVELS = "levels";
 const URL_PARAM_MARKETS = "markets";
@@ -778,6 +783,15 @@ function renderStrategyCard(strategy) {
   const openOrders = (strategy.active_orders || []).length;
   const submitActionsSent = strategy.submit_actions_sent ?? 0;
   const cancelActionsSent = strategy.cancel_actions_sent ?? 0;
+  const vault = strategy.crystal_vault;
+  const vaultValue = vault && Number.isFinite(strategy.fair_value)
+    ? vault.quote_balance + vault.base_balance * strategy.fair_value
+    : null;
+  const vaultQuoteLocked = vault ? Math.max(0, vault.quote_balance - vault.available_quote_balance) : null;
+  const vaultBaseLocked = vault ? Math.max(0, vault.base_balance - vault.available_base_balance) : null;
+  const vaultAge = vault
+    ? formatDuration(Math.max(0, Number(BigInt(strategy.timestamp_ns) - BigInt(vault.updated_timestamp_ns)) / 1e6))
+    : null;
   const detailsOpen = strategyDetailsOpen.get(strategy.strategy_id) ? " open" : "";
   const actors = (strategy.actors || []).map(actor => `<tr>
     <td>${escapeHtml(actor.actor_id)}</td>
@@ -805,6 +819,11 @@ function renderStrategyCard(strategy) {
       ${metric("Open Orders", String(openOrders))}
       ${metric("Submits", formatInteger(submitActionsSent))}
       ${metric("Cancels", formatInteger(cancelActionsSent))}
+      ${vault ? metric("Vault Value", formatMaybeNumber(vaultValue)) : ""}
+      ${vault ? metric("Vault Quote", formatMaybeNumber(vault.quote_balance)) : ""}
+      ${vault ? metric("Vault Base", formatMaybeNumber(vault.base_balance)) : ""}
+      ${vault ? metric("Available Quote", formatMaybeNumber(vault.available_quote_balance)) : ""}
+      ${vault ? metric("Available Base", formatMaybeNumber(vault.available_base_balance)) : ""}
     </div>
     <details class="strategy-details" data-strategy-id="${escapeHtml(strategy.strategy_id)}"${detailsOpen}>
       <summary>Risk and details</summary>
@@ -814,6 +833,10 @@ function renderStrategyCard(strategy) {
           ${metric("Last Seen", telemetry.ageLabel)}
           ${metric("High Water", formatMaybeNumber(strategy.high_water_mark))}
           ${metric("Drawdown", formatMaybeNumber(strategy.drawdown))}
+          ${vault ? metric("Vault", vault.vault_address) : ""}
+          ${vault ? metric("Vault Updated", `${vaultAge} ago`) : ""}
+          ${vault ? metric("Locked Quote", formatMaybeNumber(vaultQuoteLocked)) : ""}
+          ${vault ? metric("Locked Base", formatMaybeNumber(vaultBaseLocked)) : ""}
         </div>
         <div class="strategy-controls strategy-risk-controls">
           <div class="strategy-control">
@@ -1302,4 +1325,5 @@ events.onerror = () => {
 </script>
 </body>
 </html>
-"#);
+"#
+);
