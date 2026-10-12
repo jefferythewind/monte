@@ -37,9 +37,12 @@
   the production setting for every service). Request batching, polling
   intervals, catch-up, and restarts must not change file boundaries: buffer or
   append until the window closes, and never let a file span two windows. Only
-  the first window of a capture or backfill may be partial. A restart mid-window
-  must resume into that window's single file (reopen it, or re-fetch the window
-  from a checkpoint) rather than leave a second file for the same window.
+  the first window of a capture or backfill, including the first window after a
+  restart, may be partial.
+- Route rows by their source timestamp, and keep a window's file open for a
+  short grace period after the window ends so late-arriving rows still reach it
+  (the websocket writers share `window_writer.rs` for this). A late row must
+  never create a second file for a window that was already finalized.
 - Order-by-order sources must also write one full book snapshot per window,
   taken at the window's start, so replay can seed from any window. Snapshots
   live in their own stream, so they are also one file per window.

@@ -99,6 +99,17 @@ boundaries. Files are created as `<segment_start_ns>.avro`; when a file is
 closed, the writer reads the Avro rows and renames it to
 `<segment_start_ns>_<last_timestamp_ns>.avro` when a final row timestamp exists.
 
+Rows are routed to the window containing their exchange timestamp, not the file
+that happens to be open. A window's file stays open for `SEGMENT_GRACE_SECONDS`
+(default 10) after the window ends, so a row stamped just before a boundary that
+arrives just after it still lands in its window's file; around a boundary two
+files can be open. A row arriving after its window's file was finalized is kept,
+in the oldest open window's file (or the window after the last finalized one),
+and logged; it never starts a second file for the finished window. The
+Binance, Bybit, Coinbase, OKX, Hyperliquid, and Lighter writers share this
+writer (`window_writer.rs`). A restart mid-window still starts a new, partial file
+for that window.
+
 `l2Book` rows are full aggregate book snapshots for the levels Hyperliquid
 publishes. `bbo` rows are top-of-book corrections between `l2Book` snapshots.
 Replay applies each `bbo` atomically to the latest aggregate-book baseline: it
