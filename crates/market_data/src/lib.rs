@@ -28,3 +28,4 @@ pub mod okx;
 pub mod perpl;
 mod quantity_scaling;
 pub mod replay;
+mod window_writer;
