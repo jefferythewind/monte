@@ -8,7 +8,8 @@ pub(super) struct Config {
     pub(super) trading_address: Address20,
     pub(super) common_helper_address: Address20,
     pub(super) platform_manager_address: Address20,
-    pub(super) start_block: Option<u64>,
+    /// Only `END_BLOCK`: a bounded run reads its logs from ClickHouse. The
+    /// block range itself belongs to the shared on-chain `RunConfig`.
     pub(super) end_block: Option<u64>,
     pub(super) write_start_ns: Option<i64>,
     pub(super) write_end_ns: Option<i64>,
@@ -39,11 +40,6 @@ impl Config {
                 .or(contracts.platform_manager)
                 .unwrap_or_else(|| DEFAULT_PLATFORM_MANAGER_ADDRESS.to_string());
 
-        let start_block = env::var("START_BLOCK")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid START_BLOCK")?;
         let end_block = env::var("END_BLOCK")
             .ok()
             .map(|v| v.parse())
@@ -80,7 +76,6 @@ impl Config {
             trading_address: parse_address(&trading_address)?,
             common_helper_address: parse_address(&common_helper_address)?,
             platform_manager_address: parse_address(&platform_manager_address)?,
-            start_block,
             end_block,
             write_start_ns,
             write_end_ns,
@@ -95,11 +90,6 @@ impl Config {
     fn validate(&self) -> Result<()> {
         if self.markets.is_empty() {
             bail!("Drake config must contain at least one market");
-        }
-        if let (Some(start), Some(end)) = (self.start_block, self.end_block) {
-            if start > end {
-                bail!("START_BLOCK must be <= END_BLOCK");
-            }
         }
         if let (Some(start), Some(end)) = (self.write_start_ns, self.write_end_ns) {
             if start >= end {
