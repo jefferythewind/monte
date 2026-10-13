@@ -6,7 +6,8 @@ pub(super) struct Config {
     pub(super) ws_rpc_url: String,
     pub(super) clickhouse_url: Option<String>,
     pub(super) instance_address: Address20,
-    pub(super) start_block: Option<u64>,
+    /// Only `END_BLOCK`: a bounded run reads its logs from ClickHouse. The
+    /// block range itself belongs to the shared on-chain `RunConfig`.
     pub(super) end_block: Option<u64>,
     pub(super) write_start_ns: Option<i64>,
     pub(super) write_end_ns: Option<i64>,
@@ -25,11 +26,6 @@ impl Config {
         let instance_address = env_var_any(&["PERPL_INSTANCE_ADDRESS", "INSTANCE_ADDRESS"])
             .or(config_file.instance_address.clone())
             .unwrap_or_else(|| DEFAULT_INSTANCE_ADDRESS.to_string());
-        let start_block = env::var("START_BLOCK")
-            .ok()
-            .map(|v| v.parse())
-            .transpose()
-            .context("invalid START_BLOCK")?;
         let end_block = env::var("END_BLOCK")
             .ok()
             .map(|v| v.parse())
@@ -57,7 +53,6 @@ impl Config {
             ws_rpc_url,
             clickhouse_url,
             instance_address: parse_address(&instance_address)?,
-            start_block,
             end_block,
             write_start_ns,
             write_end_ns,
@@ -71,14 +66,6 @@ impl Config {
     fn validate(&self) -> Result<()> {
         if self.markets.is_empty() {
             bail!("Perpl config must contain at least one market");
-        }
-        if let (Some(start), Some(end)) = (self.start_block, self.end_block) {
-            if start > end {
-                bail!("START_BLOCK must be <= END_BLOCK");
-            }
-        }
-        if self.start_block.is_some() && self.end_block.is_none() {
-            bail!("START_BLOCK requires END_BLOCK; live Perpl capture resumes from checkpoint");
         }
         if let (Some(start), Some(end)) = (self.write_start_ns, self.write_end_ns) {
             if start >= end {
