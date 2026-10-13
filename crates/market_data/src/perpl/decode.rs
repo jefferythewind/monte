@@ -8,23 +8,23 @@ pub(super) fn decode_payload(topic0: &str, words: &[Vec<u8>]) -> Result<Option<R
             }
             ensure_words(words, 17, "OrderRequest")?;
             Ok(Some(RawPayload::OrderRequest(OrderRequest {
-                perp_id: word_to_u64(&words[0])?,
-                account_id: word_to_u64(&words[1])?,
-                order_desc_id: word_to_u64(&words[2])?,
-                order_id: word_to_u64(&words[3])?,
-                order_type: OrderType::parse(word_to_u64(&words[4])?),
+                perp_id: caller_word_to_u64(&words[0])?,
+                account_id: caller_word_to_u64(&words[1])?,
+                order_desc_id: caller_word_to_u64(&words[2])?,
+                order_id: caller_word_to_u64(&words[3])?,
+                order_type: OrderType::parse(caller_word_to_u64(&words[4])?),
                 price_pns: word_to_biguint(&words[5])?,
                 lot_lns: word_to_biguint(&words[6])?,
-                expiry_block: nonzero_word_to_u64(&words[7])?,
+                expiry_block: nonzero_caller_word_to_u64(&words[7])?,
                 post_only: word_to_bool(&words[8])?,
                 fill_or_kill: word_to_bool(&words[9])?,
                 immediate_or_cancel: word_to_bool(&words[10])?,
-                max_matches: word_to_u64(&words[11])?,
-                leverage_hdths: word_to_u64(&words[12])?,
-                last_execution_block: nonzero_word_to_u64(&words[13])?,
+                max_matches: caller_word_to_u64(&words[11])?,
+                leverage_hdths: caller_word_to_u64(&words[12])?,
+                last_execution_block: nonzero_caller_word_to_u64(&words[13])?,
                 amount_cns: BigInt::from_biguint(Sign::Plus, word_to_biguint(&words[14])?),
-                max_neg_pnl_collat_bps: word_to_u64(&words[15])?,
-                gas_left: word_to_u64(&words[16])?,
+                max_neg_pnl_collat_bps: caller_word_to_u64(&words[15])?,
+                gas_left: caller_word_to_u64(&words[16])?,
             })))
         }
         ORDER_PLACED_TOPIC0 => {
@@ -215,7 +215,13 @@ pub(super) fn decoded_event(raw: &RpcLog, block_timestamp_ns: i64) -> Result<Opt
         .map(|topic| topic.to_ascii_lowercase())
         .ok_or_else(|| anyhow!("Perpl log missing topic0"))?;
     let words = abi_words(&raw.data)?;
-    let Some(payload) = decode_payload(&topic0, &words)? else {
+    let decoded = decode_payload(&topic0, &words).with_context(|| {
+        format!(
+            "failed to decode Perpl {topic0} at block {} log {}",
+            raw.block_number, raw.log_index
+        )
+    })?;
+    let Some(payload) = decoded else {
         return Ok(None);
     };
     Ok(Some(DecodedEvent {

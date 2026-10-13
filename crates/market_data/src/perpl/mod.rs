@@ -261,10 +261,31 @@ fn word_to_bigint(word: &[u8]) -> Result<BigInt> {
     }
 }
 
+/// A `uint256` the contract itself produced, which is bounded in practice.
+/// Too wide means we have misread the log, so say so rather than guess.
 fn word_to_u64(word: &[u8]) -> Result<u64> {
-    word_to_biguint(word)?
+    let value = word_to_biguint(word)?;
+    value
         .to_u64()
-        .ok_or_else(|| anyhow!("value does not fit in u64"))
+        .ok_or_else(|| anyhow!("value {value} does not fit in u64"))
+}
+
+/// A `uint256` the *caller* chose, clamped rather than rejected.
+///
+/// Every field of `OrderRequest`/`V2` is the caller's `OrderDesc` echoed
+/// verbatim: the exchange emits the request log before validating it, and
+/// submitting orders is permissionless, so a rejected order is still mined.
+/// `lastExecutionBlock`, `maxMatches` and `leverageHdths` are not bounded
+/// above at all. Failing here would let anyone halt Perpl capture for the
+/// price of one transaction, which is what stopped it on 2026-09-23, so this
+/// saturates the way the Perpl SDK's own decoder does.
+fn caller_word_to_u64(word: &[u8]) -> Result<u64> {
+    Ok(word_to_biguint(word)?.to_u64().unwrap_or(u64::MAX))
+}
+
+fn nonzero_caller_word_to_u64(word: &[u8]) -> Result<Option<u64>> {
+    let value = caller_word_to_u64(word)?;
+    Ok((value != 0).then_some(value))
 }
 
 fn nonzero_word_to_u64(word: &[u8]) -> Result<Option<u64>> {

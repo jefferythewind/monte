@@ -10,6 +10,14 @@ fn word(value: u64) -> Vec<u8> {
     out
 }
 
+/// A 32-byte ABI word from a decimal string, for values beyond `u64`.
+fn wide_word(decimal: &str) -> Vec<u8> {
+    let bytes = decimal.parse::<BigUint>().expect("decimal").to_bytes_be();
+    let mut out = vec![0u8; 32];
+    out[32 - bytes.len()..].copy_from_slice(&bytes);
+    out
+}
+
 fn event(payload: RawPayload, log_index: u64) -> DecodedEvent {
     DecodedEvent {
         block_number: 1,
@@ -124,6 +132,54 @@ fn decodes_order_request_words() {
         }
         _ => panic!("expected OrderRequest"),
     }
+}
+
+/// Block 107367756 log 176: an `orderDescId` of 458286222108640476672, 25x
+/// wider than `u64`, halted Perpl capture from 2026-09-23. Every
+/// `OrderRequest` field is the caller's own `OrderDesc` echoed before the
+/// exchange validates it, so refusing to decode one lets anyone stop capture
+/// with a single transaction. Clamp it the way the Perpl SDK does.
+#[test]
+fn an_over_wide_caller_chosen_order_desc_id_does_not_stop_capture() {
+    let mut words = vec![
+        word(30),
+        word(25),
+        wide_word("458286222108640476672"),
+        word(7),
+        word(3),
+        word(6_280),
+        word(21_711),
+        word(0),
+        word(1),
+        word(0),
+        word(0),
+        word(0),
+        word(300),
+        word(0),
+        word(0),
+        word(1_000),
+        word(241_437),
+    ];
+    let payload = decode_payload(ORDER_REQUEST_TOPIC0, &words)
+        .expect("a caller-chosen width must not fail the decode")
+        .expect("OrderRequest is modelled");
+    match payload {
+        RawPayload::OrderRequest(request) => {
+            assert_eq!(request.order_desc_id, u64::MAX, "saturated, not rejected");
+            // The fields either side still decode normally.
+            assert_eq!(request.perp_id, 30);
+            assert_eq!(request.account_id, 25);
+            assert_eq!(request.order_id, 7);
+        }
+        _ => panic!("expected OrderRequest"),
+    }
+
+    // Unbounded by the contract too, per the exchange ABI.
+    words[12] =
+        wide_word("115792089237316195423570985008687907853269984665640564039457584007913129639935");
+    decode_payload(ORDER_REQUEST_TOPIC0, &words)
+        .expect("a full-width leverage must not fail the decode")
+        .expect("OrderRequest is modelled");
 }
 
 #[test]
