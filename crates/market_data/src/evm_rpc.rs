@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,6 +15,32 @@ pub struct EvmRpcClient {
     http: Client,
     http_url: String,
     ws_url: Option<String>,
+}
+
+/// Attempts for one RPC call, counting the first.
+const RPC_ATTEMPTS: u32 = 9;
+/// First backoff, doubled each attempt.
+const RPC_RETRY_BASE: Duration = Duration::from_millis(250);
+/// Ceiling for a single backoff, so a real outage still fails in about a
+/// minute rather than hanging a writer indefinitely.
+const RPC_RETRY_MAX: Duration = Duration::from_secs(32);
+
+/// Whether the provider is likely to answer the same request later.
+///
+/// Rate limits and gateway errors are the provider's own weather. Any other
+/// 4xx is the request's own fault and would fail identically forever, and a
+/// JSON-RPC error (`block range too large`, bad params) is handled by the
+/// caller rather than retried.
+fn is_transient(status: StatusCode) -> bool {
+    status.as_u16() == 429 || status.is_server_error()
+}
+
+/// Jitter across the upper half of the delay, so writers sharing a provider do
+/// not resynchronise their retries after a common failure.
+fn jittered(delay: Duration) -> Duration {
+    let millis = delay.as_millis() as u64;
+    let floor = millis / 2;
+    Duration::from_millis(floor + rand::random::<u64>() % (millis - floor + 1))
 }
 
 impl EvmRpcClient {
@@ -42,29 +68,7 @@ impl EvmRpcClient {
             "params": params,
         });
 
-        // Providers rate-limit bursts (for example the on-chain order-book seed
-        // walk). Retry HTTP 429 a few times with exponential backoff.
-        let mut delay_ms = 200;
-        let (status, body) = loop {
-            let response = self
-                .http
-                .post(&self.http_url)
-                .json(&payload)
-                .send()
-                .await
-                .with_context(|| format!("rpc send failed for {method}"))?;
-            let status = response.status();
-            let body = response
-                .text()
-                .await
-                .with_context(|| format!("rpc body read failed for {method}"))?;
-            if status.as_u16() == 429 && delay_ms <= 6_400 {
-                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-                delay_ms *= 2;
-                continue;
-            }
-            break (status, body);
-        };
+        let (status, body) = self.post_with_retry(method, &payload).await?;
         if !status.is_success() {
             bail!("rpc {method} failed with HTTP {status}: {body}");
         }
@@ -82,6 +86,58 @@ impl EvmRpcClient {
         envelope
             .result
             .ok_or_else(|| anyhow!("rpc {method} returned no result"))
+    }
+
+    /// POST the call, retrying only what the provider recovers from by itself.
+    ///
+    /// A shared endpoint behind a CDN answers 429, 502, 503 and 504 under load
+    /// and during deploys. Giving up on the first one loses whatever the caller
+    /// was partway through, and for a bounded backfill that is the whole run,
+    /// because a restart re-seeds from `START_BLOCK` rather than resuming.
+    async fn post_with_retry(
+        &self,
+        method: &str,
+        payload: &JsonValue,
+    ) -> Result<(StatusCode, String)> {
+        let mut delay = RPC_RETRY_BASE;
+        let mut attempt = 1;
+        loop {
+            let outcome = self.post_once(method, payload).await;
+            let retryable = match &outcome {
+                Ok((status, _)) => is_transient(*status),
+                // A transport fault: refused, reset, timed out, DNS.
+                Err(_) => true,
+            };
+            if !retryable || attempt == RPC_ATTEMPTS {
+                return outcome;
+            }
+            let reason = match &outcome {
+                Ok((status, _)) => format!("HTTP {status}"),
+                Err(error) => format!("{error:#}"),
+            };
+            eprintln!(
+                "rpc {method}: {reason}; retrying in {delay:?} (attempt {attempt}/{RPC_ATTEMPTS})"
+            );
+            tokio::time::sleep(jittered(delay)).await;
+            delay = (delay * 2).min(RPC_RETRY_MAX);
+            attempt += 1;
+        }
+    }
+
+    async fn post_once(&self, method: &str, payload: &JsonValue) -> Result<(StatusCode, String)> {
+        let response = self
+            .http
+            .post(&self.http_url)
+            .json(payload)
+            .send()
+            .await
+            .with_context(|| format!("rpc send failed for {method}"))?;
+        let status = response.status();
+        let body = response
+            .text()
+            .await
+            .with_context(|| format!("rpc body read failed for {method}"))?;
+        Ok((status, body))
     }
 
     pub async fn block_number(&self) -> Result<u64> {
@@ -330,4 +386,97 @@ struct WsNotificationParams {
 #[derive(Deserialize)]
 struct WsHeadResult {
     number: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// Serve `statuses` in order, counting what it actually handed out.
+    ///
+    /// Hand-rolled rather than pulling in a test server: the client only needs
+    /// a status line and a body, and the point is what it does with a 502. The
+    /// task is abandoned rather than awaited, because a test asserting "no
+    /// retry" would otherwise leave it parked in `accept` forever.
+    async fn serve(statuses: Vec<u16>) -> (String, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let url = format!("http://{}", listener.local_addr().expect("addr"));
+        let served = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&served);
+        tokio::spawn(async move {
+            for status in statuses {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buffer = [0_u8; 2048];
+                let _ = socket.read(&mut buffer).await;
+                let body = match status {
+                    200 => r#"{"jsonrpc":"2.0","id":1,"result":"0x2a"}"#.to_string(),
+                    _ => "<html>gateway</html>".to_string(),
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        (url, served)
+    }
+
+    /// The failure that lost a Crystal backfill: one 502 from the provider's
+    /// CDN used to abort the whole run.
+    #[tokio::test]
+    async fn a_gateway_error_is_retried_rather_than_fatal() {
+        let (url, served) = serve(vec![502, 503, 200]).await;
+        let client = EvmRpcClient::new(url, None, 5).expect("client");
+
+        let result: String = client
+            .rpc("eth_blockNumber", json!([]))
+            .await
+            .expect("transient gateway errors must not fail the call");
+
+        assert_eq!(result, "0x2a");
+        assert_eq!(served.load(Ordering::SeqCst), 3, "both 5xx retried");
+    }
+
+    /// A 4xx is the request's own fault and would fail the same way forever.
+    #[tokio::test]
+    async fn a_client_error_is_not_retried() {
+        let (url, served) = serve(vec![400, 200]).await;
+        let client = EvmRpcClient::new(url, None, 5).expect("client");
+
+        let error = client
+            .rpc::<String>("eth_blockNumber", json!([]))
+            .await
+            .expect_err("a 400 must fail the call");
+
+        assert!(format!("{error:#}").contains("HTTP 400"), "{error:#}");
+        assert_eq!(served.load(Ordering::SeqCst), 1, "no retry for 4xx");
+    }
+
+    #[test]
+    fn transient_covers_rate_limits_and_gateways_only() {
+        for code in [429, 500, 502, 503, 504] {
+            assert!(is_transient(StatusCode::from_u16(code).unwrap()), "{code}");
+        }
+        for code in [200, 400, 401, 403, 404] {
+            assert!(!is_transient(StatusCode::from_u16(code).unwrap()), "{code}");
+        }
+    }
+
+    #[test]
+    fn jitter_stays_within_the_upper_half_of_the_delay() {
+        let delay = Duration::from_millis(800);
+        for _ in 0..200 {
+            let jittered = jittered(delay);
+            assert!(jittered >= delay / 2 && jittered <= delay, "{jittered:?}");
+        }
+    }
 }

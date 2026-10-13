@@ -230,6 +230,14 @@ START_BLOCK=100000 END_BLOCK=199999 \
 cargo run --release -p algo-mm-market-data-archive --bin crystal_market_data_writer
 ```
 
+The RPC client retries what a provider recovers from on its own: HTTP 429 and
+any 5xx, plus transport faults, backing off from 250ms to 32s over nine
+attempts with jitter. Retries are logged as `rpc <method>: ...; retrying in
+...`. A 4xx or a JSON-RPC error (`block range too large`, bad params) is not
+retried, because it would fail the same way forever. A bounded run that still
+dies restarts from `START_BLOCK` rather than resuming, so prefer follow mode
+when catching up a long range.
+
 `END_BLOCK` is inclusive and must already be finalized. A bounded run seeds its
 book with an on-chain walk at the block before `START_BLOCK`, never publishes to
 the live feed, and does not read or write the follow-mode checkpoint, so set
