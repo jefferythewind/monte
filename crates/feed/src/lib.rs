@@ -279,8 +279,11 @@ impl Feed {
 
     /// Replace the book with a recorder's snapshot of it, keeping everything
     /// else the feed knows: its blockchain attributes, subscriptions, and
-    /// seeded state. Returns whether the book changed; see
-    /// [`Self::book_matches`] for what counts as the same book.
+    /// seeded state. Returns whether the book changed. Orders are compared by
+    /// ID and size at each price; neither the order of a level's orders nor
+    /// their queue sequence is compared, since the feed re-sorts a level by
+    /// queue sequence and ID on every update, and Drake's updates carry no
+    /// queue sequence while its recorder's snapshots do.
     pub fn resync_book(
         &mut self,
         buy_levels: impl Into<Vec<FeedBookLevel>>,
@@ -288,34 +291,14 @@ impl Feed {
     ) -> bool {
         let buy_book = BuyBook::new(buy_levels);
         let sell_book = SellBook::new(sell_levels);
-        if self.has_book(&buy_book, &sell_book) {
+        if same_levels(self.buy_book.levels(), buy_book.levels())
+            && same_levels(self.sell_book.levels(), sell_book.levels())
+        {
             return false;
         }
         self.buy_book = buy_book;
         self.sell_book = sell_book;
         true
-    }
-
-    /// Whether the book holds the same orders, by ID and size, at the same
-    /// prices as these levels. Neither the order of a level's orders nor
-    /// their queue sequence is compared: the feed re-sorts a level by queue
-    /// sequence and ID on every update, and Drake's updates carry no queue
-    /// sequence while its recorder's snapshots do, so the feed cannot hold
-    /// either the way the recorder does.
-    pub fn book_matches(
-        &self,
-        buy_levels: &[FeedBookLevel],
-        sell_levels: &[FeedBookLevel],
-    ) -> bool {
-        self.has_book(
-            &BuyBook::new(buy_levels.to_vec()),
-            &SellBook::new(sell_levels.to_vec()),
-        )
-    }
-
-    fn has_book(&self, buy_book: &BuyBook, sell_book: &SellBook) -> bool {
-        same_levels(self.buy_book.levels(), buy_book.levels())
-            && same_levels(self.sell_book.levels(), sell_book.levels())
     }
 
     pub fn with_subscriptions(mut self, subscriptions: FeedSubscriptions) -> Self {

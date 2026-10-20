@@ -859,17 +859,20 @@ impl ShadowRuntime {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        let resyncs = self.runner.engine.market_data.recorder_resyncs(&packet);
         let mut handler = ShadowRuntimeLoopHandler {
             runner: &mut self.runner,
             action_lifecycle_timestamps,
             cycles: Vec::new(),
         };
-        self.event_loop
+        let result = self
+            .event_loop
             .process_live_packet(packet, &mut handler)
-            .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
+            .map_err(|error| CliError::Shadow(format!("{error:?}")));
         cycles.extend(handler.cycles);
+        // Reported even if the packet failed, since a resync may have applied.
+        let resyncs = self.runner.engine.market_data.take_packet_resyncs();
         log_recorder_resyncs(&mut self.strategy_log, "shadow-live", now, &resyncs);
+        result?;
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;

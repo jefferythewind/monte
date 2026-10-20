@@ -364,8 +364,25 @@ pub struct MarketDataEngine {
     /// Feeds whose data is arriving too old to price against. Only the live
     /// runtime marks these; replay never does.
     stale_feeds: BTreeSet<InstrumentId>,
+    /// What the updates since the last after-packet phase did.
+    packet_change: PacketChange,
+    /// Feeds the current or most recent packet resynced from recorder
+    /// snapshots; cleared by the next packet's first update.
+    packet_resyncs: Vec<InstrumentId>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
+}
+
+/// Whether the packet being applied has changed anything. Only a recorder book
+/// snapshot matching its feed's book changes nothing, so a packet of only those
+/// has no tail: to Signals such as `Accumulator`, which adds once per packet,
+/// it was never a packet. Ordered so a packet takes its largest update.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum PacketChange {
+    #[default]
+    NoUpdates,
+    Unchanged,
+    Changed,
 }
 
 impl MarketDataEngine {
@@ -377,6 +394,8 @@ impl MarketDataEngine {
             signal_graph,
             feeds: BTreeMap::new(),
             stale_feeds: BTreeSet::new(),
+            packet_change: PacketChange::NoUpdates,
+            packet_resyncs: Vec::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -456,11 +475,8 @@ impl MarketDataEngine {
     /// The caller is responsible for running the packet tail after the returned
     /// cycles have been consumed: [`Self::on_before_end_of_packet`] first so
     /// pre-reset Signals can observe packet-final impulse values, then
-    /// [`Self::on_after_packet`] for after-packet impulse cleanup. A packet
-    /// that returns no cycles changed nothing (each of its updates was a
-    /// recorder book snapshot matching its feed's book), so it has no tail:
-    /// to Signals such as `Accumulator`, which adds once per packet, it was
-    /// never a packet.
+    /// [`Self::on_after_packet`] for after-packet impulse cleanup. Both do
+    /// nothing for a packet that changed nothing; see [`PacketChange`].
     pub fn on_packet(&mut self, packet: MarketDataPacket) -> Vec<MarketDataEngineCycle> {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
@@ -489,8 +505,12 @@ impl MarketDataEngine {
         update: MarketDataUpdate,
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
+        if self.packet_change == PacketChange::NoUpdates {
+            self.packet_resyncs.clear();
+        }
         let instrument = update.header.instrument.clone();
         let recorder_snapshot = update.is_recorder_book_snapshot();
+        let mut change = PacketChange::Changed;
         match update.payload {
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot))
                 if recorder_snapshot
@@ -499,7 +519,13 @@ impl MarketDataEngine {
                         .get(&snapshot.instrument)
                         .is_some_and(Feed::is_valid) =>
             {
-                cycles.extend(self.on_recorder_book_resync(snapshot));
+                match self.on_recorder_book_resync(snapshot) {
+                    Some(cycle) => {
+                        self.packet_resyncs.push(instrument);
+                        cycles.push(cycle);
+                    }
+                    None => change = PacketChange::Unchanged,
+                }
             }
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
                 cycles.push(self.on_book_snapshot(snapshot));
@@ -579,6 +605,7 @@ impl MarketDataEngine {
             }
             MarketDataUpdatePayload::OrderLifecycle(update) => match update {},
         }
+        self.packet_change = self.packet_change.max(change);
     }
 
     pub fn on_trade_update(
@@ -764,26 +791,12 @@ impl MarketDataEngine {
         cycle
     }
 
-    /// The feeds `packet` would resync, to ask before applying it: those its
-    /// recorder book snapshots find seeded and differing from the snapshot.
-    pub fn recorder_resyncs(&self, packet: &MarketDataPacket) -> Vec<InstrumentId> {
-        packet
-            .updates()
-            .iter()
-            .filter(|update| update.is_recorder_book_snapshot())
-            .filter_map(|update| match &update.payload {
-                MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
-                    Some(snapshot)
-                }
-                _ => None,
-            })
-            .filter(|snapshot| {
-                self.feeds.get(&snapshot.instrument).is_some_and(|feed| {
-                    feed.is_valid() && !feed.book_matches(&snapshot.bids, &snapshot.asks)
-                })
-            })
-            .map(|snapshot| snapshot.instrument.clone())
-            .collect()
+    /// Take the feeds the current or most recent packet resynced from
+    /// recorder snapshots, to report once the packet is applied. Taking them
+    /// reports each once; a caller that never takes them loses them at the
+    /// next packet.
+    pub fn take_packet_resyncs(&mut self) -> Vec<InstrumentId> {
+        std::mem::take(&mut self.packet_resyncs)
     }
 
     pub fn on_multi_level_book_update(
@@ -991,6 +1004,9 @@ impl MarketDataEngine {
     }
 
     pub fn on_after_packet(&mut self) -> Vec<SignalNotification> {
+        if std::mem::take(&mut self.packet_change) == PacketChange::Unchanged {
+            return Vec::new();
+        }
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
         let notifications = self.signal_graph.on_after_packet();
@@ -1004,10 +1020,14 @@ impl MarketDataEngine {
     }
 
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
+        if self.packet_change == PacketChange::Unchanged {
+            return Vec::new();
+        }
         self.signal_graph.on_before_end_of_packet()
     }
 
     pub fn on_time_clock(&mut self, timestamp_ns: Timestamp) -> Vec<SignalNotification> {
+        self.packet_change = PacketChange::Changed;
         self.signal_graph.on_time_clock(timestamp_ns)
     }
 

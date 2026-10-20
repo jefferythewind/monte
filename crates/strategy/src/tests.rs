@@ -727,8 +727,9 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
 /// Once the feed is seeded, one matching the book changes nothing; one that
 /// differs replaces the book and is delivered as a resync, which book Signals
 /// price from and the market data counter does not count. A venue snapshot is
-/// always applied and counted. `recorder_resyncs` names the resyncs a packet
-/// will make before it is applied.
+/// always applied and counted. A matching snapshot is not a packet at all:
+/// its end-of-packet phase does nothing, so an `Accumulator` that adds once
+/// per packet does not count it, whichever caller runs the phase.
 #[test]
 fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
     let signal = |id: &str, signal_type: &str, params: &[(&str, &str)]| SignalConfig {
@@ -754,6 +755,14 @@ fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
             "MarketDataCounter:binance",
             "MarketDataCounter",
             &[("instrument", "BINANCE.TEST"), ("mode", "packets")],
+        ),
+        signal(
+            "Accumulator:packets",
+            "Accumulator",
+            &[
+                ("input_signal", "Midpoint:kuru2"),
+                ("snap_signal", "Midpoint:kuru2"),
+            ],
         ),
     ];
     let mut engine = MarketDataEngine::from_signal_configs(
@@ -788,25 +797,52 @@ fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
     };
     let kuru2 = InstrumentId::from("KURU2.TEST");
 
+    let tail = |engine: &mut MarketDataEngine| {
+        let mut notifications = engine.on_before_end_of_packet();
+        notifications.extend(engine.on_after_packet());
+        notifications
+    };
+
     assert_eq!(
         engine.on_packet(recorder(1, 100.0)).len(),
         1,
         "the first snapshot seeds"
     );
-    engine.on_after_packet();
+    assert!(!tail(&mut engine).is_empty());
     let seeded_count = value(&engine, "MarketDataCounter:kuru2");
     assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(101.0));
+    assert_eq!(
+        value(&engine, "Accumulator:packets"),
+        SignalValue::Number(101.0)
+    );
+    assert!(
+        engine.take_packet_resyncs().is_empty(),
+        "seeding is no resync"
+    );
 
-    assert!(engine.recorder_resyncs(&recorder(2, 100.0)).is_empty());
     assert!(
         engine.on_packet(recorder(2, 100.0)).is_empty(),
         "a matching snapshot is a no-op"
     );
+    assert!(tail(&mut engine).is_empty(), "and has no packet tail");
+    assert_eq!(
+        value(&engine, "Accumulator:packets"),
+        SignalValue::Number(101.0)
+    );
+    assert!(engine.take_packet_resyncs().is_empty());
 
-    assert_eq!(engine.recorder_resyncs(&recorder(3, 98.0)), vec![kuru2]);
     assert_eq!(engine.on_packet(recorder(3, 98.0)).len(), 1);
-    engine.on_after_packet();
+    assert!(!tail(&mut engine).is_empty());
+    assert_eq!(engine.take_packet_resyncs(), vec![kuru2]);
+    assert!(
+        engine.take_packet_resyncs().is_empty(),
+        "each is taken once"
+    );
     assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(100.0));
+    assert_eq!(
+        value(&engine, "Accumulator:packets"),
+        SignalValue::Number(201.0)
+    );
     assert_eq!(
         value(&engine, "MarketDataCounter:kuru2"),
         seeded_count,
@@ -815,7 +851,7 @@ fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
 
     for timestamp in [4, 5] {
         assert_eq!(engine.on_packet(venue(timestamp)).len(), 1);
-        engine.on_after_packet();
+        tail(&mut engine);
     }
     assert_eq!(
         value(&engine, "MarketDataCounter:binance"),

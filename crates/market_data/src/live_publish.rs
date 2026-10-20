@@ -159,8 +159,9 @@ pub enum LiveMarketDataUpdate {
     BookSnapshot {
         bids: Vec<LiveBookLevel>,
         asks: Vec<LiveBookLevel>,
-        /// A recorder's book snapshot rather than a venue snapshot, so a live
-        /// consumer can apply it to seed and ignore it afterwards.
+        /// A recorder's book snapshot rather than a venue snapshot: a live
+        /// consumer seeds from the first and afterwards replaces its book only
+        /// when the book differs from it.
         recorder: bool,
     },
     BookDelta {

@@ -192,9 +192,12 @@ For an order-keyed book, any of these can leave a phantom order resting
 forever: the add was applied, and the cancel that would have removed it never
 arrived or was never applied.
 
-Today the only thing that repairs this is the next internal snapshot replacing
-the feed wholesale, which bounds the damage to 60 seconds but produces no
-signal that it happened.
+What repairs this is the recorder's book snapshot, published every minute. A
+consumer whose book differs from it replaces the book, which bounds the damage
+to about a minute, and the live and shadow strategy runtimes log each such
+resync as an error. See
+[Recorder snapshots after seeding](feed-validity.md#recorder-snapshots-after-seeding).
+A venue with no recorder snapshot gets no such repair.
 
 ## Not implemented yet
 
