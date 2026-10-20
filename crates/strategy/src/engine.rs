@@ -267,21 +267,33 @@ impl StrategyEngine {
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let timestamp = packet.timestamp();
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let market_data_cycles = self.market_data.on_packet(packet);
+        let changed = !market_data_cycles.is_empty();
+        let signal_notifications = flatten_signal_notifications(market_data_cycles);
         let mut strategy_cycle = self.collect_cycle(
             signal_notifications,
             timestamp,
             false,
             ActionTriggerType::MarketData,
         )?;
-        self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
+        // A packet that changed nothing has no tail; see MarketDataEngine::on_packet.
+        if changed {
+            self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
+        }
         Ok(strategy_cycle)
     }
 
     pub fn warm_up_market_data_packet(&mut self, packet: MarketDataPacket) -> StrategyEngineCycle {
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
-        let end_of_packet_signal_notifications = self.market_data.on_before_end_of_packet();
-        self.market_data.on_after_packet();
+        let market_data_cycles = self.market_data.on_packet(packet);
+        let changed = !market_data_cycles.is_empty();
+        let signal_notifications = flatten_signal_notifications(market_data_cycles);
+        let end_of_packet_signal_notifications = if changed {
+            let notifications = self.market_data.on_before_end_of_packet();
+            self.market_data.on_after_packet();
+            notifications
+        } else {
+            Vec::new()
+        };
         StrategyEngineCycle {
             signal_notifications,
             end_of_packet_signal_notifications,
@@ -359,15 +371,18 @@ impl StrategyEngine {
         } else {
             let timestamp = packet.timestamp();
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let signal_notifications =
-                flatten_signal_notifications(self.market_data.on_packet(packet));
+            let market_data_cycles = self.market_data.on_packet(packet);
+            let changed = !market_data_cycles.is_empty();
+            let signal_notifications = flatten_signal_notifications(market_data_cycles);
             let mut strategy_cycle = self.collect_cycle(
                 signal_notifications,
                 timestamp,
                 force_actor_evaluation,
                 ActionTriggerType::MarketData,
             )?;
-            self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
+            if changed {
+                self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
+            }
             Ok(strategy_cycle)
         }
     }

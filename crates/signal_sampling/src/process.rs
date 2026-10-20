@@ -727,9 +727,11 @@ impl SignalSamplingProcess {
                     .map(std::slice::from_ref)
                     .unwrap_or(&[]),
             ),
-            MarketDataEngineCycle::MultiLevelBook { update, .. } => {
-                (&update.feed, false, update.updates.as_slice())
-            }
+            MarketDataEngineCycle::MultiLevelBook { update, .. } => (
+                &update.feed,
+                update.is_recorder_resync,
+                update.updates.as_slice(),
+            ),
             MarketDataEngineCycle::Trade { .. } => {
                 return;
             }

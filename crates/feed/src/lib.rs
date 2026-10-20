@@ -279,9 +279,8 @@ impl Feed {
 
     /// Replace the book with a recorder's snapshot of it, keeping everything
     /// else the feed knows: its blockchain attributes, subscriptions, and
-    /// seeded state. Returns whether the book changed. Orders are compared by
-    /// ID and size at each price, so the same orders listed in another queue
-    /// order are not a change.
+    /// seeded state. Returns whether the book changed; see
+    /// [`Self::book_matches`] for what counts as the same book.
     pub fn resync_book(
         &mut self,
         buy_levels: impl Into<Vec<FeedBookLevel>>,
@@ -289,14 +288,34 @@ impl Feed {
     ) -> bool {
         let buy_book = BuyBook::new(buy_levels);
         let sell_book = SellBook::new(sell_levels);
-        if same_levels(self.buy_book.levels(), buy_book.levels())
-            && same_levels(self.sell_book.levels(), sell_book.levels())
-        {
+        if self.has_book(&buy_book, &sell_book) {
             return false;
         }
         self.buy_book = buy_book;
         self.sell_book = sell_book;
         true
+    }
+
+    /// Whether the book holds the same orders, by ID and size, at the same
+    /// prices as these levels. Neither the order of a level's orders nor
+    /// their queue sequence is compared: the feed re-sorts a level by queue
+    /// sequence and ID on every update, and Drake's updates carry no queue
+    /// sequence while its recorder's snapshots do, so the feed cannot hold
+    /// either the way the recorder does.
+    pub fn book_matches(
+        &self,
+        buy_levels: &[FeedBookLevel],
+        sell_levels: &[FeedBookLevel],
+    ) -> bool {
+        self.has_book(
+            &BuyBook::new(buy_levels.to_vec()),
+            &SellBook::new(sell_levels.to_vec()),
+        )
+    }
+
+    fn has_book(&self, buy_book: &BuyBook, sell_book: &SellBook) -> bool {
+        same_levels(self.buy_book.levels(), buy_book.levels())
+            && same_levels(self.sell_book.levels(), sell_book.levels())
     }
 
     pub fn with_subscriptions(mut self, subscriptions: FeedSubscriptions) -> Self {
@@ -557,20 +576,29 @@ impl Feed {
 }
 
 fn same_levels(left: &[FeedBookLevel], right: &[FeedBookLevel]) -> bool {
-    let orders = |level: &FeedBookLevel| {
-        let mut orders = level
-            .orders
-            .iter()
-            .map(|order| (order.order_id.clone(), order.quantity))
-            .collect::<Vec<_>>();
-        orders.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        orders
-    };
     left.len() == right.len()
-        && left
+        && left.iter().zip(right).all(|(left, right)| {
+            left.price == right.price && same_orders(&left.orders, &right.orders)
+        })
+}
+
+/// The same orders in any order. Usually they are listed alike, so that is
+/// checked before sorting.
+fn same_orders(left: &[BookOrder], right: &[BookOrder]) -> bool {
+    fn key(order: &BookOrder) -> (Option<&OrderId>, f64) {
+        (order.order_id.as_ref(), order.quantity)
+    }
+    fn sorted(orders: &[BookOrder]) -> Vec<(Option<&OrderId>, f64)> {
+        let mut keys = orders.iter().map(key).collect::<Vec<_>>();
+        keys.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        keys
+    }
+    left.len() == right.len()
+        && (left
             .iter()
             .zip(right)
-            .all(|(left, right)| left.price == right.price && orders(left) == orders(right))
+            .all(|(left, right)| key(left) == key(right))
+            || sorted(left) == sorted(right))
 }
 
 fn trade_impacted_resting_side(aggressor_side: Side) -> Side {
@@ -746,6 +774,8 @@ pub struct FeedBookUpdate {
     /// Source book update when the exchange emitted one. Synthetic callbacks
     /// use `None` because only the feed state changed locally.
     pub update: Option<BookUpdate>,
+    /// Not source market data: a local refresh after trade cleaning, or a
+    /// recorder resync delivered through [`FeedMultiLevelBookUpdate`].
     pub is_synthetic: bool,
     pub timestamp: Timestamp,
 }
@@ -778,7 +808,8 @@ pub struct FeedMultiLevelBookUpdate {
     pub is_snapshot: bool,
     /// A recorder snapshot that corrected an already-seeded book, rather than
     /// new market activity. Venue snapshots (Binance sends every update as
-    /// one) and a feed's seeding snapshot are not resyncs.
+    /// one) and a feed's seeding snapshot are not resyncs. A resync is not
+    /// source market data, so [`Self::as_book_update`] marks it synthetic.
     pub is_recorder_resync: bool,
     pub timestamp: Timestamp,
 }
@@ -815,7 +846,7 @@ impl FeedMultiLevelBookUpdate {
         FeedBookUpdate {
             feed: self.feed.clone(),
             update: self.updates.last().cloned(),
-            is_synthetic: false,
+            is_synthetic: self.is_recorder_resync,
             timestamp: self.timestamp,
         }
     }
@@ -1089,7 +1120,8 @@ mod tests {
     }
 
     /// A recorder resync replaces only the book, and only when it differs;
-    /// the same orders in another queue order are not a change.
+    /// the same orders in another queue order, or with a queue sequence the
+    /// feed lacks, are not a change. Signals see a resync as synthetic.
     #[test]
     fn resync_replaces_only_a_different_book_and_keeps_blockchain_attrs() {
         let mut feed = Feed::from_levels(
@@ -1113,7 +1145,13 @@ mod tests {
 
         let reordered = vec![FeedBookLevel::new(
             0.0217,
-            vec![BookOrder::new("b", 2.0), BookOrder::new("a", 1.0)],
+            vec![
+                BookOrder::new("b", 2.0),
+                BookOrder {
+                    queue_sequence: Some(7),
+                    ..BookOrder::new("a", 1.0)
+                },
+            ],
         )];
         assert!(!feed.resync_book(reordered, asks()));
 
@@ -1122,6 +1160,11 @@ mod tests {
         assert_eq!(feed.best_bid().unwrap().quantity, 1.0);
         assert_eq!(feed.block_number(), Some(100));
         assert!(feed.is_valid());
+        assert!(
+            FeedMultiLevelBookUpdate::recorder_resync(feed, 2)
+                .as_book_update()
+                .is_synthetic
+        );
     }
 
     /// Only a best bid above the best ask is crossed: a locked book (equal

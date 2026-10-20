@@ -12,9 +12,9 @@
 //! - `packets` increments only on the first subscribed source book update or
 //!   trade callback within a market data packet. The per-packet flag resets
 //!   during after-packet cleanup.
-//! - Synthetic book callbacks are ignored because they refresh local
-//!   book-derived signals after trade cleaning; they are not source market data
-//!   updates.
+//! - Synthetic book callbacks are ignored because they are not source market
+//!   data updates: they refresh local book-derived signals after trade
+//!   cleaning, or deliver a recorder resync of a drifted book.
 
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, SignalId};
@@ -77,7 +77,8 @@ impl Signal for MarketDataCounterSignal {
         _ctx: &SignalContext,
         event: &FeedMultiLevelBookUpdate,
     ) -> SignalUpdate {
-        // A recorder resync corrects the book; it is not market activity.
+        // What the default delegation sees as synthetic, without cloning the
+        // feed into a book update.
         if event.is_recorder_resync {
             return SignalUpdate::none();
         }

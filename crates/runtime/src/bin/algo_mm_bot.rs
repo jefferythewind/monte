@@ -859,6 +859,7 @@ impl ShadowRuntime {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
+        let resyncs = self.runner.engine.market_data.recorder_resyncs(&packet);
         let mut handler = ShadowRuntimeLoopHandler {
             runner: &mut self.runner,
             action_lifecycle_timestamps,
@@ -868,11 +869,7 @@ impl ShadowRuntime {
             .process_live_packet(packet, &mut handler)
             .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
         cycles.extend(handler.cycles);
-        for instrument in self.runner.engine.market_data.take_resynced_feeds() {
-            let message = resync_message(&instrument);
-            println!("shadow-live {message}");
-            self.strategy_log.error(now, message);
-        }
+        log_recorder_resyncs(&mut self.strategy_log, "shadow-live", now, &resyncs);
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
@@ -1136,13 +1133,22 @@ fn feed_cross_changes(
     crossed.chain(uncrossed).collect()
 }
 
-/// The log line for a feed a recorder snapshot corrected. The engine has
-/// already replaced the book; a resync means an update was missed or misread
-/// on the way from the recorder.
-fn resync_message(instrument: &InstrumentId) -> String {
-    format!(
-        "feed {instrument} resynced from a recorder snapshot: the book had drifted from the recorder's"
-    )
+/// Log each feed a recorder snapshot resynced, under the runtime's `prefix`.
+/// The engine has already replaced the book; a resync means an update was
+/// missed or misread on the way from the recorder.
+fn log_recorder_resyncs(
+    strategy_log: &mut strategy_control::StrategyLog,
+    prefix: &str,
+    now: u64,
+    instruments: &[InstrumentId],
+) {
+    for instrument in instruments {
+        let message = format!(
+            "feed {instrument} resynced from a recorder snapshot: the book had drifted from the recorder's"
+        );
+        println!("{prefix} {message}");
+        strategy_log.error(now, message);
+    }
 }
 
 fn shadow_subjects(

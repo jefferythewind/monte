@@ -475,6 +475,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
+        let resyncs = self.runner.engine.market_data.recorder_resyncs(&packet);
         let mut handler = LiveRuntimeLoopHandler {
             runner: &mut self.runner,
             action_lifecycle_timestamps,
@@ -487,11 +488,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
         let order_event_cycles = handler.order_event_cycles;
         cycles.extend(handler.cycles);
         self.record_order_event_cycles(&order_event_cycles);
-        for instrument in self.runner.engine.market_data.take_resynced_feeds() {
-            let message = resync_message(&instrument);
-            println!("live {message}");
-            self.strategy_log.error(now, message);
-        }
+        log_recorder_resyncs(&mut self.strategy_log, "live", now, &resyncs);
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("live {}", change.message());
             self.status_dirty = true;

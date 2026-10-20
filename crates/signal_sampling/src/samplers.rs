@@ -184,7 +184,9 @@ impl BookSamplerState {
 fn book_cycle_feed(cycle: &MarketDataEngineCycle) -> Option<(&Feed, bool)> {
     match cycle {
         MarketDataEngineCycle::Book { update, .. } => Some((&update.feed, update.is_synthetic)),
-        MarketDataEngineCycle::MultiLevelBook { update, .. } => Some((&update.feed, false)),
+        MarketDataEngineCycle::MultiLevelBook { update, .. } => {
+            Some((&update.feed, update.is_recorder_resync))
+        }
         MarketDataEngineCycle::Trade { .. } => None,
     }
 }

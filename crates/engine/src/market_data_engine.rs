@@ -364,9 +364,6 @@ pub struct MarketDataEngine {
     /// Feeds whose data is arriving too old to price against. Only the live
     /// runtime marks these; replay never does.
     stale_feeds: BTreeSet<InstrumentId>,
-    /// Feeds a recorder snapshot has corrected since the caller last took
-    /// them: evidence of a missed or misparsed update.
-    resynced_feeds: BTreeSet<InstrumentId>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -380,7 +377,6 @@ impl MarketDataEngine {
             signal_graph,
             feeds: BTreeMap::new(),
             stale_feeds: BTreeSet::new(),
-            resynced_feeds: BTreeSet::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -460,7 +456,11 @@ impl MarketDataEngine {
     /// The caller is responsible for running the packet tail after the returned
     /// cycles have been consumed: [`Self::on_before_end_of_packet`] first so
     /// pre-reset Signals can observe packet-final impulse values, then
-    /// [`Self::on_after_packet`] for after-packet impulse cleanup.
+    /// [`Self::on_after_packet`] for after-packet impulse cleanup. A packet
+    /// that returns no cycles changed nothing (each of its updates was a
+    /// recorder book snapshot matching its feed's book), so it has no tail:
+    /// to Signals such as `Accumulator`, which adds once per packet, it was
+    /// never a packet.
     pub fn on_packet(&mut self, packet: MarketDataPacket) -> Vec<MarketDataEngineCycle> {
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
@@ -734,27 +734,56 @@ impl MarketDataEngine {
     /// feed's book matches it, nothing happens. If not, an update was missed
     /// or misread: the book is replaced and book Signals get one snapshot
     /// callback marked as a resync. See docs/architecture/feed-validity.md.
-    pub fn on_recorder_book_resync(
-        &mut self,
-        snapshot: BookSnapshot,
-    ) -> Option<MarketDataEngineCycle> {
+    /// The caller has checked that the feed is valid.
+    fn on_recorder_book_resync(&mut self, snapshot: BookSnapshot) -> Option<MarketDataEngineCycle> {
+        #[cfg(feature = "profiling")]
+        let update_start = self.profile.enabled().then(Instant::now);
         let feed = self.feeds.get_mut(&snapshot.instrument)?;
-        if !feed.resync_book(snapshot.bids, snapshot.asks) {
-            return None;
+        let resynced = feed.resync_book(snapshot.bids, snapshot.asks);
+        let cycle = resynced.then(|| {
+            let feed_update =
+                FeedMultiLevelBookUpdate::recorder_resync(feed.clone(), snapshot.timestamp);
+            #[cfg(feature = "profiling")]
+            let signal_graph_start = self.profile.enabled().then(Instant::now);
+            let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
+            #[cfg(feature = "profiling")]
+            if let Some(signal_graph_start) = signal_graph_start {
+                self.profile
+                    .signal_graph_book
+                    .record(signal_graph_start.elapsed());
+            }
+            MarketDataEngineCycle::MultiLevelBook {
+                update: feed_update,
+                signal_notifications,
+            }
+        });
+        #[cfg(feature = "profiling")]
+        if let Some(update_start) = update_start {
+            self.profile.book_snapshots.record(update_start.elapsed());
         }
-        self.resynced_feeds.insert(snapshot.instrument);
-        let feed_update =
-            FeedMultiLevelBookUpdate::recorder_resync(feed.clone(), snapshot.timestamp);
-        let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
-        Some(MarketDataEngineCycle::MultiLevelBook {
-            update: feed_update,
-            signal_notifications,
-        })
+        cycle
     }
 
-    /// The feeds a recorder snapshot has corrected since the last call.
-    pub fn take_resynced_feeds(&mut self) -> BTreeSet<InstrumentId> {
-        std::mem::take(&mut self.resynced_feeds)
+    /// The feeds `packet` would resync, to ask before applying it: those its
+    /// recorder book snapshots find seeded and differing from the snapshot.
+    pub fn recorder_resyncs(&self, packet: &MarketDataPacket) -> Vec<InstrumentId> {
+        packet
+            .updates()
+            .iter()
+            .filter(|update| update.is_recorder_book_snapshot())
+            .filter_map(|update| match &update.payload {
+                MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
+                    Some(snapshot)
+                }
+                _ => None,
+            })
+            .filter(|snapshot| {
+                self.feeds.get(&snapshot.instrument).is_some_and(|feed| {
+                    feed.is_valid() && !feed.book_matches(&snapshot.bids, &snapshot.asks)
+                })
+            })
+            .map(|snapshot| snapshot.instrument.clone())
+            .collect()
     }
 
     pub fn on_multi_level_book_update(

@@ -726,7 +726,9 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
 
         #[cfg(feature = "profiling")]
         let strategy_start = profile_start(self.profile.enabled());
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let market_data_cycles = self.market_data.on_packet(packet);
+        let changed = !market_data_cycles.is_empty();
+        let signal_notifications = flatten_signal_notifications(market_data_cycles);
         let fair_values = self.snapshots();
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
@@ -751,7 +753,12 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
             cycles.push(cycle);
         }
 
-        let tail_notifications = self.market_data.on_before_end_of_packet();
+        // A packet that changed nothing has no tail; see MarketDataEngine::on_packet.
+        let tail_notifications = if changed {
+            self.market_data.on_before_end_of_packet()
+        } else {
+            Vec::new()
+        };
         if tail_notifications.is_empty() {
             #[cfg(feature = "profiling")]
             {
@@ -784,7 +791,9 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
             self.record_strategy_cycles(timestamp, &cycles, &tail_fair_values);
         }
 
-        self.market_data.on_after_packet();
+        if changed {
+            self.market_data.on_after_packet();
+        }
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_market_data, strategy_start);
         #[cfg(feature = "profiling")]
@@ -908,7 +917,9 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
 
         #[cfg(feature = "profiling")]
         let strategy_start = profile_start(self.profile.enabled());
-        let signal_notifications = flatten_signal_notifications(self.market_data.on_packet(packet));
+        let market_data_cycles = self.market_data.on_packet(packet);
+        let changed = !market_data_cycles.is_empty();
+        let signal_notifications = flatten_signal_notifications(market_data_cycles);
         let fair_values = self.snapshots();
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
@@ -933,7 +944,12 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
             cycles.push(cycle);
         }
 
-        let tail_notifications = self.market_data.on_before_end_of_packet();
+        // A packet that changed nothing has no tail; see MarketDataEngine::on_packet.
+        let tail_notifications = if changed {
+            self.market_data.on_before_end_of_packet()
+        } else {
+            Vec::new()
+        };
         if tail_notifications.is_empty() {
             #[cfg(feature = "profiling")]
             {
@@ -966,7 +982,9 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
             self.record_strategy_cycles(timestamp, &cycles, &tail_fair_values);
         }
 
-        self.market_data.on_after_packet();
+        if changed {
+            self.market_data.on_after_packet();
+        }
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.strategy_market_data, strategy_start);
         #[cfg(feature = "profiling")]

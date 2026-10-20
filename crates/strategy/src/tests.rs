@@ -727,7 +727,8 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
 /// Once the feed is seeded, one matching the book changes nothing; one that
 /// differs replaces the book and is delivered as a resync, which book Signals
 /// price from and the market data counter does not count. A venue snapshot is
-/// always applied and counted.
+/// always applied and counted. `recorder_resyncs` names the resyncs a packet
+/// will make before it is applied.
 #[test]
 fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
     let signal = |id: &str, signal_type: &str, params: &[(&str, &str)]| SignalConfig {
@@ -796,19 +797,15 @@ fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
     let seeded_count = value(&engine, "MarketDataCounter:kuru2");
     assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(101.0));
 
+    assert!(engine.recorder_resyncs(&recorder(2, 100.0)).is_empty());
     assert!(
         engine.on_packet(recorder(2, 100.0)).is_empty(),
         "a matching snapshot is a no-op"
     );
-    engine.on_after_packet();
-    assert!(engine.take_resynced_feeds().is_empty());
 
+    assert_eq!(engine.recorder_resyncs(&recorder(3, 98.0)), vec![kuru2]);
     assert_eq!(engine.on_packet(recorder(3, 98.0)).len(), 1);
     engine.on_after_packet();
-    assert_eq!(
-        engine.take_resynced_feeds(),
-        BTreeSet::from([kuru2.clone()])
-    );
     assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(100.0));
     assert_eq!(
         value(&engine, "MarketDataCounter:kuru2"),
@@ -825,6 +822,90 @@ fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
         SignalValue::Integer(2),
         "every venue snapshot counts, identical or not"
     );
+}
+
+/// A matching recorder snapshot changes nothing, so the strategy runs no
+/// end-of-packet phase for it: an `Accumulator` that adds on every packet
+/// would otherwise count each quiet minute, which replay never sees.
+#[test]
+fn engine_runs_no_packet_tail_for_a_matching_recorder_snapshot() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:kuru2",
+              "type": "Quoter",
+              "valuation": "Midpoint:kuru2",
+              "instrument": "KURU2.TEST",
+              "quantity": 1,
+              "max_position": 10,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:kuru2",
+              "type": "Midpoint",
+              "instrument": "KURU2.TEST"
+            },
+            {
+              "id": "Accumulator:packets",
+              "type": "Accumulator",
+              "input_signal": "Midpoint:kuru2",
+              "snap_signal": "Midpoint:kuru2"
+            }
+          ],
+          "feeds": [{ "instrument": "KURU2.TEST" }],
+          "starting_position": 0,
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let recorder = |timestamp, bid: f64| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
+            BookSnapshot::new(
+                timestamp,
+                "KURU2.TEST",
+                vec![FeedBookLevel::new(bid, vec![BookOrder::new("1", 1.0)])],
+                vec![FeedBookLevel::new(102.0, vec![BookOrder::new("2", 1.0)])],
+            ),
+        ))
+    };
+    let accumulated = |engine: &StrategyEngine| {
+        engine
+            .market_data
+            .signal_snapshot(&SignalId::from("Accumulator:packets"))
+            .unwrap()
+            .value
+    };
+
+    engine.on_market_data_packet(recorder(1, 100.0)).unwrap();
+    assert_eq!(accumulated(&engine), SignalValue::Number(101.0));
+
+    let cycle = engine.on_market_data_packet(recorder(2, 100.0)).unwrap();
+    assert!(cycle.end_of_packet_signal_notifications.is_empty());
+    assert_eq!(
+        accumulated(&engine),
+        SignalValue::Number(101.0),
+        "a matching snapshot is not a packet"
+    );
+
+    engine.on_market_data_packet(recorder(3, 98.0)).unwrap();
+    assert_eq!(accumulated(&engine), SignalValue::Number(201.0));
 }
 
 #[test]

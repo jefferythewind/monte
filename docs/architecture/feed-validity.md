@@ -135,23 +135,29 @@ corrected by the recorder's next snapshot, within about a minute; see below.
 
 An order-by-order recorder publishes its book every minute, in order with its
 deltas, so the snapshot is the book as the recorder holds it. Each one a seeded
-feed receives is compared with the feed's book, order by order (ID and size at
-each price, in any queue order):
+feed receives is compared with the feed's book, order by order: ID and size at
+each price. The order of a level's orders and their queue sequences are not
+compared, since the feed re-sorts each level on every update and Drake's
+updates carry no queue sequence while its snapshots do.
 
-- **The same:** nothing happens. No Signal is called, so a quiet minute costs
-  nothing and changes nothing.
+- **The same:** nothing happens. No Signal is called and the packet has no
+  end-of-packet phase, so a quiet minute costs nothing and changes nothing; an
+  `Accumulator` does not count it as a packet.
 - **Different:** an update was missed or misread between the recorder and the
   strategy. The book is replaced and book Signals get one
   `on_multi_level_book_update` marked `is_recorder_resync`, so they reprice
-  from the corrected book. `MarketDataCounter` does not count it, since it is
-  not market activity, and the feed keeps its blockchain attributes, which a
-  snapshot does not carry. Live and shadow log `live feed <instrument>
+  from the corrected book. It is not market activity, so a Signal that takes
+  it as a book update sees it as synthetic, and `MarketDataCounter` and the
+  signal samplers ignore it. The feed keeps its blockchain attributes, which
+  a snapshot does not carry. Live and shadow log `live feed <instrument>
   resynced from a recorder snapshot: ...` and write the same as an error to
   the strategy log.
 
 Replay applies the same rule to any recorder snapshot in its stream and
 normally finds no difference, since the archived deltas are the recorder's
-own.
+own. Strategy simulation re-seeds each day's chunk from a recorder snapshot,
+so a feed seeded in an earlier chunk takes that snapshot by this rule too,
+as live would, rather than being rebuilt from it.
 
 ## Where validity shows
 
