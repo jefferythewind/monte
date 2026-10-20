@@ -540,7 +540,7 @@ At minimum that state should include:
 
 Before a trade or order creation, remove resting orders that conflict with its price.
 Use strict comparisons.
-See [Removal of stale Kuru orders](../../docs/architecture/market-update-types.md#removal-of-stale-kuru-orders).
+See [Removal of stale crossing orders](../../docs/architecture/market-update-types.md#removal-of-stale-crossing-orders).
 
 When an `OrderCreated` event is received:
 
@@ -979,6 +979,11 @@ On-chain venues share one recording loop
 `OnchainVenue` (log filters, applying a block's logs to its book, snapshots, an
 optional chain seed and verification, and an optional market-list poll).
 Crystal, Kuru, KURU2, Perpl, and Drake all use it.
+
+Each of these venues applies the shared stale crossing order rule
+([src/stale_orders.rs](src/stale_orders.rs)) to its book before every event, in
+recording and in replay. See
+[Removal of stale crossing orders](../../docs/architecture/market-update-types.md#removal-of-stale-crossing-orders).
 
 - **Markets**: a venue may change its market list at runtime, for example from
   a config watcher, through `poll_markets`. Kuru and Drake do, so markets can

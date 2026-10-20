@@ -4,6 +4,7 @@ use crate::avro_files::{
     ensure_avro_files_cover_start,
 };
 use crate::replay::avro_cursor::read_records;
+use crate::stale_orders::{CrossingEvidence, stale_order_removal};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
     BookSnapshot, MarketDataPacket, MarketDataUpdate, PerplMakerOrderFilledUpdate,
@@ -247,6 +248,30 @@ enum PerplRawEventKind {
     },
 }
 
+impl PerplRawEventKind {
+    /// What the event proves about the orders resting against it: a
+    /// placement that leaves an order resting, or a maker fill.
+    fn crossing_evidence(&self) -> Option<CrossingEvidence<PerplOrderKey, f64>> {
+        match self {
+            Self::OrderPlaced(order) if order.lot > 0.0 => Some(CrossingEvidence::placed(
+                order.side,
+                order.price,
+                order.key(),
+            )),
+            Self::MakerOrderFilled {
+                account_id,
+                order_id,
+                price,
+                ..
+            } => Some(CrossingEvidence::trade(
+                *price,
+                Some(PerplOrderKey::new(*account_id, *order_id)),
+            )),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 struct PerplOrder {
     account_id: u64,
@@ -269,7 +294,7 @@ impl PerplOrder {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct PerplOrderKey {
     account_id: u64,
     order_id: u64,
@@ -291,6 +316,9 @@ impl PerplOrderKey {
 #[derive(Default)]
 struct PerplOrderBookState {
     orders: HashMap<PerplOrderKey, PerplOrder>,
+    /// The side of each order removed as stale, until an event removes or
+    /// replaces it, so a later fill of one still prints its trade.
+    stale_orders: HashMap<PerplOrderKey, Side>,
     next_queue_sequence: u64,
 }
 
@@ -315,7 +343,47 @@ impl PerplOrderBookState {
                 );
             }
         }
+        if let Some(evidence) = event.kind.crossing_evidence() {
+            updates.extend(self.remove_stale_orders(&evidence, &event, &instrument)?);
+        }
         updates.extend(self.apply_event(event, instrument)?);
+        Ok(updates)
+    }
+
+    /// Remove the resting orders `evidence` proves gone, as recording did.
+    fn remove_stale_orders(
+        &mut self,
+        evidence: &CrossingEvidence<PerplOrderKey, f64>,
+        event: &PerplRawEvent,
+        instrument: &InstrumentId,
+    ) -> Result<Vec<MarketDataUpdate>> {
+        let timestamp =
+            Timestamp::try_from(event.timestamp_ns).context("market-data timestamp is negative")?;
+        let stale = evidence.stale_orders(
+            self.orders
+                .values()
+                .map(|order| (order.key(), order.side, &order.price)),
+        );
+        let mut updates = Vec::with_capacity(stale.len());
+        for key in stale {
+            let order = self.orders.remove(&key).expect("stale order rests");
+            self.stale_orders.insert(key, order.side);
+            let qty_after = self.quantity_at(order.side, order.price);
+            updates.push(stale_order_removal(
+                instrument.clone(),
+                order_book_update_with_attrs(
+                    timestamp,
+                    order.side,
+                    order.price,
+                    qty_after + order.lot,
+                    qty_after,
+                    key,
+                    0.0,
+                    None,
+                    event.blockchain_attrs.clone(),
+                ),
+            ));
+        }
         Ok(updates)
     }
 
@@ -326,6 +394,24 @@ impl PerplOrderBookState {
     ) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(event.timestamp_ns).context("market-data timestamp is negative")?;
+        match &event.kind {
+            PerplRawEventKind::Snapshot { .. } => self.stale_orders.clear(),
+            PerplRawEventKind::OrderPlaced(order) | PerplRawEventKind::OrderChanged(order) => {
+                self.stale_orders.remove(&order.key());
+            }
+            PerplRawEventKind::OrderCancelled {
+                account_id,
+                order_id,
+            }
+            | PerplRawEventKind::OrderExpired {
+                account_id,
+                order_id,
+            } => {
+                self.stale_orders
+                    .remove(&PerplOrderKey::new(*account_id, *order_id));
+            }
+            PerplRawEventKind::Clock | PerplRawEventKind::MakerOrderFilled { .. } => {}
+        }
         match event.kind {
             PerplRawEventKind::Clock => Ok(Vec::new()),
             PerplRawEventKind::Snapshot { bids, asks } => {
@@ -398,7 +484,17 @@ impl PerplOrderBookState {
             } => {
                 let key = PerplOrderKey::new(account_id, order_id);
                 let Some(previous) = self.orders.get(&key).cloned() else {
-                    return Ok(Vec::new());
+                    // A fill of an order removed as stale still prints its
+                    // trade; the book has already dropped the order.
+                    let Some(&maker_side) = self.stale_orders.get(&key) else {
+                        return Ok(Vec::new());
+                    };
+                    if remaining_lot == Some(0.0) {
+                        self.stale_orders.remove(&key);
+                    }
+                    let trade =
+                        TradeUpdate::new(timestamp, opposite_side(maker_side), price, filled_lot);
+                    return Ok(vec![MarketDataUpdate::trade_update(instrument, trade)]);
                 };
                 let remaining_lot =
                     remaining_lot.unwrap_or_else(|| (previous.lot - filled_lot).max(0.0));
@@ -1233,7 +1329,8 @@ mod tests {
         let mut book = PerplOrderBookState::default();
         let instrument = InstrumentId::from("PERPL.MONAUSDP");
 
-        for (account_id, side, price) in [(927, Side::Buy, 0.021437), (744, Side::Sell, 0.020890)] {
+        // Uncrossed, so placing the ask does not prove the bid stale.
+        for (account_id, side, price) in [(927, Side::Buy, 0.020890), (744, Side::Sell, 0.021437)] {
             book.apply_to_updates(
                 PerplRawEvent {
                     timestamp_ns: 1,

@@ -108,7 +108,7 @@ impl<R: BookReader> DrakeVenue<R> {
             state
                 .markets
                 .iter()
-                .find(|market| market.orders.contains_key(&order_id))
+                .find(|market| market.knows_order(order_id))
                 .map(|market| market.market_id)
         })
     }
@@ -282,6 +282,10 @@ impl<R: BookReader> OnchainVenue for DrakeVenue<R> {
                 )?),
                 false => None,
             };
+            let removals = state.markets[index].remove_stale_orders(config, &event, persist);
+            output
+                .live
+                .extend(removals.into_iter().map(|update| (index, update)));
             let live = persist.then(|| state.markets[index].live_event_updates(config, &event));
             let market = &mut state.markets[index];
             market.last_position = Some(PersistedPosition::from_event(&event));

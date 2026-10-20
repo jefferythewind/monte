@@ -2,7 +2,8 @@
 //!
 //! Perpl keys orders by `(account_id, order_id)` and keeps the side and order
 //! type of recently expired orders, because a later change request names an
-//! order that no longer rests and carries neither of its own.
+//! order that no longer rests and carries neither of its own. Orders removed as
+//! stale by crossing evidence are kept there too.
 use super::*;
 
 #[derive(Default)]
@@ -10,6 +11,9 @@ pub(super) struct PerplMarketState {
     pub(super) market_id: u64,
     pub(super) orders: HashMap<OrderKey, ActiveOrder>,
     pub(super) expired_orders: HashMap<OrderKey, ExpiredOrderAttrs>,
+    /// Which of `expired_orders` were removed as stale rather than expired,
+    /// so a later fill of one still prints its trade. Not persisted.
+    pub(super) stale_orders: HashSet<OrderKey>,
     pub(super) next_queue_sequence: u64,
     pub(super) last_position: Option<PersistedPosition>,
 }

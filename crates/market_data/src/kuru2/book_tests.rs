@@ -202,6 +202,69 @@ fn records_for_unknown_orders_leave_the_book_alone() {
 }
 
 #[test]
+fn crossing_evidence_removes_stale_orders_before_the_record() {
+    let mut book = Kuru2Book::new(market());
+    book.apply(&book_record_live()); // bid 11 at 0.0206
+    book.apply(&book_record(BookRecordKind::Live, true, 2_050_000, MON, 12));
+    // A new ask at 0.02055 proves the bid at 0.0206 gone, not the one below.
+    let updates = book.apply(&book_record(
+        BookRecordKind::Live,
+        false,
+        2_055_000,
+        MON,
+        14,
+    ));
+    assert_eq!(updates.len(), 2);
+    assert_eq!(
+        updates[0].header.source_event_type,
+        SourceEventType::Generic(algo_mm_engine::GenericSourceEventType::LevelUpdate)
+    );
+    let removal = order_update(&updates[0]);
+    assert_eq!(removal.order_id.as_str(), "11");
+    assert_eq!(removal.order_qty_after, 0.0);
+    assert_eq!(
+        (
+            removal.book_update.qty_before,
+            removal.book_update.qty_after
+        ),
+        (2.0, 0.0)
+    );
+    assert_eq!(order_update(&updates[1]).order_id.as_str(), "14");
+    assert_eq!(
+        book.top_levels(5),
+        (vec![(2_050_000, MON)], vec![(2_055_000, MON)])
+    );
+
+    // A buy filling ask 13 at 0.0208 proves the ask at 0.0207 gone; the
+    // filled order itself stays.
+    book.apply(&book_record(
+        BookRecordKind::Live,
+        false,
+        2_080_000,
+        3 * MON,
+        13,
+    ));
+    let updates = book.apply(&trade(false, 2_080_000, MON, 2 * MON, 13));
+    assert_eq!(updates.len(), 2);
+    assert_eq!(order_update(&updates[0]).order_id.as_str(), "14");
+    assert_eq!(
+        book.top_levels(5),
+        (vec![(2_050_000, MON)], vec![(2_080_000, 2 * MON)])
+    );
+
+    // A cancellation proves nothing.
+    let updates = book.apply(&book_record(
+        BookRecordKind::Delete,
+        false,
+        2_080_000,
+        0,
+        13,
+    ));
+    assert_eq!(updates.len(), 1);
+    assert_eq!(book.top_levels(5), (vec![(2_050_000, MON)], Vec::new()));
+}
+
+#[test]
 fn a_sentinel_changes_nothing() {
     let mut book = Kuru2Book::new(market());
     let mut sentinel = book_record_live();

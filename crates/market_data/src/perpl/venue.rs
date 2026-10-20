@@ -83,7 +83,12 @@ impl PerplVenue {
         let config = &self.configs[index];
         let market = &mut state.markets[index];
         let persist = self.persists(event.timestamp_ns);
-        // Built before the book moves, as the standalone writer did.
+        let removals =
+            market.remove_stale_orders(config, &normalized.payload, persist.then_some(event));
+        output
+            .live
+            .extend(removals.into_iter().map(|update| (index, update)));
+        // Built before the event moves the book, as the standalone writer did.
         let live = persist.then(|| market.live_order_updates(config, event, &normalized.payload));
         market.last_position = Some(PersistedPosition::from_event(event));
         market.apply_normalized(&normalized.payload, event);

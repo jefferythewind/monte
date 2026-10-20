@@ -4,6 +4,11 @@ use super::*;
 pub(super) struct DrakeMarketState {
     pub(super) market_id: u64,
     pub(super) orders: HashMap<u64, ActiveOrder>,
+    /// Orders removed as stale by crossing evidence, until a removal event
+    /// names them. A cancel names no market, so it is attributed by the book
+    /// holding its order; this keeps a late one archived under its market.
+    /// Not persisted, so a restart forgets them.
+    pub(super) stale_orders: HashSet<u64>,
     pub(super) next_queue_sequence: u64,
     pub(super) last_position: Option<PersistedPosition>,
 }
@@ -15,9 +20,16 @@ impl DrakeMarketState {
         Self {
             market_id,
             orders: HashMap::new(),
+            stale_orders: HashSet::new(),
             next_queue_sequence: 1,
             last_position: None,
         }
+    }
+
+    /// Whether this market's book holds `order_id`, or did until crossing
+    /// evidence removed it.
+    pub(super) fn knows_order(&self, order_id: u64) -> bool {
+        self.orders.contains_key(&order_id) || self.stale_orders.contains(&order_id)
     }
 }
 

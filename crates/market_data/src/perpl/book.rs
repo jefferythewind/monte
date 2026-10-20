@@ -5,6 +5,7 @@
 //! settings arrive as a parameter rather than living in the book, so editing
 //! the config takes effect without rewriting a checkpoint.
 use super::*;
+use crate::stale_orders::{CrossingEvidence, stale_order_removal};
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::BookSnapshot;
 use algo_mm_engine::{MarketDataUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType};
@@ -37,6 +38,71 @@ impl PerplMarketState {
             NormalizedPayload::MakerOrderFilled(fill) => self.fill_maker_order(fill, event),
             _ => {}
         }
+    }
+
+    /// Remove the resting orders `payload` proves gone, before it applies.
+    /// Each is remembered like an expired order, so a later change request
+    /// that names it can still be read. Passing `live_event` builds the
+    /// removals for the live stream; the book changes either way.
+    pub(super) fn remove_stale_orders(
+        &mut self,
+        config: &MarketConfig,
+        payload: &NormalizedPayload,
+        live_event: Option<&DecodedEvent>,
+    ) -> Vec<MarketDataUpdate> {
+        let Some(evidence) = crossing_evidence(payload) else {
+            return Vec::new();
+        };
+        let stale = evidence.stale_orders(
+            self.orders
+                .values()
+                .map(|order| (order.key(), core_side(order.side), &order.price_raw)),
+        );
+        let mut updates = Vec::new();
+        for key in stale {
+            if let Some(event) = live_event {
+                match self.stale_order_removal(config, event, &self.orders[&key]) {
+                    Ok(update) => updates.push(update),
+                    Err(error) => eprintln!(
+                        "failed to build a Perpl stale order removal for {}: {error:#}",
+                        config.symbol
+                    ),
+                }
+            }
+            let order = self.orders.remove(&key).expect("stale order rests");
+            self.stale_orders.insert(key);
+            self.expired_orders.insert(
+                key,
+                ExpiredOrderAttrs {
+                    order_type: order.order_type,
+                    side: order.side,
+                },
+            );
+        }
+        updates
+    }
+
+    fn stale_order_removal(
+        &self,
+        config: &MarketConfig,
+        event: &DecodedEvent,
+        order: &ActiveOrder,
+    ) -> Result<MarketDataUpdate> {
+        let price = scaled_biguint_to_f64(&order.price_raw, config.price_decimals)?;
+        let lot = scaled_biguint_to_f64(&order.lot_raw, config.size_decimals)?;
+        let qty_before = self.quantity_at(config, order.side, price)?;
+        let update = order_book_update(
+            event.timestamp_ns,
+            order.side,
+            price,
+            qty_before,
+            (qty_before - lot).max(0.0),
+            perpl_order_id(order.account_id, order.order_id),
+            0.0,
+            None,
+            blockchain_attrs_from_event(event),
+        )?;
+        Ok(stale_order_removal(instrument_id(config), update))
     }
 
     pub(super) fn live_order_updates(
@@ -123,7 +189,25 @@ impl PerplMarketState {
             NormalizedPayload::MakerOrderFilled(fill) => {
                 let key = OrderKey::new(fill.account_id, fill.order_id);
                 let Some(order_before) = self.orders.get(&key) else {
-                    return Ok(Vec::new());
+                    // A fill of an order removed as stale still prints its
+                    // trade; the book has already dropped the order.
+                    let stale = match self.stale_orders.contains(&key) {
+                        true => self.expired_orders.get(&key),
+                        false => None,
+                    };
+                    let Some(attrs) = stale else {
+                        return Ok(Vec::new());
+                    };
+                    let trade = TradeUpdate::new(
+                        timestamp_from_i64(event.timestamp_ns)?,
+                        opposite_core_side(attrs.side),
+                        scaled_biguint_to_f64(&fill.price_raw, config.price_decimals)?,
+                        scaled_biguint_to_f64(&fill.filled_lot_raw, config.size_decimals)?,
+                    );
+                    return Ok(vec![MarketDataUpdate::trade_update(
+                        instrument_id(config),
+                        trade,
+                    )]);
                 };
                 let remaining_lot_raw = fill.remaining_lot_raw.clone().unwrap_or_else(|| {
                     if fill.filled_lot_raw >= order_before.lot_raw {
@@ -294,6 +378,7 @@ impl PerplMarketState {
     pub(super) fn insert_order(&mut self, order: &NormalizedOrder, event: &DecodedEvent) {
         let queue_sequence = self.allocate_queue_sequence();
         self.expired_orders.remove(&order.key());
+        self.stale_orders.remove(&order.key());
         self.orders.insert(
             order.key(),
             ActiveOrder {
@@ -324,6 +409,7 @@ impl PerplMarketState {
             _ => self.allocate_queue_sequence(),
         };
         self.expired_orders.remove(&key);
+        self.stale_orders.remove(&key);
         let active = self.orders.entry(key).or_insert_with(|| ActiveOrder {
             order_id: order.order_id,
             account_id: order.account_id,
@@ -384,9 +470,10 @@ impl PerplMarketState {
     }
 
     pub(super) fn remove_order(&mut self, account_id: u64, order_id: u64) {
-        self.orders.remove(&OrderKey::new(account_id, order_id));
-        self.expired_orders
-            .remove(&OrderKey::new(account_id, order_id));
+        let key = OrderKey::new(account_id, order_id);
+        self.orders.remove(&key);
+        self.expired_orders.remove(&key);
+        self.stale_orders.remove(&key);
     }
 
     /// Passing `live_event` builds the removal updates for the live bus; the
@@ -460,6 +547,21 @@ impl PerplMarketState {
         let sequence = self.next_queue_sequence;
         self.next_queue_sequence = self.next_queue_sequence.saturating_add(1);
         sequence
+    }
+}
+
+/// What an event proves about the orders resting against it: a placement
+/// that leaves an order resting, or a maker fill.
+fn crossing_evidence(payload: &NormalizedPayload) -> Option<CrossingEvidence<OrderKey, BigUint>> {
+    match payload {
+        NormalizedPayload::OrderPlaced(order) if !order.lot_raw.is_zero() => Some(
+            CrossingEvidence::placed(core_side(order.side), order.price_raw.clone(), order.key()),
+        ),
+        NormalizedPayload::MakerOrderFilled(fill) => Some(CrossingEvidence::trade(
+            fill.price_raw.clone(),
+            Some(OrderKey::new(fill.account_id, fill.order_id)),
+        )),
+        _ => None,
     }
 }
 

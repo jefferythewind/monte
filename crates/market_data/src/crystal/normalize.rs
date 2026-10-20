@@ -15,10 +15,13 @@
 //! A fill/cancel/decrease for an untracked order is a sign of a missed earlier
 //! event. Following [`super`]'s stale-order policy for order-by-order sources,
 //! the book mutation is skipped (fills still print their trade); the book
-//! self-heals once a later event references a known order.
+//! self-heals once a later event references a known order. A fill or a new
+//! resting order also proves orders through its price gone, and they are
+//! removed first (see [`crate::stale_orders`]).
 use super::CrystalMarket;
 use super::order_events::{CrystalOrderEvent, decode_log};
 use super::seed::{SeedOrder, seed_snapshot};
+use crate::stale_orders::{CrossingEvidence, stale_order_removal};
 use algo_mm_core::Side;
 use algo_mm_engine::{
     BookSnapshot, CrystalSourceEventType, CrystalTradeOrderUpdate, MarketDataUpdate,
@@ -61,6 +64,33 @@ pub(crate) struct CrystalBookState {
 
 fn order_key(price_raw: u128, order_id: u128) -> String {
     format!("{price_raw}:{order_id}")
+}
+
+/// What an event proves about the orders resting against it: a placement
+/// that leaves an order resting, or a fill. Orders are keyed by
+/// `(price_raw, order_id)`.
+fn crossing_evidence(event: &CrystalOrderEvent) -> Option<CrossingEvidence<(u128, u128), u128>> {
+    match *event {
+        CrystalOrderEvent::Place {
+            side,
+            price_raw,
+            order_id,
+            size_raw,
+        } if size_raw > 0 => Some(CrossingEvidence::placed(
+            side,
+            price_raw,
+            (price_raw, order_id),
+        )),
+        CrystalOrderEvent::Fill {
+            price_raw,
+            order_id,
+            ..
+        } => Some(CrossingEvidence::trade(
+            price_raw,
+            Some((price_raw, order_id)),
+        )),
+        _ => None,
+    }
 }
 
 fn opposite(side: Side) -> Side {
@@ -231,6 +261,33 @@ impl CrystalBookState {
         updates
     }
 
+    /// Remove the resting orders `evidence` proves gone, emitting a removal
+    /// for each.
+    fn remove_stale_orders(
+        &mut self,
+        evidence: &CrossingEvidence<(u128, u128), u128>,
+        ctx: &CrystalBlockContext,
+        updates: &mut Vec<MarketDataUpdate>,
+    ) {
+        let stale = evidence.stale_orders(self.orders.values().map(|order| {
+            (
+                (order.price_raw, order.order_id),
+                order.side,
+                &order.price_raw,
+            )
+        }));
+        for (price_raw, order_id) in stale {
+            let key = order_key(price_raw, order_id);
+            let side = self.orders[&key].side;
+            let qty_before = self.quantity_at(side, price_raw);
+            self.orders.remove(&key);
+            let qty_after = self.quantity_at(side, price_raw);
+            let price = self.market.price(price_raw);
+            let obu = self.order_book_update(ctx, side, price, qty_before, qty_after, key, 0.0);
+            updates.push(stale_order_removal(self.instrument.clone(), obu));
+        }
+    }
+
     fn apply_event(
         &mut self,
         event: CrystalOrderEvent,
@@ -238,6 +295,9 @@ impl CrystalBookState {
         maker: &str,
         updates: &mut Vec<MarketDataUpdate>,
     ) {
+        if let Some(evidence) = crossing_evidence(&event) {
+            self.remove_stale_orders(&evidence, ctx, updates);
+        }
         match event {
             CrystalOrderEvent::Place {
                 side,

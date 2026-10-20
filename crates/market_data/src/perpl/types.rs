@@ -27,7 +27,7 @@ impl ActiveOrder {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(super) struct OrderKey {
     pub(super) account_id: u64,
     pub(super) order_id: u64,

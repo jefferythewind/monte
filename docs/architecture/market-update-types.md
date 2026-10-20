@@ -117,7 +117,12 @@ one synthetic order per band and side, `passive-bid-<lowPrice>` and
 only prints the trade. `minSizeAfterBlock` stale-size caps are not modelled.
 Perpl lifecycle records can provide reconstruction context without becoming public trades.
 
-## Removal of stale Kuru orders
+## Removal of stale crossing orders
+
+Every order-by-order venue applies this rule: Kuru, KURU2, Crystal, Perpl, and
+Drake. The rule lives in
+[stale_orders.rs](../../crates/market_data/src/stale_orders.rs); each venue's
+recorder and replay call it.
 
 Before a trade or order creation, the parser removes conflicting resting orders:
 
@@ -129,21 +134,44 @@ Before a trade or order creation, the parser removes conflicting resting orders:
 
 Comparisons are strict.
 Orders at P remain unless the source event changes them.
-The rule also applies to flip-order creation.
+The event's own order is never removed by it.
+A trade is any maker fill, at its fill price.
+A creation counts only when it leaves an order resting.
+Kuru's flip-order creation counts; KURU2's passive fills count.
+An order change (Perpl `OrderChanged`, Drake `LimitOrderModified`) does not count.
 A cancellation does not trigger this rule.
 
 The parser emits an order removal before the source event for each removed order.
 The removal uses `ChangeOrderUpdate::BookUpdate` with `order_qty_after = 0`.
+Its source event type is `Generic(LevelUpdate)`.
 Live publication sends an `OrderBookDelta`.
 These removals do not create trades or source cancellation events.
 
-The writer uses the same rule for new snapshots and checkpoints.
+Only resting orders are removed.
+KURU2's passive bands are rebuilt from every band update and stay.
+
+A later fill of a removed order still prints its trade and leaves the book alone.
+Kuru keeps its earlier handling, which puts the remainder back.
+Perpl and Drake remember removed orders for this.
+Perpl also keeps the side and order type, so a later change request can be read.
+Drake also uses them to attribute a later cancel, which names no market.
+
+The recorder applies the rule to the book it snapshots and checkpoints, so new
+snapshots, the live stream, and replay all see the same uncrossed book.
 Existing archives and statistics do not change automatically.
+Replay applies the rule while it reads them, from the seed snapshot on.
 The rule limits stale depth but does not recover missing source events.
 
-`tests/test_kuru_stale_orders_signal_sampling.py` covers the known regression.
-The recorded change removed 149 crossed rows from a 420-row sample table.
-Its timestamps and 225 trade records stayed unchanged.
+Signal sampling coverage:
+
+- `tests/test_kuru_stale_orders_signal_sampling.py` covers the Kuru regression.
+  The change removed 149 crossed rows from a 420-row sample table.
+  Its timestamps and 225 trade records stayed unchanged.
+- `tests/test_perpl_crossed_book_signal_sampling.py` covers a Perpl stale ask.
+  The change left 3 of 435 rows crossed, from 434.
+  Timestamps and trade records stayed unchanged.
+- The Crystal and KURU2 fixtures hold no crossed book, and did not change.
+  There is no Drake replay fixture.
 
 ## Consumer callbacks
 

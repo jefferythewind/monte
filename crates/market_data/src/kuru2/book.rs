@@ -9,10 +9,13 @@
 //! A record that names an order the book does not hold means an earlier event
 //! was missed. The book mutation is skipped (a fill still prints its trade), as
 //! the other order-keyed venues do; the per-window `getL2Book` check reports it.
+//! A fill or a newly resting order also proves active orders through its price
+//! gone, and they are removed first (see [`crate::stale_orders`]).
 use super::Kuru2Market;
 use super::events::{DecodedRecord, Kuru2Event, LogContext, TradeFees};
 use super::passive::{PassiveDepth, passive_depth};
 use super::store::{StoredBand, StoredSide, StoredSnapshot, StoredSnapshotOrder};
+use crate::stale_orders::{CrossingEvidence, stale_order_removal};
 use algo_mm_core::Side;
 use algo_mm_engine::{BookSnapshot, Kuru2SourceEventType, Kuru2TradeOrderUpdate, MarketDataUpdate};
 use algo_mm_feed::{
@@ -68,6 +71,26 @@ fn passive_order_id(side: Side, low_price: u32) -> String {
     match side {
         Side::Buy => format!("passive-bid-{low_price}"),
         Side::Sell => format!("passive-ask-{low_price}"),
+    }
+}
+
+/// What a record proves about the orders resting against it: an order left
+/// resting, or any fill, active or passive.
+fn crossing_evidence(event: &Kuru2Event) -> Option<CrossingEvidence<u64, u64>> {
+    match event {
+        Kuru2Event::Book(book) if matches!(book.kind, BookRecordKind::Live) && book.size > 0 => {
+            Some(CrossingEvidence::placed(
+                side_of(book.is_buy),
+                u64::from(book.price),
+                book.order_id,
+            ))
+        }
+        // A passive fill names its band, not a resting order.
+        Kuru2Event::Trade(trade, _) => Some(CrossingEvidence::trade(
+            u64::from(trade.price),
+            (!trade.passive).then_some(trade.order_id),
+        )),
+        _ => None,
     }
 }
 
@@ -149,13 +172,50 @@ impl Kuru2Book {
         }
     }
 
-    /// Apply one record, returning the normalized updates it produces.
+    /// Apply one record, returning the normalized updates it produces: first
+    /// a removal for each resting order the record proves stale, then the
+    /// record's own.
     pub(crate) fn apply(&mut self, record: &DecodedRecord) -> Vec<MarketDataUpdate> {
-        match &record.event {
+        let mut updates = match crossing_evidence(&record.event) {
+            Some(evidence) => self.remove_stale_orders(&record.ctx, &evidence),
+            None => Vec::new(),
+        };
+        updates.extend(match &record.event {
             Kuru2Event::Book(book) => self.apply_book(&record.ctx, book),
             Kuru2Event::Trade(trade, fees) => self.apply_trade(&record.ctx, trade, fees),
             Kuru2Event::PassiveBand(band) => self.apply_band(&record.ctx, band),
+        });
+        updates
+    }
+
+    /// Remove the resting orders `evidence` proves gone. Passive bands are
+    /// rebuilt from every band update, so they are never stale and stay.
+    fn remove_stale_orders(
+        &mut self,
+        ctx: &LogContext,
+        evidence: &CrossingEvidence<u64, u64>,
+    ) -> Vec<MarketDataUpdate> {
+        let stale = evidence.stale_orders(
+            self.orders
+                .values()
+                .map(|order| (order.order_id, order.side, &order.price_raw)),
+        );
+        let mut updates = Vec::with_capacity(stale.len());
+        for order_id in stale {
+            let order = self.orders.remove(&order_id).expect("stale order rests");
+            let qty_before = self.level(order.side, order.price_raw);
+            self.adjust_level(order.side, order.price_raw, order.size_raw, 0);
+            let update = self.order_update(
+                ctx,
+                order.side,
+                order.price_raw,
+                qty_before,
+                order_id.to_string(),
+                0,
+            );
+            updates.push(stale_order_removal(self.instrument.clone(), update));
         }
+        updates
     }
 
     fn order_update(

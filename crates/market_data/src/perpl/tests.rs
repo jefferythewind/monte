@@ -736,6 +736,96 @@ fn live_maker_fill_trade_uses_taker_side() {
     ));
 }
 
+fn resting(order_id: u64, side: BookSide, price: u64, lot: u64) -> NormalizedOrder {
+    NormalizedOrder {
+        order_id,
+        account_id: 25,
+        order_type: match side {
+            BookSide::Buy => OrderType::OpenLong,
+            BookSide::Sell => OrderType::OpenShort,
+        },
+        side,
+        price_raw: BigUint::from(price),
+        lot_raw: BigUint::from(lot),
+        expiry_block: None,
+        locked_balance_cns: None,
+        amount_cns: None,
+        balance_cns: None,
+    }
+}
+
+#[test]
+fn crossing_evidence_removes_stale_orders_and_remembers_them() {
+    let mut book = test_book();
+    let placed = event(
+        RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
+        1,
+    );
+    book.insert_order(&resting(1, BookSide::Buy, 6_300, 100), &placed);
+    book.insert_order(&resting(2, BookSide::Buy, 6_270, 100), &placed);
+    book.insert_order(&resting(3, BookSide::Sell, 6_290, 100), &placed);
+    let fill_event = event(
+        RawPayload::OrderBatchCompleted(OrderBatchCompleted { gas_left: 0 }),
+        2,
+    );
+
+    // A buy filling the 62.90 ask proves the 63.00 bid gone.
+    let fill = NormalizedPayload::MakerOrderFilled(NormalizedMakerFill {
+        account_id: 25,
+        order_id: 3,
+        price_raw: BigUint::from(6_290u64),
+        filled_lot_raw: BigUint::from(25u64),
+        fee_cns: BigUint::zero(),
+        locked_balance_cns: BigUint::zero(),
+        amount_cns: BigInt::zero(),
+        balance_cns: BigUint::zero(),
+        remaining_lot_raw: Some(BigUint::from(75u64)),
+    });
+    let updates = book.remove_stale_orders(&test_market(), &fill, Some(&fill_event));
+    assert_eq!(updates.len(), 1);
+    assert_eq!(
+        updates[0].header.source_event_type,
+        algo_mm_engine::SourceEventType::Generic(
+            algo_mm_engine::GenericSourceEventType::LevelUpdate
+        )
+    );
+    let removal = updates[0].as_order_book_update().unwrap();
+    assert_eq!(removal.order_id.to_string(), "25:1");
+    assert_eq!(removal.order_qty_after, 0.0);
+    assert_eq!(
+        (
+            removal.book_update.qty_before,
+            removal.book_update.qty_after
+        ),
+        (0.1, 0.0)
+    );
+    assert!(!book.orders.contains_key(&OrderKey::new(25, 1)));
+    assert_eq!(book.orders.len(), 2);
+    // A later change request can still read the removed order's side.
+    assert_eq!(
+        book.expired_orders[&OrderKey::new(25, 1)].side,
+        BookSide::Buy
+    );
+
+    // A new ask at 62.60 proves the 62.70 bid gone, but only once it rests;
+    // without a live event the book still changes.
+    let unfilled = NormalizedPayload::OrderPlaced(resting(4, BookSide::Sell, 6_260, 0));
+    assert!(
+        book.remove_stale_orders(&test_market(), &unfilled, None)
+            .is_empty()
+    );
+    assert_eq!(book.orders.len(), 2);
+    let rests = NormalizedPayload::OrderPlaced(resting(4, BookSide::Sell, 6_260, 10));
+    assert!(
+        book.remove_stale_orders(&test_market(), &rests, None)
+            .is_empty()
+    );
+    assert_eq!(
+        book.orders.keys().copied().collect::<Vec<_>>(),
+        [OrderKey::new(25, 3)]
+    );
+}
+
 #[test]
 fn pending_context_forces_close_order_removal_after_position_closed() {
     let context = PendingOrderContext {

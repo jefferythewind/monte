@@ -178,10 +178,10 @@ create trades or source cancellation events. The recorder also removes these
 orders from the state used for new snapshots and checkpoints, so later
 snapshots do not restore them.
 
-**Where it applies.** This inference is currently implemented only for `KURU`.
-It is not exchange-specific in principle — the same logic would apply to any
-order-by-order source (Perpl, Drake, Crystal) if we found it useful there. It is
-not relevant to level-book feeds, which are periodically resent in full.
+**Where it applies.** Every order-by-order source applies this inference: Kuru,
+KURU2, Crystal, Perpl, and Drake, through one shared implementation that both
+recording and replay use. It is not relevant to level-book feeds, which are
+periodically resent in full.
 
 The correction leaves the book slightly wrong in the meantime: it does not
 recover the missing event or prove that an archive is complete, and a stale
@@ -192,7 +192,7 @@ prices anyway. Raw archived events and existing snapshots remain unchanged.
 Stored hourly statistics must be regenerated with the updated parser to reflect
 the corrections.
 
-See [Removal of stale Kuru orders](../architecture/market-update-types.md#removal-of-stale-kuru-orders)
+See [Removal of stale crossing orders](../architecture/market-update-types.md#removal-of-stale-crossing-orders)
 for update types and regression signal sampling results.
 
 ## Historical Files

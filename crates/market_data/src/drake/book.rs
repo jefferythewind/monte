@@ -2,6 +2,7 @@
 //! each change produces. Market settings arrive as a parameter rather than
 //! living in the book, so editing the config needs no rebuild.
 use super::*;
+use crate::stale_orders::{CrossingEvidence, stale_order_removal};
 use algo_mm_core::InstrumentId;
 use algo_mm_engine::{
     BookSnapshot, DrakeAddOrderUpdate, DrakeCancelOrderUpdate, DrakeChangeOrderUpdate,
@@ -197,7 +198,24 @@ impl DrakeMarketState {
             }
             EventPayload::MakerOrderMatched(fill) => {
                 let Some(order) = self.orders.get(&fill.order_id) else {
-                    return Ok(Vec::new());
+                    // A fill of an order removed as stale still prints its
+                    // trade; the book has already dropped the order.
+                    let Some(maker_side) = fill.order_side.known() else {
+                        return Ok(Vec::new());
+                    };
+                    if !self.stale_orders.contains(&fill.order_id) {
+                        return Ok(Vec::new());
+                    }
+                    let trade = TradeUpdate::new(
+                        timestamp_from_i64(event.timestamp_ns)?,
+                        core_side(maker_side.opposite()),
+                        scaled_biguint_to_f64(&fill.price_raw, &config.price_scale)?,
+                        scaled_biguint_to_f64(&fill.size_raw, &config.size_scale)?,
+                    );
+                    return Ok(vec![MarketDataUpdate::trade_update(
+                        instrument_id(config),
+                        trade,
+                    )]);
                 };
                 let remaining = if fill.size_raw >= order.size_raw {
                     BigUint::zero()
@@ -321,6 +339,7 @@ impl DrakeMarketState {
             );
             return;
         };
+        self.stale_orders.remove(&order.order_id);
         if order.posted_size_raw.is_zero() {
             self.orders.remove(&order.order_id);
             return;
@@ -386,8 +405,67 @@ impl DrakeMarketState {
         }
     }
 
+    /// Remove `order_id`, returning whether the book held it or had already
+    /// removed it as stale.
     pub(super) fn remove_order(&mut self, order_id: u64) -> bool {
-        self.orders.remove(&order_id).is_some()
+        self.orders.remove(&order_id).is_some() | self.stale_orders.remove(&order_id)
+    }
+
+    /// Remove the resting orders `event` proves gone, before it applies.
+    /// Passing `live` builds the removals for the live stream; the book
+    /// changes either way.
+    pub(super) fn remove_stale_orders(
+        &mut self,
+        config: &MarketConfig,
+        event: &DecodedEvent,
+        live: bool,
+    ) -> Vec<MarketDataUpdate> {
+        let Some(evidence) = crossing_evidence(&event.payload) else {
+            return Vec::new();
+        };
+        let stale = evidence.stale_orders(self.orders.values().filter_map(|order| {
+            let side = order.side.known()?;
+            Some((order.order_id, core_side(side), &order.price_raw))
+        }));
+        let mut updates = Vec::new();
+        for order_id in stale {
+            if live {
+                match self.stale_order_removal(config, event, &self.orders[&order_id]) {
+                    Ok(update) => updates.push(update),
+                    Err(error) => eprintln!(
+                        "failed to build a Drake stale order removal for {}: {error:#}",
+                        config.symbol
+                    ),
+                }
+            }
+            self.orders.remove(&order_id);
+            self.stale_orders.insert(order_id);
+        }
+        updates
+    }
+
+    fn stale_order_removal(
+        &self,
+        config: &MarketConfig,
+        event: &DecodedEvent,
+        order: &ActiveOrder,
+    ) -> Result<MarketDataUpdate> {
+        let side = order.side.known().expect("stale orders have known sides");
+        let price = scaled_biguint_to_f64(&order.price_raw, &config.price_scale)?;
+        let size = scaled_biguint_to_f64(&order.size_raw, &config.size_scale)?;
+        let qty_before = self.quantity_at(config, order.side, price)?;
+        let update = order_book_update(
+            event.timestamp_ns,
+            side,
+            price,
+            qty_before,
+            (qty_before - size).max(0.0),
+            order.order_id,
+            0.0,
+            None,
+            blockchain_attrs_from_event(event),
+        )?;
+        Ok(stale_order_removal(instrument_id(config), update))
     }
 
     /// Insert orders read from the chain, as of `block_number`.
@@ -478,6 +556,29 @@ impl DrakeMarketState {
     }
 }
 
+/// What an event proves about the orders resting against it: a creation
+/// that leaves an order resting, or a maker fill.
+fn crossing_evidence(payload: &EventPayload) -> Option<CrossingEvidence<u64, BigUint>> {
+    match payload {
+        EventPayload::LimitOrderCreated(created) if !created.posted_size_raw.is_zero() => {
+            Some(CrossingEvidence::placed(
+                core_side(created.side.known()?),
+                created.limit_price_raw.clone(),
+                created.order_id,
+            ))
+        }
+        EventPayload::MakerOrderMatched(fill) => Some(CrossingEvidence::trade(
+            fill.price_raw.clone(),
+            Some(fill.order_id),
+        )),
+        _ => None,
+    }
+}
+
 pub(super) fn instrument_id(config: &MarketConfig) -> InstrumentId {
     InstrumentId::from(format!("DRAKE.{}", config.symbol.to_ascii_uppercase()))
 }
+
+#[cfg(test)]
+#[path = "book_tests.rs"]
+mod tests;

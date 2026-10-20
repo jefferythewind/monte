@@ -296,3 +296,84 @@ fn a_fill_without_a_received_amount_has_no_fee() {
     assert_eq!(f.received_size_raw, None);
     assert_eq!(f.fee_quote, None);
 }
+
+fn place(side: Side, price_raw: u128, order_id: u128, size_raw: u128) -> CrystalOrderEvent {
+    CrystalOrderEvent::Place {
+        side,
+        price_raw,
+        order_id,
+        size_raw,
+    }
+}
+
+fn order_ids(updates: &[MarketDataUpdate]) -> Vec<String> {
+    updates
+        .iter()
+        .map(|update| update.as_order_book_update().unwrap().order_id.to_string())
+        .collect()
+}
+
+/// A phantom ask under the bids, whose cancel was lost, crossed the book.
+#[test]
+fn crossing_evidence_removes_stale_orders_before_the_event() {
+    let mut state = CrystalBookState::new(market());
+    let ask = 50_000_000_000_000_000_000;
+    // Stale ask at 0.019 and a resting ask at 0.021.
+    state.apply_decoded(place(Side::Sell, 19_000_000, 1, ask), &ctx(0), "0xowner");
+    state.apply_decoded(place(Side::Sell, 21_000_000, 2, ask), &ctx(1), "0xowner");
+
+    // A new bid at 0.02 proves the 0.019 ask gone, not the 0.021 one.
+    let updates = state.apply_decoded(
+        place(Side::Buy, 20_000_000, 3, 2_000_000),
+        &ctx(2),
+        "0xowner",
+    );
+    assert_eq!(order_ids(&updates), ["19000000:1", "20000000:3"]);
+    assert_eq!(
+        updates[0].header.source_event_type,
+        SourceEventType::Generic(algo_mm_engine::GenericSourceEventType::LevelUpdate)
+    );
+    let removal = updates[0].as_order_book_update().unwrap();
+    assert_eq!(removal.order_qty_after, 0.0);
+    approx(removal.book_update.qty_before, 50.0);
+    approx(removal.book_update.qty_after, 0.0);
+    let snapshot = state.book_snapshot(1_000);
+    assert_eq!(snapshot.asks.len(), 1);
+    approx(snapshot.asks[0].price, 0.021);
+
+    // A sell filling the 0.02 bid proves a bid at 0.0205 gone, and keeps the
+    // order it filled.
+    state.apply_decoded(
+        place(Side::Buy, 20_500_000, 4, 2_050_000),
+        &ctx(3),
+        "0xowner",
+    );
+    let updates = state.apply_decoded(
+        CrystalOrderEvent::Fill {
+            maker_side: Side::Buy,
+            price_raw: 20_000_000,
+            order_id: 3,
+            fill_raw: 600_000,
+            remaining_raw: 1_400_000,
+            received_raw: None,
+        },
+        &ctx(4),
+        "0xowner",
+    );
+    assert_eq!(order_ids(&updates), ["20500000:4", "20000000:3"]);
+    assert_eq!(state.orders().len(), 2);
+
+    // A cancellation proves nothing.
+    let updates = state.apply_decoded(
+        CrystalOrderEvent::Cancel {
+            side: Side::Buy,
+            price_raw: 20_000_000,
+            order_id: 3,
+            size_raw: 1_400_000,
+        },
+        &ctx(5),
+        "0xowner",
+    );
+    assert_eq!(order_ids(&updates), ["20000000:3"]);
+    assert_eq!(state.orders().len(), 1);
+}

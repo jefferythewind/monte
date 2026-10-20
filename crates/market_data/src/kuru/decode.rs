@@ -101,10 +101,15 @@ pub(super) fn remove_crossed_orders(
     params: &MarketParams,
 ) -> Result<()> {
     let action = incremental_action_from_decoded_event(event, params)?;
+    let Some(evidence) = action.crossing_evidence() else {
+        return Ok(());
+    };
     let mut stale = Vec::new();
     for order in orders.values() {
         let price = price_raw_to_f64(order.price_raw, params.price_precision)?;
-        if action.invalidates(core_side(order.side), price) {
+        let id = i64::try_from(order.order_id)
+            .with_context(|| format!("Kuru order id {} exceeds i64", order.order_id))?;
+        if evidence.invalidates(&id, core_side(order.side), &price) {
             stale.push(order.order_id);
         }
     }

@@ -7,13 +7,17 @@ use algo_mm_feed::{
     BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
 };
 use anyhow::{Context, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::types::{DrakeOrder, DrakeRawEvent, DrakeRawEventKind};
+use crate::stale_orders::{CrossingEvidence, stale_order_removal};
 
 #[derive(Default)]
 pub(super) struct DrakeOrderBookState {
     orders: HashMap<u64, DrakeOrder>,
+    /// Orders removed as stale, until an event removes or replaces them, so a
+    /// later fill of one still prints its trade.
+    stale_orders: HashSet<u64>,
 }
 
 impl DrakeOrderBookState {
@@ -24,6 +28,66 @@ impl DrakeOrderBookState {
     ) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(event.timestamp_ns).context("market-data timestamp is negative")?;
+        let mut updates = match crossing_evidence(&event.kind) {
+            Some(evidence) => self.remove_stale_orders(&evidence, timestamp, &event, &instrument),
+            None => Vec::new(),
+        };
+        updates.extend(self.apply_event(event, timestamp, instrument)?);
+        Ok(updates)
+    }
+
+    /// Remove the resting orders `evidence` proves gone, as recording did.
+    fn remove_stale_orders(
+        &mut self,
+        evidence: &CrossingEvidence<u64, f64>,
+        timestamp: Timestamp,
+        event: &DrakeRawEvent,
+        instrument: &InstrumentId,
+    ) -> Vec<MarketDataUpdate> {
+        let stale = evidence.stale_orders(
+            self.orders
+                .values()
+                .map(|order| (order.order_id, order.side, &order.price)),
+        );
+        let mut updates = Vec::with_capacity(stale.len());
+        for order_id in stale {
+            let order = self.orders.remove(&order_id).expect("stale order rests");
+            self.stale_orders.insert(order_id);
+            let qty_after = self.quantity_at(order.side, order.price);
+            updates.push(stale_order_removal(
+                instrument.clone(),
+                order_book_update(
+                    timestamp,
+                    order.side,
+                    order.price,
+                    qty_after + order.size,
+                    qty_after,
+                    order_id,
+                    0.0,
+                    event.blockchain_attrs.clone(),
+                    None,
+                ),
+            ));
+        }
+        updates
+    }
+
+    fn apply_event(
+        &mut self,
+        event: DrakeRawEvent,
+        timestamp: Timestamp,
+        instrument: InstrumentId,
+    ) -> Result<Vec<MarketDataUpdate>> {
+        match &event.kind {
+            DrakeRawEventKind::Snapshot { .. } => self.stale_orders.clear(),
+            DrakeRawEventKind::LimitOrderCreated(DrakeOrder { order_id, .. })
+            | DrakeRawEventKind::RemoveOrder { order_id, .. } => {
+                self.stale_orders.remove(order_id);
+            }
+            DrakeRawEventKind::LimitOrderModified { .. }
+            | DrakeRawEventKind::MakerOrderMatched { .. }
+            | DrakeRawEventKind::TakerOrderExecuted => {}
+        }
         match event.kind {
             DrakeRawEventKind::Snapshot { bids, asks } => {
                 self.orders = bids
@@ -127,7 +191,13 @@ impl DrakeOrderBookState {
                 remaining_size,
             } => {
                 let Some(previous) = self.orders.get(&order_id).cloned() else {
-                    return Ok(Vec::new());
+                    // A fill of an order removed as stale still prints its
+                    // trade; the book has already dropped the order.
+                    if !self.stale_orders.contains(&order_id) {
+                        return Ok(Vec::new());
+                    }
+                    let trade = TradeUpdate::new(timestamp, opposite_side(side), price, size);
+                    return Ok(vec![MarketDataUpdate::trade_update(instrument, trade)]);
                 };
                 let remaining_size =
                     remaining_size.unwrap_or_else(|| (previous.size - size).max(0.0));
@@ -275,6 +345,20 @@ impl DrakeOrderBookState {
     }
 }
 
+/// What an event proves about the orders resting against it: a creation
+/// that leaves an order resting, or a maker fill.
+fn crossing_evidence(kind: &DrakeRawEventKind) -> Option<CrossingEvidence<u64, f64>> {
+    match kind {
+        DrakeRawEventKind::LimitOrderCreated(order) if order.size > 0.0 => Some(
+            CrossingEvidence::placed(order.side, order.price, order.order_id),
+        ),
+        DrakeRawEventKind::MakerOrderMatched {
+            order_id, price, ..
+        } => Some(CrossingEvidence::trade(*price, Some(*order_id))),
+        _ => None,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum DrakeOrderUpdateKind {
     Add,
@@ -405,6 +489,73 @@ mod tests {
         assert_eq!(order_update.order_id.to_string(), "40");
         assert_eq!(order_update.order_qty_after, 0.0);
         assert!(book.orders.is_empty());
+    }
+
+    #[test]
+    fn crossing_evidence_removes_stale_orders_before_the_event() {
+        let mut book = DrakeOrderBookState::default();
+        let instrument = InstrumentId::from("DRAKE.ETHAUSDP");
+        let at = |timestamp_ns, kind| DrakeRawEvent {
+            timestamp_ns,
+            blockchain_attrs: Some(BlockchainAttrs::new(1, 0, timestamp_ns as u64)),
+            chain_position: None,
+            kind,
+        };
+        let snapshot = DrakeRawEventKind::Snapshot {
+            bids: vec![order(1, Side::Buy, 1801.0, 0.01)],
+            asks: vec![
+                order(2, Side::Sell, 1799.0, 0.02),
+                order(3, Side::Sell, 1802.0, 0.03),
+            ],
+        };
+        book.apply_to_updates(at(1, snapshot), instrument.clone())
+            .unwrap();
+
+        // A sell filling bid 1 at 1801 proves the 1799 ask gone.
+        let fill = DrakeRawEventKind::MakerOrderMatched {
+            order_id: 1,
+            portfolio: None,
+            side: Side::Buy,
+            price_raw: "1801".to_string(),
+            price: 1801.0,
+            size_raw: "1".to_string(),
+            size: 0.005,
+            remaining_size_raw: None,
+            remaining_size: None,
+        };
+        let updates = book
+            .apply_to_updates(at(2, fill), instrument.clone())
+            .unwrap();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(
+            updates[0].header.source_event_type,
+            SourceEventType::Generic(algo_mm_engine::GenericSourceEventType::LevelUpdate)
+        );
+        let removal = updates[0].as_order_book_update().unwrap();
+        assert_eq!(removal.order_id.to_string(), "2");
+        assert_eq!(removal.order_qty_after, 0.0);
+        assert_eq!(
+            (
+                removal.book_update.qty_before,
+                removal.book_update.qty_after
+            ),
+            (0.02, 0.0)
+        );
+        assert!(book.orders.contains_key(&1));
+        assert!(!book.orders.contains_key(&2));
+
+        // A new ask at 1800 proves the 1801 bid gone.
+        let ask = DrakeRawEventKind::LimitOrderCreated(order(4, Side::Sell, 1800.0, 0.01));
+        let updates = book.apply_to_updates(at(3, ask), instrument).unwrap();
+        assert_eq!(
+            updates[0]
+                .as_order_book_update()
+                .unwrap()
+                .order_id
+                .to_string(),
+            "1"
+        );
+        assert_eq!(book.orders.len(), 2);
     }
 
     #[test]
