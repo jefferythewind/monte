@@ -849,24 +849,28 @@ impl ShadowRuntime {
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
-        if let Some(gap) = hold_feed_on_sequence_gap(
-            &mut self.runner.engine.market_data,
+        let mut check = check_sequence_gap(
+            &mut self.runner,
             &mut self.publisher_sequences,
+            &mut self.strategy_log,
+            "shadow-live",
             meta,
             &packet,
-        ) {
-            let now = now_timestamp_ns();
-            println!("shadow-live {}", gap.message());
+        )
+        .map_err(CliError::Shadow)?;
+        if let Some(cycle) = check.cancel.take() {
             self.status_dirty = true;
-            self.strategy_log.error(now, gap.message());
-            let cycle = self
-                .runner
-                .cancel_all_for_sequence_gap(now)
-                .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
             self.record_market_cycles(std::slice::from_ref(&cycle));
             cycles.push(cycle);
         }
         cycles.extend(self.on_market_data_packet(packet, action_lifecycle_timestamps)?);
+        if check.report_cleared(
+            &self.runner.engine.market_data,
+            &mut self.strategy_log,
+            "shadow-live",
+        ) {
+            self.status_dirty = true;
+        }
         Ok(cycles)
     }
 
@@ -892,12 +896,6 @@ impl ShadowRuntime {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        let gapped_instrument = packet.instrument().clone();
-        let gapped_before = self
-            .runner
-            .engine
-            .market_data
-            .feed_has_sequence_gap(&gapped_instrument);
         let mut handler = ShadowRuntimeLoopHandler {
             runner: &mut self.runner,
             action_lifecycle_timestamps,
@@ -912,18 +910,6 @@ impl ShadowRuntime {
         let resyncs = self.runner.engine.market_data.take_packet_resyncs();
         log_recorder_resyncs(&mut self.strategy_log, "shadow-live", now, &resyncs);
         result?;
-        if gapped_before
-            && !self
-                .runner
-                .engine
-                .market_data
-                .feed_has_sequence_gap(&gapped_instrument)
-        {
-            let message = sequence_gap_recovered_message(&gapped_instrument);
-            println!("shadow-live {message}");
-            self.status_dirty = true;
-            self.strategy_log.info(now, message);
-        }
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
@@ -1249,23 +1235,30 @@ impl PublisherSequences {
         else {
             return None;
         };
-        let instrument = meta.instrument.clone();
-        let gap = match self.last.get(&instrument) {
-            None => None,
-            Some((last_session, _)) if last_session != session => Some(SequenceGap::NewSession {
-                instrument: instrument.clone(),
-            }),
-            // A repeat or reorder changes nothing; NATS keeps a subject in order.
-            Some((_, after)) if at <= *after => return None,
-            Some((_, after)) if at > after + 1 => Some(SequenceGap::Missed {
-                instrument: instrument.clone(),
-                after: *after,
-                at,
-            }),
-            Some(_) => None,
+        // Updated in place, so only a feed's first message or a new session
+        // allocates.
+        let Some((last_session, last)) = self.last.get_mut(&meta.instrument) else {
+            self.last
+                .insert(meta.instrument.clone(), (session.clone(), at));
+            return None;
         };
-        self.last.insert(instrument, (session.clone(), at));
-        gap
+        if last_session != session {
+            last_session.clone_from(session);
+            *last = at;
+            return Some(SequenceGap::NewSession {
+                instrument: meta.instrument.clone(),
+            });
+        }
+        // A repeat or reorder changes nothing; NATS keeps a subject in order.
+        if at <= *last {
+            return None;
+        }
+        let after = std::mem::replace(last, at);
+        (at > after + 1).then(|| SequenceGap::Missed {
+            instrument: meta.instrument.clone(),
+            after,
+            at,
+        })
     }
 }
 
@@ -1273,19 +1266,26 @@ impl PublisherSequences {
 /// from recorder snapshots holds it invalid until the next recorder snapshot
 /// and is returned, for the caller to log and cancel open orders. A packet
 /// that is itself a recorder snapshot restores the book, so it needs no hold.
-/// See docs/architecture/feed-validity.md.
+/// Other feeds are not tracked at all. See docs/architecture/feed-validity.md.
 fn hold_feed_on_sequence_gap(
     market_data: &mut MarketDataEngine,
     sequences: &mut PublisherSequences,
     meta: &EnvelopeMeta,
     packet: &MarketDataPacket,
 ) -> Option<SequenceGap> {
+    let restores_book = || {
+        packet
+            .updates()
+            .iter()
+            .any(|update| update.is_recorder_book_snapshot())
+    };
+    // A feed's first recorder snapshot arrives before the engine knows the
+    // feed is built from them, and sets the baseline.
+    if !market_data.is_recorder_snapshot_feed(&meta.instrument) && !restores_book() {
+        return None;
+    }
     let gap = sequences.observe(meta)?;
-    if packet
-        .updates()
-        .iter()
-        .any(|update| update.is_recorder_book_snapshot())
-    {
+    if restores_book() {
         return None;
     }
     market_data
@@ -1293,9 +1293,93 @@ fn hold_feed_on_sequence_gap(
         .then_some(gap)
 }
 
-/// The log line for a feed whose sequence-gap hold a recorder snapshot lifted.
-fn sequence_gap_recovered_message(instrument: &InstrumentId) -> String {
-    format!("feed {instrument} recovered at a recorder snapshot after missing messages")
+/// What the sequence-gap check did before a packet was applied, shared by
+/// the live and shadow runtimes.
+struct SequenceGapCheck {
+    /// The cancel-all cycle for a gap this envelope revealed.
+    cancel: Option<StrategyEngineCycle>,
+    /// The packet's feed, if it was held for a gap going into the packet.
+    held: Option<InstrumentId>,
+}
+
+impl SequenceGapCheck {
+    /// After the packet is applied: if it lifted its feed's hold (a recorder
+    /// snapshot), log that. Returns whether it did.
+    fn report_cleared(
+        &self,
+        market_data: &MarketDataEngine,
+        strategy_log: &mut strategy_control::StrategyLog,
+        log_prefix: &str,
+    ) -> bool {
+        let Some(instrument) = &self.held else {
+            return false;
+        };
+        if market_data.feed_has_sequence_gap(instrument) {
+            return false;
+        }
+        let message = sequence_gap_cleared_message(market_data, instrument);
+        println!("{log_prefix} {message}");
+        strategy_log.info(now_timestamp_ns(), message);
+        true
+    }
+}
+
+/// Before a packet is applied: hold its feed if the envelope shows a missed
+/// message, logging the gap and cancelling every open order. The caller
+/// records the cancel cycle and calls [`SequenceGapCheck::report_cleared`]
+/// once the packet is applied.
+fn check_sequence_gap<V: ExecutionVenue>(
+    runner: &mut StrategyRunner<V, RuntimePostTradeSink>,
+    sequences: &mut PublisherSequences,
+    strategy_log: &mut strategy_control::StrategyLog,
+    log_prefix: &str,
+    meta: &EnvelopeMeta,
+    packet: &MarketDataPacket,
+) -> Result<SequenceGapCheck, String> {
+    let mut cancel = None;
+    if let Some(gap) =
+        hold_feed_on_sequence_gap(&mut runner.engine.market_data, sequences, meta, packet)
+    {
+        let now = now_timestamp_ns();
+        println!("{log_prefix} {}", gap.message());
+        strategy_log.error(now, gap.message());
+        cancel = Some(
+            runner
+                .cancel_all_for_sequence_gap(now)
+                .map_err(|error| format!("{error:?}"))?,
+        );
+    }
+    let instrument = packet.instrument();
+    let held = runner
+        .engine
+        .market_data
+        .feed_has_sequence_gap(instrument)
+        .then(|| instrument.clone());
+    Ok(SequenceGapCheck { cancel, held })
+}
+
+/// The log line for a feed whose sequence-gap hold a recorder snapshot
+/// lifted. The snapshot can leave the feed invalid for another reason, such
+/// as a crossed book, and then the line says so rather than claim recovery.
+fn sequence_gap_cleared_message(
+    market_data: &MarketDataEngine,
+    instrument: &InstrumentId,
+) -> String {
+    if market_data.feed_is_valid(instrument) {
+        return format!(
+            "feed {instrument} recovered at a recorder snapshot after missing messages"
+        );
+    }
+    let reason = if market_data.feed_is_crossed(instrument) {
+        "crossed"
+    } else if market_data.feed_is_stale(instrument) {
+        "stale"
+    } else {
+        "invalid"
+    };
+    format!(
+        "feed {instrument} resynced at a recorder snapshot after missing messages but is still {reason}; orders stay cancelled"
+    )
 }
 
 /// Log each feed a recorder snapshot resynced, under the runtime's `prefix`.
@@ -1977,7 +2061,7 @@ mod tests {
         assert!(open_orders(&runtime) > 0, "the strategy quotes again");
     }
 
-    fn envelope_meta(instrument: &str, session: &str, sequence: u64) -> EnvelopeMeta {
+    pub(super) fn envelope_meta(instrument: &str, session: &str, sequence: u64) -> EnvelopeMeta {
         EnvelopeMeta {
             feed_id: format!("{instrument}.default"),
             exchange: "kuru".to_owned(),
@@ -2033,42 +2117,75 @@ mod tests {
         assert_eq!(sequences.observe(&unnumbered), None);
     }
 
-    /// A missed message on a feed built from recorder snapshots cancels every
-    /// open order and holds the strategy until the next recorder snapshot,
-    /// however many deltas arrive in between.
-    #[test]
-    fn a_sequence_gap_cancels_open_orders_until_the_next_recorder_snapshot() {
-        use algo_mm_engine::MarketDataUpdate;
+    /// A runtime the sequence-gap scenario drives: `ShadowRuntime` here and
+    /// `LiveRuntime` in live.rs, which share the gap handling.
+    pub(super) trait SequenceGapRuntime {
+        fn engine(&mut self) -> &mut StrategyEngine;
+        fn apply_envelope(
+            &mut self,
+            meta: &EnvelopeMeta,
+            packet: MarketDataPacket,
+        ) -> Vec<StrategyEngineCycle>;
+        fn poll(&mut self);
+    }
+
+    impl SequenceGapRuntime for ShadowRuntime {
+        fn engine(&mut self) -> &mut StrategyEngine {
+            &mut self.runner.engine
+        }
+
+        fn apply_envelope(
+            &mut self,
+            meta: &EnvelopeMeta,
+            packet: MarketDataPacket,
+        ) -> Vec<StrategyEngineCycle> {
+            self.on_envelope_packet(meta, packet, ActionLifecycleTimestamps::default())
+                .unwrap()
+        }
+
+        fn poll(&mut self) {
+            self.poll_venue().unwrap();
+        }
+    }
+
+    pub(super) fn sequence_gap_test_config() -> RuntimeConfig {
         let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
         config
             .strategy
             .pnl_monitor_params
             .pnl_mark_resume_delay_seconds = Some(0.0);
-        let sink = open_post_trade_sink(&config).unwrap();
-        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
-        runtime.runner.engine.strategy.state.mode = StrategyMode::Normal;
-        let lifecycle = ActionLifecycleTimestamps::default();
-        let open_orders = |runtime: &ShadowRuntime| {
-            runtime
-                .runner
-                .engine
+        config
+    }
+
+    /// A missed message on a feed built from recorder snapshots cancels every
+    /// open order and holds the strategy until the next recorder snapshot,
+    /// however many deltas arrive in between. A snapshot that lifts the hold
+    /// on a crossed book leaves the feed invalid, and the log line says so.
+    /// Level feeds are not checked.
+    pub(super) fn sequence_gap_scenario(runtime: &mut impl SequenceGapRuntime) {
+        use algo_mm_engine::MarketDataUpdate;
+        fn open_orders(engine: &StrategyEngine) -> usize {
+            engine
                 .order_manager
                 .orders()
                 .values()
                 .filter(|order| order.is_open())
                 .count()
-        };
-        let book = |instrument: &str| {
+        }
+        let kuru_id = InstrumentId::from("KURU.XAUT0USDC");
+        let book = |instrument: &str, bid: f64, ask: f64| {
             algo_mm_engine::BookSnapshot::new(
                 now_timestamp_ns(),
                 instrument,
-                vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
-                vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(bid, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(ask, 1.0)],
             )
         };
-        let kuru_snapshot = || {
+        let kuru_snapshot = |bid, ask| {
             MarketDataPacket::single(MarketDataUpdate::recorder_book_snapshot(book(
                 "KURU.XAUT0USDC",
+                bid,
+                ask,
             )))
         };
         let kuru_delta = || {
@@ -2083,51 +2200,102 @@ mod tests {
                 ),
             ))
         };
-        let kuru = |runtime: &mut ShadowRuntime, sequence, packet| {
-            runtime
-                .on_envelope_packet(
-                    &envelope_meta("KURU.XAUT0USDC", "s", sequence),
-                    packet,
-                    lifecycle,
-                )
-                .unwrap()
+        let kuru = |runtime: &mut _, sequence, packet| {
+            SequenceGapRuntime::apply_envelope(
+                runtime,
+                &envelope_meta("KURU.XAUT0USDC", "s", sequence),
+                packet,
+            )
+        };
+        let gap_cancels = |cycles: &[StrategyEngineCycle]| {
+            cycles
+                .iter()
+                .flat_map(|cycle| &cycle.action_records)
+                .filter(|record| {
+                    record.trigger_type == algo_mm_post_trade::ActionTriggerType::SequenceGap
+                })
+                .count()
         };
 
+        runtime.engine().strategy.state.mode = StrategyMode::Normal;
         for instrument in ["OKX.XAUUSDTP", "BINANCE.XAUTUSDTP"] {
-            runtime
-                .on_market_data_packet(
-                    MarketDataPacket::single(MarketDataUpdate::book_snapshot(book(instrument))),
-                    lifecycle,
-                )
-                .unwrap();
+            // Level feeds skip numbers freely and are never held for it.
+            for sequence in [0, 5] {
+                let packet = MarketDataPacket::single(MarketDataUpdate::book_snapshot(book(
+                    instrument, 2400.0, 2401.0,
+                )));
+                let cycles =
+                    runtime.apply_envelope(&envelope_meta(instrument, "s", sequence), packet);
+                assert_eq!(gap_cancels(&cycles), 0);
+            }
         }
-        kuru(&mut runtime, 0, kuru_snapshot());
-        kuru(&mut runtime, 1, kuru_delta());
-        runtime.poll_venue().unwrap();
-        assert!(open_orders(&runtime) > 0, "a seeded strategy quotes");
+        kuru(runtime, 0, kuru_snapshot(2400.0, 2401.0));
+        kuru(runtime, 1, kuru_delta());
+        runtime.poll();
+        assert!(
+            open_orders(runtime.engine()) > 0,
+            "a seeded strategy quotes"
+        );
 
         // Message 2 never arrives.
-        let cycles = kuru(&mut runtime, 3, kuru_delta());
-        let records = cycles
-            .iter()
-            .flat_map(|cycle| &cycle.action_records)
-            .collect::<Vec<_>>();
-        assert!(!records.is_empty());
-        assert!(records.iter().all(
-            |record| record.trigger_type == algo_mm_post_trade::ActionTriggerType::SequenceGap
-        ));
-        runtime.poll_venue().unwrap();
-        assert_eq!(open_orders(&runtime), 0, "every open order is cancelled");
+        let cycles = kuru(runtime, 3, kuru_delta());
+        assert!(gap_cancels(&cycles) > 0);
+        assert!(
+            cycles
+                .iter()
+                .flat_map(|cycle| &cycle.action_records)
+                .all(|record| record.trigger_type
+                    == algo_mm_post_trade::ActionTriggerType::SequenceGap)
+        );
+        runtime.poll();
+        assert_eq!(
+            open_orders(runtime.engine()),
+            0,
+            "every open order is cancelled"
+        );
 
-        kuru(&mut runtime, 4, kuru_delta());
-        runtime.poll_venue().unwrap();
-        assert_eq!(open_orders(&runtime), 0, "deltas do not release the hold");
-        assert!(!runtime.runner.engine.feeds_valid());
+        kuru(runtime, 4, kuru_delta());
+        runtime.poll();
+        assert_eq!(
+            open_orders(runtime.engine()),
+            0,
+            "deltas do not release the hold"
+        );
+        assert!(!runtime.engine().feeds_valid());
 
-        kuru(&mut runtime, 5, kuru_snapshot());
-        runtime.poll_venue().unwrap();
-        assert!(runtime.runner.engine.feeds_valid());
-        assert!(open_orders(&runtime) > 0, "the snapshot restores quoting");
+        kuru(runtime, 5, kuru_snapshot(2400.0, 2401.0));
+        runtime.poll();
+        assert!(runtime.engine().feeds_valid());
+        assert_eq!(
+            sequence_gap_cleared_message(&runtime.engine().market_data, &kuru_id),
+            "feed KURU.XAUT0USDC recovered at a recorder snapshot after missing messages"
+        );
+        assert!(
+            open_orders(runtime.engine()) > 0,
+            "the snapshot restores quoting"
+        );
+
+        // Message 6 never arrives, and the snapshot after it is crossed.
+        let cycles = kuru(runtime, 7, kuru_delta());
+        assert!(gap_cancels(&cycles) > 0);
+        kuru(runtime, 8, kuru_snapshot(2402.0, 2401.0));
+        let market_data = &runtime.engine().market_data;
+        assert!(!market_data.feed_has_sequence_gap(&kuru_id));
+        assert!(!market_data.feed_is_valid(&kuru_id));
+        assert_eq!(
+            sequence_gap_cleared_message(market_data, &kuru_id),
+            "feed KURU.XAUT0USDC resynced at a recorder snapshot after missing messages but is still crossed; orders stay cancelled"
+        );
+        kuru(runtime, 9, kuru_snapshot(2400.0, 2401.0));
+        assert!(runtime.engine().feeds_valid());
+    }
+
+    #[test]
+    fn a_sequence_gap_cancels_open_orders_until_the_next_recorder_snapshot() {
+        let config = sequence_gap_test_config();
+        let sink = open_post_trade_sink(&config).unwrap();
+        let mut runtime = ShadowRuntime::from_config(&config, sink, 0).unwrap();
+        sequence_gap_scenario(&mut runtime);
     }
 
     #[test]

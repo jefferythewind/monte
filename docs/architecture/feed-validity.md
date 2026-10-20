@@ -172,8 +172,10 @@ Deltas keep being applied. The feed is valid again at the recorder's next
 snapshot, within about a minute, which resyncs the book (see
 [Recorder snapshots after seeding](#recorder-snapshots-after-seeding)) and
 logs `live feed <instrument> recovered at a recorder snapshot after missing
-messages`. A recorder snapshot that itself follows a gap needs no hold, since
-it restores the book.
+messages`. If that snapshot leaves the feed invalid for another reason, such as
+a crossed book, the line says `... but is still crossed; orders stay
+cancelled` instead. A recorder snapshot that itself follows a gap needs no
+hold, since it restores the book.
 
 Level and venue-snapshot feeds are not checked: their recorders number
 messages by archive record, which can skip numbers that were never published

@@ -463,24 +463,28 @@ impl<V: LiveVenue> LiveRuntime<V> {
         action_lifecycle_timestamps: ActionLifecycleTimestamps,
     ) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = Vec::new();
-        if let Some(gap) = hold_feed_on_sequence_gap(
-            &mut self.runner.engine.market_data,
+        let mut check = check_sequence_gap(
+            &mut self.runner,
             &mut self.publisher_sequences,
+            &mut self.strategy_log,
+            "live",
             meta,
             &packet,
-        ) {
-            let now = now_timestamp_ns();
-            println!("live {}", gap.message());
+        )
+        .map_err(CliError::Live)?;
+        if let Some(cycle) = check.cancel.take() {
             self.status_dirty = true;
-            self.strategy_log.error(now, gap.message());
-            let cycle = self
-                .runner
-                .cancel_all_for_sequence_gap(now)
-                .map_err(|error| CliError::Live(format!("{error:?}")))?;
             self.record_market_cycles(std::slice::from_ref(&cycle));
             cycles.push(cycle);
         }
         cycles.extend(self.on_market_data_packet(packet, action_lifecycle_timestamps)?);
+        if check.report_cleared(
+            &self.runner.engine.market_data,
+            &mut self.strategy_log,
+            "live",
+        ) {
+            self.status_dirty = true;
+        }
         Ok(cycles)
     }
 
@@ -508,12 +512,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        let gapped_instrument = packet.instrument().clone();
-        let gapped_before = self
-            .runner
-            .engine
-            .market_data
-            .feed_has_sequence_gap(&gapped_instrument);
         let mut handler = LiveRuntimeLoopHandler {
             runner: &mut self.runner,
             action_lifecycle_timestamps,
@@ -531,18 +529,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
         log_recorder_resyncs(&mut self.strategy_log, "live", now, &resyncs);
         result?;
         self.record_order_event_cycles(&order_event_cycles);
-        if gapped_before
-            && !self
-                .runner
-                .engine
-                .market_data
-                .feed_has_sequence_gap(&gapped_instrument)
-        {
-            let message = sequence_gap_recovered_message(&gapped_instrument);
-            println!("live {message}");
-            self.status_dirty = true;
-            self.strategy_log.info(now, message);
-        }
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("live {}", change.message());
             self.status_dirty = true;
@@ -723,5 +709,58 @@ impl<V: LiveVenue> EventLoopHandler for LiveRuntimeLoopHandler<'_, V> {
                 .map_err(|error| CliError::Live(format!("{error:?}")))?,
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{
+        SequenceGapRuntime, sequence_gap_scenario, sequence_gap_test_config,
+    };
+    use super::*;
+
+    impl LiveVenue for ShadowExecutionVenue {
+        const VENUE: &'static str = "shadow";
+
+        fn on_market_data_packet(
+            _runner: &mut LiveRunner<Self>,
+            _packet: &MarketDataPacket,
+        ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
+            Ok(Vec::new())
+        }
+    }
+
+    impl SequenceGapRuntime for LiveRuntime<ShadowExecutionVenue> {
+        fn engine(&mut self) -> &mut StrategyEngine {
+            &mut self.runner.engine
+        }
+
+        fn apply_envelope(
+            &mut self,
+            meta: &EnvelopeMeta,
+            packet: MarketDataPacket,
+        ) -> Vec<StrategyEngineCycle> {
+            self.on_envelope_packet(meta, packet, ActionLifecycleTimestamps::default())
+                .unwrap()
+        }
+
+        fn poll(&mut self) {
+            self.poll_venue().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_sequence_gap_cancels_open_orders_until_the_next_recorder_snapshot() {
+        let config = sequence_gap_test_config();
+        let engine = build_strategy_engine_with_prod_strategy_id(
+            &config,
+            &SignalRegistry::with_builtins(),
+            0,
+        )
+        .unwrap();
+        let sink = open_post_trade_sink(&config).unwrap();
+        let runner = StrategyRunner::new(engine, ShadowExecutionVenue::default(), sink);
+        let mut runtime = LiveRuntime::new(runner, &config, Duration::from_secs(1)).unwrap();
+        sequence_gap_scenario(&mut runtime);
     }
 }

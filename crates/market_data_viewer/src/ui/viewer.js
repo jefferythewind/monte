@@ -307,8 +307,9 @@ function renderStrategyRow(strategy) {
     : `<span class="muted" title="PnL mark invalid">invalid</span>`;
   // A strategy holds every Actor while any of its feeds is invalid: not yet
   // seeded, stale (its data arriving too old), crossed (best bid above best
-  // ask), or an order-by-order feed that crossed and is held until a recorder
-  // snapshot shows it uncrossed. Name the feeds holding it.
+  // ask), held until a recorder snapshot shows an order-by-order feed that
+  // crossed uncrossed, or waiting out a sequence gap (a missed recorder
+  // message). Name the feeds holding it.
   const crossedFeeds = (strategy.feeds || []).filter(feed => feed.crossed === true).map(feed => feed.instrument);
   const heldFeeds = (strategy.feeds || [])
     .filter(feed => feed.held_until_snapshot === true && feed.crossed !== true)
