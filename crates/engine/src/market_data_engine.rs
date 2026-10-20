@@ -373,6 +373,13 @@ pub struct MarketDataEngine {
     /// those resynced it. Many resyncs where the deltas are the recorder's own
     /// (replay) point at the comparison or a parser, not a lost update.
     recorder_snapshot_counts: BTreeMap<InstrumentId, RecorderSnapshotCounts>,
+    /// Feeds built from a recorder's snapshots, which the recorder republishes
+    /// every minute.
+    recorder_snapshot_feeds: BTreeSet<InstrumentId>,
+    /// Recorder-snapshot feeds whose book crossed. A delta that uncrosses the
+    /// book is not proof it is right again, so each stays invalid until a
+    /// recorder snapshot leaves it uncrossed.
+    crossed_until_snapshot: BTreeSet<InstrumentId>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -408,6 +415,8 @@ impl MarketDataEngine {
             packet_change: PacketChange::NoUpdates,
             packet_resyncs: Vec::new(),
             recorder_snapshot_counts: BTreeMap::new(),
+            recorder_snapshot_feeds: BTreeSet::new(),
+            crossed_until_snapshot: BTreeSet::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -496,8 +505,13 @@ impl MarketDataEngine {
         #[cfg(feature = "profiling")]
         let update_count = updates.len();
         let mut cycles = Vec::with_capacity(updates.len());
+        let mut instruments = BTreeSet::new();
         for update in updates {
+            instruments.insert(update.header.instrument.clone());
             self.on_update_into(update, &mut cycles);
+        }
+        for instrument in &instruments {
+            self.hold_if_crossed(instrument);
         }
         #[cfg(feature = "profiling")]
         if let Some(start) = start {
@@ -508,8 +522,32 @@ impl MarketDataEngine {
 
     pub fn on_update(&mut self, update: MarketDataUpdate) -> Vec<MarketDataEngineCycle> {
         let mut cycles = Vec::with_capacity(2);
+        let instrument = update.header.instrument.clone();
         self.on_update_into(update, &mut cycles);
+        self.hold_if_crossed(&instrument);
         cycles
+    }
+
+    /// Hold a recorder-snapshot feed whose book is crossed after a packet.
+    fn hold_if_crossed(&mut self, instrument: &InstrumentId) {
+        if self.recorder_snapshot_feeds.contains(instrument) && self.book_is_crossed(instrument) {
+            self.crossed_until_snapshot.insert(instrument.clone());
+        }
+    }
+
+    /// After a recorder snapshot, whether applied or already matching, release
+    /// the crossed hold if the book is uncrossed.
+    fn after_recorder_snapshot(&mut self, instrument: &InstrumentId) {
+        self.recorder_snapshot_feeds.insert(instrument.clone());
+        if !self.book_is_crossed(instrument) {
+            self.crossed_until_snapshot.remove(instrument);
+        }
+    }
+
+    fn book_is_crossed(&self, instrument: &InstrumentId) -> bool {
+        self.feeds
+            .get(instrument)
+            .is_some_and(|feed| feed.is_crossed())
     }
 
     pub fn on_update_into(
@@ -540,14 +578,18 @@ impl MarketDataEngine {
                 match resync {
                     Some(cycle) => {
                         counts.resynced += 1;
-                        self.packet_resyncs.push(instrument);
+                        self.packet_resyncs.push(instrument.clone());
                         cycles.push(cycle);
                     }
                     None => change = PacketChange::Unchanged,
                 }
+                self.after_recorder_snapshot(&instrument);
             }
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
                 cycles.push(self.on_book_snapshot(snapshot));
+                if recorder_snapshot {
+                    self.after_recorder_snapshot(&instrument);
+                }
             }
             MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(update)) => {
                 cycles.push(self.on_book_update(instrument, update));
@@ -1119,17 +1161,18 @@ impl MarketDataEngine {
     /// invalid.
     pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
         !self.stale_feeds.contains(instrument)
+            && !self.feed_is_crossed(instrument)
             && self
                 .feeds
                 .get(instrument)
-                .is_some_and(|feed| feed.is_valid() && !feed.is_crossed())
+                .is_some_and(|feed| feed.is_valid())
     }
 
-    /// Whether `instrument`'s book has its best bid above its best ask.
+    /// Whether `instrument`'s book has its best bid above its best ask, or did
+    /// and has not had an uncrossed recorder snapshot since, for a feed built
+    /// from recorder snapshots.
     pub fn feed_is_crossed(&self, instrument: &InstrumentId) -> bool {
-        self.feeds
-            .get(instrument)
-            .is_some_and(|feed| feed.is_crossed())
+        self.crossed_until_snapshot.contains(instrument) || self.book_is_crossed(instrument)
     }
 
     pub fn feed_is_stale(&self, instrument: &InstrumentId) -> bool {

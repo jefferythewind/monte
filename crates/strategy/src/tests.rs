@@ -11,7 +11,7 @@ use algo_mm_execution::{
     CancelOrderIdentifier, FillLiquidity, OrderEvent, OrderManager, OrderRequest,
     RecordingExecutionVenue,
 };
-use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
+use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
 use algo_mm_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
 use algo_mm_signals::{
     SignalNotification, SignalRegistry, SignalSnapshot, SignalUpdate, SignalValue,
@@ -950,6 +950,112 @@ fn engine_runs_no_packet_tail_for_a_matching_recorder_snapshot() {
 
     engine.on_market_data_packet(recorder(3, 98.0)).unwrap();
     assert_eq!(accumulated(&engine), SignalValue::Number(201.0));
+}
+
+/// A delta that uncrosses an order-by-order book is not proof the book is
+/// right again: the feed stays crossed, and so invalid, until a recorder
+/// snapshot leaves it uncrossed. A level feed, which gets no periodic snapshot,
+/// is valid again as soon as it uncrosses.
+#[test]
+fn a_crossed_recorder_feed_stays_invalid_until_an_uncrossed_snapshot() {
+    fn apply(engine: &mut MarketDataEngine, packet: MarketDataPacket) {
+        engine.on_packet(packet);
+        engine.on_after_packet();
+    }
+    let kuru2 = InstrumentId::from("KURU2.TEST");
+    let coinbase = InstrumentId::from("COINBASE.TEST");
+    let mut engine = MarketDataEngine::from_signal_configs(
+        &[],
+        vec![kuru2.clone(), coinbase.clone()],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let snapshot = |timestamp, ask: f64| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
+            BookSnapshot::new(
+                timestamp,
+                "KURU2.TEST",
+                vec![FeedBookLevel::new(100.0, vec![BookOrder::new("bid", 1.0)])],
+                vec![FeedBookLevel::new(ask, vec![BookOrder::new("ask", 1.0)])],
+            ),
+        ))
+    };
+    // A phantom ask below the bid, then its removal.
+    let phantom = |timestamp, qty_after: f64| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_update(
+            "KURU2.TEST",
+            if qty_after > 0.0 {
+                Kuru2SourceEventType::OrderPlaced
+            } else {
+                Kuru2SourceEventType::OrderRemoved
+            },
+            OrderBookUpdate::new(
+                BookUpdate::new(timestamp, Side::Sell, 99.0, 1.0 - qty_after, qty_after),
+                "phantom",
+                qty_after,
+            ),
+        ))
+    };
+    let held = |engine: &MarketDataEngine| {
+        (
+            !engine.feed_is_valid(&kuru2),
+            engine.feed_is_crossed(&kuru2),
+        )
+    };
+
+    apply(&mut engine, snapshot(1, 101.0));
+    assert_eq!(held(&engine), (false, false));
+    apply(&mut engine, phantom(2, 1.0));
+    assert_eq!(
+        held(&engine),
+        (true, true),
+        "the phantom ask crosses the book"
+    );
+    apply(&mut engine, phantom(3, 0.0));
+    assert_eq!(held(&engine), (true, true), "removing it is not enough");
+    apply(&mut engine, snapshot(4, 98.0));
+    assert_eq!(
+        held(&engine),
+        (true, true),
+        "a crossed snapshot keeps the hold"
+    );
+    apply(&mut engine, snapshot(5, 101.0));
+    assert_eq!(
+        held(&engine),
+        (false, false),
+        "an uncrossed snapshot releases it"
+    );
+
+    // A snapshot that matches the book releases it too: what matters is an
+    // uncrossed book, not a change.
+    apply(&mut engine, phantom(6, 1.0));
+    apply(&mut engine, phantom(7, 0.0));
+    assert_eq!(held(&engine), (true, true));
+    apply(&mut engine, snapshot(8, 101.0));
+    assert_eq!(held(&engine), (false, false));
+
+    let level = |timestamp, price, qty_after| {
+        MarketDataPacket::single(MarketDataUpdate::book_update(
+            "COINBASE.TEST",
+            BookUpdate::new(timestamp, Side::Buy, price, 0.0, qty_after),
+        ))
+    };
+    apply(
+        &mut engine,
+        MarketDataPacket::book_snapshot(BookSnapshot::new(
+            9,
+            "COINBASE.TEST",
+            vec![BookLevel::new(100.0, 1.0)],
+            vec![BookLevel::new(101.0, 1.0)],
+        )),
+    );
+    apply(&mut engine, level(10, 102.0, 1.0));
+    assert!(!engine.feed_is_valid(&coinbase));
+    apply(&mut engine, level(11, 102.0, 0.0));
+    assert!(
+        engine.feed_is_valid(&coinbase),
+        "a level feed is valid once it uncrosses"
+    );
 }
 
 #[test]

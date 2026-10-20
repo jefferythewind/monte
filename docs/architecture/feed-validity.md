@@ -48,7 +48,7 @@ when it is seeded, not stale, and not crossed.
 | --- | --- | --- | --- | --- |
 | [Not yet seeded](#not-yet-seeded) | Live and replay | At startup, always | A snapshot arrives, or 30 level updates do | None yet |
 | [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives 30 s old or less | Cancelled |
-| [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
+| [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | Order-by-order: a recorder snapshot leaves it uncrossed. Level: an update uncrosses it | Cancelled |
 
 ### Not yet seeded
 
@@ -124,12 +124,27 @@ When one of a strategy's feeds becomes crossed, the strategy:
    above best ask <ask>; ...` and writes the same as an error to the strategy
    log.
 
-Updates keep being applied. The feed is valid again as soon as an update leaves
-it uncrossed, which logs `live feed <instrument> uncrossed` and writes the same
-as info to the strategy log, and the strategy requotes in the mode it was in.
+Updates keep being applied. When the feed is valid again depends on the venue:
 
-For an order-by-order venue, a book that crossed because it missed an update is
-corrected by the recorder's next snapshot, within about a minute; see below.
+- **Order-by-order venues** (fed by recorder snapshots): only once a recorder
+  snapshot leaves the book uncrossed. A delta that uncrosses the book is not
+  proof it is right again, since whatever crossed it may still be missing. The
+  recorder publishes a snapshot every minute, and one that differs from the
+  book replaces it (see
+  [Recorder snapshots after seeding](#recorder-snapshots-after-seeding)), so a
+  book crossed by a lost update recovers within about a minute. A snapshot that
+  is itself crossed keeps the feed invalid.
+- **Level venues**, which get no periodic snapshot: as soon as an update leaves
+  the book uncrossed.
+
+Either way this logs `live feed <instrument> uncrossed` and writes the same as
+info to the strategy log, and the strategy requotes in the mode it was in.
+
+Replay streams an order-by-order feed's archived deltas after one seeding
+snapshot, so a feed that crossed in replay would stay invalid for the rest of
+the run, or in strategy simulation until the next day's chunk re-seeds it.
+Archived deltas are the recorder's own, so this needs the recorder's
+book itself to cross.
 
 ## Recorder snapshots after seeding
 
