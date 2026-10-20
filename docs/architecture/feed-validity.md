@@ -14,6 +14,7 @@ book is built in the first place, see
   - [Not yet seeded](#not-yet-seeded)
   - [Stale](#stale)
   - [Crossed](#crossed)
+- [Recorder snapshots after seeding](#recorder-snapshots-after-seeding)
 - [Where validity shows](#where-validity-shows)
 - [What does not make a feed invalid](#what-does-not-make-a-feed-invalid)
 
@@ -62,9 +63,10 @@ A feed becomes valid, once, in one of two ways:
   recorder's book
   snapshot for an order-by-order venue (Kuru, KURU2, Perpl, Drake, Crystal).
   Those recorders publish one at startup, when a market joins, and every
-  minute, so a live strategy waits up to about a minute. After seeding, the
-  live runtime ignores a recorder's later book snapshots. Venue snapshots are
-  always applied.
+  minute, so a live strategy waits up to about a minute. After seeding, each
+  later recorder snapshot resyncs the book; see
+  [Recorder snapshots after seeding](#recorder-snapshots-after-seeding). Venue
+  snapshots are always applied.
 - **`LEVEL_UPDATES_TO_SEED` (30) level updates**, for venues that send a
   snapshot only on subscribe (Coinbase, Bybit, OKX, Lighter). A level update
   names an absolute quantity at a price, so enough of them fill in the book
@@ -126,9 +128,30 @@ Updates keep being applied. The feed is valid again as soon as an update leaves
 it uncrossed, which logs `live feed <instrument> uncrossed` and writes the same
 as info to the strategy log, and the strategy requotes in the mode it was in.
 
-A book that crossed because it missed an update stays crossed until an update
-happens to correct it, since the live runtime does not resync from recorder
-snapshots after seeding.
+For an order-by-order venue, a book that crossed because it missed an update is
+corrected by the recorder's next snapshot, within about a minute; see below.
+
+## Recorder snapshots after seeding
+
+An order-by-order recorder publishes its book every minute, in order with its
+deltas, so the snapshot is the book as the recorder holds it. Each one a seeded
+feed receives is compared with the feed's book, order by order (ID and size at
+each price, in any queue order):
+
+- **The same:** nothing happens. No Signal is called, so a quiet minute costs
+  nothing and changes nothing.
+- **Different:** an update was missed or misread between the recorder and the
+  strategy. The book is replaced and book Signals get one
+  `on_multi_level_book_update` marked `is_recorder_resync`, so they reprice
+  from the corrected book. `MarketDataCounter` does not count it, since it is
+  not market activity, and the feed keeps its blockchain attributes, which a
+  snapshot does not carry. Live and shadow log `live feed <instrument>
+  resynced from a recorder snapshot: ...` and write the same as an error to
+  the strategy log.
+
+Replay applies the same rule to any recorder snapshot in its stream and
+normally finds no difference, since the archived deltas are the recorder's
+own.
 
 ## Where validity shows
 
@@ -154,8 +177,8 @@ known gap.
   arrive is checked for age.
 - **A missed message.** Live market data travels over Core NATS, which can drop
   messages. Each message carries `publisher_sequence`, but the live runtime
-  does not check it, so a dropped update leaves the book wrong without notice.
-  After seeding nothing resyncs it.
+  does not check it, so a dropped update leaves the book wrong until the next
+  recorder snapshot resyncs it, which only order-by-order venues publish.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (it logs the difference
   once per window but cannot repair it), or a missed message produces data that

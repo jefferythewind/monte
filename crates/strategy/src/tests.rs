@@ -723,6 +723,110 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
     );
 }
 
+/// A recorder publishes a snapshot of each order-by-order book every minute.
+/// Once the feed is seeded, one matching the book changes nothing; one that
+/// differs replaces the book and is delivered as a resync, which book Signals
+/// price from and the market data counter does not count. A venue snapshot is
+/// always applied and counted.
+#[test]
+fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
+    let signal = |id: &str, signal_type: &str, params: &[(&str, &str)]| SignalConfig {
+        id: Some(SignalId::from(id)),
+        signal_type: Some(signal_type.to_owned()),
+        params: params
+            .iter()
+            .map(|(key, value)| (key.to_string(), Value::String(value.to_string())))
+            .collect(),
+    };
+    let configs = [
+        signal(
+            "Midpoint:kuru2",
+            "Midpoint",
+            &[("instrument", "KURU2.TEST")],
+        ),
+        signal(
+            "MarketDataCounter:kuru2",
+            "MarketDataCounter",
+            &[("instrument", "KURU2.TEST"), ("mode", "packets")],
+        ),
+        signal(
+            "MarketDataCounter:binance",
+            "MarketDataCounter",
+            &[("instrument", "BINANCE.TEST"), ("mode", "packets")],
+        ),
+    ];
+    let mut engine = MarketDataEngine::from_signal_configs(
+        &configs,
+        vec![
+            InstrumentId::from("KURU2.TEST"),
+            InstrumentId::from("BINANCE.TEST"),
+        ],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let recorder = |timestamp, bid: f64| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
+            BookSnapshot::new(
+                timestamp,
+                "KURU2.TEST",
+                vec![FeedBookLevel::new(bid, vec![BookOrder::new("1", 1.0)])],
+                vec![FeedBookLevel::new(102.0, vec![BookOrder::new("2", 1.0)])],
+            ),
+        ))
+    };
+    let venue = |timestamp| {
+        MarketDataPacket::single(MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            timestamp,
+            "BINANCE.TEST",
+            vec![FeedBookLevel::aggregate(50.0, 1.0)],
+            vec![FeedBookLevel::aggregate(51.0, 1.0)],
+        )))
+    };
+    let value = |engine: &MarketDataEngine, id: &str| {
+        engine.signal_snapshot(&SignalId::from(id)).unwrap().value
+    };
+    let kuru2 = InstrumentId::from("KURU2.TEST");
+
+    assert_eq!(
+        engine.on_packet(recorder(1, 100.0)).len(),
+        1,
+        "the first snapshot seeds"
+    );
+    engine.on_after_packet();
+    let seeded_count = value(&engine, "MarketDataCounter:kuru2");
+    assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(101.0));
+
+    assert!(
+        engine.on_packet(recorder(2, 100.0)).is_empty(),
+        "a matching snapshot is a no-op"
+    );
+    engine.on_after_packet();
+    assert!(engine.take_resynced_feeds().is_empty());
+
+    assert_eq!(engine.on_packet(recorder(3, 98.0)).len(), 1);
+    engine.on_after_packet();
+    assert_eq!(
+        engine.take_resynced_feeds(),
+        BTreeSet::from([kuru2.clone()])
+    );
+    assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(100.0));
+    assert_eq!(
+        value(&engine, "MarketDataCounter:kuru2"),
+        seeded_count,
+        "a resync is not market activity"
+    );
+
+    for timestamp in [4, 5] {
+        assert_eq!(engine.on_packet(venue(timestamp)).len(), 1);
+        engine.on_after_packet();
+    }
+    assert_eq!(
+        value(&engine, "MarketDataCounter:binance"),
+        SignalValue::Integer(2),
+        "every venue snapshot counts, identical or not"
+    );
+}
+
 #[test]
 fn market_data_engine_processes_snapshot_packets() {
     let configs = [SignalConfig {

@@ -364,6 +364,9 @@ pub struct MarketDataEngine {
     /// Feeds whose data is arriving too old to price against. Only the live
     /// runtime marks these; replay never does.
     stale_feeds: BTreeSet<InstrumentId>,
+    /// Feeds a recorder snapshot has corrected since the caller last took
+    /// them: evidence of a missed or misparsed update.
+    resynced_feeds: BTreeSet<InstrumentId>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -377,6 +380,7 @@ impl MarketDataEngine {
             signal_graph,
             feeds: BTreeMap::new(),
             stale_feeds: BTreeSet::new(),
+            resynced_feeds: BTreeSet::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -486,7 +490,17 @@ impl MarketDataEngine {
         cycles: &mut Vec<MarketDataEngineCycle>,
     ) {
         let instrument = update.header.instrument.clone();
+        let recorder_snapshot = update.is_recorder_book_snapshot();
         match update.payload {
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot))
+                if recorder_snapshot
+                    && self
+                        .feeds
+                        .get(&snapshot.instrument)
+                        .is_some_and(Feed::is_valid) =>
+            {
+                cycles.extend(self.on_recorder_book_resync(snapshot));
+            }
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
                 cycles.push(self.on_book_snapshot(snapshot));
             }
@@ -712,6 +726,35 @@ impl MarketDataEngine {
             update: feed_update,
             signal_notifications,
         }
+    }
+
+    /// A recorder's periodic snapshot of a book this feed is already built
+    /// from. An order-by-order recorder publishes one every minute, in order
+    /// with its deltas, so it is the book as the recorder holds it. If the
+    /// feed's book matches it, nothing happens. If not, an update was missed
+    /// or misread: the book is replaced and book Signals get one snapshot
+    /// callback marked as a resync. See docs/architecture/feed-validity.md.
+    pub fn on_recorder_book_resync(
+        &mut self,
+        snapshot: BookSnapshot,
+    ) -> Option<MarketDataEngineCycle> {
+        let feed = self.feeds.get_mut(&snapshot.instrument)?;
+        if !feed.resync_book(snapshot.bids, snapshot.asks) {
+            return None;
+        }
+        self.resynced_feeds.insert(snapshot.instrument);
+        let feed_update =
+            FeedMultiLevelBookUpdate::recorder_resync(feed.clone(), snapshot.timestamp);
+        let signal_notifications = self.signal_graph.on_multi_level_book_update(&feed_update);
+        Some(MarketDataEngineCycle::MultiLevelBook {
+            update: feed_update,
+            signal_notifications,
+        })
+    }
+
+    /// The feeds a recorder snapshot has corrected since the last call.
+    pub fn take_resynced_feeds(&mut self) -> BTreeSet<InstrumentId> {
+        std::mem::take(&mut self.resynced_feeds)
     }
 
     pub fn on_multi_level_book_update(

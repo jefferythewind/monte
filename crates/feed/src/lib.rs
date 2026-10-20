@@ -277,6 +277,28 @@ impl Feed {
         }
     }
 
+    /// Replace the book with a recorder's snapshot of it, keeping everything
+    /// else the feed knows: its blockchain attributes, subscriptions, and
+    /// seeded state. Returns whether the book changed. Orders are compared by
+    /// ID and size at each price, so the same orders listed in another queue
+    /// order are not a change.
+    pub fn resync_book(
+        &mut self,
+        buy_levels: impl Into<Vec<FeedBookLevel>>,
+        sell_levels: impl Into<Vec<FeedBookLevel>>,
+    ) -> bool {
+        let buy_book = BuyBook::new(buy_levels);
+        let sell_book = SellBook::new(sell_levels);
+        if same_levels(self.buy_book.levels(), buy_book.levels())
+            && same_levels(self.sell_book.levels(), sell_book.levels())
+        {
+            return false;
+        }
+        self.buy_book = buy_book;
+        self.sell_book = sell_book;
+        true
+    }
+
     pub fn with_subscriptions(mut self, subscriptions: FeedSubscriptions) -> Self {
         self.subscriptions = subscriptions;
         self
@@ -534,6 +556,23 @@ impl Feed {
     }
 }
 
+fn same_levels(left: &[FeedBookLevel], right: &[FeedBookLevel]) -> bool {
+    let orders = |level: &FeedBookLevel| {
+        let mut orders = level
+            .orders
+            .iter()
+            .map(|order| (order.order_id.clone(), order.quantity))
+            .collect::<Vec<_>>();
+        orders.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        orders
+    };
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| left.price == right.price && orders(left) == orders(right))
+}
+
 fn trade_impacted_resting_side(aggressor_side: Side) -> Side {
     match aggressor_side {
         Side::Buy => Side::Sell,
@@ -737,6 +776,10 @@ pub struct FeedMultiLevelBookUpdate {
     pub feed: Feed,
     pub updates: Vec<BookUpdate>,
     pub is_snapshot: bool,
+    /// A recorder snapshot that corrected an already-seeded book, rather than
+    /// new market activity. Venue snapshots (Binance sends every update as
+    /// one) and a feed's seeding snapshot are not resyncs.
+    pub is_recorder_resync: bool,
     pub timestamp: Timestamp,
 }
 
@@ -746,6 +789,7 @@ impl FeedMultiLevelBookUpdate {
             feed,
             updates: update.updates,
             is_snapshot: false,
+            is_recorder_resync: false,
             timestamp: update.timestamp,
         }
     }
@@ -755,7 +799,15 @@ impl FeedMultiLevelBookUpdate {
             feed,
             updates: Vec::new(),
             is_snapshot: true,
+            is_recorder_resync: false,
             timestamp,
+        }
+    }
+
+    pub fn recorder_resync(feed: Feed, timestamp: Timestamp) -> Self {
+        Self {
+            is_recorder_resync: true,
+            ..Self::snapshot(feed, timestamp)
         }
     }
 
@@ -1034,6 +1086,42 @@ mod tests {
         );
 
         assert_eq!(level.quantity(), 5.0);
+    }
+
+    /// A recorder resync replaces only the book, and only when it differs;
+    /// the same orders in another queue order are not a change.
+    #[test]
+    fn resync_replaces_only_a_different_book_and_keeps_blockchain_attrs() {
+        let mut feed = Feed::from_levels(
+            "CRYSTAL.MONUSDC",
+            vec![FeedBookLevel::new(
+                0.0217,
+                vec![BookOrder::new("a", 1.0), BookOrder::new("b", 2.0)],
+            )],
+            vec![FeedBookLevel::new(0.0218, vec![BookOrder::new("c", 3.0)])],
+        );
+        feed.apply_book_update(
+            &BookUpdate::new(1, Side::Sell, 0.0219, 0.0, 4.0)
+                .with_blockchain_attrs(BlockchainAttrs::new(100, 2, 3)),
+        );
+        let asks = || {
+            vec![
+                FeedBookLevel::new(0.0218, vec![BookOrder::new("c", 3.0)]),
+                FeedBookLevel::aggregate(0.0219, 4.0),
+            ]
+        };
+
+        let reordered = vec![FeedBookLevel::new(
+            0.0217,
+            vec![BookOrder::new("b", 2.0), BookOrder::new("a", 1.0)],
+        )];
+        assert!(!feed.resync_book(reordered, asks()));
+
+        let corrected = vec![FeedBookLevel::new(0.0217, vec![BookOrder::new("a", 1.0)])];
+        assert!(feed.resync_book(corrected, asks()));
+        assert_eq!(feed.best_bid().unwrap().quantity, 1.0);
+        assert_eq!(feed.block_number(), Some(100));
+        assert!(feed.is_valid());
     }
 
     /// Only a best bid above the best ask is crossed: a locked book (equal

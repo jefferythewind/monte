@@ -75,8 +75,12 @@ impl Signal for MarketDataCounterSignal {
     fn on_multi_level_book_update(
         &mut self,
         _ctx: &SignalContext,
-        _event: &FeedMultiLevelBookUpdate,
+        event: &FeedMultiLevelBookUpdate,
     ) -> SignalUpdate {
+        // A recorder resync corrects the book; it is not market activity.
+        if event.is_recorder_resync {
+            return SignalUpdate::none();
+        }
         self.increment_for_callback()
     }
 

@@ -360,9 +360,10 @@ and dropping it would expire the cancel locally and leave the order resting on
 chain.
 
 The live runtime seeds each order-by-order feed from the first book snapshot its
-recorder publishes, and then follows incremental updates. The recorder's later
-once-a-minute book snapshots are dropped rather than used to resync, since the
-runtime does not yet detect missed messages. Venue snapshots are always applied:
+recorder publishes, and then follows incremental updates. Each later
+once-a-minute recorder snapshot resyncs the book if it differs (see
+[Feed Validity](feed-validity.md#recorder-snapshots-after-seeding)); it never
+changes the set of venue order ids above. Venue snapshots are always applied:
 Binance, for one, sends every book update as a venue snapshot. The live message
 marks a recorder's book snapshot with `"recorder": true`.
 

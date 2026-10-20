@@ -475,21 +475,22 @@ impl<V: LiveVenue> LiveRuntime<V> {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        if let Some(packet) =
-            without_seeded_recorder_snapshots(packet, &self.runner.engine.market_data)
-        {
-            let mut handler = LiveRuntimeLoopHandler {
-                runner: &mut self.runner,
-                action_lifecycle_timestamps,
-                cycles: Vec::new(),
-                order_event_cycles: Vec::new(),
-            };
-            self.event_loop
-                .process_live_packet(packet, &mut handler)
-                .map_err(|error| CliError::Live(format!("{error:?}")))?;
-            let order_event_cycles = handler.order_event_cycles;
-            cycles.extend(handler.cycles);
-            self.record_order_event_cycles(&order_event_cycles);
+        let mut handler = LiveRuntimeLoopHandler {
+            runner: &mut self.runner,
+            action_lifecycle_timestamps,
+            cycles: Vec::new(),
+            order_event_cycles: Vec::new(),
+        };
+        self.event_loop
+            .process_live_packet(packet, &mut handler)
+            .map_err(|error| CliError::Live(format!("{error:?}")))?;
+        let order_event_cycles = handler.order_event_cycles;
+        cycles.extend(handler.cycles);
+        self.record_order_event_cycles(&order_event_cycles);
+        for instrument in self.runner.engine.market_data.take_resynced_feeds() {
+            let message = resync_message(&instrument);
+            println!("live {message}");
+            self.strategy_log.error(now, message);
         }
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("live {}", change.message());
