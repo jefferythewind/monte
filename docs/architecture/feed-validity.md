@@ -14,6 +14,7 @@ book is built in the first place, see
   - [Not yet seeded](#not-yet-seeded)
   - [Stale](#stale)
   - [Crossed](#crossed)
+  - [Sequence gap](#sequence-gap)
 - [Recorder snapshots after seeding](#recorder-snapshots-after-seeding)
 - [Where validity shows](#where-validity-shows)
 - [What does not make a feed invalid](#what-does-not-make-a-feed-invalid)
@@ -30,8 +31,9 @@ While any feed in a strategy's config is invalid:
   strategy quotes straight away.
 
 Orders already resting are left alone for an unseeded feed, since a strategy
-has none before its feeds first seed. A stale or crossed feed cancels them; see
-[Stale](#stale) and [Crossed](#crossed).
+has none before its feeds first seed. A stale, crossed, or gapped feed cancels
+them; see [Stale](#stale), [Crossed](#crossed), and
+[Sequence gap](#sequence-gap).
 
 Once every feed has been valid, a feed going invalid also changes what order
 events do. An event no longer wakes the order's Actor, so a cancel or fill
@@ -40,7 +42,7 @@ covers a submit acknowledged after the feed went invalid, which a venue that
 cancels by venue order ID could not cancel before.
 
 `MarketDataEngine::feed_is_valid` is the one place that decides: a feed is valid
-when it is seeded, not stale, and not crossed.
+when it is seeded, not stale, not crossed, and not waiting out a sequence gap.
 
 ## The cases
 
@@ -48,6 +50,7 @@ when it is seeded, not stale, and not crossed.
 | --- | --- | --- | --- | --- |
 | [Not yet seeded](#not-yet-seeded) | Live and replay | At startup, always | A snapshot arrives, or 30 level updates do | None yet |
 | [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives 30 s old or less | Cancelled |
+| [Sequence gap](#sequence-gap) | Live only, order-by-order venues | A message from the recorder is missed | The next recorder snapshot | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | Order-by-order: a recorder snapshot leaves it uncrossed. Level: an update uncrosses it | Cancelled |
 
 ### Not yet seeded
@@ -148,6 +151,34 @@ the run, or in strategy simulation until the next day's chunk re-seeds it.
 Archived deltas are the recorder's own, so this needs the recorder's
 book itself to cross.
 
+### Sequence gap
+
+Live only, for feeds built from recorder snapshots (Kuru, KURU2, Crystal,
+Perpl, Drake). Their recorders number each market's messages from 0 within a
+session (`publisher_sequence`, `publisher_session_id`). A message whose number
+skips one, or that starts a new session because the recorder restarted, means
+updates were lost between the recorder and the strategy. That includes messages
+the recorder dropped itself when its NATS send queue was full.
+
+When that happens, before the packet is applied, the live runtime:
+
+1. marks the feed invalid, so no Actor runs;
+2. cancels every open order, recorded with action trigger `sequence_gap`;
+3. logs `live feed <instrument> missed <n> message(s) from its recorder ...`
+   (or `recorder restarted`) and writes the same as an error to the strategy
+   log.
+
+Deltas keep being applied. The feed is valid again at the recorder's next
+snapshot, within about a minute, which resyncs the book (see
+[Recorder snapshots after seeding](#recorder-snapshots-after-seeding)) and
+logs `live feed <instrument> recovered at a recorder snapshot after missing
+messages`. A recorder snapshot that itself follows a gap needs no hold, since
+it restores the book.
+
+Level and venue-snapshot feeds are not checked: their recorders number
+messages by archive record, which can skip numbers that were never published
+live, and they have no periodic snapshot to recover from.
+
 ## Recorder snapshots after seeding
 
 An order-by-order recorder publishes its book every minute, in order with its
@@ -185,11 +216,11 @@ seed once as before.
 ## Where validity shows
 
 - **Strategy status** (`strategy.<id>.status`): `feeds_valid`, and a `feeds`
-  list with `valid`, `stale`, `crossed` (its book is crossed now), and
+  list with `valid`, `stale`, `crossed` (its book is crossed now),
   `held_until_snapshot` (an order-by-order feed that crossed and has not had an
-  uncrossed recorder snapshot since) per instrument.
+  uncrossed recorder snapshot since), and `sequence_gap` per instrument.
 - **Viewer**: a held strategy is badged `crossed`, `awaiting snapshot` (held
-  until a recorder snapshot though its book has uncrossed), `stale`, or
+  until a recorder snapshot though its book has uncrossed), `gap`, `stale`, or
   `unseeded`, naming the feeds holding it; an unseeded ladder is marked rather
   than shown as a thin book.
 - **Strategy log** (the viewer's log pane and the strategy log file): going
@@ -207,10 +238,10 @@ known gap.
 - **A recorder that stops publishing.** Recorders send no heartbeat, so silence
   from a dead recorder looks the same as a quiet market. Only data that does
   arrive is checked for age.
-- **A missed message.** Live market data travels over Core NATS, which can drop
-  messages. Each message carries `publisher_sequence`, but the live runtime
-  does not check it, so a dropped update leaves the book wrong until the next
-  recorder snapshot resyncs it, which only order-by-order venues publish.
+- **A missed message on a level feed.** Live market data travels over Core
+  NATS, which can drop messages. Only feeds built from recorder snapshots are
+  checked for a sequence gap, so a dropped update on a level feed leaves its
+  book wrong without notice.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (it logs the difference
   once per window but cannot repair it), or a missed message produces data that

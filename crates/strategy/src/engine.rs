@@ -504,6 +504,16 @@ impl StrategyEngine {
         self.cancel_all_open_orders(timestamp, ActionTriggerType::StaleFeed)
     }
 
+    /// Cancel every open order and leave the mode alone, for a live feed that
+    /// missed a message: the strategy requotes once a recorder snapshot
+    /// restores the book.
+    pub fn cancel_all_for_sequence_gap(
+        &mut self,
+        timestamp: Timestamp,
+    ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        self.cancel_all_open_orders(timestamp, ActionTriggerType::SequenceGap)
+    }
+
     fn cancel_all_open_orders(
         &mut self,
         timestamp: Timestamp,

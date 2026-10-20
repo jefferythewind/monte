@@ -316,15 +316,18 @@ function renderStrategyRow(strategy) {
   const crossedUntil = (strategy.feeds || []).some(feed => feed.crossed === true && feed.held_until_snapshot === true)
     ? "a recorder snapshot shows it uncrossed"
     : "it uncrosses";
+  const gapFeeds = (strategy.feeds || []).filter(feed => feed.sequence_gap === true).map(feed => feed.instrument);
   const staleFeeds = (strategy.feeds || []).filter(feed => feed.stale === true).map(feed => feed.instrument);
   const unseededFeeds = (strategy.feeds || [])
-    .filter(feed => feed.valid === false && feed.stale !== true && feed.crossed !== true && feed.held_until_snapshot !== true)
+    .filter(feed => feed.valid === false && feed.stale !== true && feed.crossed !== true && feed.held_until_snapshot !== true && feed.sequence_gap !== true)
     .map(feed => feed.instrument);
   const feedsBadge = strategy.feeds_valid === false
     ? crossedFeeds.length > 0
       ? `<span class="mode-badge warn" title="Best bid above best ask on ${escapeHtml(crossedFeeds.join(", "))}; orders cancelled until ${crossedUntil}">crossed</span>`
       : heldFeeds.length > 0
       ? `<span class="mode-badge warn" title="Crossed on ${escapeHtml(heldFeeds.join(", "))}, now uncrossed; held until a recorder snapshot shows it uncrossed">awaiting snapshot</span>`
+      : gapFeeds.length > 0
+      ? `<span class="mode-badge warn" title="Missed a message from the recorder on ${escapeHtml(gapFeeds.join(", "))}; orders cancelled until its next snapshot">gap</span>`
       : staleFeeds.length > 0
       ? `<span class="mode-badge warn" title="Data arriving too old on ${escapeHtml(staleFeeds.join(", "))}; orders cancelled until it is fresh">stale</span>`
       : `<span class="mode-badge warn" title="Waiting for a snapshot on ${escapeHtml(unseededFeeds.join(", ") || "a feed")}">unseeded</span>`

@@ -245,6 +245,15 @@ where
         Ok(cycle)
     }
 
+    pub fn cancel_all_for_sequence_gap(
+        &mut self,
+        timestamp: Timestamp,
+    ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
+        let cycle = self.engine.cancel_all_for_sequence_gap(timestamp)?;
+        self.handle_market_data_cycle_outputs(&cycle)?;
+        Ok(cycle)
+    }
+
     pub fn on_order_event(
         &mut self,
         event: OrderEvent,

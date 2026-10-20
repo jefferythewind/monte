@@ -66,6 +66,10 @@ pub(crate) struct StrategyFeedSnapshot {
     /// recorder snapshot since. It stays invalid even once its book uncrosses.
     #[serde(default)]
     pub(crate) held_until_snapshot: bool,
+    /// It missed a message from its recorder and waits for the next recorder
+    /// snapshot. Such a feed is also invalid.
+    #[serde(default)]
+    pub(crate) sequence_gap: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -177,6 +181,7 @@ fn feed_snapshots(engine: &StrategyEngine) -> Vec<StrategyFeedSnapshot> {
             stale: engine.market_data.feed_is_stale(instrument),
             crossed: engine.market_data.book_is_crossed(instrument),
             held_until_snapshot: engine.market_data.feed_is_held_until_snapshot(instrument),
+            sequence_gap: engine.market_data.feed_has_sequence_gap(instrument),
         })
         .collect()
 }

@@ -89,7 +89,8 @@ pub(super) fn run_live<V: LiveVenue>(
                 stats.record_meta(&envelope.meta);
                 if let Some(packet) = envelope.packet {
                     stats.packets += 1;
-                    let cycles = match runtime.on_market_data_packet(
+                    let cycles = match runtime.on_envelope_packet(
+                        &envelope.meta,
                         packet,
                         action_lifecycle_from_envelope(&envelope.meta, packet_receive_ts),
                     ) {
@@ -386,6 +387,7 @@ pub(super) struct LiveRuntime<V: LiveVenue> {
     /// Validity as of the last packet, so the seeded transition is logged once.
     feeds_valid: bool,
     pub(super) strategy_log: strategy_control::StrategyLog,
+    publisher_sequences: PublisherSequences,
 }
 
 impl<V: LiveVenue> LiveRuntime<V> {
@@ -413,6 +415,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             shutdown_grace,
             feeds_valid: false,
             strategy_log: strategy_control::StrategyLog::disabled(),
+            publisher_sequences: PublisherSequences::default(),
         })
     }
 
@@ -451,6 +454,36 @@ impl<V: LiveVenue> LiveRuntime<V> {
         self.shutdown_grace
     }
 
+    /// Apply one envelope's packet, first holding its feed if the envelope
+    /// shows a message from the recorder was missed.
+    fn on_envelope_packet(
+        &mut self,
+        meta: &EnvelopeMeta,
+        packet: MarketDataPacket,
+        action_lifecycle_timestamps: ActionLifecycleTimestamps,
+    ) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let mut cycles = Vec::new();
+        if let Some(gap) = hold_feed_on_sequence_gap(
+            &mut self.runner.engine.market_data,
+            &mut self.publisher_sequences,
+            meta,
+            &packet,
+        ) {
+            let now = now_timestamp_ns();
+            println!("live {}", gap.message());
+            self.status_dirty = true;
+            self.strategy_log.error(now, gap.message());
+            let cycle = self
+                .runner
+                .cancel_all_for_sequence_gap(now)
+                .map_err(|error| CliError::Live(format!("{error:?}")))?;
+            self.record_market_cycles(std::slice::from_ref(&cycle));
+            cycles.push(cycle);
+        }
+        cycles.extend(self.on_market_data_packet(packet, action_lifecycle_timestamps)?);
+        Ok(cycles)
+    }
+
     fn on_market_data_packet(
         &mut self,
         packet: MarketDataPacket,
@@ -475,6 +508,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
             }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
+        let gapped_instrument = packet.instrument().clone();
+        let gapped_before = self
+            .runner
+            .engine
+            .market_data
+            .feed_has_sequence_gap(&gapped_instrument);
         let mut handler = LiveRuntimeLoopHandler {
             runner: &mut self.runner,
             action_lifecycle_timestamps,
@@ -492,6 +531,18 @@ impl<V: LiveVenue> LiveRuntime<V> {
         log_recorder_resyncs(&mut self.strategy_log, "live", now, &resyncs);
         result?;
         self.record_order_event_cycles(&order_event_cycles);
+        if gapped_before
+            && !self
+                .runner
+                .engine
+                .market_data
+                .feed_has_sequence_gap(&gapped_instrument)
+        {
+            let message = sequence_gap_recovered_message(&gapped_instrument);
+            println!("live {message}");
+            self.status_dirty = true;
+            self.strategy_log.info(now, message);
+        }
         for change in feed_cross_changes(&self.runner.engine, &crossed_before) {
             println!("live {}", change.message());
             self.status_dirty = true;

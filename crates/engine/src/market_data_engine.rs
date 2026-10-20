@@ -380,6 +380,10 @@ pub struct MarketDataEngine {
     /// book is not proof it is right again, so each stays invalid until a
     /// recorder snapshot leaves it uncrossed.
     crossed_until_snapshot: BTreeSet<InstrumentId>,
+    /// Recorder-snapshot feeds that missed a message (a gap in the recorder's
+    /// publisher sequence). Each stays invalid until the next recorder
+    /// snapshot, which replaces whatever the missed message changed.
+    gapped_until_snapshot: BTreeSet<InstrumentId>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
 }
@@ -417,6 +421,7 @@ impl MarketDataEngine {
             recorder_snapshot_counts: BTreeMap::new(),
             recorder_snapshot_feeds: BTreeSet::new(),
             crossed_until_snapshot: BTreeSet::new(),
+            gapped_until_snapshot: BTreeSet::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -539,6 +544,7 @@ impl MarketDataEngine {
     /// the crossed hold if the book is uncrossed.
     fn after_recorder_snapshot(&mut self, instrument: &InstrumentId) {
         self.recorder_snapshot_feeds.insert(instrument.clone());
+        self.gapped_until_snapshot.remove(instrument);
         if !self.book_is_crossed(instrument) {
             self.crossed_until_snapshot.remove(instrument);
         }
@@ -1158,11 +1164,12 @@ impl MarketDataEngine {
     }
 
     /// Whether `instrument`'s feed can be priced against: seeded, not marked
-    /// stale, and not crossed. An unknown instrument has no feed, so it is not
-    /// valid. docs/architecture/feed-validity.md lists every way a feed is
-    /// invalid.
+    /// stale, not crossed, and not missing a message. An unknown instrument
+    /// has no feed, so it is not valid. docs/architecture/feed-validity.md
+    /// lists every way a feed is invalid.
     pub fn feed_is_valid(&self, instrument: &InstrumentId) -> bool {
         !self.stale_feeds.contains(instrument)
+            && !self.gapped_until_snapshot.contains(instrument)
             && !self.feed_is_crossed(instrument)
             && self
                 .feeds
@@ -1182,6 +1189,25 @@ impl MarketDataEngine {
     /// be uncrossed; it is still invalid.
     pub fn feed_is_held_until_snapshot(&self, instrument: &InstrumentId) -> bool {
         self.crossed_until_snapshot.contains(instrument)
+    }
+
+    /// Whether `instrument`'s feed is built from recorder snapshots, which
+    /// its recorder republishes every minute.
+    pub fn is_recorder_snapshot_feed(&self, instrument: &InstrumentId) -> bool {
+        self.recorder_snapshot_feeds.contains(instrument)
+    }
+
+    /// Mark a recorder-snapshot feed as having missed a message, so it is
+    /// invalid until the next recorder snapshot. Returns whether that changed
+    /// anything; other feeds are never marked, having no snapshot to recover
+    /// from.
+    pub fn mark_sequence_gap(&mut self, instrument: &InstrumentId) -> bool {
+        self.recorder_snapshot_feeds.contains(instrument)
+            && self.gapped_until_snapshot.insert(instrument.clone())
+    }
+
+    pub fn feed_has_sequence_gap(&self, instrument: &InstrumentId) -> bool {
+        self.gapped_until_snapshot.contains(instrument)
     }
 
     pub fn feed_is_stale(&self, instrument: &InstrumentId) -> bool {
