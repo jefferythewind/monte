@@ -28,6 +28,8 @@ use std::{
     path::Path,
 };
 
+mod snapshot;
+
 #[derive(Clone, Debug)]
 struct PendingSubmission {
     visible_timestamp: Timestamp,
@@ -128,6 +130,9 @@ pub struct OrderBookExchangeSimulator {
     real_orders: BTreeMap<OrderId, RealOrderState>,
     real_order_aggressed_sizes: BTreeMap<OrderId, f64>,
     simulated_only_real_orders: BTreeSet<OrderId>,
+    /// Whether a book snapshot has built the real orders, after which a
+    /// recorder's snapshot is checked against them rather than replacing them.
+    has_book: bool,
     events: VecDeque<OrderEvent>,
     retain_logs: bool,
     submitted_order_count: usize,
@@ -158,6 +163,7 @@ impl OrderBookExchangeSimulator {
             real_orders: BTreeMap::new(),
             real_order_aggressed_sizes: BTreeMap::new(),
             simulated_only_real_orders: BTreeSet::new(),
+            has_book: false,
             events: VecDeque::new(),
             retain_logs: true,
             submitted_order_count: 0,
@@ -484,7 +490,11 @@ impl OrderBookExchangeSimulator {
             return;
         }
         if let Some(snapshot) = update.as_book_snapshot() {
-            self.on_book_snapshot(snapshot);
+            if update.is_recorder_book_snapshot() && self.has_book {
+                self.on_recorder_book_snapshot(snapshot);
+            } else {
+                self.on_book_snapshot(snapshot);
+            }
             return;
         }
         if self.on_trade_order_update(update) {
@@ -503,13 +513,18 @@ impl OrderBookExchangeSimulator {
             return;
         }
         self.advance_to(snapshot.timestamp);
+        self.rebuild_real_orders(snapshot);
+        self.refresh_front_attachments();
+    }
+
+    fn rebuild_real_orders(&mut self, snapshot: &BookSnapshot) {
         self.real_queues.clear();
         self.real_order_locations.clear();
         self.real_orders.clear();
         self.simulated_only_real_orders.clear();
         self.insert_snapshot_levels(Side::Buy, &snapshot.bids);
         self.insert_snapshot_levels(Side::Sell, &snapshot.asks);
-        self.refresh_front_attachments();
+        self.has_book = true;
     }
 
     pub fn on_order_book_update(&mut self, instrument: &InstrumentId, update: &OrderBookUpdate) {
@@ -600,12 +615,8 @@ impl OrderBookExchangeSimulator {
         let Some(order_id) = &order.order_id else {
             return;
         };
-        let aggressed_size = self
-            .real_order_aggressed_sizes
-            .get(order_id)
-            .copied()
-            .unwrap_or(0.0);
-        let remaining_size = (order.quantity - aggressed_size).max(0.0);
+        let aggressed_size = self.snapshot_aggressed_size(order_id);
+        let remaining_size = self.snapshot_remaining_size(order_id, order.quantity);
         if remaining_size <= QTY_EPSILON {
             return;
         }
@@ -623,6 +634,18 @@ impl OrderBookExchangeSimulator {
                 queue_sequence: order.queue_sequence,
             },
         );
+    }
+
+    fn snapshot_aggressed_size(&self, order_id: &OrderId) -> f64 {
+        self.real_order_aggressed_sizes
+            .get(order_id)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
+    /// A snapshot order's size less what our own orders already took from it.
+    fn snapshot_remaining_size(&self, order_id: &OrderId, quantity: f64) -> f64 {
+        (quantity - self.snapshot_aggressed_size(order_id)).max(0.0)
     }
 
     fn apply_real_order_update(&mut self, update: &OrderBookUpdate) {

@@ -989,3 +989,86 @@ fn venue_priority_change_moves_real_order_behind_simulated_order() {
         None
     );
 }
+
+fn recorder_snapshot(timestamp: Timestamp, bids: &[(&str, f64)]) -> MarketDataUpdate {
+    MarketDataUpdate::kuru_order_book_snapshot(BookSnapshot::new(
+        timestamp,
+        "KURU.MONUSDC",
+        vec![FeedBookLevel::new(
+            100.0,
+            bids.iter()
+                .map(|(order_id, quantity)| BookOrder::new(*order_id, *quantity))
+                .collect::<Vec<_>>(),
+        )],
+        Vec::<FeedBookLevel>::new(),
+    ))
+}
+
+fn attachment(
+    simulator: &OrderBookExchangeSimulator,
+    local_order_id: &ClientOrderId,
+) -> Option<OrderId> {
+    simulator
+        .live_order(local_order_id)
+        .unwrap()
+        .attached_behind_order_id
+        .clone()
+}
+
+/// A recorder snapshot matching the real orders changes nothing, so our order
+/// keeps its place rather than going to the back as a rebuild would put it.
+#[test]
+fn matching_recorder_snapshot_keeps_queue_position() {
+    let mut simulator = simulator(0, 0);
+    simulator.on_market_data_update(&recorder_snapshot(0, &[("a", 1.0), ("b", 2.0)]));
+    let local = ClientOrderId::from("local");
+    simulator
+        .submit_order(1, GenericOrder::new(local.clone(), Side::Buy, 100.0, 1.0))
+        .unwrap();
+    simulator.advance_to(1);
+    add_real_order(&mut simulator, 2, Side::Buy, 100.0, "c", 3.0);
+    assert_eq!(attachment(&simulator, &local), Some(OrderId::from("b")));
+
+    simulator.on_market_data_update(&recorder_snapshot(3, &[("a", 1.0), ("b", 2.0), ("c", 3.0)]));
+    assert_eq!(attachment(&simulator, &local), Some(OrderId::from("b")));
+    assert_eq!(
+        simulator.real_queue(Side::Buy, 100.0),
+        vec![OrderId::from("a"), OrderId::from("b"), OrderId::from("c")]
+    );
+}
+
+/// A recorder snapshot that differs rebuilds the real orders in the
+/// snapshot's queue order. Our order goes back behind the order it was behind,
+/// or behind the nearest order that was ahead of it, or to the front.
+#[test]
+fn differing_recorder_snapshot_reattaches_behind_the_same_or_next_order_ahead() {
+    let mut simulator = simulator(0, 0);
+    simulator.on_market_data_update(&recorder_snapshot(0, &[("a", 1.0), ("b", 2.0), ("c", 3.0)]));
+    let local = ClientOrderId::from("local");
+    simulator
+        .submit_order(1, GenericOrder::new(local.clone(), Side::Buy, 100.0, 1.0))
+        .unwrap();
+    simulator.advance_to(1);
+    assert_eq!(attachment(&simulator, &local), Some(OrderId::from("c")));
+
+    // A missed add ahead of us, a missed cancel, and a size change: still
+    // behind "c", now with "z" ahead of it.
+    simulator.on_market_data_update(&recorder_snapshot(2, &[("z", 5.0), ("a", 1.0), ("c", 2.5)]));
+    assert_eq!(attachment(&simulator, &local), Some(OrderId::from("c")));
+    assert_eq!(
+        simulator.real_queue(Side::Buy, 100.0),
+        vec![OrderId::from("z"), OrderId::from("a"), OrderId::from("c")]
+    );
+
+    // "c" is gone: behind "a", the order that was ahead of it.
+    simulator.on_market_data_update(&recorder_snapshot(3, &[("z", 5.0), ("a", 1.0)]));
+    assert_eq!(attachment(&simulator, &local), Some(OrderId::from("a")));
+
+    // Every order that was ahead of us is gone: the front.
+    simulator.on_market_data_update(&recorder_snapshot(4, &[("y", 1.0)]));
+    assert_eq!(attachment(&simulator, &local), None);
+    assert_eq!(
+        simulator.real_queue(Side::Buy, 100.0),
+        vec![OrderId::from("y")]
+    );
+}
