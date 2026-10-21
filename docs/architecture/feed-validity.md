@@ -154,14 +154,16 @@ updates carry no queue sequence while its snapshots do.
   a recorder snapshot: ...` (shadow logs it as `shadow-live feed ...`) and
   writes the same as an error to the strategy log.
 
-Replay rarely reaches this rule. Its readers use a recorder's snapshot archive
-only to seed a feed: they emit the newest snapshot at or before the start, then
-stream archived deltas, never the later minute snapshots. Signal sampling seeds
-once and carries the book across windows, so it never sees one after seeding.
-Strategy simulation re-seeds each day's chunk from the newest archived
-snapshot, so a feed seeded in an earlier chunk takes that snapshot by this
-rule, as live would, rather than being rebuilt from it. It normally finds no
-difference, since the archived deltas are the recorder's own.
+Replay delivers the recorder's minute snapshots too, each after the records
+through the block it is valid as of, where live publishes it, and leaves
+replay's own book alone. The records are the recorder's own, so a resync in
+replay means a parser or the recorder disagrees with itself rather than a lost
+message; strategy simulation and signal sampling print, per feed, how many
+snapshots they checked and how many resynced. Only snapshots that name their
+block (`blockNumber`, or `snapshotBlockNumber`, written by the shared on-chain
+recorder) are delivered: older recorders wrote the position of a resting order
+or a wall-clock minute, which can trail or lead the contents, so their archives
+seed once as before.
 
 ## Where validity shows
 

@@ -2,7 +2,8 @@
 //!
 //! They all replay the same way: seed the book from the newest archived
 //! snapshot at or before the requested start, then apply the archived records
-//! after it in chain order. What differs is the record and snapshot types and
+//! after it in chain order, delivering each later archived snapshot where it
+//! falls among them, as live does every minute. What differs is the record and snapshot types and
 //! what applying one does. What does not differ is the bookkeeping, and that
 //! is the part worth having once:
 //!
@@ -11,8 +12,8 @@
 //!   the same log, and a log's records always publish together,
 //! - a windowed (continuation) replay carries the book and the newest applied
 //!   position across calls, so each window returns only its new packets.
-use super::collect_packets;
 use super::continuation::ReplayContinuation;
+use super::{SNAPSHOT_LAG_NS, collect_packets, delivered_packet, delivery_timestamp};
 use crate::avro_files::{discover_avro_files, ensure_avro_files_cover_end};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
@@ -72,7 +73,16 @@ pub(crate) trait OnchainReplay {
     fn incremental_root(&self, root: &Path) -> PathBuf;
     fn read_rows(&self, path: &Path) -> Result<Vec<Self::Row>>;
     fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<Self::Snapshot>>;
+    /// The archived snapshots taken in `start_ns..end_ns`, each once.
+    fn snapshots_between(
+        &self,
+        root: &Path,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> Result<Vec<Self::Snapshot>>;
 
+    /// The book a snapshot describes, and the update that publishes it. Replay
+    /// also uses this for each later snapshot it delivers, discarding the book.
     fn seed(&self, snapshot: Self::Snapshot) -> Result<Seeded<Self::Book, Self::Position>>;
     fn empty_book(&self) -> Self::Book;
 
@@ -156,18 +166,60 @@ pub(crate) fn load_packets<V: OnchainReplay>(
     // Stable, and that matters: a venue whose position is not unique per
     // record relies on this to keep one log's records in archived order.
     rows.sort_by_key(V::row_position);
-    if let Some(last) = rows.last() {
-        state.last_position = Some(V::row_position(last));
+    let last_row = rows.last().map(V::row_position);
+
+    // The recorder's later snapshots, each after the records it reflects, as
+    // live publishes them, placed by position as in
+    // `collect_packets_with_snapshots`: within this window's records, or past
+    // them if taken before its end. The seed is at the floor, so it is not
+    // repeated.
+    let mut snapshots = venue
+        .snapshots_between(root, incremental_start, end.saturating_add(SNAPSHOT_LAG_NS))?
+        .into_iter()
+        .map(|snapshot| venue.seed(snapshot))
+        .collect::<Result<Vec<_>>>()?;
+    snapshots.retain(|snapshot| {
+        floor.is_none_or(|floor| snapshot.position > floor)
+            && (last_row.is_some_and(|last| snapshot.position <= last)
+                || snapshot.timestamp_ns < end)
+    });
+    snapshots.sort_by_key(|snapshot| (snapshot.position, snapshot.timestamp_ns));
+    if let Some(last) = last_row
+        .into_iter()
+        .chain(snapshots.iter().map(|snapshot| snapshot.position))
+        .max()
+    {
+        state.last_position = Some(last);
     }
 
-    packets.extend(collect_packets(
-        rows,
-        V::row_timestamp_ns,
-        i64::MAX,
-        |row| V::apply(book, row),
-        #[cfg(feature = "profiling")]
-        None,
-    )?);
+    let mut rows = rows.into_iter().peekable();
+    let mut apply_rows = |rows: Vec<V::Row>| {
+        collect_packets(
+            rows,
+            V::row_timestamp_ns,
+            i64::MAX,
+            |row| V::apply(book, row),
+            #[cfg(feature = "profiling")]
+            None,
+        )
+    };
+    let mut last_timestamp = i64::MIN;
+    for snapshot in snapshots {
+        let mut before = Vec::new();
+        while let Some(row) = rows.next_if(|row| V::row_position(row) <= snapshot.position) {
+            before.push(row);
+        }
+        if let Some(row) = before.last() {
+            last_timestamp = V::row_timestamp_ns(row);
+        }
+        packets.extend(apply_rows(before)?);
+        let next_timestamp = rows.peek().map_or(i64::MAX, V::row_timestamp_ns);
+        packets.push(delivered_packet(
+            vec![snapshot.snapshot],
+            delivery_timestamp(snapshot.timestamp_ns, last_timestamp, next_timestamp),
+        )?);
+    }
+    packets.extend(apply_rows(rows.collect())?);
 
     if let Some(state) = continuation {
         state.initialized = true;

@@ -1,7 +1,8 @@
 //! Order-by-order Crystal replay.
 //!
 //! Seeds the per-order book from the latest snapshot at or before the requested
-//! start, then applies stored incremental events after that snapshot's block.
+//! start, then applies stored incremental events after that snapshot's block,
+//! delivering each later archived snapshot where it falls among them.
 //! For windowed (continuation) replay the seeded book and last-applied chain
 //! position carry across calls, so each window returns only its new packets.
 use super::CrystalConfig;
@@ -16,6 +17,7 @@ use crate::avro_files::discover_avro_files_at_or_before;
 use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
+use crate::replay::snapshots_in;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
 use anyhow::{Context, Result};
@@ -50,6 +52,21 @@ impl OnchainReplay for CrystalReplay {
 
     fn newest_snapshot(&self, root: &Path, target_ns: i64) -> Result<Option<StoredSnapshot>> {
         latest_snapshot(root, &self.address, target_ns)
+    }
+
+    fn snapshots_between(
+        &self,
+        root: &Path,
+        start_ns: i64,
+        end_ns: i64,
+    ) -> Result<Vec<StoredSnapshot>> {
+        snapshots_in(
+            &snapshot_partition_root(root, &self.address),
+            start_ns,
+            end_ns,
+            read_snapshot_file,
+            |snapshot| snapshot.snapshot_timestamp_ns,
+        )
     }
 
     fn seed(&self, snapshot: StoredSnapshot) -> Result<Seeded<CrystalBookState, Self::Position>> {

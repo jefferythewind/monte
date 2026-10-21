@@ -14,8 +14,9 @@ use std::{
 
 use super::types::{DrakeOrder, DrakeRawEvent, DrakeRawEventKind};
 use crate::replay::{
-    ChainPosition, array_field, blockchain_attrs, decimal_field, decimal_to_f64, fixed_hex_field,
-    long_field, optional_chain_position, record_fields, side_field, union_record_field,
+    ChainPosition, array_field, block_snapshots, blockchain_attrs, decimal_field, decimal_to_f64,
+    fixed_hex_field, long_field, optional_chain_position, record_fields, side_field,
+    snapshot_block_position, snapshots_in, union_record_field,
 };
 
 pub(super) fn latest_snapshot(
@@ -35,35 +36,69 @@ pub(super) fn latest_snapshot(
     Ok(latest)
 }
 
+/// `market_id`'s archived snapshots taken in `start_ns..end_ns` that say which
+/// block they are valid as of, placed there, oldest first.
+pub(super) fn snapshots_between(
+    market_data_root: &Path,
+    market_id: u64,
+    start_ns: i64,
+    end_ns: i64,
+) -> Result<Vec<DrakeRawEvent>> {
+    snapshots_in(
+        &market_data_partition_root(market_data_root, "orderbook_snapshots", market_id),
+        start_ns,
+        end_ns,
+        read_snapshot_file,
+        |(snapshot, _)| snapshot.timestamp_ns,
+    )
+    .map(|snapshots| {
+        block_snapshots(snapshots, |snapshot, position| {
+            snapshot.chain_position = Some(position);
+        })
+    })
+}
+
 fn read_latest_snapshot_file(
     path: &Path,
     start_ns: i64,
     target_ns: i64,
     latest: &mut Option<DrakeRawEvent>,
 ) -> Result<()> {
+    for (snapshot, _) in read_snapshot_file(path)? {
+        if snapshot.timestamp_ns < start_ns {
+            continue;
+        }
+        if snapshot.timestamp_ns > target_ns {
+            break;
+        }
+        *latest = Some(snapshot);
+    }
+    Ok(())
+}
+
+/// Every snapshot in one archive file, in file (time) order, with the block it
+/// is valid as of if it says.
+fn read_snapshot_file(path: &Path) -> Result<Vec<(DrakeRawEvent, Option<ChainPosition>)>> {
     let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
+    let mut snapshots = Vec::new();
     for value in reader {
         let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
         let fields = record_fields(&value)?;
-        let timestamp_ns = long_field(fields, "snapshotTimestampNs")?;
-        if timestamp_ns < start_ns {
-            continue;
-        }
-        if timestamp_ns > target_ns {
-            break;
-        }
-        *latest = Some(DrakeRawEvent {
-            timestamp_ns,
-            blockchain_attrs: None,
-            chain_position: optional_chain_position(fields)?,
-            kind: DrakeRawEventKind::Snapshot {
-                bids: snapshot_orders(array_field(fields, "bids")?, Side::Buy)?,
-                asks: snapshot_orders(array_field(fields, "asks")?, Side::Sell)?,
+        snapshots.push((
+            DrakeRawEvent {
+                timestamp_ns: long_field(fields, "snapshotTimestampNs")?,
+                blockchain_attrs: None,
+                chain_position: optional_chain_position(fields)?,
+                kind: DrakeRawEventKind::Snapshot {
+                    bids: snapshot_orders(array_field(fields, "bids")?, Side::Buy)?,
+                    asks: snapshot_orders(array_field(fields, "asks")?, Side::Sell)?,
+                },
             },
-        });
+            snapshot_block_position(fields)?,
+        ));
     }
-    Ok(())
+    Ok(snapshots)
 }
 
 fn snapshot_orders(values: &[AvroValue], side: Side) -> Result<Vec<DrakeOrder>> {

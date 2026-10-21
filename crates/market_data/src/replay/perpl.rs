@@ -23,10 +23,11 @@ use std::{
 };
 
 use super::{
-    ChainPosition, array_field, blockchain_attrs, canonical_market_data_config_path,
-    collect_packets, decimal_field, decimal_to_f64, is_after_seed_position, long_field,
-    optional_chain_position, optional_long_field, record_fields, replay_incremental_start_ns,
-    scaled_decimal_to_f64, side_field, union_record_field,
+    ChainPosition, SNAPSHOT_LAG_NS, array_field, block_snapshots, blockchain_attrs,
+    canonical_market_data_config_path, collect_packets_with_snapshots, decimal_field,
+    decimal_to_f64, is_after_seed_position, long_field, optional_chain_position,
+    optional_long_field, record_fields, replay_incremental_start_ns, scaled_decimal_to_f64,
+    side_field, snapshot_block_position, snapshots_in, union_record_field,
 };
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
@@ -97,6 +98,7 @@ impl PerplHistoricalSource {
         let seed_position = seed_snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.chain_position);
+        let seed_timestamp_ns = seed_snapshot.as_ref().map(|snapshot| snapshot.timestamp_ns);
         let snapshot_start_ns = seed_snapshot
             .as_ref()
             .map(|snapshot| snapshot.timestamp_ns)
@@ -104,10 +106,14 @@ impl PerplHistoricalSource {
         let event_start_ns = replay_incremental_start_ns(seed_position, snapshot_start_ns);
 
         let mut local_state = PerplReplayState::default();
-        let state = match continuation {
-            Some(state) => state.book::<PerplReplayState>(),
-            None => &mut local_state,
+        let mut local_delivered = None;
+        let (state, delivered) = match continuation {
+            Some(state) => state.state::<PerplReplayState>(),
+            None => (&mut local_state, &mut local_delivered),
         };
+        if !continuing {
+            *delivered = seed_position;
+        }
         let book = &mut state.book;
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
@@ -151,11 +157,44 @@ impl PerplHistoricalSource {
             event_read_start,
             raw_events.len().saturating_sub(raw_events_before),
         );
-        packets.extend(collect_packets(
+        // The recorder's later snapshots, delivered where live publishes them.
+        // They leave the replay book alone, as live's recorder never resets
+        // from its own snapshot, so a parser that drifts shows as resyncs.
+        let snapshots = snapshots_in(
+            &market_data_partition_root(market_data_root, "orderbook_snapshots", market.id),
+            if continuing {
+                start_ns_i64
+            } else {
+                snapshot_start_ns
+            },
+            end_ns_i64.saturating_add(SNAPSHOT_LAG_NS),
+            read_snapshot_file,
+            |(snapshot, _)| snapshot.timestamp_ns,
+        )?;
+        let snapshots = block_snapshots(snapshots, |snapshot, position| {
+            snapshot.chain_position = Some(position);
+        })
+        .into_iter()
+        .filter(|snapshot| seed_timestamp_ns.is_none_or(|seed| snapshot.timestamp_ns > seed))
+        .collect();
+        packets.extend(collect_packets_with_snapshots(
             raw_events,
+            snapshots,
+            end_ns_i64,
+            delivered,
             |event| event.timestamp_ns,
-            i64::MAX,
+            |event| {
+                event.chain_position.or_else(|| {
+                    event
+                        .blockchain_attrs
+                        .as_ref()
+                        .map(ChainPosition::from_attrs)
+                })
+            },
             |event| book.apply_to_updates(event, instrument.clone()),
+            |snapshot| {
+                PerplOrderBookState::default().apply_to_updates(snapshot, instrument.clone())
+            },
             #[cfg(feature = "profiling")]
             profile.as_deref_mut(),
         )?);
@@ -660,29 +699,41 @@ fn read_latest_snapshot_file(
     target_ns: i64,
     latest: &mut Option<PerplRawEvent>,
 ) -> Result<()> {
+    for (snapshot, _) in read_snapshot_file(path)? {
+        if snapshot.timestamp_ns < start_ns {
+            continue;
+        }
+        if snapshot.timestamp_ns > target_ns {
+            break;
+        }
+        *latest = Some(snapshot);
+    }
+    Ok(())
+}
+
+/// Every snapshot in one archive file, in file (time) order, with the block it
+/// is valid as of if it says.
+fn read_snapshot_file(path: &Path) -> Result<Vec<(PerplRawEvent, Option<ChainPosition>)>> {
     let file = File::open(path).with_context(|| format!("failed to open {}", path.display()))?;
     let reader = Reader::new(file).with_context(|| format!("failed to read {}", path.display()))?;
+    let mut snapshots = Vec::new();
     for value in reader {
         let value = value.with_context(|| format!("failed to decode {}", path.display()))?;
         let fields = record_fields(&value)?;
-        let timestamp_ns = long_field(fields, "snapshotTimestampNs")?;
-        if timestamp_ns < start_ns {
-            continue;
-        }
-        if timestamp_ns > target_ns {
-            break;
-        }
-        *latest = Some(PerplRawEvent {
-            timestamp_ns,
-            blockchain_attrs: None,
-            chain_position: optional_chain_position(fields)?,
-            kind: PerplRawEventKind::Snapshot {
-                bids: snapshot_orders(array_field(fields, "bids")?, Side::Buy)?,
-                asks: snapshot_orders(array_field(fields, "asks")?, Side::Sell)?,
+        snapshots.push((
+            PerplRawEvent {
+                timestamp_ns: long_field(fields, "snapshotTimestampNs")?,
+                blockchain_attrs: None,
+                chain_position: optional_chain_position(fields)?,
+                kind: PerplRawEventKind::Snapshot {
+                    bids: snapshot_orders(array_field(fields, "bids")?, Side::Buy)?,
+                    asks: snapshot_orders(array_field(fields, "asks")?, Side::Sell)?,
+                },
             },
-        });
+            snapshot_block_position(fields)?,
+        ));
     }
-    Ok(())
+    Ok(snapshots)
 }
 
 fn snapshot_orders(values: &[AvroValue], side: Side) -> Result<Vec<PerplOrder>> {

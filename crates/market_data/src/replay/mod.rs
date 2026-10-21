@@ -46,13 +46,18 @@ use okx::OkxHistoricalSource;
 use perpl::PerplHistoricalSource;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 #[cfg(feature = "profiling")]
 use std::fmt::Write as _;
 #[cfg(feature = "profiling")]
 use std::time::{Duration, Instant};
-use std::{env, path::PathBuf, thread};
+use std::{
+    env,
+    path::{Path, PathBuf},
+    thread,
+};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord)]
 struct ChainPosition {
     block_number: u64,
     log_index: u64,
@@ -72,6 +77,11 @@ impl ChainPosition {
 }
 
 const SNAPSHOT_INCREMENTAL_LOOKBACK_NS: i64 = 10 * 1_000_000_000;
+
+/// How far past a window's end a windowed replay looks for a recorder snapshot
+/// whose block falls inside the window, in case its timestamp trails its
+/// block. One trailing further is dropped rather than delivered out of place.
+pub(crate) const SNAPSHOT_LAG_NS: i64 = 60 * 1_000_000_000;
 
 pub(crate) fn canonical_market_data_config_path(file_name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -855,6 +865,128 @@ impl HistoricalReplayRun {
 ///
 /// Iteration stops after processing the first packet whose timestamp reaches or exceeds `end_ns`,
 /// matching the way each exchange reader trims its tail.
+/// The snapshots in the `partition` files that were taken in
+/// `start_ns..end_ns`, oldest first. A restart can re-cut a window, so two
+/// files may hold the same snapshot; each is kept once.
+pub(crate) fn snapshots_in<S>(
+    partition: &Path,
+    start_ns: i64,
+    end_ns: i64,
+    read: impl Fn(&Path) -> Result<Vec<S>>,
+    timestamp_ns: impl Fn(&S) -> i64,
+) -> Result<Vec<S>> {
+    let mut snapshots = BTreeMap::new();
+    for path in crate::avro_files::discover_avro_files(partition, start_ns, end_ns)? {
+        for snapshot in read(&path)? {
+            let at = timestamp_ns(&snapshot);
+            if (start_ns..end_ns).contains(&at) {
+                snapshots.entry(at).or_insert(snapshot);
+            }
+        }
+    }
+    Ok(snapshots.into_values().collect())
+}
+
+/// [`collect_packets`] for `events`, with the recorder's `snapshots` each
+/// delivered as its own packet after the events it reflects, where live
+/// publishes it. Placement is by chain position: a snapshot belongs to this
+/// window if its position is within the window's events, or, past them, if it
+/// was taken before `window_end_ns`; one at or before `delivered` was already
+/// delivered or is behind the stream. A snapshot or event without a position
+/// falls back to timestamps. `delivered` advances past what this returns.
+#[allow(clippy::too_many_arguments)]
+fn collect_packets_with_snapshots<E>(
+    events: Vec<E>,
+    mut snapshots: Vec<E>,
+    window_end_ns: i64,
+    delivered: &mut Option<ChainPosition>,
+    timestamp_of: impl Fn(&E) -> i64 + Copy,
+    position_of: impl Fn(&E) -> Option<ChainPosition>,
+    mut apply: impl FnMut(E) -> Result<Vec<MarketDataUpdate>>,
+    mut snapshot_updates: impl FnMut(E) -> Result<Vec<MarketDataUpdate>>,
+    #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
+) -> Result<Vec<MarketDataPacket>> {
+    let last_event = events.iter().filter_map(&position_of).max();
+    snapshots.retain(|snapshot| match position_of(snapshot) {
+        Some(position) => {
+            delivered.is_none_or(|delivered| position > delivered)
+                && (last_event.is_some_and(|last| position <= last)
+                    || timestamp_of(snapshot) < window_end_ns)
+        }
+        None => timestamp_of(snapshot) < window_end_ns,
+    });
+    snapshots.sort_by_key(|snapshot| (position_of(snapshot), timestamp_of(snapshot)));
+    *delivered = [*delivered, last_event]
+        .into_iter()
+        .chain(snapshots.iter().map(&position_of))
+        .flatten()
+        .max();
+
+    let reflects = |snapshot: &E, event: &E| match (position_of(snapshot), position_of(event)) {
+        (Some(snapshot), Some(event)) => !event.is_after(snapshot),
+        _ => timestamp_of(event) < timestamp_of(snapshot),
+    };
+    let mut packets = Vec::new();
+    let mut events = events.into_iter().peekable();
+    let mut last_timestamp = i64::MIN;
+    for snapshot in snapshots {
+        let mut before = Vec::new();
+        while let Some(event) = events.next_if(|event| reflects(&snapshot, event)) {
+            before.push(event);
+        }
+        if let Some(event) = before.last() {
+            last_timestamp = timestamp_of(event);
+        }
+        packets.extend(collect_packets(
+            before,
+            timestamp_of,
+            i64::MAX,
+            &mut apply,
+            #[cfg(feature = "profiling")]
+            profile.as_deref_mut(),
+        )?);
+        let next_timestamp = events.peek().map_or(i64::MAX, timestamp_of);
+        let delivered_at =
+            delivery_timestamp(timestamp_of(&snapshot), last_timestamp, next_timestamp);
+        let updates = snapshot_updates(snapshot)?;
+        if !updates.is_empty() {
+            packets.push(delivered_packet(updates, delivered_at)?);
+        }
+    }
+    packets.extend(collect_packets(
+        events.collect(),
+        timestamp_of,
+        i64::MAX,
+        &mut apply,
+        #[cfg(feature = "profiling")]
+        profile.as_deref_mut(),
+    )?);
+    Ok(packets)
+}
+
+/// When to deliver a snapshot stamped `timestamp_ns` that falls between
+/// records stamped `previous_ns` and `next_ns`: at its own time if that lies
+/// between them, else at the nearer bound, so replay time never runs
+/// backwards. An older recorder stamped the minute on a book a few seconds
+/// behind it, so its snapshot is delivered at the next record's time.
+pub(crate) fn delivery_timestamp(timestamp_ns: i64, previous_ns: i64, next_ns: i64) -> i64 {
+    timestamp_ns.min(next_ns).max(previous_ns)
+}
+
+/// `updates` as one packet delivered at `timestamp_ns`.
+pub(crate) fn delivered_packet(
+    updates: Vec<MarketDataUpdate>,
+    timestamp_ns: i64,
+) -> Result<MarketDataPacket> {
+    let timestamp = Timestamp::try_from(timestamp_ns).context("snapshot timestamp is negative")?;
+    Ok(MarketDataPacket::new(
+        updates
+            .into_iter()
+            .map(|update| update.delivered_at(timestamp))
+            .collect(),
+    ))
+}
+
 pub(crate) fn collect_packets<E, T, F>(
     events: Vec<E>,
     timestamp_of: T,
@@ -923,6 +1055,37 @@ fn optional_chain_position(fields: &[(String, AvroValue)]) -> Result<Option<Chai
             .context("lastBlockNumber must be non-negative")?,
         log_index: u64::try_from(log_index).context("lastLogIndex must be non-negative")?,
     }))
+}
+
+/// Where an archived snapshot belongs among the records after seeding: after
+/// every record in the block it is valid as of, which the shared on-chain
+/// recorder writes as `snapshotBlockNumber`. Older recorders wrote only the
+/// position of a resting order or of the last record applied, which can trail
+/// the snapshot's contents, so their snapshots are not delivered after seeding.
+fn snapshot_block_position(fields: &[(String, AvroValue)]) -> Result<Option<ChainPosition>> {
+    optional_long_field(fields, "snapshotBlockNumber")?
+        .map(|block_number| {
+            Ok(ChainPosition {
+                block_number: u64::try_from(block_number)
+                    .context("snapshotBlockNumber must be non-negative")?,
+                log_index: u64::MAX,
+            })
+        })
+        .transpose()
+}
+
+/// The snapshots that say which block they are valid as of, placed there.
+fn block_snapshots<E>(
+    snapshots: Vec<(E, Option<ChainPosition>)>,
+    mut place: impl FnMut(&mut E, ChainPosition),
+) -> Vec<E> {
+    snapshots
+        .into_iter()
+        .filter_map(|(mut snapshot, position)| {
+            place(&mut snapshot, position?);
+            Some(snapshot)
+        })
+        .collect()
 }
 
 fn is_after_seed_position(
@@ -1099,6 +1262,118 @@ fn scaled_decimal_to_f64(value: &BigInt, scale: i32) -> Result<f64> {
 mod tests {
     use super::*;
     use algo_mm_feed::TradeUpdate;
+
+    /// Recorder snapshots are placed by chain position, each as its own packet
+    /// after the records through its block, at a time between its neighbours.
+    /// A window takes one inside its records even if stamped after the
+    /// window's end, defers one past its records stamped after the end, and
+    /// skips one already delivered.
+    #[test]
+    fn snapshots_are_placed_by_chain_position_across_windows() {
+        struct Raw {
+            ts: i64,
+            block: u64,
+            snapshot: bool,
+        }
+        let raw = |ts, block, snapshot| Raw {
+            ts,
+            block,
+            snapshot,
+        };
+        let update = |raw: Raw| -> Result<Vec<MarketDataUpdate>> {
+            Ok(vec![if raw.snapshot {
+                MarketDataUpdate::kuru_order_book_snapshot(algo_mm_engine::BookSnapshot::new(
+                    raw.ts as u64,
+                    "EX.A",
+                    Vec::<algo_mm_feed::FeedBookLevel>::new(),
+                    Vec::<algo_mm_feed::FeedBookLevel>::new(),
+                ))
+            } else {
+                MarketDataUpdate::trade_update(
+                    "EX.A",
+                    TradeUpdate::new(raw.ts as u64, Side::Buy, raw.block as f64, 1.0),
+                )
+            }])
+        };
+        let position = |raw: &Raw| {
+            Some(ChainPosition {
+                block_number: raw.block,
+                log_index: if raw.snapshot { u64::MAX } else { 0 },
+            })
+        };
+        let summary = |packets: Vec<MarketDataPacket>| {
+            packets
+                .iter()
+                .map(|packet| {
+                    let update = &packet.updates()[0];
+                    (update.timestamp(), update.as_book_snapshot().is_some())
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut delivered = None;
+
+        // The snapshot through block 2 was stamped at 100, after the window
+        // and after block 3's record: it goes between blocks 2 and 3, at 99.
+        // The one through block 3, stamped at 120, waits for the next window.
+        let first = collect_packets_with_snapshots(
+            vec![raw(10, 1, false), raw(95, 2, false), raw(99, 3, false)],
+            vec![raw(100, 2, true), raw(120, 3, true)],
+            100,
+            &mut delivered,
+            |raw| raw.ts,
+            position,
+            update,
+            update,
+            #[cfg(feature = "profiling")]
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            summary(first),
+            vec![(10, false), (95, false), (99, true), (99, false)]
+        );
+
+        // The next window lists the first snapshot again but skips it.
+        let second = collect_packets_with_snapshots(
+            vec![raw(130, 4, false)],
+            vec![raw(100, 2, true), raw(120, 3, true)],
+            200,
+            &mut delivered,
+            |raw| raw.ts,
+            position,
+            update,
+            update,
+            #[cfg(feature = "profiling")]
+            None,
+        )
+        .unwrap();
+        assert_eq!(summary(second), vec![(120, true), (130, false)]);
+    }
+
+    /// Only a snapshot that names the block it is valid as of is delivered
+    /// after seeding; an older one's `lastBlockNumber` is not enough.
+    #[test]
+    fn only_snapshots_that_name_their_block_are_delivered() {
+        let through_7 = ChainPosition {
+            block_number: 7,
+            log_index: u64::MAX,
+        };
+        let named = vec![(
+            "snapshotBlockNumber".to_string(),
+            AvroValue::Union(1, Box::new(AvroValue::Long(7))),
+        )];
+        let older = vec![("lastBlockNumber".to_string(), AvroValue::Long(7))];
+        assert_eq!(snapshot_block_position(&named).unwrap(), Some(through_7));
+        assert_eq!(snapshot_block_position(&older).unwrap(), None);
+
+        let mut placed = Vec::new();
+        let kept = block_snapshots(
+            vec![("named", Some(through_7)), ("older", None)],
+            |_, position| placed.push(position),
+        );
+        assert_eq!(kept, vec!["named"]);
+        assert_eq!(placed, vec![through_7]);
+    }
 
     #[test]
     fn collect_packets_groups_same_timestamp_events() {

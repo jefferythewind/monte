@@ -854,6 +854,18 @@ impl MarketDataUpdate {
         &self.header.instrument
     }
 
+    /// The same update delivered at `timestamp_ns`, for a replayed recorder
+    /// snapshot stamped later than the records that follow it.
+    pub fn delivered_at(mut self, timestamp_ns: Timestamp) -> Self {
+        self.header.timestamp_ns = timestamp_ns;
+        if let MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) =
+            &mut self.payload
+        {
+            snapshot.timestamp = timestamp_ns;
+        }
+        self
+    }
+
     pub fn as_book_snapshot(&self) -> Option<&BookSnapshot> {
         match &self.payload {
             MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {

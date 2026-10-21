@@ -13,12 +13,15 @@ use std::{
 };
 
 use self::{
-    files::{latest_snapshot, read_order_events},
+    files::{latest_snapshot, read_order_events, snapshots_between},
     state::DrakeOrderBookState,
+};
+use super::{
+    ChainPosition, SNAPSHOT_LAG_NS, canonical_market_data_config_path,
+    collect_packets_with_snapshots, is_after_seed_position,
 };
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
-use super::{canonical_market_data_config_path, collect_packets, is_after_seed_position};
 
 pub(crate) struct DrakeHistoricalSource {
     markets: Vec<DrakeMarketConfig>,
@@ -76,16 +79,21 @@ impl DrakeHistoricalSource {
         let seed_position = seed_snapshot
             .as_ref()
             .and_then(|snapshot| snapshot.chain_position);
+        let seed_timestamp_ns = seed_snapshot.as_ref().map(|snapshot| snapshot.timestamp_ns);
         let event_start_ns = seed_snapshot
             .as_ref()
             .map(|snapshot| snapshot.timestamp_ns)
             .unwrap_or(start_ns_i64);
 
         let mut local_state = DrakeOrderBookState::default();
-        let book = match continuation {
-            Some(state) => state.book::<DrakeOrderBookState>(),
-            None => &mut local_state,
+        let mut local_delivered = None;
+        let (book, delivered) = match continuation {
+            Some(state) => state.state::<DrakeOrderBookState>(),
+            None => (&mut local_state, &mut local_delivered),
         };
+        if !continuing {
+            *delivered = seed_position;
+        }
         let mut packets = Vec::new();
         #[cfg(feature = "profiling")]
         let seed_normalize_start = replay_profile_start(profile.as_deref());
@@ -125,11 +133,40 @@ impl DrakeHistoricalSource {
             event_read_start,
             raw_events.len().saturating_sub(raw_events_before),
         );
-        packets.extend(collect_packets(
+        // The recorder's later snapshots, delivered where live publishes them.
+        // They leave the replay book alone, as live's recorder never resets
+        // from its own snapshot, so a parser that drifts shows as resyncs.
+        let snapshots = snapshots_between(
+            market_data_root,
+            market.id,
+            if continuing {
+                start_ns_i64
+            } else {
+                event_start_ns
+            },
+            end_ns_i64.saturating_add(SNAPSHOT_LAG_NS),
+        )?
+        .into_iter()
+        .filter(|snapshot| seed_timestamp_ns.is_none_or(|seed| snapshot.timestamp_ns > seed))
+        .collect();
+        packets.extend(collect_packets_with_snapshots(
             raw_events,
+            snapshots,
+            end_ns_i64,
+            delivered,
             |event| event.timestamp_ns,
-            i64::MAX,
+            |event| {
+                event.chain_position.or_else(|| {
+                    event
+                        .blockchain_attrs
+                        .as_ref()
+                        .map(ChainPosition::from_attrs)
+                })
+            },
             |event| book.apply_to_updates(event, instrument.clone()),
+            |snapshot| {
+                DrakeOrderBookState::default().apply_to_updates(snapshot, instrument.clone())
+            },
             #[cfg(feature = "profiling")]
             profile.as_deref_mut(),
         )?);
