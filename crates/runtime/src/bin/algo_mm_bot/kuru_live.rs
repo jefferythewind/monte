@@ -3,8 +3,10 @@
 use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
 
-type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
-pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
+/// The limits guard is outermost, so it sees a whole batch before the safety
+/// venue or Kuru, which sends each side on its own, sends any of it.
+pub(super) type KuruLiveVenue =
+    GuardedExecutionVenue<KuruLiveSafetyVenue<KuruAsyncExecutionClient>>;
 
 /// Kuru sends are confirmed within a block or two, so a short grace is enough.
 const KURU_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -79,7 +81,8 @@ fn kuru_protocol_live_runtime(
     algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
     let params = params(&tx_client, &market)?;
     let onchain_client = KuruAsyncExecutionClient::new(tx_client, params);
-    let runner = build_guarded_kuru_runner_with_prod_strategy_id(
+    let limits = build_kuru_execution_limits(&config.venue)?;
+    let runner = build_kuru_runner_with_prod_strategy_id(
         config,
         onchain_client,
         sink,
@@ -88,7 +91,7 @@ fn kuru_protocol_live_runtime(
     )?;
     let runner = StrategyRunner::new(
         runner.engine,
-        KuruLiveSafetyVenue::new(runner.venue),
+        GuardedExecutionVenue::new(KuruLiveSafetyVenue::new(runner.venue), "Kuru", limits),
         runner.post_trade_sink,
     );
     LiveRuntime::new(runner, config, KURU_SHUTDOWN_GRACE)
@@ -104,7 +107,7 @@ impl LiveVenue for KuruLiveVenue {
         runner: &mut LiveRunner<Self>,
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
-        runner.venue.apply_market_data_packet(packet);
+        runner.venue.inner_mut().apply_market_data_packet(packet);
         process_kuru_market_data_order_fills(runner, packet)
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }

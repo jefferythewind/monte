@@ -6,8 +6,8 @@ use algo_mm_engine::{
 };
 use algo_mm_execution::{
     BatchSendError, CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionError,
-    ExecutionVenue, OrderEvent, OrderManager, OrderRequest, SubmitOrderRequest,
-    TimedActionLifecycle, TimedOrderEvent, split_replaces,
+    ExecutionVenue, GuardedExecutionVenue, OrderEvent, OrderManager, OrderRequest,
+    SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, split_replaces,
 };
 use algo_mm_market_data::live_consume::{
     EnvelopeMeta, NatsClient, market_data_subject_for_instrument, parse_market_data_envelope,
@@ -16,8 +16,9 @@ use algo_mm_market_data::live_publish::nats_addr_from_url;
 use algo_mm_post_trade::{ActionRecord, ActionType};
 use algo_mm_runtime::{
     RuntimeBuildError, RuntimePostTradeSink, build_guarded_kuru_runner_with_prod_strategy_id,
-    build_kuru_market, build_strategy_engine_with_prod_strategy_id, kuru2_account_id,
-    open_post_trade_sink, process_kuru_market_data_order_fills,
+    build_kuru_execution_limits, build_kuru_market, build_kuru_runner_with_prod_strategy_id,
+    build_strategy_engine_with_prod_strategy_id, kuru2_account_id, open_post_trade_sink,
+    process_kuru_market_data_order_fills,
 };
 use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
@@ -26,9 +27,9 @@ use algo_mm_strategy::{
 };
 use algo_mm_venues::kuru::v2::{Kuru2Gas, fetch_kuru2_params};
 use algo_mm_venues::kuru::{
-    GuardedKuruExecutionClient, KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError,
-    KuruExecutionClient, KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest,
-    KuruMarket, KuruOrderBookParams, KuruOrderEvent, KuruProtocol, KuruRpcTransactionClient,
+    KuruAsyncExecutionClient, KuruCancelOrderRequest, KuruClientError, KuruExecutionClient,
+    KuruExecutionVenue, KuruIocOrderRequest, KuruLimitOrderRequest, KuruMarket,
+    KuruOrderBookParams, KuruOrderEvent, KuruProtocol, KuruRpcTransactionClient,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

@@ -871,114 +871,6 @@ pub trait KuruExecutionClient {
     fn on_venue_orders_gone(&mut self, _venue_order_ids: &[VenueOrderId]) {}
 }
 
-/// Kuru's per-order caps; the check itself is shared with every live venue.
-pub type KuruExecutionLimits = algo_mm_execution::ExecutionLimits;
-
-pub struct GuardedKuruExecutionClient<C> {
-    inner: C,
-    limits: KuruExecutionLimits,
-}
-
-impl<C> GuardedKuruExecutionClient<C> {
-    pub fn new(inner: C, limits: KuruExecutionLimits) -> Self {
-        Self { inner, limits }
-    }
-
-    pub fn limits(&self) -> KuruExecutionLimits {
-        self.limits
-    }
-
-    pub fn inner(&self) -> &C {
-        &self.inner
-    }
-
-    pub fn inner_mut(&mut self) -> &mut C {
-        &mut self.inner
-    }
-
-    pub fn into_inner(self) -> C {
-        self.inner
-    }
-
-    fn check_order(
-        &self,
-        action: &str,
-        internal_order_id: &InternalOrderId,
-        price: f64,
-        base_quantity: f64,
-    ) -> Result<(), KuruClientError> {
-        self.limits
-            .check("Kuru", action, internal_order_id, price, base_quantity)
-            .map_err(KuruClientError::new)
-    }
-}
-
-impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<C> {
-    fn submit_limit(&mut self, request: KuruLimitOrderRequest) -> Result<(), KuruClientError> {
-        self.check_order(
-            "limit submit",
-            &request.internal_order_id,
-            request.price,
-            request.size,
-        )?;
-        self.inner.submit_limit(request)
-    }
-
-    fn submit_ioc(&mut self, request: KuruIocOrderRequest) -> Result<(), KuruClientError> {
-        self.check_order(
-            "IOC submit",
-            &request.internal_order_id,
-            request.limit_price,
-            request.base_quantity,
-        )?;
-        self.inner.submit_ioc(request)
-    }
-
-    fn cancel_order(&mut self, request: KuruCancelOrderRequest) -> Result<(), KuruClientError> {
-        self.inner.cancel_order(request)
-    }
-
-    fn batch_update(
-        &mut self,
-        cancels: Vec<KuruCancelOrderRequest>,
-        submits: Vec<KuruLimitOrderRequest>,
-    ) -> Result<(), BatchSendError<KuruClientError>> {
-        for submit in &submits {
-            self.check_order(
-                "limit submit",
-                &submit.internal_order_id,
-                submit.price,
-                submit.size,
-            )?;
-        }
-        self.inner.batch_update(cancels, submits)
-    }
-
-    fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
-        self.inner.poll_events()
-    }
-
-    fn poll_events_with_timing(&mut self) -> Vec<TimedKuruOrderEvent> {
-        self.inner.poll_events_with_timing()
-    }
-
-    fn defers_action_records_until_timing(&self) -> bool {
-        self.inner.defers_action_records_until_timing()
-    }
-
-    fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
-        self.inner.poll_action_lifecycle_timestamps()
-    }
-
-    fn check_health(&mut self) -> Result<(), KuruClientError> {
-        self.inner.check_health()
-    }
-
-    fn on_venue_orders_gone(&mut self, venue_order_ids: &[VenueOrderId]) {
-        self.inner.on_venue_orders_gone(venue_order_ids)
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct KuruOrderBookParams {
     pub price_precision: u64,
@@ -2950,6 +2842,8 @@ mod tests {
         calls: Vec<KuruCall>,
         events: VecDeque<KuruOrderEvent>,
         next_error: Option<KuruClientError>,
+        /// Fail this batch update, counting from 1.
+        fail_batch: Option<usize>,
         health_error: Option<KuruClientError>,
     }
 
@@ -2981,6 +2875,14 @@ mod tests {
             submits: Vec<KuruLimitOrderRequest>,
         ) -> Result<(), BatchSendError<KuruClientError>> {
             self.calls.push(KuruCall::BatchUpdate(cancels, submits));
+            let batches = self
+                .calls
+                .iter()
+                .filter(|call| matches!(call, KuruCall::BatchUpdate(..)))
+                .count();
+            if self.fail_batch == Some(batches) {
+                return Err(KuruClientError::new("batch failed").into());
+            }
             self.next_error
                 .take()
                 .map_or(Ok(()), |error| Err(error.into()))
@@ -3189,13 +3091,10 @@ mod tests {
 
     #[test]
     fn failed_second_side_reports_both_ids_from_first_atomic_batch() {
-        let client = GuardedKuruExecutionClient::new(
-            FakeKuruClient::default(),
-            KuruExecutionLimits {
-                max_base_quantity: Some(10.0),
-                max_quote_notional: None,
-            },
-        );
+        let client = FakeKuruClient {
+            fail_batch: Some(2),
+            ..FakeKuruClient::default()
+        };
         let mut venue = KuruExecutionVenue::new(client, market());
         let mut cycle = requote(Side::Buy, true);
         cycle.extend(requote(Side::Sell, true));
@@ -3206,7 +3105,6 @@ mod tests {
                 }
                 OrderRequest::Submit(submit) => {
                     submit.internal_order_id = format!("order-{index}").into();
-                    submit.quantity = if submit.side == Side::Buy { 1.0 } else { 20.0 };
                 }
                 _ => unreachable!(),
             }
@@ -3221,8 +3119,8 @@ mod tests {
             ]
         );
         assert!(matches!(
-            venue.client().inner().calls.as_slice(),
-            [KuruCall::BatchUpdate(_, _)]
+            venue.client().calls.as_slice(),
+            [KuruCall::BatchUpdate(_, _), KuruCall::BatchUpdate(_, _)]
         ));
     }
 
@@ -3264,23 +3162,32 @@ mod tests {
         ));
     }
 
+    /// Kuru sends each side of a batch on its own, so the limits must be
+    /// checked on the whole batch before either side goes out.
     #[test]
-    fn guarded_client_checks_every_batched_submit_before_inner_call() {
-        let market = market();
-        let submit = to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap();
-        let mut client = GuardedKuruExecutionClient::new(
-            FakeKuruClient::default(),
-            KuruExecutionLimits {
-                max_base_quantity: Some(9.0),
+    fn guarded_venue_sends_neither_side_when_one_breaches_a_limit() {
+        let mut venue = algo_mm_execution::GuardedExecutionVenue::new(
+            KuruExecutionVenue::new(FakeKuruClient::default(), market()),
+            "Kuru",
+            algo_mm_execution::ExecutionLimits {
+                max_base_quantity: Some(10.0),
                 max_quote_notional: None,
             },
         );
+        let mut sell = limit_submit(Side::Sell);
+        sell.price = 100.5;
+        sell.quantity = 20.0;
 
-        let error = client.batch_update(Vec::new(), vec![submit]).unwrap_err();
+        let error = venue
+            .send_batch(&[
+                OrderRequest::Submit(limit_submit(Side::Buy)),
+                OrderRequest::Submit(sell),
+            ])
+            .unwrap_err();
 
         assert!(error.error.message().contains("exceeds max_base_quantity"));
         assert!(error.sent_internal_order_ids.is_empty());
-        assert!(client.inner().calls.is_empty());
+        assert!(venue.inner().client().calls.is_empty());
     }
 
     fn replace(side: Side, post_only: bool) -> OrderRequest {
@@ -3377,95 +3284,6 @@ mod tests {
 
         assert!(error.message().contains("does not match Kuru market"));
         assert!(venue.client().calls.is_empty());
-    }
-
-    #[test]
-    fn guarded_client_delegates_order_within_limits() {
-        let market = market();
-        let request = to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap();
-        let mut client = GuardedKuruExecutionClient::new(
-            FakeKuruClient::default(),
-            KuruExecutionLimits {
-                max_base_quantity: Some(10.0),
-                max_quote_notional: Some(1_000.0),
-            },
-        );
-
-        client.submit_limit(request.clone()).unwrap();
-
-        assert_eq!(client.inner().calls, vec![KuruCall::SubmitLimit(request)]);
-    }
-
-    #[test]
-    fn guarded_client_rejects_limit_order_over_quantity_before_inner_call() {
-        let market = market();
-        let request = to_kuru_limit_order(&limit_submit(Side::Buy), &market).unwrap();
-        let mut client = GuardedKuruExecutionClient::new(
-            FakeKuruClient::default(),
-            KuruExecutionLimits {
-                max_base_quantity: Some(9.0),
-                max_quote_notional: Some(1_000.0),
-            },
-        );
-
-        let error = client.submit_limit(request).unwrap_err();
-
-        assert!(error.message().contains("exceeds max_base_quantity"));
-        assert!(client.inner().calls.is_empty());
-    }
-
-    #[test]
-    fn guarded_client_rejects_ioc_order_over_quote_notional_before_inner_call() {
-        let market = market();
-        let request = SubmitOrderRequest {
-            timestamp: 100,
-            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
-            actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
-            side: Side::Buy,
-            order_type: OrderType::Ioc,
-            time_in_force: TimeInForce::Ioc,
-            price: 500.0,
-            quantity: 3.0,
-            post_only: false,
-        };
-        let request = to_kuru_ioc_order(&request, &market).unwrap();
-        let mut client = GuardedKuruExecutionClient::new(
-            FakeKuruClient::default(),
-            KuruExecutionLimits {
-                max_base_quantity: Some(10.0),
-                max_quote_notional: Some(1_000.0),
-            },
-        );
-
-        let error = client.submit_ioc(request).unwrap_err();
-
-        assert!(error.message().contains("exceeds max_quote_notional"));
-        assert!(client.inner().calls.is_empty());
-    }
-
-    #[test]
-    fn guarded_client_delegates_cancels() {
-        let request = KuruCancelOrderRequest {
-            timestamp: 200,
-            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
-            venue_order_id: VenueOrderId::from("11560335"),
-            instrument: InstrumentId::from("KURU.MONUSDC"),
-            market_address: "0xmarket".to_owned(),
-            side: Side::Sell,
-            is_buy: false,
-        };
-        let mut client = GuardedKuruExecutionClient::new(
-            FakeKuruClient::default(),
-            KuruExecutionLimits {
-                max_base_quantity: Some(1.0),
-                max_quote_notional: Some(1.0),
-            },
-        );
-
-        client.cancel_order(request.clone()).unwrap();
-
-        assert_eq!(client.inner().calls, vec![KuruCall::Cancel(request)]);
     }
 
     #[test]

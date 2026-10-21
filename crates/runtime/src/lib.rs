@@ -5,7 +5,8 @@ use algo_mm_engine::{
     MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, TradeOrderUpdate, VenueEventLoop,
 };
 use algo_mm_execution::{
-    CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent,
+    CancelOrderIdentifier, ExecutionLimits, ExecutionVenue, FillLiquidity, GuardedExecutionVenue,
+    LiveOrder, OrderEvent,
 };
 use algo_mm_feed::Feed;
 use algo_mm_post_trade::{
@@ -18,10 +19,10 @@ use algo_mm_strategy::{
     StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
 };
 use algo_mm_venues::kuru::{
-    GuardedKuruExecutionClient, KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest,
-    KuruDepthUpdate, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue, KuruMarket,
-    KuruMarketDataClient, KuruMarketDataClientError, KuruMarketDataError, KuruOrderBookTradeEvent,
-    KuruTradeSideMode, KuruTradeStreamUpdate,
+    KuruBookState, KuruDepthSnapshot, KuruDepthSnapshotRequest, KuruDepthUpdate,
+    KuruExecutionClient, KuruExecutionVenue, KuruMarket, KuruMarketDataClient,
+    KuruMarketDataClientError, KuruMarketDataError, KuruOrderBookTradeEvent, KuruTradeSideMode,
+    KuruTradeStreamUpdate,
 };
 pub mod crystal;
 pub mod wallet_lock;
@@ -529,9 +530,9 @@ pub fn kuru2_account_id(venue: &VenueConfig) -> Result<Option<u64>, RuntimeBuild
 
 pub fn build_kuru_execution_limits(
     venue: &VenueConfig,
-) -> Result<KuruExecutionLimits, RuntimeBuildError> {
+) -> Result<ExecutionLimits, RuntimeBuildError> {
     let venue = ensure_kuru_venue(venue)?;
-    Ok(KuruExecutionLimits {
+    Ok(ExecutionLimits {
         max_base_quantity: optional_venue_positive_numeric_param(venue, "max_order_quantity")?,
         max_quote_notional: optional_venue_positive_numeric_param(
             venue,
@@ -625,7 +626,7 @@ pub fn build_guarded_kuru_runner<C, S>(
     client: C,
     sink: S,
     signal_registry: &SignalRegistry,
-) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
+) -> Result<StrategyRunner<GuardedExecutionVenue<KuruExecutionVenue<C>>, S>, RuntimeBuildError>
 where
     C: KuruExecutionClient,
     S: PostTradeSink,
@@ -639,7 +640,7 @@ pub fn build_guarded_kuru_runner_with_prod_strategy_id<C, S>(
     sink: S,
     signal_registry: &SignalRegistry,
     prod_strategy_id: u64,
-) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
+) -> Result<StrategyRunner<GuardedExecutionVenue<KuruExecutionVenue<C>>, S>, RuntimeBuildError>
 where
     C: KuruExecutionClient,
     S: PostTradeSink,
@@ -648,8 +649,9 @@ where
         build_strategy_engine_with_prod_strategy_id(config, signal_registry, prod_strategy_id)?;
     let market = build_kuru_market(&config.venue)?;
     let limits = build_kuru_execution_limits(&config.venue)?;
-    let client = GuardedKuruExecutionClient::new(client, limits);
-    let venue = KuruExecutionVenue::new(client, market);
+    // Guard the whole venue, not the client: Kuru sends each side of a batch
+    // on its own, so only a venue guard sees the batch before either side.
+    let venue = GuardedExecutionVenue::new(KuruExecutionVenue::new(client, market), "Kuru", limits);
     Ok(StrategyRunner::new(engine, venue, sink))
 }
 
@@ -872,7 +874,7 @@ mod tests {
 
         assert_eq!(
             limits,
-            KuruExecutionLimits {
+            ExecutionLimits {
                 max_base_quantity: Some(0.05),
                 max_quote_notional: Some(250.0),
             }
@@ -939,8 +941,8 @@ mod tests {
 
         assert_eq!(runner.engine.prod_strategy_id, 42);
         assert_eq!(
-            runner.venue.client().limits(),
-            KuruExecutionLimits {
+            runner.venue.limits(),
+            ExecutionLimits {
                 max_base_quantity: Some(0.05),
                 max_quote_notional: Some(250.0),
             }
