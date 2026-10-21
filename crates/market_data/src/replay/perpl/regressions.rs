@@ -158,3 +158,29 @@ fn expiry_reports_the_same_source_event_type_with_and_without_recorded_records()
     );
     assert_eq!(source_event_types(None), expected);
 }
+
+/// A replayed snapshot is the recorder's book snapshot, as live labels it, so
+/// a feed already seeded (a simulation chunk re-seed) resyncs from it rather
+/// than being rebuilt.
+#[test]
+fn snapshot_replays_as_a_recorder_book_snapshot() {
+    let mut book = PerplOrderBookState::default();
+    let updates = book
+        .apply_to_updates(
+            event(
+                9,
+                PerplRawEventKind::Snapshot {
+                    bids: vec![order(1, 100.0, None)],
+                    asks: Vec::new(),
+                },
+            ),
+            InstrumentId::from("PERPL.MONAUSDP"),
+        )
+        .unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(
+        updates[0].header.source_event_type,
+        SourceEventType::Perpl(PerplSourceEventType::OrderBookSnapshot)
+    );
+    assert!(updates[0].is_recorder_book_snapshot());
+}

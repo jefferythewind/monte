@@ -346,12 +346,15 @@ impl PerplOrderBookState {
                     .max()
                     .unwrap_or(0)
                     + 1;
-                Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
-                    timestamp,
-                    instrument,
-                    self.feed_levels(Side::Buy),
-                    self.feed_levels(Side::Sell),
-                ))])
+                // The recorder's own snapshot, labelled as live labels it.
+                Ok(vec![MarketDataUpdate::perpl_order_book_snapshot(
+                    BookSnapshot::new(
+                        timestamp,
+                        instrument,
+                        self.feed_levels(Side::Buy),
+                        self.feed_levels(Side::Sell),
+                    ),
+                )])
             }
             PerplRawEventKind::OrderPlaced(order) => Ok(vec![self.upsert_order(
                 timestamp,
