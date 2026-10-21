@@ -654,7 +654,6 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_time_clock_cycle(
@@ -663,7 +662,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -731,7 +730,6 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_market_data_cycle(
@@ -740,7 +738,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -819,7 +817,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_time_clock_cycle(
@@ -828,7 +825,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(
@@ -913,7 +910,6 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
         let books = self.books();
         let mut cycles = Vec::with_capacity(self.cases.len());
         for case in &mut self.cases {
-            let feeds_valid = case.runner.engine.feeds_valid_in(&self.market_data);
             let cycle = case
                 .runner
                 .on_shared_market_data_cycle(
@@ -922,7 +918,7 @@ impl EventLoopHandler for MultiSimulationReplayHandler {
                     &signal_notifications,
                     &fair_values,
                     &books,
-                    feeds_valid,
+                    &self.market_data,
                 )
                 .map_err(|error| {
                     anyhow!(

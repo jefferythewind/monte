@@ -1,4 +1,7 @@
-use crate::{MarketDataPacket, StrategyEngine, StrategyEngineCycle, StrategyEngineOrderEventCycle};
+use crate::{
+    MarketDataEngine, MarketDataPacket, StrategyEngine, StrategyEngineCycle,
+    StrategyEngineOrderEventCycle,
+};
 use algo_mm_core::{
     ActionLifecycleTimestamps, BookEvent, ClientOrderId, InstrumentId, ResponseLifecycleTimestamps,
     SignalId, Timestamp, wall_timestamp_ns,
@@ -129,7 +132,7 @@ where
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        feeds_valid: bool,
+        shared: &MarketDataEngine,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self.engine.on_shared_market_data_cycle(
             timestamp,
@@ -137,7 +140,7 @@ where
             signal_notifications,
             fair_values,
             books,
-            feeds_valid,
+            shared,
         )?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)
@@ -180,7 +183,7 @@ where
         signal_notifications: &[SignalNotification],
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        feeds_valid: bool,
+        shared: &MarketDataEngine,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self.engine.on_shared_time_clock_cycle(
             timestamp,
@@ -188,7 +191,7 @@ where
             signal_notifications,
             fair_values,
             books,
-            feeds_valid,
+            shared,
         )?;
         self.handle_market_data_cycle_outputs(&cycle)?;
         Ok(cycle)

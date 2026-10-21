@@ -1058,6 +1058,100 @@ fn a_crossed_recorder_feed_stays_invalid_until_an_uncrossed_snapshot() {
     );
 }
 
+/// Strategy simulation runs each strategy against one shared market data
+/// engine. It must see a held feed as crossed just as a strategy with its own
+/// engine does, or a delta that uncrosses the book would let the feed leave
+/// `crossed_feeds` and a later cross cancel everything again.
+#[test]
+fn a_shared_engine_keeps_a_held_feed_crossed_like_an_own_engine() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:kuru2",
+              "type": "Quoter",
+              "valuation": "Midpoint:kuru2",
+              "instrument": "KURU2.TEST",
+              "quantity": 1,
+              "max_position": 10,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            { "id": "Midpoint:kuru2", "type": "Midpoint", "instrument": "KURU2.TEST" }
+          ],
+          "feeds": [{ "instrument": "KURU2.TEST" }],
+          "starting_position": 0,
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let options = RuntimeBuildOptions::new(0.01);
+    let registry = SignalRegistry::with_builtins();
+    let mut own = StrategyEngine::from_config(&config, &options, &registry).unwrap();
+    let mut shared_case = StrategyEngine::from_config(&config, &options, &registry).unwrap();
+    let mut shared =
+        MarketDataEngine::from_signal_configs_and_feeds(&config.signals, &config.feeds, &registry)
+            .unwrap();
+    let kuru2 = InstrumentId::from("KURU2.TEST");
+
+    let snapshot = |timestamp| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
+            BookSnapshot::new(
+                timestamp,
+                "KURU2.TEST",
+                vec![FeedBookLevel::new(100.0, vec![BookOrder::new("bid", 1.0)])],
+                vec![FeedBookLevel::new(101.0, vec![BookOrder::new("ask", 1.0)])],
+            ),
+        ))
+    };
+    // A phantom ask below the bid, then its removal.
+    let phantom = |timestamp, qty_after: f64| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_update(
+            "KURU2.TEST",
+            if qty_after > 0.0 {
+                Kuru2SourceEventType::OrderPlaced
+            } else {
+                Kuru2SourceEventType::OrderRemoved
+            },
+            OrderBookUpdate::new(
+                BookUpdate::new(timestamp, Side::Sell, 99.0, 1.0 - qty_after, qty_after),
+                "phantom",
+                qty_after,
+            ),
+        ))
+    };
+    let mut step = |packet: MarketDataPacket| {
+        let timestamp = packet.timestamp();
+        own.on_market_data_packet(packet.clone()).unwrap();
+        shared.on_packet(packet);
+        let fair_values = shared.signal_snapshots();
+        let books = shared.aggregate_books();
+        shared_case
+            .on_shared_market_data_cycle(timestamp, 0, &[], &fair_values, &books, &shared)
+            .unwrap();
+        shared.on_after_packet();
+        assert_eq!(shared_case.crossed_feeds(), own.crossed_feeds());
+        own.crossed_feeds().contains(&kuru2)
+    };
+
+    assert!(!step(snapshot(1)));
+    assert!(step(phantom(2, 1.0)), "the phantom ask crosses the book");
+    assert!(
+        step(phantom(3, 0.0)),
+        "removing it leaves the feed held, on either engine"
+    );
+    assert!(!step(snapshot(4)), "an uncrossed snapshot releases it");
+}
+
 #[test]
 fn market_data_engine_processes_snapshot_packets() {
     let configs = [SignalConfig {
