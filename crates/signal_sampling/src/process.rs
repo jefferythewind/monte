@@ -110,6 +110,11 @@ pub(crate) fn finish_packet_sampling(
     market_data: &mut MarketDataEngine,
     signal_sampling: &mut SignalSamplingProcess,
 ) {
+    // A packet that changed nothing is not a packet to the samplers either.
+    if market_data.packet_is_quiet() {
+        market_data.on_after_packet();
+        return;
+    }
     run_before_end_of_packet_sampling(market_data, signal_sampling);
 
     #[cfg(feature = "profiling")]

@@ -1019,6 +1019,13 @@ impl MarketDataEngine {
         notifications
     }
 
+    /// Whether the packet being applied changed nothing, every update having
+    /// been a recorder book snapshot matching its feed's book. Its tail does
+    /// nothing, and a caller that observes packets should skip it too.
+    pub fn packet_is_quiet(&self) -> bool {
+        self.packet_change == PacketChange::Unchanged
+    }
+
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
         if self.packet_change == PacketChange::Unchanged {
             return Vec::new();

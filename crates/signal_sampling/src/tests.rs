@@ -722,6 +722,75 @@ fn eop_signal_sampler_relative_mode_uses_last_fired_value() {
     );
 }
 
+/// A recorder snapshot matching the book changes nothing, so it is not a
+/// packet to the samplers: an end-of-packet sampler whose condition always
+/// holds fires on the seed and on a resync, but not on the matching snapshot.
+#[test]
+fn eop_signal_sampler_skips_a_matching_recorder_snapshot() {
+    let json = r#"{
+          "samplers": [
+            {
+              "id": "EOPSignalSampler:mid",
+              "type": "EOPSignalSampler",
+              "input_signal": "Midpoint:mid",
+              "threshold": "Constant:threshold",
+              "mode": "absolute"
+            }
+          ],
+          "signals": [
+            { "id": "Midpoint:mid", "type": "Midpoint", "instrument": "KURU2.MONUSDC" },
+            { "id": "Constant:threshold", "type": "Constant", "value": 5.0 }
+          ],
+          "output_signals": ["Midpoint:mid"],
+          "feeds": [{ "instrument": "KURU2.MONUSDC" }],
+          "start_ts": 0,
+          "end_ts": 1000,
+          "output_format": "csv"
+        }"#;
+    let config = SignalSamplingConfig::from_json(json).unwrap();
+    let mut market_data = MarketDataEngine::from_signal_configs(
+        &config.signals,
+        BTreeSet::from([InstrumentId::from("KURU2.MONUSDC")]),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    let mut signal_sampling = SignalSamplingProcess::new(&config, 0, 1000).unwrap();
+    let snapshot = |timestamp_ns, bid: f64| {
+        MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
+            BookSnapshot::new(
+                timestamp_ns,
+                "KURU2.MONUSDC",
+                vec![FeedBookLevel::new(
+                    bid,
+                    vec![algo_mm_feed::BookOrder::new("1", 1.0)],
+                )],
+                vec![FeedBookLevel::new(
+                    102.0,
+                    vec![algo_mm_feed::BookOrder::new("2", 1.0)],
+                )],
+            ),
+        ))
+    };
+
+    run_sampling_packets_with_event_loop(
+        &config,
+        &mut market_data,
+        &mut signal_sampling,
+        0,
+        1000,
+        vec![
+            snapshot(100, 100.0),
+            snapshot(200, 100.0),
+            snapshot(300, 98.0),
+        ],
+    );
+
+    assert_eq!(
+        signal_sampling.to_csv(),
+        "timestamp,EOPSignalSampler:mid,Midpoint:mid\n100,1,101.000000\n300,1,100.000000\n"
+    );
+}
+
 #[test]
 fn clock_sampler_injects_rows_at_absolute_intervals() {
     let json = r#"{
