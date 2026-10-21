@@ -544,7 +544,9 @@ impl MarketDataEngine {
         }
     }
 
-    fn book_is_crossed(&self, instrument: &InstrumentId) -> bool {
+    /// Whether `instrument`'s book has its best bid above its best ask now,
+    /// whether or not the feed is also held until a snapshot.
+    pub fn book_is_crossed(&self, instrument: &InstrumentId) -> bool {
         self.feeds
             .get(instrument)
             .is_some_and(|feed| feed.is_crossed())
@@ -1173,6 +1175,13 @@ impl MarketDataEngine {
     /// from recorder snapshots.
     pub fn feed_is_crossed(&self, instrument: &InstrumentId) -> bool {
         self.crossed_until_snapshot.contains(instrument) || self.book_is_crossed(instrument)
+    }
+
+    /// Whether `instrument`, a feed built from recorder snapshots, crossed and
+    /// has not had an uncrossed recorder snapshot since. Its book may already
+    /// be uncrossed; it is still invalid.
+    pub fn feed_is_held_until_snapshot(&self, instrument: &InstrumentId) -> bool {
+        self.crossed_until_snapshot.contains(instrument)
     }
 
     pub fn feed_is_stale(&self, instrument: &InstrumentId) -> bool {

@@ -121,8 +121,9 @@ When one of a strategy's feeds becomes crossed, the strategy:
 1. treats the feed as invalid, so no Actor runs;
 2. cancels every open order, recorded with action trigger `crossed_book`;
 3. in live and shadow, logs `live feed <instrument> crossed: best bid <bid>
-   above best ask <ask>; ...` and writes the same as an error to the strategy
-   log.
+   above best ask <ask>; ...`, ending with what releases it (`holding until it
+   uncrosses`, or for an order-by-order feed `holding until a recorder snapshot
+   shows it uncrossed`), and writes the same as an error to the strategy log.
 
 Updates keep being applied. When the feed is valid again depends on the venue:
 
@@ -133,7 +134,8 @@ Updates keep being applied. When the feed is valid again depends on the venue:
   book replaces it (see
   [Recorder snapshots after seeding](#recorder-snapshots-after-seeding)), so a
   book crossed by a lost update recovers within about a minute. A snapshot that
-  is itself crossed keeps the feed invalid.
+  is itself crossed keeps the feed invalid. Meanwhile the feed's status shows
+  `held_until_snapshot`, and `crossed` only while the book itself is.
 - **Level venues**, which get no periodic snapshot: as soon as an update leaves
   the book uncrossed.
 
@@ -183,10 +185,13 @@ seed once as before.
 ## Where validity shows
 
 - **Strategy status** (`strategy.<id>.status`): `feeds_valid`, and a `feeds`
-  list with `valid`, `stale`, and `crossed` per instrument.
-- **Viewer**: a held strategy is badged `crossed`, `stale`, or `unseeded`,
-  naming the feeds holding it; an unseeded ladder is marked rather than shown as
-  a thin book.
+  list with `valid`, `stale`, `crossed` (its book is crossed now), and
+  `held_until_snapshot` (an order-by-order feed that crossed and has not had an
+  uncrossed recorder snapshot since) per instrument.
+- **Viewer**: a held strategy is badged `crossed`, `awaiting snapshot` (held
+  until a recorder snapshot though its book has uncrossed), `stale`, or
+  `unseeded`, naming the feeds holding it; an unseeded ladder is marked rather
+  than shown as a thin book.
 - **Strategy log** (the viewer's log pane and the strategy log file): going
   stale or crossed is an `ERROR` line, becoming fresh or uncrossed an `INFO`
   line. "Errors only" hides the `INFO` lines.

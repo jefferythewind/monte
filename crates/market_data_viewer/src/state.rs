@@ -316,6 +316,8 @@ pub(crate) struct ViewerStrategyFeed {
     pub(crate) stale: bool,
     #[serde(default)]
     pub(crate) crossed: bool,
+    #[serde(default)]
+    pub(crate) held_until_snapshot: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

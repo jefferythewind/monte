@@ -1013,6 +1013,10 @@ fn a_crossed_recorder_feed_stays_invalid_until_an_uncrossed_snapshot() {
     );
     apply(&mut engine, phantom(3, 0.0));
     assert_eq!(held(&engine), (true, true), "removing it is not enough");
+    assert!(
+        !engine.book_is_crossed(&kuru2) && engine.feed_is_held_until_snapshot(&kuru2),
+        "status shows the book uncrossed but the feed held"
+    );
     apply(&mut engine, snapshot(4, 98.0));
     assert_eq!(
         held(&engine),
@@ -1025,6 +1029,7 @@ fn a_crossed_recorder_feed_stays_invalid_until_an_uncrossed_snapshot() {
         (false, false),
         "an uncrossed snapshot releases it"
     );
+    assert!(!engine.feed_is_held_until_snapshot(&kuru2));
 
     // A snapshot that matches the book releases it too: what matters is an
     // uncrossed book, not a change.

@@ -1087,6 +1087,9 @@ enum FeedCrossChange {
         instrument: InstrumentId,
         bid: f64,
         ask: f64,
+        /// An order-by-order feed, held until a recorder snapshot shows it
+        /// uncrossed rather than until an update uncrosses it.
+        until_snapshot: bool,
     },
     Uncrossed {
         instrument: InstrumentId,
@@ -1100,8 +1103,14 @@ impl FeedCrossChange {
                 instrument,
                 bid,
                 ask,
+                until_snapshot,
             } => format!(
-                "feed {instrument} crossed: best bid {bid} above best ask {ask}; cancelling open orders and holding until it uncrosses"
+                "feed {instrument} crossed: best bid {bid} above best ask {ask}; cancelling open orders and holding until {}",
+                if *until_snapshot {
+                    "a recorder snapshot shows it uncrossed"
+                } else {
+                    "it uncrosses"
+                }
             ),
             Self::Uncrossed { instrument } => format!("feed {instrument} uncrossed"),
         }
@@ -1126,6 +1135,7 @@ fn feed_cross_changes(
             instrument: instrument.clone(),
             bid: feed.best_bid().map_or(f64::NAN, |level| level.price),
             ask: feed.best_ask().map_or(f64::NAN, |level| level.price),
+            until_snapshot: engine.market_data.feed_is_held_until_snapshot(instrument),
         }
     });
     let uncrossed = before
@@ -1817,16 +1827,21 @@ mod tests {
 
     #[test]
     fn feed_cross_changes_name_the_crossed_prices() {
-        let crossed = FeedCrossChange::Crossed {
+        let crossed = |until_snapshot| FeedCrossChange::Crossed {
             instrument: InstrumentId::from("CRYSTAL.MONUSDC"),
             bid: 0.021685,
             ask: 0.021556,
+            until_snapshot,
         };
         assert_eq!(
-            crossed.message(),
+            crossed(false).message(),
             "feed CRYSTAL.MONUSDC crossed: best bid 0.021685 above best ask 0.021556; cancelling open orders and holding until it uncrosses"
         );
-        assert!(crossed.is_crossed());
+        assert_eq!(
+            crossed(true).message(),
+            "feed CRYSTAL.MONUSDC crossed: best bid 0.021685 above best ask 0.021556; cancelling open orders and holding until a recorder snapshot shows it uncrossed"
+        );
+        assert!(crossed(true).is_crossed());
         assert_eq!(
             FeedCrossChange::Uncrossed {
                 instrument: InstrumentId::from("CRYSTAL.MONUSDC")

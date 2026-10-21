@@ -306,16 +306,25 @@ function renderStrategyRow(strategy) {
     ? escapeHtml(formatMaybeNumber(strategy.fair_value))
     : `<span class="muted" title="PnL mark invalid">invalid</span>`;
   // A strategy holds every Actor while any of its feeds is invalid: not yet
-  // seeded, stale (its data arriving too old), or crossed (best bid above best
-  // ask). Name the feeds holding it.
+  // seeded, stale (its data arriving too old), crossed (best bid above best
+  // ask), or an order-by-order feed that crossed and is held until a recorder
+  // snapshot shows it uncrossed. Name the feeds holding it.
   const crossedFeeds = (strategy.feeds || []).filter(feed => feed.crossed === true).map(feed => feed.instrument);
+  const heldFeeds = (strategy.feeds || [])
+    .filter(feed => feed.held_until_snapshot === true && feed.crossed !== true)
+    .map(feed => feed.instrument);
+  const crossedUntil = (strategy.feeds || []).some(feed => feed.crossed === true && feed.held_until_snapshot === true)
+    ? "a recorder snapshot shows it uncrossed"
+    : "it uncrosses";
   const staleFeeds = (strategy.feeds || []).filter(feed => feed.stale === true).map(feed => feed.instrument);
   const unseededFeeds = (strategy.feeds || [])
-    .filter(feed => feed.valid === false && feed.stale !== true && feed.crossed !== true)
+    .filter(feed => feed.valid === false && feed.stale !== true && feed.crossed !== true && feed.held_until_snapshot !== true)
     .map(feed => feed.instrument);
   const feedsBadge = strategy.feeds_valid === false
     ? crossedFeeds.length > 0
-      ? `<span class="mode-badge warn" title="Best bid above best ask on ${escapeHtml(crossedFeeds.join(", "))}; orders cancelled until it uncrosses">crossed</span>`
+      ? `<span class="mode-badge warn" title="Best bid above best ask on ${escapeHtml(crossedFeeds.join(", "))}; orders cancelled until ${crossedUntil}">crossed</span>`
+      : heldFeeds.length > 0
+      ? `<span class="mode-badge warn" title="Crossed on ${escapeHtml(heldFeeds.join(", "))}, now uncrossed; held until a recorder snapshot shows it uncrossed">awaiting snapshot</span>`
       : staleFeeds.length > 0
       ? `<span class="mode-badge warn" title="Data arriving too old on ${escapeHtml(staleFeeds.join(", "))}; orders cancelled until it is fresh">stale</span>`
       : `<span class="mode-badge warn" title="Waiting for a snapshot on ${escapeHtml(unseededFeeds.join(", ") || "a feed")}">unseeded</span>`
