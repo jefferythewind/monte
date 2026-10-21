@@ -833,10 +833,18 @@ fn recorder_snapshots_resync_a_seeded_book_only_when_it_differs() {
 
     assert_eq!(engine.on_packet(recorder(3, 98.0)).len(), 1);
     assert!(!tail(&mut engine).is_empty());
-    assert_eq!(engine.take_packet_resyncs(), vec![kuru2]);
+    assert_eq!(engine.take_packet_resyncs(), vec![kuru2.clone()]);
     assert!(
         engine.take_packet_resyncs().is_empty(),
         "each is taken once"
+    );
+    assert_eq!(
+        engine.recorder_snapshot_counts().get(&kuru2),
+        Some(&algo_mm_engine::RecorderSnapshotCounts {
+            checked: 2,
+            resynced: 1,
+        }),
+        "the seeding snapshot is not counted"
     );
     assert_eq!(value(&engine, "Midpoint:kuru2"), SignalValue::Number(100.0));
     assert_eq!(

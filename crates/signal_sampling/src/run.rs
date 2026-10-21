@@ -142,6 +142,11 @@ impl HistoricalSignalSamplingRun {
         Ok(())
     }
 
+    /// How often recorder snapshots met and resynced each feed.
+    pub(crate) fn recorder_snapshot_summary(&self) -> String {
+        self.market_data.recorder_snapshot_summary()
+    }
+
     #[cfg(feature = "profiling")]
     pub(crate) fn profiling_summary(&self) -> Option<String> {
         if !self.market_data.profiling_enabled() {

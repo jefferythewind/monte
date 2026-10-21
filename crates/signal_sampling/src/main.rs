@@ -53,6 +53,7 @@ fn main() -> Result<()> {
         writer
             .flush()
             .with_context(|| format!("failed to write {}", output_path.display()))?;
+        eprint!("{}", run.recorder_snapshot_summary());
         #[cfg(feature = "profiling")]
         if let Some(summary) = run.profiling_summary() {
             eprintln!("{summary}");

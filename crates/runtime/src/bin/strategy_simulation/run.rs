@@ -178,6 +178,14 @@ fn run_single_simulation(
     let summary = summarize_single_case(&mut handler, &case.output, &mut profile)?;
     #[cfg(not(feature = "profiling"))]
     let summary = summarize_single_case(&mut handler, &case.output)?;
+    eprint!(
+        "{}",
+        handler
+            .runner
+            .engine
+            .market_data
+            .recorder_snapshot_summary()
+    );
 
     #[cfg(feature = "profiling")]
     if profile.enabled() {
@@ -358,6 +366,7 @@ fn run_multi_simulation(
         let summary = summarize_multi_case(case, case_spec, &final_fair_values)?;
         summaries.insert(case.name.clone(), summary);
     }
+    eprint!("{}", handler.market_data.recorder_snapshot_summary());
 
     #[cfg(feature = "profiling")]
     if profile.enabled() {

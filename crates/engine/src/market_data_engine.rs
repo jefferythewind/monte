@@ -369,8 +369,19 @@ pub struct MarketDataEngine {
     /// Feeds the current or most recent packet resynced from recorder
     /// snapshots; cleared by the next packet's first update.
     packet_resyncs: Vec<InstrumentId>,
+    /// Per feed, how many recorder snapshots met it seeded and how many of
+    /// those resynced it. Many resyncs where the deltas are the recorder's own
+    /// (replay) point at the comparison or a parser, not a lost update.
+    recorder_snapshot_counts: BTreeMap<InstrumentId, RecorderSnapshotCounts>,
     #[cfg(feature = "profiling")]
     profile: MarketDataEngineProfile,
+}
+
+/// Recorder snapshots that met one seeded feed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecorderSnapshotCounts {
+    pub checked: u64,
+    pub resynced: u64,
 }
 
 /// Whether the packet being applied has changed anything. Only a recorder book
@@ -396,6 +407,7 @@ impl MarketDataEngine {
             stale_feeds: BTreeSet::new(),
             packet_change: PacketChange::NoUpdates,
             packet_resyncs: Vec::new(),
+            recorder_snapshot_counts: BTreeMap::new(),
             #[cfg(feature = "profiling")]
             profile: MarketDataEngineProfile::default(),
         };
@@ -519,8 +531,15 @@ impl MarketDataEngine {
                         .get(&snapshot.instrument)
                         .is_some_and(Feed::is_valid) =>
             {
-                match self.on_recorder_book_resync(snapshot) {
+                let resync = self.on_recorder_book_resync(snapshot);
+                let counts = self
+                    .recorder_snapshot_counts
+                    .entry(instrument.clone())
+                    .or_default();
+                counts.checked += 1;
+                match resync {
                     Some(cycle) => {
+                        counts.resynced += 1;
                         self.packet_resyncs.push(instrument);
                         cycles.push(cycle);
                     }
@@ -789,6 +808,26 @@ impl MarketDataEngine {
             self.profile.book_snapshots.record(update_start.elapsed());
         }
         cycle
+    }
+
+    /// Per feed, the recorder snapshots that met it seeded and how many
+    /// resynced it.
+    pub fn recorder_snapshot_counts(&self) -> &BTreeMap<InstrumentId, RecorderSnapshotCounts> {
+        &self.recorder_snapshot_counts
+    }
+
+    /// One line per feed that met a recorder snapshot after seeding, for a
+    /// replay to report how often the book needed correcting.
+    pub fn recorder_snapshot_summary(&self) -> String {
+        self.recorder_snapshot_counts
+            .iter()
+            .map(|(instrument, counts)| {
+                format!(
+                    "recorder snapshots {instrument}: {} checked, {} resynced\n",
+                    counts.checked, counts.resynced
+                )
+            })
+            .collect()
     }
 
     /// Take the feeds the current or most recent packet resynced from
