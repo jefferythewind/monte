@@ -3594,6 +3594,49 @@ fn shutdown_during_modifies_cancels_the_new_orders_once_acknowledged() {
     );
 }
 
+/// A shared market-data cycle, as a multi-case simulation drives one, must
+/// hold a crossed feed exactly as a cycle that builds its own books does.
+/// This is the only path that reaches `CycleBooks::Borrowed`.
+#[test]
+fn a_shared_cycle_holds_a_crossed_feed() {
+    let mut runner = runner_with_two_pending_quotes(
+        RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:runner"),
+    );
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+
+    // An uncrossed shared book leaves the feed alone.
+    runner
+        .engine
+        .on_shared_market_data_cycle(10, 0, &[], &fair_values, &books(), true)
+        .unwrap();
+    assert!(runner.engine.crossed_feeds().is_empty());
+
+    // A bid above the ask crosses it, and the engine must notice through the
+    // shared books it was handed.
+    let crossed = BTreeMap::from([(
+        InstrumentId::from("KURU.MONUSDC"),
+        BookEvent::new(
+            "KURU.MONUSDC",
+            vec![BookLevel::new(101.5, 1000.0)],
+            vec![BookLevel::new(101.0, 1000.0)],
+        ),
+    )]);
+    runner
+        .engine
+        .on_shared_market_data_cycle(11, 0, &[], &fair_values, &crossed, true)
+        .unwrap();
+
+    assert_eq!(
+        runner
+            .engine
+            .crossed_feeds()
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["KURU.MONUSDC"]
+    );
+}
+
 fn runner_with_two_pending_quotes(
     options: RuntimeBuildOptions,
 ) -> StrategyRunner<RecordingExecutionVenue, InMemoryPostTradeSink> {
