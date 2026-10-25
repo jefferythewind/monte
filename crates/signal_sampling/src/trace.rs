@@ -8,6 +8,7 @@ use algo_mm_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataEngineCycle,
     MarketDataPacket, MarketDataUpdate, SourceExchange, VenueEventLoop,
 };
+use algo_mm_market_data::level_change_book::LevelChangeBook;
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_signals::{SignalNotification, SignalRegistry, SignalSnapshot, SignalValue};
 use anyhow::{Context, Result, bail};
@@ -25,6 +26,8 @@ pub(crate) struct HistoricalSignalTraceRun {
     viewer_instruments: Vec<InstrumentId>,
     signal_ids: Vec<SignalId>,
     signal_labels: BTreeMap<SignalId, String>,
+    /// Fills in what a level venue leaves out of the level changes traced.
+    level_changes: LevelChangeBook,
 }
 
 #[derive(Serialize)]
@@ -80,6 +83,8 @@ pub(crate) struct TraceUpdate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) update_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) level_changes: Option<Vec<TraceLevelChange>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) side: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) price: Option<f64>,
@@ -99,6 +104,16 @@ pub(crate) struct TraceUpdate {
     pub(crate) trade_price: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) trade_quantity: Option<f64>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct TraceLevelChange {
+    side: &'static str,
+    price: f64,
+    qty_before: f64,
+    qty_after: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    level: Option<usize>,
 }
 
 #[derive(Clone, Serialize)]
@@ -187,6 +202,7 @@ impl HistoricalSignalTraceRun {
             viewer_instruments,
             signal_ids,
             signal_labels,
+            level_changes: LevelChangeBook::default(),
         })
     }
 
@@ -272,8 +288,9 @@ impl HistoricalSignalTraceRun {
         let packet_in_range = packet_timestamp >= self.start_ns && packet_timestamp < self.end_ns;
 
         let mut cycles = Vec::with_capacity(2);
-        for (packet_update_index, update) in packet.into_updates().into_iter().enumerate() {
+        for (packet_update_index, mut update) in packet.into_updates().into_iter().enumerate() {
             cycles.clear();
+            self.level_changes.fill(&mut update);
             let timestamp_ns = update.timestamp();
             let update_in_range = timestamp_ns >= self.start_ns && timestamp_ns < self.end_ns;
             let trace_update = trace_update(&update);
@@ -461,7 +478,7 @@ impl EventLoopHandler for SignalTraceReplayHandler<'_> {
         Ok(())
     }
 }
-fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
+pub(crate) fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
     let book_update = update.as_book_update();
     let multi_level_book_update = update.as_multi_level_book_update();
     let order_update = update.as_order_book_update();
@@ -489,6 +506,19 @@ fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
         packet_exchanges: None,
         packet_instruments: None,
         update_count: multi_level_book_update.map(|update| update.updates.len()),
+        level_changes: multi_level_book_update.map(|update| {
+            update
+                .updates
+                .iter()
+                .map(|change| TraceLevelChange {
+                    side: side_text(change.side),
+                    price: change.price,
+                    qty_before: change.qty_before,
+                    qty_after: change.qty_after,
+                    level: change.level,
+                })
+                .collect()
+        }),
         side: book_update.map(|update| side_text(update.side)),
         price: book_update.map(|update| update.price),
         qty_before: book_update.map(|update| update.qty_before),
@@ -513,6 +543,7 @@ pub(crate) fn trace_end_of_packet_update(
         packet_exchanges: Some(packet_exchanges),
         packet_instruments: Some(packet_instruments),
         update_count: None,
+        level_changes: None,
         side: None,
         price: None,
         qty_before: None,
@@ -534,6 +565,7 @@ fn trace_time_clock_update() -> TraceUpdate {
         packet_exchanges: None,
         packet_instruments: None,
         update_count: None,
+        level_changes: None,
         side: None,
         price: None,
         qty_before: None,

@@ -7,6 +7,7 @@ use crate::{
 };
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataEngine;
+use algo_mm_market_data::level_change_book::LevelChangeBook;
 use algo_mm_market_data::replay::{HistoricalMarketDataReader, HistoricalReplayRun};
 use algo_mm_signals::SignalRegistry;
 use anyhow::{Result, anyhow, bail};
@@ -17,6 +18,8 @@ pub(crate) struct FeedReplay {
     stop_ns: Timestamp,
     replay: HistoricalReplayRun,
     market_data: MarketDataEngine,
+    /// Fills in what a level venue leaves out of the level changes printed.
+    level_changes: LevelChangeBook,
 }
 
 impl FeedReplay {
@@ -44,6 +47,7 @@ impl FeedReplay {
             stop_ns,
             replay,
             market_data,
+            level_changes: LevelChangeBook::default(),
         })
     }
 
@@ -62,7 +66,8 @@ impl FeedReplay {
             let packet_update_count = packet.len();
             let mut printed_packet_boundary = false;
             let mut printed_update_index = 0usize;
-            for update in packet.into_updates() {
+            for mut update in packet.into_updates() {
+                self.level_changes.fill(&mut update);
                 let timestamp = update.timestamp();
                 let in_requested_range = timestamp >= self.start_ns && timestamp < self.stop_ns;
                 if in_requested_range {

@@ -1,11 +1,10 @@
 """Sample the level books the centralized-exchange replay parsers build.
 
 Binance, Bybit, OKX, Coinbase and Lighter archive absolute level changes, and
-each replay parser rebuilds the book from them, synthesizing the before
-quantity and level index the venue does not send. These fixtures pin that
-rebuilt book below the top level, the level index BookSampler gates
-quantity-only samples on, and the trade side (Coinbase archives the maker
-side), so a change to the shared level book shows here.
+replay passes them on as the live stream does, for the feed to build the book
+from. These fixtures pin that book below the top level, the best-level changes
+quantity-only book samples fire on, and the trade side (Coinbase archives the
+maker side), so a change to how these venues replay shows here.
 """
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -84,7 +83,7 @@ def sample_level_book(output_path: Path, instrument, init_ts, start_ts, end_ts, 
     spec = SignalSamplingSpec(
         signals=signals, output_signals=signals,
         samplers=[
-            # Quantity-only book samples gate on the synthesized level index.
+            # Samples whenever the feed's best bid or offer changes.
             BookSampler(instrument, bbo_quantity_only=True),
             TradeSampler(instrument),
         ],

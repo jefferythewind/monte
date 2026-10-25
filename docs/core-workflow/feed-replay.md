@@ -116,6 +116,11 @@ Important details:
   outward.
 - Aggregate venues usually show only price and total quantity. Order-book
   venues can also show `orders=[order_id:quantity, ...]` for real order ids.
+- A level venue (Binance, Bybit, OKX, Coinbase, Lighter) prints its level
+  changes as one `MultiLevelUpdate` with a `level_change` line per change:
+  side, price, quantity before `->` quantity after, and level index. The venue
+  sends only the quantity after; `feed_replay` works out the rest from its own
+  copy of the book, which keeps every level.
 
 Kuru and Drake order updates, and Kuru, KURU2, Perpl, Drake, and Crystal
 trades, also print venue-specific fields such as owner, maker, account id, or

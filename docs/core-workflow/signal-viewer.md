@@ -203,6 +203,10 @@ and book context beside the packet that produced them.
 The viewer shows one frame at a time:
 
 - `market_update` frames appear after each normalized market-data update.
+  For a level venue (Binance, Bybit, OKX, Coinbase, Lighter), the update
+  panel lists each level change with its side, price, quantity before and
+  after, and level index. The venue sends only the quantity after; the trace
+  works out the rest from its own copy of the book.
 - `end_of_packet` frames appear after signal sampling runs the before-end-of-packet
   signal phase for a packet.
 - Each order book panel shows bid quantity, price, and ask quantity. Multiple

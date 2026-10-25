@@ -24,6 +24,7 @@ pub mod hyperliquid;
 pub mod instrument_metadata;
 pub mod kuru;
 pub mod kuru2;
+pub mod level_change_book;
 mod level_events;
 pub mod lighter;
 pub mod live_consume;

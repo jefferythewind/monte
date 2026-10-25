@@ -5,11 +5,12 @@ use crate::{
     },
     time::format_timestamp_pair,
 };
+use algo_mm_core::Side;
 use algo_mm_engine::{
     AddOrderUpdate, BookSnapshot, CancelOrderUpdate, ChangeOrderUpdate, MarketDataUpdate,
     MarketDataUpdatePayload, OrderUpdate, TradeOrderUpdate,
 };
-use algo_mm_feed::FeedBookLevel;
+use algo_mm_feed::{BookUpdate, FeedBookLevel};
 
 pub(crate) fn update_to_string(update: &MarketDataUpdate) -> String {
     let mut fields = Vec::new();
@@ -45,6 +46,9 @@ pub(crate) fn update_to_string(update: &MarketDataUpdate) -> String {
     }
     if let Some(update) = update.as_multi_level_book_update() {
         fields.push(("level_update_count", update.updates.len().to_string()));
+        for change in &update.updates {
+            fields.push(("level_change", level_change_to_string(change)));
+        }
     }
     if let Some(update) = update.as_order_book_update() {
         fields.push(("order_id", update.order_id.to_string()));
@@ -201,32 +205,54 @@ fn append_drake_order_fields(
 fn append_book_snapshot_fields(fields: &mut Vec<(&'static str, String)>, snapshot: &BookSnapshot) {
     fields.push(("bid_levels", snapshot.bids.len().to_string()));
     fields.push(("ask_levels", snapshot.asks.len().to_string()));
-    fields.push(("best_bid_price", best_price(&snapshot.bids)));
-    fields.push(("best_bid_quantity", best_quantity(&snapshot.bids)));
-    fields.push(("best_ask_price", best_price(&snapshot.asks)));
-    fields.push(("best_ask_quantity", best_quantity(&snapshot.asks)));
+    let best_bid = best_level(&snapshot.bids, Side::Buy);
+    let best_ask = best_level(&snapshot.asks, Side::Sell);
+    fields.push(("best_bid_price", best_price(best_bid)));
+    fields.push(("best_bid_quantity", best_quantity(best_bid)));
+    fields.push(("best_ask_price", best_price(best_ask)));
+    fields.push(("best_ask_quantity", best_quantity(best_ask)));
 }
 
-fn best_price(levels: &[FeedBookLevel]) -> String {
+/// A level venue's snapshot comes in the order the venue sent it, which need
+/// not be book order.
+fn best_level(levels: &[FeedBookLevel], side: Side) -> Option<&FeedBookLevel> {
+    let better = |level: &&FeedBookLevel, best: &&FeedBookLevel| match side {
+        Side::Buy => level.price > best.price,
+        Side::Sell => level.price < best.price,
+    };
     levels
-        .first()
+        .iter()
+        .reduce(|best, level| if better(&level, &best) { level } else { best })
+}
+
+fn best_price(level: Option<&FeedBookLevel>) -> String {
+    level
         .map(|level| format_quantity(level.price))
         .unwrap_or_else(|| "-".to_owned())
 }
 
-fn best_quantity(levels: &[FeedBookLevel]) -> String {
-    levels
-        .first()
+fn best_quantity(level: Option<&FeedBookLevel>) -> String {
+    level
         .map(|level| format_quantity(level.quantity()))
         .unwrap_or_else(|| "-".to_owned())
+}
+
+fn level_change_to_string(change: &BookUpdate) -> String {
+    format!(
+        "{} {} {} -> {} level={}",
+        side_label(change.side),
+        format_quantity(change.price),
+        format_quantity(change.qty_before),
+        format_quantity(change.qty_after),
+        optional_display(change.level)
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::Side;
     use algo_mm_engine::PerplSourceEventType;
-    use algo_mm_feed::{BookUpdate, OrderBookUpdate, TradeUpdate};
+    use algo_mm_feed::{MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate};
 
     #[test]
     fn update_to_string_formats_book_update_attrs() {
@@ -297,5 +323,54 @@ mod tests {
         assert!(text.contains("bid_levels:"));
         assert!(text.contains("best_bid_price:"));
         assert!(text.contains("10.000000"));
+    }
+
+    #[test]
+    fn update_to_string_finds_the_best_levels_of_an_unsorted_snapshot() {
+        let update = MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            1,
+            "COINBASE.A",
+            vec![
+                FeedBookLevel::aggregate(9.0, 1.0),
+                FeedBookLevel::aggregate(10.0, 2.0),
+            ],
+            vec![
+                FeedBookLevel::aggregate(12.0, 4.0),
+                FeedBookLevel::aggregate(11.0, 3.0),
+            ],
+        ));
+
+        let text = update_to_string(&update);
+
+        assert!(
+            text.contains("best_bid_price:          10.000000"),
+            "{text}"
+        );
+        assert!(text.contains("best_ask_quantity:       3.000000"), "{text}");
+    }
+
+    #[test]
+    fn update_to_string_lists_each_level_change() {
+        let update = MarketDataUpdate::multi_level_book_update(
+            "COINBASE.A",
+            MultiLevelBookUpdate::new(
+                1,
+                vec![
+                    BookUpdate::new(1, Side::Buy, 10.0, 2.0, 5.0).with_level(1),
+                    BookUpdate::new(1, Side::Sell, 12.0, 0.0, 1.0),
+                ],
+            ),
+        );
+
+        let text = update_to_string(&update);
+
+        assert!(
+            text.contains("Buy 10.000000 2.000000 -> 5.000000 level=1"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Sell 12.000000 0.000000 -> 1.000000 level=-"),
+            "{text}"
+        );
     }
 }

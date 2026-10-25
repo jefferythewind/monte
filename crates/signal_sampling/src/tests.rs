@@ -3,7 +3,7 @@ use crate::{
         SampleTableCsvHandler, SignalSamplingProcess, apply_packet_to_sampling,
         finish_packet_sampling, sampling_event_loop_clock_config,
     },
-    trace::{packet_exchanges, packet_instruments, trace_end_of_packet_update},
+    trace::{packet_exchanges, packet_instruments, trace_end_of_packet_update, trace_update},
     util::init_ns_from_config,
 };
 use algo_mm_config::SignalSamplingConfig;
@@ -12,7 +12,8 @@ use algo_mm_engine::{
     BookSnapshot, KuruTradeOrderUpdate, MarketDataEngine, MarketDataPacket, MarketDataUpdate,
     VenueEventLoop,
 };
-use algo_mm_feed::{BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use algo_mm_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate};
+use algo_mm_market_data::level_change_book::LevelChangeBook;
 use algo_mm_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
@@ -336,6 +337,32 @@ fn end_of_packet_trace_update_lists_packet_exchanges() {
         Some(vec![
             "COINBASE.MONUSD".to_owned(),
             "KURU.MONUSDC".to_owned()
+        ])
+    );
+}
+
+#[test]
+fn level_venue_trace_update_lists_each_level_change() {
+    let mut level_changes = LevelChangeBook::default();
+    level_changes.fill(&mut MarketDataUpdate::book_snapshot(BookSnapshot::new(
+        100,
+        "COINBASE.MONUSD",
+        vec![FeedBookLevel::aggregate(1.0, 5.0)],
+        Vec::<FeedBookLevel>::new(),
+    )));
+    let mut update = MarketDataUpdate::multi_level_book_update(
+        "COINBASE.MONUSD",
+        MultiLevelBookUpdate::new(100, vec![BookUpdate::new(100, Side::Buy, 1.0, 0.0, 2.0)]),
+    );
+    level_changes.fill(&mut update);
+
+    let traced = serde_json::to_value(trace_update(&update)).unwrap();
+
+    assert_eq!(traced["update_count"], 1);
+    assert_eq!(
+        traced["level_changes"],
+        serde_json::json!([
+            {"side": "buy", "price": 1.0, "qty_before": 5.0, "qty_after": 2.0, "level": 0}
         ])
     );
 }
