@@ -1,19 +1,24 @@
 # Object Configuration
 
-Signals, actors, strategies, and signal sampling jobs use JSON object graphs.
-Python builds immutable configuration objects.
-It derives IDs from their parameters and serializes their dependencies.
-Rust validates the JSON and constructs runtime components.
+How signals, actors, strategies, and signal sampling specs are described as
+JSON object graphs. For anyone writing configs from Python or reading them in
+Rust.
+
+- Python builds immutable config objects, derives each object's ID from its
+  parameters, and serializes the object and its dependencies to JSON.
+- Rust validates the JSON independently of Python and constructs the runtime
+  components. Strategies and production infrastructure are Rust; research
+  workflows are driven from Python, which builds configs, launches the Rust
+  binaries, and reads their outputs. The JSON is the contract between them.
+- Field-level schema: [Config schema](../reference/config-schema.md).
 
 ## Object Shape
 
-Each configured object is represented as a JSON object with:
+Each configured object is a JSON object with:
 
-- `id`: a deterministic object key, when the object may be referenced elsewhere.
+- `id`: a deterministic key, when other objects may reference it.
 - `type`: the object family Rust should instantiate.
-- family-specific parameters.
-
-For example, generated Signal JSON includes deterministic Signal IDs:
+- Family-specific parameters, defined per type.
 
 ```json
 {
@@ -29,18 +34,14 @@ For example, generated Signal JSON includes deterministic Signal IDs:
 }
 ```
 
-Each object type defines its parameters.
-Rust validates the JSON independently of Python.
-
 ## Object References
 
-Objects can refer to other objects by key instead of embedding the full child
-object inline. This keeps the JSON graph explicit, lets shared dependencies be
-defined once, and gives Rust a stable dependency graph to instantiate and
-topologically sort.
+Objects refer to other objects by ID instead of embedding them inline. This
+keeps the graph explicit, defines shared dependencies once, and gives Rust a
+stable dependency graph to instantiate and sort topologically.
 
-In generated Strategy JSON, an actor's valuation Signal can reference dependency
-Signal IDs rather than inline nested Signal definitions:
+For example, an actor's valuation in generated strategy JSON lists its
+dependency signal IDs:
 
 ```json
 {
@@ -54,18 +55,17 @@ Signal IDs rather than inline nested Signal definitions:
 }
 ```
 
-Referenced objects must be present in the corresponding top-level object list,
-such as the Strategy's generated `signals` list. Rust should reject missing
-references, duplicate IDs, and dependency cycles.
+- Referenced objects must be in the matching top-level list, such as the
+  strategy's generated `signals` list.
+- Rust should reject missing references, duplicate IDs, and dependency cycles.
 
 ## Python Construction
 
-The Python library prepares JSON for signal sampling jobs and Strategies. Python
-objects should be immutable, and deterministic hashes or IDs should be a
-function of their parameters. Constructing the same object with the same
-parameters should produce the same key.
+- Python objects should be immutable.
+- IDs should be deterministic functions of the parameters: the same object
+  with the same parameters gets the same key.
 
-Example signal sampling construction:
+### Signal sampling
 
 ```python
 from algo_trading.signal_sampling import BookSampler, TradeSampler, SignalSamplingSpec, SignalSampling
@@ -93,21 +93,20 @@ print(process.returncode)
 # Read target/samples/depth.csv to load the output values.
 ```
 
-`init_ts` is the first requested replay timestamp. `start_ts` is the first
-timestamp eligible for CSV output, so signal sampling can warm feeds and Signals
-before writing rows.
+- `init_ts`: the first requested replay timestamp.
+- `start_ts`: the first timestamp eligible for CSV output, so signal sampling
+  can warm Feeds and signals before writing rows.
+- `lookaheads` (optional): each time a sampler fires, a lookahead creates one
+  pending future snapshot and fills an extra output column for that row when
+  its condition is met. The cell is blank if the condition is not met before
+  sampling ends, or the snapshotted signal is invalid. Conditions:
+  - fixed elapsed time: `TimeLookahead`;
+  - instrument-scoped event clocks: `TradeCountLookahead`,
+    `BBOPriceChangeLookahead`, `BBOQuantityChangeLookahead`;
+  - cumulative trade volume: `VolumeLookahead`;
+  - a monotonic signal threshold: `SignalLookahead`.
 
-Signal sampling specs may also include `lookaheads`. A lookahead creates one pending
-future snapshot each time a sampler fires, then fills an extra output column for
-the original row when its condition is satisfied. Supported conditions are:
-fixed elapsed time (`TimeLookahead`), instrument-scoped event clocks
-(`TradeCountLookahead`, `BBOPriceChangeLookahead`, and
-`BBOQuantityChangeLookahead`), cumulative trade volume (`VolumeLookahead`), and
-a monotonic signal threshold (`SignalLookahead`). If the condition is not met
-before the sampling ends, or the snapshotted signal is invalid, the output cell
-is blank.
-
-Example Strategy construction:
+### Strategy
 
 ```python
 from algo_trading.strategy import Quoter, Aggressor, Strategy
@@ -147,10 +146,3 @@ strategy = Strategy(
 )
 json_str = strategy.to_json()  # this can be run with the binary
 ```
-
-## Runtime Boundary
-
-Strategies and production infrastructure are written in Rust. Research
-workflows are driven from Python, which builds configs, launches Rust binaries,
-and reads the resulting outputs. The JSON boundary is the contract between
-those layers.
