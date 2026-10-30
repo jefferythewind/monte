@@ -1,9 +1,7 @@
 # Config Schema
 
-This page explains the JSON config families used by the Python helpers and Rust
-binaries. It is a practical map, not the source of truth.
-
-The authoritative config structs and validation logic live in Rust:
+A field-level map of the JSON configs that the Python helpers emit and the
+Rust binaries read. The source of truth is the Rust structs and validation:
 
 - general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
@@ -12,9 +10,17 @@ The authoritative config structs and validation logic live in Rust:
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
 
-Python helpers under `src/algo_trading/` generate these JSON shapes. Prefer the
-helpers for research scripts and tests, then inspect the emitted JSON when a run
-needs to be reproducible.
+Prefer the Python helpers under `src/algo_trading/` for research scripts and
+tests; inspect the emitted JSON when a run needs to be reproducible.
+
+## Contents
+
+- [Object Shape](#object-shape)
+- [Strategy Config](#strategy-config)
+- [Runtime Config](#runtime-config)
+- [Signal Sampling Config](#signal-sampling-config)
+- [Simulation Config](#simulation-config)
+- [Validation Notes](#validation-notes)
 
 ## Object Shape
 
@@ -29,15 +35,15 @@ Most configured objects use this shape:
 }
 ```
 
-`type` chooses a Rust constructor. `id` is a deterministic reference used by
-other config objects. Nested Signal parameters serialize as Signal IDs, while
-the top-level `signals` array includes the full definitions needed to build the
-graph.
+- `type` chooses a Rust constructor.
+- `id` is a deterministic reference used by other config objects.
+- Nested Signal parameters serialize as Signal IDs; the top-level `signals`
+  array holds the full definitions needed to build the graph.
 
 ## Strategy Config
 
-`StrategyConfig` is the core strategy object. It is used inside live runtime
-config and by strategy simulation.
+`StrategyConfig` is the core strategy object, used by live trading and
+strategy simulation.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -65,10 +71,11 @@ Actor and Signal type-specific fields are validated by their registries. See
 
 ## Runtime Config
 
-`RuntimeConfig` wraps live or service runtime concerns such as venue and
-post-trade settings. For `algo_mm_bot`, keep the behavior-only `StrategyConfig`
-in a separate strategy JSON file and pass it on the command line with
-`--strategy`.
+`RuntimeConfig` holds live or service runtime concerns such as venue and
+post-trade settings. For `algo_mm_bot`, the behavior-only `StrategyConfig` goes
+in a separate strategy JSON file passed with `--strategy`; the bot injects it in
+memory before schema validation and runner construction. Runtime JSON files
+must not contain `strategy` or `strategy_path`.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
@@ -76,17 +83,17 @@ in a separate strategy JSON file and pass it on the command line with
 | `venue` | yes | Venue config, tagged by `type`: `Kuru`, `Kuru2`, `Crystal`, `Perpl`, or `HelloTrade`. |
 | `post_trade` | no | Post-trade output config, such as `jsonl_path`. |
 
-`venue` is tagged by `type`. The Kuru venue accepts fields such as
-`instrument`, `tick_size`, `market_address`, and `symbol`. `Kuru2` takes the
-same fields, with `symbol` optional, plus an optional AccountCore `account_id`,
-and rejects unknown fields. `Crystal`, `Perpl`, and `HelloTrade` have their own fields. See
-[Running Live Strategies](../operations/live-strategies.md) for each venue.
-`tick_size` is exchange/market metadata for the executable instrument; the
-runtime uses it to round Actor order prices to valid exchange ticks.
+`venue` fields by `type`:
 
-The bot injects the separately supplied strategy JSON in memory before schema
-validation and runner construction. Runtime JSON files should not contain
-`strategy` or `strategy_path`.
+- `Kuru`: fields such as `instrument`, `tick_size`, `market_address`, and
+  `symbol`.
+- `Kuru2`: the same fields with `symbol` optional, plus an optional AccountCore
+  `account_id`; rejects unknown fields.
+- `Crystal`, `Perpl`, `HelloTrade`: their own fields.
+- `tick_size` is venue metadata for the executable instrument; the runtime
+  rounds actor order prices to valid ticks with it.
+
+See [Running Live Strategies](../operations/live-strategies.md) for each venue.
 
 ## Signal Sampling Config
 
@@ -130,8 +137,8 @@ Common lookahead fields:
 
 ## Simulation Config
 
-Historical Strategy simulation is configured separately from `StrategyConfig`.
-The Python `StrategySimulation` and `StrategySimulationBatch` helpers write
+Strategy simulation is configured separately from `StrategyConfig`. The Python
+`StrategySimulation` and `StrategySimulationBatch` helpers write
 `simulation.json` plus one or more `strategy.json` files.
 
 Single-case simulation:

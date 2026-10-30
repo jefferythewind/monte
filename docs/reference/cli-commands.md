@@ -1,12 +1,22 @@
 # CLI Commands
 
-This page is a cookbook for common repo commands. Run commands from the repo
-root unless a section says otherwise. Use each command's `--help` output as the
-source of truth for less common flags.
+A lookup of common repo commands, grouped by task. Run from the repo root
+unless noted; each command's `--help` is the source of truth for less common
+flags.
+
+## Contents
+
+- [Environment](#environment)
+- [Fixture Checks](#fixture-checks)
+- [Signal Sampling](#signal-sampling)
+- [Strategy Simulation](#strategy-simulation)
+- [Signal Viewer](#signal-viewer)
+- [Feed Replay](#feed-replay)
+- [Market Data Maintenance](#market-data-maintenance)
+- [Market Stats](#market-stats)
+- [Deployment](#deployment)
 
 ## Environment
-
-Common environment variables:
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
@@ -18,8 +28,8 @@ Common environment variables:
 | `RUST_LOG` | Rust binaries using logging | Optional log filtering. |
 | `ALGO_DEPLOY_DIR` | research/deployment helpers | Override deploy config discovery. |
 
-Most commands can be run through Cargo while developing. For repeated work,
-build release binaries once and call `target/release/<binary>` directly:
+Cargo is fine while developing. For repeated work, build release binaries once
+and call `target/release/<binary>` directly:
 
 ```sh
 cargo build --release -p algo-mm-signal-sampling --bin signal_sampling
@@ -28,37 +38,36 @@ cargo build --release -p algo-mm-runtime --bin strategy_simulation
 
 ## Fixture Checks
 
-Run all simulation fixture tests:
+All simulation fixture tests:
 
 ```sh
 PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 ```
 
-Run all signal sampling tests (every `tests/test_*signal_sampling*.py`):
+All signal sampling tests (every `tests/test_*signal_sampling*.py`):
 
 ```sh
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
 ```
 
-Run one simulation fixture test:
+One simulation test:
 
 ```sh
 PYTHONPATH=src python3 -m unittest \
   tests.test_strategy_simulation.StrategySimulationTests.test_kuru_monusdc_20260628_simulation_matches_fixtures
 ```
 
-Run one signal sampling test:
+One signal sampling test:
 
 ```sh
 PYTHONPATH=src python3 -m unittest \
   tests.test_signal_sampling.SignalSamplingSpecTests.test_kuru_monusdc_bbo_csv_signal_sampling_uses_rust_engine
 ```
 
-When intentionally regenerating a simulation fixture, run the replay binary
-against that fixture's `simulation.json`. This writes to the output paths inside
-the fixture config, so inspect `actions.csv`, `responses.csv`, `states.csv`,
-and summary JSON diffs carefully. Single-case fixtures store stdout in
-`result.json`:
+Regenerate a simulation fixture on purpose. This writes to the output paths in
+the fixture's `simulation.json`; review the `actions.csv`, `responses.csv`,
+`states.csv`, and summary JSON diffs. Single-case fixtures store stdout in
+`result.json`; batch fixtures use `summary.json`.
 
 ```sh
 cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
@@ -66,11 +75,9 @@ cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
   > tests/fixtures/simulations/kuru_monusdc_20260628/result.json
 ```
 
-Batch fixtures use `summary.json` instead of `result.json`.
-
 ## Signal Sampling
 
-Run signal sampling from a JSON spec:
+Run from a JSON spec:
 
 ```sh
 MARKET_DATA_ROOT=tests/fixtures/market_data \
@@ -79,9 +86,9 @@ cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --output-path target/samples/samples.csv
 ```
 
-If `--spec` is omitted, `signal_sampling` reads the spec JSON from stdin. If
-`--output-path` is omitted, the spec must contain `output_path` or a `name`
-that can be resolved under `SIGNAL_SAMPLING_ROOT`.
+- Without `--spec`, the spec JSON is read from stdin.
+- Without `--output-path`, the spec must contain `output_path` or a `name`
+  resolvable under `SIGNAL_SAMPLING_ROOT`.
 
 Build a trace JSON for Signal Viewer:
 
@@ -95,10 +102,11 @@ cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
   --output-path target/signal-viewer-traces/trace.json
 ```
 
-Use more than one displayed book by repeating `--viewer-instrument`. Override
-depth for one book with `--viewer-instrument-depth INSTRUMENT=DEPTH`.
+- Repeat `--viewer-instrument` to display more books.
+- Override one book's depth with `--viewer-instrument-depth INSTRUMENT=DEPTH`.
 
-Run signal sampling with profiling:
+With profiling (summary on stderr; CSV unchanged; see
+[Profiling](../core-workflow/profiling.md)):
 
 ```sh
 ALGO_MM_PROFILE=1 cargo run -q \
@@ -109,8 +117,6 @@ ALGO_MM_PROFILE=1 cargo run -q \
   --output-path target/samples/profiled.csv
 ```
 
-The profile summary prints to stderr; the CSV output is unchanged.
-
 ## Strategy Simulation
 
 Run one simulation config:
@@ -120,7 +126,7 @@ cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
   --config target/simulation/simulation.json
 ```
 
-Run it with profiling:
+With profiling:
 
 ```sh
 cargo run -q \
@@ -131,7 +137,7 @@ cargo run -q \
   --profile
 ```
 
-Simulation configs write:
+Outputs:
 
 - `actions.csv`: strategy submit, cancel, modify, and IOC decisions.
 - `responses.csv`: order acceptances, rejections, cancel responses,
@@ -142,8 +148,8 @@ Simulation configs write:
   `instr_stats`; batch runs have a top-level `strategies` map keyed by case
   name.
 
-Python `StrategySimulation` and `StrategySimulationBatch` helpers are usually
-better for constructing configs programmatically. See
+The Python `StrategySimulation` and `StrategySimulationBatch` helpers are
+usually better for building configs; see
 [Build A Strategy](../core-workflow/build-a-strategy.md).
 
 ## Signal Viewer
@@ -186,7 +192,7 @@ Useful flags:
 - `--refresh-cache`: rebuild the trace after changing market data, strategy
   JSON, or viewer options.
 - `--source-from-cloud`: fetch required partitions before building the trace.
-- `--actions-csv` and `--fills-csv`: override simulation CSV paths.
+- `--actions-csv`, `--fills-csv`: override simulation CSV paths.
 - `--print-config`: show inferred inputs without starting the server.
 
 See [Signal Viewer](../core-workflow/signal-viewer.md).
@@ -205,13 +211,18 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
   --market-data-root tests/fixtures/market_data
 ```
 
-`--type` can be repeated or comma-separated. Valid values include `trade`,
-`trades`, `bbo`, `bbo_quantity`, `bbo_price`, and `all`. If omitted,
-`feed_replay` prints all matching updates.
+`--type` can be repeated or comma-separated: `trade`, `trades`, `bbo`,
+`bbo_quantity`, `bbo_price`, `all`, and others. Omitted, it prints all matching
+updates.
 
 ## Market Data Maintenance
 
-Plan a bounded Databento, Kuru, Perpl, or Drake backfill:
+See also [Data Backfill](../operations/data-backfill.md).
+
+### Backfill and recorders
+
+Plan a bounded Databento, Kuru, Perpl, or Drake backfill (change `plan` to
+`run` to execute; add `--skip-upload` and `--skip-catalog` for local-only work):
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py plan \
@@ -223,11 +234,7 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py plan \
   --seed-checkpoint /data/market_data/kuru/checkpoints/seed.checkpoint.json
 ```
 
-Run the backfill by changing `plan` to `run`. Use `--skip-upload` and
-`--skip-catalog` for local-only work.
-
-Databento backfills use timestamps only and do not accept block, checkpoint, or
-RPC options:
+Databento backfill (timestamps only; no block, checkpoint, or RPC options):
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py run \
@@ -250,28 +257,35 @@ MARKET_DATA_SEGMENT_SPOOL=none \
 cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 
-Build local catalog manifests:
+Create an on-chain fixture window with replay warmup (change `plan` to `run` to
+execute):
 
 ```sh
-PYTHONPATH=src python3 scripts/market_data/catalog.py build \
-  --market-data-root /data/market_data \
-  --catalog-root /data/market_data-catalog \
-  --closed-only
+PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
+  --exchange kuru \
+  --start 2026-06-20T00:00:00Z \
+  --end 2026-06-20T00:15:00Z \
+  --market-data-root tests/fixtures/market_data \
+  --staging-root target/fixture-staging \
+  --seed-checkpoint /path/to/seed.checkpoint.json \
+  --skip-upload
 ```
 
-On a deployed host, ingest finalized segment events immediately with:
+### Segment index and catalog
+
+Ingest finalized segment events now, on a deployed host:
 
 ```sh
 sudo systemctl start algo-mm-spool-ingest.service
 ```
 
-`algo-mm-spool-ingest.timer` runs this service independently of uploads, one minute
-after each completed run. The installed script supplies the environment and locks
-the spool. Use this service when the timer is enabled.
+- `algo-mm-spool-ingest.timer` runs this service independently of uploads, one
+  minute after each completed run.
+- The installed script supplies the environment and locks the spool. Use the
+  service whenever the timer is enabled.
 
-For standalone use, ingest finalized segment events into Postgres with the CLI
-below. Do not run it concurrently with the ingestion service; the direct CLI does
-not acquire the service script's spool lock.
+Standalone ingest into Postgres. Do not run it concurrently with the ingestion
+service: the direct CLI does not take the service script's spool lock.
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py ingest-spool \
@@ -281,7 +295,18 @@ PYTHONPATH=src python3 scripts/market_data/metadata_db.py ingest-spool \
   --table-name market_data_segments
 ```
 
-Upload pending segments from Postgres:
+Build local catalog manifests:
+
+```sh
+PYTHONPATH=src python3 scripts/market_data/catalog.py build \
+  --market-data-root /data/market_data \
+  --catalog-root /data/market_data-catalog \
+  --closed-only
+```
+
+### Upload and fetch
+
+Upload pending segments listed in Postgres:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-db \
@@ -291,7 +316,7 @@ PYTHONPATH=src python3 scripts/market_data/sync.py upload-db \
   --execute
 ```
 
-Export uploaded rows for an explicit UTC date:
+Export uploaded rows for one UTC date as manifests, then upload them:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py export-manifests \
@@ -328,21 +353,6 @@ PYTHONPATH=src python3 scripts/market_data/sync.py fetch-partition \
   --execute
 ```
 
-Create an on-chain fixture window with replay warmup:
-
-```sh
-PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
-  --exchange kuru \
-  --start 2026-06-20T00:00:00Z \
-  --end 2026-06-20T00:15:00Z \
-  --market-data-root tests/fixtures/market_data \
-  --staging-root target/fixture-staging \
-  --seed-checkpoint /path/to/seed.checkpoint.json \
-  --skip-upload
-```
-
-Change `plan` to `run` to execute the fixture backfill.
-
 ## Market Stats
 
 Compute hourly market stats:
@@ -356,7 +366,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
   --format csv
 ```
 
-Specialized volume-only and spread-only jobs use the same shape:
+Volume-only and spread-only jobs take the same shape:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/hourly_volume.py --help
@@ -371,16 +381,18 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
   --csv target/market-stats/kuru_monusdc_2026-06-20.csv
 ```
 
+See [Market Stats](../core-workflow/market-stats.md).
+
 ## Deployment
 
-Inspect deployment helpers:
+Deployment helpers:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/hosts.py --help
 PYTHONPATH=src python3 scripts/deployment/services.py --help
 ```
 
-Check that a runtime config and strategy assemble into a strategy process,
+Check that a runtime config and strategy assemble into a strategy process
 without connecting to a venue (`--validate-only` only parses the config):
 
 ```sh

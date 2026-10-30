@@ -1,13 +1,13 @@
 # Glossary
 
-The canonical vocabulary for this repo. Use these terms in code, docs, config,
-and commit messages. Each entry lists the names it replaces; much of the code
-still uses those names, so the "Replaces" lines double as a migration map.
+The repo's canonical vocabulary, for anyone writing code, docs, config, or
+commit messages. Use these terms; do not introduce synonyms.
 
-Names that are persisted outside the repo (on-disk archive paths, Postgres
-columns, NATS subjects, CSV headers, systemd units) are renamed only with a
-migration. Until then, docs should use the canonical term and note the
-persisted name once.
+- Each entry's "Replaces:" line lists names it supersedes. Much code still uses
+  them, so these lines double as a migration map.
+- Names persisted outside the repo (on-disk archive paths, Postgres columns,
+  NATS subjects, CSV headers, systemd units) are renamed only with a migration.
+  Until then, docs use the canonical term and note the persisted name once.
 
 ## Contents
 
@@ -33,8 +33,9 @@ Replaces: listener, capture writer, capture service, market data writer,
 feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
 `kuru_historical_market_data_writer`, `perpl_backfill`, `drake_backfill`
 (production runs these as recorders), the `market_data_archive` crate, the
-`capture_services` deployment key, and `algo-mm-capture-<venue>` units. Retire "capture" entirely; it also
-named the research tool now called [signal sampling](#activities-replay-vs-live).
+`capture_services` deployment key, and `algo-mm-capture-<venue>` units.
+Retire "capture" entirely; it also named the research tool now called
+[signal sampling](#activities-replay-vs-live).
 
 **Backfill**: a bounded run that records a past time range. A backfill
 writes the same segments a recorder would. Never use it for a process that
@@ -220,9 +221,9 @@ In code: `ActorContext.instrument_position`,
 Replaces: "strategy position" and `strategy_position`.
 
 **Starting positions**: configured per instrument with `starting_positions`.
-The legacy scalar `starting_position` is accepted only when every actor
-trades one instrument. Live on a perpetual venue, the account's position in the
-venue's instrument replaces the configured one.
+The legacy scalar `starting_position` is accepted only when every actor trades
+one instrument. Live on a perpetual venue, the account's position in the venue's
+instrument replaces the configured one.
 
 **Global position**: positions in several instruments converted into an
 equivalent position by a global position projector, which states the
@@ -243,12 +244,14 @@ A live strategy has three independent properties. Never collapse them into
 `--dry-run`, `--shadow-live`, or `--live`. Only `--live` sends real orders.
 
 **Strategy mode** (`StrategyMode`, changes at runtime): `Normal`,
-`ReducePosition`, their `*Paused` variants (entered automatically while a
-PnL mark signal is invalid, left once the marks have been valid for
-`pnl_mark_resume_delay_seconds`), and `Stopped` (cancels orders
-and sends no new ones until an operator sets a mode; entered on startup by
-default, by operator command, on shutdown, or by the submit-reject policy).
-Say "in `Stopped` mode", never just "stopped".
+`ReducePosition`, and:
+
+- their `*Paused` variants: entered automatically while a PnL mark signal is
+  invalid, left once the marks have been valid for
+  `pnl_mark_resume_delay_seconds`.
+- `Stopped`: cancels orders and sends no new ones until an operator sets a
+  mode. Entered on startup by default, by operator command, on shutdown, or by
+  the submit-reject policy. Say "in `Stopped` mode", never just "stopped".
 
 **Process health** (from telemetry freshness): **online**, **stale**, or
 **offline**.
@@ -307,10 +310,9 @@ wallet.
 
 ## Tools And UIs
 
-**LiveViewer**: the live ladder and strategy telemetry UI. It has
-two parts: the **viewer server** (`crates/live_viewer`, unit
-`algo-mm-live-viewer`) and the **viewer web app**
-(`apps/live-viewer`).
+**LiveViewer**: the live ladder and strategy telemetry UI. It has two parts:
+the **viewer server** (`crates/live_viewer`, unit `algo-mm-live-viewer`) and
+the **viewer web app** (`apps/live-viewer`).
 Replaces: Market Data Viewer, market data viewer, `market_data_viewer`.
 
 **Data Dashboard**: `data-dashboard`: segment availability and market
