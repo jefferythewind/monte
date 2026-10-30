@@ -1,126 +1,77 @@
 # Writing A New Signal
 
-Write a new Signal when existing Signals cannot express the desired behavior by
-composition, especially when the behavior needs complex state or custom callback
-timing.
+How to implement, register, and test a new Rust Signal. Read
+[Signals](../concepts/signals.md) first for validity, impulses, dependencies,
+and which callback to use.
 
-Prefer this order:
+## Contents
 
-1. Compose existing Signals with `Expression`, `LinearCombination`, `Hold`,
-   `Accumulator`, or other library Signals.
-2. Add a small stateless Signal when the operation is reusable and clearer as a
+- [When To Write One](#when-to-write-one)
+- [Rust Shape](#rust-shape)
+- [Dependencies](#dependencies)
+- [Practical Patterns](#practical-patterns)
+- [Common Mistakes](#common-mistakes)
+- [Checklist](#checklist)
+- [Testing](#testing)
+
+## When To Write One
+
+Prefer, in order:
+
+1. Compose existing Signals: `Expression`, `LinearCombination`, `Hold`,
+   `Accumulator`, and the rest of the [Signal Library](signal-library.md).
+2. A small stateless Signal, when the operation is reusable and clearer as a
    named component.
-3. Add a stateful Signal when the behavior requires custom packet, book, trade,
-   or end-of-packet state.
+3. A stateful Signal, when the behavior needs custom packet, book, trade, or
+   end-of-packet state or callback timing.
 
-New Signals should keep deterministic configuration, explicit dependencies, and
-clear validity behavior. Python wrappers should produce deterministic IDs from
-their parameters so research configs and production configs refer to the same
-component graph.
+Whatever you write must have deterministic configuration, explicit
+dependencies, and clear validity behavior. Its Python wrapper must produce
+deterministic IDs from its parameters, so research and production configs
+refer to the same component graph.
 
 ## Rust Shape
 
-A Rust Signal implements the `Signal` trait in
-[`crates/signals/src/lib.rs`](../../crates/signals/src/lib.rs). At minimum,
-it provides:
+A Signal implements the `Signal` trait in
+[`crates/signals/src/lib.rs`](../../crates/signals/src/lib.rs). At minimum:
 
-- `id()`: the deterministic Signal id from config.
-- `dependencies()`: Signal ids this Signal reads from `SignalContext`.
-- `resolve_dependencies()`: resolves each stored `Dependency`, for a Signal that
-  reads other Signals.
-- `value()` and `is_valid()`: the current output slot.
+- `id()`: the deterministic Signal ID from config.
+- `dependencies()`: IDs of Signals it reads from `SignalContext`.
+- `resolve_dependencies()`: resolves each stored `Dependency`, for a Signal
+  that reads other Signals.
+- `value()` and `is_valid()`: the current output slots.
 
-Most Signals also store parsed config fields, subscription lists, current value,
-and current validity. The constructor reads a `SignalConfig`, validates required
-fields, and returns `Box<dyn Signal>`.
+Every other method has a default: no subscriptions, and callbacks that return
+`SignalUpdate::none()` (except `on_multi_level_book_update`, which forwards to
+`on_book_update`). Override only what the behavior needs (see
+[Choosing The Right Callback](../concepts/signals.md#choosing-the-right-callback)).
+
+Most Signals also store parsed config fields, subscription lists, and the
+current value and validity. The constructor reads a `SignalConfig`, validates
+required fields, and returns `Box<dyn Signal>`.
 
 For a compact stateful example, see
 [`crates/signals/src/signals/ema.rs`](../../crates/signals/src/signals/ema.rs).
-`EMA` depends on `input`, `clock`, and `length`, then updates only when the
-clock Signal is valid and nonzero.
-
-## Feed Callbacks
-
-Signals can subscribe directly to market-data callbacks by returning instrument
-ids from the subscription methods:
-
-- `book_update_subscriptions()`: receive `on_book_update` for single-level changes.
-  Snapshots and level batches use `on_multi_level_book_update`, which by
-  default forwards to `on_book_update`.
-- `trade_update_subscriptions()`: receive `on_trade_update` for trade prints on
-  those instruments.
-
-Use these when the Signal is a source Signal whose value is computed directly
-from the feed. Examples include midpoint, book-field, price-for-size, trade
-attribute impulse, and market-data counters.
-
-Inside `on_book_update` or `on_trade_update`, read the updated `Feed` from the
-event, update internal state, and return a `SignalUpdate` that says whether the
-value changed, validity changed, both changed, or nothing changed. Downstream
-dependencies are only scheduled when this returned update marks value or
-validity dirty.
-
-Feed subscriptions and dependency ordering work together. If multiple Signals
-subscribe to the same feed callback, the runtime visits them in topological
-order, so a Signal that depends on another Signal will be called after its
-dependency. After the feed-callback phase, the runtime propagates dependency
-changes through `on_signal_update` and `on_signal_valid_update`.
-
-## End-Of-Packet Callbacks
-
-Some Signals need packet-boundary behavior rather than per-update behavior.
-There are two packet-boundary subscription methods:
-
-- `before_end_of_packet_subscribed()`: receive `on_before_end_of_packet` after
-  all market-data updates in the packet have run, but before downstream
-  end-of-packet sampling.
-- `after_packet_subscribed()`: receive `on_after_packet` during cleanup after
-  downstream consumers have had a chance to observe packet-final state.
-
-Use `on_before_end_of_packet` for Signals that should emit a packet-final value,
-such as accumulators whose output is sampled at end of packet. Use
-`on_after_packet` for cleanup, especially impulse-style Signals that should
-reset before the next packet.
-
-After a subscribed Signal changes during `on_before_end_of_packet`, ordinary
-dependents receive `on_signal_update` or `on_signal_valid_update`. After a
-subscribed Signal changes during `on_after_packet`, dependents receive
-`on_after_packet_signal_changed` instead. This lets cleanup-driven graphs avoid
-using the same callback path as market-data updates.
 
 ## Dependencies
 
-A Signal indicates that it reads another Signal by returning that Signal's id
-from `dependencies()`. Config constructors usually collect these from
-Signal-id parameters:
+Collect Signal-ID parameters into the `dependencies()` list, and store each
+one the Signal reads as a `Dependency`:
 
 ```rust
 let input = required_signal_id_param(config, "input")?;
 let clock = required_signal_id_param(config, "clock")?;
 let length = required_signal_id_param(config, "length")?;
 let dependencies = vec![input.clone(), clock.clone(), length.clone()];
-```
 
-Dependencies have three effects:
-
-- The runtime validates that every referenced Signal exists.
-- The runtime topologically sorts Signals so dependencies are visited before
-  dependents.
-- When a dependency returns a dirty `SignalUpdate`, the dependent is scheduled
-  for the appropriate Signal callback.
-
-The Signal also stores each of those ids as a `Dependency`, alongside the
-`dependencies()` list the runtime wires the graph from:
-
-```rust
+// in the struct literal:
 input: Dependency::new(input),
 clock: Dependency::new(clock),
 length: Dependency::new(length),
 dependencies,
 ```
 
-Then implement `resolve_dependencies`, which the graph calls once after building
-the context and before any callback:
+Resolve each one in `resolve_dependencies`:
 
 ```rust
 fn resolve_dependencies(&mut self, ctx: &SignalContext) {
@@ -130,110 +81,174 @@ fn resolve_dependencies(&mut self, ctx: &SignalContext) {
 }
 ```
 
-Resolving caches each input's index in `SignalContext`, so callbacks read
-`ctx.valid_number(&self.input)`, `ctx.dependency_snapshot(&self.input)`, or
-`ctx.dependency_is_valid(&self.input)` instead of searching the context by id.
-`resolve_dependencies` defaults to doing nothing, so a stored `Dependency` that
-the Signal never resolves panics the first time a callback reads it.
+Then read inputs in callbacks with:
 
-For market-data callbacks, dependencies affect ordering but do not by
-themselves subscribe the dependent to the feed. If Signal `B` depends on Signal
-`A`, and both subscribe to the same `on_book_update`, `A` is visited first, then
-`B`. If only `A` subscribes to `on_book_update`, then `B` is not called during
-the feed-callback phase; it is called afterward through `on_signal_update` or
-`on_signal_valid_update` if `A` actually changed.
+- `ctx.valid_number(&self.input)`: the number, only when the dependency is
+  valid.
+- `ctx.dependency_snapshot(&self.input)`: the full `SignalValue`, for
+  non-numeric values.
+- `ctx.dependency_is_valid(&self.input)`: validity alone.
 
-The same rule applies to `on_trade_update`: subscribe directly when the Signal
-needs the trade event payload or wants to be a source Signal for that
-instrument. Depend on another Signal when it only needs that Signal's output
-slot from `SignalContext`.
+## Practical Patterns
 
-For end-of-packet callbacks, subscribe directly when the Signal itself must run
-at the packet boundary. Otherwise, declare dependencies and let the runtime call
-`on_signal_update`, `on_signal_valid_update`, or
-`on_after_packet_signal_changed` when upstream packet-boundary work changes a
-dependency.
+### Source Book Signal
 
-## Signal Update Callbacks
+Reads book state directly.
 
-`on_signal_update` and `on_signal_valid_update` are the usual way to react to
-dependency changes. Implement these when the Signal should recompute from values
-already present in `SignalContext`.
+```rust
+fn book_update_subscriptions(&self) -> &[InstrumentId] {
+    &self.book_update_subscriptions
+}
 
-Use `on_signal_update` when a dependency's value changed. Use
-`on_signal_valid_update` when a dependency's validity changed. Many Signals
-share one helper between both paths; others distinguish them so validity changes
-can invalidate output without changing a held value.
+fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
+    let next = compute_from_feed(ctx, &event.feed);
+    self.set_number_and_validity(next)
+}
+```
 
-This is the right pattern for compositional Signals such as `LinearCombination`,
-`Expression`, `Hold`, and `EMA`: they do not need raw book or trade payloads,
-only current dependency values and validities.
+The default `on_multi_level_book_update` calls `on_book_update` once with an
+aggregate event, so the Signal recomputes once from the final book. Override
+it only when the touched-level vector matters.
 
-## Explicit Update Dependencies
+### Source Trade Impulse
 
-Sometimes one Signal is not just an input value; it is the clock or trigger that
-drives part of the computational graph. In that case, still include it in
-`dependencies()`, but treat its dirty updates explicitly in your signal-update
-callback.
+Treats each trade as an event.
 
-`TimeClock` is a source Signal built specifically for this pattern. It emits
-`1.0` on each tick of the runtime clock with its interval, then resets to
-`0.0` during time-clock cleanup. Downstream Signals can depend on that output as
-their clock, so the clock update drives the next part of the graph. See
-[`crates/signals/src/signals/time_clock.rs`](../../crates/signals/src/signals/time_clock.rs),
-and [Clock Ticks](../architecture/packet-lifecycle.md#clock-ticks) for how
-ticks of several intervals interleave and what each tick does in the strategy.
+```rust
+fn trade_update_subscriptions(&self) -> &[InstrumentId] {
+    &self.trade_update_subscriptions
+}
 
-`EMA` shows the downstream side of the same pattern. It depends on:
+fn after_packet_subscribed(&self) -> bool {
+    true
+}
 
-- `input`: the value being averaged.
-- `clock`: the trigger that decides whether this packet should update the EMA.
-- `length`: the smoothing parameter.
+fn on_trade_update(&mut self, _ctx: &SignalContext, event: &FeedTradeUpdate) -> SignalUpdate {
+    self.value = SignalValue::Number(event.update.size);
+    self.is_valid = true;
+    SignalUpdate {
+        value_dirty: true,
+        validity_changed: false,
+    }
+}
 
-When any dependency changes, `EMA` receives `on_signal_update`; it then checks
-whether `clock` is valid and nonzero before sampling `input`. This makes the
-clock Signal the explicit update trigger while keeping `input` and `length`
-available through the same dependency graph. See the implementation in
-[`crates/signals/src/signals/ema.rs`](../../crates/signals/src/signals/ema.rs).
+fn on_after_packet(&mut self, _ctx: &SignalContext) -> SignalUpdate {
+    self.set_number_and_validity(Some(0.0))
+}
+```
 
-Use this pattern when the upstream Signal emits meaningful update events, not
-just a passive value. Common cases:
+The trade callback marks the value dirty even if the same size repeats; the
+cleanup callback resets the impulse after consumers have observed it.
 
-- A trade impulse Signal triggers a computation only on trade packets.
-- A clock Signal triggers periodic sampling or decay.
-- An accumulator or end-of-packet Signal triggers packet-final computation.
-- A hold/snapshot Signal copies another Signal only when an update trigger is
-  active.
+### Derived Signal
 
-Avoid subscribing to a feed just to notice that another Signal changed. If the
-other Signal is the thing that should trigger your computation, depend on it and
-react in `on_signal_update`, `on_signal_valid_update`, or
-`on_after_packet_signal_changed`.
+Reads other Signals' outputs.
+
+```rust
+fn dependencies(&self) -> &[SignalId] {
+    &self.dependencies
+}
+
+fn resolve_dependencies(&mut self, ctx: &SignalContext) {
+    self.input.resolve(ctx);
+}
+
+fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
+    self.recompute(ctx)
+}
+
+fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
+    self.recompute(ctx)
+}
+```
+
+Share one helper between the two callbacks unless validity changes need
+different handling (for example, invalidating output without changing a held
+value).
+
+### Triggered Signal
+
+When an upstream Signal is a trigger rather than a passive value, still list
+it in `dependencies()` and check it explicitly in `on_signal_update`.
+
+- `EMA` depends on `input` (value averaged), `clock` (trigger), and `length`
+  (smoothing). On any dependency change it gets `on_signal_update`, then
+  samples `input` only if `clock` is valid and nonzero.
+- `TimeClock`
+  ([`time_clock.rs`](../../crates/signals/src/signals/time_clock.rs)) is the
+  usual clock: `1.0` on each tick, `0.0` after time-clock cleanup.
+- Other triggers: a trade impulse (compute only on trade packets), an
+  accumulator or end-of-packet Signal (packet-final computation), a hold
+  trigger (copy another Signal only when active).
+
+### Packet-Final Signal
+
+Updates once per packet from final dependency state, so end-of-packet
+consumers see it. The right place for accumulators and end-of-packet
+snapshots.
+
+```rust
+fn before_end_of_packet_subscribed(&self) -> bool {
+    true
+}
+
+fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
+    self.recompute_from_packet_final_state(ctx)
+}
+```
+
+## Common Mistakes
+
+- **Wrong dirty flags.** The most common bug; see
+  [Dirty Flags](../concepts/signals.md#dirty-flags).
+- **Depending on a Signal is not a feed subscription.** If you need the raw
+  trade or book payload, subscribe to that feed.
+- **Subscribing to a feed is not a dependency.** Never read a Signal from
+  `SignalContext` unless it is in `dependencies()`.
+- **Every `Dependency` needs resolving.** `resolve_dependencies()` defaults to
+  doing nothing, so an unresolved `Dependency` panics the first time a
+  callback reads it.
+- **Context is a snapshot.** Use `self` for your own current state and
+  `SignalContext` for other Signals' last refreshed outputs.
+- **Validity changes need handling too.** If an input becomes invalid, a
+  downstream Signal must usually invalidate or stop updating.
+- **Impulses often dirty same-valued outputs.** Event identity can matter even
+  when the number repeats.
+- **Packet-final before end of packet; cleanup after packet.** Neutralizing
+  impulses belongs in `on_after_packet`.
+- **Elapsed time, not callback counts.** A value that changes per
+  `on_now_changed` call diverges between signal sampling and the strategy; see
+  [Event Time](../concepts/signals.md#event-time).
 
 ## Checklist
 
-When adding a Signal:
-
-1. Add the Rust implementation under `crates/signals/src/signals/`.
+1. Add the implementation under `crates/signals/src/signals/`.
 2. Register the constructor in `SignalRegistry`.
-3. Parse all Signal-id parameters into `dependencies()`, store each one the
-   Signal reads as a `Dependency`, and resolve them in `resolve_dependencies()`.
-4. Add feed or packet subscriptions only for callbacks the Signal truly needs.
+3. Parse every Signal-ID parameter into `dependencies()`, store each one the
+   Signal reads as a `Dependency`, and resolve them in
+   `resolve_dependencies()`.
+4. Add feed or packet subscriptions only for callbacks the Signal needs.
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
-6. Add a Python wrapper that emits deterministic config and ids.
-7. Add tests for value updates, validity changes, and callback timing.
-8. Add a signal sampling test with at least 200 rows.
-9. Include `BookField(instrument, side, field, 0)` for best bid price and
-   quantity and best ask quantity and price, plus
-   `TradeAttrImpulse(signed_quantity)` and `TradeAttrImpulse(price)`.
-10. Review every fixture difference.
+6. Add a Python wrapper that emits deterministic config and IDs.
+7. Add tests (below).
 
-Use `TradeSampler(intra_packet=True)` to inspect individual trades.
-Use `EOPSignalSampler` to inspect packet-final behavior.
-Before changing an existing signal or parser, check signal sampling test coverage.
-If coverage is missing, add it and commit it before the behavior change.
-See [AGENTS.md](../../AGENTS.md).
+## Testing
 
-See [Signals](../concepts/signals.md),
-[Callback Structure](../concepts/callback-structure.md), and
-[Use the Signal Library](signal-library.md) for broader context.
+- Rust unit tests for value updates, validity-only changes, and callback
+  timing: market-update callbacks, end-of-packet behavior, and after-packet
+  cleanup, for whichever phases the Signal uses.
+- A signal sampling test (`tests/test_*signal_sampling*.py`), per
+  [AGENTS.md](../../AGENTS.md) "New Signals":
+  - at least 200 rows, sampled at interesting points in time.
+  - `TradeSampler(intra_packet=True)` to inspect individual trades, or
+    `EOPSignalSampler` to inspect packet-final behavior. An `Expression` such
+    as `signal > X` can sample only meaningful changes.
+  - market context columns: `BookField(instrument, side, field, 0)` for best
+    bid price and quantity and best ask quantity and price, plus
+    `TradeAttrImpulse(signed_quantity)` and `TradeAttrImpulse(price)`.
+- Review every fixture difference.
+- Before changing an existing Signal or venue parser, check its signal
+  sampling coverage. If it is missing, add it and commit it before the
+  behavior change.
+
+See [Signal Sampling](signal-sampling.md) for samplers and specs.

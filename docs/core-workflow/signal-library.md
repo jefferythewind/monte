@@ -1,12 +1,21 @@
 # Signal Library
 
-The signal catalog is in
-[`crates/signals/SIGNALS.md`](../../crates/signals/SIGNALS.md).
+How to pick and compose library Signals and fit signals for research, and
+when to add a new one. The full catalog is
+[`crates/signals/SIGNALS.md`](../../crates/signals/SIGNALS.md); validity and
+impulse semantics are in [Signals](../concepts/signals.md).
 
-Use the library first when building research features. Many strategy features
-should be expressible as compositions of simple Signals rather than one large
-custom Signal. This page explains how to choose a signal family.
-It also explains when to add a signal.
+Use the library first: most strategy features should be compositions of
+simple Signals rather than one large custom Signal.
+
+## Contents
+
+- [Choosing A Signal Shape](#choosing-a-signal-shape)
+- [Validity As A First-Class Output](#validity-as-a-first-class-output)
+- [Fit Signals](#fit-signals)
+- [Common Recipes](#common-recipes)
+- [When To Add A New FitSignal](#when-to-add-a-new-fitsignal)
+- [When To Add A New Rust Signal](#when-to-add-a-new-rust-signal)
 
 ## Choosing A Signal Shape
 
@@ -24,16 +33,10 @@ Start with the simplest object that can express the idea:
 | Packet-local accumulation | `Accumulator` |
 | Periodic sampling or decay | `TimeClock` plus `EMA` |
 
-Write a new Rust Signal only when composition would hide important state,
-require custom callback timing, or produce a graph that is harder to reason
-about than a named reusable component.
-
 ## Validity As A First-Class Output
 
-Do not treat invalidity as only a pandas cleaning step. Actors, PnL mark
-signals, signal sampling, and strategy simulation all see Signal validity.
-
-Useful patterns:
+Invalidity is not just a pandas cleaning step: Actors, PnL mark signals,
+signal sampling, and strategy simulation all see it. Patterns:
 
 - A book-derived price should be invalid when the relevant side or depth is
   missing.
@@ -63,20 +66,18 @@ The same construction is available as
 
 ## Fit Signals
 
-Common signal compositions live in
-[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals). Fit signals
-serve two related purposes:
+Common compositions live in
+[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals). A fit
+signal:
 
-- They annotate a signal with metadata used when preparing data for fitting
-  routines, such as whether the signal is price-centered or zero-centered.
-- They encode recipes for standard useful signal constructions, wrapping
-  lower-level Signals behind a small parameterized class and exposing the
-  concrete signal graph with `get_signal()`.
+- annotates a Signal with metadata for fitting, such as whether it is
+  price-centered or zero-centered.
+- may encode a standard recipe, wrapping lower-level Signals in a small
+  parameterized class; `get_signal()` returns the concrete graph.
 
 ### Annotation-Only Fit Signals
 
-These fit signals mostly provide fitting metadata and a stable feature name
-around a single underlying Signal:
+Fitting metadata and a stable feature name around one underlying Signal:
 
 - `MidpointFitSignal`: wraps `Midpoint` for one instrument.
 - `PriceForNotionalFitSignal`: size-aware book price for a target quote
@@ -92,7 +93,7 @@ around a single underlying Signal:
 
 ### Construction Recipes
 
-These fit signals build a more nontrivial signal graph from lower-level Signals:
+These build a nontrivial graph from lower-level Signals:
 
 - `SpreadFilteredMidpointFitSignal`: midpoint that becomes invalid when the
   relative spread is too wide.
@@ -142,32 +143,33 @@ fair_value = LinearCombination(
 )
 ```
 
-`PriceForNotional` defaults to `invalid_if_out_of_size=True`. Set it to `False`
-when the valuation should fall back to the outermost available level instead of
-becoming invalid.
-
-On thin books, set `max_depth_bps` on `PriceForNotional` or `PriceForSize`.
-Levels priced more than that many basis points from the best level are ignored.
-Without it, a stray far-away order can dominate the walk. For example, a
-2-cent bid behind about $1,000 of real XAUt0 depth priced a $1,000 sale near
-zero. Depth missing inside the limit makes the signal invalid. With
-`invalid_if_out_of_size=False`, it is priced at the limit when the limit cut
-off a level, as in `PriceForRestingQuantity`. If the book simply ends inside
-the limit, it is priced at the last level, as without a limit, so the limit
-changes nothing unless it excludes a level. `invalid_if_out_of_size=True` alone
-does not protect against this: a large enough stray order counts as available
-depth.
+- `PriceForNotional` defaults to `invalid_if_out_of_size=True`. Set it to
+  `False` to fall back to the outermost available level instead of becoming
+  invalid.
+- On thin books, set `max_depth_bps` on `PriceForNotional` or
+  `PriceForSize`: levels more than that many basis points from the best level
+  are ignored. Without it, a stray far-away order can dominate the walk; for
+  example, a 2-cent bid behind about $1,000 of real XAUt0 depth priced a
+  $1,000 sale near zero.
+  - `invalid_if_out_of_size=True` alone does not protect against this: a
+    large enough stray order counts as available depth.
+  - Depth missing inside the limit makes the signal invalid. With
+    `invalid_if_out_of_size=False`, it is priced at the limit when the limit
+    cut off a level, as in `PriceForRestingQuantity`.
+  - If the book simply ends inside the limit, it is priced at the last level,
+    as without a limit; the limit changes nothing unless it excludes a level.
 
 ```python
 PriceForNotional("KURU.XAUT0USDC", 1_000, metric="mean", max_depth_bps=25)
 ```
 
-`PriceForNotionalFitSignal`, `PriceForSizeFitSignal`, the relative-price fit
-signals, and the `get_pfn_signals`, `get_pfs_signals`, and relative-price
-helpers in `algo_trading.signal_families` default to `max_depth_bps=25`, so
-their feature names carry `_d25`. Large walks on deep books can reach past
-25 bps: 50k MON walks often do. That depth is then priced at the limit, so pass
-a wider limit for those sizes, or `max_depth_bps=None` to walk the whole book.
+- `PriceForNotionalFitSignal`, `PriceForSizeFitSignal`, the relative-price
+  fit signals, and the `get_pfn_signals`, `get_pfs_signals`, and
+  relative-price helpers in `algo_trading.signal_families` default to
+  `max_depth_bps=25`, so their feature names carry `_d25`.
+- Large walks on deep books can reach past 25 bps (50k MON walks often do),
+  and that depth is then priced at the limit. Pass a wider limit for those
+  sizes, or `max_depth_bps=None` to walk the whole book.
 
 ### Event-Weighted Recent Trade Price
 
@@ -208,11 +210,9 @@ instrument.
 
 ## When To Add A New FitSignal
 
-Add a Python `FitSignal` wrapper when the Signal graph is useful for fitting
-and should have a stable feature name or metadata. A new `FitSignal` does not
-need a new Rust Signal if it can be expressed by composition.
-
-Good candidates:
+Add a Python `FitSignal` when a graph is useful for fitting and should have a
+stable feature name or metadata. It needs no new Rust Signal if composition
+can express it. Good candidates:
 
 - a recurring book-price recipe with standard parameters.
 - a feature that needs `price_centered=True` or `False` metadata for fitting.
@@ -222,13 +222,13 @@ Keep bespoke experiment code in a research script until the pattern repeats.
 
 ## When To Add A New Rust Signal
 
-Add a Rust Signal when existing pieces cannot express the behavior cleanly.
-Common reasons:
+Only when existing pieces cannot express the behavior cleanly, that is,
+composition would hide important state, need custom callback timing, or be
+harder to reason about than a named component. Common reasons:
 
 - it needs direct access to raw book, trade, blockchain, or packet metadata.
 - it has state that must update at a specific callback phase.
 - the composed graph would be very large or easy to misuse.
 - the behavior is reusable enough to deserve a named validated config type.
 
-Before adding one, read [Writing A New Signal](writing-a-new-signal.md) and
-[Callback Structure](../concepts/callback-structure.md).
+Then follow [Writing A New Signal](writing-a-new-signal.md).
