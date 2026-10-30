@@ -1,24 +1,24 @@
 # Order Management
 
+The order lifecycle: order IDs, states, cancels, modifies, and rejects, as
+owned by the order manager. For anyone reading Actor behavior or post-trade
+records. Simulator-specific timing and fills are in
+[Execution And Simulator Semantics](execution-and-simulator-semantics.md).
+
 The order manager (`OrderManager`, in `crates/execution`) owns every order a
-strategy sends. It turns Actor intents that pass the risk gates into
-venue-facing requests and applies the venue's answers to its own book of
-orders. Live trading, shadow trading, and simulation all use it.
+Strategy sends, in live trading, shadow trading, and simulation alike:
+
+- `OrderIntent`: what an Actor wants (submit, cancel, modify).
+- `OrderRequest`: a venue-facing request, built by `OrderManager` from an
+  intent that passed the Strategy risk gates.
+- `OrderEvent`: the venue's answer (accepted, rejected, cancel accepted or
+  rejected, fill, expiry), applied to the order manager's book of orders. Live
+  venues and the simulator answer in the same shape.
 
 ```text
 Actor --OrderIntent--> risk gates --> OrderManager --OrderRequest--> ExecutionVenue
 Actor <--ActorOrderEvent-- OrderManager <--OrderEvent-- ExecutionVenue
 ```
-
-## Contents
-
-- [Order IDs](#order-ids)
-- [Order States](#order-states)
-- [One Cancel In Flight](#one-cancel-in-flight)
-- [Modifies](#modifies)
-- [What Actors See](#what-actors-see)
-- [Rejects](#rejects)
-- [Code](#code)
 
 ## Order IDs
 
@@ -79,8 +79,9 @@ stateDiagram-v2
 ```
 
 Late answers for an order that has already left the book, such as a cancel
-reject after a fill, are still written to post-trade responses, but they do not
-change the order or wake its Actor.
+reject after a fill, are still written to
+[post-trade responses](../core-workflow/post-trade-analysis.md#response-data),
+but they do not change the order, its position, or wake its Actor.
 
 ## One Cancel In Flight
 
@@ -89,12 +90,14 @@ order manager sends no other cancel or modify for that order until the venue
 answers it. Nothing is queued. When the answer arrives, the Actor decides again
 what it wants.
 
-The submit can still be in flight when the cancel is sent. Whether a
-`PendingSubmit` order can be cancelled depends on how the venue cancels. Kuru, KURU2, Crystal, and Perpl cancel by venue order ID, which only the ack
-provides, so their Actors see `can_cancel_pending_submit = false`, leave pending
-orders alone, and reconsider once the ack arrives. The simulator cancels by
-internal order ID and can cancel an order before it is acknowledged, including
-the new order of a modify still in flight.
+Whether a `PendingSubmit` order can be cancelled depends on how the venue
+cancels:
+
+- Kuru, KURU2, Crystal, and Perpl cancel by venue order ID, which only the ack
+  provides. Their Actors see `can_cancel_pending_submit = false`, leave pending
+  orders alone, and reconsider once the ack arrives.
+- The simulator cancels by internal order ID, so it can cancel an order before
+  the ack, including the new order of a modify still in flight.
 
 ## Modifies
 
@@ -164,7 +167,7 @@ back is cancelled on its own, and new limit orders on that side wait until it
 has left the book. A failed modify's parent is the exception: it stays resting
 for its Actor to decide on.
 
-See [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md#9-risk-and-shutdown-behavior)
+See [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md#risk-and-shutdown-behavior)
 for the live policies and how each venue reports rejects.
 
 ## Code

@@ -1,110 +1,86 @@
 # Post-Trade Analysis
 
-Post-trade analysis should record enough action and fill context to reconstruct
-why a Strategy acted and how fills performed relative to the information
-available at the time. This data is separate from operational logs. Operational
-logs explain what the system is doing now; post-trade analysis data supports
-later analysis of edge quality, adverse selection, fill quality, Actor
-behavior, and PnL attribution.
+What the post-trade records contain: enough action, response, and fill context
+to reconstruct why a Strategy acted and how its fills performed against what it
+knew at the time. For anyone analyzing simulation or live trading results.
 
-There are three kinds of post-trade analysis data:
+- Post-trade data is separate from operational logs. Logs explain what the
+  system is doing now; post-trade data supports later analysis of edge quality,
+  adverse selection, fill quality, Actor behavior, and PnL attribution.
+- There are three kinds: action, response, and fill data.
 
-- Action data.
-- Response data.
-- Fill data.
+## Where Records Go
+
+| Run | Records |
+| --- | --- |
+| Strategy simulation | `actions.csv` and `responses.csv` at the paths in the simulation output; fills are `fill` rows in `responses.csv`. See [Build A Strategy](build-a-strategy.md#outputs). |
+| Live | A JSONL log at `post_trade.jsonl_path`, plus `actions.csv` and `responses.csv`, by default in a directory named after the JSONL path without its extension. |
 
 ## Action Data
 
-Action data records what the Strategy saw when it submitted, modified, or
-canceled an order.
+What the Strategy saw when it acted. One record per order action:
 
-An action record should be written for every order action:
+- Passive limit submit.
+- Modify of a resting limit order.
+- Cancel of a passive limit order.
+- IOC submit.
+- Cancels sent as part of a batch.
 
-- Submit a passive limit order.
-- Modify a resting limit order.
-- Cancel a passive limit order.
-- Submit an IOC order.
-- Cancel orders as part of a batch.
+Each action record includes:
 
-The goal is to reconstruct the decision context at the moment of action. Each
-action record should include:
-
-- Timestamp.
-- Strategy ID.
-- Actor ID.
-- Actor type: `Quoter` or `Aggressor`.
+- Timestamp, Strategy ID, Actor ID, Actor type (`Quoter` or `Aggressor`).
 - Strategy state, including paused states.
-- Action type, including limit submit, IOC submit, modify, and cancel. A modify
-  row names the new order; the JSONL record also names the order it replaces
+- Action type: limit submit, IOC submit, modify, or cancel. A modify row names
+  the new order; the JSONL record also names the order it replaces
   (`parent_internal_order_id`).
 - Order identifier, if known.
-- Side.
-- Price.
-- Quantity.
-- Order type and time-in-force.
+- Side, price, quantity, order type, and time-in-force.
 - Instrument position at action time (`position_instr`).
-- Value of the Signal used as fair value by the Actor.
-- Fair value `is_valid`.
-- Book best bid, best bid quantity, best ask, and best ask quantity at action
-  time.
+- Value and `is_valid` of the Actor's fair-value Signal.
+- Best bid, best bid quantity, best ask, and best ask quantity.
 
 ## Response Data
 
-Response data records what the venue, live adapter, or simulator returned for a
-previous order action.
+What the venue, live adapter, or simulator returned for an earlier action: an
+audit trail of the action-response model.
 
-The response log is an audit trail of the action-response model. A response row
-should be written even if the response is stale by the time it is processed. For
-example, if the Strategy sends a cancel, the order fills before the cancel
-transaction lands, and the cancel transaction later rejects, `responses.csv`
-should still contain the `cancel_rejected` row. The order manager may treat that
-event as a no-op because the order is already filled, but the response remains
-useful for debugging and reconciliation.
+- A response row is written even if the response is stale when processed. If
+  the Strategy cancels, the order fills before the cancel lands, and the cancel
+  later rejects, `responses.csv` still has the `cancel_rejected` row. The
+  [order manager](../concepts/order-management.md#order-states) ignores it, but
+  it helps debugging and reconciliation.
+- Only applied responses change order state or wake Actors; stale ones trigger
+  no new decisions.
 
-Response rows include:
+Each response row includes:
 
 - Timestamp.
-- Response type: `accepted`, `rejected`, `cancel_accepted`,
-  `cancel_rejected`, `expired`, or `fill`. A modify is answered by the old
-  order's cancel response and the new order's accept or reject.
-- Response detail for rejects, when available.
+- Response type: `accepted`, `rejected`, `cancel_accepted`, `cancel_rejected`,
+  `expired`, or `fill`. A modify is answered by the old order's cancel response
+  and the new order's accept or reject.
+- `response_detail` reason for rejects, when available.
 - Strategy, Actor, internal order, venue order, and transaction identifiers.
-- Instrument, side, price, quantity, and remaining quantity when known from the
-  originating action or fill.
-- Fair value and best bid/offer context at response time when available.
-
-Only applied response events change order state or wake Actors. Stale responses
-that do not apply to current order state are logged but do not trigger new
-strategy decisions.
+- Instrument, side, price, quantity, and remaining quantity, when known from
+  the originating action or fill.
+- Fair value and best bid/offer at response time, when available.
 
 ## Fill Data
 
-Fill data records what the Strategy saw when an order received a fill.
+What the owning Actor saw when its order filled, to measure execution quality
+and post-trade edge. Each fill record includes:
 
-The goal is to measure execution quality and post-trade edge using the relevant
-Actor's view at fill time. Each fill record should include:
-
-- Timestamp.
-- Strategy ID.
-- Actor ID for the Actor that owned the filled order.
-- Actor type: `Quoter` or `Aggressor`.
-- Order identifier.
-- Transaction hash of the fill.
-- Fill side.
-- Fill price.
-- Fill quantity.
-- Remaining order quantity after the fill, if applicable.
+- Timestamp, Strategy ID, Actor ID and type of the Actor that owned the order.
+- Order identifier, and the fill's transaction hash on on-chain venues.
+- Fill side, price, and quantity; remaining order quantity, if applicable.
 - Fee amount.
 - Instrument position after the fill (`position_instr_after_fill`).
-- Fair value for the relevant Actor at fill time.
-- Fair value `is_valid` at fill time.
-- Book best bid, best bid quantity, best ask, and best ask quantity at fill
-  time.
+- That Actor's fair value and its `is_valid` at fill time.
+- Best bid, best bid quantity, best ask, and best ask quantity at fill time.
 
-Fill edge should be computed with the same sign convention as order-generation
-edge:
+Fill edge uses the same sign convention as
+[order-generation edge](../concepts/actors.md#edge-and-position-skew):
 
 ```text
-buy_fill_edge_bps = (fair_value_at_fill / fill_price - 1) * 10,000
+buy_fill_edge_bps  = (fair_value_at_fill / fill_price - 1) * 10,000
 sell_fill_edge_bps = (fill_price / fair_value_at_fill - 1) * 10,000
 ```
