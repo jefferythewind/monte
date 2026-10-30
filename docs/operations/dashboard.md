@@ -1,20 +1,18 @@
 # Dashboard
 
-The dashboard lives under `data-dashboard/`.
+The Data Dashboard (`data-dashboard/`) shows market-data availability and
+hourly market stats. For local development, see
+[data-dashboard/README.md](../../data-dashboard/README.md).
 
-## Pages
+## Pages And Data Sources
 
-Pages:
+| Page | Shows | Reads | Filled by |
+| --- | --- | --- | --- |
+| `/` and `/coverage` | Market-data availability | `market_data_segments` (segment index) | Spool ingestion |
+| `/stats` | Hourly market stats | `hourly_market_stats` | The [market stats](../core-workflow/market-stats.md) job |
 
-- `/` and `/coverage`: market-data availability.
-- `/stats`: hourly market stats.
-
-## Data Sources
-
-Both APIs use Postgres/Neon through `DATABASE_URL`. Availability reads
-`market_data_segments`; Stats reads `hourly_market_stats`. The availability API
-has no object-storage fallback. Spool ingestion populates the segment index;
-the separate market stats job populates the hourly table.
+- Both APIs read Postgres/Neon through `DATABASE_URL`.
+- The availability API has no object-storage fallback.
 
 ## Environment
 
@@ -27,12 +25,8 @@ MARKET_DATA_SEGMENTS_TABLE=market_data_segments
 MARKET_STATS_TABLE=hourly_market_stats
 ```
 
-The dashboard does not need S3 credentials. Recording and upload services keep
-their own environment settings. Use the same database for those services and
-the dashboard. For Vercel, set the Root Directory to `data-dashboard` and
-redeploy after changing environment variables.
-
-## References
-
-For local dashboard details, see [data-dashboard/README.md](../../data-dashboard/README.md).
-For stats generation, see [Market Stats](../core-workflow/market-stats.md).
+- The dashboard needs no S3 credentials. Recording and upload services keep
+  their own environment settings.
+- Use the same database for those services and the dashboard.
+- For Vercel, set the Root Directory to `data-dashboard` and redeploy after
+  changing environment variables.

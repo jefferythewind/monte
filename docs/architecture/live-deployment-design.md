@@ -1,34 +1,46 @@
 # Live deployment design
 
-This page separates the implemented deployment from proposed extensions.
-Use [Deployment](../operations/deployment.md) for service commands.
-Use [Live recording setup](../../crates/market_data/RECORDER_SETUP.md) for recorder settings.
+How the production system is built: its services, the live stream transport
+and envelope, the segment lifecycle, and host layout. For commands, see
+[Deployment](../operations/deployment.md); for recorder settings, see
+[Live recording setup](../../crates/market_data/RECORDER_SETUP.md).
+
+## Contents
+
+- [Implemented services](#implemented-services)
+- [Live transport](#live-transport)
+- [Envelope](#envelope)
+- [Strategy lifecycle](#strategy-lifecycle)
+- [Archive and metadata lifecycle](#archive-and-metadata-lifecycle)
+- [Historical jobs](#historical-jobs)
+- [Host layout](#host-layout)
+- [Proposed extensions](#proposed-extensions)
 
 ## Implemented services
 
 | Service | Current behavior |
 | --- | --- |
-| Recorder | Reads an exchange feed and writes Avro files. Can also publish live NATS messages. |
-| Live strategy | Reads NATS messages and runs signals and actors. Live mode sends real orders; shadow mode does not. |
-| LiveViewer | Reads NATS market data and strategy status. Sends operator controls. |
-| Spool ingestion | Registers finalized local segments in Postgres. |
+| Recorder | Reads a venue and writes segments. Can also publish the live stream on NATS. |
+| Live strategy | Reads the live stream and runs signals and actors. Live mode sends real orders; shadow mode does not. |
+| LiveViewer | Reads the live stream and strategy status. Sends operator controls. |
+| Spool ingestion | Registers finalized local segments in the segment index (Postgres). |
 | Upload | Copies pending segments to object storage. Records progress per file. |
 | Manifest export | Exports uploaded or verified segment rows for historical fetch. |
-| Hourly statistics | Replays archives and loads aggregate statistics into Postgres. |
+| Hourly statistics | Replays segments and loads aggregate statistics into Postgres. |
 | Historical research | Fetches archive partitions and runs signal sampling or simulation jobs. |
 
-The recorder currently owns recording and live publication.
-A separate archiver that consumes a durable stream is not implemented.
+- The recorder owns both recording and live stream publication.
+- A separate archiver consuming a durable stream is not implemented.
 
 ```mermaid
 flowchart LR
-    Exchange[Exchange feed] --> Recorder[Recorder]
-    Recorder --> Avro[Local Avro files]
+    Venue[Venue] --> Recorder[Recorder]
+    Recorder --> Avro[Local segments]
     Recorder --> NATS[Best-effort Core NATS]
     NATS --> Strategy[Live strategy]
     NATS --> Viewer[LiveViewer]
     Avro --> Spool[Segment spool]
-    Spool --> DB[Postgres index]
+    Spool --> DB[Segment index]
     Avro --> Upload[Upload job]
     DB --> Upload
     Upload --> Store[Object storage]
@@ -38,44 +50,64 @@ flowchart LR
 
 ## Live transport
 
-Set `MARKET_DATA_NATS_URL` in the recorder environment to enable publication.
-`NATS_URL` and `NATS_ADDR` are fallback variables.
+- Publication is enabled by `MARKET_DATA_NATS_URL` in the recorder
+  environment, with `NATS_URL` and `NATS_ADDR` as fallbacks:
 
-```sh
-export MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
-```
+  ```sh
+  export MARKET_DATA_NATS_URL=nats://127.0.0.1:4222
+  ```
 
-Subjects use lowercase tokens:
+- Subjects are lowercase `md.<venue>.<symbol>.<channel>`:
 
-```text
-md.kuru.monusdc.default
-md.coinbase.monusd.default
-md.hyperliquid.monusdcp.default
-```
+  ```text
+  md.kuru.monusdc.default
+  md.coinbase.monusd.default
+  md.hyperliquid.monusdcp.default
+  ```
 
-The channel is a stream namespace.
-It does not distinguish books from trades.
-Both update types normally use `default`.
-Each strategy must receive every message for its required subjects.
-Do not use queue groups to distribute one feed across strategies.
-
-The publisher uses a bounded queue.
-Its default capacity is 8192 messages.
-`MARKET_DATA_NATS_QUEUE_CAPACITY` overrides that capacity.
-A slow or unavailable NATS server can lose the live copy.
-Recording continues.
-
-Recorders can queue Avro appends on background threads before publication.
-A successful live publish does not confirm a durable disk write.
-Rotation and clean shutdown wait for pending archive work.
-
-The built-in NATS transport uses TCP.
-Do not assume that it provides TLS or authenticated NATS connections.
-Keep the bus and its monitoring endpoints on a protected network.
+- The channel is a stream namespace, not a books-vs-trades split; both update
+  types normally use `default`.
+- Each strategy must receive every message for its subjects. Do not use queue
+  groups to distribute one feed across strategies.
+- The publisher uses a bounded, best-effort queue: 8192 messages by default,
+  overridden by `MARKET_DATA_NATS_QUEUE_CAPACITY`. A slow or unavailable NATS
+  server can lose the live copy; recording continues.
+- Recorders can queue Avro appends on background threads before publication,
+  so a successful live publish does not confirm a durable disk write.
+  Rotation and clean shutdown wait for pending archive work.
+- The built-in NATS transport is plain TCP. Do not assume TLS or
+  authenticated connections; keep the bus and its monitoring endpoints on a
+  protected network.
 
 ## Envelope
 
-The implemented JSON envelope has these fields:
+Each live stream message is a JSON envelope. Serialization is in
+[live_publish.rs](../../crates/market_data/src/live_publish.rs); decoding is in
+[live_consume.rs](../../crates/market_data/src/live_consume.rs).
+
+```json
+{
+  "schema_version": 1,
+  "feed_id": "KURU.MONUSDC.default",
+  "exchange": "KURU",
+  "instrument": "MONUSDC",
+  "channel": "default",
+  "publisher_sequence": 42,
+  "publisher_session_id": "session-id",
+  "packet_type": "Data",
+  "event_ts_ns": 1780000000000000000,
+  "received_ts_ns": 1780000000000000100,
+  "updates": [
+    {
+      "type": "BookSnapshot",
+      "bids": [{ "price": 1.01, "quantity": 10.0 }],
+      "asks": [{ "price": 1.02, "quantity": 11.0 }]
+    }
+  ]
+}
+```
+
+Fields:
 
 - `schema_version`: currently `1`.
 - `feed_id`: canonical instrument plus channel.
@@ -86,98 +118,99 @@ The implemented JSON envelope has these fields:
 - `source`: optional source sequence metadata.
 - `updates`: ordered update objects, each with a `type`.
 
-A recorder that builds `MarketDataUpdate`s (every on-chain venue, and
-HelloTrade) sends each one whole as a `MarketDataUpdate` update: its serde
-form, so the consumer rebuilds exactly the update replay builds, with no
-per-venue code on either side. The level venues (Binance, Bybit, Coinbase,
-Databento, Hyperliquid, Lighter, OKX) send hand-written `BookSnapshot`,
-`BookDelta`, `Trade`, and `Status` updates.
-See [live_publish.rs](../../crates/market_data/src/live_publish.rs) for serialization.
-See [live_consume.rs](../../crates/market_data/src/live_consume.rs) for decoding.
-The consumer also reads the typed venue updates and `OrderBookDelta`s that
-recorders sent before, until every recorder has been redeployed.
-A `Status` update is telemetry and does not become an engine update.
+Update types:
 
-Envelopes retain decoded venue quantities.
-Consumers apply [instrument metadata](../reference/instrument-metadata.md) before engine processing.
+- `MarketDataUpdate`: a whole normalized update in its serde form. Every
+  on-chain venue and HelloTrade send these, so the consumer rebuilds exactly
+  the update replay builds, with no per-venue code on either side.
+- `BookSnapshot`, `BookDelta`, `Trade`, and `Status`: hand-written updates
+  sent by the level venues (Binance, Bybit, Coinbase, Databento, Hyperliquid,
+  Lighter, OKX).
+- `Status` is telemetry and does not become an Engine update.
+- The consumer also accepts the typed Kuru, KURU2, Perpl, and Drake updates
+  and `OrderBookDelta`s that recorders sent before, until every recorder has
+  been redeployed.
+- The parser accepts snake-case spellings such as `book_delta`.
 
-Sequence fields do not establish lossless delivery.
-A live strategy detects a skipped `publisher_sequence` and holds that feed invalid.
-See [Gapped](feed-validity.md#gapped).
-The current consumer does not implement a snapshot request protocol or automatic gap repair.
-A newly started consumer depends on subsequent snapshots and updates.
+Consumer behavior:
+
+- Envelopes retain decoded venue quantities. Consumers apply
+  [instrument metadata](../reference/instrument-metadata.md) before Engine
+  processing.
+- Sequence fields do not make delivery lossless. A live strategy detects a
+  skipped `publisher_sequence` and holds that feed invalid; see
+  [Gapped](feed-validity.md#gapped).
+- There is no snapshot request protocol or automatic gap repair. A newly
+  started consumer depends on subsequent book snapshots and updates.
 
 ## Strategy lifecycle
 
-A strategy process can start independently of recorders.
-The bot derives subjects from `strategy.feeds` unless the operator supplies subjects.
-Live modes start stopped by default.
-The process still receives data and publishes status while stopped.
+- A strategy process starts independently of recorders.
+- The bot derives subjects from `strategy.feeds` unless the operator supplies
+  subjects.
+- Live modes start stopped by default. A stopped process still receives data
+  and publishes status.
+- The strategy owns its positions, orders, PnL, and control state. The viewer
+  only displays that state and forwards controls, so a viewer failure does not
+  stop the strategy loop.
 
-The strategy owns its positions, orders, PnL, and control state.
-The viewer displays that state and forwards controls.
-A viewer failure does not stop the strategy loop.
-
-See [Production strategy architecture](prod-strategy-architecture.md) for execution and controls.
-See [Running live strategies](../operations/live-strategies.md) for commands.
+See [Production strategy architecture](prod-strategy-architecture.md) for
+execution and controls, and
+[Running live strategies](../operations/live-strategies.md) for commands.
 
 ## Archive and metadata lifecycle
 
 1. The recorder finalizes a segment.
-2. The recorder writes a segment event to the local spool.
-3. The ingestion service registers the segment in Postgres.
+2. The recorder writes a segment event to the local segment spool.
+3. The ingestion service registers the segment in the segment index.
 4. The upload service copies the file to object storage.
 5. The upload service updates the row after that file completes.
 6. The manifest exporter writes the uploaded segment metadata.
 
-The ingestion and upload timers are independent.
-An upload backlog does not prevent new local coverage from reaching Postgres.
-The dashboard reads Postgres without waiting for manifest export.
+- The ingestion and upload timers are independent, so an upload backlog does
+  not keep new local coverage out of Postgres.
+- The dashboard reads Postgres without waiting for manifest export.
+- The normal exporter includes `uploaded` and `verified` rows. The default
+  daily export covers yesterday in UTC; a repaired older date needs an
+  explicit export.
 
-The normal exporter includes `uploaded` and `verified` rows.
-The default daily export covers yesterday in UTC.
-A repaired older date needs an explicit export.
-
-See [Metadata catalog decision](decisions/0001-market-data-metadata-catalog.md).
-See [CLI commands](../reference/cli-commands.md#market-data-maintenance) for upload and fetch examples.
+See the [metadata catalog decision](decisions/0001-market-data-metadata-catalog.md)
+for why, and [CLI commands](../reference/cli-commands.md#market-data-maintenance)
+for upload and fetch examples.
 
 ## Historical jobs
 
-Object storage supplies archive partitions to historical hosts.
-Local catalogs and caches support repeated replay.
-`scripts/signal_sampling/historical_research.py` fetches partitions and runs signal sampling.
-`scripts/signal_sampling/historical_dispatch.py` builds SSH plans for day-based jobs.
-The dispatcher launches jobs only with `--execute`.
-
-Start with [deploy/historical-dispatch.json.example](../../deploy/historical-dispatch.json.example).
-Use an explicit warmup interval for stateful signals.
-Separate day shards do not share signal state.
-
-Backfills use isolated staging and checkpoint paths.
-Finalize and inspect their files before promotion.
-See [Data backfill](../operations/data-backfill.md).
+- Object storage supplies archive partitions to historical hosts; local
+  catalogs and caches support repeated replay.
+- `scripts/signal_sampling/historical_research.py` fetches partitions and runs
+  signal sampling.
+- `scripts/signal_sampling/historical_dispatch.py` builds SSH plans for
+  day-based jobs and launches them only with `--execute`. Start from
+  [deploy/historical-dispatch.json.example](../../deploy/historical-dispatch.json.example).
+- Separate day shards do not share signal state. Use an explicit warmup
+  interval for stateful signals.
+- Backfills use isolated staging and checkpoint paths; finalize and inspect
+  their files before promotion. See
+  [Data backfill](../operations/data-backfill.md).
 
 ## Host layout
 
-A single host can run recording, strategies, and research.
-Those workloads then compete for CPU, memory, disk, and network capacity.
-Separate historical hosts when research disrupts recording or execution.
-
-The host installer targets Debian/Ubuntu systems.
-The service generator writes systemd units and helper scripts.
-The checked-in deployment files are templates.
-They do not prove which services currently run on a host.
-
-See [Deployment](../operations/deployment.md) for configuration and installation.
+- One host can run recording, strategies, and research, but they then compete
+  for CPU, memory, disk, and network. Move research to separate historical
+  hosts when it disrupts recording or execution.
+- The host installer targets Debian/Ubuntu. The service generator writes
+  systemd units and helper scripts.
+- The checked-in deployment files are templates; they do not prove which
+  services run on a host.
 
 ## Proposed extensions
 
-These items remain design goals:
+Design goals only. Do not rely on them until their implementation and tests
+exist:
 
 - A durable stream between recording and a separate archiver.
 - A publisher snapshot request API with a sequence boundary.
 - Consumer buffering during snapshot bootstrap.
 - Automatic resynchronization after a sequence gap.
-- Broader reconciliation and alerting for local files, object storage, and Postgres.
-
-Do not rely on these behaviors until their implementation and tests exist.
+- Broader reconciliation and alerting for local files, object storage, and
+  Postgres.
