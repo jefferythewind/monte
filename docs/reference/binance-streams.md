@@ -1,37 +1,36 @@
 # Binance Streams
 
 Every field Binance sends on the streams the Binance recorder
-(`crates/market_data/src/binance/`) subscribes to, and what the recorder
-keeps of each. The trade and partial-depth field lists and observed values
-come from 150 seconds of BTCUSDT, ETHUSDT and SOLUSDT on both markets,
-recorded from Hetzner on 2026-10-26 with the recorder's own endpoints and
-subscriptions. Binance does not document the USD-M `@trade` stream, and
-documents `X` only for options.
+(`crates/market_data/src/binance/`) subscribes to, and what the recorder keeps
+of each. A lookup for anyone reading Binance segments or changing its parser.
 
-Each market subscribes to two streams on one combined connection
-(`/stream?streams=...`), which wraps every message as
-`{"stream": "<name>", "data": {...}}`. The book stream is the diff-depth
-stream unless `book_stream` is `partial`:
+- **Source of the field lists.** Trade and partial-depth fields and observed
+  values come from 150 seconds of BTCUSDT, ETHUSDT and SOLUSDT on both
+  markets, recorded from Hetzner on 2026-10-26 with the recorder's own
+  endpoints and subscriptions. Binance does not document the USD-M `@trade`
+  stream, and documents `X` only for options.
+- **Connection.** Each market subscribes to two streams on one combined
+  connection (`/stream?streams=...`), which wraps every message as
+  `{"stream": "<name>", "data": {...}}`. The book stream is the diff-depth
+  stream unless `book_stream` is `partial`.
+- **"Archived"** below means written to the segment under the named record
+  field, from `crates/market_data/schemas/binance_market_event.avsc`. Every
+  record also archives `receivedTimestampNs`, the recorder's clock when the
+  message arrived, which replay runs on.
+- **Nothing is filtered on the way in.** The recorder archives every message
+  it can parse, and every field the record does not already carry (the three
+  it drops are each reconstructible from what it keeps), so a decision about
+  what a message means can be revisited against the recording. Only the
+  normalizer decides what reaches a consumer, and replay and the live stream
+  run the same one.
+- **New fields surface.** A field Binance starts sending that is not in the
+  tables below is reported once per category and stream rather than silently
+  dropped.
 
 | Market | Endpoint | Streams | REST snapshot |
 | --- | --- | --- | --- |
 | Spot | `wss://stream.binance.com:9443` | `<symbol>@depth@100ms` (or `<symbol>@depth20@100ms`), `<symbol>@trade` | `https://api.binance.com/api/v3/depth` |
 | USD-M | `wss://fstream.binance.com/public` | `<symbol>@depth@100ms` (or `<symbol>@depth20@100ms`), `<symbol>@trade` | `https://fapi.binance.com/fapi/v1/depth` |
-
-"Archived" below means written to the segment, under the record field named;
-the fields are those of
-`crates/market_data/schemas/binance_market_event.avsc`. Every record also
-archives `receivedTimestampNs`, the recorder's clock when the message
-arrived, which replay runs on.
-
-The recorder archives every message it can parse, and every field of one
-that the record does not already carry: the three it drops are each
-reconstructible from what it keeps. Nothing a venue sends is filtered on the
-way in, so a decision about what a message means can be revisited against the
-recording. Only the normalizer decides what reaches a consumer, and replay
-and the live stream run the same one. A field Binance starts sending that is
-not in the tables below is reported once per category and stream, so a new
-one surfaces rather than being silently dropped.
 
 ## Trades (`@trade`)
 
@@ -51,28 +50,24 @@ One message per fill.
 | `X` | no | yes | Trade type | `MARKET` or `NA` | Archived as `tradeType`; a trade whose type is not `MARKET` normalizes to no updates |
 | `st` | no | yes | Undocumented | Always `1` | Archived as `st` |
 
-Only an `X: MARKET` trade printed on the order book, so only one reaches a
-consumer: `level_events::is_book_trade_type` decides, and replay and the live
-stream both run it, so an archived `NA` trade replays as the live stream
-carried it. The trade is still archived and still takes a
-`publisher_sequence`, and its envelope goes out carrying no updates, so the
-feed sees no gap.
+Trade type (`X`):
 
-`X: NA` trades are about 8 a minute per USD-M symbol. In the sample, every
-`NA` trade had a zero price and size and every `MARKET` trade had neither.
-Some `NA` trade ids fall between the fills of one taker order, so they look
-like real fills whose price and size Binance withholds, rather than noise.
-Options document `X` values `ADL` and `INSURANCE_FUND` as well; neither
-appeared on USD-M, and neither is an order-book trade, so both normalize to
-no updates too.
-
-Recordings from before 2026-10-26 hold the `NA` trades without a `tradeType`
-to recognise them by. Replay drops any trade without a positive price and
-size (`level_events::is_print`), which in the sample is exactly the `NA`
-trades, so they replay as the live stream now carries them. An `ADL` or
-`INSURANCE_FUND` trade in one of those recordings, which carries a price and
-a size, still replays as a print; there is nothing archived to tell it from a
-`MARKET` trade.
+- Only an `X: MARKET` trade printed on the order book, so only it reaches a
+  consumer (`level_events::is_book_trade_type`, run by both replay and the
+  live stream). Any other trade is still archived and still takes a
+  `publisher_sequence`; its envelope goes out with no updates, so the feed
+  sees no gap.
+- `X: NA` trades are about 8 a minute per USD-M symbol. In the sample every
+  `NA` trade had zero price and size and every `MARKET` trade had neither.
+  Some `NA` trade ids fall between the fills of one taker order, so they look
+  like real fills whose price and size Binance withholds, not noise.
+- Options also document `ADL` and `INSURANCE_FUND`. Neither appeared on USD-M
+  and neither is an order-book trade, so both normalize to no updates too.
+- Recordings from before 2026-10-26 have no `tradeType`. Replay drops any
+  trade without a positive price and size (`level_events::is_print`), which
+  in the sample is exactly the `NA` trades. An `ADL` or `INSURANCE_FUND` trade
+  in those recordings carries a price and size, so it still replays as a
+  print: nothing archived tells it from a `MARKET` trade.
 
 ## Book, diff depth (`@depth@100ms`)
 
@@ -91,12 +86,14 @@ as `binance::book_sync` implements it:
 | First diff applied | `U <= lastUpdateId + 1` and `u > lastUpdateId` | `U <= lastUpdateId <= u` |
 | Each later diff | `U <= previous u + 1` | `pu == previous u` |
 
-A diff that breaks the sequence means one was lost. The recorder then
-archives and publishes an empty `Snapshot`, so a consumer sees no book rather
-than a wrong one, holds the diffs from there on, and fetches a new snapshot,
-retrying from 0.5 s and backing off to 30 s. Nothing is applied to a book
-known to be wrong. A snapshot that does not bridge the held diffs, which is
-too old for them, is fetched again the same way.
+A diff that breaks the sequence means one was lost. The recorder then:
+
+- archives and publishes an empty `Snapshot`, so a consumer sees no book
+  rather than a wrong one;
+- holds the diffs from there on, applying nothing to a book known to be
+  wrong;
+- fetches a new snapshot, retrying from 0.5 s and backing off to 30 s. A
+  snapshot too old to bridge the held diffs is fetched again the same way.
 
 What the archive holds, as `binance::diff_book` writes it:
 
@@ -108,13 +105,13 @@ What the archive holds, as `binance::diff_book` writes it:
 | A lost diff | `Snapshot`, empty | null | When the diff that showed the loss arrived |
 | Every round UTC minute in sync | `Snapshot`, the recorder's whole book | The last `u` it holds | When it was written |
 
-Diffs the snapshot already holds, and diffs that arrive before the first
-snapshot bridges, are not archived on their own: what the archive and the live
-stream carry is the book as it is in sync. The minute image lets a replay
-start from the newest one at or before its start (`replay::level_archive`),
-and a live consumer seed within a minute; a venue snapshot is applied
-whenever it arrives, so the image also replaces a consumer's book with the
-recorder's.
+- Diffs the snapshot already holds, and diffs that arrive before the first
+  snapshot bridges, are not archived on their own: the archive and the live
+  stream carry the book only as it is in sync.
+- The minute image lets a replay start from the newest one at or before its
+  start (`replay::level_archive`) and a live consumer seed within a minute.
+  A venue snapshot is applied whenever it arrives, so the image also replaces
+  a consumer's book with the recorder's.
 
 | Field | Spot | USD-M | Meaning | Recorder |
 | --- | --- | --- | --- | --- |
@@ -130,13 +127,15 @@ recorder's.
 
 ## Book, partial depth (`@depth20@100ms`)
 
-With `book_stream` `partial`, and in recordings before the diff stream. A
-snapshot of the top 20 levels a side, sent up to every 100 ms. Each message
-replays as a whole book (`Snapshot` payload), so no field links one message
-to the next. Twenty levels can be a small fraction of a basis point of BTC,
-and replay applies each trade to the book before the next message arrives
-(`trades_lead_the_book`). Sampled at `BINANCE.BTCUSDTP` trades over an hour
-of 2026-10-20, a side of its book was empty on a third of the rows.
+Used with `book_stream` `partial`, and in recordings before the diff stream.
+
+- A venue snapshot of the top 20 levels a side, sent up to every 100 ms. Each
+  message replays as a whole book (`Snapshot` payload), so no field links one
+  message to the next.
+- Twenty levels can be a small fraction of a basis point of BTC, and replay
+  applies each trade to the book before the next message arrives
+  (`trades_lead_the_book`). Sampled at `BINANCE.BTCUSDTP` trades over an hour
+  of 2026-10-20, a side of its book was empty on a third of the rows.
 
 | Field | Spot | USD-M | Meaning | Observed | Recorder |
 | --- | --- | --- | --- | --- | --- |
@@ -153,18 +152,17 @@ of 2026-10-20, a side of its book was empty on a third of the rows.
 | `b`, `a` | no | yes | `[price, quantity]` levels, best first | | Archived as `payload.bids`, `payload.asks` |
 | `st` | no | yes | Undocumented | Always `1` | Archived as `st` |
 
-Spot sends no exchange time on its book, so a spot book record's
-`timestampNs` is the recorder's receive time.
-
-A `previousFinalUpdateId` that is not the previous record's `sourceSequence`
-means a book message was lost. Nothing acts on that: a lost message costs
-nothing here, since the next one is a whole book.
+- Spot sends no venue time on its book, so a spot book record's
+  `timestampNs` is the recorder's receive time.
+- A `previousFinalUpdateId` that is not the previous record's
+  `sourceSequence` means a book message was lost. Nothing acts on that: the
+  next message is a whole book.
 
 ## Aggregate Trades (`@aggTrade`, not subscribed)
 
-The recorder does not subscribe to `@aggTrade`. On USD-M it is served from
-`wss://fstream.binance.com/market`, not `/public`, where `@trade` is. It
-merges one taker order's fills at one price into a message:
+Not recorded; kept here for comparison. It merges one taker order's fills at
+one price into a message. On USD-M it is served from
+`wss://fstream.binance.com/market`, not `/public` where `@trade` is.
 
 | Field | Spot | USD-M | Meaning |
 | --- | --- | --- | --- |
@@ -176,8 +174,9 @@ merges one taker order's fills at one price into a message:
 | `M` | yes | no | As on `@trade` |
 | `st` | no | yes | As on `@trade` |
 
-Over 90 seconds it carried between a third and an eighth as many messages
-as `@trade` on USD-M, and a fifth to a sixth on spot. Every aggregate's `q` equalled the sum of its
-`@trade` fills, `nq` always equalled `q`, and no `X: NA` trade added to an
-aggregate. `@trade` stays the stream to record: it keeps each fill's own
-time and an unbroken run of trade ids, and only it carries `X`.
+- Over 90 seconds it carried a third to an eighth as many messages as
+  `@trade` on USD-M, and a fifth to a sixth on spot.
+- Every aggregate's `q` equalled the sum of its `@trade` fills, `nq` always
+  equalled `q`, and no `X: NA` trade added to an aggregate.
+- `@trade` stays the stream to record: it keeps each fill's own time and an
+  unbroken run of trade ids, and only it carries `X`.

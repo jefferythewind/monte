@@ -1,18 +1,17 @@
 # Run Feed Replay
 
-`feed_replay` is the quickest way to inspect normalized historical market data
-for one instrument at the book-update level. It replays the same historical
-packet stream used by signal sampling and strategy simulation, applies every
-update to `MarketDataEngine`, and prints the feed-owned book after selected
-updates.
+`feed_replay` prints the book for one instrument, update by update, from
+segments. It replays the same packet stream as signal sampling and strategy
+simulation, applies every update to `MarketDataEngine`, and prints the
+feed-owned book after selected updates.
 
-Use it when you want to answer questions like:
+Use it to answer:
 
-- did the normalized file contain this packet, update, trade, or order id?
-- did a book update move the best bid or ask the way the signal saw it?
-- did a venue parser produce a locked, crossed, or stale-looking book?
-- is a surprising signal sampling or simulation value already visible in raw feed
-  state?
+- Did the segment contain this packet, update, trade, or order id?
+- Did a book update move the best bid or ask the way the signal saw it?
+- Did a venue parser produce a locked, crossed, or stale-looking book?
+- Is a surprising signal sampling or simulation value already visible in the
+  raw feed state?
 
 ## Quick Start
 
@@ -28,11 +27,9 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
   --market-data-root tests/fixtures/market_data
 ```
 
-Times are UTC. `--start-time` is inclusive and `--stop-time` is exclusive, and
-both must be on the `--date` provided.
-
-If no `--type` is provided, the command prints every update in the requested
-window:
+- Times are UTC. `--start-time` is inclusive, `--stop-time` exclusive, and
+  both must be on `--date`.
+- Without `--type`, every update in the window is printed:
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
@@ -44,19 +41,19 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
 
 ## Event Filters
 
-`--type` controls which updates are printed, not which updates are applied. The
-tool still replays all updates needed to keep the book state correct.
+`--type` controls which updates are printed, not which are applied: every
+update is still replayed so the book stays correct.
 
-Valid filter values:
+| Value | Prints |
+| --- | --- |
+| `trade`, `trades` | Trade updates |
+| `bbo`, `bbo_quantity` | Updates that change best bid or ask price or aggregate quantity |
+| `bbo_price` | Updates that change best bid or ask price |
+| `all` | Every update in the range |
 
-- `trade` or `trades`: print trade updates.
-- `bbo` or `bbo_quantity`: print updates where best bid or ask price or
-  aggregate quantity changes.
-- `bbo_price`: print updates where best bid or ask price changes.
-- `all`: print every update in the requested range.
-
-Filters can be repeated or comma-separated. They are combined with OR
-semantics:
+- Repeat `--type` or comma-separate values; they combine with OR.
+- `bbo_price` suits spread or midpoint questions; `bbo` suits signals that
+  depend on best-level quantity, queue depth, or top-of-book notional.
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
@@ -68,14 +65,9 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
   --market-data-root tests/fixtures/market_data
 ```
 
-Use `bbo_price` when you only care about spread or midpoint changes. Use `bbo`
-when a signal depends on best-level quantity, queue depth, or notional at the
-top of book.
-
 ## Reading Output
 
-The first line shows the instrument and replay window. Printed packets then
-look like this:
+The first line shows the instrument and replay window. Packets then look like:
 
 ```text
 ----------------------------------------- packet 0 ------------------------------------------
@@ -101,36 +93,30 @@ book instrument=KURU.MONUSDC top_10:
      1 price=0.123400 total=        9.000000
 ```
 
-Important details:
-
-- `packet N` is the display-local packet number for packets that had at least
-  one printed update.
-- `updates` is the total number of updates in that market-data packet, not just
-  the number that matched your filter.
-- `update N` is the display-local index among printed updates within that
-  packet.
-- `timestamp` is printed as nanoseconds and ISO-8601 UTC.
-- The book is printed after the update has been applied.
-- Level index `0` is the innermost level on both sides. Asks are printed from
-  farther levels toward the best ask; bids are printed from the best bid
-  outward.
-- Aggregate venues usually show only price and total quantity. Order-book
-  venues can also show `orders=[order_id:quantity, ...]` for real order ids.
-
-Kuru and Drake order updates, and Kuru, KURU2, Perpl, Drake, and Crystal
-trades, also print venue-specific fields such as owner, maker, account id, or
-portfolio, and raw prices and sizes. KURU2 trades also print `trade_id` and
-`maker_fee_quote`. Level updates that carry on-chain attributes print
-`block_number`, `transaction_index`, `log_index`, and `transaction_hash`.
+- `packet N`: display-local number, counting only packets with a printed
+  update.
+- `updates`: all updates in the packet, not just those matching the filter.
+- `update N`: display-local index among printed updates in the packet.
+- `timestamp`: nanoseconds and ISO-8601 UTC.
+- The book is printed after the update is applied.
+- Level `0` is the innermost level on both sides. Asks print from farther
+  levels toward the best ask; bids from the best bid outward.
+- Aggregate venues usually show price and total only. Order-book venues can
+  also show `orders=[order_id:quantity, ...]`.
+- Venue-specific fields:
+  - Kuru and Drake order updates, and Kuru, KURU2, Perpl, Drake, and Crystal
+    trades, print fields such as owner, maker, account id, or portfolio, and
+    raw prices and sizes.
+  - KURU2 trades also print `trade_id` and `maker_fee_quote`.
+  - Level updates with on-chain attributes print `block_number`,
+    `transaction_index`, `log_index`, and `transaction_hash`.
 
 ## Data And Config
 
-`--market-data-root` points at the local normalized market-data tree. If the
-flag is omitted, `feed_replay` uses `MARKET_DATA_ROOT`, then legacy `DATA_DIR`,
-then `data`.
-
-Use `--market-data-config` when the desired venue layout or source config is
-not discoverable from the default environment:
+- `--market-data-root`: the local market-data tree. Defaults to
+  `MARKET_DATA_ROOT`, then legacy `DATA_DIR`, then `data`.
+- `--market-data-config`: use when the venue layout or config is not
+  discoverable from the default environment:
 
 ```sh
 cargo run -q -p algo-mm-market-data --bin feed_replay -- \
@@ -142,34 +128,24 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
   --market-data-config crates/market_data/config/kuru-market-data.json
 ```
 
-If the requested window contains no updates for the instrument under the data
-root, the command exits with an error. If the window has data but your filter
-matches nothing, the command exits successfully after printing the replay
-header.
+- A window with no updates for the instrument exits with an error. A window
+  with data but no filter match exits successfully after the replay header.
 
 ## Choosing A Tool
 
-Use `feed_replay` when you want to inspect normalized feed events and the
-resulting book state directly.
-
-Use [signal sampling](signal-sampling.md) when you need a matrix of sampled signal
-values, lookaheads, or model-fitting data.
-
-Use [Signal Viewer](signal-viewer.md) when you want to step through a signal
-graph, displayed books, and optional simulation actions/fills in a browser.
-
-Use strategy simulation when you need actor decisions, exchange simulator
-responses, and PnL.
+| Need | Tool |
+| --- | --- |
+| Normalized updates and the resulting book | `feed_replay` |
+| A table of sampled signal values, lookaheads, or model-fitting data | [Signal sampling](signal-sampling.md) |
+| Step through a signal graph, books, and optional simulation actions/fills in a browser | [Signal Viewer](signal-viewer.md) |
+| Actor decisions, exchange simulator responses, and PnL | Strategy simulation |
 
 ## Troubleshooting
 
-If the command reports no market data, check the instrument spelling, date,
-data root, and market-data config. The instrument must match the normalized id,
-for example `KURU.MONUSDC` or `OKX.XAUUSDTP`.
-
-If the output is too noisy, start with `--type bbo_price`, then broaden to
-`--type bbo` or `--type all` around the suspicious timestamp.
-
-If a signal sampling row looks wrong but feed replay looks right, inspect the same
-window in Signal Viewer. The issue is more likely in signal callback timing,
-validity propagation, sampling, or lookahead behavior than in raw feed parsing.
+- **No market data**: check the instrument spelling (`KURU.MONUSDC`,
+  `OKX.XAUUSDTP`), date, data root, and market-data config.
+- **Too noisy**: start with `--type bbo_price`, then widen to `--type bbo` or
+  `--type all` around the suspicious timestamp.
+- **A signal sampling row looks wrong but feed replay looks right**: inspect
+  the same window in Signal Viewer. The issue is more likely signal callback
+  timing, validity propagation, sampling, or lookahead than feed parsing.
