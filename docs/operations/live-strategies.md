@@ -432,6 +432,10 @@ and shutdown.
     missing this account's own logs is read again.
   - Orders are reported as soon as their block executes, without waiting for
     confirmations.
+  - Crystal can round partial fills so that a few raw units still rest once
+    the order's tracked size is fully filled. The order is reported filled
+    then; the fill that later takes the remainder, which can receive nothing,
+    only frees the cloid.
 - **Failures**:
   - The venue stops if the account nonce moves under it, so a manual
     transaction from the same wallet ends the run.

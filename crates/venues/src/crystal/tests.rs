@@ -725,3 +725,115 @@ fn the_parent_of_a_pending_replace_cannot_be_canceled() {
     v.replace(replace(0.021, 300.0)).unwrap();
     assert!(v.cancel(cancel("test-order")).is_err());
 }
+
+/// A maker fill on our ask at `PRICE`, paying `paid` base.
+fn ask_fill(remaining: u128, received: u128, paid: u128) -> ChainLog {
+    let data = [
+        packed(0, PRICE, remaining).to_vec(),
+        received.to_be_bytes().to_vec(),
+        paid.to_be_bytes().to_vec(),
+    ]
+    .concat();
+    log(FILL, data, 0)
+}
+
+#[test]
+fn a_dust_fill_after_the_tracked_size_is_filled_frees_the_cloid_without_an_event() {
+    // Fill sizes from mainnet: the three partial fills' f64 quantities sum to
+    // the whole 300 while 1 raw unit still rests, and the fill that later
+    // takes that unit receives nothing.
+    let mut v = venue();
+    accept(&mut v, Side::Sell);
+    v.transport_mut().receipts.extend([
+        receipt(
+            900,
+            vec![ask_fill(
+                196_715_385_012_652_997_986,
+                2_000_000,
+                103_284_614_987_347_002_014,
+            )],
+        ),
+        receipt(
+            901,
+            vec![ask_fill(
+                76_081_443_991_117_078_966,
+                2_335_952,
+                120_633_941_021_535_919_020,
+            )],
+        ),
+        receipt(
+            902,
+            vec![ask_fill(1, 1_473_239, 76_081_443_991_117_078_965)],
+        ),
+    ]);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [
+            ("filled", "test-order"),
+            ("filled", "test-order"),
+            ("filled", "test-order")
+        ]
+    );
+    let total: f64 = events
+        .iter()
+        .map(|event| match event {
+            OrderEvent::Filled { quantity, .. } => *quantity,
+            _ => 0.0,
+        })
+        .sum();
+    assert_eq!(total, 300.0);
+
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(903, vec![ask_fill(0, 0, 1)]));
+    assert!(v.poll().is_empty());
+    assert!(v.check_health().is_ok());
+    assert!(v.has_left_book(&InternalOrderId::from("test-order")));
+}
+
+#[test]
+fn a_fill_that_receives_nothing_with_size_left_still_stops_the_venue() {
+    let mut v = venue();
+    accept(&mut v, Side::Sell);
+    v.transport_mut().receipts.push_back(receipt(
+        900,
+        vec![ask_fill(
+            196_715_385_012_652_997_986,
+            0,
+            103_284_614_987_347_002_014,
+        )],
+    ));
+    assert!(v.poll().is_empty());
+    assert!(v.check_health().is_err());
+}
+
+#[test]
+fn a_partial_fill_rounding_past_the_tracked_size_takes_what_is_left() {
+    // base(paid) for the second fill is about 1.4e-14 above the 300 left
+    // after the first in f64.
+    let mut v = venue();
+    accept(&mut v, Side::Sell);
+    v.transport_mut().receipts.extend([
+        receipt(
+            900,
+            vec![ask_fill(
+                15_007_192_307_531_354_299,
+                5_000_000,
+                284_992_807_692_468_645_701,
+            )],
+        ),
+        receipt(901, vec![ask_fill(1, 290_000, 15_007_192_307_531_354_298)]),
+    ]);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [("filled", "test-order"), ("filled", "test-order")]
+    );
+    assert!(v.check_health().is_ok());
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(902, vec![ask_fill(0, 0, 1)]));
+    assert!(v.poll().is_empty());
+    assert!(v.check_health().is_ok());
+}

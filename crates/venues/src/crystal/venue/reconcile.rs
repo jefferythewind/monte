@@ -174,14 +174,24 @@ pub(super) fn apply(
                     continue;
                 };
                 let order = state.orders.get_mut(&id).unwrap();
+                // Crystal can round a partial fill so that a few raw units
+                // rest after the size we track has reached zero. The fill
+                // that takes them can receive nothing.
+                let dust = remaining == 0 && order.remaining <= 0.0;
                 if !order.live
                     || order.side != side
                     || order.raw_price != price
                     || paid == 0
-                    || received == 0
+                    || (received == 0 && !dust)
                     || order.raw_size.checked_sub(paid) != Some(remaining)
                 {
                     return Err(error("Crystal fill differs from tracked order"));
+                }
+                if dust {
+                    // Already reported filled in full: free the cloid only.
+                    order.raw_size = 0;
+                    order.live = false;
+                    continue;
                 }
                 let fill_price = params.price(price);
                 let quantity = if remaining == 0 {
@@ -195,6 +205,15 @@ pub(super) fn apply(
                     params.quote(paid) - params.base(received) * fill_price
                 } else {
                     params.base(paid) * fill_price - params.quote(received)
+                };
+                // A partial fill converted from raw units can exceed the
+                // tracked size by float rounding; it takes what is left.
+                let quantity = if quantity > order.remaining
+                    && quantity - order.remaining <= order.remaining * 1e-12
+                {
+                    order.remaining
+                } else {
+                    quantity
                 };
                 if quantity <= 0.0 || quantity > order.remaining {
                     return Err(error("Crystal fill exceeds remaining quantity"));
