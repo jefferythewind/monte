@@ -1313,6 +1313,40 @@ mod tests {
         );
     }
 
+    /// A ladder moves in only onto a level that itself clears the improve
+    /// edge. The old innermost order having that much edge is not enough:
+    /// the level being placed is the one the edge is required of.
+    #[test]
+    fn quoter_levels_improve_only_onto_a_level_that_clears_the_improve_edge() {
+        let quoter = Quoter::with_price_change_mode_prop_improve_and_post_only(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            0.5,
+            QuoterPriceChangeMode::CancelAndSubmit,
+            false,
+        )
+        .with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
+
+        // 2 bps submit edge, so the improve edge is 3 bps. The 99.90 bid has
+        // 7.5 bps, well past it, but 99.95 is only 2.5 bps from fair value,
+        // short of the 3 bps the level it would be placed for requires.
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        context.fair_value.value = SignalValue::Number(99.975);
+        assert!(side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys).is_empty());
+
+        // Fair value rises until 99.95 itself clears 3 bps, and the ladder
+        // moves in onto it.
+        context.fair_value.value = SignalValue::Number(99.99);
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![
+                cancel_order(&buys[2]),
+                submit_limit(Side::Buy, 1999.0 * 0.05),
+            ]
+        );
+    }
+
     #[test]
     fn quoter_levels_hold_while_the_innermost_order_keeps_enough_edge() {
         let quoter = sample_quoter().with_levels(3, Some(0.05));

@@ -786,11 +786,11 @@ class StrategySimulationTests(unittest.TestCase):
             moves,
             {
                 (0, 3): 2,  # the opening ladders
-                (1, 0): 6,  # out by one, or a sell pulled at iterations_max
-                (0, 1): 8,  # back in from num_levels - 1, or a refill
-                (1, 1): 21,  # in by one from a full ladder
+                (1, 0): 4,  # out by one, or a sell pulled at iterations_max
+                (0, 1): 4,  # back in from num_levels - 1, or a refill
+                (1, 1): 18,  # in by one from a full ladder
                 (2, 1): 3,  # out by two from a full ladder
-                (2, 2): 1,  # in by two
+                (2, 2): 2,  # in by two
                 (2, 3): 2,  # every order stale: rebuilt
             },
         )
@@ -799,7 +799,7 @@ class StrategySimulationTests(unittest.TestCase):
         cancels = Counter(
             row["actor_id"] for row in action_rows if row["action_type"] == "cancel"
         )
-        self.assertEqual(cancels[depth_id], 39)
+        self.assertEqual(cancels[depth_id], 36)
         self.assertEqual(sum(cancels.values()) - cancels[depth_id], 195)
 
     def test_a_paused_strategy_resumes_at_its_pnl_mark_resume_deadline(self) -> None:

@@ -2,9 +2,11 @@
 //!
 //! The innermost level comes from the usual edge formula, rounded outward to
 //! the level grid, and each further level is one `level_spacing` wider. The
-//! innermost resting order keeps its level while it stays inside the
-//! `prop_maintain` and `prop_improve` band, so the ladder only moves when that
-//! order would be repriced.
+//! innermost resting order keeps its level until it loses more than
+//! `prop_maintain` of the submit edge, or until the level the `prop_improve`
+//! edge reaches is better than it. Every level the ladder moves onto is
+//! chosen by its own distance from fair value, so an order is placed for the
+//! edge it has rather than for the edge of the order it replaces.
 //!
 //! A ladder holds `num_levels` or `num_levels - 1` orders. Moving out cancels
 //! the innermost order and leaves the rest, which already sit on the new
@@ -181,9 +183,7 @@ impl Quoter {
             Side::Buy => ((raw_price / spacing).floor(), -1.0),
             Side::Sell => ((raw_price / spacing).ceil(), 1.0),
         };
-        let inner_index = self
-            .maintained_inner_index(ctx, side, spacing, submit_index, submit_edge_bps)
-            .unwrap_or(submit_index);
+        let inner_index = self.anchor_index(ctx, side, spacing, submit_index, submit_edge_bps);
 
         (0..self.num_levels)
             .map_while(|level| {
@@ -193,40 +193,68 @@ impl Quoter {
             .collect()
     }
 
-    /// The grid index of the innermost live order, if it should stay the
-    /// innermost level: the same maintain and improve rules a single-level
-    /// Quoter applies to its one order.
-    fn maintained_inner_index(
+    /// The grid index the ladder anchors at.
+    ///
+    /// The innermost live order keeps its level until it loses more than
+    /// `prop_maintain` of the submit edge, or until the level the improve
+    /// edge reaches is better than it. The ladder only ever moves in onto a
+    /// level whose own distance from fair value clears the improve edge, so
+    /// a level is placed for the edge it actually has rather than for the
+    /// edge of the order it replaces.
+    fn anchor_index(
         &self,
         ctx: &ActorContext,
         side: Side,
         spacing: f64,
         submit_index: f64,
         submit_edge_bps: f64,
-    ) -> Option<f64> {
-        let fair_value = ctx.fair_value_number()?;
-        let inner = side_orders(ctx, side)
+    ) -> f64 {
+        let Some(fair_value) = ctx.fair_value_number() else {
+            return submit_index;
+        };
+        let Some(inner) = side_orders(ctx, side)
             .filter(|order| active_replacement_status(order.status))
             .max_by(|left, right| match side {
                 Side::Buy => left.price.total_cmp(&right.price),
                 Side::Sell => right.price.total_cmp(&left.price),
-            })?;
+            })
+        else {
+            return submit_index;
+        };
         let index = (inner.price / spacing).round();
         if !nearly_equal(index * spacing, inner.price) {
-            return None;
+            return submit_index;
         }
 
-        let resting_edge_bps = edge_bps(side, inner.price, fair_value);
-        let cancel_outward_edge_bps = submit_edge_bps * (1.0 - self.prop_maintain);
-        let cancel_inward_edge_bps = submit_edge_bps * (1.0 + self.prop_improve);
-        if resting_edge_bps < cancel_outward_edge_bps
-            || (resting_edge_bps > cancel_inward_edge_bps
-                && improves_quote(side, inner.price, submit_index * spacing))
-        {
-            None
-        } else {
-            Some(index)
+        // Too little edge left to keep: requote from the submit edge.
+        if edge_bps(side, inner.price, fair_value) < submit_edge_bps * (1.0 - self.prop_maintain) {
+            return submit_index;
         }
+        // Rounding outward leaves this level at or beyond the improve edge,
+        // so reaching it is the whole test.
+        let improve_index = outward_grid_index(
+            side,
+            fair_value,
+            submit_edge_bps * (1.0 + self.prop_improve),
+            spacing,
+        );
+        if improves_quote(side, inner.price, improve_index * spacing) {
+            return improve_index;
+        }
+        index
+    }
+}
+
+/// The first grid level at least `edge_bps` from `fair_value`, rounded away
+/// from it so the level holds at least that edge.
+fn outward_grid_index(side: Side, fair_value: f64, edge_bps: f64, spacing: f64) -> f64 {
+    let price = match side {
+        Side::Buy => fair_value * (1.0 - edge_bps / 10_000.0),
+        Side::Sell => fair_value * (1.0 + edge_bps / 10_000.0),
+    };
+    match side {
+        Side::Buy => (price / spacing).floor(),
+        Side::Sell => (price / spacing).ceil(),
     }
 }
 
