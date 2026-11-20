@@ -32,6 +32,7 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    END_BLOCK=str(FIRST_BLOCK+end_offset),
                    BATCH_BLOCKS=str(span), AVRO_CODEC='null',
                    MARKET_DATA_SEGMENT_SPOOL='none',
+                   MARKET_DATA_RECORDED_INSTRUMENTS='all',
                    # The fake RPC serves logs, not contract state, so the seed
                    # walk cannot run and there is no archive behind it. A real
                    # backfill refuses to start empty there; this recording

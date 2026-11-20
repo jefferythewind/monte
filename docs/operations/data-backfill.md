@@ -39,6 +39,13 @@ Recorder binaries live under `crates/market_data_recorder/src/bin` and
 `crates/market_data_backfill/src/bin`. `backfill.py` does not accept
 `--exchange crystal`; Crystal uses its own recorder.
 
+Every recorder, backfilling or not, requires `MARKET_DATA_RECORDED_INSTRUMENTS`:
+the path of a JSON file such as `{"instruments": ["DATABENTO.SPY"]}` listing
+instrument IDs the venue config defines, or `all` for every one it defines.
+`backfill.py` passes its own environment through to the recorder, so set it
+there. `all` on Databento requests, and pays for, every symbol the config
+defines.
+
 ## Common Flow
 
 1. Write backfill data to an isolated staging root.

@@ -6,6 +6,7 @@ use crate::clickhouse::ClickHouseClient;
 use crate::evm_rpc::EvmRpcClient;
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;
+use crate::recorded_instruments::select_recorded;
 use anyhow::{Context, Result, bail};
 use std::{
     env,
@@ -73,7 +74,8 @@ pub async fn run_from_env() -> Result<()> {
     let path = env::var("KURU2_MARKET_DATA_CONFIG")
         .or_else(|_| env::var("MARKET_DATA_CONFIG"))
         .context("KURU2_MARKET_DATA_CONFIG or MARKET_DATA_CONFIG is required")?;
-    let config = Kuru2Config::load(&PathBuf::from(path))?;
+    let mut config = Kuru2Config::load(&PathBuf::from(path))?;
+    config.markets = select_recorded("KURU2", config.markets, |market| market.symbol.clone())?;
     let rpc = EvmRpcClient::new(
         env::var("KURU2_RPC_HTTP_URL")
             .or_else(|_| env::var("RPC_URL"))

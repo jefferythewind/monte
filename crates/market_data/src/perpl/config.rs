@@ -1,4 +1,5 @@
 use super::*;
+use crate::recorded_instruments::select_recorded;
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -47,7 +48,9 @@ impl Config {
             .transpose()
             .context("invalid RPC_TIMEOUT_SECS")?
             .unwrap_or(30);
-        let markets = parse_markets(config_file)?;
+        let markets = select_recorded("PERPL", parse_markets(config_file)?, |market| {
+            market.symbol.to_ascii_uppercase()
+        })?;
         let config = Self {
             http_rpc_url,
             ws_rpc_url,
@@ -224,4 +227,37 @@ pub(super) fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
             size_decimals: Some(2),
         },
     ]
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in PERPL market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "PERPL.BTCAUSDP",
+            "PERPL.ETHAUSDP",
+            "PERPL.HYPEAUSDP",
+            "PERPL.LITAUSDP",
+            "PERPL.MONAUSDP",
+            "PERPL.NEARAUSDP",
+            "PERPL.PUMPAUSDP",
+            "PERPL.SOLAUSDP",
+            "PERPL.SOLAUSDPV1",
+            "PERPL.UNIAUSDP",
+            "PERPL.VVVAUSDP",
+            "PERPL.ZECAUSDP",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "PERPL_MARKET_DATA_CONFIG",
+            "perpl",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
+    }
 }

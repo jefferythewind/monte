@@ -49,6 +49,10 @@ pub(crate) fn assert_reload_keeps_the_archive(
         ("MARKET_DATA_ROOT", Some(root_text.as_str())),
         ("DATA_DIR", None),
         ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+        (
+            crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+            Some("all"),
+        ),
     ];
     vars.extend(config_keys.iter().map(|key| (*key, None)));
     with_env(&vars, || {
@@ -124,6 +128,10 @@ where
         ("MARKET_DATA_ROOT", Some(root_text.as_str())),
         ("DATA_DIR", None),
         ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+        (
+            crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+            Some("all"),
+        ),
         ("MARKET_DATA_CONFIG", None),
         (config_key, Some(config_text.as_str())),
         ("WS_URL", None),
@@ -144,4 +152,49 @@ where
         }));
     });
     (root, result.unwrap())
+}
+
+/// Run `body` with `venue`'s checked-in market config under `config_key` and
+/// `instruments` as the recorded instruments, over a scratch archive. A test
+/// listing every instrument ID the config defines pins that the recorder
+/// names each market as `docs/reference/instruments.md` does: a recorder
+/// that names one differently refuses that ID at startup.
+pub(crate) fn with_recorded_instruments(
+    config_key: &str,
+    venue: &str,
+    instruments: &[&str],
+    body: impl FnOnce(),
+) {
+    let root = env::temp_dir().join(format!("{venue}_recorded_{}", std::process::id()));
+    let root_text = root.to_string_lossy().into_owned();
+    let config = format!(
+        "{}/config/{venue}-market-data.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::create_dir_all(&root).unwrap();
+    let list = root.join("recorded-instruments.json");
+    std::fs::write(
+        &list,
+        serde_json::json!({ "instruments": instruments }).to_string(),
+    )
+    .unwrap();
+    let list_text = list.to_string_lossy().into_owned();
+    with_env(
+        &[
+            ("MARKET_DATA_ROOT", Some(root_text.as_str())),
+            ("DATA_DIR", None),
+            ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+            (
+                crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+                Some(list_text.as_str()),
+            ),
+            ("MARKET_DATA_CONFIG", None),
+            (config_key, Some(config.as_str())),
+            ("BINANCE_CATEGORY", None),
+            ("BYBIT_CATEGORY", None),
+            ("OKX_CATEGORY", None),
+        ],
+        body,
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

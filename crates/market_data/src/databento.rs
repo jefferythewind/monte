@@ -3,6 +3,7 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
     new_publisher_session_id,
 };
+use crate::recorded_instruments::select_recorded;
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     parse_segment_duration_env,
@@ -512,7 +513,9 @@ impl Config {
             .transpose()?;
         let segment_duration = parse_segment_duration_env()?;
         let avro_codec = AvroCodecChoice::from_env()?;
-        let markets = parse_markets(config_file)?;
+        let markets = select_recorded("DATABENTO", parse_markets(config_file)?, |market| {
+            market.symbol.clone()
+        })?;
         if markets.is_empty() {
             bail!("Databento config must contain at least one market");
         }
@@ -963,4 +966,33 @@ fn normalize_instrument_symbol(value: &str) -> String {
         .trim()
         .replace(['/', '-', '_', '.'], "")
         .to_ascii_uppercase()
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in DATABENTO market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "DATABENTO.ANT",
+            "DATABENTO.EWY",
+            "DATABENTO.NVDA",
+            "DATABENTO.QQQ",
+            "DATABENTO.SGOV",
+            "DATABENTO.SMH",
+            "DATABENTO.SPY",
+            "DATABENTO.TSLA",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "DATABENTO_MARKET_DATA_CONFIG",
+            "databento",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
+    }
 }

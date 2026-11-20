@@ -130,6 +130,13 @@ on.
 Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
 when it holds the canonical symbol.
 
+**Recorded instruments**: the instruments one recorder records on one host:
+the `instruments` key of its entry in the git-ignored
+`deploy/production-services.json`, which reaches the recorder as a JSON
+file that `MARKET_DATA_RECORDED_INSTRUMENTS` points at. Instrument IDs its
+venue config defines, or `all` for every one it defines. A venue config defining an instrument does not mean any host
+records it.
+
 ## The Engine
 
 **Engine**: `MarketDataEngine`. It owns one Feed per instrument and the

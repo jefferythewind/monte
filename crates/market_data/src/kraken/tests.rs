@@ -57,6 +57,10 @@ fn quiet_env(body: impl FnOnce()) {
     with_env(
         &[
             ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+            (
+                crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+                Some("all"),
+            ),
             ("MARKET_DATA_NATS_URL", None),
             ("NATS_URL", None),
             ("NATS_ADDR", None),

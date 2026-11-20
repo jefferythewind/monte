@@ -1,4 +1,5 @@
 use super::*;
+use crate::recorded_instruments::select_recorded;
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -36,7 +37,11 @@ impl Config {
             .transpose()
             .context("invalid RPC_TIMEOUT_SECS")?
             .unwrap_or(30);
-        let markets = parse_markets(market_data_config.as_ref())?;
+        let markets = select_recorded(
+            "KURU",
+            parse_markets(market_data_config.as_ref())?,
+            |market| super::live_instrument_symbol(&market.symbol),
+        )?;
 
         let config = Self {
             http_rpc_url,
@@ -91,4 +96,30 @@ impl KuruMarketDataConfigFile {
 pub(super) struct KuruMarketDataConfigMarket {
     pub(super) symbol: String,
     pub(super) address: String,
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in KURU market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "KURU.AUSDUSDC",
+            "KURU.CBBTCUSDC",
+            "KURU.MONUSDC",
+            "KURU.WETHUSDC",
+            "KURU.XAUT0USDC",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "KURU_MARKET_DATA_CONFIG",
+            "kuru",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
+    }
 }

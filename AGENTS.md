@@ -102,6 +102,11 @@
   recording host: they are never registered in the segment index
   (`market_data_segments`), never uploaded, and never shown on the Data
   Dashboard.
+- Every recorder records only its recorded instruments. Filter the venue
+  config's markets with `recorded_instruments::select_recorded` where the
+  recorder loads its config (inside the reloaded path, for recorders that
+  refresh it), never in the loader replay shares. Each unit's list comes from
+  `instruments` in the production services config.
 - Every `publisher_sequence` a recorder takes must reach the live stream. A
   recorder that numbers a message and then does not publish it leaves a hole
   the strategy reads as lost messages, which holds its feed invalid; publish

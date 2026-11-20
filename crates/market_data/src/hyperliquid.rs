@@ -4,6 +4,7 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate, LiveSide,
     new_publisher_session_id,
 };
+use crate::recorded_instruments::select_recorded;
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, json_scalar_to_string, now_timestamp_ns,
     parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
@@ -472,7 +473,9 @@ impl Config {
             })
             .transpose()?
             .unwrap_or_else(|| Duration::from_secs(5));
-        let markets = parse_markets(config_file)?;
+        let markets = select_recorded("HYPERLIQUID", parse_markets(config_file)?, |market| {
+            market.symbol.clone()
+        })?;
         if markets.is_empty() {
             bail!("Hyperliquid config must contain at least one market");
         }
@@ -831,6 +834,35 @@ mod tests {
             "hyperliquid",
             &["HYPERLIQUID_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
             || Config::from_env().map(|config| config.data_dir),
+        );
+    }
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in HYPERLIQUID market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "HYPERLIQUID.ANTUSDCP",
+            "HYPERLIQUID.BTCUSDCP",
+            "HYPERLIQUID.ETHUSDCP",
+            "HYPERLIQUID.GOLDUSDCP",
+            "HYPERLIQUID.HYPEUSDC",
+            "HYPERLIQUID.HYPEUSDCP",
+            "HYPERLIQUID.MONUSDCP",
+            "HYPERLIQUID.SOLUSDCP",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "HYPERLIQUID_MARKET_DATA_CONFIG",
+            "hyperliquid",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
         );
     }
 }

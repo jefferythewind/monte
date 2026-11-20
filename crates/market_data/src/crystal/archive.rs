@@ -4,6 +4,7 @@ use crate::clickhouse::ClickHouseClient;
 use crate::evm_rpc::EvmRpcClient;
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;
+use crate::recorded_instruments::select_recorded;
 use anyhow::{Context, Result};
 use std::{env, path::Path};
 
@@ -13,10 +14,11 @@ const RPC_TIMEOUT_SECS: u64 = 30;
 /// `END_BLOCK`, or finalized-block follow mode with `FOLLOW=true`.
 pub async fn run_from_env() -> Result<()> {
     dotenvy::dotenv().ok();
-    let config = CrystalConfig::load(Path::new(
+    let mut config = CrystalConfig::load(Path::new(
         &env::var("CRYSTAL_MARKET_DATA_CONFIG")
             .context("CRYSTAL_MARKET_DATA_CONFIG is required")?,
     ))?;
+    config.markets = select_recorded("CRYSTAL", config.markets, |market| market.symbol.clone())?;
     let rpc = EvmRpcClient::new(
         env::var("CRYSTAL_RPC_HTTP_URL")
             .or_else(|_| env::var("RPC_URL"))

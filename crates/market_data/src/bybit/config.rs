@@ -3,6 +3,7 @@
 
 use super::merged_book::BYBIT_DEPTHS;
 use super::normalize_symbol;
+use crate::recorded_instruments::select_recorded;
 use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -78,6 +79,9 @@ impl Config {
             .into_iter()
             .filter(|market| category.is_none_or(|category| market.category == category))
             .collect::<Vec<_>>();
+        let markets = select_recorded("BYBIT", markets, |market| {
+            market.category.instrument_symbol(&market.symbol)
+        })?;
         if markets.is_empty() {
             match category {
                 Some(category) => bail!(
@@ -304,5 +308,38 @@ mod tests {
         assert_eq!(orderbook_depths(None, Some(&[50])).unwrap(), vec![50]);
         assert!(orderbook_depths(Some("500"), None).is_err());
         assert!(orderbook_depths(None, Some(&[])).is_err());
+    }
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in BYBIT market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "BYBIT.BTCUSDT",
+            "BYBIT.BTCUSDTP",
+            "BYBIT.ETHUSDT",
+            "BYBIT.ETHUSDTP",
+            "BYBIT.HYPEUSDT",
+            "BYBIT.HYPEUSDTP",
+            "BYBIT.MONUSDT",
+            "BYBIT.MONUSDTP",
+            "BYBIT.SOLUSDT",
+            "BYBIT.SOLUSDTP",
+            "BYBIT.XAUTUSDT",
+            "BYBIT.XAUTUSDTP",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "BYBIT_MARKET_DATA_CONFIG",
+            "bybit",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
     }
 }

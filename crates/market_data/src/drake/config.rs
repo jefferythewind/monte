@@ -1,4 +1,5 @@
 use super::*;
+use crate::recorded_instruments::select_recorded;
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -67,7 +68,11 @@ impl Config {
             .transpose()
             .context("invalid DRAKE_SNAPSHOT_DEPTH")?
             .unwrap_or(200);
-        let markets = parse_market_specs(file_config.markets)?;
+        let markets = select_recorded(
+            "DRAKE",
+            parse_market_specs(file_config.markets)?,
+            |market| market.symbol.to_ascii_uppercase(),
+        )?;
 
         let config = Self {
             http_rpc_url,
@@ -244,4 +249,29 @@ fn parse_scale(
         )?));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in DRAKE market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "DRAKE.BTCAUSDP",
+            "DRAKE.ETHAUSDP",
+            "DRAKE.MONAUSDP",
+            "DRAKE.SOLAUSDP",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "DRAKE_MARKET_DATA_CONFIG",
+            "drake",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
+    }
 }

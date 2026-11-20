@@ -1,4 +1,5 @@
 {
+  "_comment": "Each recorder records only its instruments: instrument IDs its venue config defines, or \"all\". The lists below are a small starting set; choose your own. See docs/operations/deployment.md.",
   "repo_path": "/srv/algo-mm",
   "user": "algo",
   "group": "algo",
@@ -39,6 +40,10 @@
       "binary": "coinbase_recorder",
       "config_env": "COINBASE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
+      "instruments": [
+        "COINBASE.MONUSD",
+        "COINBASE.BTCUSD"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -48,6 +53,10 @@
       "binary": "databento_recorder",
       "config_env": "DATABENTO_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/databento-market-data.json",
+      "instruments": [
+        "DATABENTO.SPY",
+        "DATABENTO.QQQ"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -57,6 +66,10 @@
       "binary": "hellotrade_recorder",
       "config_env": "HELLOTRADE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/hellotrade-market-data.json",
+      "instruments": [
+        "HELLOTRADE.BTCUSDCP",
+        "HELLOTRADE.ETHUSDCP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -66,6 +79,10 @@
       "binary": "hyperliquid_recorder",
       "config_env": "HYPERLIQUID_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/hyperliquid-market-data.json",
+      "instruments": [
+        "HYPERLIQUID.MONUSDCP",
+        "HYPERLIQUID.BTCUSDCP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -75,6 +92,10 @@
       "binary": "lighter_recorder",
       "config_env": "LIGHTER_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/lighter-market-data.json",
+      "instruments": [
+        "LIGHTER.MONUSDCP",
+        "LIGHTER.BTCUSDCP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -84,6 +105,10 @@
       "binary": "binance_recorder",
       "config_env": "BINANCE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
+      "instruments": [
+        "BINANCE.BTCUSDT",
+        "BINANCE.ETHUSDT"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "BINANCE_CATEGORY": "spot"
@@ -94,6 +119,10 @@
       "binary": "binance_recorder",
       "config_env": "BINANCE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
+      "instruments": [
+        "BINANCE.MONUSDTP",
+        "BINANCE.BTCUSDTP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "BINANCE_CATEGORY": "perp"
@@ -104,6 +133,10 @@
       "binary": "bybit_recorder",
       "config_env": "BYBIT_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
+      "instruments": [
+        "BYBIT.MONUSDT",
+        "BYBIT.BTCUSDT"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "BYBIT_CATEGORY": "spot"
@@ -114,6 +147,10 @@
       "binary": "bybit_recorder",
       "config_env": "BYBIT_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
+      "instruments": [
+        "BYBIT.MONUSDTP",
+        "BYBIT.BTCUSDTP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "BYBIT_CATEGORY": "perp"
@@ -124,6 +161,10 @@
       "binary": "okx_recorder",
       "config_env": "OKX_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
+      "instruments": [
+        "OKX.MONUSDT",
+        "OKX.BTCUSDT"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "AVRO_ZSTD_LEVEL": "19",
@@ -135,6 +176,10 @@
       "binary": "okx_recorder",
       "config_env": "OKX_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
+      "instruments": [
+        "OKX.MONUSDTP",
+        "OKX.BTCUSDTP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
         "AVRO_ZSTD_LEVEL": "19",
@@ -146,6 +191,10 @@
       "binary": "kraken_recorder",
       "config_env": "KRAKEN_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/kraken-market-data.json",
+      "instruments": [
+        "KRAKEN.BTCUSD",
+        "KRAKEN.ETHUSD"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -155,6 +204,10 @@
       "binary": "kuru2_recorder",
       "config_env": "KURU2_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
+      "instruments": [
+        "KURU2.MONUSDC",
+        "KURU2.ANTXUSDC"
+      ],
       "extra_env": {
         "START_BLOCK": "113639000",
         "BATCH_BLOCKS": "100",
@@ -166,6 +219,10 @@
       "binary": "perpl_recorder",
       "config_env": "PERPL_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/perpl-market-data.json",
+      "instruments": [
+        "PERPL.MONAUSDP",
+        "PERPL.BTCAUSDP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -175,6 +232,10 @@
       "binary": "drake_recorder",
       "config_env": "DRAKE_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/drake-market-data.json",
+      "instruments": [
+        "DRAKE.MONAUSDP",
+        "DRAKE.BTCAUSDP"
+      ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
       }
@@ -184,6 +245,9 @@
       "binary": "crystal_recorder",
       "config_env": "CRYSTAL_MARKET_DATA_CONFIG",
       "config_path": "/srv/algo-mm/crates/market_data/config/crystal-market-data.json",
+      "instruments": [
+        "CRYSTAL.MONUSDC"
+      ],
       "extra_env": {
         "FOLLOW": "true",
         "BATCH_BLOCKS": "100",

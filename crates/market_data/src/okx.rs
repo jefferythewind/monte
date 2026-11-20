@@ -2,6 +2,7 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::select_recorded;
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     parse_decimal_f64, parse_segment_duration_env,
@@ -486,6 +487,9 @@ impl Config {
             .into_iter()
             .filter(|market| category.is_none_or(|category| market.category == category))
             .collect::<Vec<_>>();
+        let markets = select_recorded("OKX", markets, |market| {
+            market.category.instrument_symbol(&market.symbol)
+        })?;
         if markets.is_empty() {
             match category {
                 Some(category) => bail!(
@@ -1205,5 +1209,38 @@ mod tests {
             let value = event.to_avro(sequence_number as i64);
             assert!(value.validate(&schema), "{value:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in OKX market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "OKX.BTCUSDT",
+            "OKX.BTCUSDTP",
+            "OKX.ETHUSDT",
+            "OKX.ETHUSDTP",
+            "OKX.HYPEUSDT",
+            "OKX.HYPEUSDTP",
+            "OKX.MONUSDT",
+            "OKX.MONUSDTP",
+            "OKX.SOLUSDT",
+            "OKX.SOLUSDTP",
+            "OKX.XAUTUSDT",
+            "OKX.XAUUSDTP",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "OKX_MARKET_DATA_CONFIG",
+            "okx",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
     }
 }

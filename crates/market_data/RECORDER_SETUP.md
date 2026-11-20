@@ -49,7 +49,13 @@ The on-chain venues use the shared
 
 Each rotating writer:
 
-- Reads market selection from a JSON config file.
+- Reads market definitions from a JSON config file, and records only its
+  recorded instruments. `MARKET_DATA_RECORDED_INSTRUMENTS` is the path of a
+  JSON file, `{"instruments": ["HYPERLIQUID.MONUSDCP"]}`, listing instrument
+  IDs that config defines, or `all` for every market it defines (in a
+  one-category recorder, every market of that category). The variable is
+  required, and an ID the config does not define (or, in a one-category
+  recorder, one of the other category) is a startup error.
 - Reads `MARKET_DATA_ROOT` for the root output directory. `DATA_DIR` is accepted
   only as a legacy fallback.
 - Writes Avro OCF event files under `MARKET_DATA_ROOT/<venue>/...`.
@@ -119,14 +125,19 @@ Notes:
 - `MARKET_DATA_SEGMENT_SPOOL` is required; a recorder without it fails at
   start. Set it to `none` for a run that should not be registered, such as a
   smoke test.
+- `MARKET_DATA_RECORDED_INSTRUMENTS` is required too, and is per recorder
+  rather than shared: set it on each unit, never in a shared environment file.
+  Generated units take it from each recorder's `instruments`; see
+  [Deployment](../../docs/operations/deployment.md#recorded-instruments).
 - Omit `RUN_SECONDS` for persistent recordings.
 - `RUN_SECONDS` is useful for smoke tests.
 - Recorders with config-refresh support check the file mtime every 60 seconds and
   parse changed configs in a background task. Set
   `MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS` to tune that
   check interval, or set it to `0` to disable refresh. Refresh adds newly
-  configured markets to the running websocket subscription and opens matching
-  recorders. Removing markets or changing websocket/depth settings still requires
+  configured markets that the recorded instruments name to the running
+  websocket subscription and opens matching recorders. Changing
+  `MARKET_DATA_RECORDED_INSTRUMENTS` takes a restart. Removing markets or changing websocket/depth settings still requires
   a restart.
 - `AVRO_CODEC` defaults to `zstandard`. Every recorder accepts `zstandard`,
   `zstd`, `deflate`, and `null`.
@@ -584,8 +595,10 @@ cargo build -p algo-mm-market-data-backfill --release --bin finalize_market_data
 Smoke-test one venue with a short recording:
 
 ```sh
+echo '{"instruments": ["HYPERLIQUID.MONUSDCP"]}' > /tmp/smoke-instruments.json
 MARKET_DATA_ROOT=/tmp/market_data-smoke \
 MARKET_DATA_SEGMENT_SPOOL=none \
+MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/smoke-instruments.json \
 AVRO_CODEC=null \
 RUN_SECONDS=60 \
 HYPERLIQUID_MARKET_DATA_CONFIG=crates/market_data/config/hyperliquid-market-data.json \
@@ -611,13 +624,15 @@ on: without it the finalizer would rename every file to its last row.
 
 For each live-only venue:
 
-1. Decide the exact markets to record and update the venue JSON config.
+1. Decide the exact instruments to record. Add a market to the venue JSON
+   config only when it does not define it yet.
 2. Build or deploy the corresponding recorder binary.
 3. Configure a persistent process with:
    - `MARKET_DATA_ROOT`
    - `AVRO_CODEC`
    - `SEGMENT_SECONDS=900`
    - `MARKET_DATA_SEGMENT_SPOOL`
+   - `MARKET_DATA_RECORDED_INSTRUMENTS`
    - the venue-specific config env var
    - any venue-specific websocket/depth overrides
 4. Send stdout/stderr to durable logs.

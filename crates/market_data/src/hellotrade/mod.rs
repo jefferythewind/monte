@@ -11,6 +11,7 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
     live_updates_from_market_data_updates, new_publisher_session_id,
 };
+use crate::recorded_instruments::select_recorded;
 use anyhow::{Context, Result, bail, ensure};
 use apache_avro::Schema;
 use archive::Archive;
@@ -181,7 +182,8 @@ fn now_ns() -> i64 {
 pub async fn run_from_env() -> Result<()> {
     crate::avro_files::require_segment_spool()?;
     dotenvy::dotenv().ok();
-    let config = Config::load(None)?;
+    let mut config = Config::load(None)?;
+    config.markets = select_recorded("HELLOTRADE", config.markets, |market| market.symbol.clone())?;
     let input = env::var_os("HELLOTRADE_INPUT_JSONL");
     let root = PathBuf::from(env::var("MARKET_DATA_ROOT").unwrap_or_else(|_| "market_data".into()));
     // One writer per venue tree; a backfill uses its own staging root.

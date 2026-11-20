@@ -2,6 +2,7 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
 use crate::live_publish::{BestEffortNatsPublisher, LiveEnvelopeMeta, new_publisher_session_id};
+use crate::recorded_instruments::select_recorded;
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, env_var_any, now_timestamp_ns, optional_long_value,
     parse_decimal_f64, parse_segment_duration_env, timestamp_ms_to_ns,
@@ -480,7 +481,9 @@ impl Config {
             })
             .transpose()?
             .unwrap_or_else(|| Duration::from_secs(5));
-        let markets = parse_markets(config_file)?;
+        let markets = select_recorded("LIGHTER", parse_markets(config_file)?, |market| {
+            market.market_type.instrument_symbol(&market.symbol)
+        })?;
         if markets.is_empty() {
             bail!("Lighter config must contain at least one market");
         }
@@ -969,5 +972,31 @@ mod tests {
             let value = event.to_avro(sequence_number as i64);
             assert!(value.validate(&schema), "{value:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in LIGHTER market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = [
+            "LIGHTER.BTCUSDCP",
+            "LIGHTER.ETHUSDCP",
+            "LIGHTER.MONUSDCP",
+            "LIGHTER.SOLUSDCP",
+            "LIGHTER.XAUUSDCP",
+        ];
+        crate::test_env::with_recorded_instruments(
+            "LIGHTER_MARKET_DATA_CONFIG",
+            "lighter",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
     }
 }

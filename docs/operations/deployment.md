@@ -20,6 +20,41 @@ PYTHONPATH=src python3 scripts/deployment/services.py generate \
   --output-dir /tmp/algo-mm-production-services
 ```
 
+### Recorded instruments
+
+Each recorder entry lists the instruments that unit records under
+`instruments`:
+
+```json
+{
+  "name": "kuru2",
+  "binary": "kuru2_recorder",
+  "config_env": "KURU2_MARKET_DATA_CONFIG",
+  "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
+  "instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"]
+}
+```
+
+- The checked-in venue config defines the markets replay can read; the list
+  picks which of them this host records. Since
+  `deploy/production-services.json` is git-ignored, choosing different
+  instruments never shows up as a repo diff.
+- Use instrument IDs the unit's venue config defines (see
+  [Instruments](../reference/instruments.md)), or `"all"` to record every one.
+  The key is required: a recorder without it would otherwise record
+  everything by accident.
+- A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
+  lists only instruments of its category.
+- `validate` rejects IDs the config does not define. `generate` writes each
+  list to `etc/recorded-instruments/<name>.json` in the bundle, installed to
+  `recorded_instruments_dir` (default `/etc/algo-mm/recorded-instruments`),
+  and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path, or
+  to `all`, with no file, for a unit recording everything. The recorder
+  checks the list again at startup. The variable is never written to the
+  shared environment file, which would override every unit's.
+- Changing the list takes a regenerate and a restart of that unit. Recording a
+  market the venue config does not define yet still needs a config change.
+
 The generated bundle can include:
 
 - recorders.

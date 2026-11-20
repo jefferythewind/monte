@@ -8,6 +8,13 @@ from pathlib import PurePosixPath
 import shlex
 from typing import Any
 
+from . import recorded_instruments
+from .recorded_instruments import (
+    DEFAULT_RECORDED_INSTRUMENTS_DIR,
+    RECORDED_INSTRUMENTS_ENV,
+    parse_instruments,
+    validate_instruments,
+)
 from .spool_ingest import generate_spool_ingest
 
 JsonObject = dict[str, Any]
@@ -42,6 +49,8 @@ class RecorderService:
     config_env: str | None = None
     config_path: str | None = None
     extra_env: dict[str, str] | None = None
+    # Recorded instruments: instrument IDs, or ("all",).
+    instruments: tuple[str, ...] = ("all",)
 
     @property
     def unit_name(self) -> str:
@@ -101,6 +110,7 @@ class DeploymentConfig:
     catalog_root: str = DEFAULT_CATALOG_ROOT
     segment_spool_root: str = DEFAULT_SEGMENT_SPOOL_ROOT
     diagnostic_spool_root: str = DEFAULT_DIAGNOSTIC_SPOOL_ROOT
+    recorded_instruments_dir: str = DEFAULT_RECORDED_INSTRUMENTS_DIR
     avro_codec: str = DEFAULT_AVRO_CODEC
     rclone_remote: str | None = None
     rclone_config_path: str | None = None
@@ -141,6 +151,9 @@ class DeploymentConfig:
             segment_spool_root=str(
                 data.get("segment_spool_root", DEFAULT_SEGMENT_SPOOL_ROOT)
             ),
+            recorded_instruments_dir=str(
+                data.get("recorded_instruments_dir", DEFAULT_RECORDED_INSTRUMENTS_DIR)
+            ),
             avro_codec=str(data.get("avro_codec", DEFAULT_AVRO_CODEC)),
             rclone_remote=_optional_str(data.get("rclone_remote")),
             rclone_config_path=_optional_str(data.get("rclone_config_path")),
@@ -178,6 +191,14 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
         path = systemd_dir / service.unit_name
         path.write_text(recorder_unit(config, service), encoding="utf-8")
         written.append(path)
+        if not recorded_instruments.records_all(service.instruments):
+            instruments_dir = output_dir / recorded_instruments.BUNDLE_DIR
+            instruments_dir.mkdir(parents=True, exist_ok=True)
+            instruments_path = instruments_dir / recorded_instruments.file_name(service.name)
+            instruments_path.write_text(
+                recorded_instruments.file_contents(service.instruments), encoding="utf-8"
+            )
+            written.append(instruments_path)
 
     written.extend(generate_spool_ingest(config, output_dir))
 
@@ -247,6 +268,8 @@ def validate_deployment(
 
     if config.rclone_remote is not None and ":" not in config.rclone_remote:
         errors.append("rclone_remote should have shape REMOTE:BUCKET_OR_PATH")
+    if not PurePosixPath(config.recorded_instruments_dir).is_absolute():
+        errors.append("recorded_instruments_dir must be absolute")
     if config.rclone_config_path is not None and not Path(config.rclone_config_path).is_absolute():
         errors.append("rclone_config_path must be absolute when set")
     if config.market_stats_job.enabled:
@@ -326,6 +349,15 @@ def validate_deployment(
                 errors.append(
                     f"missing market-data config for {service.name}: {local_config_path}"
                 )
+            else:
+                errors.extend(
+                    validate_instruments(
+                        service.name,
+                        service.instruments,
+                        local_config_path,
+                        (service.extra_env or {}).get(category_env) if category_env else None,
+                    )
+                )
 
     return errors
 
@@ -349,6 +381,12 @@ def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
     ]
     if service.config_env and service.config_path:
         lines.append(f"Environment={service.config_env}={service.config_path}")
+    lines.append(
+        f"Environment={RECORDED_INSTRUMENTS_ENV}="
+        + recorded_instruments.env_value(
+            config.recorded_instruments_dir, service.name, service.instruments
+        )
+    )
     for key, value in sorted((service.extra_env or {}).items()):
         lines.append(f"Environment={key}={value}")
     lines.extend(
@@ -786,6 +824,8 @@ sudo mkdir -p /opt/algo-mm/bin /etc/algo-mm
 sudo cp bin/algo-mm-spool-ingest.sh bin/algo-mm-catalog-upload.sh bin/algo-mm-manifest-export.sh /opt/algo-mm/bin/
 sudo cp etc/algo-mm.env.example {config.env_file}
 sudo cp systemd/*.service systemd/*.timer /etc/systemd/system/
+sudo install -d {config.recorded_instruments_dir}
+sudo cp etc/recorded-instruments/*.json {config.recorded_instruments_dir}/  # if any unit lists its instruments
 sudo systemctl daemon-reload
 sudo systemctl enable --now algo-mm-spool-ingest.timer
 sudo systemctl enable --now algo-mm-catalog-upload.timer
@@ -865,12 +905,18 @@ def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
             f"recorder {name}: {binary} records one category per unit; "
             f"set extra_env.{category_env} to spot or perp"
         )
+    if RECORDED_INSTRUMENTS_ENV in (extra_env or {}):
+        raise ValueError(
+            f"recorder {name}: set the recorded instruments with instruments, "
+            f"not extra_env.{RECORDED_INSTRUMENTS_ENV}"
+        )
     return RecorderService(
         name=name,
         binary=binary,
         config_env=_optional_str(data.get("config_env")),
         config_path=_optional_str(data.get("config_path")),
         extra_env={str(key): str(value) for key, value in (extra_env or {}).items()},
+        instruments=parse_instruments(name, data.get("instruments")),
     )
 
 

@@ -248,14 +248,16 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --segment-seconds 900
 ```
 
-Run the Drake recorder directly. `MARKET_DATA_ROOT` and
-`MARKET_DATA_SEGMENT_SPOOL` are required; `none` records without announcing
-segments:
+Run the Drake recorder directly. `MARKET_DATA_ROOT`,
+`MARKET_DATA_SEGMENT_SPOOL`, and `MARKET_DATA_RECORDED_INSTRUMENTS` are
+required; a spool of `none` records without announcing segments, and
+instruments of `all` record every market the config defines:
 
 ```sh
 DRAKE_MARKET_DATA_CONFIG=crates/market_data/config/drake-market-data.json \
 MARKET_DATA_ROOT=/data/market_data \
 MARKET_DATA_SEGMENT_SPOOL=none \
+MARKET_DATA_RECORDED_INSTRUMENTS=all \
 cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 

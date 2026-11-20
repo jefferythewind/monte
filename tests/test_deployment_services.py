@@ -47,6 +47,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
+                        "instruments": "all",
                         "config_env": "COINBASE_MARKET_DATA_CONFIG",
                         "config_path": "/srv/algo-mm/config/coinbase.json",
                         "extra_env": {"RUN_SECONDS": "60"},
@@ -170,6 +171,7 @@ class DeploymentServicesTests(unittest.TestCase):
                             {
                                 "name": "okx",
                                 "binary": "okx_recorder",
+                                "instruments": "all",
                                 "config_env": "OKX_MARKET_DATA_CONFIG",
                                 "config_path": "/srv/algo-mm/config/okx.json",
                                 "extra_env": {"OKX_CATEGORY": "spot"},
@@ -231,6 +233,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": name,
                         "binary": "binance_recorder",
+                        "instruments": "all",
                         "extra_env": {"BINANCE_CATEGORY": "perp"},
                     }
                     for name in ("binance-perp", "binance-usdm")
@@ -242,6 +245,106 @@ class DeploymentServicesTests(unittest.TestCase):
 
         self.assertIn("binance-usdm and binance-perp both record binance_recorder perp", errors)
 
+    def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
+        recorder = {"name": "coinbase", "binary": "coinbase_recorder"}
+        for instruments in (None, [], "ALL", ["COINBASE.MONUSD", "COINBASE.MONUSD"], ["MONUSD"]):
+            entry = dict(recorder) if instruments is None else {**recorder, "instruments": instruments}
+            with self.assertRaisesRegex(ValueError, "recorder coinbase: .*instrument"):
+                DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "recorders": [entry]})
+
+    def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
+        with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "recorders": [
+                        {
+                            "name": "coinbase",
+                            "binary": "coinbase_recorder",
+                            "instruments": "all",
+                            "extra_env": {"MARKET_DATA_RECORDED_INSTRUMENTS": "all"},
+                        }
+                    ],
+                }
+            )
+
+    def test_each_unit_carries_its_recorded_instruments(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": "kuru2",
+                        "binary": "kuru2_recorder",
+                        "instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"],
+                    },
+                    {"name": "coinbase", "binary": "coinbase_recorder", "instruments": "all"},
+                ],
+            }
+        )
+        kuru2, coinbase = config.recorders
+
+        # A listing unit points at its own file, so the list can grow without
+        # the variable growing; a unit recording everything has no file.
+        self.assertIn(
+            "Environment=MARKET_DATA_RECORDED_INSTRUMENTS="
+            "/etc/algo-mm/recorded-instruments/kuru2.json",
+            recorder_unit(config, kuru2),
+        )
+        self.assertIn(
+            "Environment=MARKET_DATA_RECORDED_INSTRUMENTS=all", recorder_unit(config, coinbase)
+        )
+        # The shared env file would override every unit's list.
+        self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", env_example(config))
+
+        with TemporaryDirectory() as tmp:
+            written = generate_deployment(config, tmp)
+            instruments_dir = Path(tmp) / "etc" / "recorded-instruments"
+            self.assertIn(instruments_dir / "kuru2.json", written)
+            self.assertEqual(
+                json.loads((instruments_dir / "kuru2.json").read_text(encoding="utf-8")),
+                {"instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"]},
+            )
+            self.assertEqual(sorted(path.name for path in instruments_dir.iterdir()), ["kuru2.json"])
+
+    def test_validate_rejects_instruments_the_unit_config_does_not_define(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": "binance-spot",
+                        "binary": "binance_recorder",
+                        "config_env": "BINANCE_MARKET_DATA_CONFIG",
+                        "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
+                        "instruments": ["BINANCE.BTCUSDT", "BINANCE.BTCUSDTP", "BINANCE.NOPEUSDT"],
+                        "extra_env": {"BINANCE_CATEGORY": "spot"},
+                    },
+                    {
+                        "name": "kuru2",
+                        "binary": "kuru2_recorder",
+                        "config_env": "KURU2_MARKET_DATA_CONFIG",
+                        "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
+                        "instruments": ["KURU2.MONUSDC", "COINBASE.MONUSD"],
+                    },
+                ],
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+
+        self.assertEqual(
+            errors,
+            [
+                # A perp in the spot unit would never be recorded.
+                "binance-spot: binance-market-data.json defines no spot instrument "
+                "BINANCE.BTCUSDTP",
+                "binance-spot: binance-market-data.json defines no spot instrument "
+                "BINANCE.NOPEUSDT",
+                "kuru2: kuru2-market-data.json defines no instrument COINBASE.MONUSD",
+            ],
+        )
+
     def test_the_shared_env_file_leaves_the_category_to_each_unit(self) -> None:
         config = DeploymentConfig.from_dict(
             {
@@ -250,6 +353,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": f"binance-{category}",
                         "binary": "binance_recorder",
+                        "instruments": "all",
                         "extra_env": {"BINANCE_CATEGORY": category, "SEGMENT_SECONDS": "900"},
                     }
                     for category in ("spot", "perp")
@@ -397,12 +501,14 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "bad",
                         "binary": "missing_writer",
+                        "instruments": "all",
                         "config_env": "MISSING_CONFIG",
                         "config_path": "/srv/algo-mm/crates/market_data/config/missing.json",
                     },
                     {
                         "name": "bad",
                         "binary": "coinbase_recorder",
+                        "instruments": "all",
                     },
                 ],
             }

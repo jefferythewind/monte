@@ -2,6 +2,7 @@
 //! subscribe to, and where to connect and write.
 
 use super::book::Precision;
+use crate::recorded_instruments::select_recorded;
 use crate::recorder_common::{AvroCodecChoice, env_var_any, parse_segment_duration_env};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -54,7 +55,9 @@ impl Config {
         if !BOOK_DEPTHS.contains(&book_depth) {
             bail!("Kraken book depth {book_depth} is not one of {BOOK_DEPTHS:?}");
         }
-        let markets = parse_markets(config_file)?;
+        let markets = select_recorded("KRAKEN", parse_markets(config_file)?, |market| {
+            market.symbol.clone()
+        })?;
         if markets.is_empty() {
             bail!("Kraken config must contain at least one market");
         }
@@ -237,5 +240,25 @@ mod tests {
         })
         .unwrap();
         assert_eq!(defaults, checked_in);
+    }
+}
+
+#[cfg(test)]
+mod recorded_instruments_tests {
+    use super::*;
+
+    /// Every checked-in KRAKEN market is selectable by its instrument ID.
+    #[test]
+    fn every_configured_instrument_is_selectable() {
+        let instruments = ["KRAKEN.BTCUSD", "KRAKEN.ETHUSD", "KRAKEN.USDCUSD"];
+        crate::test_env::with_recorded_instruments(
+            "KRAKEN_MARKET_DATA_CONFIG",
+            "kraken",
+            &instruments,
+            || {
+                let config = Config::from_env().expect("every instrument ID is defined");
+                assert_eq!(config.markets.len(), instruments.len());
+            },
+        );
     }
 }
