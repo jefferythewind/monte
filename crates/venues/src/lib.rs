@@ -1,9 +1,13 @@
+pub mod binance;
+pub mod bybit;
 pub mod crystal;
 pub mod evm;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod kuru;
 pub mod kuru2;
+mod market_rest;
+pub mod okx;
 pub mod perpl;
 mod resting_at_startup;
 pub mod strategy_key;
