@@ -330,6 +330,30 @@ class MarketDataCatalogTests(unittest.TestCase):
             # Without the header, it is unresolved.
             with self.assertRaises(UnresolvedMarketError):
                 classify_partition(prefix, index)
+    def test_resolving_venues_name_unlisted_markets_from_the_segment_header(self) -> None:
+        # Coinbase, Kraken, Lighter, Databento, and HelloTrade recorders name
+        # each market themselves and write its definition into every segment.
+        cases = [
+            (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD"),
+            (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD"),
+            (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC"),
+            (("databento", "events", "AAPL"), "DATABENTO.AAPL"),
+            (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP"),
+        ]
+        with TemporaryDirectory() as tmp:
+            for prefix, instrument in cases:
+                with self.subTest(instrument=instrument):
+                    path = self._write_avro(
+                        Path(tmp).joinpath(*prefix, "2026", "06", "02", "100_200.avro"),
+                        _avro_header(
+                            {"market_definition": json.dumps({"instrument": instrument}).encode()}
+                        ),
+                    )
+                    key, stream = classify_partition(prefix, MarketConfigIndex(), segment_path=path)
+                    self.assertEqual(f"{key.exchange}.{key.instrument}", instrument)
+                    self.assertEqual(stream, "events")
+                    with self.assertRaises(UnresolvedMarketError):
+                        classify_partition(prefix, MarketConfigIndex())
 
     def test_header_symbol_prefers_the_market_definition(self) -> None:
         with TemporaryDirectory() as tmp:

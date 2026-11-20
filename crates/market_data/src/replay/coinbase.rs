@@ -1,7 +1,9 @@
 use super::continuation::ReplayContinuation;
 use super::level_archive::{LevelArchive, load_level_packets};
+use super::recorded_markets::recorded_partition;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+use algo_mm_venues::coinbase::MarketDefinition;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
@@ -61,10 +63,10 @@ impl CoinbaseHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let product_id = self.product_id_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
-            &market_data_partition_root(market_data_root, &market.product_id),
+            &market_data_partition_root(market_data_root, &product_id),
             instrument,
             start_ns,
             end_ns,
@@ -75,12 +77,32 @@ impl CoinbaseHistoricalSource {
         )
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<CoinbaseMarketConfig> {
-        self.markets
+    /// The product `instrument` is recorded under. A segment names its market
+    /// in its `market_definition` header, so a product any installation
+    /// recorded replays without a config entry; the checked-in config covers
+    /// segments recorded before the header existed.
+    fn product_id_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<String> {
+        if let Some(market) = self
+            .markets
             .iter()
             .find(|market| market.instrument() == instrument.as_str())
-            .cloned()
-            .ok_or_else(|| anyhow!("no Coinbase market configured for instrument {instrument}"))
+        {
+            return Ok(market.product_id.clone());
+        }
+        let events = market_data_root.join("coinbase").join("events");
+        recorded_partition::<MarketDefinition>(&events, instrument.as_str())
+            .map(|(product_id, _)| product_id)
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Coinbase market configured or recorded under {} for instrument \
+                     {instrument}",
+                    events.display()
+                )
+            })
     }
 }
 
@@ -169,7 +191,10 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .product_id_for_instrument(
+                        Path::new("/nonexistent"),
+                        &InstrumentId::from(instrument)
+                    )
                     .is_ok(),
                 "{instrument} should be configured"
             );

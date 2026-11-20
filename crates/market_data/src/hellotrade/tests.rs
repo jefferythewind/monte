@@ -6,6 +6,26 @@ fn book(bids: Value, asks: Value) -> Value {
 fn trade(q: &str) -> Value {
     json!({"type":"marketData","channel":"trades","data":{"symbol":"BTC","price":"101","quantity":q,"timestamp":11}})
 }
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/hellotrade/messages.jsonl"
+);
+/// Every market of the checked-in config, resolved from the instrument
+/// listing the recorded session opened with.
+fn fixture_markets() -> Vec<RecordedMarket> {
+    let raw_symbols: Vec<String> = config::Config::load(None)
+        .unwrap()
+        .markets
+        .into_iter()
+        .map(|market| market.raw_symbol)
+        .collect();
+    let listing = recorded_listing(std::ffi::OsStr::new(FIXTURE)).unwrap();
+    market::resolve(&raw_symbols, &listing)
+        .unwrap()
+        .iter()
+        .map(|definition| RecordedMarket::new(definition).unwrap())
+        .collect()
+}
 fn parse(state: &mut MarketState, m: Value) -> event::Event {
     state.parse(&m, 20_000_000, 0, "test").unwrap()
 }
@@ -167,8 +187,7 @@ fn archive_rotation_has_book_checkpoint_and_replay_matches() {
         std::process::id(),
         now_ns()
     ));
-    let config = Config::load(None).unwrap();
-    let mut recording = Recording::new(&config, root.clone(), 1, true).unwrap();
+    let mut recording = Recording::new(&fixture_markets(), root.clone(), 1, true).unwrap();
     recording
         .on_message(
             book(
@@ -273,8 +292,7 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
         std::process::id(),
         now_ns()
     ));
-    let config = Config::load(None).unwrap();
-    let mut recording = Recording::new(&config, root.clone(), 900, true).unwrap();
+    let mut recording = Recording::new(&fixture_markets(), root.clone(), 900, true).unwrap();
     recording.on_message(trade("-1"), 1_000_000_000).unwrap();
     recording
         .on_message(
@@ -329,13 +347,12 @@ fn live_stream_subject_matches_the_strategy_subscription() {
     use crate::live_consume::market_data_subject_for_instrument;
     use crate::live_publish::market_data_subject;
     use algo_mm_core::InstrumentId;
-    let config = Config::load(None).unwrap();
     let root = env::temp_dir().join(format!(
         "hellotrade-subject-test-{}-{}",
         std::process::id(),
         now_ns()
     ));
-    let recording = Recording::new(&config, root.clone(), 900, true).unwrap();
+    let recording = Recording::new(&fixture_markets(), root.clone(), 900, true).unwrap();
     let meta = recording.markets["BTC"].live_meta("session", 1);
     assert_eq!(meta.instrument, "BTCUSDCP");
     let published = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
@@ -344,5 +361,130 @@ fn live_stream_subject_matches_the_strategy_subscription() {
         published,
         market_data_subject_for_instrument(&InstrumentId::from("HELLOTRADE.BTCUSDCP"), "default")
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A recorded session that lists BTC and DOGE, then books and trades DOGE.
+fn doge_session(dir: &std::path::Path) -> String {
+    let listing: Vec<Value> = include_str!("../../../../tests/fixtures/hellotrade/messages.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["message"].clone())
+        .filter(|message| message["channel"] == "instruments" && message["type"] == "marketData")
+        .filter(|message| {
+            message["data"]["symbol"] == "BTC" || message["data"]["lastMessage"] == "Y"
+        })
+        .collect();
+    let mut doge = listing[0].clone();
+    doge["data"]["symbol"] = json!("DOGE");
+    doge["data"]["id"] = json!(99);
+    let now = now_ns();
+    let mut book = book(
+        json!([{"price":"0.123","quantity":"100"}]),
+        json!([{"price":"0.124","quantity":"50"}]),
+    );
+    book["data"]["symbol"] = json!("DOGE");
+    let mut trade = trade("10");
+    trade["data"]["symbol"] = json!("DOGE");
+    let messages = [listing[0].clone(), doge, listing[1].clone(), book, trade];
+    let lines: String = messages
+        .iter()
+        .enumerate()
+        .map(|(index, message)| {
+            json!({"received_ns": (now + index as i64).to_string(), "message": message}).to_string()
+                + "\n"
+        })
+        .collect();
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("session.jsonl");
+    std::fs::write(&path, lines).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// Run the recorder over a recorded session with `raw_symbols` as the
+/// recorded instruments, in a scratch root. Returns the root and the result.
+fn record_session(
+    name: &str,
+    raw_symbols: &[&str],
+    session: impl FnOnce(&std::path::Path) -> String,
+) -> (PathBuf, Result<()>) {
+    let root = env::temp_dir().join(format!("{name}-{}-{}", std::process::id(), now_ns()));
+    let input = session(&root);
+    let entries: Vec<Value> = raw_symbols
+        .iter()
+        .map(|raw| json!({"raw_symbol": raw}))
+        .collect();
+    let instruments = crate::venue_api_fake::write_native_instruments(&root, &entries);
+    let market_data = root.join("market_data").to_string_lossy().into_owned();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let mut result = None;
+    crate::test_env::with_env(
+        &[
+            ("HELLOTRADE_INPUT_JSONL", Some(input.as_str())),
+            ("MARKET_DATA_ROOT", Some(market_data.as_str())),
+            ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+            (
+                crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+                Some(instruments.as_str()),
+            ),
+            ("AVRO_CODEC", Some("null")),
+            ("SEGMENT_SECONDS", Some("900")),
+            ("HELLOTRADE_LEVELS", None),
+            ("HELLOTRADE_ORDERBOOK_INTERVAL_MS", None),
+        ],
+        || result = Some(runtime.block_on(run_from_env())),
+    );
+    (root, result.unwrap())
+}
+
+/// The host lists only the symbol; the recorder names the market by the
+/// checked-in rule and writes the definition from the instrument listing
+/// into the segment. A symbol no checked-in config lists replays by that
+/// name.
+#[test]
+fn a_recording_carries_the_definition_it_looked_up_and_replays_by_it() {
+    let (root, result) = record_session("hellotrade-definition", &["DOGE"], doge_session);
+    result.unwrap();
+    let market_data = root.join("market_data");
+    let files = crate::venue_api_fake::segment_files(&market_data.join("hellotrade/events/DOGE"));
+    assert_eq!(files.len(), 1, "{files:?}");
+    let (definition, rows): (MarketDefinition, _) =
+        crate::venue_api_fake::segment_definition(&files[0]);
+    assert_eq!(definition.instrument, "HELLOTRADE.DOGEUSDCP");
+    assert_eq!(definition.id, 99);
+    // The DOGE instrument message, its book, and its trade.
+    assert_eq!(rows, 3);
+    assert!(
+        crate::venue_api_fake::segment_files(&market_data.join("hellotrade/events/BTC")).is_empty(),
+        "BTC is listed but not recorded"
+    );
+
+    let packets =
+        crate::venue_api_fake::replay_recent(&market_data, "HELLOTRADE.DOGEUSDCP").unwrap();
+    assert!(!packets.is_empty());
+    let error =
+        crate::venue_api_fake::replay_recent(&market_data, "HELLOTRADE.NOPEUSDCP").unwrap_err();
+    assert!(
+        format!("{error:#}").contains("no HelloTrade market configured or recorded"),
+        "{error:#}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_symbol_the_venue_does_not_list_is_refused_at_startup() {
+    let (root, result) = record_session("hellotrade-unlisted", &["BTC", "NOPE"], doge_session);
+    let error = result.unwrap_err();
+    assert!(
+        format!("{error:#}").contains("HelloTrade lists no instrument NOPE"),
+        "{error:#}"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_recorded_instruments_file_lists_symbols_once() {
+    let (root, result) = record_session("hellotrade-twice", &["BTC", "BTC"], doge_session);
+    let error = result.unwrap_err();
+    assert!(format!("{error:#}").contains("listed twice"), "{error:#}");
     let _ = std::fs::remove_dir_all(root);
 }

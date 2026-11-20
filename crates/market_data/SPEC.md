@@ -176,8 +176,8 @@ The live publisher also emits aggressor side.
 ## Kraken Spot Public Market Data
 
 Kraken recording uses the public spot websocket v2 endpoint,
-`wss://ws.kraken.com/v2`, from `kraken_recorder` with
-`config/kraken-market-data.json` (currently USDC/USD, BTC/USD and ETH/USD).
+`wss://ws.kraken.com/v2`, from `kraken_recorder`, for the pairs its recorded
+instruments file lists (see [RECORDER_SETUP.md](RECORDER_SETUP.md#kraken)).
 Kraken's websocket v2 spells Bitcoin `BTC`, so the instrument is
 `KRAKEN.BTCUSD` and the archive directory `BTC-USD`; its REST `AssetPairs`
 still reports the same pair as `XBT/USD`, which the instrument metadata check
@@ -212,10 +212,10 @@ the lowest, then the ten best bids from the highest, each as its price then
 its quantity as sent, without the decimal point and leading zeros. The recorder
 keeps the book and checks it against that checksum after each message, reading
 prices and quantities from the JSON text rather than through a float so the
-digits are Kraken's. Each pair's `price_precision` and `qty_precision` in the
-config must match Kraken's (`pair_decimals` and `lot_decimals`, which the
-instrument metadata check verifies); the recorder rejects a value with more
-decimals.
+digits are Kraken's. Each pair's precisions are Kraken's `pair_decimals` and
+`lot_decimals`, which the recorder reads from `AssetPairs` at startup and
+writes into each segment's `market_definition`; the recorder rejects a value
+with more decimals.
 
 - A `Snapshot` row is Kraken's snapshot on subscribe, once it verifies.
 - An `L2Update` row is an update that verified: its levels as sent, the new

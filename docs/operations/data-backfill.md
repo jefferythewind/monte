@@ -40,8 +40,9 @@ Recorder binaries live under `crates/market_data_recorder/src/bin` and
 `--exchange crystal`; Crystal uses its own recorder.
 
 Every recorder, backfilling or not, requires `MARKET_DATA_RECORDED_INSTRUMENTS`:
-the path of a JSON file such as `{"instruments": ["DATABENTO.SPY"]}` listing
-instrument IDs the venue config defines. There is no "all". `backfill.py`
+the path of a JSON file such as `{"instruments": ["KURU2.MONUSDC"]}` listing
+instrument IDs the venue config defines, or for Databento, raw symbols:
+`{"instruments": [{"raw_symbol": "SPY"}]}`. There is no "all". `backfill.py`
 passes its own environment through to the recorder, so set it there.
 
 ## Common Flow
@@ -122,9 +123,12 @@ PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
 ## Databento
 
 - **Range:** timestamps. No block, RPC, or checkpoint options.
-- **Data:** historical `MBP-1` and `Trades` for the configured symbols, in the
-  same Avro event schema as live recording, then the shared finalize,
-  promote, catalog, and upload flow.
+- **Data:** historical `MBP-1` and `Trades` for the raw symbols the recorded
+  instruments file lists, in the same Avro event schema as live recording,
+  with the same `market_definition` header, then the shared finalize,
+  promote, catalog, and upload flow. `--config` is not read by
+  `databento_backfill`; the dataset is `DATABENTO_DATASET` (default
+  `EQUS.MINI`).
 - **Environment:** `DATABENTO_API_KEY` (required);
   `DATABENTO_BACKFILL_CHUNK_SECONDS` bounds one API request window;
   `DATABENTO_BACKFILL_REQUEST_PAD_SECONDS` pads API requests before events

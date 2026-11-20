@@ -1,10 +1,12 @@
 use super::continuation::ReplayContinuation;
+use super::recorded_markets::recorded_partition;
 use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use crate::databento::DatabentoTradeSideInferer;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
+use algo_mm_venues::databento::MarketDefinition;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
@@ -49,7 +51,7 @@ impl DatabentoHistoricalSource {
         mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let raw_symbol = self.raw_symbol_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
         let mut raw_events = Vec::new();
@@ -65,7 +67,7 @@ impl DatabentoHistoricalSource {
         self.read_events(
             segments,
             market_data_root,
-            &market.raw_symbol,
+            &raw_symbol,
             start_ns_i64,
             end_ns_i64,
             instrument.as_str(),
@@ -117,6 +119,30 @@ impl DatabentoHistoricalSource {
             read_events(segments.rows(path)?, start_ns, end_ns, events);
         }
         Ok(())
+    }
+
+    /// The raw symbol `instrument` is recorded under. A segment names its
+    /// market in its `market_definition` header, so a symbol any installation
+    /// recorded replays without a config entry; the checked-in config covers
+    /// segments recorded before the header existed.
+    fn raw_symbol_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<String> {
+        if let Ok(market) = self.market_for_instrument(instrument) {
+            return Ok(market.raw_symbol);
+        }
+        let events = market_data_root.join("databento").join("events");
+        recorded_partition::<MarketDefinition>(&events, instrument.as_str())
+            .map(|(raw_symbol, _)| raw_symbol)
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Databento market configured or recorded under {} for instrument \
+                     {instrument}",
+                    events.display()
+                )
+            })
     }
 
     fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<DatabentoMarketConfig> {

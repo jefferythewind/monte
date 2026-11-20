@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import unittest
 
-from tests.recorded_instruments_fixture import every_configured_instrument
+from tests.recorded_instruments_fixture import every_configured_native_id
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = Path(__file__).parent / 'fixtures' / 'hellotrade' / 'messages.jsonl'
@@ -98,9 +98,8 @@ class HelloTradeSamplingTests(unittest.TestCase):
             (root/'.env').write_text('')
             env={k:os.environ[k] for k in ('PATH','HOME') if k in os.environ}
             env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()),MARKET_DATA_ROOT=str(root/'data'),
-                       HELLOTRADE_MARKET_DATA_CONFIG=str(repo/'crates/market_data/config/hellotrade-market-data.json'),
                        AVRO_CODEC='null',SEGMENT_SECONDS='900',MARKET_DATA_SEGMENT_SPOOL='none',
-                       MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_instrument(root, 'HELLOTRADE'))
+                       MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_native_id(root, 'HELLOTRADE', 'raw_symbol'))
             subprocess.run([str(repo/'target/debug/hellotrade_recorder')],cwd=root,env=env,check=True,capture_output=True,text=True)
             rows=sample_recorded_data(root/'data',root)
         self.assertGreaterEqual(len(rows),200)
@@ -143,10 +142,9 @@ class HelloTradeSamplingTests(unittest.TestCase):
             env.update(
                 HELLOTRADE_INPUT_JSONL=str(wire),
                 MARKET_DATA_ROOT=str(root / 'data'),
-                HELLOTRADE_MARKET_DATA_CONFIG=str(REPO / 'crates/market_data/config/hellotrade-market-data.json'),
                 AVRO_CODEC='null', SEGMENT_SECONDS='900',
                 MARKET_DATA_SEGMENT_SPOOL='none',
-                MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_instrument(root, 'HELLOTRADE'),
+                MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_native_id(root, 'HELLOTRADE', 'raw_symbol'),
             )
             writer = subprocess.run(
                 [str(REPO / 'target/debug/hellotrade_recorder')],

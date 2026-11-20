@@ -206,6 +206,9 @@ class MarketDataBackfillTests(unittest.TestCase):
             self.assertNotIn("CHECKPOINT_PATH", plan.writer_env)
             self.assertNotIn("START_BLOCK", plan.writer_env)
             self.assertNotIn("END_BLOCK", plan.writer_env)
+            # The raw symbols to backfill come from the caller's recorded
+            # instruments file, which execution passes through unchanged.
+            self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", plan.writer_env)
             self.assertTrue(plan.definition.writer_finalizes_segments)
 
     def test_databento_execute_skips_generic_finalizer(self) -> None:

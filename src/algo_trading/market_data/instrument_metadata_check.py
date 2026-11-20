@@ -22,6 +22,8 @@ FETCHERS = {
     'KRAKEN': sources.kraken,
     'PERPL': sources.perpl, 'HELLOTRADE': other.hellotrade, 'DRAKE': other.drake,
     'KURU': other.fixed_units, 'KURU2': other.fixed_units, 'CRYSTAL': other.fixed_units,
+    # Databento records only US equity datasets (EQUITY_DATASETS in
+    # crates/venues/src/databento.rs), which size in shares.
     'DATABENTO': other.fixed_units,
 }
 
@@ -110,8 +112,6 @@ def check_market(market: Market, expected: Decimal | None, client: Client,
     try:
         require(expected is not None, 'missing instrument metadata')
         require(fetcher is not None, f'no checker implemented for exchange {market.exchange}')
-        if market.exchange == 'DATABENTO':
-            require(market.config['dataset'] == 'EQUS.MINI', 'fixed share-unit check only supports EQUS.MINI cash equities')
         observation: Observation = fetcher(client, market.settings, market.config)
         actual = number(observation.multiplier)
         if actual != expected:

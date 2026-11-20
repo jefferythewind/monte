@@ -1,8 +1,10 @@
 use super::continuation::ReplayContinuation;
 use super::level_archive::{LevelArchive, load_level_packets};
+use super::recorded_markets::recorded_partition;
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+use algo_mm_venues::lighter::MarketDefinition;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::{
@@ -65,10 +67,9 @@ impl LighterHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
         load_level_packets(
             &ARCHIVE,
-            &market_data_partition_root(market_data_root, market.market_type, &market.symbol),
+            &self.partition_root(market_data_root, instrument)?,
             instrument,
             start_ns,
             end_ns,
@@ -77,6 +78,39 @@ impl LighterHistoricalSource {
             #[cfg(feature = "profiling")]
             profile,
         )
+    }
+
+    /// The directory `instrument` is recorded in. A segment names its market
+    /// in its `market_definition` header, so a market any installation
+    /// recorded replays without a config entry; the checked-in config covers
+    /// segments recorded before the header existed.
+    fn partition_root(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<PathBuf> {
+        if let Ok(market) = self.market_for_instrument(instrument) {
+            return Ok(market_data_partition_root(
+                market_data_root,
+                market.market_type,
+                &market.symbol,
+            ));
+        }
+        let lighter = market_data_root.join("lighter");
+        [LighterMarketType::Perp, LighterMarketType::Spot]
+            .into_iter()
+            .find_map(|market_type| {
+                let events = lighter.join(market_type.as_str()).join("events");
+                recorded_partition::<MarketDefinition>(&events, instrument.as_str())
+                    .map(|(dir, _)| events.join(dir))
+            })
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Lighter market configured or recorded under {} for instrument \
+                     {instrument}",
+                    lighter.display()
+                )
+            })
     }
 
     fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<LighterMarketConfig> {

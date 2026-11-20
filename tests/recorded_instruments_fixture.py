@@ -15,3 +15,13 @@ def every_configured_instrument(root: Path, exchange: str) -> str:
     path = root / f"{exchange.lower()}-recorded-instruments.json"
     path.write_text(json.dumps({"instruments": instruments}), encoding="utf-8")
     return str(path)
+
+
+def every_configured_native_id(root: Path, exchange: str, key: str) -> str:
+    """Write a recorded instruments file under `root` listing, for a recorder
+    that resolves its own markets, the native ID (`key`) of every market the
+    checked-in `exchange` config defines, and return its path."""
+    instruments = [{key: market.settings[key]} for market in configured_markets(CONFIG, {exchange})]
+    path = root / f"{exchange.lower()}-recorded-instruments.json"
+    path.write_text(json.dumps({"instruments": instruments}), encoding="utf-8")
+    return str(path)

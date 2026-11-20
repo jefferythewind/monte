@@ -47,7 +47,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
-                        "instruments": ["COINBASE.MONUSD"],
+                        "instruments": [{"product_id": "MON-USD"}],
                         "config_env": "COINBASE_MARKET_DATA_CONFIG",
                         "config_path": "/srv/algo-mm/config/coinbase.json",
                         "extra_env": {"RUN_SECONDS": "60"},
@@ -250,8 +250,10 @@ class DeploymentServicesTests(unittest.TestCase):
             [],
             "all",
             ["all"],
-            ["COINBASE.MONUSD", "COINBASE.MONUSD"],
-            ["MONUSD"],
+            [{"product_id": "MON-USD"}, {"product_id": "MON-USD"}],
+            ["COINBASE.MONUSD"],
+            [{"product_id": " MON-USD"}],
+            [{"product_id": "MON-USD", "symbol": "MONUSD"}],
             [{"coin": "MON"}],
         ):
             entry = dict(recorder) if instruments is None else {**recorder, "instruments": instruments}
@@ -291,6 +293,35 @@ class DeploymentServicesTests(unittest.TestCase):
                 {"instruments": [{"coin": "xyz:ANT"}, {"coin": "@107"}]},
             )
 
+    def test_resolving_recorders_take_their_venues_native_ids(self) -> None:
+        for binary, valid, invalid in (
+            ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
+            ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
+            ("lighter_recorder", {"market_index": 91}, {"market_index": "91"}),
+            ("databento_recorder", {"raw_symbol": "SPY"}, {"symbol": "SPY"}),
+            ("hellotrade_recorder", {"raw_symbol": "BTC"}, {"raw_symbol": "BTC "}),
+        ):
+            entry = {"name": "unit", "binary": binary}
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": [{**entry, "instruments": [valid]}]}
+            )
+            self.assertEqual(config.recorders[0].instruments, (valid,))
+            for instruments in ([invalid], [True] if binary == "lighter_recorder" else ["X.Y"]):
+                with self.subTest(binary=binary, instruments=instruments):
+                    with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
+                        DeploymentConfig.from_dict(
+                            {"repo_path": "/srv/algo-mm", "recorders": [{**entry, "instruments": instruments}]}
+                        )
+        with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "recorders": [
+                        {"name": "unit", "binary": "lighter_recorder", "instruments": [{"market_index": True}]}
+                    ],
+                }
+            )
+
     def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
         with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):
             DeploymentConfig.from_dict(
@@ -300,7 +331,7 @@ class DeploymentServicesTests(unittest.TestCase):
                         {
                             "name": "coinbase",
                             "binary": "coinbase_recorder",
-                            "instruments": ["COINBASE.MONUSD"],
+                            "instruments": [{"product_id": "MON-USD"}],
                             "extra_env": {"MARKET_DATA_RECORDED_INSTRUMENTS": "/tmp/x.json"},
                         }
                     ],
@@ -320,7 +351,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
-                        "instruments": ["COINBASE.MONUSD"],
+                        "instruments": [{"product_id": "MON-USD"}],
                     },
                 ],
             }
@@ -592,7 +623,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "bad",
                         "binary": "coinbase_recorder",
-                        "instruments": ["COINBASE.MONUSD"],
+                        "instruments": [{"product_id": "MON-USD"}],
                     },
                 ],
             }

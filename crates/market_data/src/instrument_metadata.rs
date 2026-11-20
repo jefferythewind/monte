@@ -26,12 +26,21 @@ struct MetadataFile {
 /// the coin, for perps and spot alike. Binance spot and USD-M, and Bybit spot
 /// and linear, state quantities in the base asset; their resolvers refuse
 /// every other kind of market (Binance COIN-M and delivery contracts, Bybit
-/// inverse and dated futures), whose sizes are contracts. OKX is not here: a
-/// swap's sizes are contracts (`ctVal`).
+/// inverse and dated futures), whose sizes are contracts. Coinbase and Kraken
+/// record only spot products (Kraken's resolver refuses a pair whose `lot` is
+/// not `unit`), Lighter's resolver refuses a market whose size `multiplier`
+/// is not 1, HelloTrade's refuses an instrument carrying a contract size, and
+/// Databento's records only US equity datasets, which size in shares. OKX is
+/// not here: a swap's sizes are contracts (`ctVal`).
 const BASE_UNIT_VENUES: &[&str] = &[
     algo_mm_venues::hyperliquid::VENUE,
     algo_mm_venues::binance::VENUE,
     algo_mm_venues::bybit::VENUE,
+    algo_mm_venues::coinbase::VENUE,
+    algo_mm_venues::kraken::VENUE,
+    algo_mm_venues::lighter::VENUE,
+    algo_mm_venues::hellotrade::market::VENUE,
+    algo_mm_venues::databento::VENUE,
 ];
 
 impl InstrumentMetadataCatalog {

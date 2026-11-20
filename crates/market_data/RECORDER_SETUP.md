@@ -161,27 +161,52 @@ Checked-in canonical configs live under
 | --- | --- | --- | --- |
 | Binance | `binance_recorder` | none; lists categories and symbols, see [Binance](#binance) | [config/binance-market-data.json](config/binance-market-data.json), for replaying older segments |
 | Bybit | `bybit_recorder` | none; lists categories and symbols, see [Bybit](#bybit) | [config/bybit-market-data.json](config/bybit-market-data.json), for replaying older segments |
-| Coinbase | `coinbase_recorder` | `COINBASE_MARKET_DATA_CONFIG` | [config/coinbase-market-data.json](config/coinbase-market-data.json) |
-| Databento | `databento_recorder` | `DATABENTO_MARKET_DATA_CONFIG` | [config/databento-market-data.json](config/databento-market-data.json) |
+| Coinbase | `coinbase_recorder` | none; lists product IDs, see [Coinbase](#coinbase) | [config/coinbase-market-data.json](config/coinbase-market-data.json), for replaying older segments |
+| Databento | `databento_recorder` | none; lists raw symbols, see [Databento](#databento) | [config/databento-market-data.json](config/databento-market-data.json), for replaying older segments |
 | Drake | `drake_recorder` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
-| HelloTrade | `hellotrade_recorder` | `HELLOTRADE_MARKET_DATA_CONFIG` | [config/hellotrade-market-data.json](config/hellotrade-market-data.json) |
+| HelloTrade | `hellotrade_recorder` | none; lists symbols, see [HelloTrade](#hellotrade) | [config/hellotrade-market-data.json](config/hellotrade-market-data.json), for replaying older segments |
 | Hyperliquid | `hyperliquid_recorder` | none; lists coins, see [Hyperliquid](#hyperliquid) | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json), for replaying older segments |
-| Kraken | `kraken_recorder` | `KRAKEN_MARKET_DATA_CONFIG` | [config/kraken-market-data.json](config/kraken-market-data.json) |
-| Lighter | `lighter_recorder` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
+| Kraken | `kraken_recorder` | none; lists pairs, see [Kraken](#kraken) | [config/kraken-market-data.json](config/kraken-market-data.json), for replaying older segments |
+| Lighter | `lighter_recorder` | none; lists market indexes, see [Lighter](#lighter) | [config/lighter-market-data.json](config/lighter-market-data.json), for replaying older segments |
 | OKX | `okx_recorder` | none; lists instrument IDs, see [OKX](#okx) | [config/okx-market-data.json](config/okx-market-data.json), for replaying older segments |
 
 ### Databento
 
-Databento support records US equity data from `EQUS.MINI`. Set
-`DATABENTO_API_KEY` in the recorder environment, and use
-`DATABENTO_MARKET_DATA_CONFIG` to point at the checked-in equities config. The recorder
-subscribes to Databento `MBP-1` for top-of-book updates and `Trades` for public
-trade prints.
+Databento support records US equity data. Set `DATABENTO_API_KEY` in the
+recorder environment. The recorder reads no checked-in config: its recorded
+instruments file lists raw symbols, trimmed and uppercase, and nothing else:
+
+```json
+{ "instruments": [{ "raw_symbol": "SPY" }, { "raw_symbol": "QQQ" }] }
+```
+
+- `DATABENTO_DATASET` names the dataset (default `EQUS.MINI`, which every
+  older segment was recorded from). It must be one of the US equity datasets
+  in `EQUITY_DATASETS` (`crates/venues/src/databento.rs`), whose sizes are
+  shares, so Databento instruments need no `instrument-metadata.json` entry.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/databento.rs`: the raw symbol keeping only letters and
+  digits, `BRK.B` as `DATABENTO.BRKB`.
+- Databento's only symbol lookup is its keyed historical API, so a symbol is
+  not looked up before recording. Instead the live recorder exits with an
+  error if the gateway reports it could not resolve a raw symbol, or has not
+  sent a symbol mapping for every raw symbol 60 seconds after the session
+  starts. A backfill's historical requests refuse such a symbol themselves.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, raw symbol, dataset, kind, base, and
+  quote. Replay and the segment catalog read it, so a symbol no checked-in
+  config lists still replays and registers.
+
+The recorder subscribes to Databento `MBP-1` for top-of-book updates and
+`Trades` for public trade prints.
 
 Databento also supports timestamp-range historical backfill through the
 `databento_backfill` binary in `algo-mm-market-data-backfill`. The backfill
 recorder uses `WRITE_START_NS` and `WRITE_END_NS`, writes the same Avro event files
-as live recording, and does not use block, RPC, or checkpoint settings.
+as live recording, and does not use block, RPC, or checkpoint settings. It
+backfills the raw symbols of the recorded instruments file
+`MARKET_DATA_RECORDED_INSTRUMENTS` names, from the historical API at
+`DATABENTO_HISTORICAL_URL` (default `https://hist.databento.com`).
 
 Some Databento equity trade rows can report side `N`. The recorder stores that raw
 unknown side in Avro. Live publish and historical replay infer a buy or sell side
@@ -202,9 +227,10 @@ MARKET_DATA_ROOT/
               <segment_start_ns>_<stop_ns>.avro
 ```
 
-The live bus source is `DATABENTO`, and configured instruments include
-`DATABENTO.SPY`, `DATABENTO.QQQ`, `DATABENTO.EWY`, `DATABENTO.SMH`,
-`DATABENTO.SGOV`, `DATABENTO.NVDA`, `DATABENTO.TSLA`, and `DATABENTO.ANT`.
+The live bus source is `DATABENTO`. Older segments, named by the checked-in
+config, include `DATABENTO.SPY`, `DATABENTO.QQQ`, `DATABENTO.EWY`,
+`DATABENTO.SMH`, `DATABENTO.SGOV`, `DATABENTO.NVDA`, `DATABENTO.TSLA`, and
+`DATABENTO.ANT`.
 
 ### Binance
 
@@ -277,24 +303,28 @@ MARKET_DATA_ROOT/binance/<category>/events/<symbol>/YYYY/MM/DD/START_STOP.avro
 
 ### Lighter
 
-Config shape:
+Lighter reads no checked-in config. Its recorded instruments file lists
+market indexes, and nothing else:
 
 ```json
-{
-  "markets": [
-    { "market_type": "perp", "symbol": "MON", "market_index": 91 }
-  ]
-}
+{ "instruments": [{ "market_index": 91 }, { "market_index": 1 }] }
 ```
 
-Supported market types:
-
-- `perp`, `perps`, `perpetual`, `perpetuals`
-- `spot`
-
-Optional top-level config fields:
-
-- `websocket_url`
+- At startup, and whenever the file changes, the recorder looks each index
+  up on `orderBooks` (`LIGHTER_REST_URL`, default
+  `https://mainnet.zklighter.elliot.ai`, path `/api/v1/orderBooks`) and refuses
+  to start on an index the venue does not list, or on a market whose size
+  `multiplier` is not 1, so Lighter quantities are always base units and its
+  instruments need no `instrument-metadata.json` entry.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/lighter.rs`: a perp is `<SYMBOL>USDCP` (`91`, MON, is
+  `LIGHTER.MONUSDCP`), a spot market `<BASE><QUOTE>` (`weETH/USDC` is
+  `LIGHTER.WEETHUSDC`).
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, market index, kind, the venue's symbol,
+  base, quote, and size and price decimals. Replay and the segment catalog
+  read it, so a market no checked-in config lists still replays and
+  registers.
 
 Env overrides:
 
@@ -318,6 +348,9 @@ Output:
 ```text
 MARKET_DATA_ROOT/lighter/<market_type>/events/<symbol>/YYYY/MM/DD/START_STOP.avro
 ```
+
+`<symbol>` is a perp's base (`MON`) or a spot market's instrument symbol
+(`WEETHUSDC`).
 
 ### Bybit
 
@@ -378,20 +411,26 @@ MARKET_DATA_ROOT/bybit/<category>/events/<symbol>/YYYY/MM/DD/START_STOP.avro
 
 ### Coinbase
 
-Config shape:
+Coinbase reads no checked-in config. Its recorded instruments file lists
+product IDs, and nothing else:
 
 ```json
-{
-  "markets": [
-    { "product_id": "MON-USD", "symbol": "MONUSD" },
-    { "product_id": "BTC-USD", "symbol": "BTCUSD" }
-  ]
-}
+{ "instruments": [{ "product_id": "MON-USD" }, { "product_id": "BTC-USD" }] }
 ```
 
-Optional top-level config field:
-
-- `websocket_url`
+- At startup, and whenever the file changes, the recorder looks each product
+  up on the products API (`COINBASE_REST_URL`, default
+  `https://api.exchange.coinbase.com`, path `/products`) and refuses to start
+  on a product the venue does not list. That API lists only spot products,
+  whose sizes are base units, so Coinbase instruments need no
+  `instrument-metadata.json` entry.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/coinbase.rs`: base then quote currency, `MON-USD` as
+  `COINBASE.MONUSD`.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, product ID, kind, base, quote, and price
+  and size increments. Replay and the segment catalog read it, so a product
+  no checked-in config lists still replays and registers.
 
 Env override:
 
@@ -416,12 +455,30 @@ MARKET_DATA_ROOT/coinbase/events/<product_id>/YYYY/MM/DD/START_STOP.avro
 ### HelloTrade
 
 HelloTrade recording uses the unauthenticated public WebSocket at
-`wss://marketdata.app.hello.trade/ws`. Configure explicit raw/canonical symbol
-pairs in [config/hellotrade-market-data.json](config/hellotrade-market-data.json).
-The default 11 perpetual markets use USDC-quoted instrument IDs such as
-`HELLOTRADE.BTCUSDCP` and `HELLOTRADE.NVDAUSDCP`.
+`wss://marketdata.app.hello.trade/ws` (`HELLOTRADE_WS_URL`). The recorder reads
+no checked-in config. Its recorded instruments file lists HelloTrade symbols,
+the `native_id` order entry trades, and nothing else:
 
-Run `hellotrade_recorder` with `HELLOTRADE_MARKET_DATA_CONFIG`,
+```json
+{ "instruments": [{ "raw_symbol": "BTC" }, { "raw_symbol": "NVDA" }] }
+```
+
+- At startup the recorder reads the `instruments` channel's listing on a
+  connection of its own and refuses to start on a symbol the venue does not
+  list, or on one carrying a contract size, so HelloTrade quantities are
+  always in the underlying and its instruments need no
+  `instrument-metadata.json` entry.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/hellotrade/market.rs`: symbol, quote currency, `P`, so
+  `BTC` is `HELLOTRADE.BTCUSDCP`.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, symbol, numeric ID, kind, base, quote, and
+  price and quantity precisions. Replay and the segment catalog read it, so a
+  symbol no checked-in config lists still replays and registers. The
+  checked-in [config/hellotrade-market-data.json](config/hellotrade-market-data.json)
+  only covers segments recorded before the header existed.
+
+Run `hellotrade_recorder` with `MARKET_DATA_RECORDED_INSTRUMENTS`,
 `MARKET_DATA_ROOT`, and `SEGMENT_SECONDS=900`. No API key is required.
 `RUN_SECONDS` bounds a diagnostic run. `AVRO_CODEC` and `AVRO_ZSTD_LEVEL` work
 as for the other recorders. The production service restarts on disconnect or stale feed, and SIGINT
@@ -430,7 +487,8 @@ until each symbol's zero-quantity boundary arrives, avoiding duplicate prints.
 
 The recorder records 20-level order-book snapshots at the documented 100 ms
 interval, live trades, snapshot boundaries, corrections, and instrument metadata.
-Depth can be 1/5/10/20/100 and interval 100/1000/2000 ms in the JSON config.
+Depth can be 1/5/10/20/100 (`HELLOTRADE_LEVELS`, default 20) and interval
+100/1000/2000 ms (`HELLOTRADE_ORDERBOOK_INTERVAL_MS`, default 100).
 Avro files are stored under `hellotrade/events/<raw_symbol>/YYYY/MM/DD/` and use
 [schemas/hellotrade_market_event.avsc](schemas/hellotrade_market_event.avsc).
 Each record has typed receive/source timestamps, session ID, sequence, symbol,
@@ -456,7 +514,9 @@ This feed is suitable for snapshot-based research, not exact order-level queue
 reconstruction. There is no historical order-book backfill adapter.
 
 For deterministic fixture generation, set `HELLOTRADE_INPUT_JSONL` to a recording
-with `received_ns` and `message` per line. Offline mode disables live publication.
+with `received_ns` and `message` per line. Offline mode disables live publication
+and resolves the recorded symbols from the instrument listing the recording
+opens with.
 Use an isolated data root and no segment spool when generating test archives.
 
 Sources: [books](https://docs.hello.trade/developer-tools/websocket-api/market-data/partial-order-book),
@@ -521,40 +581,40 @@ MARKET_DATA_ROOT/hyperliquid/events/<coin>/YYYY/MM/DD/START_STOP.avro
 
 ### Kraken
 
-Config shape:
+Kraken reads no checked-in config. Its recorded instruments file lists
+websocket v2 pairs, and nothing else:
 
 ```json
-{
-  "markets": [
-    { "pair": "USDC/USD", "symbol": "USDCUSD", "price_precision": 4, "qty_precision": 8 },
-    { "pair": "BTC/USD", "symbol": "BTCUSD", "price_precision": 1, "qty_precision": 8 },
-    { "pair": "ETH/USD", "symbol": "ETHUSD", "price_precision": 2, "qty_precision": 8 }
-  ]
-}
+{ "instruments": [{ "pair": "BTC/USD" }, { "pair": "USDC/USD" }] }
 ```
 
 `pair` is Kraken's websocket v2 symbol, which is what the subscribe must
 carry: v2 spells Bitcoin `BTC`, and `XBT/USD` is rejected with
 `Currency pair not supported`. REST `AssetPairs` still reports the old
-spelling, so the pair's row is under `wsname` `XBT/USD` there and the
-[instrument metadata check](../../docs/reference/instrument-metadata.md) maps
-between the two.
+spelling in `altname` and `wsname`, but accepts the v2 pair as its `pair`
+query and keys its answer by it.
 
-`price_precision` and `qty_precision` must equal the pair's `pair_decimals`
-and `lot_decimals` from `https://api.kraken.com/0/public/AssetPairs`: the
-recorder computes Kraken's book checksum at them, so a wrong value fails every
-book message rather than mis-scaling one. The metadata check verifies both
-against the API.
-
-Optional top-level config fields:
-
-- `websocket_url`
-- `book_depth`, one of 10, 25, 100, 500 or 1000 (default 1000)
+- At startup, and whenever the file changes, the recorder looks each pair
+  up on `AssetPairs` (`KRAKEN_REST_URL`, default `https://api.kraken.com`)
+  and refuses to start on a pair the venue does not list, or one whose
+  volume is not in base units (`lot` other than `unit`), so Kraken
+  instruments need no `instrument-metadata.json` entry.
+- The pair's price and quantity precisions are its `pair_decimals` and
+  `lot_decimals` from that answer, never the host's: the recorder computes
+  Kraken's book checksum at them, so a wrong value would fail every book
+  message rather than mis-scale one.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/kraken.rs`: the v2 pair's base then quote, `BTC/USD` as
+  `KRAKEN.BTCUSD`.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, pair, kind, base, quote, and the two
+  precisions. Replay and the segment catalog read it, so a pair no
+  checked-in config lists still replays and registers.
 
 Env overrides:
 
 - `KRAKEN_WS_URL`
-- `KRAKEN_BOOK_DEPTH`
+- `KRAKEN_BOOK_DEPTH`, one of 10, 25, 100, 500 or 1000 (default 1000)
 
 Default websocket:
 
@@ -562,7 +622,7 @@ Default websocket:
 
 The recorder subscribes to:
 
-- `book` at `book_depth`, with a snapshot
+- `book` at `KRAKEN_BOOK_DEPTH`, with a snapshot
 - `trade` without its snapshot of recent trades, so a reconnect does not
   archive trades a second time
 

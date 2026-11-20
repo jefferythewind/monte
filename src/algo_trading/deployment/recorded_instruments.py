@@ -10,7 +10,7 @@ it, so the choice is always explicit and local to the host.
 Most recorders list instrument IDs their checked-in venue config defines. A
 recorder that resolves its own market definitions lists the venue's native
 IDs instead, and names the market itself: Hyperliquid takes
-``{"coin": "xyz:ANT"}``, OKX ``{"inst_id": "BTC-USDT-SWAP"}``, and Binance and
+``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, and Binance and
 Bybit, whose symbols repeat across spot and perpetuals,
 ``{"category": "spot", "symbol": "BTCUSDT"}``.
 """
@@ -29,12 +29,18 @@ DEFAULT_RECORDED_INSTRUMENTS_DIR = "/etc/algo-mm/recorded-instruments"
 # Where generation writes the files, relative to the bundle.
 BUNDLE_DIR = "etc/recorded-instruments"
 
-# Recorders that resolve their own markets, and the keys each entry has.
-NATIVE_ID_RECORDERS: dict[str, tuple[str, ...]] = {
-    "hyperliquid_recorder": ("coin",),
-    "binance_recorder": ("category", "symbol"),
-    "bybit_recorder": ("category", "symbol"),
-    "okx_recorder": ("inst_id",),
+# Recorders that resolve their own markets: the keys each entry has, and the
+# type of each key's value.
+NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
+    "hyperliquid_recorder": {"coin": str},
+    "binance_recorder": {"category": str, "symbol": str},
+    "bybit_recorder": {"category": str, "symbol": str},
+    "okx_recorder": {"inst_id": str},
+    "coinbase_recorder": {"product_id": str},
+    "kraken_recorder": {"pair": str},
+    "lighter_recorder": {"market_index": int},
+    "databento_recorder": {"raw_symbol": str},
+    "hellotrade_recorder": {"raw_symbol": str},
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a
@@ -47,13 +53,23 @@ _NATIVE_CATEGORY = {
 }
 
 
+def _entry_shape(keys: dict[str, type]) -> str:
+    """How an entry looks, for error messages: ``{"market_index": 0}``."""
+    placeholders = {int: "0", str: '"..."'}
+    return "{" + ", ".join(f'"{key}": {placeholders[kind]}' for key, kind in keys.items()) + "}"
+
+
+def _valid_native_id(value: Any, kind: type) -> bool:
+    if kind is int:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return isinstance(value, str) and bool(value) and value == value.strip()
+
+
 def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
     """A recorder entry's ``instruments``: instrument IDs, or for a recorder
     in ``NATIVE_ID_RECORDERS``, objects naming the venue's own IDs."""
     native_keys = NATIVE_ID_RECORDERS.get(binary)
-    entry_shape = (
-        "{" + ", ".join(f'"{key}": "..."' for key in native_keys) + "}" if native_keys else None
-    )
+    entry_shape = _entry_shape(native_keys) if native_keys else None
     example = f"[{entry_shape}]" if entry_shape else '["KURU2.MONUSDC"]'
     if not isinstance(value, list) or not value:
         raise ValueError(
@@ -63,13 +79,10 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
     instruments: list[Any] = []
     for item in value:
         if native_keys is not None:
-            values = [item.get(key) for key in native_keys] if isinstance(item, dict) else []
             if (
-                set(item if isinstance(item, dict) else ()) != set(native_keys)
-                or not all(
-                    isinstance(value, str) and value and value == value.strip()
-                    for value in values
-                )
+                not isinstance(item, dict)
+                or set(item) != set(native_keys)
+                or not all(_valid_native_id(item[key], kind) for key, kind in native_keys.items())
             ):
                 raise ValueError(
                     f"recorder {name}: invalid instrument {item!r}; {binary} takes "

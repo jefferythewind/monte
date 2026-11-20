@@ -6,8 +6,9 @@ lookup.
 ## Canonical IDs
 
 - Instrument IDs are `VENUE.SYMBOL`, taken from the venue configuration, or
-  for Hyperliquid, from its naming rule. Never use venue display names or
-  legacy aliases.
+  for Hyperliquid, Coinbase, Kraken, Lighter, Databento, and HelloTrade, from
+  the venue's naming rule in `crates/venues/src`. Never use venue display
+  names or legacy aliases.
 - The symbol is everything after the first dot. A Hyperliquid builder-dex
   perp's symbol carries its dex: `HYPERLIQUID.XYZ.TSLAUSDCP`.
 - Perpetual symbols usually end in `P`: `BINANCE.BTCUSDT` is spot,

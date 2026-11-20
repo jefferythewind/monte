@@ -25,11 +25,18 @@ fn temp_root(name: &str) -> PathBuf {
 }
 
 fn market(pair: &str, symbol: &str, price_precision: u32) -> MarketConfig {
-    MarketConfig {
+    let (base, quote) = pair.split_once('/').unwrap();
+    MarketConfig::new(algo_mm_venues::kraken::MarketDefinition {
+        schema_version: 1,
+        instrument: format!("KRAKEN.{symbol}"),
         pair: pair.to_string(),
-        symbol: symbol.to_string(),
-        precision: Precision::new(price_precision, 8).unwrap(),
-    }
+        kind: "spot".to_string(),
+        base: base.to_string(),
+        quote: quote.to_string(),
+        price_precision,
+        qty_precision: 8,
+    })
+    .unwrap()
 }
 
 fn test_app(root: &std::path::Path) -> App {
@@ -383,26 +390,215 @@ fn recorded_events_match_the_schema() {
     }
 }
 
-const ONE_PAIR: &str = r#"{"markets": [
-    {"pair": "USDC/USD", "symbol": "USDCUSD", "price_precision": 4, "qty_precision": 8}
-]}"#;
+/// An `AssetPairs` serving trimmed live answers for USDC/USD and DOGE/USD,
+/// and Kraken's error for any other pair.
+async fn fake_asset_pairs() -> String {
+    crate::venue_api_fake::serve_json(|target| {
+        let pair = |price: u32| {
+            serde_json::json!({
+                "altname": "x", "wsname": "x", "base": "x", "quote": "ZUSD", "lot": "unit",
+                "pair_decimals": price, "lot_decimals": 8, "lot_multiplier": 1, "status": "online"
+            })
+        };
+        Some(match target {
+            "/0/public/AssetPairs?pair=USDC%2FUSD" => {
+                serde_json::json!({"error": [], "result": {"USDC/USD": pair(4)}})
+            }
+            "/0/public/AssetPairs?pair=DOGE%2FUSD" => {
+                serde_json::json!({"error": [], "result": {"DOGE/USD": pair(7)}})
+            }
+            _ => serde_json::json!({"error": ["EQuery:Unknown asset pair"]}),
+        })
+    })
+    .await
+}
+
+/// Run `body` over a scratch root, unregistered, with the fake `AssetPairs`
+/// and `pairs` as the recorded instruments.
+fn with_recorder_env(
+    runtime: &tokio::runtime::Runtime,
+    name: &str,
+    pairs: &[&str],
+    vars: &[(&str, Option<&str>)],
+    body: impl FnOnce(&std::path::Path),
+) {
+    let root = temp_root(name);
+    let rest_url = runtime.block_on(fake_asset_pairs());
+    let entries: Vec<serde_json::Value> = pairs
+        .iter()
+        .map(|pair| serde_json::json!({"pair": pair}))
+        .collect();
+    let instruments = crate::venue_api_fake::write_native_instruments(&root, &entries);
+    let market_data = root.join("market_data").to_string_lossy().into_owned();
+    let mut all_vars = vec![
+        ("MARKET_DATA_ROOT", Some(market_data.as_str())),
+        ("DATA_DIR", None),
+        ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
+        (
+            crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
+            Some(instruments.as_str()),
+        ),
+        ("KRAKEN_REST_URL", Some(rest_url.as_str())),
+        ("KRAKEN_WS_URL", None),
+        ("KRAKEN_BOOK_DEPTH", None),
+        ("WS_URL", None),
+        ("RUN_SECONDS", None),
+        ("CAPTURE_SECONDS", None),
+        ("SEGMENT_SECONDS", None),
+        ("AVRO_CODEC", Some("null")),
+        ("MARKET_DATA_NATS_URL", None),
+        ("NATS_URL", None),
+        ("NATS_ADDR", None),
+        ("MARKET_DATA_CONFIG_REFRESH_SECONDS", Some("0")),
+        ("CONFIG_REFRESH_SECONDS", None),
+    ];
+    all_vars.extend_from_slice(vars);
+    with_env(&all_vars, || body(&root));
+    let _ = fs::remove_dir_all(&root);
+}
 
 fn run_against(name: &str, socket: &crate::test_env::VenueSocket) -> anyhow::Error {
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let (root, result) = crate::test_env::run_recorder(
+    let mut result = None;
+    with_recorder_env(
         &runtime,
         name,
-        "KRAKEN_MARKET_DATA_CONFIG",
-        ONE_PAIR,
-        &["KRAKEN.USDCUSD"],
-        &[
-            ("KRAKEN_WS_URL", Some(&socket.url)),
-            ("KRAKEN_BOOK_DEPTH", None),
-        ],
-        run_from_env,
+        &["USDC/USD"],
+        &[("KRAKEN_WS_URL", Some(&socket.url))],
+        |_| {
+            result = Some(runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(20), run_from_env())
+                    .await
+                    .unwrap_or_else(|_| Err(anyhow!("recorder still running after 20s")))
+            }));
+        },
     );
-    let _ = fs::remove_dir_all(root);
-    result.expect_err("the recorder ends with an error")
+    result
+        .unwrap()
+        .expect_err("the recorder ends with an error")
+}
+
+/// The host lists only the pair; the recorder takes its precisions from the
+/// venue, names it by the checked-in rule, and writes the definition into
+/// the segment. A pair no checked-in config lists replays by that name.
+#[test]
+fn a_recording_carries_the_definition_it_looked_up_and_replays_by_it() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let trade = serde_json::json!({
+        "channel": "trade", "type": "update",
+        "data": [{"symbol": "DOGE/USD", "side": "buy", "price": 0.1234567, "qty": 100.5,
+                  "ord_type": "market", "trade_id": 7, "timestamp": now}]
+    });
+    // Two subscribes: book and trade.
+    let ws_url = runtime.block_on(crate::venue_api_fake::scripted_socket(2, vec![trade]));
+    with_recorder_env(
+        &runtime,
+        "kraken_definition",
+        &["DOGE/USD"],
+        &[("KRAKEN_WS_URL", Some(ws_url.as_str()))],
+        |root| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+            let files = crate::venue_api_fake::segment_files(
+                &root.join("market_data/kraken/events/DOGE-USD"),
+            );
+            assert_eq!(files.len(), 1, "{files:?}");
+            let (definition, rows): (algo_mm_venues::kraken::MarketDefinition, _) =
+                crate::venue_api_fake::segment_definition(&files[0]);
+            assert_eq!(definition.instrument, "KRAKEN.DOGEUSD");
+            assert_eq!(definition.pair, "DOGE/USD");
+            assert_eq!(definition.price_precision, 7);
+            assert_eq!(rows, 1, "the one trade");
+
+            let packets =
+                crate::venue_api_fake::replay_recent(&root.join("market_data"), "KRAKEN.DOGEUSD")
+                    .unwrap();
+            assert_eq!(packets.len(), 1, "the one trade");
+            let error =
+                crate::venue_api_fake::replay_recent(&root.join("market_data"), "KRAKEN.NOPEUSD")
+                    .unwrap_err();
+            assert!(
+                format!("{error:#}").contains("no Kraken market configured or recorded"),
+                "{error:#}"
+            );
+        },
+    );
+}
+
+#[test]
+fn a_pair_the_venue_does_not_list_is_refused_at_startup() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_recorder_env(
+        &runtime,
+        "kraken_unlisted",
+        &["USDC/USD", "XBT/USD"],
+        &[],
+        |_| {
+            let error = runtime.block_on(Config::from_env()).err().expect("refused");
+            assert!(
+                format!("{error:#}").contains("Kraken lists no pair XBT/USD"),
+                "{error:#}"
+            );
+        },
+    );
+}
+
+#[test]
+fn the_recorded_instruments_file_lists_pairs_once() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_recorder_env(
+        &runtime,
+        "kraken_twice",
+        &["USDC/USD", "USDC/USD"],
+        &[],
+        |_| {
+            let error = runtime.block_on(Config::from_env()).err().expect("refused");
+            assert!(format!("{error:#}").contains("listed twice"), "{error:#}");
+        },
+    );
+    // An instrument ID is not a pair entry.
+    with_recorder_env(&runtime, "kraken_ids", &["USDC/USD"], &[], |root| {
+        crate::test_env::write_recorded_instruments(root, &["KRAKEN.USDCUSD"]);
+        let error = runtime.block_on(Config::from_env()).err().expect("refused");
+        assert!(format!("{error:#}").contains("invalid"), "{error:#}");
+    });
+}
+
+/// Startup claims the archive, then the config watcher reloads through
+/// `from_env`, which must not claim it again.
+#[test]
+fn reloading_config_does_not_reclaim_the_archive() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_recorder_env(
+        &runtime,
+        "kraken_reload",
+        &["USDC/USD", "DOGE/USD"],
+        &[],
+        |_| {
+            let config = runtime
+                .block_on(Config::from_env())
+                .expect("startup config");
+            let symbols: Vec<&str> = config
+                .markets
+                .iter()
+                .map(|market| market.symbol.as_str())
+                .collect();
+            assert_eq!(symbols, ["USDCUSD", "DOGEUSD"]);
+            crate::archive_lock::claim(&config.data_dir).expect("startup claims the archive");
+            runtime
+                .block_on(Config::from_env())
+                .expect("a config reload while this process holds the archive");
+        },
+    );
 }
 
 #[test]

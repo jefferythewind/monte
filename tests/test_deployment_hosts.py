@@ -36,7 +36,7 @@ class DeploymentHostsTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
-                        "instruments": ["COINBASE.MONUSD"],
+                        "instruments": [{"product_id": "MON-USD"}],
                         "config_env": "COINBASE_MARKET_DATA_CONFIG",
                         "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
                     }

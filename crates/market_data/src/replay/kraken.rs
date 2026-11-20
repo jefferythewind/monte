@@ -1,10 +1,12 @@
 use super::canonical_market_data_config_path;
 use super::continuation::ReplayContinuation;
 use super::level_archive::{LevelArchive, load_level_packets};
+use super::recorded_markets::recorded_partition;
 use crate::kraken::{market_dir, normalize_symbol};
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+use algo_mm_venues::kraken::MarketDefinition;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
@@ -80,12 +82,10 @@ impl KrakenHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
+        let events = market_data_root.join("kraken").join("events");
         load_level_packets(
             &ARCHIVE,
-            &market_data_root
-                .join("kraken")
-                .join("events")
-                .join(self.market_dir(instrument)?),
+            &events.join(self.market_dir(&events, instrument)?),
             instrument,
             start_ns,
             end_ns,
@@ -96,12 +96,27 @@ impl KrakenHistoricalSource {
         )
     }
 
-    fn market_dir(&self, instrument: &InstrumentId) -> Result<&str> {
-        self.markets
+    /// The directory under `events` that `instrument` is recorded in. A
+    /// segment names its market in its `market_definition` header, so a pair
+    /// any installation recorded replays without a config entry; the
+    /// checked-in config covers segments recorded before the header existed.
+    fn market_dir(&self, events: &Path, instrument: &InstrumentId) -> Result<String> {
+        if let Some((_, dir)) = self
+            .markets
             .iter()
             .find(|(configured, _)| configured == instrument.as_str())
-            .map(|(_, dir)| dir.as_str())
-            .ok_or_else(|| anyhow!("no Kraken market configured for instrument {instrument}"))
+        {
+            return Ok(dir.clone());
+        }
+        recorded_partition::<MarketDefinition>(events, instrument.as_str())
+            .map(|(dir, _)| dir)
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Kraken market configured or recorded under {} for instrument \
+                     {instrument}",
+                    events.display()
+                )
+            })
     }
 }
 
@@ -125,11 +140,11 @@ mod tests {
     #[test]
     fn canonical_config_maps_each_pair_to_its_archive_directory() {
         let source = KrakenHistoricalSource::new(None).unwrap();
+        let events = Path::new("/nonexistent");
         let dir = |instrument: &str| {
             source
-                .market_dir(&InstrumentId::from(instrument))
+                .market_dir(events, &InstrumentId::from(instrument))
                 .unwrap()
-                .to_string()
         };
         assert_eq!(dir("KRAKEN.USDCUSD"), "USDC-USD");
         // Kraken's websocket v2 spells Bitcoin `BTC`, not the `XBT` its REST
@@ -138,12 +153,12 @@ mod tests {
         assert_eq!(dir("KRAKEN.ETHUSD"), "ETH-USD");
         assert!(
             source
-                .market_dir(&InstrumentId::from("KRAKEN.USDC/USD"))
+                .market_dir(events, &InstrumentId::from("KRAKEN.USDC/USD"))
                 .is_err()
         );
         assert!(
             source
-                .market_dir(&InstrumentId::from("KRAKEN.XBTUSD"))
+                .market_dir(events, &InstrumentId::from("KRAKEN.XBTUSD"))
                 .is_err()
         );
     }

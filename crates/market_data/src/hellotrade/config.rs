@@ -1,3 +1,8 @@
+//! The checked-in HelloTrade config, which names the markets recorded before
+//! the recorder resolved its own. Replay and the catalog read it for those
+//! older segments; the recorder does not. See
+//! `docs/architecture/market-definitions.md`.
+
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -15,21 +20,6 @@ pub(crate) struct Market {
 #[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Config {
     pub markets: Vec<Market>,
-    #[serde(default = "default_url")]
-    pub ws_url: String,
-    #[serde(default = "default_levels")]
-    pub levels: usize,
-    #[serde(default = "default_interval")]
-    pub orderbook_interval_ms: u64,
-}
-fn default_url() -> String {
-    "wss://marketdata.app.hello.trade/ws".into()
-}
-fn default_levels() -> usize {
-    20
-}
-fn default_interval() -> u64 {
-    100
 }
 
 impl Config {
@@ -44,18 +34,6 @@ impl Config {
         let config: Self = serde_json::from_str(
             &fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?,
         )?;
-        ensure!(
-            !config.markets.is_empty(),
-            "HelloTrade markets must not be empty"
-        );
-        ensure!(
-            [1, 5, 10, 20, 100].contains(&config.levels),
-            "unsupported HelloTrade depth"
-        );
-        ensure!(
-            [100, 1000, 2000].contains(&config.orderbook_interval_ms),
-            "unsupported HelloTrade interval"
-        );
         let mut raw = HashSet::new();
         let mut canonical = HashSet::new();
         for market in &config.markets {

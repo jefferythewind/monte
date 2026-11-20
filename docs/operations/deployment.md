@@ -60,6 +60,12 @@ Each recorder entry lists the instruments that unit records under
   `{"category": "spot" | "linear", "symbol": "BTCUSDT"}`, and OKX
   `{"inst_id": "BTC-USDT-SWAP"}`. See
   [RECORDER_SETUP](../../crates/market_data/RECORDER_SETUP.md#binance).
+- Coinbase, Kraken, Lighter, Databento, and HelloTrade do the same with their
+  own native IDs: `{"product_id": "MON-USD"}`, `{"pair": "BTC/USD"}`,
+  `{"market_index": 91}`, `{"raw_symbol": "SPY"}` (Databento, within
+  `DATABENTO_DATASET`), and `{"raw_symbol": "BTC"}` (HelloTrade). See each
+  venue's section in
+  [RECORDER_SETUP.md](../../crates/market_data/RECORDER_SETUP.md#venue-configs).
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
   lists only instruments of its category; `validate` rejects an entry of the
   other one, and so does the recorder.
@@ -70,9 +76,10 @@ Each recorder entry lists the instruments that unit records under
   The recorder checks the list again at startup. The variable is never written to the
   shared environment file, which would override every unit's.
 - Changing the list takes a regenerate and, except for the venues that list
-  native IDs (which pick up their file's changes), a restart of that unit. For the other venues,
-  recording a market their config does not define yet still needs a config
-  change.
+  native IDs and refresh (Hyperliquid, Binance, Bybit, OKX, Coinbase, Kraken,
+  and Lighter, which pick up their file's changes), a restart of that unit.
+  For the venues that list instrument IDs, recording a market their config
+  does not define yet still needs a config change.
 
 The generated bundle can include:
 
@@ -199,10 +206,10 @@ venue's `*-market-data.json` and backfill the range it covers.
 
 - Config-based imports need a symbol mapping in
   `crates/market_data/config/*-market-data.json` or an explicitly supplied
-  market config. This applies to Kuru, KURU2, Perpl, Drake, Hyperliquid,
-  Coinbase, Kraken, OKX, Lighter, Databento, HelloTrade, and Crystal.
-  Hyperliquid and OKX segments that carry a `market_definition` header need
-  no mapping.
+  market config. This applies to Kuru, KURU2, Perpl, Drake, and Crystal.
+  Hyperliquid, Binance, Bybit, OKX, Coinbase, Kraken, Lighter, Databento, and
+  HelloTrade fall back to the `market_definition` each segment's header
+  carries.
 - The importer never falls back to raw addresses, numeric IDs, or unmapped
   names as symbols. Binance and Bybit put explicit symbols in their paths and
   need no lookup.

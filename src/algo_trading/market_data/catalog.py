@@ -328,22 +328,26 @@ def classify_partition(
 
     if exchange == "coinbase" and len(prefix) >= 3 and prefix[1] == "events":
         product_id = _normalize_product_id(prefix[2])
-        instrument = config_index.resolve("coinbase", product_id, config_index.coinbase_by_product.get(product_id))
+        symbol = config_index.coinbase_by_product.get(product_id) or header_symbol(segment_path)
+        instrument = config_index.resolve("coinbase", product_id, symbol)
         return _key("COINBASE", instrument), "events"
 
     if exchange == "kraken" and len(prefix) >= 3 and prefix[1] == "events":
         market_dir = _kraken_market_dir(prefix[2])
-        instrument = config_index.resolve("kraken", market_dir, config_index.kraken_by_market_dir.get(market_dir))
+        symbol = config_index.kraken_by_market_dir.get(market_dir) or header_symbol(segment_path)
+        instrument = config_index.resolve("kraken", market_dir, symbol)
         return _key("KRAKEN", instrument), "events"
 
     if exchange == "databento" and len(prefix) >= 3 and prefix[1] == "events":
         raw_symbol = prefix[2].strip().upper()
-        instrument = config_index.resolve("databento", raw_symbol, config_index.databento_by_raw_symbol.get(raw_symbol))
+        symbol = config_index.databento_by_raw_symbol.get(raw_symbol) or header_symbol(segment_path)
+        instrument = config_index.resolve("databento", raw_symbol, symbol)
         return _key("DATABENTO", instrument), "events"
 
     if exchange == "hellotrade" and len(prefix) >= 3 and prefix[1] == "events":
         raw_symbol = prefix[2].strip().upper()
-        instrument = config_index.resolve("hellotrade", raw_symbol, config_index.hellotrade_by_raw_symbol.get(raw_symbol))
+        symbol = config_index.hellotrade_by_raw_symbol.get(raw_symbol) or header_symbol(segment_path)
+        instrument = config_index.resolve("hellotrade", raw_symbol, symbol)
         return _key("HELLOTRADE", instrument), "events"
 
     if exchange == "hyperliquid" and len(prefix) >= 3 and prefix[1] == "events":
@@ -402,7 +406,7 @@ def classify_partition(
         symbol = normalize_symbol(prefix[3])
         instrument = config_index.resolve(
             "lighter", (market_type, symbol),
-            config_index.lighter_by_category_symbol.get((market_type, symbol)),
+            config_index.lighter_by_category_symbol.get((market_type, symbol)) or header_symbol(segment_path),
         )
         return _key("LIGHTER", instrument), "events"
 

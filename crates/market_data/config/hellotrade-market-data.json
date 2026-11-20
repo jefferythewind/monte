@@ -1,6 +1,4 @@
 {
-  "levels": 20,
-  "orderbook_interval_ms": 100,
   "markets": [
     {
       "raw_symbol": "BTC",

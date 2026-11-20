@@ -1,5 +1,5 @@
 {
-  "_comment": "Each recorder records only its instruments: instrument IDs its venue config defines, or for hyperliquid, binance, bybit, and okx, the venue's own IDs ({\"coin\": ...}; {\"category\": ..., \"symbol\": ...}; {\"inst_id\": ...}), which the recorder resolves and names itself. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
+  "_comment": "Each recorder records only its instruments: the venue's own IDs, which the recorder resolves and names itself ({\"coin\": ...}, {\"category\": ..., \"symbol\": ...}, {\"inst_id\": ...}, {\"product_id\": ...}, {\"pair\": ...}, {\"market_index\": ...}, {\"raw_symbol\": ...}), or for venues still defined by a checked-in config, instrument IDs it defines. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
   "repo_path": "/srv/algo-mm",
   "user": "algo",
   "group": "algo",
@@ -38,11 +38,13 @@
     {
       "name": "coinbase",
       "binary": "coinbase_recorder",
-      "config_env": "COINBASE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
       "instruments": [
-        "COINBASE.MONUSD",
-        "COINBASE.BTCUSD"
+        {
+          "product_id": "MON-USD"
+        },
+        {
+          "product_id": "BTC-USD"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
@@ -51,11 +53,13 @@
     {
       "name": "databento",
       "binary": "databento_recorder",
-      "config_env": "DATABENTO_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/databento-market-data.json",
       "instruments": [
-        "DATABENTO.SPY",
-        "DATABENTO.QQQ"
+        {
+          "raw_symbol": "SPY"
+        },
+        {
+          "raw_symbol": "QQQ"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
@@ -64,11 +68,13 @@
     {
       "name": "hellotrade",
       "binary": "hellotrade_recorder",
-      "config_env": "HELLOTRADE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/hellotrade-market-data.json",
       "instruments": [
-        "HELLOTRADE.BTCUSDCP",
-        "HELLOTRADE.ETHUSDCP"
+        {
+          "raw_symbol": "BTC"
+        },
+        {
+          "raw_symbol": "ETH"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
@@ -95,11 +101,13 @@
     {
       "name": "lighter",
       "binary": "lighter_recorder",
-      "config_env": "LIGHTER_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/lighter-market-data.json",
       "instruments": [
-        "LIGHTER.MONUSDCP",
-        "LIGHTER.BTCUSDCP"
+        {
+          "market_index": 91
+        },
+        {
+          "market_index": 1
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
@@ -214,11 +222,13 @@
     {
       "name": "kraken",
       "binary": "kraken_recorder",
-      "config_env": "KRAKEN_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/kraken-market-data.json",
       "instruments": [
-        "KRAKEN.BTCUSD",
-        "KRAKEN.ETHUSD"
+        {
+          "pair": "BTC/USD"
+        },
+        {
+          "pair": "ETH/USD"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"

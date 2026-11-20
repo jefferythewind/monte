@@ -31,6 +31,26 @@ fn looks_up_by_canonical_instrument() {
     assert!(catalog.quantity_multiplier("OKX.DOGEUSDTP").is_err());
 }
 
+/// These venues' resolvers admit only markets sized in base units, so a new
+/// listing needs no entry.
+#[test]
+fn venues_resolving_base_unit_markets_need_no_entry() {
+    let catalog = InstrumentMetadataCatalog::from_json(
+        &json!({"schema_version": 1, "instruments": {}}).to_string(),
+    )
+    .unwrap();
+    for instrument in [
+        "COINBASE.AAVEUSD",
+        "KRAKEN.DOGEUSD",
+        "LIGHTER.WEETHUSDC",
+        "HELLOTRADE.AAPLUSDCP",
+        "DATABENTO.AAPL",
+    ] {
+        assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
+    }
+    assert!(catalog.quantity_multiplier("OKX.NEWUSDTP").is_err());
+}
+
 #[test]
 fn validates_catalog() {
     for instruments in [
