@@ -6,7 +6,7 @@ use algo_mm_engine::{
     VenueEventLoop,
 };
 use algo_mm_execution::{
-    CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent,
+    CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent, OrderStatus,
 };
 use algo_mm_feed::Feed;
 use algo_mm_post_trade::{
@@ -377,18 +377,25 @@ fn kuru2_market_data_order_fill(
     Some(fill.filled(order.internal_order_id.clone()))
 }
 
-/// The open order a KURU2 maker fill is against, found by the venue order id
-/// its receipt gave it.
+/// The order a KURU2 maker fill is against, found by the venue order id its
+/// receipt gave it (unique within a market). Usually it is open; it can also
+/// be one we already saw canceled, when the trade happened a block before the
+/// cancel and its market data arrived after the cancel's receipt. That fill
+/// still happened, so it applies to the canceled order.
 fn kuru2_fill_order<'a>(
     update: &algo_mm_engine::MarketDataUpdate,
     venue_order_id: &VenueOrderId,
     orders: &[&'a LiveOrder],
 ) -> Option<&'a LiveOrder> {
-    orders.iter().copied().find(|order| {
-        order.is_open()
-            && &order.instrument == update.instrument()
-            && order.venue_order_id.as_ref() == Some(venue_order_id)
-    })
+    let named = || {
+        orders.iter().copied().filter(|order| {
+            &order.instrument == update.instrument()
+                && order.venue_order_id.as_ref() == Some(venue_order_id)
+        })
+    };
+    named()
+        .find(|order| order.is_open())
+        .or_else(|| named().find(|order| order.status == OrderStatus::Canceled))
 }
 
 /// A KURU2 maker fill from market data, before it is matched to an order.
@@ -441,7 +448,8 @@ impl Kuru2PassiveFill {
 /// Market data can carry a fill before the receipt that tells us the order's
 /// id: an order placed and filled in the same block. These are ours, so the
 /// caller holds them until the order's acceptance names it, rather than
-/// dropping them as fills of someone else's order.
+/// dropping them as fills of someone else's order. A fill of an order we
+/// already know, open or canceled, is not one of these.
 pub fn kuru2_unmatched_own_fills(
     packet: &MarketDataPacket,
     orders: &[&LiveOrder],
@@ -1400,6 +1408,105 @@ mod tests {
                 && *fee_quote == 0.000019
                 && transaction_hash == "0xtrade"
         ));
+    }
+
+    /// A trade a block before our cancel can reach us after the cancel's
+    /// receipt: the order is already canceled when market data reports the
+    /// fill. It still counts toward position, and it is not held as a fill
+    /// of an order we have yet to hear about.
+    #[test]
+    fn kuru2_fill_of_an_order_already_canceled_still_counts() {
+        let config = valid_config();
+        let mut bot = KuruRuntime::from_config(
+            &config,
+            FakeKuruClient::default(),
+            InMemoryPostTradeSink::new(),
+            &SignalRegistry::with_builtins(),
+            KuruTradeSideMode::Taker,
+        )
+        .unwrap();
+        bot.on_depth_snapshot(&depth_snapshot()).unwrap();
+        let buy = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
+            call => panic!("expected first call to submit a limit order, got {call:?}"),
+        };
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 1,
+                internal_order_id: buy.clone(),
+                venue_order_id: VenueOrderId::from("13042745"),
+                transaction_hash: None,
+            });
+        bot.poll_venue().unwrap();
+        bot.runner.engine.request_shutdown_cancels(2).unwrap();
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::CancelAccepted {
+                timestamp: 3,
+                internal_order_id: buy.clone(),
+                transaction_hash: Some("0xcancel".to_owned()),
+            });
+        bot.poll_venue().unwrap();
+        let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
+        assert_eq!(order.status, OrderStatus::Canceled);
+        let instrument = InstrumentId::from("KURU.MONUSDC");
+        assert_eq!(
+            bot.runner
+                .engine
+                .strategy
+                .position_for_instrument(&instrument),
+            0.0
+        );
+
+        // The trade was in the block before the cancel: 0.002 filled, 999.998 left.
+        let trade = MarketDataUpdate::kuru2_trade_order(
+            "KURU.MONUSDC",
+            algo_mm_engine::Kuru2TradeOrderUpdate {
+                order_book_update: OrderBookUpdate::new(
+                    BookUpdate::new(4, Side::Buy, 99.0, 1000.0, 999.998).with_blockchain_attrs(
+                        BlockchainAttrs::new(123_767_834, 36, 216).with_transaction_hash("0xtrade"),
+                    ),
+                    "13042745".to_owned(),
+                    999.998,
+                ),
+                trade_update: TradeUpdate::new(4, Side::Sell, 99.0, 0.002),
+                trade_id: 146_875,
+                order_id: 13_042_745,
+                maker_account_id: 54,
+                taker_account_id: 400,
+                maker_side: Side::Buy,
+                taker_side: Side::Sell,
+                price_raw: 990_000,
+                price: 99.0,
+                filled_size_raw: 20_000_000,
+                filled_size: 0.002,
+                remaining_size_raw: 9_999_980_000_000,
+                remaining_size: 999.998,
+                notional: 0.198,
+                maker_fee_pps: 1_000,
+                maker_fee_quote: 0.000019,
+            },
+        );
+        let packet = MarketDataPacket::single(trade);
+        let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
+        assert!(kuru2_unmatched_own_fills(&packet, &orders, 54).is_empty());
+        bot.on_market_data_packet(packet).unwrap();
+
+        let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
+        assert_eq!(order.status, OrderStatus::Canceled);
+        assert_eq!(order.filled_quantity, 0.002);
+        assert_eq!(
+            bot.runner
+                .engine
+                .strategy
+                .position_for_instrument(&instrument),
+            0.002
+        );
     }
 
     /// Market data can report a fill of ours before the receipt that gives the

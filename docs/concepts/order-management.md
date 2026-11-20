@@ -59,6 +59,7 @@ ID.
 | `PendingCancel` | Cancel rejected for any other reason | `Resting` |
 | Any open status | Fill | Same status, or `Filled` if nothing remains. A fill before the ack moves a pending submit to `Resting` and a pending submit-and-cancel to `PendingCancel`. |
 | Any open status but `PendingFill` | Expired | `Expired` |
+| `Canceled` | Fill | Stays `Canceled`; the fill still counts, up to the quantity the order never filled. |
 
 ```mermaid
 stateDiagram-v2
@@ -77,6 +78,7 @@ stateDiagram-v2
     PendingSubmitAndCancel --> Rejected: rejected
     PendingSubmitAndCancel --> Canceled: cancel accepted
     PendingCancel --> Canceled: cancel accepted
+    Canceled --> Canceled: late fill
     Open --> Filled: fill, nothing remains
     Open --> Expired: expired, except from PendingFill
 ```
@@ -91,6 +93,13 @@ Late answers for an order that has already left the book, such as a cancel
 reject after a fill, are still written to
 [post-trade responses](../core-workflow/post-trade-analysis.md#response-data),
 but they do not change the order, its position, or wake its Actor.
+
+A fill is the exception: it happened, so it counts even when it reaches us
+after the order's cancel was acknowledged. The venue filled part of the order,
+then the cancel removed the rest. On KURU2 this is common: the cancel's receipt
+arrives before the market data carrying a trade one block earlier. The fill
+updates the order's filled quantity and the strategy's position, and the order
+stays `Canceled`. A fill for more than the order never filled is rejected.
 
 ## One Cancel In Flight
 

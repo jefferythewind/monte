@@ -700,6 +700,111 @@ fn pending_cancel_remains_cancelable_after_partial_fill() {
     assert_eq!(order.filled_quantity, 3.0);
 }
 
+/// The venue can fill part of an order and then cancel the rest, while
+/// telling us about the cancel first (on KURU2, a cancel's receipt beats the
+/// market data carrying the trade a block earlier). The late fill still
+/// counts, up to what the order never filled, and the order stays canceled.
+#[test]
+fn a_fill_after_the_cancel_is_acknowledged_still_counts() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let internal_order_id = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Sell,
+                price: 101.0,
+                quantity: 7.0,
+                post_only: true,
+            }],
+            100,
+        )
+        .unwrap()[0]
+        .internal_order_id()
+        .clone();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 101,
+            internal_order_id: internal_order_id.clone(),
+            venue_order_id: VenueOrderId::from("venue-1"),
+            transaction_hash: None,
+        })
+        .unwrap();
+    manager
+        .apply_intents(
+            [OrderIntent::Cancel {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU.MONUSDC"),
+                side: Side::Sell,
+            }],
+            102,
+        )
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::CancelAccepted {
+            timestamp: 104,
+            internal_order_id: internal_order_id.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let fill = |fill_id: &str, side: Side, quantity: f64| OrderEvent::Filled {
+        timestamp: 105,
+        internal_order_id: internal_order_id.clone(),
+        fill_id: fill_id.to_owned(),
+        liquidity: FillLiquidity::Passive,
+        side,
+        price: 101.0,
+        quantity,
+        fee_quote: 0.01,
+        transaction_hash: None,
+    };
+
+    assert!(
+        manager
+            .apply_order_event(fill("late-1", Side::Sell, 3.0))
+            .unwrap()
+            .is_some()
+    );
+    let order = manager.live_order(&internal_order_id).unwrap();
+    assert_eq!(order.status, OrderStatus::Canceled);
+    assert_eq!(order.remaining_quantity, 0.0);
+    assert_eq!(order.filled_quantity, 3.0);
+    assert_eq!(order.fee_quote, 0.01);
+    assert!(!order.is_open());
+
+    // Seen again, it changes nothing.
+    assert!(
+        manager
+            .apply_order_event(fill("late-1", Side::Sell, 3.0))
+            .unwrap()
+            .is_none()
+    );
+    // It cannot be for more than the 4 the order never filled, nor the wrong side.
+    assert!(
+        manager
+            .apply_order_event(fill("late-2", Side::Sell, 4.5))
+            .is_err()
+    );
+    assert!(
+        manager
+            .apply_order_event(fill("late-3", Side::Buy, 1.0))
+            .is_err()
+    );
+    assert!(
+        manager
+            .apply_order_event(fill("late-4", Side::Sell, 4.0))
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        manager
+            .live_order(&internal_order_id)
+            .unwrap()
+            .filled_quantity,
+        7.0
+    );
+}
+
 #[test]
 fn submit_rejection_after_pending_submit_cancel_marks_order_rejected() {
     let mut manager = OrderManager::new("Strategy:test");

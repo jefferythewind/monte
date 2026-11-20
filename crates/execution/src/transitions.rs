@@ -127,6 +127,10 @@ pub(crate) fn apply_fill(
         return Ok(false);
     }
 
+    if order.status == OrderStatus::Canceled {
+        return apply_fill_after_cancel(order, timestamp, fill_id, side, quantity, fee_quote);
+    }
+
     if !matches!(
         order.status,
         OrderStatus::PendingSubmit
@@ -170,6 +174,39 @@ pub(crate) fn apply_fill(
     } else {
         OrderStatus::Resting
     };
+    order.updated_timestamp = timestamp;
+    Ok(true)
+}
+
+/// A fill can reach us after its order's cancel was acknowledged: the venue
+/// filled part of the order, then the cancel removed the rest. On KURU2 the
+/// cancel's receipt arrives before the market data carrying a trade one block
+/// earlier. The fill still happened, so it counts; the order stays canceled.
+/// It can be for at most the quantity the order had not filled.
+fn apply_fill_after_cancel(
+    order: &mut LiveOrder,
+    timestamp: Timestamp,
+    fill_id: &str,
+    side: Side,
+    quantity: f64,
+    fee_quote: f64,
+) -> Result<bool, OrderManagerError> {
+    if order.side != side {
+        return Err(OrderManagerError::InvalidOrder {
+            field: "side",
+            message: "fill side does not match order side".to_owned(),
+        });
+    }
+    let unfilled = order.quantity - order.filled_quantity;
+    if quantity > unfilled + f64::EPSILON {
+        return Err(OrderManagerError::InvalidOrder {
+            field: "quantity",
+            message: "fill after cancel exceeds the order's unfilled quantity".to_owned(),
+        });
+    }
+    order.fill_ids.insert(fill_id.to_owned());
+    order.filled_quantity += quantity;
+    order.fee_quote += fee_quote;
     order.updated_timestamp = timestamp;
     Ok(true)
 }
