@@ -857,7 +857,6 @@ fn default_markets_match_the_checked_in_config() {
 #[test]
 fn market_ids_come_from_the_market_list() {
     assert_eq!(market_id("PERPL.MONAUSDP"), Some(10));
-    assert_eq!(market_id("PERPL.SOLAUSDPV1"), Some(30));
     assert_eq!(market_id("PERPL.SOLAUSDP"), Some(31));
     assert_eq!(market_id("PERPL.DOGEAUSDP"), None);
     assert_eq!(market_id("CRYSTAL.MONUSDC"), None);

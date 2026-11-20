@@ -313,9 +313,6 @@
     "PERPL.SOLAUSDP": {
       "quantity_multiplier": 1
     },
-    "PERPL.SOLAUSDPV1": {
-      "quantity_multiplier": 1
-    },
     "PERPL.UNIAUSDP": {
       "quantity_multiplier": 1
     },

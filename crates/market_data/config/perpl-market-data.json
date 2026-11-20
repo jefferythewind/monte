@@ -21,12 +21,6 @@
       "size_decimals": 3
     },
     {
-      "id": 30,
-      "symbol": "SOLAUSDPV1",
-      "price_decimals": 2,
-      "size_decimals": 3
-    },
-    {
       "id": 31,
       "symbol": "SOLAUSDP",
       "price_decimals": 3,

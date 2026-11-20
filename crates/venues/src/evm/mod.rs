@@ -8,6 +8,7 @@ pub mod eip712;
 pub mod fees;
 pub mod gas_spent;
 pub mod hex;
+pub mod market_definition;
 pub mod live;
 pub(crate) mod nonce;
 pub(crate) mod rpc;

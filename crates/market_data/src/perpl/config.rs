@@ -170,14 +170,6 @@ pub(super) fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
             price_decimals: Some(2),
             size_decimals: Some(3),
         },
-        // Market 30 stopped trading on 2026-07-16 when SOL relisted as market
-        // 31 with different decimals. The retired book keeps its own identity.
-        PerplMarketDataConfigMarket {
-            id: Some(30),
-            symbol: Some("SOLAUSDPV1".to_string()),
-            price_decimals: Some(2),
-            size_decimals: Some(3),
-        },
         PerplMarketDataConfigMarket {
             id: Some(31),
             symbol: Some("SOLAUSDP".to_string()),
@@ -245,7 +237,6 @@ mod recorded_instruments_tests {
             "PERPL.NEARAUSDP",
             "PERPL.PUMPAUSDP",
             "PERPL.SOLAUSDP",
-            "PERPL.SOLAUSDPV1",
             "PERPL.UNIAUSDP",
             "PERPL.VVVAUSDP",
             "PERPL.ZECAUSDP",
