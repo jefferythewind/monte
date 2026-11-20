@@ -1437,7 +1437,7 @@ mod tests {
             .push_back(KuruOrderEvent::Accepted {
                 timestamp: 1,
                 internal_order_id: buy.clone(),
-                venue_order_id: VenueOrderId::from("13042745"),
+                venue_order_id: VenueOrderId::from("700"),
                 transaction_hash: None,
             });
         bot.poll_venue().unwrap();
@@ -1469,16 +1469,16 @@ mod tests {
             algo_mm_engine::Kuru2TradeOrderUpdate {
                 order_book_update: OrderBookUpdate::new(
                     BookUpdate::new(4, Side::Buy, 99.0, 1000.0, 999.998).with_blockchain_attrs(
-                        BlockchainAttrs::new(123_767_834, 36, 216).with_transaction_hash("0xtrade"),
+                        BlockchainAttrs::new(1_000, 4, 2).with_transaction_hash("0xtrade"),
                     ),
-                    "13042745".to_owned(),
+                    "700".to_owned(),
                     999.998,
                 ),
                 trade_update: TradeUpdate::new(4, Side::Sell, 99.0, 0.002),
-                trade_id: 146_875,
-                order_id: 13_042_745,
-                maker_account_id: 54,
-                taker_account_id: 400,
+                trade_id: 70,
+                order_id: 700,
+                maker_account_id: 42,
+                taker_account_id: 9,
                 maker_side: Side::Buy,
                 taker_side: Side::Sell,
                 price_raw: 990_000,
@@ -1494,7 +1494,7 @@ mod tests {
         );
         let packet = MarketDataPacket::single(trade);
         let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
-        assert!(kuru2_unmatched_own_fills(&packet, &orders, 54).is_empty());
+        assert!(kuru2_unmatched_own_fills(&packet, &orders, 42).is_empty());
         bot.on_market_data_packet(packet).unwrap();
 
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
