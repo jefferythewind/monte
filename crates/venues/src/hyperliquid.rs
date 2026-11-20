@@ -10,14 +10,16 @@
 //! The naming rule:
 //!
 //! - a main-dex perp is base, collateral token, `P`: `MON` is `MONUSDCP`;
-//! - a builder-dex perp adds its dex: `flx:TSLA` is `TSLAUSDCPFLX`, so the
-//!   same ticker listed on several dexes never shares a name;
+//! - a builder-dex perp is the same under its dex as a namespace: `flx:TSLA`
+//!   is `FLX.TSLAUSDCP`, so the same ticker listed on several dexes never
+//!   shares a name. The instrument ID is then `HYPERLIQUID.FLX.TSLAUSDCP`:
+//!   its symbol is everything after the first dot;
 //! - a spot pair is base token, quote token: `@107` (HYPE/USDC) is `HYPEUSDC`.
 //!
-//! Every part is uppercased and keeps only ASCII letters and digits. Markets
-//! recorded before the rule existed keep their names through
-//! [`NAME_EXCEPTIONS`]; those names are reserved, so no other market can be
-//! given one.
+//! Every part is uppercased and keeps only ASCII letters and digits; the dot
+//! after a dex is the only other character a symbol holds. The rule has no
+//! exceptions: every market already recorded, including the builder-dex ones,
+//! is named by it, which a test pins.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,11 +31,6 @@ pub const VENUE: &str = "HYPERLIQUID";
 pub const DEFAULT_INFO_URL: &str = "https://api.hyperliquid.xyz/info";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
-
-/// Coins whose instrument symbol predates the naming rule. Changing an entry
-/// renames a market that already has data; add one only for a market recorded
-/// under another name before it was resolved here.
-pub const NAME_EXCEPTIONS: &[(&str, &str)] = &[("xyz:ANT", "ANTUSDCP"), ("xyz:GOLD", "GOLDUSDCP")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,7 +65,8 @@ pub struct MarketDefinition {
 }
 
 impl MarketDefinition {
-    /// The part of the instrument ID after the dot.
+    /// The part of the instrument ID after the first dot, dex included:
+    /// `XYZ.TSLAUSDCP`.
     pub fn symbol(&self) -> &str {
         self.instrument
             .split_once('.')
@@ -175,17 +173,10 @@ fn resolve_perp(
         .ok_or_else(|| format!("Hyperliquid lists no perp {coin}"))?;
     let base = coin.split_once(':').map_or(coin, |(_, base)| base);
     let quote = spot.token(meta.collateral_token)?.name.clone();
-    let symbol = match NAME_EXCEPTIONS.iter().find(|(name, _)| *name == coin) {
-        Some((_, symbol)) => (*symbol).to_owned(),
-        None => {
-            let mut symbol = format!("{}{}P", symbol_part(base)?, symbol_part(&quote)?);
-            if let Some(dex) = dex {
-                symbol.push_str(&symbol_part(dex)?);
-            }
-            reject_reserved(coin, &symbol)?;
-            symbol
-        }
-    };
+    let mut symbol = format!("{}{}P", symbol_part(base)?, symbol_part(&quote)?);
+    if let Some(dex) = dex {
+        symbol = format!("{}.{symbol}", symbol_part(dex)?);
+    }
     Ok(MarketDefinition {
         schema_version: DEFINITION_SCHEMA_VERSION,
         instrument: format!("{VENUE}.{symbol}"),
@@ -208,7 +199,6 @@ fn resolve_spot(coin: &str, spot: &SpotMeta) -> Result<MarketDefinition, String>
     let base = spot.token(pair.tokens[0])?;
     let quote = spot.token(pair.tokens[1])?;
     let symbol = format!("{}{}", symbol_part(&base.name)?, symbol_part(&quote.name)?);
-    reject_reserved(coin, &symbol)?;
     Ok(MarketDefinition {
         schema_version: DEFINITION_SCHEMA_VERSION,
         instrument: format!("{VENUE}.{symbol}"),
@@ -220,20 +210,6 @@ fn resolve_spot(coin: &str, spot: &SpotMeta) -> Result<MarketDefinition, String>
         sz_decimals: base.sz_decimals,
         max_price_decimals: 8u32.saturating_sub(base.sz_decimals),
     })
-}
-
-/// An exception's name belongs to its coin alone: on another host, another
-/// coin given the same name would merge two markets' data.
-fn reject_reserved(coin: &str, symbol: &str) -> Result<(), String> {
-    match NAME_EXCEPTIONS
-        .iter()
-        .find(|(_, reserved)| *reserved == symbol)
-    {
-        Some((owner, _)) => Err(format!(
-            "Hyperliquid {coin} would be {VENUE}.{symbol}, which is reserved for {owner}"
-        )),
-        None => Ok(()),
-    }
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
@@ -369,7 +345,7 @@ mod tests {
     fn builder_dex_perps_carry_their_dex() {
         assert_eq!(
             instruments(&["xyz:TSLA", "kPEPE"]).unwrap(),
-            vec!["HYPERLIQUID.TSLAUSDCPXYZ", "HYPERLIQUID.KPEPEUSDCP"]
+            vec!["HYPERLIQUID.XYZ.TSLAUSDCP", "HYPERLIQUID.KPEPEUSDCP"]
         );
     }
 
@@ -389,7 +365,7 @@ mod tests {
             definitions[0],
             MarketDefinition {
                 schema_version: 1,
-                instrument: "HYPERLIQUID.ANTUSDCP".to_owned(),
+                instrument: "HYPERLIQUID.XYZ.ANTUSDCP".to_owned(),
                 coin: "xyz:ANT".to_owned(),
                 kind: MarketKind::Perp,
                 dex: Some("xyz".to_owned()),
@@ -410,18 +386,6 @@ mod tests {
         for coin in ["NOPE", "xyz:NOPE", "@9999", "abc:TSLA"] {
             assert!(instruments(&[coin]).is_err(), "{coin}");
         }
-    }
-
-    #[test]
-    fn a_reserved_name_is_refused_to_any_other_coin() {
-        let mut perps = perps();
-        let main = perps.get_mut("").unwrap();
-        main.universe.push(PerpAsset {
-            name: "GOLD".to_owned(),
-            sz_decimals: 2,
-        });
-        let error = resolve(&["GOLD".to_owned()], &spot(), &perps).unwrap_err();
-        assert!(error.contains("reserved for xyz:GOLD"), "{error}");
     }
 
     #[test]

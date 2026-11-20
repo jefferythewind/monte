@@ -465,10 +465,12 @@ coins as Hyperliquid spells them, and nothing else:
 - The instrument ID comes from the naming rule in
   `crates/venues/src/hyperliquid.rs`, never from the host, so every
   installation names a market the same way: a main-dex perp is
-  `<BASE><COLLATERAL>P` (`MONUSDCP`), a builder-dex perp adds its dex
-  (`TSLAUSDCPXYZ`), and a spot pair is `<BASE><QUOTE>` (`@107` is
-  `HYPEUSDC`). Markets recorded before the rule keep their names through its
-  exceptions (`xyz:ANT` is `ANTUSDCP`).
+  `<BASE><COLLATERAL>P` (`MONUSDCP`), a builder-dex perp sits under its dex
+  (`XYZ.TSLAUSDCP`, so `HYPERLIQUID.XYZ.TSLAUSDCP`), and a spot pair is `<BASE><QUOTE>` (`@107` is
+  `HYPEUSDC`). The rule has no exceptions. `xyz:ANT` and `xyz:GOLD`, recorded
+  before it as `ANTUSDCP` and `GOLDUSDCP`, are now `XYZ.ANTUSDCP` and
+  `XYZ.GOLDUSDCP`; the checked-in config names their older segments the same
+  way.
 - Each segment's header carries the market's definition as JSON under
   `market_definition`: instrument, coin, kind, dex, base, quote, and size and
   price decimals. Replay and the segment catalog read it, so a market no

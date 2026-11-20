@@ -22,7 +22,7 @@ fn looks_up_by_canonical_instrument() {
     // Hyperliquid states sizes in base units, so a new listing needs no entry.
     assert_eq!(
         catalog
-            .quantity_multiplier("HYPERLIQUID.TSLAUSDCPXYZ")
+            .quantity_multiplier("HYPERLIQUID.XYZ.TSLAUSDCP")
             .unwrap(),
         1.0
     );

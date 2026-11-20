@@ -85,7 +85,11 @@ def hyperliquid(client: Client, market: dict, config: dict) -> Observation:
         if ':' in coin:
             body['dex'] = coin.split(':', 1)[0]
         row = unique(client.json(url, body)['universe'], 'name', coin)
-        equal(coin.split(':')[-1] + 'USDCP', market['symbol'], 'perp identity')
+        # The naming rule in crates/venues/src/hyperliquid.rs: a builder-dex
+        # perp sits under its dex, `xyz:GOLD` as `XYZ.GOLDUSDCP`.
+        dex, _, asset = coin.rpartition(':')
+        expected = f'{dex.upper()}.{asset}USDCP' if dex else f'{asset}USDCP'
+        equal(expected, market['symbol'], 'perp identity')
         require(isinstance(row['szDecimals'], int) and row['szDecimals'] >= 0, 'invalid szDecimals')
     require(not any(k in row for k in ('contractSize', 'contractMultiplier', 'multiplier')),
             'new explicit Hyperliquid contract sizing field; unit convention needs review')

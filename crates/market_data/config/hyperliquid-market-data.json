@@ -26,11 +26,11 @@
     },
     {
       "coin": "xyz:GOLD",
-      "symbol": "GOLDUSDCP"
+      "symbol": "XYZ.GOLDUSDCP"
     },
     {
       "coin": "xyz:ANT",
-      "symbol": "ANTUSDCP"
+      "symbol": "XYZ.ANTUSDCP"
     }
   ]
 }

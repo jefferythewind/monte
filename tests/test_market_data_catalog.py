@@ -280,7 +280,7 @@ class MarketDataCatalogTests(unittest.TestCase):
             self._write_avro(
                 market_data_root / "hyperliquid" / "events" / "xyz:TSLA" / "2026" / "06" / "02"
                 / "100_200.avro",
-                _avro_header({"coin": b"xyz:TSLA", "market_symbol": b"TSLAUSDCPXYZ"}),
+                _avro_header({"coin": b"xyz:TSLA", "market_symbol": b"XYZ.TSLAUSDCP"}),
             )
 
             stdout = io.StringIO()
@@ -299,7 +299,7 @@ class MarketDataCatalogTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertTrue(
                 (
-                    catalog_root / "HYPERLIQUID" / "TSLAUSDCPXYZ" / "default" / "2026-06-02"
+                    catalog_root / "HYPERLIQUID" / "XYZ.TSLAUSDCP" / "default" / "2026-06-02"
                     / "manifest.json"
                 ).exists()
             )

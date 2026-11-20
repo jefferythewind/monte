@@ -160,7 +160,7 @@
     "HELLOTRADE.XAUUSDCP": {
       "quantity_multiplier": 1
     },
-    "HYPERLIQUID.ANTUSDCP": {
+    "HYPERLIQUID.XYZ.ANTUSDCP": {
       "quantity_multiplier": 1
     },
     "HYPERLIQUID.BTCUSDCP": {
@@ -169,7 +169,7 @@
     "HYPERLIQUID.ETHUSDCP": {
       "quantity_multiplier": 1
     },
-    "HYPERLIQUID.GOLDUSDCP": {
+    "HYPERLIQUID.XYZ.GOLDUSDCP": {
       "quantity_multiplier": 1
     },
     "HYPERLIQUID.HYPEUSDC": {

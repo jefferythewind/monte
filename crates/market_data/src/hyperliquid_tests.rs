@@ -213,11 +213,11 @@ fn a_recording_carries_the_definition_it_looked_up() {
             let metadata = reader.user_metadata();
             let definition: MarketDefinition =
                 serde_json::from_slice(&metadata["market_definition"]).unwrap();
-            assert_eq!(definition.instrument, "HYPERLIQUID.ANTUSDCP");
+            assert_eq!(definition.instrument, "HYPERLIQUID.XYZ.ANTUSDCP");
             assert_eq!(definition.coin, "xyz:ANT");
             assert_eq!(definition.dex.as_deref(), Some("xyz"));
             assert_eq!(definition.sz_decimals, 2);
-            assert_eq!(metadata["market_symbol"], b"ANTUSDCP");
+            assert_eq!(metadata["market_symbol"], b"XYZ.ANTUSDCP");
             assert_eq!(reader.count(), 1, "the one book");
         },
     );
@@ -313,7 +313,7 @@ fn a_market_outside_the_checked_in_config_replays_from_its_segments() {
             .unwrap();
             let packets = reader
                 .load_packets(
-                    &algo_mm_core::InstrumentId::from("HYPERLIQUID.TSLAUSDCPXYZ"),
+                    &algo_mm_core::InstrumentId::from("HYPERLIQUID.XYZ.TSLAUSDCP"),
                     before_ns as u64,
                     after_ns as u64,
                 )

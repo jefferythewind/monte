@@ -120,7 +120,7 @@ class MetadataCheckTests(unittest.TestCase):
 
     def test_hyperliquid_builder_dex_and_spot_identity(self):
         client = FakeClient({'universe': [{'name': 'xyz:GOLD', 'szDecimals': 4}]})
-        self.assertEqual(sources.hyperliquid(client, {'coin': 'xyz:GOLD', 'symbol': 'GOLDUSDCP'}, {}).multiplier, 1)
+        self.assertEqual(sources.hyperliquid(client, {'coin': 'xyz:GOLD', 'symbol': 'XYZ.GOLDUSDCP'}, {}).multiplier, 1)
         self.assertEqual(client.calls[0][1], {'type': 'meta', 'dex': 'xyz'})
         client = FakeClient({'universe': [{'name': '@107', 'tokens': [1, 0]}],
                              'tokens': [{'index': 0, 'name': 'USDC'}, {'index': 1, 'name': 'HYPE'}]})

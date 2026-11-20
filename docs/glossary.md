@@ -119,9 +119,12 @@ which the owner grants `TRADE` and which only signs intents.
 `VENUE.SYMBOL`, for example `KURU.MONUSDC`.
 Replaces: market (as a synonym), pair, product.
 
-**Symbol**: the canonical part of an instrument ID after the dot, for
+**Symbol**: the canonical part of an instrument ID after the first dot, for
 example `MONUSDC`. Never the full instrument ID, and never the venue's own
-spelling.
+spelling. A dot inside a symbol separates a namespace from the rest: today
+only a Hyperliquid builder dex, as in `HYPERLIQUID.XYZ.TSLAUSDCP` (symbol
+`XYZ.TSLAUSDCP`). Split an instrument ID on its first dot only: its last
+dot-separated part alone (`TSLAUSDCP`) can name a different market.
 
 **Native ID**: the venue's own identifier for an instrument: a contract
 address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id`

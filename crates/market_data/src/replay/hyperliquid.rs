@@ -137,7 +137,7 @@ impl HyperliquidHistoricalSource {
         let events = market_data_root.join("hyperliquid").join("events");
         let recorded = fs::read_dir(&events).ok().and_then(|partitions| {
             partitions.flatten().find_map(|partition| {
-                let definition = recorded_definition(&first_avro_file(&partition.path())?)?;
+                let definition = recorded_definition(&newest_avro_file(&partition.path())?)?;
                 (definition.instrument == instrument.as_str())
                     .then(|| partition.file_name().to_string_lossy().into_owned())
             })
@@ -152,17 +152,19 @@ impl HyperliquidHistoricalSource {
     }
 }
 
-/// Any segment under `dir`.
-fn first_avro_file(dir: &Path) -> Option<PathBuf> {
+/// The newest segment under `dir`, a coin's `YYYY/MM/DD/START_STOP.avro`
+/// tree. Newest, because a partition's older segments may predate the
+/// `market_definition` header.
+fn newest_avro_file(dir: &Path) -> Option<PathBuf> {
     let mut entries: Vec<PathBuf> = fs::read_dir(dir)
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .collect();
     entries.sort();
-    entries.into_iter().find_map(|path| {
+    entries.into_iter().rev().find_map(|path| {
         if path.is_dir() {
-            first_avro_file(&path)
+            newest_avro_file(&path)
         } else {
             (path
                 .extension()
@@ -696,5 +698,57 @@ mod tests {
                 .coin_for_instrument(root, &InstrumentId::from("HYPERLIQUID.MON"))
                 .is_err()
         );
+    }
+
+    /// A coin's older segments can predate the `market_definition` header;
+    /// the newest one names the market.
+    #[test]
+    fn a_partition_resolves_from_its_newest_segment() {
+        let root = std::env::temp_dir().join(format!("hl_newest_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let partition = root.join("hyperliquid/events/xyz:TSLA");
+        let schema = apache_avro::Schema::parse_str(
+            r#"{"type":"record","name":"Row","fields":[{"name":"x","type":"long"}]}"#,
+        )
+        .unwrap();
+        let write = |day: &str, name: &str, definition: Option<&str>| {
+            let dir = partition.join(day);
+            fs::create_dir_all(&dir).unwrap();
+            let mut writer =
+                apache_avro::Writer::new(&schema, fs::File::create(dir.join(name)).unwrap());
+            if let Some(definition) = definition {
+                writer
+                    .add_user_metadata("market_definition".to_owned(), definition)
+                    .unwrap();
+            }
+            writer
+                .append(apache_avro::types::Value::Record(vec![(
+                    "x".to_owned(),
+                    apache_avro::types::Value::Long(1),
+                )]))
+                .unwrap();
+            writer.flush().unwrap();
+        };
+        let definition = serde_json::json!({
+            "schema_version": 1,
+            "instrument": "HYPERLIQUID.XYZ.TSLAUSDCP",
+            "coin": "xyz:TSLA",
+            "kind": "perp",
+            "dex": "xyz",
+            "base": "TSLA",
+            "quote": "USDC",
+            "sz_decimals": 3,
+            "max_price_decimals": 3
+        })
+        .to_string();
+        write("2026/06/01", "100_200.avro", None);
+        write("2026/06/02", "300_400.avro", Some(&definition));
+
+        let source = HyperliquidHistoricalSource { markets: vec![] };
+        let coin = source
+            .coin_for_instrument(&root, &InstrumentId::from("HYPERLIQUID.XYZ.TSLAUSDCP"))
+            .unwrap();
+        assert_eq!(coin, "xyz:TSLA");
+        let _ = fs::remove_dir_all(&root);
     }
 }
