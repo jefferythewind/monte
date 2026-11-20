@@ -129,7 +129,10 @@ dot-separated part alone (`TSLAUSDCP`) can name a different market.
 **Native ID**: the venue's own identifier for an instrument: a contract
 address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id`
 (Coinbase), `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so
-on.
+on. Binance and Bybit need two fields, `category` and the venue's own
+`symbol` (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists one
+symbol in spot and perpetuals; there `symbol` is the venue's field name, not
+the canonical symbol.
 Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
 when it holds the canonical symbol.
 
@@ -138,14 +141,15 @@ the `instruments` key of its entry in the git-ignored
 `deploy/production-services.json`, which reaches the recorder as a JSON
 file that `MARKET_DATA_RECORDED_INSTRUMENTS` points at. Instrument IDs its
 venue config defines, or for a venue that resolves its own markets, native
-IDs (Hyperliquid coins). There is no "all". A venue config defining an
+IDs (Hyperliquid coins; Binance and Bybit categories and symbols; OKX
+instrument IDs). There is no "all". A venue config defining an
 instrument does not mean any host records it.
 
 **Market definition**: what reading one instrument's recording needs, as the
 venue described it when the recorder looked it up: its instrument ID, native
 ID, and units. A recorder that resolves its own markets writes it into each
 segment's header as `market_definition`, so the segment can be read without a
-checked-in config entry. Hyperliquid does today.
+checked-in config entry. Hyperliquid, Binance, Bybit, and OKX do today.
 Replaces: "market config" for this resolved form.
 
 ## The Engine

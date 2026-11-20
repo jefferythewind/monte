@@ -159,7 +159,7 @@ class DeploymentHostsTests(unittest.TestCase):
             {
                 "name": f"binance-{category}",
                 "binary": "binance_recorder",
-                "instruments": ["BINANCE.BTCUSDT" if category == "spot" else "BINANCE.BTCUSDTP"],
+                "instruments": [{"category": category, "symbol": "BTCUSDT"}],
                 "extra_env": {"BINANCE_CATEGORY": category},
             }
             for category in ("spot", "perp")

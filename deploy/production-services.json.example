@@ -1,5 +1,5 @@
 {
-  "_comment": "Each recorder records only its instruments: instrument IDs its venue config defines, or for hyperliquid, {\"coin\": ...} entries the recorder resolves and names itself. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
+  "_comment": "Each recorder records only its instruments: instrument IDs its venue config defines, or for hyperliquid, binance, bybit, and okx, the venue's own IDs ({\"coin\": ...}; {\"category\": ..., \"symbol\": ...}; {\"inst_id\": ...}), which the recorder resolves and names itself. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
   "repo_path": "/srv/algo-mm",
   "user": "algo",
   "group": "algo",
@@ -108,11 +108,15 @@
     {
       "name": "binance-spot",
       "binary": "binance_recorder",
-      "config_env": "BINANCE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
       "instruments": [
-        "BINANCE.BTCUSDT",
-        "BINANCE.ETHUSDT"
+        {
+          "category": "spot",
+          "symbol": "BTCUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "ETHUSDT"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
@@ -122,11 +126,15 @@
     {
       "name": "binance-perp",
       "binary": "binance_recorder",
-      "config_env": "BINANCE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
       "instruments": [
-        "BINANCE.MONUSDTP",
-        "BINANCE.BTCUSDTP"
+        {
+          "category": "perp",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "perp",
+          "symbol": "BTCUSDT"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
@@ -136,11 +144,15 @@
     {
       "name": "bybit-spot",
       "binary": "bybit_recorder",
-      "config_env": "BYBIT_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
       "instruments": [
-        "BYBIT.MONUSDT",
-        "BYBIT.BTCUSDT"
+        {
+          "category": "spot",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "spot",
+          "symbol": "BTCUSDT"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
@@ -150,11 +162,15 @@
     {
       "name": "bybit-perp",
       "binary": "bybit_recorder",
-      "config_env": "BYBIT_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/bybit-market-data.json",
       "instruments": [
-        "BYBIT.MONUSDTP",
-        "BYBIT.BTCUSDTP"
+        {
+          "category": "linear",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "linear",
+          "symbol": "BTCUSDT"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
@@ -164,11 +180,13 @@
     {
       "name": "okx-spot",
       "binary": "okx_recorder",
-      "config_env": "OKX_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
       "instruments": [
-        "OKX.MONUSDT",
-        "OKX.BTCUSDT"
+        {
+          "inst_id": "MON-USDT"
+        },
+        {
+          "inst_id": "BTC-USDT"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",
@@ -179,11 +197,13 @@
     {
       "name": "okx-perp",
       "binary": "okx_recorder",
-      "config_env": "OKX_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/okx-market-data.json",
       "instruments": [
-        "OKX.MONUSDTP",
-        "OKX.BTCUSDTP"
+        {
+          "inst_id": "MON-USDT-SWAP"
+        },
+        {
+          "inst_id": "BTC-USDT-SWAP"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900",

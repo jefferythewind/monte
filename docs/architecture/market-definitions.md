@@ -64,7 +64,8 @@ dot. A rule must:
 | Deployment shape check | `NATIVE_ID_RECORDERS` in `src/algo_trading/deployment/recorded_instruments.py` |
 
 Hyperliquid is the reference implementation: `crates/venues/src/hyperliquid.rs`
-and `crates/market_data/src/hyperliquid.rs`.
+and `crates/market_data/src/hyperliquid.rs`. Binance, Bybit, and OKX follow it
+(`crates/venues/src/{binance,bybit,okx}.rs`).
 
 ## Older segments
 
@@ -78,9 +79,12 @@ reads it.
 Replay and the live stream scale quantities to base units by the
 instrument's quantity multiplier. A venue whose quantities are always in base
 units is listed in `BASE_UNIT_VENUES` (`instrument_metadata.rs`) and needs no
-`instrument-metadata.json` entry per instrument. A venue with contract sizes
-(OKX perps) keeps its entries there, checked against the venue by
-`instrument_metadata_check`.
+`instrument-metadata.json` entry per instrument: Hyperliquid, Binance, and
+Bybit, whose resolvers refuse their contract-sized kinds of market. A venue
+with contract sizes (OKX perps) keeps its entries there, checked against the
+venue by `instrument_metadata_check`; its definition also carries the
+contract value, which replay falls back to for a swap without an entry. Live
+consumers read only `instrument-metadata.json`.
 
 ## Adding a venue
 

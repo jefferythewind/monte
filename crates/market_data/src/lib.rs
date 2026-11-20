@@ -43,3 +43,5 @@ mod rotating_writer;
 mod stale_orders;
 #[cfg(test)]
 mod test_env;
+#[cfg(test)]
+mod test_rest;

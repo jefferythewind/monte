@@ -365,9 +365,10 @@ def classify_partition(
     if exchange == "okx" and len(prefix) >= 4 and prefix[2] == "events":
         category = _okx_category(prefix[1])
         inst_id = _normalize_inst_id(prefix[3])
-        instrument = config_index.resolve(
-            "okx", (category, inst_id), config_index.okx_by_category_inst_id.get((category, inst_id))
+        symbol = config_index.okx_by_category_inst_id.get((category, inst_id)) or header_symbol(
+            segment_path
         )
+        instrument = config_index.resolve("okx", (category, inst_id), symbol)
         return _key("OKX", instrument), "events"
 
     if exchange == "kuru2" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:

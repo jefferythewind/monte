@@ -55,16 +55,22 @@ Each recorder entry lists the instruments that unit records under
   `validate` checks only the shape of these entries; the recorder refuses to
   start on a coin the venue does not list. See
   [Hyperliquid](../../crates/market_data/RECORDER_SETUP.md#hyperliquid).
+- Binance, Bybit, and OKX list their own IDs the same way: Binance
+  `{"category": "spot" | "perp", "symbol": "BTCUSDT"}`, Bybit
+  `{"category": "spot" | "linear", "symbol": "BTCUSDT"}`, and OKX
+  `{"inst_id": "BTC-USDT-SWAP"}`. See
+  [RECORDER_SETUP](../../crates/market_data/RECORDER_SETUP.md#binance).
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
-  lists only instruments of its category.
+  lists only instruments of its category; `validate` rejects an entry of the
+  other one, and so does the recorder.
 - `validate` rejects IDs the config does not define. `generate` writes each
   list to `etc/recorded-instruments/<name>.json` in the bundle, installed to
   `recorded_instruments_dir` (default `/etc/algo-mm/recorded-instruments`),
   and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path.
   The recorder checks the list again at startup. The variable is never written to the
   shared environment file, which would override every unit's.
-- Changing the list takes a regenerate and, except for Hyperliquid (which
-  picks up its file's changes), a restart of that unit. For the other venues,
+- Changing the list takes a regenerate and, except for the venues that list
+  native IDs (which pick up their file's changes), a restart of that unit. For the other venues,
   recording a market their config does not define yet still needs a config
   change.
 
@@ -195,6 +201,8 @@ venue's `*-market-data.json` and backfill the range it covers.
   `crates/market_data/config/*-market-data.json` or an explicitly supplied
   market config. This applies to Kuru, KURU2, Perpl, Drake, Hyperliquid,
   Coinbase, Kraken, OKX, Lighter, Databento, HelloTrade, and Crystal.
+  Hyperliquid and OKX segments that carry a `market_definition` header need
+  no mapping.
 - The importer never falls back to raw addresses, numeric IDs, or unmapped
   names as symbols. Binance and Bybit put explicit symbols in their paths and
   need no lookup.

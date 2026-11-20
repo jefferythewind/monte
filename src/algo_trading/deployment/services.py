@@ -12,6 +12,7 @@ from . import recorded_instruments
 from .recorded_instruments import (
     DEFAULT_RECORDED_INSTRUMENTS_DIR,
     RECORDED_INSTRUMENTS_ENV,
+    native_category_errors,
     parse_instruments,
     validate_instruments,
 )
@@ -320,6 +321,11 @@ def validate_deployment(
                 errors.append(
                     f"{service.name} and {other} both record {service.binary} {category}"
                 )
+            errors.extend(
+                native_category_errors(
+                    service.name, service.binary, service.instruments, category
+                )
+            )
 
         bin_paths = [
             repo_root

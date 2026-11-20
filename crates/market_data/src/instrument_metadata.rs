@@ -23,8 +23,16 @@ struct MetadataFile {
 }
 
 /// Venues that state every quantity in base units: Hyperliquid's `sz` is in
-/// the coin, for perps and spot alike.
-const BASE_UNIT_VENUES: &[&str] = &[algo_mm_venues::hyperliquid::VENUE];
+/// the coin, for perps and spot alike. Binance spot and USD-M, and Bybit spot
+/// and linear, state quantities in the base asset; their resolvers refuse
+/// every other kind of market (Binance COIN-M and delivery contracts, Bybit
+/// inverse and dated futures), whose sizes are contracts. OKX is not here: a
+/// swap's sizes are contracts (`ctVal`).
+const BASE_UNIT_VENUES: &[&str] = &[
+    algo_mm_venues::hyperliquid::VENUE,
+    algo_mm_venues::binance::VENUE,
+    algo_mm_venues::bybit::VENUE,
+];
 
 impl InstrumentMetadataCatalog {
     pub fn from_json(raw: &str) -> Result<Self> {

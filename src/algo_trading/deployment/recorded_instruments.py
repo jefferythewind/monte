@@ -9,8 +9,10 @@ it, so the choice is always explicit and local to the host.
 
 Most recorders list instrument IDs their checked-in venue config defines. A
 recorder that resolves its own market definitions lists the venue's native
-IDs instead: Hyperliquid takes ``{"coin": "xyz:ANT"}``, and names the market
-itself.
+IDs instead, and names the market itself: Hyperliquid takes
+``{"coin": "xyz:ANT"}``, OKX ``{"inst_id": "BTC-USDT-SWAP"}``, and Binance and
+Bybit, whose symbols repeat across spot and perpetuals,
+``{"category": "spot", "symbol": "BTCUSDT"}``.
 """
 
 from __future__ import annotations
@@ -27,15 +29,32 @@ DEFAULT_RECORDED_INSTRUMENTS_DIR = "/etc/algo-mm/recorded-instruments"
 # Where generation writes the files, relative to the bundle.
 BUNDLE_DIR = "etc/recorded-instruments"
 
-# Recorders that resolve their own markets, and the one key each entry has.
-NATIVE_ID_RECORDERS = {"hyperliquid_recorder": "coin"}
+# Recorders that resolve their own markets, and the keys each entry has.
+NATIVE_ID_RECORDERS: dict[str, tuple[str, ...]] = {
+    "hyperliquid_recorder": ("coin",),
+    "binance_recorder": ("category", "symbol"),
+    "bybit_recorder": ("category", "symbol"),
+    "okx_recorder": ("inst_id",),
+}
+
+# The category each one-category unit (``spot`` or ``perp``) records, as a
+# native-ID entry names it: Binance's own ``perp``, Bybit's ``linear``, and an
+# OKX instrument ID's ``-SWAP`` suffix.
+_NATIVE_CATEGORY = {
+    "binance_recorder": lambda entry: entry["category"],
+    "bybit_recorder": lambda entry: "perp" if entry["category"] == "linear" else entry["category"],
+    "okx_recorder": lambda entry: "perp" if entry["inst_id"].endswith("-SWAP") else "spot",
+}
 
 
 def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
     """A recorder entry's ``instruments``: instrument IDs, or for a recorder
     in ``NATIVE_ID_RECORDERS``, objects naming the venue's own IDs."""
-    native_key = NATIVE_ID_RECORDERS.get(binary)
-    example = f'[{{"{native_key}": "..."}}]' if native_key else '["KURU2.MONUSDC"]'
+    native_keys = NATIVE_ID_RECORDERS.get(binary)
+    entry_shape = (
+        "{" + ", ".join(f'"{key}": "..."' for key in native_keys) + "}" if native_keys else None
+    )
+    example = f"[{entry_shape}]" if entry_shape else '["KURU2.MONUSDC"]'
     if not isinstance(value, list) or not value:
         raise ValueError(
             f"recorder {name}: instruments is required and must be a non-empty list, "
@@ -43,17 +62,18 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
         )
     instruments: list[Any] = []
     for item in value:
-        if native_key is not None:
-            native_id = item.get(native_key) if isinstance(item, dict) else None
+        if native_keys is not None:
+            values = [item.get(key) for key in native_keys] if isinstance(item, dict) else []
             if (
-                set(item if isinstance(item, dict) else ()) != {native_key}
-                or not isinstance(native_id, str)
-                or not native_id
-                or native_id != native_id.strip()
+                set(item if isinstance(item, dict) else ()) != set(native_keys)
+                or not all(
+                    isinstance(value, str) and value and value == value.strip()
+                    for value in values
+                )
             ):
                 raise ValueError(
                     f"recorder {name}: invalid instrument {item!r}; {binary} takes "
-                    f'{{"{native_key}": "..."}} entries'
+                    f"{entry_shape} entries"
                 )
         elif (
             not isinstance(item, str)
@@ -120,3 +140,22 @@ def defined_instruments(config_path: Path, category: str | None) -> set[str]:
 def _market_category(market: dict) -> str:
     # Binance calls its perps `perp`, Bybit `linear`, and OKX `swap`.
     return "spot" if market.get("category") == "spot" else "perp"
+
+
+def native_category_errors(
+    name: str,
+    binary: str,
+    instruments: tuple[Any, ...],
+    category: str | None,
+) -> list[str]:
+    """Errors for native-ID entries a one-category unit would refuse at
+    startup: an entry of the other category than the unit's ``spot`` or
+    ``perp``."""
+    entry_category = _NATIVE_CATEGORY.get(binary)
+    if entry_category is None or category is None:
+        return []
+    return [
+        f"{name}: a {category} unit cannot record {instrument!r}"
+        for instrument in instruments
+        if isinstance(instrument, dict) and entry_category(instrument) != category
+    ]

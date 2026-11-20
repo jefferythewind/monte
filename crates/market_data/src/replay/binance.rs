@@ -5,6 +5,7 @@ use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 #[cfg(test)]
 use algo_mm_engine::MarketDataUpdate;
+use algo_mm_venues::binance;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::{
@@ -15,6 +16,7 @@ use std::{
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
 use super::canonical_market_data_config_path;
+use super::recorded_markets::recorded_partition;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -98,7 +100,7 @@ impl BinanceHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let market = self.market_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
             &market_data_partition_root(market_data_root, market.category, &market.symbol),
@@ -112,12 +114,40 @@ impl BinanceHistoricalSource {
         )
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<BinanceMarketConfig> {
-        self.markets
+    /// The market `instrument` is recorded under. A segment names its market
+    /// in its `market_definition` header, so a market any installation
+    /// recorded replays without a config entry; the checked-in config covers
+    /// segments recorded before the header existed.
+    fn market_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<BinanceMarketConfig> {
+        if let Some(market) = self
+            .markets
             .iter()
             .find(|market| market.matches_instrument(instrument.as_str()))
-            .cloned()
-            .ok_or_else(|| anyhow!("no Binance market configured for instrument {instrument}"))
+        {
+            return Ok(market.clone());
+        }
+        [BinanceCategory::Spot, BinanceCategory::Usdm]
+            .into_iter()
+            .find_map(|category| {
+                let events = market_data_root
+                    .join("binance")
+                    .join(category.as_str())
+                    .join("events");
+                let (symbol, _) =
+                    recorded_partition::<binance::MarketDefinition>(&events, instrument.as_str())?;
+                Some(BinanceMarketConfig { category, symbol })
+            })
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Binance market configured or recorded under {} for instrument \
+                     {instrument}",
+                    market_data_root.join("binance").display()
+                )
+            })
     }
 }
 
@@ -230,7 +260,10 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .market_for_instrument(
+                        Path::new("/nonexistent"),
+                        &InstrumentId::from(instrument)
+                    )
                     .is_ok(),
                 "{instrument} should be configured"
             );
@@ -246,7 +279,10 @@ mod tests {
             }],
         };
         let market = source
-            .market_for_instrument(&InstrumentId::from("BINANCE.MONUSDTP"))
+            .market_for_instrument(
+                Path::new("/nonexistent"),
+                &InstrumentId::from("BINANCE.MONUSDTP"),
+            )
             .unwrap();
         assert_eq!(market.category, BinanceCategory::Usdm);
         assert_eq!(market.symbol, "MONUSDT");
@@ -257,7 +293,7 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(alias))
+                    .market_for_instrument(Path::new("/nonexistent"), &InstrumentId::from(alias))
                     .is_err(),
                 "{alias} should not be accepted"
             );

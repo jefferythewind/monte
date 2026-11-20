@@ -19,13 +19,16 @@ fn looks_up_by_canonical_instrument() {
     .unwrap();
     assert_eq!(catalog.quantity_multiplier("OKX.XAUUSDTP").unwrap(), 0.001);
     assert!(catalog.quantity_multiplier("OKX.UNKNOWN").is_err());
-    // Hyperliquid states sizes in base units, so a new listing needs no entry.
-    assert_eq!(
-        catalog
-            .quantity_multiplier("HYPERLIQUID.XYZ.TSLAUSDCP")
-            .unwrap(),
-        1.0
-    );
+    // Hyperliquid, Binance, and Bybit state sizes in base units, so a new
+    // listing needs no entry. OKX swap sizes are contracts.
+    for instrument in [
+        "HYPERLIQUID.XYZ.TSLAUSDCP",
+        "BINANCE.DOGEUSDTP",
+        "BYBIT.DOGEUSDT",
+    ] {
+        assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
+    }
+    assert!(catalog.quantity_multiplier("OKX.DOGEUSDTP").is_err());
 }
 
 #[test]

@@ -3,6 +3,7 @@ use super::level_archive::{LevelArchive, load_level_packets};
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+use algo_mm_venues::okx;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::{
@@ -13,6 +14,7 @@ use std::{
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
 use super::canonical_market_data_config_path;
+use super::recorded_markets::recorded_partition;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -66,7 +68,7 @@ impl OkxHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let market = self.market_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
             &market_data_partition_root(market_data_root, market.category, &market.inst_id),
@@ -80,13 +82,73 @@ impl OkxHistoricalSource {
         )
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<OkxMarketConfig> {
-        self.markets
+    /// The market `instrument` is recorded under. A segment names its market
+    /// in its `market_definition` header, so a market any installation
+    /// recorded replays without a config entry; the checked-in config covers
+    /// segments recorded before the header existed.
+    fn market_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<OkxMarketConfig> {
+        if let Some(market) = self
+            .markets
             .iter()
             .find(|market| market.matches_instrument(instrument.as_str()))
-            .cloned()
-            .ok_or_else(|| anyhow!("no OKX market configured for instrument {instrument}"))
+        {
+            return Ok(market.clone());
+        }
+        recorded_market(market_data_root, instrument.as_str())
+            .map(|(market, _)| market)
+            .ok_or_else(|| {
+                anyhow!(
+                    "no OKX market configured or recorded under {} for instrument {instrument}",
+                    market_data_root.join("okx").display()
+                )
+            })
     }
+}
+
+/// The partition whose segments' definition names `instrument`, and that
+/// definition.
+fn recorded_market(
+    market_data_root: &Path,
+    instrument: &str,
+) -> Option<(OkxMarketConfig, okx::MarketDefinition)> {
+    [OkxCategory::Spot, OkxCategory::Swap]
+        .into_iter()
+        .find_map(|category| {
+            let events = market_data_root
+                .join("okx")
+                .join(category.as_str())
+                .join("events");
+            let (inst_id, definition) =
+                recorded_partition::<okx::MarketDefinition>(&events, instrument)?;
+            let symbol = format!("{}{}", definition.base, definition.quote);
+            Some((
+                OkxMarketConfig {
+                    category,
+                    inst_id,
+                    symbol,
+                },
+                definition,
+            ))
+        })
+}
+
+/// The quantity multiplier the definition in `instrument`'s newest segment
+/// gives it, for a market `instrument-metadata.json` does not list: an OKX
+/// swap's sizes are contracts.
+pub(crate) fn recorded_quantity_multiplier(
+    market_data_root: &Path,
+    instrument: &InstrumentId,
+) -> Option<Result<f64>> {
+    let (_, definition) = recorded_market(market_data_root, instrument.as_str())?;
+    Some(
+        definition
+            .quantity_multiplier()
+            .map_err(|error| anyhow!(error)),
+    )
 }
 
 #[derive(Default, Deserialize)]
@@ -223,7 +285,10 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .market_for_instrument(
+                        Path::new("/nonexistent"),
+                        &InstrumentId::from(instrument)
+                    )
                     .is_ok(),
                 "{instrument} should be configured"
             );
@@ -240,14 +305,17 @@ mod tests {
             }],
         };
         let market = source
-            .market_for_instrument(&InstrumentId::from("OKX.MONUSDTP"))
+            .market_for_instrument(
+                Path::new("/nonexistent"),
+                &InstrumentId::from("OKX.MONUSDTP"),
+            )
             .unwrap();
         assert_eq!(market.category, OkxCategory::Swap);
         assert_eq!(market.inst_id, "MON-USDT-SWAP");
         for alias in ["OKX_SPOT.MONUSDT", "OKX_PERP.MONUSDT", "OKX_SWAP.MONUSDT"] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(alias))
+                    .market_for_instrument(Path::new("/nonexistent"), &InstrumentId::from(alias))
                     .is_err(),
                 "{alias} should not be accepted"
             );

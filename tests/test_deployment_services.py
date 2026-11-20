@@ -171,9 +171,7 @@ class DeploymentServicesTests(unittest.TestCase):
                             {
                                 "name": "okx",
                                 "binary": "okx_recorder",
-                                "instruments": ["OKX.MONUSDT"],
-                                "config_env": "OKX_MARKET_DATA_CONFIG",
-                                "config_path": "/srv/algo-mm/config/okx.json",
+                                "instruments": [{"inst_id": "MON-USDT"}],
                                 "extra_env": {"OKX_CATEGORY": "spot"},
                             }
                         ],
@@ -233,7 +231,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": name,
                         "binary": "binance_recorder",
-                        "instruments": ["BINANCE.BTCUSDTP"],
+                        "instruments": [{"category": "perp", "symbol": "BTCUSDT"}],
                         "extra_env": {"BINANCE_CATEGORY": "perp"},
                     }
                     for name in ("binance-perp", "binance-usdm")
@@ -359,14 +357,6 @@ class DeploymentServicesTests(unittest.TestCase):
                 "repo_path": "/srv/algo-mm",
                 "recorders": [
                     {
-                        "name": "binance-spot",
-                        "binary": "binance_recorder",
-                        "config_env": "BINANCE_MARKET_DATA_CONFIG",
-                        "config_path": "/srv/algo-mm/crates/market_data/config/binance-market-data.json",
-                        "instruments": ["BINANCE.BTCUSDT", "BINANCE.BTCUSDTP", "BINANCE.NOPEUSDT"],
-                        "extra_env": {"BINANCE_CATEGORY": "spot"},
-                    },
-                    {
                         "name": "kuru2",
                         "binary": "kuru2_recorder",
                         "config_env": "KURU2_MARKET_DATA_CONFIG",
@@ -381,13 +371,61 @@ class DeploymentServicesTests(unittest.TestCase):
 
         self.assertEqual(
             errors,
+            ["kuru2: kuru2-market-data.json defines no instrument COINBASE.MONUSD"],
+        )
+
+    def test_category_recorders_list_their_venues_own_ids(self) -> None:
+        for binary, entries in (
+            ("binance_recorder", [{"category": "spot", "symbol": "BTCUSDT"}]),
+            ("bybit_recorder", [{"category": "linear", "symbol": "BTCUSDT"}]),
+            ("okx_recorder", [{"inst_id": "BTC-USDT-SWAP"}]),
+        ):
+            env = {"binance_recorder": "BINANCE_CATEGORY", "bybit_recorder": "BYBIT_CATEGORY",
+                   "okx_recorder": "OKX_CATEGORY"}[binary]
+            category = "spot" if binary == "binance_recorder" else "perp"
+            recorder = {"name": "unit", "binary": binary, "extra_env": {env: category}}
+            for refused in (
+                ["BINANCE.BTCUSDT"],
+                [{**entries[0], "instrument": "X.Y"}],
+                [{key: "" for key in entries[0]}],
+                [{key: f" {value}" for key, value in entries[0].items()}],
+                entries + entries,
+            ):
+                with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
+                    DeploymentConfig.from_dict(
+                        {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": refused}]}
+                    )
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": entries}]}
+            )
+            self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
+
+    def test_validate_rejects_entries_of_the_other_category(self) -> None:
+        # The recorder would refuse to start on them.
+        recorders = [
+            ("binance-spot", "binance_recorder", "BINANCE_CATEGORY", "spot",
+             {"category": "perp", "symbol": "BTCUSDT"}),
+            ("bybit-spot", "bybit_recorder", "BYBIT_CATEGORY", "spot",
+             {"category": "linear", "symbol": "BTCUSDT"}),
+            ("okx-perp", "okx_recorder", "OKX_CATEGORY", "perp", {"inst_id": "BTC-USDT"}),
+        ]
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {"name": name, "binary": binary, "instruments": [entry],
+                     "extra_env": {env: category}}
+                    for name, binary, env, category, entry in recorders
+                ],
+            }
+        )
+
+        self.assertEqual(
+            validate_deployment(config, repo_root="."),
             [
-                # A perp in the spot unit would never be recorded.
-                "binance-spot: binance-market-data.json defines no spot instrument "
-                "BINANCE.BTCUSDTP",
-                "binance-spot: binance-market-data.json defines no spot instrument "
-                "BINANCE.NOPEUSDT",
-                "kuru2: kuru2-market-data.json defines no instrument COINBASE.MONUSD",
+                "binance-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
+                "bybit-spot: a spot unit cannot record {'category': 'linear', 'symbol': 'BTCUSDT'}",
+                "okx-perp: a perp unit cannot record {'inst_id': 'BTC-USDT'}",
             ],
         )
 
@@ -399,7 +437,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": f"binance-{category}",
                         "binary": "binance_recorder",
-                        "instruments": ["BINANCE.BTCUSDT" if category == "spot" else "BINANCE.BTCUSDTP"],
+                        "instruments": [{"category": category, "symbol": "BTCUSDT"}],
                         "extra_env": {"BINANCE_CATEGORY": category, "SEGMENT_SECONDS": "900"},
                     }
                     for category in ("spot", "perp")

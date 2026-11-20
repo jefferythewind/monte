@@ -3,6 +3,7 @@ use super::level_archive::{LevelArchive, load_level_packets};
 use crate::level_events::ArchivedTradeSide;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+use algo_mm_venues::bybit;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::{
@@ -13,6 +14,7 @@ use std::{
 #[cfg(feature = "profiling")]
 use super::HistoricalReplayProfile;
 use super::canonical_market_data_config_path;
+use super::recorded_markets::recorded_partition;
 
 const ARCHIVE: LevelArchive = LevelArchive {
     trade_side: ArchivedTradeSide::Aggressor,
@@ -84,7 +86,7 @@ impl BybitHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let market = self.market_for_instrument(market_data_root, instrument)?;
         load_level_packets(
             &ARCHIVE,
             &market_data_partition_root(market_data_root, market.category, &market.symbol),
@@ -98,12 +100,40 @@ impl BybitHistoricalSource {
         )
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<BybitMarketConfig> {
-        self.markets
+    /// The market `instrument` is recorded under. A segment names its market
+    /// in its `market_definition` header, so a market any installation
+    /// recorded replays without a config entry; the checked-in config covers
+    /// segments recorded before the header existed.
+    fn market_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<BybitMarketConfig> {
+        if let Some(market) = self
+            .markets
             .iter()
             .find(|market| market.matches_instrument(instrument.as_str()))
-            .cloned()
-            .ok_or_else(|| anyhow!("no Bybit market configured for instrument {instrument}"))
+        {
+            return Ok(market.clone());
+        }
+        [BybitCategory::Spot, BybitCategory::Linear]
+            .into_iter()
+            .find_map(|category| {
+                let events = market_data_root
+                    .join("bybit")
+                    .join(category.as_str())
+                    .join("events");
+                let (symbol, _) =
+                    recorded_partition::<bybit::MarketDefinition>(&events, instrument.as_str())?;
+                Some(BybitMarketConfig { category, symbol })
+            })
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Bybit market configured or recorded under {} for instrument \
+                     {instrument}",
+                    market_data_root.join("bybit").display()
+                )
+            })
     }
 }
 
@@ -215,7 +245,10 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .market_for_instrument(
+                        Path::new("/nonexistent"),
+                        &InstrumentId::from(instrument)
+                    )
                     .is_ok(),
                 "{instrument} should be configured"
             );
@@ -231,7 +264,10 @@ mod tests {
             }],
         };
         let market = source
-            .market_for_instrument(&InstrumentId::from("BYBIT.MONUSDTP"))
+            .market_for_instrument(
+                Path::new("/nonexistent"),
+                &InstrumentId::from("BYBIT.MONUSDTP"),
+            )
             .unwrap();
         assert_eq!(market.category, BybitCategory::Linear);
         assert_eq!(market.symbol, "MONUSDT");
@@ -242,7 +278,7 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(alias))
+                    .market_for_instrument(Path::new("/nonexistent"), &InstrumentId::from(alias))
                     .is_err(),
                 "{alias} should not be accepted"
             );

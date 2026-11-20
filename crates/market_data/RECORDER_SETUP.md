@@ -149,7 +149,7 @@ Notes:
   recorder's writer thread, so it never holds up the feed, and zstd reads
   back at the same speed whatever the level.
 - Prefer venue-specific config variables such as
-  `BINANCE_MARKET_DATA_CONFIG` over the generic `MARKET_DATA_CONFIG` when more
+  `KRAKEN_MARKET_DATA_CONFIG` over the generic `MARKET_DATA_CONFIG` when more
   than one recorder is supervised from the same environment.
 
 ## Venue Configs
@@ -159,8 +159,8 @@ Checked-in canonical configs live under
 
 | Venue | Binary | Config env var | Checked-in config |
 | --- | --- | --- | --- |
-| Binance | `binance_recorder` | `BINANCE_MARKET_DATA_CONFIG` | [config/binance-market-data.json](config/binance-market-data.json) |
-| Bybit | `bybit_recorder` | `BYBIT_MARKET_DATA_CONFIG` | [config/bybit-market-data.json](config/bybit-market-data.json) |
+| Binance | `binance_recorder` | none; lists categories and symbols, see [Binance](#binance) | [config/binance-market-data.json](config/binance-market-data.json), for replaying older segments |
+| Bybit | `bybit_recorder` | none; lists categories and symbols, see [Bybit](#bybit) | [config/bybit-market-data.json](config/bybit-market-data.json), for replaying older segments |
 | Coinbase | `coinbase_recorder` | `COINBASE_MARKET_DATA_CONFIG` | [config/coinbase-market-data.json](config/coinbase-market-data.json) |
 | Databento | `databento_recorder` | `DATABENTO_MARKET_DATA_CONFIG` | [config/databento-market-data.json](config/databento-market-data.json) |
 | Drake | `drake_recorder` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
@@ -168,7 +168,7 @@ Checked-in canonical configs live under
 | Hyperliquid | `hyperliquid_recorder` | none; lists coins, see [Hyperliquid](#hyperliquid) | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json), for replaying older segments |
 | Kraken | `kraken_recorder` | `KRAKEN_MARKET_DATA_CONFIG` | [config/kraken-market-data.json](config/kraken-market-data.json) |
 | Lighter | `lighter_recorder` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
-| OKX | `okx_recorder` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
+| OKX | `okx_recorder` | none; lists instrument IDs, see [OKX](#okx) | [config/okx-market-data.json](config/okx-market-data.json), for replaying older segments |
 
 ### Databento
 
@@ -208,36 +208,41 @@ The live bus source is `DATABENTO`, and configured instruments include
 
 ### Binance
 
-Config shape:
+Binance reads no checked-in config. Its recorded instruments file lists each
+market by category and Binance symbol, since spot and USD-M list the same
+symbols:
 
 ```json
 {
-  "markets": [
+  "instruments": [
     { "category": "spot", "symbol": "BTCUSDT" },
     { "category": "perp", "symbol": "BTCUSDT" }
   ]
 }
 ```
 
-Supported categories:
+- `category` is `spot` or `perp` (the USD-M perpetual). A unit with
+  `BINANCE_CATEGORY` set refuses an entry of the other category.
+- At startup, and whenever the file changes, the recorder looks each market
+  up on `exchangeInfo` (spot `/api/v3`, USD-M `/fapi/v1`, under the REST URLs
+  below) and refuses to start on a symbol the venue does not list, or a USD-M
+  symbol that is not a quote-margined perpetual.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/binance.rs`: spot is the symbol (`BINANCE.BTCUSDT`), a
+  perpetual the symbol and `P` (`BINANCE.BTCUSDTP`). The rule has no
+  exceptions.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, category, symbol, base, quote, tick size,
+  and step size. Replay reads it, so a market no checked-in config lists
+  still replays; the segment catalog names Binance partitions from their path.
+  The checked-in `config/binance-market-data.json` only covers segments
+  recorded before the header existed.
+- Quantities are in base units, so Binance instruments need no
+  `instrument-metadata.json` entry.
 
-- `spot`
-- `usdm`, `usd-m`, `linear`, `perp`, `perps`, `perpetual`, `perpetuals`
+Env vars:
 
-Optional top-level config fields:
-
-- `websocket_url`
-- `spot_websocket_url`
-- `usdm_websocket_url`
-- `book_stream`: `diff` (the default) or `partial`; see
-  `docs/reference/binance-streams.md`
-- `depth_levels`, for the partial stream
-- `depth_interval`
-- `spot_rest_url`, `usdm_rest_url`, `depth_snapshot_limit`, for the diff
-  stream's REST snapshots
-
-Env overrides:
-
+- `BINANCE_CATEGORY`
 - `BINANCE_WS_URL`
 - `BINANCE_SPOT_WS_URL`
 - `BINANCE_USDM_WS_URL`
@@ -248,6 +253,10 @@ Env overrides:
 - `BINANCE_SPOT_REST_URL`
 - `BINANCE_USDM_REST_URL`
 - `BINANCE_DEPTH_SNAPSHOT_LIMIT`
+
+`BINANCE_BOOK_STREAM` is `diff` (the default) or `partial`; see
+`docs/reference/binance-streams.md`. `BINANCE_DEPTH_LEVELS` applies to the
+partial stream; the REST URLs also serve the diff stream's depth snapshots.
 
 Defaults:
 
@@ -312,37 +321,47 @@ MARKET_DATA_ROOT/lighter/<market_type>/events/<symbol>/YYYY/MM/DD/START_STOP.avr
 
 ### Bybit
 
-Config shape:
+Bybit reads no checked-in config. Its recorded instruments file lists each
+market by category and symbol, as Bybit's API does, since spot and linear
+list the same symbols:
 
 ```json
 {
-  "markets": [
+  "instruments": [
     { "category": "spot", "symbol": "MONUSDT" },
     { "category": "linear", "symbol": "MONUSDT" }
   ]
 }
 ```
 
-Supported categories:
+- `category` is `spot` or `linear` (the perpetual). A unit with
+  `BYBIT_CATEGORY` set refuses an entry of the other category.
+- At startup, and whenever the file changes, the recorder looks each market
+  up on `/v5/market/instruments-info` (`BYBIT_REST_URL`, default
+  `https://api.bybit.com`) and refuses to start on a symbol the venue does not
+  list, or a linear symbol that is not a perpetual settled in its quote.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/bybit.rs`: spot is the symbol (`BYBIT.MONUSDT`), a
+  perpetual the symbol and `P` (`BYBIT.MONUSDTP`). The rule has no exceptions.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, category, symbol, base, quote, tick size,
+  and quantity step. Replay reads it, so a market no checked-in config lists
+  still replays; the segment catalog names Bybit partitions from their path.
+  The checked-in `config/bybit-market-data.json` only covers segments
+  recorded before the header existed.
+- Quantities are in base units, so Bybit instruments need no
+  `instrument-metadata.json` entry.
 
-- `spot`
-- `linear`, `perp`, `perps`, `perpetual`, `perpetuals`
+Env vars:
 
-Optional top-level config fields:
-
-- `websocket_url`
-- `spot_websocket_url`
-- `linear_websocket_url`
-- `orderbook_depths`: the book depths to merge, any of `1`, `50`, `200` and
-  `1000`
-
-Env overrides:
-
+- `BYBIT_CATEGORY`
+- `BYBIT_REST_URL`
 - `BYBIT_WS_URL`
 - `BYBIT_SPOT_WS_URL`
 - `BYBIT_LINEAR_WS_URL`
 - `BYBIT_PERP_WS_URL`
-- `BYBIT_ORDERBOOK_DEPTHS`, comma-separated
+- `BYBIT_ORDERBOOK_DEPTHS`, comma-separated: the book depths to merge, any
+  of `1`, `50`, `200` and `1000`
 
 Defaults:
 
@@ -565,33 +584,47 @@ resubscribing the pair for a new snapshot. See the Kraken section of
 
 ### OKX
 
-Config shape:
+OKX reads no checked-in config. Its recorded instruments file lists OKX
+instrument IDs; the kind comes from the ID, `-SWAP` for a perpetual swap:
 
 ```json
 {
-  "book_channel": "books",
-  "markets": [
-    { "category": "spot", "inst_id": "MON-USDT" },
-    { "category": "swap", "inst_id": "MON-USDT-SWAP" }
+  "instruments": [
+    { "inst_id": "MON-USDT" },
+    { "inst_id": "MON-USDT-SWAP" }
   ]
 }
 ```
 
-Supported categories:
+- A unit with `OKX_CATEGORY` set (`spot` or `perp`) refuses an instrument of
+  the other kind.
+- At startup, and whenever the file changes, the recorder looks each
+  instrument up on `/api/v5/public/instruments` (`OKX_REST_URL`, default
+  `https://www.okx.com`) and refuses to start on one the venue does not list,
+  an inverse swap, or an ID that does not spell its base and quote.
+- The instrument ID comes from the naming rule in `crates/venues/src/okx.rs`:
+  base and quote, and `P` for a swap, where a swap's base is the currency its
+  contract is valued in (`XAU-USDT-SWAP` is `OKX.XAUUSDTP`). The rule has no
+  exceptions.
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, instrument ID, kind, base, quote, tick and
+  lot size, and a swap's contract value. Replay and the segment catalog read
+  it, so a market no checked-in config lists still replays and registers. The
+  checked-in `config/okx-market-data.json` only covers segments recorded
+  before the header existed.
+- Swap sizes are contracts. Replay scales them by the instrument's
+  `instrument-metadata.json` multiplier, or for a swap without an entry, by
+  the contract value in its segments' definition. Live consumers read only
+  `instrument-metadata.json`, so a strategy trading a new swap off the live
+  stream still needs its entry there.
 
-- `spot`
-- `swap`, `linear`, `perp`, `perps`, `perpetual`, `perpetuals`
+Env vars:
 
-Optional top-level config field:
-
-- `websocket_url`
-- `book_channel`: defaults to `books`; supported values are `books`,
-  `books5`, `bbo-tbt`, `books50-l2-tbt`, and `books-l2-tbt`.
-
-Env override:
-
+- `OKX_CATEGORY`
+- `OKX_REST_URL`
 - `OKX_WS_URL`
-- `OKX_BOOK_CHANNEL`
+- `OKX_BOOK_CHANNEL`: defaults to `books`; supported values are `books`,
+  `books5`, `bbo-tbt`, `books50-l2-tbt`, and `books-l2-tbt`.
 
 Default websocket:
 

@@ -305,6 +305,32 @@ class MarketDataCatalogTests(unittest.TestCase):
                 ).exists()
             )
 
+    def test_okx_markets_resolve_from_the_segment_header(self) -> None:
+        # A host records an instrument the checked-in OKX config does not list;
+        # the recorder wrote its definition into every segment's header.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market_data"
+            segment = self._write_avro(
+                market_data_root / "okx" / "swap" / "events" / "DOGE-USDT-SWAP" / "2026" / "06"
+                / "02" / "100_200.avro",
+                _avro_header(
+                    {
+                        "inst_id": b"DOGE-USDT-SWAP",
+                        "market_definition": json.dumps(
+                            {"instrument": "OKX.DOGEUSDTP", "inst_id": "DOGE-USDT-SWAP"}
+                        ).encode(),
+                    }
+                ),
+            )
+            index = MarketConfigIndex.from_paths([])
+            prefix = ("okx", "swap", "events", "DOGE-USDT-SWAP")
+            key, _ = classify_partition(prefix, index, segment_path=segment)
+            self.assertEqual((key.exchange, key.instrument), ("OKX", "DOGEUSDTP"))
+            # Without the header, it is unresolved.
+            with self.assertRaises(UnresolvedMarketError):
+                classify_partition(prefix, index)
+
     def test_header_symbol_prefers_the_market_definition(self) -> None:
         with TemporaryDirectory() as tmp:
             path = self._write_avro(

@@ -571,6 +571,21 @@ impl HistoricalMarketDataReader {
         })
     }
 
+    /// What one recorded unit of `instrument`'s quantities is in base units:
+    /// its `instrument-metadata.json` entry, or for an OKX market that lacks
+    /// one, the contract value in its segments' market definition, so a swap
+    /// any installation recorded replays in base units without a commit.
+    fn quantity_multiplier(&self, exchange: &str, instrument: &InstrumentId) -> Result<f64> {
+        let catalog = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?;
+        match catalog.quantity_multiplier(instrument.as_str()) {
+            Err(error) if exchange == algo_mm_venues::okx::VENUE => {
+                okx::recorded_quantity_multiplier(&self.market_data_root, instrument)
+                    .unwrap_or(Err(error))
+            }
+            result => result,
+        }
+    }
+
     /// Load packets for one instrument in the order persisted in the underlying Avro files.
     ///
     /// This deliberately does not sort records. Multi-feed historical runs should use
@@ -757,8 +772,7 @@ impl HistoricalMarketDataReader {
             other => bail!("unsupported historical market data exchange {other}"),
         }?;
         // Archives hold decoded venue quantities; convert once per instrument load.
-        let multiplier = crate::instrument_metadata::InstrumentMetadataCatalog::configured()?
-            .quantity_multiplier(instrument.as_str())?;
+        let multiplier = self.quantity_multiplier(exchange, instrument)?;
         let packets = packets
             .into_iter()
             .map(|packet| crate::quantity_scaling::scale_packet(packet, multiplier))

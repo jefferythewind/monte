@@ -18,7 +18,16 @@ current values, and how to check and change them.
 - One entry per instrument ID (`VENUE.SYMBOL`). Add one when adding a market
   to a venue config; keep delisted instruments so their archives still
   replay.
-- Unknown instruments and nonpositive multipliers fail explicitly.
+- Unknown instruments and nonpositive multipliers fail explicitly, except on
+  venues whose quantities are always base units (Hyperliquid, Binance spot and
+  USD-M perpetuals, Bybit spot and linear perpetuals: `BASE_UNIT_VENUES` in
+  `instrument_metadata.rs`), which need no entry.
+- An OKX swap without an entry replays scaled by the contract value in its
+  segments' `market_definition` header. Live consumers have no such
+  fallback: a strategy reading a new OKX swap off the live stream needs its
+  entry here (or an `INSTRUMENT_METADATA_PATH` override); without one it drops
+  every envelope of that feed as unparseable, and the feed never becomes
+  valid.
 - One value applies to all history. A contract change would need an
   effective-dated schema and a book-state conversion at the boundary; neither
   is implemented.
