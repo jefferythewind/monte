@@ -460,7 +460,7 @@ no checked-in config. Its recorded instruments file lists HelloTrade symbols,
 the `native_id` order entry trades, and nothing else:
 
 ```json
-{ "instruments": [{ "raw_symbol": "BTC" }, { "raw_symbol": "NVDA" }] }
+{ "instruments": [{ "native_id": "BTC" }, { "native_id": "NVDA" }] }
 ```
 
 - At startup the recorder reads the `instruments` channel's listing on a

@@ -99,7 +99,7 @@ class HelloTradeSamplingTests(unittest.TestCase):
             env={k:os.environ[k] for k in ('PATH','HOME') if k in os.environ}
             env.update(HELLOTRADE_INPUT_JSONL=str(FIXTURE.resolve()),MARKET_DATA_ROOT=str(root/'data'),
                        AVRO_CODEC='null',SEGMENT_SECONDS='900',MARKET_DATA_SEGMENT_SPOOL='none',
-                       MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_native_id(root, 'HELLOTRADE', 'raw_symbol'))
+                       MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_native_id(root, 'HELLOTRADE', 'raw_symbol', 'native_id'))
             subprocess.run([str(repo/'target/debug/hellotrade_recorder')],cwd=root,env=env,check=True,capture_output=True,text=True)
             rows=sample_recorded_data(root/'data',root)
         self.assertGreaterEqual(len(rows),200)
@@ -144,7 +144,7 @@ class HelloTradeSamplingTests(unittest.TestCase):
                 MARKET_DATA_ROOT=str(root / 'data'),
                 AVRO_CODEC='null', SEGMENT_SECONDS='900',
                 MARKET_DATA_SEGMENT_SPOOL='none',
-                MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_native_id(root, 'HELLOTRADE', 'raw_symbol'),
+                MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_native_id(root, 'HELLOTRADE', 'raw_symbol', 'native_id'),
             )
             writer = subprocess.run(
                 [str(REPO / 'target/debug/hellotrade_recorder')],

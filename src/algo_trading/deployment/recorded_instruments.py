@@ -40,7 +40,8 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "kraken_recorder": {"pair": str},
     "lighter_recorder": {"market_index": int},
     "databento_recorder": {"raw_symbol": str},
-    "hellotrade_recorder": {"raw_symbol": str},
+    # A strategy's HelloTrade venue block names the same symbol `native_id`.
+    "hellotrade_recorder": {"native_id": str},
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a

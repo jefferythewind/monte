@@ -143,7 +143,7 @@ pub fn resolve(
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
-    crate::market_names::symbol_part("HelloTrade", value)
+    crate::market_rest::symbol_part("HelloTrade", value)
 }
 
 /// Read the `instruments` listing from the market-data websocket at `url`,

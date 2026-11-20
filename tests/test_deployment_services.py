@@ -299,7 +299,7 @@ class DeploymentServicesTests(unittest.TestCase):
             ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
             ("lighter_recorder", {"market_index": 91}, {"market_index": "91"}),
             ("databento_recorder", {"raw_symbol": "SPY"}, {"symbol": "SPY"}),
-            ("hellotrade_recorder", {"raw_symbol": "BTC"}, {"raw_symbol": "BTC "}),
+            ("hellotrade_recorder", {"native_id": "BTC"}, {"native_id": "BTC "}),
         ):
             entry = {"name": "unit", "binary": binary}
             config = DeploymentConfig.from_dict(

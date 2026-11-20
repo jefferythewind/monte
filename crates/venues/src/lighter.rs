@@ -167,7 +167,7 @@ pub fn resolve(
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
-    crate::market_names::symbol_part("Lighter", value)
+    crate::market_rest::symbol_part("Lighter", value)
 }
 
 /// Look `market_indexes` up on `orderBooks` at `rest_url` and resolve them.
@@ -177,7 +177,7 @@ pub async fn fetch_definitions(
     market_indexes: &[i64],
 ) -> Result<Vec<MarketDefinition>, String> {
     let url = format!("{}/api/v1/orderBooks", rest_url.trim_end_matches('/'));
-    let books: OrderBooks = crate::market_names::get_json(http, &url, "Lighter").await?;
+    let books: OrderBooks = crate::market_rest::get_json(http, "Lighter", &url).await?;
     resolve(market_indexes, &books)
 }
 

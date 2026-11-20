@@ -64,8 +64,21 @@ dot. A rule must:
 | Deployment shape check | `NATIVE_ID_RECORDERS` in `src/algo_trading/deployment/recorded_instruments.py` |
 
 Hyperliquid is the reference implementation: `crates/venues/src/hyperliquid.rs`
-and `crates/market_data/src/hyperliquid.rs`. Binance, Bybit, and OKX follow it
-(`crates/venues/src/{binance,bybit,okx}.rs`).
+and `crates/market_data/src/hyperliquid.rs`.
+
+Venues that resolve their own markets, and the entry each lists:
+
+| Venue | Entry |
+| --- | --- |
+| Hyperliquid | `{"coin": "xyz:ANT"}` |
+| Binance | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` |
+| Bybit | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` |
+| OKX | `{"inst_id": "BTC-USDT-SWAP"}` |
+| Coinbase | `{"product_id": "MON-USD"}` |
+| Kraken | `{"pair": "BTC/USD"}` |
+| Lighter | `{"market_index": 91}` |
+| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` |
+| HelloTrade | `{"native_id": "BTC"}` |
 
 ## Older segments
 

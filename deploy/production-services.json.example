@@ -70,10 +70,10 @@
       "binary": "hellotrade_recorder",
       "instruments": [
         {
-          "raw_symbol": "BTC"
+          "native_id": "BTC"
         },
         {
-          "raw_symbol": "ETH"
+          "native_id": "ETH"
         }
       ],
       "extra_env": {

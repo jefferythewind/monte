@@ -98,7 +98,7 @@ pub fn resolve(
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
-    crate::market_names::symbol_part("Coinbase", value)
+    crate::market_rest::symbol_part("Coinbase", value)
 }
 
 /// Look `product_ids` up on the products API at `rest_url` and resolve them.
@@ -108,7 +108,7 @@ pub async fn fetch_definitions(
     product_ids: &[String],
 ) -> Result<Vec<MarketDefinition>, String> {
     let url = format!("{}/products", rest_url.trim_end_matches('/'));
-    let products: Vec<Product> = crate::market_names::get_json(http, &url, "Coinbase").await?;
+    let products: Vec<Product> = crate::market_rest::get_json(http, "Coinbase", &url).await?;
     resolve(product_ids, &products)
 }
 

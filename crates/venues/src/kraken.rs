@@ -121,7 +121,7 @@ pub fn resolve(
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
-    crate::market_names::symbol_part("Kraken", value)
+    crate::market_rest::symbol_part("Kraken", value)
 }
 
 /// Look each of `pairs` up on `AssetPairs` at `rest_url` and resolve them.
@@ -138,7 +138,7 @@ pub async fn fetch_definitions(
         )
         .map_err(|error| format!("bad Kraken REST URL {rest_url}: {error}"))?;
         let response: AssetPairsResponse =
-            crate::market_names::get_json(http, url.as_str(), "Kraken").await?;
+            crate::market_rest::get_json(http, "Kraken", url.as_str()).await?;
         if response
             .error
             .iter()

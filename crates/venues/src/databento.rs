@@ -27,32 +27,10 @@ pub const VENUE: &str = "DATABENTO";
 pub const DEFAULT_DATASET: &str = "EQUS.MINI";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
-/// The US equity datasets a recorder may record: Databento's consolidated
-/// feeds and the exchange feeds of US stock venues. Add one here, after
-/// checking it sizes in shares, to record it.
-pub const EQUITY_DATASETS: &[&str] = &[
-    "EQUS.MINI",
-    "EQUS.SUMMARY",
-    "EQUS.PLUS",
-    "EQUS.ALL",
-    "DBEQ.BASIC",
-    "XNAS.ITCH",
-    "XNAS.BASIC",
-    "XBOS.ITCH",
-    "XPSX.ITCH",
-    "XNYS.PILLAR",
-    "ARCX.PILLAR",
-    "XASE.PILLAR",
-    "XCHI.PILLAR",
-    "XCIS.TRADESBBO",
-    "BATS.PITCH",
-    "BATY.PITCH",
-    "EDGA.PITCH",
-    "EDGX.PITCH",
-    "IEXG.TOPS",
-    "MEMX.MEMOIR",
-    "EPRL.DOM",
-];
+/// The US equity datasets a recorder may record. Only the one recorded today:
+/// add another after checking against Databento's catalogue that it is a US
+/// equity dataset, whose sizes are shares.
+pub const EQUITY_DATASETS: &[&str] = &["EQUS.MINI"];
 
 /// What reading one Databento symbol's recording needs. Recorders write it
 /// into each segment's header. Prices are recorded as Databento decodes them,
@@ -97,7 +75,7 @@ pub fn define(raw_symbols: &[String], dataset: &str) -> Result<Vec<MarketDefinit
     raw_symbols
         .iter()
         .map(|raw_symbol| {
-            let symbol = crate::market_names::symbol_part("Databento", raw_symbol)?;
+            let symbol = crate::market_rest::symbol_part("Databento", raw_symbol)?;
             let instrument = format!("{VENUE}.{symbol}");
             if let Some(other) = names.insert(instrument.clone(), raw_symbol.clone()) {
                 return Err(format!(
@@ -152,7 +130,7 @@ mod tests {
 
     #[test]
     fn a_definition_records_the_symbol_and_dataset() {
-        let definition = define(&["BRK.B".to_owned()], "XNAS.ITCH")
+        let definition = define(&["BRK.B".to_owned()], "EQUS.MINI")
             .unwrap()
             .remove(0);
         assert_eq!(
@@ -161,7 +139,7 @@ mod tests {
                 schema_version: 1,
                 instrument: "DATABENTO.BRKB".to_owned(),
                 raw_symbol: "BRK.B".to_owned(),
-                dataset: "XNAS.ITCH".to_owned(),
+                dataset: "EQUS.MINI".to_owned(),
                 kind: "equity".to_owned(),
                 base: "BRK.B".to_owned(),
                 quote: "USD".to_owned(),

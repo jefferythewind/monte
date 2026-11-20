@@ -63,7 +63,8 @@ Each recorder entry lists the instruments that unit records under
 - Coinbase, Kraken, Lighter, Databento, and HelloTrade do the same with their
   own native IDs: `{"product_id": "MON-USD"}`, `{"pair": "BTC/USD"}`,
   `{"market_index": 91}`, `{"raw_symbol": "SPY"}` (Databento, within
-  `DATABENTO_DATASET`), and `{"raw_symbol": "BTC"}` (HelloTrade). See each
+  `DATABENTO_DATASET`), and `{"native_id": "BTC"}` (HelloTrade, the name its
+  strategy venue block uses). See each
   venue's section in
   [RECORDER_SETUP.md](../../crates/market_data/RECORDER_SETUP.md#venue-configs).
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)

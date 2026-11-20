@@ -111,17 +111,21 @@ impl Settings {
         })
     }
 }
-/// One entry of the recorded instruments file: a HelloTrade symbol, `BTC`.
-/// The instrument ID comes from the naming rule in
+/// One entry of the recorded instruments file: HelloTrade's own symbol,
+/// `BTC`, under the name a strategy's HelloTrade venue block gives it
+/// (`native_id`). The instrument ID comes from the naming rule in
 /// `algo_mm_venues::hellotrade::market`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedSymbol {
-    raw_symbol: String,
+    native_id: String,
 }
 fn recorded_symbols() -> Result<Vec<String>> {
     let mut symbols = Vec::new();
-    for RecordedSymbol { raw_symbol } in load_recorded::<RecordedSymbol>()? {
+    for RecordedSymbol {
+        native_id: raw_symbol,
+    } in load_recorded::<RecordedSymbol>()?
+    {
         ensure!(
             !raw_symbol.is_empty() && raw_symbol.trim() == raw_symbol,
             "invalid HelloTrade symbol {raw_symbol:?}"

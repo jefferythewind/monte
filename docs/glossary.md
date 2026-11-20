@@ -149,7 +149,8 @@ instrument does not mean any host records it.
 venue described it when the recorder looked it up: its instrument ID, native
 ID, and units. A recorder that resolves its own markets writes it into each
 segment's header as `market_definition`, so the segment can be read without a
-checked-in config entry. Hyperliquid, Binance, Bybit, and OKX do today.
+checked-in config entry. Which venues do is in
+`docs/architecture/market-definitions.md`.
 Replaces: "market config" for this resolved form.
 
 ## The Engine

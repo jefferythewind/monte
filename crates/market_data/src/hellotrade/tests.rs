@@ -411,7 +411,7 @@ fn record_session(
     let input = session(&root);
     let entries: Vec<Value> = raw_symbols
         .iter()
-        .map(|raw| json!({"raw_symbol": raw}))
+        .map(|raw| json!({"native_id": raw}))
         .collect();
     let instruments = crate::venue_api_fake::write_native_instruments(&root, &entries);
     let market_data = root.join("market_data").to_string_lossy().into_owned();
