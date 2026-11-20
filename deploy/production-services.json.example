@@ -1,5 +1,5 @@
 {
-  "_comment": "Each recorder records only its instruments: the venue's own IDs, which the recorder resolves and names itself ({\"coin\": ...}, {\"category\": ..., \"symbol\": ...}, {\"inst_id\": ...}, {\"product_id\": ...}, {\"pair\": ...}, {\"market_index\": ...}, {\"raw_symbol\": ...}), or for venues still defined by a checked-in config, instrument IDs it defines. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
+  "_comment": "Each recorder records only its instruments: the venue's own IDs, which the recorder resolves and names itself ({\"coin\": ...}, {\"category\": ..., \"symbol\": ...}, {\"inst_id\": ...}, {\"product_id\": ...}, {\"pair\": ...}, {\"market_index\": ...}, {\"raw_symbol\": ...}, {\"native_id\": ...}, {\"market_address\": ...}, {\"market_id\": ...}); see docs/architecture/market-definitions.md. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
   "repo_path": "/srv/algo-mm",
   "user": "algo",
   "group": "algo",
