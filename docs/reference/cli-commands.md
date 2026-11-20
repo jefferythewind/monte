@@ -250,14 +250,15 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
 
 Run the Drake recorder directly. `MARKET_DATA_ROOT`,
 `MARKET_DATA_SEGMENT_SPOOL`, and `MARKET_DATA_RECORDED_INSTRUMENTS` are
-required; a spool of `none` records without announcing segments, and
-instruments of `all` record every market the config defines:
+required; a spool of `none` records without announcing segments, and the
+recorded instruments file lists the instrument IDs to record:
 
 ```sh
+echo '{"instruments": ["DRAKE.MONAUSDP"]}' > /tmp/drake-instruments.json
 DRAKE_MARKET_DATA_CONFIG=crates/market_data/config/drake-market-data.json \
 MARKET_DATA_ROOT=/data/market_data \
 MARKET_DATA_SEGMENT_SPOOL=none \
-MARKET_DATA_RECORDED_INSTRUMENTS=all \
+MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/drake-instruments.json \
 cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from algo_trading.market_data.avro_header import read_avro_metadata
 from algo_trading.market_data.catalog import (
     MarketConfigIndex,
     UnresolvedMarketError,
@@ -269,6 +270,49 @@ class MarketDataCatalogTests(unittest.TestCase):
                 ).exists()
             )
 
+    def test_hyperliquid_markets_resolve_from_the_segment_header(self) -> None:
+        # A host records a coin no checked-in config lists; the recorder wrote
+        # its name into every segment's header.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market_data"
+            catalog_root = root / "catalog"
+            self._write_avro(
+                market_data_root / "hyperliquid" / "events" / "xyz:TSLA" / "2026" / "06" / "02"
+                / "100_200.avro",
+                _avro_header({"coin": b"xyz:TSLA", "market_symbol": b"TSLAUSDCPXYZ"}),
+            )
+
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                rc = main(
+                    [
+                        "build",
+                        "--market-data-root",
+                        str(market_data_root),
+                        "--catalog-root",
+                        str(catalog_root),
+                        "--no-default-configs",
+                    ]
+                )
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(
+                (
+                    catalog_root / "HYPERLIQUID" / "TSLAUSDCPXYZ" / "default" / "2026-06-02"
+                    / "manifest.json"
+                ).exists()
+            )
+
+    def test_the_header_reader_reads_a_recorded_segment(self) -> None:
+        metadata = read_avro_metadata(
+            Path("tests/fixtures/market_data/hyperliquid/events/BTC/2026/10/26")
+            / "1792981807686950167_1792981880000000000.avro"
+        )
+        self.assertEqual(metadata["coin"], b"BTC")
+        self.assertEqual(metadata["market_symbol"], b"BTCUSDCP")
+        self.assertEqual(metadata["window_end_ns"], b"1792982700000000000")
+
     def test_kuru2_partitions_resolve_through_their_own_config(self) -> None:
         # "kuru2-market-data.json" also contains "kuru"; its markets must not
         # land in the KURU index, nor KURU's in KURU2's.
@@ -379,6 +423,28 @@ class MarketDataCatalogTests(unittest.TestCase):
             path.write_text(json.dumps(payload), encoding="utf-8")
             paths.append(path)
         return paths
+
+def _zigzag(value: int) -> bytes:
+    value = (value << 1) ^ (value >> 63)
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _avro_header(metadata: dict[str, bytes]) -> bytes:
+    """An Avro object container header carrying `metadata`, with no blocks."""
+    body = bytearray(b"Obj\x01")
+    body += _zigzag(len(metadata))
+    for key, value in metadata.items():
+        body += _zigzag(len(key)) + key.encode("utf-8") + _zigzag(len(value)) + value
+    body += _zigzag(0)
+    return bytes(body) + bytes(16)
 
 
 if __name__ == "__main__":

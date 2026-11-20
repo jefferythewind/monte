@@ -22,6 +22,10 @@ struct MetadataFile {
     instruments: BTreeMap<String, InstrumentMetadata>,
 }
 
+/// Venues that state every quantity in base units: Hyperliquid's `sz` is in
+/// the coin, for perps and spot alike.
+const BASE_UNIT_VENUES: &[&str] = &[algo_mm_venues::hyperliquid::VENUE];
+
 impl InstrumentMetadataCatalog {
     pub fn from_json(raw: &str) -> Result<Self> {
         let file: MetadataFile =
@@ -81,7 +85,17 @@ impl InstrumentMetadataCatalog {
             .with_context(|| format!("missing instrument metadata for {instrument}"))
     }
 
+    /// The catalog entry, or for a venue whose quantities are always in base
+    /// units, 1. Such a venue's instruments need no entry, so a host can
+    /// record a new listing without a commit.
     pub fn quantity_multiplier(&self, instrument: &str) -> Result<f64> {
+        if let Some(metadata) = self.instruments.get(instrument) {
+            return Ok(metadata.quantity_multiplier);
+        }
+        let venue = instrument.split_once('.').map(|(venue, _)| venue);
+        if venue.is_some_and(|venue| BASE_UNIT_VENUES.contains(&venue)) {
+            return Ok(1.0);
+        }
         Ok(self.get(instrument)?.quantity_multiplier)
     }
 }

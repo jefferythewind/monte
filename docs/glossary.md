@@ -134,8 +134,16 @@ when it holds the canonical symbol.
 the `instruments` key of its entry in the git-ignored
 `deploy/production-services.json`, which reaches the recorder as a JSON
 file that `MARKET_DATA_RECORDED_INSTRUMENTS` points at. Instrument IDs its
-venue config defines, or `all` for every one it defines. A venue config defining an instrument does not mean any host
-records it.
+venue config defines, or for a venue that resolves its own markets, native
+IDs (Hyperliquid coins). There is no "all". A venue config defining an
+instrument does not mean any host records it.
+
+**Market definition**: what reading one instrument's recording needs, as the
+venue described it when the recorder looked it up: its instrument ID, native
+ID, and units. A recorder that resolves its own markets writes it into each
+segment's header as `market_definition`, so the segment can be read without a
+checked-in config entry. Hyperliquid does today.
+Replaces: "market config" for this resolved form.
 
 ## The Engine
 

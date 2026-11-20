@@ -57,10 +57,6 @@ fn quiet_env(body: impl FnOnce()) {
     with_env(
         &[
             ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
-            (
-                crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
-                Some("all"),
-            ),
             ("MARKET_DATA_NATS_URL", None),
             ("NATS_URL", None),
             ("NATS_ADDR", None),
@@ -398,6 +394,7 @@ fn run_against(name: &str, socket: &crate::test_env::VenueSocket) -> anyhow::Err
         name,
         "KRAKEN_MARKET_DATA_CONFIG",
         ONE_PAIR,
+        &["KRAKEN.USDCUSD"],
         &[
             ("KRAKEN_WS_URL", Some(&socket.url)),
             ("KRAKEN_BOOK_DEPTH", None),

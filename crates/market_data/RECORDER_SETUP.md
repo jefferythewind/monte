@@ -51,11 +51,11 @@ Each rotating writer:
 
 - Reads market definitions from a JSON config file, and records only its
   recorded instruments. `MARKET_DATA_RECORDED_INSTRUMENTS` is the path of a
-  JSON file, `{"instruments": ["HYPERLIQUID.MONUSDCP"]}`, listing instrument
-  IDs that config defines, or `all` for every market it defines (in a
-  one-category recorder, every market of that category). The variable is
-  required, and an ID the config does not define (or, in a one-category
-  recorder, one of the other category) is a startup error.
+  JSON file, `{"instruments": ["COINBASE.MONUSD"]}`, listing instrument IDs
+  that config defines. There is no "all": the variable is required, and an ID
+  the config does not define (or, in a one-category recorder, one of the
+  other category) is a startup error. Hyperliquid lists coins instead and
+  resolves its own markets; see [Hyperliquid](#hyperliquid).
 - Reads `MARKET_DATA_ROOT` for the root output directory. `DATA_DIR` is accepted
   only as a legacy fallback.
 - Writes Avro OCF event files under `MARKET_DATA_ROOT/<venue>/...`.
@@ -165,7 +165,7 @@ Checked-in canonical configs live under
 | Databento | `databento_recorder` | `DATABENTO_MARKET_DATA_CONFIG` | [config/databento-market-data.json](config/databento-market-data.json) |
 | Drake | `drake_recorder` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
 | HelloTrade | `hellotrade_recorder` | `HELLOTRADE_MARKET_DATA_CONFIG` | [config/hellotrade-market-data.json](config/hellotrade-market-data.json) |
-| Hyperliquid | `hyperliquid_recorder` | `HYPERLIQUID_MARKET_DATA_CONFIG` | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json) |
+| Hyperliquid | `hyperliquid_recorder` | none; lists coins, see [Hyperliquid](#hyperliquid) | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json), for replaying older segments |
 | Kraken | `kraken_recorder` | `KRAKEN_MARKET_DATA_CONFIG` | [config/kraken-market-data.json](config/kraken-market-data.json) |
 | Lighter | `lighter_recorder` | `LIGHTER_MARKET_DATA_CONFIG` | [config/lighter-market-data.json](config/lighter-market-data.json) |
 | OKX | `okx_recorder` | `OKX_MARKET_DATA_CONFIG` | [config/okx-market-data.json](config/okx-market-data.json) |
@@ -445,20 +445,38 @@ Sources: [books](https://docs.hello.trade/developer-tools/websocket-api/market-d
 
 ### Hyperliquid
 
-Config shape:
+Hyperliquid reads no checked-in config. Its recorded instruments file lists
+coins as Hyperliquid spells them, and nothing else:
 
 ```json
 {
-  "markets": [
-    { "coin": "MON", "symbol": "MONUSDCP" },
-    { "coin": "BTC", "symbol": "BTCUSDCP" }
+  "instruments": [
+    { "coin": "MON" },
+    { "coin": "xyz:ANT" },
+    { "coin": "@107" }
   ]
 }
 ```
 
-Optional top-level config field:
-
-- `websocket_url`
+- At startup, and whenever the file changes, the recorder looks each coin up
+  on the info API (`HYPERLIQUID_INFO_URL`, default
+  `https://api.hyperliquid.xyz/info`) and refuses to start on a coin the venue
+  does not list.
+- The instrument ID comes from the naming rule in
+  `crates/venues/src/hyperliquid.rs`, never from the host, so every
+  installation names a market the same way: a main-dex perp is
+  `<BASE><COLLATERAL>P` (`MONUSDCP`), a builder-dex perp adds its dex
+  (`TSLAUSDCPXYZ`), and a spot pair is `<BASE><QUOTE>` (`@107` is
+  `HYPEUSDC`). Markets recorded before the rule keep their names through its
+  exceptions (`xyz:ANT` is `ANTUSDCP`).
+- Each segment's header carries the market's definition as JSON under
+  `market_definition`: instrument, coin, kind, dex, base, quote, and size and
+  price decimals. Replay and the segment catalog read it, so a market no
+  checked-in config lists still replays and registers. The checked-in
+  `config/hyperliquid-market-data.json` only covers segments recorded before
+  the header existed.
+- Quantities are in base units, so Hyperliquid instruments need no
+  `instrument-metadata.json` entry.
 
 Env override:
 
@@ -595,13 +613,12 @@ cargo build -p algo-mm-market-data-backfill --release --bin finalize_market_data
 Smoke-test one venue with a short recording:
 
 ```sh
-echo '{"instruments": ["HYPERLIQUID.MONUSDCP"]}' > /tmp/smoke-instruments.json
+echo '{"instruments": [{"coin": "MON"}]}' > /tmp/smoke-instruments.json
 MARKET_DATA_ROOT=/tmp/market_data-smoke \
 MARKET_DATA_SEGMENT_SPOOL=none \
 MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/smoke-instruments.json \
 AVRO_CODEC=null \
 RUN_SECONDS=60 \
-HYPERLIQUID_MARKET_DATA_CONFIG=crates/market_data/config/hyperliquid-market-data.json \
 cargo run -q -p algo-mm-market-data-recorder --bin hyperliquid_recorder
 ```
 

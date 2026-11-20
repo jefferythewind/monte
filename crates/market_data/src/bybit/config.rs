@@ -291,6 +291,7 @@ mod tests {
         crate::test_env::assert_reload_keeps_the_archive(
             "bybit",
             &["BYBIT_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+            "BYBIT.MONUSDT",
             || Config::from_env().map(|config| config.data_dir),
         );
     }

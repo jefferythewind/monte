@@ -11,6 +11,8 @@ import os
 import tempfile
 from typing import Any
 
+from algo_trading.market_data.avro_header import read_avro_metadata
+
 JsonObject = dict[str, Any]
 DEFAULT_CHANNEL = "default"
 UTC = timezone.utc
@@ -285,7 +287,7 @@ def segment_from_path(
         return None
 
     prefix = parts[:-4]
-    classified = classify_partition(prefix, config_index)
+    classified = classify_partition(prefix, config_index, segment_path=path)
     if classified is None:
         return None
     key, source_stream = classified
@@ -310,7 +312,12 @@ def segment_from_path(
 def classify_partition(
     prefix: tuple[str, ...],
     config_index: MarketConfigIndex,
+    *,
+    segment_path: Path | None = None,
 ) -> tuple[PartitionKey, str] | None:
+    """The partition a segment under `prefix` belongs to. `segment_path`, when
+    the segment is on disk, lets a venue that writes its market into each
+    segment's header resolve a market no checked-in config lists."""
     if not prefix:
         return None
     exchange = prefix[0].lower()
@@ -341,7 +348,8 @@ def classify_partition(
 
     if exchange == "hyperliquid" and len(prefix) >= 3 and prefix[1] == "events":
         coin = prefix[2].strip().upper()
-        instrument = config_index.resolve("hyperliquid", coin, config_index.hyperliquid_by_coin.get(coin))
+        symbol = config_index.hyperliquid_by_coin.get(coin) or _header_market_symbol(segment_path)
+        instrument = config_index.resolve("hyperliquid", coin, symbol)
         return _key("HYPERLIQUID", instrument), "events"
 
     if exchange == "binance" and len(prefix) >= 4 and prefix[2] == "events":
@@ -437,6 +445,17 @@ def write_manifest(
     }
     _atomic_write_json(manifest_path, payload)
     return manifest_path
+
+
+def _header_market_symbol(path: Path | None) -> str | None:
+    """The `market_symbol` a recorder wrote into the segment's header."""
+    if path is None or not path.is_file():
+        return None
+    try:
+        symbol = read_avro_metadata(path).get("market_symbol")
+    except (OSError, ValueError):
+        return None
+    return normalize_symbol(symbol.decode("utf-8")) if symbol else None
 
 
 def parse_avro_window(path: Path) -> tuple[int, int | None] | None:

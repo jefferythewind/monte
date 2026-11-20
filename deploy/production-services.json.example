@@ -1,5 +1,5 @@
 {
-  "_comment": "Each recorder records only its instruments: instrument IDs its venue config defines, or \"all\". The lists below are a small starting set; choose your own. See docs/operations/deployment.md.",
+  "_comment": "Each recorder records only its instruments: instrument IDs its venue config defines, or for hyperliquid, {\"coin\": ...} entries the recorder resolves and names itself. There is no \"all\". The lists below are examples; choose your own. See docs/operations/deployment.md.",
   "repo_path": "/srv/algo-mm",
   "user": "algo",
   "group": "algo",
@@ -77,11 +77,16 @@
     {
       "name": "hyperliquid",
       "binary": "hyperliquid_recorder",
-      "config_env": "HYPERLIQUID_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/hyperliquid-market-data.json",
       "instruments": [
-        "HYPERLIQUID.MONUSDCP",
-        "HYPERLIQUID.BTCUSDCP"
+        {
+          "coin": "MON"
+        },
+        {
+          "coin": "BTC"
+        },
+        {
+          "coin": "xyz:ANT"
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"

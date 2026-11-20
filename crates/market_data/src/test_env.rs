@@ -33,6 +33,27 @@ fn set(key: &str, value: Option<&str>) {
     }
 }
 
+/// Write a recorded instruments file listing `instruments` under `dir`, and
+/// return its path.
+pub(crate) fn write_recorded_instruments(dir: &std::path::Path, instruments: &[&str]) -> String {
+    std::fs::create_dir_all(dir).unwrap();
+    let path = dir.join("recorded-instruments.json");
+    std::fs::write(
+        &path,
+        serde_json::json!({ "instruments": instruments }).to_string(),
+    )
+    .unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// The checked-in market config for `venue`.
+pub(crate) fn checked_in_config(venue: &str) -> String {
+    format!(
+        "{}/config/{venue}-market-data.json",
+        env!("CARGO_MANIFEST_DIR")
+    )
+}
+
 /// Startup claims the venue's archive, then the config watcher reloads through
 /// `from_env`. That reload must not claim again: a second `flock` from this
 /// process opens a second descriptor, conflicts with our own lock, and every
@@ -40,21 +61,25 @@ fn set(key: &str, value: Option<&str>) {
 pub(crate) fn assert_reload_keeps_the_archive(
     venue: &str,
     config_keys: &[&str],
+    instrument: &str,
     data_dir_from_env: impl Fn() -> anyhow::Result<std::path::PathBuf>,
 ) {
     let root = env::temp_dir().join(format!("{venue}_reload_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let root_text = root.to_string_lossy().into_owned();
+    let instruments = write_recorded_instruments(&root, &[instrument]);
+    let config = checked_in_config(venue);
     let mut vars = vec![
         ("MARKET_DATA_ROOT", Some(root_text.as_str())),
         ("DATA_DIR", None),
         ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
         (
             crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
-            Some("all"),
+            Some(instruments.as_str()),
         ),
     ];
     vars.extend(config_keys.iter().map(|key| (*key, None)));
+    vars.push((config_keys[0], Some(config.as_str())));
     with_env(&vars, || {
         let data_dir = data_dir_from_env().expect("startup config");
         crate::archive_lock::claim(&data_dir).expect("startup claims the archive");
@@ -111,6 +136,7 @@ pub(crate) fn run_recorder<F>(
     name: &str,
     config_key: &str,
     config_json: &str,
+    instruments: &[&str],
     vars: &[(&str, Option<&str>)],
     run: impl FnOnce() -> F,
 ) -> (std::path::PathBuf, anyhow::Result<()>)
@@ -124,13 +150,14 @@ where
     std::fs::write(&config_path, config_json).unwrap();
     let root_text = root.join("market_data").to_string_lossy().into_owned();
     let config_text = config_path.to_string_lossy().into_owned();
+    let instruments_text = write_recorded_instruments(&root, instruments);
     let mut all_vars = vec![
         ("MARKET_DATA_ROOT", Some(root_text.as_str())),
         ("DATA_DIR", None),
         ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
         (
             crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV,
-            Some("all"),
+            Some(instruments_text.as_str()),
         ),
         ("MARKET_DATA_CONFIG", None),
         (config_key, Some(config_text.as_str())),
@@ -167,18 +194,8 @@ pub(crate) fn with_recorded_instruments(
 ) {
     let root = env::temp_dir().join(format!("{venue}_recorded_{}", std::process::id()));
     let root_text = root.to_string_lossy().into_owned();
-    let config = format!(
-        "{}/config/{venue}-market-data.json",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::create_dir_all(&root).unwrap();
-    let list = root.join("recorded-instruments.json");
-    std::fs::write(
-        &list,
-        serde_json::json!({ "instruments": instruments }).to_string(),
-    )
-    .unwrap();
-    let list_text = list.to_string_lossy().into_owned();
+    let config = checked_in_config(venue);
+    let list_text = write_recorded_instruments(&root, instruments);
     with_env(
         &[
             ("MARKET_DATA_ROOT", Some(root_text.as_str())),

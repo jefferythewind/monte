@@ -952,6 +952,11 @@ mod tests {
             name,
             "OKX_MARKET_DATA_CONFIG",
             SPOT_AND_SWAP,
+            match category {
+                Some("spot") => &["OKX.BTCUSDT"][..],
+                Some(_) => &["OKX.BTCUSDTP"],
+                None => &["OKX.BTCUSDT", "OKX.BTCUSDTP"],
+            },
             &[
                 ("OKX_WS_URL", Some(&socket.url)),
                 ("OKX_BOOK_CHANNEL", None),
@@ -991,6 +996,7 @@ mod tests {
         crate::test_env::assert_reload_keeps_the_archive(
             "okx",
             &["OKX_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+            "OKX.MONUSDT",
             || Config::from_env().map(|config| config.data_dir),
         );
     }

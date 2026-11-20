@@ -787,8 +787,7 @@ from the checked-in market data config:
 - `AVRO_ZSTD_LEVEL`: optional zstandard level, 1 to 22 (default 3).
 - `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
 - `MARKET_DATA_RECORDED_INSTRUMENTS`: required; the path of a JSON file,
-  `{"instruments": [...]}`, listing instrument IDs the config defines, or `all`
-  for every market it defines.
+  `{"instruments": [...]}`, listing instrument IDs the config defines.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
 
 All timestamps are UTC.
@@ -1022,8 +1021,7 @@ from the checked-in market data config:
 - `AVRO_ZSTD_LEVEL`: optional zstandard level, 1 to 22 (default 3).
 - `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
 - `MARKET_DATA_RECORDED_INSTRUMENTS`: required; the path of a JSON file,
-  `{"instruments": [...]}`, listing instrument IDs the config defines, or `all`
-  for every market it defines.
+  `{"instruments": [...]}`, listing instrument IDs the config defines.
 - `PERPL_SEED_FROM_CHAIN`: set `false` to seed from the archive only.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
 - `CLICKHOUSE_URL`: optional historical log source for bounded backfills.
@@ -1215,7 +1213,7 @@ Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
 (required; `none` to run unregistered on purpose),
 `MARKET_DATA_RECORDED_INSTRUMENTS`
 (required; the path of a JSON file listing instrument IDs the config
-defines, or `all`),
+defines),
 `NATS_URL`):
 
 - `CRYSTAL_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint. Backfills need an
@@ -1367,7 +1365,7 @@ Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
 (required; `none` to run unregistered on purpose),
 `MARKET_DATA_RECORDED_INSTRUMENTS`
 (required; the path of a JSON file listing instrument IDs the config
-defines, or `all`),
+defines),
 `NATS_URL`):
 
 - `KURU2_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint; defaults to

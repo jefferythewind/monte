@@ -41,10 +41,8 @@ Recorder binaries live under `crates/market_data_recorder/src/bin` and
 
 Every recorder, backfilling or not, requires `MARKET_DATA_RECORDED_INSTRUMENTS`:
 the path of a JSON file such as `{"instruments": ["DATABENTO.SPY"]}` listing
-instrument IDs the venue config defines, or `all` for every one it defines.
-`backfill.py` passes its own environment through to the recorder, so set it
-there. `all` on Databento requests, and pays for, every symbol the config
-defines.
+instrument IDs the venue config defines. There is no "all". `backfill.py`
+passes its own environment through to the recorder, so set it there.
 
 ## Common Flow
 

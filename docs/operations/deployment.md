@@ -35,25 +35,38 @@ Each recorder entry lists the instruments that unit records under
 }
 ```
 
-- The checked-in venue config defines the markets replay can read; the list
-  picks which of them this host records. Since
-  `deploy/production-services.json` is git-ignored, choosing different
+- `deploy/production-services.json` is git-ignored, so choosing different
   instruments never shows up as a repo diff.
-- Use instrument IDs the unit's venue config defines (see
-  [Instruments](../reference/instruments.md)), or `"all"` to record every one.
-  The key is required: a recorder without it would otherwise record
-  everything by accident.
+- Most recorders list instrument IDs their checked-in venue config defines
+  (see [Instruments](../reference/instruments.md)). The key is required and
+  there is no "all": every unit lists exactly what it records.
+- Hyperliquid lists coins instead, and needs no `config_env` or
+  `config_path`. The recorder looks each coin up on the venue and names it by
+  the checked-in rule, so a new listing needs no commit:
+
+  ```json
+  {
+    "name": "hyperliquid",
+    "binary": "hyperliquid_recorder",
+    "instruments": [{"coin": "MON"}, {"coin": "xyz:ANT"}]
+  }
+  ```
+
+  `validate` checks only the shape of these entries; the recorder refuses to
+  start on a coin the venue does not list. See
+  [Hyperliquid](../../crates/market_data/RECORDER_SETUP.md#hyperliquid).
 - A one-category unit (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`)
   lists only instruments of its category.
 - `validate` rejects IDs the config does not define. `generate` writes each
   list to `etc/recorded-instruments/<name>.json` in the bundle, installed to
   `recorded_instruments_dir` (default `/etc/algo-mm/recorded-instruments`),
-  and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path, or
-  to `all`, with no file, for a unit recording everything. The recorder
-  checks the list again at startup. The variable is never written to the
+  and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path.
+  The recorder checks the list again at startup. The variable is never written to the
   shared environment file, which would override every unit's.
-- Changing the list takes a regenerate and a restart of that unit. Recording a
-  market the venue config does not define yet still needs a config change.
+- Changing the list takes a regenerate and, except for Hyperliquid (which
+  picks up its file's changes), a restart of that unit. For the other venues,
+  recording a market their config does not define yet still needs a config
+  change.
 
 The generated bundle can include:
 

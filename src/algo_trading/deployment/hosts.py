@@ -8,7 +8,6 @@ import shlex
 import subprocess
 from typing import Any, Callable
 
-from algo_trading.deployment.recorded_instruments import records_all
 from algo_trading.deployment.services import DeploymentConfig
 
 JsonObject = dict[str, Any]
@@ -458,7 +457,7 @@ def _install_services_command(
                 f"{become}install -d -m 0755 {instruments_dir}",
                 f"{become}install -m 0644 {bundle_dir}/etc/recorded-instruments/*.json {instruments_dir}/",
             ]
-            if any(not records_all(service.instruments) for service in services_config.recorders)
+            if services_config.recorders
             else []
         ),
         f"{become}install -m 0644 {bundle_dir}/systemd/*.service /etc/systemd/system/",

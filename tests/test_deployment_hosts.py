@@ -36,7 +36,7 @@ class DeploymentHostsTests(unittest.TestCase):
                     {
                         "name": "coinbase",
                         "binary": "coinbase_recorder",
-                        "instruments": "all",
+                        "instruments": ["COINBASE.MONUSD"],
                         "config_env": "COINBASE_MARKET_DATA_CONFIG",
                         "config_path": "/srv/algo-mm/crates/market_data/config/coinbase-market-data.json",
                     }
@@ -159,7 +159,7 @@ class DeploymentHostsTests(unittest.TestCase):
             {
                 "name": f"binance-{category}",
                 "binary": "binance_recorder",
-                "instruments": "all",
+                "instruments": ["BINANCE.BTCUSDT" if category == "spot" else "BINANCE.BTCUSDTP"],
                 "extra_env": {"BINANCE_CATEGORY": category},
             }
             for category in ("spot", "perp")
@@ -220,8 +220,6 @@ class DeploymentHostsTests(unittest.TestCase):
         )
         self.assertIn(copy, listed)
         self.assertLess(listed.index(copy), listed.index("systemctl restart"))
-        # With no files, the glob would match nothing and fail the install.
-        self.assertNotIn("recorded-instruments", install_command("all"))
 
     def test_host_config_rejects_the_renamed_enable_capture_services_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "renamed to enable_recorders"):

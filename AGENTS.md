@@ -102,11 +102,16 @@
   recording host: they are never registered in the segment index
   (`market_data_segments`), never uploaded, and never shown on the Data
   Dashboard.
-- Every recorder records only its recorded instruments. Filter the venue
-  config's markets with `recorded_instruments::select_recorded` where the
-  recorder loads its config (inside the reloaded path, for recorders that
-  refresh it), never in the loader replay shares. Each unit's list comes from
-  `instruments` in the production services config.
+- Every recorder records only its recorded instruments, from the file
+  `MARKET_DATA_RECORDED_INSTRUMENTS` names (each unit's `instruments` in the
+  production services config); there is no "all". Prefer the Hyperliquid
+  pattern: list the venue's native IDs, resolve each market's definition from
+  the venue at startup in `crates/venues`, name it by a checked-in rule, and
+  write the definition into each segment's header (`market_definition`) for
+  replay and the catalog to read. A venue still defined by a checked-in config
+  filters it with `recorded_instruments::select_recorded` where the recorder
+  loads its config (inside the reloaded path), never in the loader replay
+  shares.
 - Every `publisher_sequence` a recorder takes must reach the live stream. A
   recorder that numbers a message and then does not publish it leaves a hole
   the strategy reads as lost messages, which holds its feed invalid; publish

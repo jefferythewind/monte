@@ -794,6 +794,11 @@ mod tests {
             name,
             "BYBIT_MARKET_DATA_CONFIG",
             SPOT_AND_LINEAR,
+            match category {
+                Some("spot") => &["BYBIT.BTCUSDT"][..],
+                Some(_) => &["BYBIT.BTCUSDTP"],
+                None => &["BYBIT.BTCUSDT", "BYBIT.BTCUSDTP"],
+            },
             &[
                 ("BYBIT_SPOT_WS_URL", Some(&spot.url)),
                 ("BYBIT_LINEAR_WS_URL", Some(&linear.url)),

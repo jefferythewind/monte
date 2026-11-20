@@ -10,6 +10,7 @@ import unittest
 from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
 from algo_trading.signals import BookField, TradeAttrImpulse
 from tests.perpl_rpc_fixture import FIRST_BLOCK, LAST_OFFSET, START, rpc_server
+from tests.recorded_instruments_fixture import every_configured_instrument
 
 REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / 'tests/fixtures/perpl_book'
@@ -32,7 +33,7 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    END_BLOCK=str(FIRST_BLOCK+end_offset),
                    BATCH_BLOCKS=str(span), AVRO_CODEC='null',
                    MARKET_DATA_SEGMENT_SPOOL='none',
-                   MARKET_DATA_RECORDED_INSTRUMENTS='all',
+                   MARKET_DATA_RECORDED_INSTRUMENTS=every_configured_instrument(root, 'PERPL'),
                    # The fake RPC serves logs, not contract state, so the seed
                    # walk cannot run and there is no archive behind it. A real
                    # backfill refuses to start empty there; this recording

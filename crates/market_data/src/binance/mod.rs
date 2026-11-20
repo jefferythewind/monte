@@ -1112,6 +1112,7 @@ mod tests {
         crate::test_env::assert_reload_keeps_the_archive(
             "binance",
             &["BINANCE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+            "BINANCE.BTCUSDT",
             || Config::from_env().map(|config| config.data_dir),
         );
     }
@@ -1138,6 +1139,7 @@ mod tests {
             "binance_close",
             "BINANCE_MARKET_DATA_CONFIG",
             SPOT_AND_PERP,
+            &["BINANCE.BTCUSDT", "BINANCE.BTCUSDTP"],
             &[
                 ("BINANCE_SPOT_WS_URL", Some(&spot.url)),
                 ("BINANCE_USDM_WS_URL", Some(&usdm.url)),
@@ -1171,6 +1173,7 @@ mod tests {
             "binance_category",
             "BINANCE_MARKET_DATA_CONFIG",
             SPOT_AND_PERP,
+            &["BINANCE.BTCUSDT"],
             &[
                 ("BINANCE_SPOT_WS_URL", Some(&spot.url)),
                 ("BINANCE_USDM_WS_URL", Some(&usdm.url)),

@@ -49,8 +49,9 @@ class RecorderService:
     config_env: str | None = None
     config_path: str | None = None
     extra_env: dict[str, str] | None = None
-    # Recorded instruments: instrument IDs, or ("all",).
-    instruments: tuple[str, ...] = ("all",)
+    # Recorded instruments: instrument IDs, or native-ID objects for a
+    # recorder that resolves its own markets. Never empty once parsed.
+    instruments: tuple[Any, ...] = ()
 
     @property
     def unit_name(self) -> str:
@@ -191,14 +192,13 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
         path = systemd_dir / service.unit_name
         path.write_text(recorder_unit(config, service), encoding="utf-8")
         written.append(path)
-        if not recorded_instruments.records_all(service.instruments):
-            instruments_dir = output_dir / recorded_instruments.BUNDLE_DIR
-            instruments_dir.mkdir(parents=True, exist_ok=True)
-            instruments_path = instruments_dir / recorded_instruments.file_name(service.name)
-            instruments_path.write_text(
-                recorded_instruments.file_contents(service.instruments), encoding="utf-8"
-            )
-            written.append(instruments_path)
+        instruments_dir = output_dir / recorded_instruments.BUNDLE_DIR
+        instruments_dir.mkdir(parents=True, exist_ok=True)
+        instruments_path = instruments_dir / recorded_instruments.file_name(service.name)
+        instruments_path.write_text(
+            recorded_instruments.file_contents(service.instruments), encoding="utf-8"
+        )
+        written.append(instruments_path)
 
     written.extend(generate_spool_ingest(config, output_dir))
 
@@ -383,9 +383,7 @@ def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
         lines.append(f"Environment={service.config_env}={service.config_path}")
     lines.append(
         f"Environment={RECORDED_INSTRUMENTS_ENV}="
-        + recorded_instruments.env_value(
-            config.recorded_instruments_dir, service.name, service.instruments
-        )
+        + recorded_instruments.env_value(config.recorded_instruments_dir, service.name)
     )
     for key, value in sorted((service.extra_env or {}).items()):
         lines.append(f"Environment={key}={value}")
@@ -916,7 +914,7 @@ def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
         config_env=_optional_str(data.get("config_env")),
         config_path=_optional_str(data.get("config_path")),
         extra_env={str(key): str(value) for key, value in (extra_env or {}).items()},
-        instruments=parse_instruments(name, data.get("instruments")),
+        instruments=parse_instruments(name, binary, data.get("instruments")),
     )
 
 

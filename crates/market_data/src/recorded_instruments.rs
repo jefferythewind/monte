@@ -1,139 +1,130 @@
 //! The instruments a recorder records.
 //!
-//! A venue's checked-in market-data config defines every market replay can
-//! read. Which of them a host records is a local choice: the recorder unit
-//! sets [`RECORDED_INSTRUMENTS_ENV`] to the path of a JSON file listing the
-//! instrument IDs, and the recorder keeps only those markets. Recording every
-//! defined market takes an explicit [`ALL_INSTRUMENTS`] instead of a path, the
-//! same way `MARKET_DATA_SEGMENT_SPOOL=none` makes skipping the spool
-//! explicit, so a unit that forgot the list fails at startup instead of
-//! quietly recording everything.
+//! Which markets a host records is a local choice. The recorder unit sets
+//! [`RECORDED_INSTRUMENTS_ENV`] to the path of this recorder's recorded
+//! instruments file, `{"instruments": [...]}`, and the recorder records
+//! exactly those. There is no "everything": a recorder without the file fails
+//! at startup instead of recording whatever a checked-in config happens to
+//! list.
 //!
-//! The file is `{"instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"]}`.
+//! Most venues list instrument IDs, which must name markets their checked-in
+//! config defines (see [`select_recorded`]). A venue that resolves its own
+//! market definitions lists the venue's native IDs instead, such as
+//! Hyperliquid's `{"coin": "xyz:ANT"}`, and reads them with
+//! [`load_recorded`].
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use serde::Deserialize;
-use std::{collections::BTreeSet, env, fs, path::Path};
+use serde::{Deserialize, de::DeserializeOwned};
+use std::{collections::BTreeSet, env, fs, path::PathBuf};
 
-/// Path of this recorder's recorded instruments file, or [`ALL_INSTRUMENTS`].
+/// Path of this recorder's recorded instruments file.
 pub const RECORDED_INSTRUMENTS_ENV: &str = "MARKET_DATA_RECORDED_INSTRUMENTS";
-
-/// Record every market the venue config defines.
-pub const ALL_INSTRUMENTS: &str = "all";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum RecordedInstruments {
-    All,
-    Only(BTreeSet<String>),
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RecordedInstrumentsFile {
-    instruments: Vec<String>,
+struct RecordedInstrumentsFile<T> {
+    instruments: Vec<T>,
 }
 
-impl RecordedInstruments {
-    /// [`RECORDED_INSTRUMENTS_ENV`], which must be set: [`ALL_INSTRUMENTS`],
-    /// or the path of a recorded instruments file.
-    pub(crate) fn require() -> Result<Self> {
-        let value = env::var(RECORDED_INSTRUMENTS_ENV).map_err(|_| {
-            anyhow!(
-                "{RECORDED_INSTRUMENTS_ENV} is required: set it to the path of a JSON file \
-                 such as {{\"instruments\": [\"KURU2.MONUSDC\"]}}, or to `{ALL_INSTRUMENTS}` \
-                 to record every market the venue config defines."
-            )
-        })?;
-        let value = value.trim();
-        ensure!(
-            !value.is_empty(),
-            "{RECORDED_INSTRUMENTS_ENV} is blank: set it to the path of a recorded instruments \
-             file, or to `{ALL_INSTRUMENTS}`."
-        );
-        if value.eq_ignore_ascii_case(ALL_INSTRUMENTS) {
-            return Ok(Self::All);
-        }
-        Self::load(Path::new(value))
-    }
-
-    fn load(path: &Path) -> Result<Self> {
-        let raw = fs::read_to_string(path).with_context(|| {
-            format!(
-                "failed to read {RECORDED_INSTRUMENTS_ENV} file {}",
-                path.display()
-            )
-        })?;
-        Self::parse(&raw)
-            .with_context(|| format!("invalid {RECORDED_INSTRUMENTS_ENV} file {}", path.display()))
-    }
-
-    pub(crate) fn parse(json: &str) -> Result<Self> {
-        let file: RecordedInstrumentsFile = serde_json::from_str(json)?;
-        let mut instruments = BTreeSet::new();
-        for instrument in file.instruments {
-            ensure!(
-                !instrument.trim().is_empty() && instrument.trim() == instrument,
-                "invalid instrument ID {instrument:?}"
-            );
-            ensure!(
-                instruments.insert(instrument.clone()),
-                "instrument {instrument} is listed twice"
-            );
-        }
-        ensure!(
-            !instruments.is_empty(),
-            "the instruments list is empty: list the instrument IDs to record, or set \
-             {RECORDED_INSTRUMENTS_ENV} to `{ALL_INSTRUMENTS}`."
-        );
-        Ok(Self::Only(instruments))
-    }
-
-    /// The `markets` this recorder records, in config order. `venue` is the
-    /// instrument ID prefix, such as `KURU2`, and `instrument_symbol` gives a
-    /// market's symbol, the part after the dot. Naming an instrument the
-    /// config does not define, or another venue's, is an error: a typo would
-    /// otherwise record nothing for that instrument and look the same as a
-    /// quiet market.
-    pub(crate) fn select<T>(
-        &self,
-        venue: &str,
-        markets: Vec<T>,
-        instrument_symbol: impl Fn(&T) -> String,
-    ) -> Result<Vec<T>> {
-        let Self::Only(wanted) = self else {
-            return Ok(markets);
-        };
-        let mut found = BTreeSet::new();
-        let selected: Vec<T> = markets
-            .into_iter()
-            .filter(|market| {
-                let instrument = format!("{venue}.{}", instrument_symbol(market));
-                let keep = wanted.contains(&instrument);
-                if keep {
-                    found.insert(instrument);
-                }
-                keep
-            })
-            .collect();
-        let missing: Vec<&str> = wanted.difference(&found).map(String::as_str).collect();
-        if !missing.is_empty() {
-            bail!(
-                "{RECORDED_INSTRUMENTS_ENV} names instruments this {venue} recorder's config \
-                 does not define: {}",
-                missing.join(", ")
-            );
-        }
-        Ok(selected)
-    }
+/// Where [`RECORDED_INSTRUMENTS_ENV`] points, which must be set.
+pub(crate) fn recorded_instruments_path() -> Result<PathBuf> {
+    let value = env::var(RECORDED_INSTRUMENTS_ENV).map_err(|_| {
+        anyhow!(
+            "{RECORDED_INSTRUMENTS_ENV} is required: set it to the path of this recorder's \
+             recorded instruments file, such as {{\"instruments\": [\"KURU2.MONUSDC\"]}}."
+        )
+    })?;
+    let value = value.trim();
+    ensure!(
+        !value.is_empty(),
+        "{RECORDED_INSTRUMENTS_ENV} is blank: set it to the path of this recorder's recorded \
+         instruments file."
+    );
+    Ok(PathBuf::from(value))
 }
 
-/// [`RecordedInstruments::require`], then [`RecordedInstruments::select`].
+/// The entries of this recorder's recorded instruments file, which must list
+/// at least one.
+pub(crate) fn load_recorded<T: DeserializeOwned>() -> Result<Vec<T>> {
+    let path = recorded_instruments_path()?;
+    let raw = fs::read_to_string(&path).with_context(|| {
+        format!(
+            "failed to read {RECORDED_INSTRUMENTS_ENV} file {}",
+            path.display()
+        )
+    })?;
+    parse_recorded(&raw)
+        .with_context(|| format!("invalid {RECORDED_INSTRUMENTS_ENV} file {}", path.display()))
+}
+
+fn parse_recorded<T: DeserializeOwned>(json: &str) -> Result<Vec<T>> {
+    let file: RecordedInstrumentsFile<T> = serde_json::from_str(json)?;
+    ensure!(
+        !file.instruments.is_empty(),
+        "the instruments list is empty: list the instruments to record"
+    );
+    Ok(file.instruments)
+}
+
+/// Instrument IDs, each listed once.
+fn instrument_ids(entries: Vec<String>) -> Result<BTreeSet<String>> {
+    let mut instruments = BTreeSet::new();
+    for instrument in entries {
+        ensure!(
+            !instrument.trim().is_empty() && instrument.trim() == instrument,
+            "invalid instrument ID {instrument:?}"
+        );
+        ensure!(
+            instruments.insert(instrument.clone()),
+            "instrument {instrument} is listed twice"
+        );
+    }
+    Ok(instruments)
+}
+
+/// The `markets` this recorder records, in config order. `venue` is the
+/// instrument ID prefix, such as `KURU2`, and `instrument_symbol` gives a
+/// market's symbol, the part after the dot. Naming an instrument the config
+/// does not define, or another venue's, is an error: a typo would otherwise
+/// record nothing for that instrument and look the same as a quiet market.
+fn select<T>(
+    wanted: &BTreeSet<String>,
+    venue: &str,
+    markets: Vec<T>,
+    instrument_symbol: impl Fn(&T) -> String,
+) -> Result<Vec<T>> {
+    let mut found = BTreeSet::new();
+    let selected: Vec<T> = markets
+        .into_iter()
+        .filter(|market| {
+            let instrument = format!("{venue}.{}", instrument_symbol(market));
+            let keep = wanted.contains(&instrument);
+            if keep {
+                found.insert(instrument);
+            }
+            keep
+        })
+        .collect();
+    let missing: Vec<&str> = wanted.difference(&found).map(String::as_str).collect();
+    if !missing.is_empty() {
+        bail!(
+            "{RECORDED_INSTRUMENTS_ENV} names instruments this {venue} recorder's config \
+             does not define: {}",
+            missing.join(", ")
+        );
+    }
+    Ok(selected)
+}
+
+/// The `markets` of a venue config that this recorder's recorded instruments
+/// file names by instrument ID.
 pub(crate) fn select_recorded<T>(
     venue: &str,
     markets: Vec<T>,
     instrument_symbol: impl Fn(&T) -> String,
 ) -> Result<Vec<T>> {
-    RecordedInstruments::require()?.select(venue, markets, instrument_symbol)
+    let wanted = instrument_ids(load_recorded()?)?;
+    select(&wanted, venue, markets, instrument_symbol)
 }
 
 #[cfg(test)]
@@ -145,22 +136,22 @@ mod tests {
         vec!["MONUSDC", "ANTXUSDC", "WETHUSDC"]
     }
 
-    fn select(instruments: &[&str]) -> Result<Vec<&'static str>> {
-        let json = serde_json::json!({ "instruments": instruments }).to_string();
-        RecordedInstruments::parse(&json)?.select("KURU2", markets(), |market| market.to_string())
+    fn select_ids(instruments: &[&str]) -> Result<Vec<&'static str>> {
+        let wanted = instrument_ids(instruments.iter().map(|id| (*id).to_owned()).collect())?;
+        select(&wanted, "KURU2", markets(), |market| market.to_string())
     }
 
     #[test]
     fn a_list_keeps_its_markets_in_config_order() {
         assert_eq!(
-            select(&["KURU2.WETHUSDC", "KURU2.MONUSDC"]).unwrap(),
+            select_ids(&["KURU2.WETHUSDC", "KURU2.MONUSDC"]).unwrap(),
             vec!["MONUSDC", "WETHUSDC"]
         );
     }
 
     #[test]
     fn an_undefined_instrument_is_refused() {
-        let error = select(&["KURU2.MONUSDC", "KURU2.NOPEUSDC"]).unwrap_err();
+        let error = select_ids(&["KURU2.MONUSDC", "KURU2.NOPEUSDC"]).unwrap_err();
         assert!(
             format!("{error:#}").contains("KURU2.NOPEUSDC"),
             "unexpected error: {error:#}"
@@ -169,7 +160,7 @@ mod tests {
 
     #[test]
     fn another_venues_instrument_is_refused() {
-        let error = select(&["KURU2.MONUSDC", "HYPERLIQUID.MONUSDCP"]).unwrap_err();
+        let error = select_ids(&["KURU2.MONUSDC", "HYPERLIQUID.MONUSDCP"]).unwrap_err();
         assert!(
             format!("{error:#}").contains("HYPERLIQUID.MONUSDCP"),
             "unexpected error: {error:#}"
@@ -177,52 +168,53 @@ mod tests {
     }
 
     #[test]
+    fn there_is_no_all() {
+        let error = select_ids(&["all"]).unwrap_err();
+        assert!(format!("{error:#}").contains("all"), "{error:#}");
+    }
+
+    #[test]
     fn a_malformed_list_is_refused() {
         for json in [
             r#"{"instruments": []}"#,
-            r#"{"instruments": ["KURU2.MONUSDC", "KURU2.MONUSDC"]}"#,
-            r#"{"instruments": [" KURU2.MONUSDC"]}"#,
+            r#"{"instruments": "all"}"#,
             r#"{"instruments": "KURU2.MONUSDC"}"#,
             r#"{"instruments": ["KURU2.MONUSDC"], "extra": 1}"#,
             r#"["KURU2.MONUSDC"]"#,
         ] {
-            assert!(RecordedInstruments::parse(json).is_err(), "accepted {json}");
+            assert!(parse_recorded::<String>(json).is_err(), "accepted {json}");
+        }
+        for entries in [
+            vec!["KURU2.MONUSDC", "KURU2.MONUSDC"],
+            vec![" KURU2.MONUSDC"],
+        ] {
+            let entries = entries.into_iter().map(str::to_owned).collect();
+            assert!(instrument_ids(entries).is_err());
         }
     }
 
     #[test]
-    fn the_variable_names_all_or_a_file() {
+    fn the_variable_names_a_file() {
         let path =
             env::temp_dir().join(format!("recorded_instruments_{}.json", std::process::id()));
         fs::write(&path, r#"{"instruments": ["KURU2.MONUSDC"]}"#).unwrap();
         let path_text = path.to_string_lossy().into_owned();
-        for (value, expected) in [
-            ("all", Some(RecordedInstruments::All)),
-            (" ALL ", Some(RecordedInstruments::All)),
-            (
-                path_text.as_str(),
-                Some(RecordedInstruments::Only(BTreeSet::from([
-                    "KURU2.MONUSDC".to_string()
-                ]))),
-            ),
-            ("/nonexistent/recorded-instruments.json", None),
-            ("", None),
+        with_env(&[(RECORDED_INSTRUMENTS_ENV, Some(&path_text))], || {
+            assert_eq!(
+                load_recorded::<String>().unwrap(),
+                vec!["KURU2.MONUSDC".to_owned()]
+            );
+        });
+        for value in [
+            None,
+            Some(""),
+            Some("all"),
+            Some("/nonexistent/instruments.json"),
         ] {
-            with_env(&[(RECORDED_INSTRUMENTS_ENV, Some(value))], || {
-                assert_eq!(RecordedInstruments::require().ok(), expected, "{value:?}");
+            with_env(&[(RECORDED_INSTRUMENTS_ENV, value)], || {
+                assert!(load_recorded::<String>().is_err(), "{value:?}");
             });
         }
         let _ = fs::remove_file(path);
-    }
-
-    #[test]
-    fn an_unset_variable_is_refused() {
-        with_env(&[(RECORDED_INSTRUMENTS_ENV, None)], || {
-            let error = RecordedInstruments::require().unwrap_err();
-            assert!(
-                format!("{error:#}").contains("is required"),
-                "unexpected error: {error:#}"
-            );
-        });
     }
 }

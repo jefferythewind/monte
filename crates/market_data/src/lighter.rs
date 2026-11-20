@@ -853,6 +853,7 @@ mod tests {
         crate::test_env::assert_reload_keeps_the_archive(
             "lighter",
             &["LIGHTER_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+            "LIGHTER.MONUSDCP",
             || Config::from_env().map(|config| config.data_dir),
         );
     }

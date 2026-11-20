@@ -785,6 +785,7 @@ mod tests {
         crate::test_env::assert_reload_keeps_the_archive(
             "coinbase",
             &["COINBASE_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"],
+            "COINBASE.MONUSD",
             || Config::from_env().map(|config| config.data_dir),
         );
     }

@@ -4,6 +4,7 @@ use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{FeedBookLevel, TradeUpdate};
+use algo_mm_venues::hyperliquid::MarketDefinition;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
@@ -48,7 +49,7 @@ impl HyperliquidHistoricalSource {
         mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self.market_for_instrument(instrument)?;
+        let coin = self.coin_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
         let mut raw_events = Vec::new();
@@ -64,7 +65,7 @@ impl HyperliquidHistoricalSource {
         self.read_events(
             segments,
             market_data_root,
-            &market.coin,
+            &coin,
             start_ns_i64,
             end_ns_i64,
             instrument.as_str(),
@@ -117,13 +118,64 @@ impl HyperliquidHistoricalSource {
         Ok(())
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<HyperliquidMarketConfig> {
-        self.markets
+    /// The coin `instrument` is recorded under. A segment names its market in
+    /// its `market_definition` header, so a market any installation recorded
+    /// replays without a config entry; the checked-in config covers segments
+    /// recorded before the header existed.
+    fn coin_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<String> {
+        if let Some(market) = self
+            .markets
             .iter()
             .find(|market| market.instrument() == instrument.as_str())
-            .cloned()
-            .ok_or_else(|| anyhow!("no Hyperliquid market configured for instrument {instrument}"))
+        {
+            return Ok(market.coin.clone());
+        }
+        let events = market_data_root.join("hyperliquid").join("events");
+        let recorded = fs::read_dir(&events).ok().and_then(|partitions| {
+            partitions.flatten().find_map(|partition| {
+                let definition = recorded_definition(&first_avro_file(&partition.path())?)?;
+                (definition.instrument == instrument.as_str())
+                    .then(|| partition.file_name().to_string_lossy().into_owned())
+            })
+        });
+        recorded.ok_or_else(|| {
+            anyhow!(
+                "no Hyperliquid market configured or recorded under {} for instrument \
+                 {instrument}",
+                events.display()
+            )
+        })
     }
+}
+
+/// Any segment under `dir`.
+fn first_avro_file(dir: &Path) -> Option<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    entries.sort();
+    entries.into_iter().find_map(|path| {
+        if path.is_dir() {
+            first_avro_file(&path)
+        } else {
+            (path
+                .extension()
+                .is_some_and(|extension| extension == "avro"))
+            .then_some(path)
+        }
+    })
+}
+
+/// The `market_definition` header of the segment at `path`, if it has one.
+fn recorded_definition(path: &Path) -> Option<MarketDefinition> {
+    let reader = apache_avro::Reader::new(fs::File::open(path).ok()?).ok()?;
+    serde_json::from_slice(reader.user_metadata().get("market_definition")?).ok()
 }
 
 #[derive(Default, Deserialize)]
@@ -618,7 +670,7 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .coin_for_instrument(Path::new("/nonexistent"), &InstrumentId::from(instrument))
                     .is_ok(),
                 "{instrument} should be configured"
             );
@@ -634,14 +686,14 @@ mod tests {
             }],
         };
 
-        let market = source
-            .market_for_instrument(&InstrumentId::from("HYPERLIQUID.MONUSDCP"))
+        let root = Path::new("/nonexistent");
+        let coin = source
+            .coin_for_instrument(root, &InstrumentId::from("HYPERLIQUID.MONUSDCP"))
             .unwrap();
-        assert_eq!(market.coin, "MON");
-        assert_eq!(market.symbol, "MONUSDCP");
+        assert_eq!(coin, "MON");
         assert!(
             source
-                .market_for_instrument(&InstrumentId::from("HYPERLIQUID.MON"))
+                .coin_for_instrument(root, &InstrumentId::from("HYPERLIQUID.MON"))
                 .is_err()
         );
     }
