@@ -1,11 +1,16 @@
 pub mod binance;
 pub mod bybit;
+pub mod coinbase;
 pub mod crystal;
+pub mod databento;
 pub mod evm;
 pub mod hellotrade;
 pub mod hyperliquid;
+pub mod kraken;
 pub mod kuru;
 pub mod kuru2;
+pub mod lighter;
+mod market_names;
 mod market_rest;
 pub mod okx;
 pub mod perpl;
