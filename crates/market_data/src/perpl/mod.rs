@@ -124,9 +124,9 @@ type Hash32 = [u8; 32];
 /// which market held it back. The resume point is the oldest `last_position`
 /// across configured markets, so one market with a stale or degenerate
 /// snapshot decides it for all of them, and that is invisible from outside.
-pub fn explain_seed_from_env() -> Result<()> {
+pub async fn explain_seed_from_env() -> Result<()> {
     dotenv().ok();
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let root =
         PathBuf::from(std::env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
     println!("perpl seed report, root {}", root.display());
@@ -175,7 +175,7 @@ pub fn explain_seed_from_env() -> Result<()> {
 /// can gate on it.
 pub async fn verify_snapshots_from_env() -> Result<()> {
     dotenv().ok();
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let root =
         PathBuf::from(std::env::var("MARKET_DATA_ROOT").context("MARKET_DATA_ROOT is required")?);
     let samples = match std::env::var("PERPL_VERIFY_SAMPLES") {
@@ -225,7 +225,7 @@ pub async fn verify_snapshots_from_env() -> Result<()> {
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
-    let config = Config::from_env()?;
+    let config = Config::from_env().await?;
     let rpc = EvmRpcClient::new(
         config.http_rpc_url.clone(),
         Some(config.ws_rpc_url.clone()),
@@ -340,13 +340,16 @@ fn word_to_bool(word: &[u8]) -> Result<bool> {
 }
 
 /// The exchange's market ID (`perpId`, the native ID) for `instrument`, from
-/// the market list recording and replay share. Order entry trades the market
-/// the strategy's data comes from.
+/// the checked-in market list replay reads. Order entry trades the market the
+/// strategy's data comes from.
 pub fn market_id(instrument: &str) -> Option<u64> {
-    default_markets().into_iter().find_map(|market| {
-        let symbol = normalize_symbol(market.symbol.as_deref()?);
-        (format!("PERPL.{symbol}") == instrument).then_some(market.id?)
-    })
+    let config: PerplMarketDataConfigFile =
+        serde_json::from_str(include_str!("../../config/perpl-market-data.json"))
+            .expect("the checked-in Perpl config parses");
+    parse_markets(config)
+        .expect("the checked-in Perpl config is complete")
+        .into_iter()
+        .find_map(|market| (instrument_id(&market).as_str() == instrument).then_some(market.id))
 }
 
 fn normalize_symbol(symbol: &str) -> String {
@@ -355,3 +358,7 @@ fn normalize_symbol(symbol: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "recorder_tests.rs"]
+mod recorder_tests;

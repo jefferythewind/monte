@@ -57,6 +57,7 @@ fn market_key(market: &MarketConfig) -> MarketKey {
         dir: address_hex(&market.address),
         instrument: format!("KURU.{symbol}"),
         symbol,
+        definition: None,
     }
 }
 

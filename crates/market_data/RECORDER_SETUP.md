@@ -34,6 +34,7 @@ An independent recording can supply the missing data.
   - [Coinbase](#coinbase)
   - [HelloTrade](#hellotrade)
   - [Hyperliquid](#hyperliquid)
+  - [On-chain venues](#on-chain-venues)
   - [Kraken](#kraken)
   - [OKX](#okx)
 - [Build And Smoke Test](#build-and-smoke-test)
@@ -162,13 +163,16 @@ Checked-in canonical configs live under
 | Binance | `binance_recorder` | none; lists categories and symbols, see [Binance](#binance) | [config/binance-market-data.json](config/binance-market-data.json), for replaying older segments |
 | Bybit | `bybit_recorder` | none; lists categories and symbols, see [Bybit](#bybit) | [config/bybit-market-data.json](config/bybit-market-data.json), for replaying older segments |
 | Coinbase | `coinbase_recorder` | none; lists product IDs, see [Coinbase](#coinbase) | [config/coinbase-market-data.json](config/coinbase-market-data.json), for replaying older segments |
+| Crystal | `crystal_recorder` | none; lists market addresses, see [On-chain venues](#on-chain-venues) | [config/crystal-market-data.json](config/crystal-market-data.json), for replaying older segments |
 | Databento | `databento_recorder` | none; lists raw symbols, see [Databento](#databento) | [config/databento-market-data.json](config/databento-market-data.json), for replaying older segments |
-| Drake | `drake_recorder` | `DRAKE_MARKET_DATA_CONFIG` | [config/drake-market-data.json](config/drake-market-data.json) |
+| Drake | `drake_recorder` | none; lists market IDs, see [On-chain venues](#on-chain-venues) | [config/drake-market-data.json](config/drake-market-data.json), for replaying older segments |
 | HelloTrade | `hellotrade_recorder` | none; lists symbols, see [HelloTrade](#hellotrade) | [config/hellotrade-market-data.json](config/hellotrade-market-data.json), for replaying older segments |
 | Hyperliquid | `hyperliquid_recorder` | none; lists coins, see [Hyperliquid](#hyperliquid) | [config/hyperliquid-market-data.json](config/hyperliquid-market-data.json), for replaying older segments |
 | Kraken | `kraken_recorder` | none; lists pairs, see [Kraken](#kraken) | [config/kraken-market-data.json](config/kraken-market-data.json), for replaying older segments |
+| KURU2 | `kuru2_recorder` | none; lists market addresses, see [On-chain venues](#on-chain-venues) | [config/kuru2-market-data.json](config/kuru2-market-data.json), for replaying older segments |
 | Lighter | `lighter_recorder` | none; lists market indexes, see [Lighter](#lighter) | [config/lighter-market-data.json](config/lighter-market-data.json), for replaying older segments |
 | OKX | `okx_recorder` | none; lists instrument IDs, see [OKX](#okx) | [config/okx-market-data.json](config/okx-market-data.json), for replaying older segments |
+| Perpl | `perpl_recorder` | none; lists market IDs, see [On-chain venues](#on-chain-venues) | [config/perpl-market-data.json](config/perpl-market-data.json), for replaying older segments |
 
 ### Databento
 
@@ -578,6 +582,50 @@ Output:
 ```text
 MARKET_DATA_ROOT/hyperliquid/events/<coin>/YYYY/MM/DD/START_STOP.avro
 ```
+
+### On-chain venues
+
+KURU2, Crystal, Perpl, and Drake read no checked-in config. Each recorded
+instruments file lists the venue's native IDs, and nothing else:
+
+```json
+{"instruments": [{"market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D"}]}
+{"instruments": [{"market_id": 10}, {"market_id": 31}]}
+```
+
+KURU2 and Crystal take `market_address` (the OrderBook proxy, or the Crystal
+market); Perpl and Drake take `market_id` (the exchange's `perpId` or
+`instId`).
+
+- At startup the recorder reads each market's views on chain and refuses to
+  start on one the venue does not list, or on two the naming rule gives one
+  name. A bounded backfill reads them as of `START_BLOCK`, or as of
+  `END_BLOCK` for a market deployed inside the range; following the chain, at
+  the latest block. Drake also re-reads them whenever the file changes.
+- The instrument ID comes from the venue's naming rule in `crates/venues`,
+  never from the host:
+  - KURU2 and Crystal: base token symbol, quote token symbol (`XAUt0`/`USDC`
+    is `XAUT0USDC`). KURU2's zero base token, and the token Crystal's router
+    names in `weth()`, are the native token, `MON`.
+  - Perpl: base, collateral, `P`, without a relisting's version: `SOL_v2`
+    is `SOLAUSDP`. A paused perpetual is refused, so an asset's retired
+    listing never takes the name of its live one.
+  - Drake: the chain names no asset, so the asset each market ID trades is
+    listed in `ASSETS` in `crates/venues/src/drake.rs`; a new Drake market
+    needs a line there (and an `instrument-metadata.json` entry). The base
+    token's symbol must contain it. The name is `<ASSET>AUSDP`.
+- Every segment of every stream carries the market's definition as JSON
+  under `market_definition`: the native ID, kind, base and quote, and the
+  scales replay needs. Replay and the segment catalog read it, so a market
+  no checked-in config lists replays and registers. The checked-in configs
+  only cover segments recorded before the header existed.
+- Contract addresses are protocol constants with environment overrides:
+  `CRYSTAL_ROUTER_ADDRESS`, `PERPL_INSTANCE_ADDRESS`,
+  `DRAKE_TRADING_ADDRESS`, `DRAKE_COMMON_HELPER_ADDRESS`, and
+  `DRAKE_PLATFORM_MANAGER_ADDRESS`. Crystal's book walk limits default to 100
+  ticks and 100 levels (`CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`).
+- KURU2, Crystal, and Perpl quantities are in base units, so their
+  instruments need no `instrument-metadata.json` entry.
 
 ### Kraken
 

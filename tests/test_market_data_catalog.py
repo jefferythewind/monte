@@ -354,6 +354,45 @@ class MarketDataCatalogTests(unittest.TestCase):
                     self.assertEqual(stream, "events")
                     with self.assertRaises(UnresolvedMarketError):
                         classify_partition(prefix, MarketConfigIndex())
+    def test_onchain_markets_resolve_from_the_segment_header(self) -> None:
+        # Each on-chain recorder names a market by its address or ID on disk
+        # and writes the definition it resolved into every segment's header.
+        partitions = [
+            ("kuru2", "incremental", "0x1111111111111111111111111111111111111111", "KURU2", "FOOUSDC"),
+            ("crystal", "snapshot", "0x2222222222222222222222222222222222222222", "CRYSTAL", "FOOUSDC"),
+            ("perpl", "order_events", "120", "PERPL", "ARBAUSDP"),
+            ("drake", "orderbook_snapshots", "9", "DRAKE", "FOOAUSDP"),
+        ]
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market_data"
+            catalog_root = root / "catalog"
+            for venue, stream, native_id, exchange, symbol in partitions:
+                definition = json.dumps({"instrument": f"{exchange}.{symbol}"}).encode()
+                self._write_avro(
+                    market_data_root / venue / stream / native_id / "2026" / "06" / "02"
+                    / "100_200.avro",
+                    _avro_header({"market_definition": definition}),
+                )
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = main(
+                    [
+                        "build",
+                        "--market-data-root",
+                        str(market_data_root),
+                        "--catalog-root",
+                        str(catalog_root),
+                        "--no-default-configs",
+                    ]
+                )
+
+            self.assertEqual(rc, 0)
+            for _, _, _, exchange, symbol in partitions:
+                self.assertTrue(
+                    (catalog_root / exchange / symbol / "default" / "2026-06-02" / "manifest.json").exists(),
+                    f"{exchange}.{symbol}",
+                )
 
     def test_header_symbol_prefers_the_market_definition(self) -> None:
         with TemporaryDirectory() as tmp:

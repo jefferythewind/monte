@@ -49,6 +49,11 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
     }
     assert!(catalog.quantity_multiplier("OKX.NEWUSDTP").is_err());
+    // So do the on-chain venues that resolve their own markets, but Drake.
+    for instrument in ["KURU2.FOOUSDC", "CRYSTAL.FOOUSDC", "PERPL.FOOAUSDP"] {
+        assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
+    }
+    assert!(catalog.quantity_multiplier("DRAKE.FOOAUSDP").is_err());
 }
 
 #[test]

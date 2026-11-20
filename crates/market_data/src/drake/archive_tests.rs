@@ -13,6 +13,7 @@ use crate::onchain::source::LogSource;
 use crate::onchain::{BlockRef, MarketKey};
 use apache_avro::{Codec, Reader, types::Value as AvroValue};
 use serde_json::{Value as JsonValue, json};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 const FIXTURE: &str = "../../tests/fixtures/drake_archive";
@@ -124,30 +125,30 @@ fn fixture_path(name: &str) -> PathBuf {
 }
 
 /// The checked-in market list, with the book address the fake chain derives
-/// and the scales `prepare_markets` would resolve.
+/// and the scales resolution gives every Drake market.
 fn markets() -> Vec<MarketConfig> {
     let raw = fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/config/drake-market-data.json"
     ))
     .expect("the checked-in Drake config");
-    let config: DrakeMarketDataConfigFile =
-        serde_json::from_slice(&raw).expect("valid Drake config");
-    parse_market_specs(config.markets)
+    let config: JsonValue = serde_json::from_slice(&raw).expect("valid Drake config");
+    let scale = |value: u64| Scale::from_denominator(BigUint::from(value)).unwrap();
+    config["markets"]
+        .as_array()
         .expect("markets")
-        .into_iter()
-        .map(|spec| {
-            let scales = default_market_scales(spec.id)
-                .expect("scales")
-                .expect("every configured market has default scales");
+        .iter()
+        .map(|market| {
+            let id = market["id"].as_u64().expect("id");
             let mut order_book_address = [0u8; 20];
-            order_book_address[12..20].copy_from_slice(&(0x0b0000u64 + spec.id).to_be_bytes());
+            order_book_address[12..20].copy_from_slice(&(0x0b0000u64 + id).to_be_bytes());
             MarketConfig {
-                id: spec.id,
-                symbol: spec.symbol,
-                order_book_address: spec.order_book_address.unwrap_or(order_book_address),
-                price_scale: spec.price_scale.unwrap_or(scales.0),
-                size_scale: spec.size_scale.unwrap_or(scales.1),
+                id,
+                symbol: market["symbol"].as_str().expect("symbol").to_owned(),
+                order_book_address,
+                price_scale: scale(algo_mm_venues::drake::PRICE_SCALE),
+                size_scale: scale(algo_mm_venues::drake::SIZE_SCALE),
+                definition: None,
             }
         })
         .collect()

@@ -16,9 +16,11 @@ use crate::avro_files::discover_avro_files_at_or_before;
 use crate::replay::canonical_market_data_config_path;
 use crate::replay::continuation::ReplayContinuation;
 use crate::replay::onchain::{OnchainReplay, Seeded, load_packets};
+use crate::replay::recorded_markets::recorded_partition;
 use crate::replay::segments::Segments;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
+use algo_mm_venues::crystal::definition::MarketDefinition;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -108,6 +110,31 @@ impl CrystalHistoricalSource {
         })
     }
 
+    /// The market `instrument` names: from the checked-in config, which covers
+    /// segments recorded before definitions were written, else from the
+    /// definition in its segments' headers, so a market any installation
+    /// recorded replays without a config entry.
+    fn market(&self, root: &Path, instrument: &InstrumentId) -> Result<super::CrystalMarket> {
+        if let Some(market) = self
+            .config
+            .markets
+            .iter()
+            .find(|market| market.instrument() == instrument.as_str())
+        {
+            return Ok(market.clone());
+        }
+        let stream = root.join("crystal").join("incremental");
+        let (_, definition) = recorded_partition::<MarketDefinition>(&stream, instrument.as_str())
+            .with_context(|| {
+                format!(
+                    "no Crystal market configured or recorded under {} for instrument \
+                     {instrument}",
+                    stream.display()
+                )
+            })?;
+        super::CrystalMarket::from_definition(&definition, &super::WalkLimits::default())
+    }
+
     pub(crate) fn load_packets(
         &self,
         root: &Path,
@@ -118,15 +145,10 @@ impl CrystalHistoricalSource {
         continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] _profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market = self
-            .config
-            .markets
-            .iter()
-            .find(|m| m.instrument() == instrument.as_str())
-            .context("Crystal instrument is not configured")?;
+        let market = self.market(root, instrument)?;
         let venue = CrystalReplay {
-            market: market.clone(),
             address: market.address.to_ascii_lowercase(),
+            market,
         };
         load_packets(
             &venue,

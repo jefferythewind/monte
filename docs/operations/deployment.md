@@ -27,11 +27,11 @@ Each recorder entry lists the instruments that unit records under
 
 ```json
 {
-  "name": "kuru2",
-  "binary": "kuru2_recorder",
-  "config_env": "KURU2_MARKET_DATA_CONFIG",
-  "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
-  "instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"]
+  "name": "kraken",
+  "binary": "kraken_recorder",
+  "config_env": "KRAKEN_MARKET_DATA_CONFIG",
+  "config_path": "/srv/algo-mm/crates/market_data/config/kraken-market-data.json",
+  "instruments": ["KRAKEN.BTCUSD", "KRAKEN.ETHUSD"]
 }
 ```
 
@@ -40,6 +40,12 @@ Each recorder entry lists the instruments that unit records under
 - Most recorders list instrument IDs their checked-in venue config defines
   (see [Instruments](../reference/instruments.md)). The key is required and
   there is no "all": every unit lists exactly what it records.
+- KURU2 and Crystal list `{"market_address": "0x..."}`, and Perpl and Drake
+  `{"market_id": 10}`, with no `config_env` or `config_path`. Each recorder
+  resolves its markets on chain and names them by the checked-in rule; see
+  [On-chain venues](../../crates/market_data/RECORDER_SETUP.md#on-chain-venues).
+  A new Drake market still needs a commit, since the chain does not name its
+  asset.
 - Hyperliquid lists coins instead, and needs no `config_env` or
   `config_path`. The recorder looks each coin up on the venue and names it by
   the checked-in rule, so a new listing needs no commit:
@@ -76,11 +82,9 @@ Each recorder entry lists the instruments that unit records under
   and the unit sets `MARKET_DATA_RECORDED_INSTRUMENTS` to that file's path.
   The recorder checks the list again at startup. The variable is never written to the
   shared environment file, which would override every unit's.
-- Changing the list takes a regenerate and, except for the venues that list
-  native IDs and refresh (Hyperliquid, Binance, Bybit, OKX, Coinbase, Kraken,
-  and Lighter, which pick up their file's changes), a restart of that unit.
-  For the venues that list instrument IDs, recording a market their config
-  does not define yet still needs a config change.
+- Changing the list takes a regenerate and, except for the recorders that
+  pick up their file's changes (Hyperliquid, Binance, Bybit, OKX, Coinbase,
+  Kraken, Lighter, and Drake), a restart of that unit.
 
 The generated bundle can include:
 

@@ -30,8 +30,12 @@ struct MetadataFile {
 /// record only spot products (Kraken's resolver refuses a pair whose `lot` is
 /// not `unit`), Lighter's resolver refuses a market whose size `multiplier`
 /// is not 1, HelloTrade's refuses an instrument carrying a contract size, and
-/// Databento's records only US equity datasets, which size in shares. OKX is
-/// not here: a swap's sizes are contracts (`ctVal`).
+/// Databento's records only US equity datasets, which size in shares. KURU2
+/// and Crystal decode a size by the base token's own precision
+/// (`size_precision`, `10^base_decimals`), and Perpl by the perpetual's lot
+/// decimals, which count the asset. Not listed: OKX, whose swap sizes are
+/// contracts (`ctVal`), and Drake, whose size scale is a fixed constant the
+/// chain does not confirm; their markets keep their entries.
 const BASE_UNIT_VENUES: &[&str] = &[
     algo_mm_venues::hyperliquid::VENUE,
     algo_mm_venues::binance::VENUE,
@@ -41,6 +45,9 @@ const BASE_UNIT_VENUES: &[&str] = &[
     algo_mm_venues::lighter::VENUE,
     algo_mm_venues::hellotrade::market::VENUE,
     algo_mm_venues::databento::VENUE,
+    algo_mm_venues::kuru2::definition::VENUE,
+    algo_mm_venues::crystal::definition::VENUE,
+    algo_mm_venues::perpl::definition::VENUE,
 ];
 
 impl InstrumentMetadataCatalog {

@@ -11,6 +11,7 @@ use crate::avro_files::{
     discover_avro_files, ensure_avro_files_cover_start, ensure_partition_covers_end,
 };
 use crate::replay::continuation::ReplayContinuation;
+use crate::replay::recorded_markets::recorded_partition;
 use crate::replay::segments::Segments;
 use crate::replay::{
     ChainPosition, canonical_market_data_config_path, collect_packets, is_after_seed_position,
@@ -52,6 +53,33 @@ impl PerplHistoricalSource {
         })
     }
 
+    /// The market `instrument` names: from the checked-in config, which covers
+    /// segments recorded before definitions were written, else from the
+    /// definition in its segments' headers, so a market any installation
+    /// recorded replays without a config entry.
+    fn market(&self, market_data_root: &Path, instrument: &InstrumentId) -> Result<MarketConfig> {
+        if let Some(market) = self
+            .markets
+            .iter()
+            .find(|market| instrument_id(market).as_str() == instrument.as_str())
+        {
+            return Ok(market.clone());
+        }
+        let stream = market_data_root
+            .join(PERPL_DATA_DIR_NAME)
+            .join("order_events");
+        let (_, definition) = recorded_partition::<
+            algo_mm_venues::perpl::definition::MarketDefinition,
+        >(&stream, instrument.as_str())
+        .ok_or_else(|| {
+            anyhow!(
+                "no Perpl market configured or recorded under {} for instrument {instrument}",
+                stream.display()
+            )
+        })?;
+        Ok(MarketConfig::from_definition(&definition))
+    }
+
     pub(crate) fn load_packets(
         &self,
         market_data_root: &Path,
@@ -63,11 +91,7 @@ impl PerplHistoricalSource {
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-        let config = self
-            .markets
-            .iter()
-            .find(|market| instrument_id(market).as_str() == instrument.as_str())
-            .ok_or_else(|| anyhow!("no Perpl market configured for instrument {instrument}"))?;
+        let config = &self.market(market_data_root, instrument)?;
         let start_ns = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns = i64::try_from(end_ns).context("end_ts exceeds i64")?;
 

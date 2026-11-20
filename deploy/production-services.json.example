@@ -237,11 +237,13 @@
     {
       "name": "kuru2",
       "binary": "kuru2_recorder",
-      "config_env": "KURU2_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
       "instruments": [
-        "KURU2.MONUSDC",
-        "KURU2.ANTXUSDC"
+        {
+          "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D"
+        },
+        {
+          "market_address": "0xf2f7aa2d909af0791cb32e1fabae84aa3ffd834a"
+        }
       ],
       "extra_env": {
         "START_BLOCK": "113639000",
@@ -252,11 +254,13 @@
     {
       "name": "perpl",
       "binary": "perpl_recorder",
-      "config_env": "PERPL_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/perpl-market-data.json",
       "instruments": [
-        "PERPL.MONAUSDP",
-        "PERPL.BTCAUSDP"
+        {
+          "market_id": 10
+        },
+        {
+          "market_id": 1
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
@@ -265,11 +269,13 @@
     {
       "name": "drake",
       "binary": "drake_recorder",
-      "config_env": "DRAKE_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/drake-market-data.json",
       "instruments": [
-        "DRAKE.MONAUSDP",
-        "DRAKE.BTCAUSDP"
+        {
+          "market_id": 4
+        },
+        {
+          "market_id": 1
+        }
       ],
       "extra_env": {
         "SEGMENT_SECONDS": "900"
@@ -278,10 +284,10 @@
     {
       "name": "crystal",
       "binary": "crystal_recorder",
-      "config_env": "CRYSTAL_MARKET_DATA_CONFIG",
-      "config_path": "/srv/algo-mm/crates/market_data/config/crystal-market-data.json",
       "instruments": [
-        "CRYSTAL.MONUSDC"
+        {
+          "market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc"
+        }
       ],
       "extra_env": {
         "FOLLOW": "true",

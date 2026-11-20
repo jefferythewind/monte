@@ -10,8 +10,9 @@ it, so the choice is always explicit and local to the host.
 Most recorders list instrument IDs their checked-in venue config defines. A
 recorder that resolves its own market definitions lists the venue's native
 IDs instead, and names the market itself: Hyperliquid takes
-``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, and Binance and
-Bybit, whose symbols repeat across spot and perpetuals,
+``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, KURU2 and Crystal
+``{"market_address": "0x..."}``, Perpl and Drake ``{"market_id": 10}``, and
+Binance and Bybit, whose symbols repeat across spot and perpetuals,
 ``{"category": "spot", "symbol": "BTCUSDT"}``.
 """
 
@@ -42,6 +43,10 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "databento_recorder": {"raw_symbol": str},
     # A strategy's HelloTrade venue block names the same symbol `native_id`.
     "hellotrade_recorder": {"native_id": str},
+    "kuru2_recorder": {"market_address": str},
+    "crystal_recorder": {"market_address": str},
+    "perpl_recorder": {"market_id": int},
+    "drake_recorder": {"market_id": int},
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a
@@ -71,7 +76,7 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
     in ``NATIVE_ID_RECORDERS``, objects naming the venue's own IDs."""
     native_keys = NATIVE_ID_RECORDERS.get(binary)
     entry_shape = _entry_shape(native_keys) if native_keys else None
-    example = f"[{entry_shape}]" if entry_shape else '["KURU2.MONUSDC"]'
+    example = f"[{entry_shape}]" if entry_shape else '["VENUE.SYMBOL"]'
     if not isinstance(value, list) or not value:
         raise ValueError(
             f"recorder {name}: instruments is required and must be a non-empty list, "

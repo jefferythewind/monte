@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -137,10 +138,16 @@ class MarketDataBackfillTests(unittest.TestCase):
                     "perpl_recorder",
                 ),
             )
-            self.assertEqual(plan.writer_env["PERPL_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/perpl-market-data.json")
+            # The recorder resolves the markets the caller's recorded
+            # instruments file lists, and reads no checked-in config.
+            self.assertNotIn("PERPL_MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertIsNone(plan.config_path)
             self.assertNotIn("FOLLOW", plan.writer_env)
+            with self.assertRaisesRegex(ValueError, "reads no market config"):
+                build_backfill_plan(replace(request, config_path=Path("perpl.json")))
 
-    def test_drake_plan_uses_drake_writer_and_config_env(self) -> None:
+    def test_drake_plan_uses_drake_writer_without_a_config(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             request = BackfillRequest(
@@ -169,8 +176,9 @@ class MarketDataBackfillTests(unittest.TestCase):
                     "drake_recorder",
                 ),
             )
-            self.assertEqual(plan.writer_env["DRAKE_MARKET_DATA_CONFIG"], "/repo/crates/market_data/config/drake-market-data.json")
-            self.assertEqual(plan.writer_env["MARKET_DATA_CONFIG"], plan.writer_env["DRAKE_MARKET_DATA_CONFIG"])
+            self.assertNotIn("DRAKE_MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
+            self.assertIsNone(plan.to_dict()["config_path"])
             self.assertNotIn("FOLLOW", plan.writer_env)
 
     def test_databento_plan_uses_timestamp_only_backfill(self) -> None:

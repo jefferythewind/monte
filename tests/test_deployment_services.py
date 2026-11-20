@@ -321,6 +321,26 @@ class DeploymentServicesTests(unittest.TestCase):
                     ],
                 }
             )
+    def test_onchain_recorders_list_market_addresses_or_ids(self) -> None:
+        for binary, good, bad in (
+            ("kuru2_recorder", {"market_address": "0xc9de"}, {"market_id": 1}),
+            ("crystal_recorder", {"market_address": "0x39fa"}, {"market_address": ""}),
+            ("perpl_recorder", {"market_id": 10}, {"market_id": "10"}),
+            ("drake_recorder", {"market_id": 4}, {"market_id": True}),
+        ):
+            recorder = {"name": "chain", "binary": binary}
+            for instruments in (["CHAIN.MONUSDC"], [bad], [good, good], [{**good, "symbol": "X"}]):
+                with self.assertRaisesRegex(ValueError, "recorder chain: .*instrument"):
+                    DeploymentConfig.from_dict(
+                        {
+                            "repo_path": "/srv/algo-mm",
+                            "recorders": [{**recorder, "instruments": instruments}],
+                        }
+                    )
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "recorders": [{**recorder, "instruments": [good]}]}
+            )
+            self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
 
     def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
         with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):
@@ -346,7 +366,7 @@ class DeploymentServicesTests(unittest.TestCase):
                     {
                         "name": "kuru2",
                         "binary": "kuru2_recorder",
-                        "instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"],
+                        "instruments": [{"market_address": "0xc9de"}, {"market_address": "0xf2f7"}],
                     },
                     {
                         "name": "coinbase",
@@ -375,7 +395,7 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn(instruments_dir / "kuru2.json", written)
             self.assertEqual(
                 json.loads((instruments_dir / "kuru2.json").read_text(encoding="utf-8")),
-                {"instruments": ["KURU2.MONUSDC", "KURU2.ANTXUSDC"]},
+                {"instruments": [{"market_address": "0xc9de"}, {"market_address": "0xf2f7"}]},
             )
             self.assertEqual(
                 sorted(path.name for path in instruments_dir.iterdir()),
@@ -388,11 +408,11 @@ class DeploymentServicesTests(unittest.TestCase):
                 "repo_path": "/srv/algo-mm",
                 "recorders": [
                     {
-                        "name": "kuru2",
-                        "binary": "kuru2_recorder",
-                        "config_env": "KURU2_MARKET_DATA_CONFIG",
-                        "config_path": "/srv/algo-mm/crates/market_data/config/kuru2-market-data.json",
-                        "instruments": ["KURU2.MONUSDC", "COINBASE.MONUSD"],
+                        "name": "kuru",
+                        "binary": "kuru_recorder",
+                        "config_env": "KURU_MARKET_DATA_CONFIG",
+                        "config_path": "/srv/algo-mm/crates/market_data/config/kuru-market-data.json",
+                        "instruments": ["KURU.MONUSDC", "COINBASE.MONUSD"],
                     },
                 ],
             }
@@ -402,7 +422,7 @@ class DeploymentServicesTests(unittest.TestCase):
 
         self.assertEqual(
             errors,
-            ["kuru2: kuru2-market-data.json defines no instrument COINBASE.MONUSD"],
+            ["kuru: kuru-market-data.json defines no instrument COINBASE.MONUSD"],
         )
 
     def test_category_recorders_list_their_venues_own_ids(self) -> None:

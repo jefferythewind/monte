@@ -40,10 +40,13 @@ Recorder binaries live under `crates/market_data_recorder/src/bin` and
 `--exchange crystal`; Crystal uses its own recorder.
 
 Every recorder, backfilling or not, requires `MARKET_DATA_RECORDED_INSTRUMENTS`:
-the path of a JSON file such as `{"instruments": ["KURU2.MONUSDC"]}` listing
-instrument IDs the venue config defines, or for Databento, raw symbols:
-`{"instruments": [{"raw_symbol": "SPY"}]}`. There is no "all". `backfill.py`
-passes its own environment through to the recorder, so set it there.
+the path of a JSON file listing the markets to record. Every recorder but
+KURU's lists native IDs: Databento `{"instruments": [{"raw_symbol": "SPY"}]}`,
+Perpl and Drake `{"instruments": [{"market_id": 10}]}`, KURU2 and Crystal
+`{"instruments": [{"market_address": "0x..."}]}`. They read no market config,
+so `backfill.py` passes Perpl and Drake none and refuses `--config` for them.
+There is no "all". `backfill.py` passes its own environment through to the
+recorder, so set it there.
 
 ## Common Flow
 
@@ -370,7 +373,9 @@ hash (EIP-1898) and `eth_getLogs`.
 Bounded backfill:
 
 ```sh
-CRYSTAL_MARKET_DATA_CONFIG=crates/market_data/config/crystal-market-data.json \
+echo '{"instruments": [{"market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc"}]}' \
+  > /tmp/crystal-instruments.json
+MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/crystal-instruments.json \
 RPC_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
 START_BLOCK=100000 END_BLOCK=199999 \

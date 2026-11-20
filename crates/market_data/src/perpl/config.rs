@@ -1,5 +1,8 @@
 use super::*;
-use crate::recorded_instruments::select_recorded;
+use crate::onchain::resolve::{ResolveAt, listed_once};
+use crate::recorded_instruments::load_recorded;
+use algo_mm_venues::evm::market_definition::ensure_distinct_names;
+use algo_mm_venues::perpl::definition::{self, MarketDefinition};
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -17,15 +20,15 @@ pub(super) struct Config {
 }
 
 impl Config {
-    pub(super) fn from_env() -> Result<Self> {
-        let config_file = PerplMarketDataConfigFile::load_from_env()?;
+    /// The recorder's settings, with the definition of every market its
+    /// recorded instruments file lists, resolved on the exchange.
+    pub(super) async fn from_env() -> Result<Self> {
         let http_rpc_url = env_var_any(&["RPC_URL", "HTTP_RPC_URL"])
             .unwrap_or_else(|| "https://rpc.monad.xyz".to_string());
         let ws_rpc_url = env_var_any(&["RPC_WEBSOCKET_URL", "WS_RPC_URL", "ws_rpc_url"])
             .unwrap_or_else(|| "wss://rpc.monad.xyz".to_string());
         let clickhouse_url = env::var("CLICKHOUSE_URL").ok();
         let instance_address = env_var_any(&["PERPL_INSTANCE_ADDRESS", "INSTANCE_ADDRESS"])
-            .or(config_file.instance_address.clone())
             .unwrap_or_else(|| DEFAULT_INSTANCE_ADDRESS.to_string());
         let end_block = env::var("END_BLOCK")
             .ok()
@@ -48,9 +51,8 @@ impl Config {
             .transpose()
             .context("invalid RPC_TIMEOUT_SECS")?
             .unwrap_or(30);
-        let markets = select_recorded("PERPL", parse_markets(config_file)?, |market| {
-            market.symbol.to_ascii_uppercase()
-        })?;
+        let rpc = EvmRpcClient::new(http_rpc_url.clone(), None, rpc_timeout_secs)?;
+        let markets = resolve_markets(&rpc, &instance_address, ResolveAt::from_env()?).await?;
         let config = Self {
             http_rpc_url,
             ws_rpc_url,
@@ -79,35 +81,101 @@ impl Config {
     }
 }
 
+/// One entry of the recorded instruments file: a market ID (`perpId`). The
+/// instrument ID comes from the naming rule in
+/// `algo_mm_venues::perpl::definition`, never from the host.
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct RecordedMarket {
+    market_id: u64,
+}
+
+/// The markets the recorded instruments file lists, resolved on the exchange
+/// at `exchange` as of `at`.
+async fn resolve_markets(
+    rpc: &EvmRpcClient,
+    exchange: &str,
+    at: ResolveAt,
+) -> Result<Vec<MarketConfig>> {
+    let ids = listed_once(
+        "Perpl market ID",
+        load_recorded::<RecordedMarket>()?
+            .into_iter()
+            .map(|entry| entry.market_id)
+            .collect(),
+    )?;
+    let collateral = at
+        .resolve(rpc, "the Perpl collateral token", move |views| async move {
+            definition::fetch_collateral(&views, exchange).await
+        })
+        .await?;
+    let mut definitions: Vec<MarketDefinition> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let collateral = collateral.as_str();
+        definitions.push(
+            at.resolve(
+                rpc,
+                &format!("Perpl market {id}"),
+                move |views| async move {
+                    definition::fetch_definition(&views, exchange, collateral, id).await
+                },
+            )
+            .await?,
+        );
+    }
+    ensure_distinct_names(
+        definition::VENUE,
+        definitions.iter().map(|definition| {
+            (
+                definition.instrument.as_str(),
+                definition.market_id.to_string(),
+            )
+        }),
+    )
+    .map_err(|error| anyhow!(error))?;
+    definitions
+        .iter()
+        .map(|definition| {
+            let mut market = MarketConfig::from_definition(definition);
+            market.definition = Some(
+                serde_json::to_string(definition).context("failed to encode a Perpl definition")?,
+            );
+            Ok(market)
+        })
+        .collect()
+}
+
 #[derive(Clone)]
 pub(super) struct MarketConfig {
     pub(super) id: u64,
     pub(super) symbol: String,
     pub(super) price_decimals: u32,
     pub(super) size_decimals: u32,
+    /// The resolved definition as JSON, for recorded segments' headers;
+    /// `None` for a market read from the checked-in config.
+    pub(super) definition: Option<String>,
+}
+
+impl MarketConfig {
+    /// The market a resolved definition describes.
+    pub(super) fn from_definition(definition: &MarketDefinition) -> Self {
+        Self {
+            id: definition.market_id,
+            symbol: definition.symbol().to_owned(),
+            price_decimals: definition.price_decimals,
+            size_decimals: definition.size_decimals,
+            definition: None,
+        }
+    }
 }
 
 #[derive(Clone, Deserialize)]
 pub(super) struct PerplMarketDataConfigFile {
-    #[serde(default, alias = "instanceAddress")]
-    instance_address: Option<String>,
     #[serde(default)]
     pub(super) markets: Vec<PerplMarketDataConfigMarket>,
 }
 
 impl PerplMarketDataConfigFile {
-    fn load_from_env() -> Result<Self> {
-        let Some(path) =
-            env_var_any(&["PERPL_MARKET_DATA_CONFIG", "MARKET_DATA_CONFIG"]).map(PathBuf::from)
-        else {
-            return Ok(Self {
-                instance_address: Some(DEFAULT_INSTANCE_ADDRESS.to_string()),
-                markets: default_markets(),
-            });
-        };
-        Self::load(&path)
-    }
-
     pub(super) fn load(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
@@ -145,110 +213,8 @@ pub(super) fn parse_markets(config: PerplMarketDataConfigFile) -> Result<Vec<Mar
                 size_decimals: market
                     .size_decimals
                     .with_context(|| format!("Perpl market {id} missing size_decimals"))?,
+                definition: None,
             })
         })
         .collect()
-}
-
-pub(super) fn default_markets() -> Vec<PerplMarketDataConfigMarket> {
-    vec![
-        PerplMarketDataConfigMarket {
-            id: Some(1),
-            symbol: Some("BTCAUSDP".to_string()),
-            price_decimals: Some(1),
-            size_decimals: Some(5),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(10),
-            symbol: Some("MONAUSDP".to_string()),
-            price_decimals: Some(6),
-            size_decimals: Some(0),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(20),
-            symbol: Some("ETHAUSDP".to_string()),
-            price_decimals: Some(2),
-            size_decimals: Some(3),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(31),
-            symbol: Some("SOLAUSDP".to_string()),
-            price_decimals: Some(3),
-            size_decimals: Some(3),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(40),
-            symbol: Some("HYPEAUSDP".to_string()),
-            price_decimals: Some(4),
-            size_decimals: Some(2),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(50),
-            symbol: Some("ZECAUSDP".to_string()),
-            price_decimals: Some(2),
-            size_decimals: Some(4),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(60),
-            symbol: Some("LITAUSDP".to_string()),
-            price_decimals: Some(5),
-            size_decimals: Some(1),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(90),
-            symbol: Some("PUMPAUSDP".to_string()),
-            price_decimals: Some(6),
-            size_decimals: Some(0),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(70),
-            symbol: Some("VVVAUSDP".to_string()),
-            price_decimals: Some(4),
-            size_decimals: Some(2),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(100),
-            symbol: Some("NEARAUSDP".to_string()),
-            price_decimals: Some(4),
-            size_decimals: Some(2),
-        },
-        PerplMarketDataConfigMarket {
-            id: Some(110),
-            symbol: Some("UNIAUSDP".to_string()),
-            price_decimals: Some(4),
-            size_decimals: Some(2),
-        },
-    ]
-}
-
-#[cfg(test)]
-mod recorded_instruments_tests {
-    use super::*;
-
-    /// Every checked-in PERPL market is selectable by its instrument ID.
-    #[test]
-    fn every_configured_instrument_is_selectable() {
-        let instruments = [
-            "PERPL.BTCAUSDP",
-            "PERPL.ETHAUSDP",
-            "PERPL.HYPEAUSDP",
-            "PERPL.LITAUSDP",
-            "PERPL.MONAUSDP",
-            "PERPL.NEARAUSDP",
-            "PERPL.PUMPAUSDP",
-            "PERPL.SOLAUSDP",
-            "PERPL.UNIAUSDP",
-            "PERPL.VVVAUSDP",
-            "PERPL.ZECAUSDP",
-        ];
-        crate::test_env::with_recorded_instruments(
-            "PERPL_MARKET_DATA_CONFIG",
-            "perpl",
-            &instruments,
-            || {
-                let config = Config::from_env().expect("every instrument ID is defined");
-                assert_eq!(config.markets.len(), instruments.len());
-            },
-        );
-    }
 }

@@ -31,8 +31,10 @@ BACKFILL_PACKAGE = "algo-mm-market-data-backfill"
 class ExchangeBackfillDefinition:
     exchange: str
     binary: str
-    config_env: str
-    default_config_path: str
+    # The checked-in market config the recorder reads, or None for a recorder
+    # that resolves the markets its recorded instruments file lists.
+    config_env: str | None
+    default_config_path: str | None
     data_subdir: str
     extra_env: dict[str, str]
     block_based: bool = True
@@ -65,16 +67,16 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
     "perpl": ExchangeBackfillDefinition(
         exchange="perpl",
         binary="perpl_recorder",
-        config_env="PERPL_MARKET_DATA_CONFIG",
-        default_config_path="crates/market_data/config/perpl-market-data.json",
+        config_env=None,
+        default_config_path=None,
         data_subdir="perpl",
         extra_env={},
     ),
     "drake": ExchangeBackfillDefinition(
         exchange="drake",
         binary="drake_recorder",
-        config_env="DRAKE_MARKET_DATA_CONFIG",
-        default_config_path="crates/market_data/config/drake-market-data.json",
+        config_env=None,
+        default_config_path=None,
         data_subdir="drake",
         extra_env={},
     ),
@@ -154,7 +156,7 @@ class BackfillPlan:
     run_root: Path
     staging_market_data_root: Path
     checkpoint_path: Path
-    config_path: Path
+    config_path: Path | None
     replay_start_block: int | None
     end_block: int | None
     writer_command: tuple[str, ...]
@@ -170,7 +172,7 @@ class BackfillPlan:
             "target_market_data_root": str(self.request.market_data_root),
             "staging_market_data_root": str(self.staging_market_data_root),
             "checkpoint_path": str(self.checkpoint_path),
-            "config_path": str(self.config_path),
+            "config_path": None if self.config_path is None else str(self.config_path),
             "replay_start_block": self.replay_start_block,
             "end_block": self.end_block,
             "writer_command": list(self.writer_command),
@@ -553,7 +555,7 @@ def _writer_env(
     *,
     request: BackfillRequest,
     definition: ExchangeBackfillDefinition,
-    config_path: Path,
+    config_path: Path | None,
     checkpoint_path: Path,
     staging_market_data_root: Path,
     replay_start_block: int | None,
@@ -561,11 +563,12 @@ def _writer_env(
 ) -> dict[str, str]:
     env = {
         "MARKET_DATA_ROOT": str(staging_market_data_root),
-        "MARKET_DATA_CONFIG": str(config_path),
-        definition.config_env: str(config_path),
         "WRITE_START_NS": str(request.write_start_ns),
         "WRITE_END_NS": str(request.write_end_ns),
     }
+    if definition.config_env is not None and config_path is not None:
+        env["MARKET_DATA_CONFIG"] = str(config_path)
+        env[definition.config_env] = str(config_path)
     if definition.block_based:
         if end_block is None:
             raise ValueError("block-based backfill requires end_block")
@@ -587,7 +590,14 @@ def _resolve_config_path(
     config_path: Path | None,
     definition: ExchangeBackfillDefinition,
     repo_root: Path,
-) -> Path:
+) -> Path | None:
+    if definition.default_config_path is None:
+        if config_path is not None:
+            raise ValueError(
+                f"{definition.binary} reads no market config: list its markets in the "
+                "MARKET_DATA_RECORDED_INSTRUMENTS file instead"
+            )
+        return None
     path = config_path or Path(definition.default_config_path)
     if not path.is_absolute():
         path = repo_root / path

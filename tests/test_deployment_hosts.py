@@ -213,7 +213,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 if action.description == "generate and install systemd services"
             )
 
-        listed = install_command(["KURU2.MONUSDC"])
+        listed = install_command([{"market_address": "0xc9de"}])
         copy = (
             "install -m 0644 /tmp/algo-mm-production-services/etc/recorded-instruments/*.json "
             "/etc/algo-mm/recorded-instruments/"

@@ -12,6 +12,7 @@ fn mon() -> MarketConfig {
         symbol: "MONAUSDP".to_string(),
         price_decimals: 6,
         size_decimals: 0,
+        definition: None,
     }
 }
 

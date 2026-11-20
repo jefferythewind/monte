@@ -173,6 +173,7 @@ async fn engine_row_throughput() {
                 instrument: format!("BENCH.M{n}"),
                 symbol: format!("M{n}"),
                 dir,
+                definition: None,
             }
         })
         .collect();
@@ -297,6 +298,7 @@ async fn round_trips(expiry_every: Option<u64>) -> (usize, usize) {
             instrument: format!("BENCH.M{n}"),
             symbol: format!("M{n}"),
             dir: format!("0x{:040x}", 0x1111_1111u64 + n as u64),
+            definition: None,
         })
         .collect();
     let settings = EngineSettings {

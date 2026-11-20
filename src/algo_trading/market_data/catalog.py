@@ -323,7 +323,8 @@ def classify_partition(
     exchange = prefix[0].lower()
     if exchange == "crystal" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:
         address = _normalize_address(prefix[2])
-        instrument = config_index.resolve("crystal", address, config_index.crystal_by_address.get(address))
+        symbol = config_index.crystal_by_address.get(address) or header_symbol(segment_path)
+        instrument = config_index.resolve("crystal", address, symbol)
         return _key("CRYSTAL", instrument), prefix[1]
 
     if exchange == "coinbase" and len(prefix) >= 3 and prefix[1] == "events":
@@ -377,7 +378,8 @@ def classify_partition(
 
     if exchange == "kuru2" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:
         address = _normalize_address(prefix[2])
-        instrument = config_index.resolve("kuru2", address, config_index.kuru2_by_address.get(address))
+        symbol = config_index.kuru2_by_address.get(address) or header_symbol(segment_path)
+        instrument = config_index.resolve("kuru2", address, symbol)
         return _key("KURU2", instrument), prefix[1]
 
     if exchange == "kuru" and len(prefix) >= 3 and prefix[1] in {"incremental", "snapshot"}:
@@ -390,7 +392,8 @@ def classify_partition(
         "orderbook_snapshots",
     }:
         market_id = prefix[2]
-        instrument = config_index.resolve("perpl", market_id, config_index.perpl_by_id.get(market_id))
+        symbol = config_index.perpl_by_id.get(market_id) or header_symbol(segment_path)
+        instrument = config_index.resolve("perpl", market_id, symbol)
         return _key("PERPL", instrument), prefix[1]
 
     if exchange == "drake" and len(prefix) >= 3 and prefix[1] in {
@@ -398,7 +401,8 @@ def classify_partition(
         "orderbook_snapshots",
     }:
         market_id = prefix[2]
-        instrument = config_index.resolve("drake", market_id, config_index.drake_by_id.get(market_id))
+        symbol = config_index.drake_by_id.get(market_id) or header_symbol(segment_path)
+        instrument = config_index.resolve("drake", market_id, symbol)
         return _key("DRAKE", instrument), prefix[1]
 
     if exchange == "lighter" and len(prefix) >= 4 and prefix[2] == "events":

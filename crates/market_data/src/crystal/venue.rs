@@ -49,6 +49,7 @@ impl CrystalVenue {
                 dir: market.address.to_ascii_lowercase(),
                 instrument: market.instrument(),
                 symbol: market.symbol.clone(),
+                definition: None,
             })
             .collect();
         let topics = config
@@ -62,6 +63,15 @@ impl CrystalVenue {
             markets,
             topics,
         }
+    }
+
+    /// Write each market's resolved definition, in market order, into its
+    /// segments' headers.
+    pub(crate) fn with_definitions(mut self, definitions: Vec<String>) -> Self {
+        for (market, definition) in self.markets.iter_mut().zip(definitions) {
+            market.definition = Some(definition);
+        }
+        self
     }
 
     /// Walk one market's resting orders at block `hash`.

@@ -274,7 +274,10 @@ mod tests {
     fn two_markets_with_one_name_are_refused() {
         let error = ensure_distinct_names(
             "TEST",
-            [("TEST.AUSDC", "0xa".to_owned()), ("TEST.AUSDC", "0xb".to_owned())],
+            [
+                ("TEST.AUSDC", "0xa".to_owned()),
+                ("TEST.AUSDC", "0xb".to_owned()),
+            ],
         )
         .unwrap_err();
         assert_eq!(error, "TEST markets 0xa and 0xb would both be TEST.AUSDC");

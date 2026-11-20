@@ -764,8 +764,7 @@ globally for Kuru. If no config path is set, the recorder falls back to
 The root market data folder, `MARKET_DATA_ROOT`, is required. Kuru data is
 stored under `MARKET_DATA_ROOT/kuru`.
 
-Runtime controls are not market selection and should be configured separately
-from the checked-in market data config:
+Runtime controls:
 
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint for `monadNewHeads`.
@@ -989,20 +988,23 @@ published and loaded into every seeded book.
 
 ### Configuration
 
-Market selection belongs in the checked-in canonical market data config file:
-[config/perpl-market-data.json](config/perpl-market-data.json).
-
-The market data config path is read from `PERPL_MARKET_DATA_CONFIG` or
-`MARKET_DATA_CONFIG`. If no config path is set, the recorder uses the built-in
-default instance address and market list. The configured `instance_address` may
-be overridden with `PERPL_INSTANCE_ADDRESS` or `INSTANCE_ADDRESS`. The config is
-read once at startup.
+The recorder reads no checked-in config. Its recorded instruments file lists
+market IDs, `{"instruments": [{"market_id": 10}]}`, and the recorder resolves
+each one on the exchange (`getPerpetualInfo`, and `getExchangeInfo` for the
+collateral) and names it by the rule in `crates/venues/src/perpl/definition.rs`:
+`<BASE><COLLATERAL>P`, without a relisting's version (`SOL_v2` is
+`PERPL.SOLAUSDP`). A paused perpetual is refused, so an asset's retired
+listing never takes the name of its live one. Every segment's header carries the
+definition under `market_definition`. The exchange is Perpl's mainnet
+deployment unless `PERPL_INSTANCE_ADDRESS` or `INSTANCE_ADDRESS` overrides
+it. The checked-in [config/perpl-market-data.json](config/perpl-market-data.json)
+names segments recorded before the header existed; replay and the segment
+catalog read it first and fall back to the header.
 
 The root market data folder, `MARKET_DATA_ROOT`, is required. Perpl data is
 stored under `MARKET_DATA_ROOT/perpl`.
 
-Runtime controls are not market selection and should be configured separately
-from the checked-in market data config:
+Runtime controls:
 
 - `RPC_URL` / `HTTP_RPC_URL`: HTTP JSON-RPC endpoint override.
 - `RPC_WEBSOCKET_URL` / `WS_RPC_URL`: websocket endpoint override for live
@@ -1021,7 +1023,7 @@ from the checked-in market data config:
 - `AVRO_ZSTD_LEVEL`: optional zstandard level, 1 to 22 (default 3).
 - `MARKET_DATA_SEGMENT_SPOOL`: required; `none` to run unregistered on purpose.
 - `MARKET_DATA_RECORDED_INSTRUMENTS`: required; the path of a JSON file,
-  `{"instruments": [...]}`, listing instrument IDs the config defines.
+  `{"instruments": [...]}`, listing market IDs.
 - `PERPL_SEED_FROM_CHAIN`: set `false` to seed from the archive only.
 - `RPC_TIMEOUT_SECS`: HTTP/websocket RPC timeout.
 - `CLICKHOUSE_URL`: optional historical log source for bounded backfills.
@@ -1126,10 +1128,9 @@ block as soon as it is finalized, and publishes the live stream.
 
 ### Event Source
 
-Market selection belongs in the Crystal market data config
-(`CRYSTAL_MARKET_DATA_CONFIG`): the `router_address` and, per market, the
-`symbol`, contract `address`, `base_decimals`, `quote_decimals`, `scale_factor`,
-`distance`, and `max_levels`.
+The recorded instruments file selects markets by address; the recorder reads
+each market's tokens and scale factor from the router (see
+[Configuration](#configuration-2)).
 
 The recorder fetches logs for the router address, filtered to each market, and
 decodes the two order-by-order events (each carries the affected maker order id):
@@ -1201,21 +1202,30 @@ then applies incremental events after that snapshot's block, reading each
 
 ### Configuration
 
-The market data config path is read from `CRYSTAL_MARKET_DATA_CONFIG`. The
-checked-in [config/crystal-market-data.json](config/crystal-market-data.json)
-holds the verified MON/USDC market; replay and the segment catalog fall back to
-it, mapping `<market_address>` to `CRYSTAL.<symbol>`. Crystal data is stored
-under `MARKET_DATA_ROOT/crystal`.
+The recorder reads no checked-in config. Its recorded instruments file lists
+market addresses, `{"instruments": [{"market_address": "0x39fA..."}]}`, and
+the recorder resolves each on the router (`getMarket`, the tokens' `symbol()`
+and `decimals()`) and names it by the rule in
+`crates/venues/src/crystal/definition.rs`: base token symbol, quote token
+symbol, with the router's wrapped native token (`weth()`) named `MON`. Every
+segment's header carries the definition under `market_definition`. The
+router is Crystal's mainnet router unless `CRYSTAL_ROUTER_ADDRESS` overrides
+it. The checked-in [config/crystal-market-data.json](config/crystal-market-data.json)
+names segments recorded before the header existed, mapping
+`<market_address>` to `CRYSTAL.<symbol>`; replay and the segment catalog read
+it first and fall back to the header. Crystal data is stored under
+`MARKET_DATA_ROOT/crystal`.
 
 Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
 `SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `AVRO_ZSTD_LEVEL`,
 `MARKET_DATA_SEGMENT_SPOOL`
 (required; `none` to run unregistered on purpose),
 `MARKET_DATA_RECORDED_INSTRUMENTS`
-(required; the path of a JSON file listing instrument IDs the config
-defines),
+(required; the path of a JSON file listing market addresses),
 `NATS_URL`):
 
+- `CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`: how far the book walk reads, in
+  ticks from the best price and in levels per side; both default to 100.
 - `CRYSTAL_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint. Backfills need an
   archive endpoint that serves historical state for the seed walk.
 - `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL`: websocket endpoint for
@@ -1257,15 +1267,14 @@ as soon as it is finalized, and publishes the live stream.
 
 ### Event Source
 
-Market selection belongs in the KURU2 market data config
-(`KURU2_MARKET_DATA_CONFIG`): per market, the `symbol`, OrderBook proxy
-`address`, `base_decimals`, `quote_decimals`, `price_precision`,
-`size_precision` (a decimal string, since it is a `uint96`), `tick_size`, and
-`passive_spread_ticks`. At startup the recorder checks every market's scales
-against the chain (`getMarketParams`, `quoteTokenDecimals`,
-`baseSizeMultiplier`, `passiveSpreadTicks`) and refuses to start on a mismatch,
-because a wrong scale would archive every price and size wrongly without any
-other symptom.
+The recorded instruments file selects markets by OrderBook address. At
+startup the recorder reads every market's scales from the chain
+(`getMarketParams`, `baseSizeMultiplier`, `passiveSpreadTicks`, and the
+tokens' `decimals()`, checked against `quoteTokenDecimals`) rather than from a
+config, and refuses a market whose `baseSizeMultiplier` and `size_precision`
+do not make one base unit, because a wrong scale would archive every price and
+size wrongly without any other symptom. `size_precision` is a decimal string
+in the definition, since it is a `uint96`.
 
 The recorder fetches logs for each market address and decodes three events. The
 packed codec in `algo_mm_venues::kuru2::packed` is shared with order entry.
@@ -1351,21 +1360,30 @@ that contains it.
 
 ### Configuration
 
-The market data config path is read from `KURU2_MARKET_DATA_CONFIG`, falling
-back to `MARKET_DATA_CONFIG`. The checked-in
+The recorder reads no checked-in config. Its recorded instruments file lists
+OrderBook addresses, `{"instruments": [{"market_address": "0xc9dE..."}]}`,
+and the recorder resolves each from its views (`getMarketParams`,
+`baseSizeMultiplier`, `passiveSpreadTicks`, `baseToken`, `quoteToken`, and the
+tokens' `symbol()` and `decimals()`) and names it by the rule in
+`crates/venues/src/kuru2/definition.rs`: base token symbol, quote token
+symbol, with the zero base token named `MON` (`KURU2.MONUSDC`,
+`KURU2.XAUT0USDC`). A bounded backfill resolves as of `START_BLOCK`, or as of
+`END_BLOCK` for a market deployed after `START_BLOCK`, which is how a fresh
+archive starting before deployment resolves its markets. Every segment's
+header carries the definition under `market_definition`, including the tick
+size and passive spread replay needs for passive bands. The checked-in
 [config/kuru2-market-data.json](config/kuru2-market-data.json) holds the ten
-USDC markets (MON, WETH, cbBTC, XAUt0, NVDAx, SPYx, QQQx, TSLAx, EWYx, ANTx); replay
-and the segment catalog fall back to it, mapping `<market_address>` to
-`KURU2.<symbol>`, for example `KURU2.MONUSDC`. KURU2 data is stored under
-`MARKET_DATA_ROOT/kuru2`.
+USDC markets recorded before the header existed (MON, WETH, cbBTC, XAUt0,
+NVDAx, SPYx, QQQx, TSLAx, EWYx, ANTx); replay and the segment catalog read it
+first, mapping `<market_address>` to `KURU2.<symbol>`, and fall back to the
+header. KURU2 data is stored under `MARKET_DATA_ROOT/kuru2`.
 
 Runtime controls, beyond the engine's (`START_BLOCK`, `END_BLOCK`, `FOLLOW`,
 `SEGMENT_SECONDS`, `BATCH_BLOCKS`, `AVRO_CODEC`, `AVRO_ZSTD_LEVEL`,
 `MARKET_DATA_SEGMENT_SPOOL`
 (required; `none` to run unregistered on purpose),
 `MARKET_DATA_RECORDED_INSTRUMENTS`
-(required; the path of a JSON file listing instrument IDs the config
-defines),
+(required; the path of a JSON file listing market addresses),
 `NATS_URL`):
 
 - `KURU2_RPC_HTTP_URL` / `RPC_URL`: HTTP JSON-RPC endpoint; defaults to

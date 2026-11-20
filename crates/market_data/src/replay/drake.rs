@@ -4,8 +4,10 @@ mod files;
 mod state;
 mod types;
 
+use super::recorded_markets::recorded_partition;
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
+use algo_mm_venues::drake::MarketDefinition;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::{
@@ -59,7 +61,7 @@ impl DrakeHistoricalSource {
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
         let continuing = continuation.as_ref().is_some_and(|state| state.initialized);
-        let market = self.market_for_instrument(instrument)?;
+        let market = self.market_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
 
@@ -146,12 +148,35 @@ impl DrakeHistoricalSource {
         Ok(packets)
     }
 
-    fn market_for_instrument(&self, instrument: &InstrumentId) -> Result<DrakeMarketConfig> {
-        self.markets
+    /// The market `instrument` names: from the checked-in config, which covers
+    /// segments recorded before definitions were written, else from the
+    /// definition in its segments' headers, so a market any installation
+    /// recorded replays without a config entry.
+    fn market_for_instrument(
+        &self,
+        market_data_root: &Path,
+        instrument: &InstrumentId,
+    ) -> Result<DrakeMarketConfig> {
+        if let Some(market) = self
+            .markets
             .iter()
             .find(|market| market.instrument() == instrument.as_str())
-            .cloned()
-            .ok_or_else(|| anyhow!("no Drake market configured for instrument {instrument}"))
+        {
+            return Ok(market.clone());
+        }
+        let stream = market_data_root.join("drake").join("order_events");
+        let (_, definition) = recorded_partition::<MarketDefinition>(&stream, instrument.as_str())
+            .ok_or_else(|| {
+                anyhow!(
+                    "no Drake market configured or recorded under {} for instrument \
+                         {instrument}",
+                    stream.display()
+                )
+            })?;
+        Ok(DrakeMarketConfig {
+            id: definition.market_id,
+            symbol: definition.symbol().to_owned(),
+        })
     }
 }
 
@@ -211,7 +236,10 @@ mod tests {
         ] {
             assert!(
                 source
-                    .market_for_instrument(&InstrumentId::from(instrument))
+                    .market_for_instrument(
+                        Path::new("/nonexistent"),
+                        &InstrumentId::from(instrument)
+                    )
                     .is_ok(),
                 "{instrument} should be configured"
             );

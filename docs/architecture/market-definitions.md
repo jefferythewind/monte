@@ -79,6 +79,19 @@ Venues that resolve their own markets, and the entry each lists:
 | Lighter | `{"market_index": 91}` |
 | Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` |
 | HelloTrade | `{"native_id": "BTC"}` |
+| KURU2 | `{"market_address": "0x..."}` |
+| Crystal | `{"market_address": "0x..."}` |
+| Perpl | `{"market_id": 31}` |
+| Drake | `{"market_id": 4}` |
+
+The on-chain venues (KURU2, Crystal, Perpl, Drake) resolve from contract
+views. Their resolvers share `evm::market_definition` in `crates/venues`
+(view calls, tokens, name parts), the shared engine writes the header from
+`MarketKey::definition`, and `onchain::resolve` decides the block: the latest
+when following the chain, `START_BLOCK` for a bounded backfill, or
+`END_BLOCK` for a market deployed inside the range. Drake is the one venue
+whose chain state does not name a market's asset, so the asset per market ID
+is kept in `ASSETS` in `crates/venues/src/drake.rs`.
 
 ## Older segments
 
