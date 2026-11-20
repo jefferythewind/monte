@@ -348,7 +348,7 @@ def classify_partition(
 
     if exchange == "hyperliquid" and len(prefix) >= 3 and prefix[1] == "events":
         coin = prefix[2].strip().upper()
-        symbol = config_index.hyperliquid_by_coin.get(coin) or _header_market_symbol(segment_path)
+        symbol = config_index.hyperliquid_by_coin.get(coin) or header_symbol(segment_path)
         instrument = config_index.resolve("hyperliquid", coin, symbol)
         return _key("HYPERLIQUID", instrument), "events"
 
@@ -447,14 +447,27 @@ def write_manifest(
     return manifest_path
 
 
-def _header_market_symbol(path: Path | None) -> str | None:
-    """The `market_symbol` a recorder wrote into the segment's header."""
+def header_symbol(path: Path | None) -> str | None:
+    """The symbol a recorder wrote into the segment's header: the part after
+    the first dot of its `market_definition` instrument, or for segments
+    written before definitions existed, `market_symbol`. Every venue whose
+    recorder resolves its own markets falls back to this when no checked-in
+    config names the partition. See docs/architecture/market-definitions.md."""
     if path is None or not path.is_file():
         return None
     try:
-        symbol = read_avro_metadata(path).get("market_symbol")
+        metadata = read_avro_metadata(path)
     except (OSError, ValueError):
         return None
+    raw = metadata.get("market_definition")
+    if raw:
+        try:
+            instrument = json.loads(raw).get("instrument")
+        except (ValueError, AttributeError):
+            instrument = None
+        if isinstance(instrument, str) and "." in instrument:
+            return instrument.split(".", 1)[1]
+    symbol = metadata.get("market_symbol")
     return normalize_symbol(symbol.decode("utf-8")) if symbol else None
 
 

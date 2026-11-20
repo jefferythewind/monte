@@ -19,6 +19,7 @@ mod lighter;
 mod okx;
 pub(crate) mod onchain;
 mod receive_time;
+pub(crate) mod recorded_markets;
 pub(crate) mod segments;
 
 /// For the Binance recorder's replay-seeding test.

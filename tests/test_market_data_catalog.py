@@ -10,6 +10,7 @@ import unittest
 
 from algo_trading.market_data.avro_header import read_avro_metadata
 from algo_trading.market_data.catalog import (
+    header_symbol,
     MarketConfigIndex,
     UnresolvedMarketError,
     build_catalog,
@@ -303,6 +304,22 @@ class MarketDataCatalogTests(unittest.TestCase):
                     / "manifest.json"
                 ).exists()
             )
+
+    def test_header_symbol_prefers_the_market_definition(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = self._write_avro(
+                Path(tmp) / "segment.avro",
+                _avro_header(
+                    {
+                        "market_definition": json.dumps(
+                            {"instrument": "HYPERLIQUID.XYZ.TSLAUSDCP"}
+                        ).encode(),
+                        "market_symbol": b"STALE",
+                    }
+                ),
+            )
+            self.assertEqual(header_symbol(path), "XYZ.TSLAUSDCP")
+            self.assertIsNone(header_symbol(Path(tmp) / "missing.avro"))
 
     def test_the_header_reader_reads_a_recorded_segment(self) -> None:
         metadata = read_avro_metadata(

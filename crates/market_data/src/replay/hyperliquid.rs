@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::recorded_markets::recorded_partition;
 #[cfg(feature = "profiling")]
 use super::{HistoricalReplayProfile, record_replay_avro_read, replay_profile_start};
 use super::{archived_side, canonical_market_data_config_path, collect_packets};
@@ -135,13 +136,8 @@ impl HyperliquidHistoricalSource {
             return Ok(market.coin.clone());
         }
         let events = market_data_root.join("hyperliquid").join("events");
-        let recorded = fs::read_dir(&events).ok().and_then(|partitions| {
-            partitions.flatten().find_map(|partition| {
-                let definition = recorded_definition(&newest_avro_file(&partition.path())?)?;
-                (definition.instrument == instrument.as_str())
-                    .then(|| partition.file_name().to_string_lossy().into_owned())
-            })
-        });
+        let recorded = recorded_partition::<MarketDefinition>(&events, instrument.as_str())
+            .map(|(coin, _)| coin);
         recorded.ok_or_else(|| {
             anyhow!(
                 "no Hyperliquid market configured or recorded under {} for instrument \
@@ -150,34 +146,6 @@ impl HyperliquidHistoricalSource {
             )
         })
     }
-}
-
-/// The newest segment under `dir`, a coin's `YYYY/MM/DD/START_STOP.avro`
-/// tree. Newest, because a partition's older segments may predate the
-/// `market_definition` header.
-fn newest_avro_file(dir: &Path) -> Option<PathBuf> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
-    entries.sort();
-    entries.into_iter().rev().find_map(|path| {
-        if path.is_dir() {
-            newest_avro_file(&path)
-        } else {
-            (path
-                .extension()
-                .is_some_and(|extension| extension == "avro"))
-            .then_some(path)
-        }
-    })
-}
-
-/// The `market_definition` header of the segment at `path`, if it has one.
-fn recorded_definition(path: &Path) -> Option<MarketDefinition> {
-    let reader = apache_avro::Reader::new(fs::File::open(path).ok()?).ok()?;
-    serde_json::from_slice(reader.user_metadata().get("market_definition")?).ok()
 }
 
 #[derive(Default, Deserialize)]
