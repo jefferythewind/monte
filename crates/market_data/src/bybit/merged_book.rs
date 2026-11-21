@@ -91,26 +91,63 @@ impl DepthBook {
         }
     }
 
-    /// The lowest bid this book vouches for: its lowest level, or every price
-    /// when it holds the whole side.
-    fn bid_floor(&self) -> f64 {
+    /// The lowest bid this book vouches for, as a key: its lowest level, or
+    /// every price when it holds the whole side.
+    fn bid_floor(&self) -> u64 {
         match self.bids.first_key_value() {
-            Some((price, _)) if self.bids.len() >= usize::from(self.depth) => {
-                f64::from_bits(*price)
-            }
-            _ => f64::NEG_INFINITY,
+            Some((price, _)) if self.bids.len() >= usize::from(self.depth) => *price,
+            _ => 0,
         }
     }
 
-    /// The highest ask this book vouches for, as [`Self::bid_floor`].
-    fn ask_ceiling(&self) -> f64 {
+    /// Just past the highest ask this book vouches for, as [`Self::bid_floor`].
+    fn ask_ceiling(&self) -> u64 {
         match self.asks.last_key_value() {
-            Some((price, _)) if self.asks.len() >= usize::from(self.depth) => {
-                f64::from_bits(*price)
-            }
-            _ => f64::INFINITY,
+            Some((price, _)) if self.asks.len() >= usize::from(self.depth) => *price + 1,
+            _ => u64::MAX,
         }
     }
+
+    fn side(&self, side: Side) -> &Levels {
+        match side {
+            Side::Buy => &self.bids,
+            Side::Sell => &self.asks,
+        }
+    }
+}
+
+/// The book that supplies the merged book's prices in `[lo, hi)` (as keys)
+/// on one side.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Band {
+    book: usize,
+    lo: u64,
+    hi: u64,
+}
+
+/// Which book supplies each price of the merged book, freshest book first.
+/// Bands on a side never overlap, and a price in none is in no merged level.
+#[derive(Default)]
+struct Owners {
+    bids: Vec<Band>,
+    asks: Vec<Band>,
+}
+
+impl Owners {
+    fn side(&self, side: Side) -> &[Band] {
+        match side {
+            Side::Buy => &self.bids,
+            Side::Sell => &self.asks,
+        }
+    }
+}
+
+/// The book whose band holds `key`.
+fn owner(bands: &[Band], key: u64) -> Option<usize> {
+    bands
+        .iter()
+        .find(|band| (band.lo..band.hi).contains(&key))
+        .map(|band| band.book)
 }
 
 pub(super) struct MergedBook {
@@ -121,6 +158,8 @@ pub(super) struct MergedBook {
     asks: Levels,
     /// Whether the merged book has been written whole since it was last lost.
     started: bool,
+    /// Who supplied the merged book as last written.
+    owners: Owners,
 }
 
 impl MergedBook {
@@ -130,19 +169,26 @@ impl MergedBook {
             bids: Levels::new(),
             asks: Levels::new(),
             started: false,
+            owners: Owners::default(),
         }
     }
 
     pub(super) fn apply(&mut self, message: DepthMessage) -> Result<Applied> {
-        let Some(book) = self
+        let Some(index) = self
             .books
-            .iter_mut()
-            .find(|book| book.depth == message.depth)
+            .iter()
+            .position(|book| book.depth == message.depth)
         else {
             bail!("Bybit orderbook depth {} is not subscribed", message.depth);
         };
+        let book = &mut self.books[index];
+        // The prices whose level in this book the message may change.
+        let mut touched_bids: Vec<u64> = message.bids.iter().map(|l| l.price.to_bits()).collect();
+        let mut touched_asks: Vec<u64> = message.asks.iter().map(|l| l.price.to_bits()).collect();
         let mut lost_delta = false;
         if message.snapshot {
+            touched_bids.extend(book.bids.keys());
+            touched_asks.extend(book.asks.keys());
             book.bids.clear();
             book.asks.clear();
             book.synced = true;
@@ -155,6 +201,8 @@ impl MergedBook {
         } else if let (Some(previous), Some(update_id)) = (book.update_id, message.update_id)
             && update_id != previous + 1
         {
+            // The book leaves the merge whole, so the change of owners
+            // covers every price it supplied.
             book.bids.clear();
             book.asks.clear();
             book.synced = false;
@@ -174,7 +222,7 @@ impl MergedBook {
         // it, and depth 1 sends nothing but venue snapshots.
         let restarted = message.snapshot && message.depth > 1;
         Ok(Applied {
-            update: self.merge(restarted),
+            update: self.merge(restarted, index, [touched_bids, touched_asks]),
             lost_delta,
         })
     }
@@ -199,15 +247,69 @@ impl MergedBook {
             .max()
     }
 
-    fn merge(&mut self, restarted: bool) -> MergedUpdate {
-        let mut synced = self
-            .books
-            .iter()
-            .filter(|book| book.synced)
+    /// Who supplies each price now: each book supplies the prices its window
+    /// reaches that no fresher book's does.
+    fn owners(&self) -> Owners {
+        let mut synced = (0..self.books.len())
+            .filter(|index| self.books[*index].synced)
             .collect::<Vec<_>>();
-        if synced.is_empty() {
+        // Freshest first. Depths at the same `seq` agree, so which goes first
+        // there only has to be fixed: the deeper one.
+        synced.sort_by(|a, b| {
+            let (a, b) = (&self.books[*a], &self.books[*b]);
+            b.seq.cmp(&a.seq).then(b.depth.cmp(&a.depth))
+        });
+        let mut owners = Owners::default();
+        // Bid keys at or above `bid_hi`, and ask keys below `ask_lo`, already
+        // come from a fresher book.
+        let (mut bid_hi, mut ask_lo) = (u64::MAX, 0);
+        for index in synced {
+            let book = &self.books[index];
+            let bid_lo = bid_hi.min(book.bid_floor());
+            if bid_lo < bid_hi {
+                owners.bids.push(Band {
+                    book: index,
+                    lo: bid_lo,
+                    hi: bid_hi,
+                });
+            }
+            bid_hi = bid_lo;
+            let ask_hi = ask_lo.max(book.ask_ceiling());
+            if ask_lo < ask_hi {
+                owners.asks.push(Band {
+                    book: index,
+                    lo: ask_lo,
+                    hi: ask_hi,
+                });
+            }
+            ask_lo = ask_hi;
+        }
+        owners
+    }
+
+    /// The merged side `owners` supply, built whole.
+    fn rebuilt(&self, owners: &Owners, side: Side) -> Levels {
+        owners
+            .side(side)
+            .iter()
+            .flat_map(|band| {
+                self.books[band.book]
+                    .side(side)
+                    .range(band.lo..band.hi)
+                    .map(|(price, size)| (*price, *size))
+            })
+            .collect()
+    }
+
+    /// Merge after book `changed` changed, at most at the `touched` prices
+    /// (bids, then asks). Each message changes few levels and moves few
+    /// owners, so this compares only where either happened, rather than
+    /// rebuilding a merged book of up to a thousand levels a side.
+    fn merge(&mut self, restarted: bool, changed: usize, touched: [Vec<u64>; 2]) -> MergedUpdate {
+        if self.books.iter().all(|book| !book.synced) {
             self.bids.clear();
             self.asks.clear();
+            self.owners = Owners::default();
             let was_started = std::mem::take(&mut self.started);
             return if was_started {
                 MergedUpdate::Snapshot {
@@ -218,62 +320,100 @@ impl MergedBook {
                 MergedUpdate::Changes(Vec::new())
             };
         }
-        // Freshest first. Depths at the same `seq` agree, so which goes first
-        // there only has to be fixed: the deeper one.
-        synced.sort_by(|a, b| b.seq.cmp(&a.seq).then(b.depth.cmp(&a.depth)));
-        let mut bids = Levels::new();
-        let mut asks = Levels::new();
-        // Prices at or above `covered_bid`, and at or below `covered_ask`,
-        // already come from a fresher book.
-        let mut covered_bid = f64::INFINITY;
-        let mut covered_ask = f64::NEG_INFINITY;
-        for book in synced {
-            if covered_bid == f64::NEG_INFINITY && covered_ask == f64::INFINITY {
-                break;
-            }
-            bids.extend(levels_below(&book.bids, covered_bid));
-            asks.extend(levels_above(&book.asks, covered_ask));
-            covered_bid = covered_bid.min(book.bid_floor());
-            covered_ask = covered_ask.max(book.ask_ceiling());
-        }
+        let owners = self.owners();
         if restarted || !self.started {
             self.started = true;
-            self.bids = bids;
-            self.asks = asks;
+            self.bids = self.rebuilt(&owners, Side::Buy);
+            self.asks = self.rebuilt(&owners, Side::Sell);
+            self.owners = owners;
             let (bids, asks) = self.image().expect("just started");
             return MergedUpdate::Snapshot { bids, asks };
         }
         let mut changes = Vec::new();
-        side_changes(Side::Buy, &self.bids, &bids, &mut changes);
-        side_changes(Side::Sell, &self.asks, &asks, &mut changes);
-        self.bids = bids;
-        self.asks = asks;
+        let [touched_bids, touched_asks] = touched;
+        for (side, touched) in [(Side::Buy, touched_bids), (Side::Sell, touched_asks)] {
+            let diffs = side_diffs(
+                &self.books,
+                match side {
+                    Side::Buy => &self.bids,
+                    Side::Sell => &self.asks,
+                },
+                side,
+                (self.owners.side(side), owners.side(side)),
+                changed,
+                touched,
+            );
+            let merged = match side {
+                Side::Buy => &mut self.bids,
+                Side::Sell => &mut self.asks,
+            };
+            for &(price, size) in &diffs {
+                if size > 0.0 {
+                    merged.insert(price, size);
+                } else {
+                    merged.remove(&price);
+                }
+            }
+            changes.extend(diffs.into_iter().map(|(price, size)| LevelChange {
+                side,
+                price: f64::from_bits(price),
+                size,
+            }));
+        }
+        self.owners = owners;
         MergedUpdate::Changes(changes)
     }
 }
 
-/// The levels priced below `bound`, which may be infinite.
-fn levels_below(side: &Levels, bound: f64) -> impl Iterator<Item = (u64, f64)> + '_ {
-    let range = if bound == f64::NEG_INFINITY {
-        side.range(..0)
-    } else if bound == f64::INFINITY {
-        side.range(..)
-    } else {
-        side.range(..bound.to_bits())
-    };
-    range.map(|(&price, &size)| (price, size))
-}
-
-/// The levels priced above `bound`, which may be infinite.
-fn levels_above(side: &Levels, bound: f64) -> impl Iterator<Item = (u64, f64)> + '_ {
-    let range = if bound == f64::INFINITY {
-        side.range(..0)
-    } else if bound == f64::NEG_INFINITY {
-        side.range(..)
-    } else {
-        side.range((bound.to_bits() + 1)..)
-    };
-    range.map(|(&price, &size)| (price, size))
+/// The levels, in price order, whose merged size changes on one `side`, zero
+/// for a removed level: wherever the owner moved from `old` to `new`, and
+/// at each `touched` price that `changed` supplies before and after.
+fn side_diffs(
+    books: &[DepthBook],
+    merged: &Levels,
+    side: Side,
+    (old, new): (&[Band], &[Band]),
+    changed: usize,
+    mut touched: Vec<u64>,
+) -> Vec<(u64, f64)> {
+    let mut diffs = Vec::new();
+    let mut bounds = old
+        .iter()
+        .chain(new)
+        .flat_map(|band| [band.lo, band.hi])
+        .collect::<Vec<_>>();
+    bounds.sort_unstable();
+    bounds.dedup();
+    for segment in bounds.windows(2) {
+        let (lo, hi) = (segment[0], segment[1]);
+        let owner_now = owner(new, lo);
+        if owner(old, lo) == owner_now {
+            continue;
+        }
+        let supplied = owner_now.map(|book| books[book].side(side).range(lo..hi));
+        diff_levels(
+            merged.range(lo..hi),
+            supplied.into_iter().flatten(),
+            &mut diffs,
+        );
+    }
+    touched.sort_unstable();
+    touched.dedup();
+    let book = books[changed].side(side);
+    for price in touched {
+        let owner_now = owner(new, price);
+        if owner_now != Some(changed) || owner(old, price) != owner_now {
+            // Another book's levels did not change, and a moved owner is
+            // compared above.
+            continue;
+        }
+        let (was, now) = (merged.get(&price), book.get(&price));
+        if was != now {
+            diffs.push((price, now.copied().unwrap_or(0.0)));
+        }
+    }
+    diffs.sort_unstable_by_key(|(price, _)| *price);
+    diffs
 }
 
 fn set_level(side: &mut Levels, price: f64, size: f64) {
@@ -284,10 +424,15 @@ fn set_level(side: &mut Levels, price: f64, size: f64) {
     }
 }
 
-/// The changes that turn `old` into `new`, in price order.
-fn side_changes(side: Side, old: &Levels, new: &Levels, changes: &mut Vec<LevelChange>) {
-    let mut old = old.iter().peekable();
-    let mut new = new.iter().peekable();
+/// The levels that turn `old` into `new`, both in price order, zero for a
+/// removed level.
+fn diff_levels<'a>(
+    old: impl Iterator<Item = (&'a u64, &'a f64)>,
+    new: impl Iterator<Item = (&'a u64, &'a f64)>,
+    diffs: &mut Vec<(u64, f64)>,
+) {
+    let mut old = old.peekable();
+    let mut new = new.peekable();
     loop {
         let change = match (old.peek(), new.peek()) {
             (None, None) => break,
@@ -312,12 +457,8 @@ fn side_changes(side: Side, old: &Levels, new: &Levels, changes: &mut Vec<LevelC
                 Some((*price, 0.0))
             }
         };
-        if let Some((price, size)) = change {
-            changes.push(LevelChange {
-                side,
-                price: f64::from_bits(price),
-                size,
-            });
+        if let Some(change) = change {
+            diffs.push(change);
         }
     }
 }

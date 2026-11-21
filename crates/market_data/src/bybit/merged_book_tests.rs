@@ -275,3 +275,140 @@ fn an_unsubscribed_depth_is_an_error() {
     let mut book = MergedBook::new(&[1, 50]);
     assert!(book.apply(snapshot(200, 1, &[], &[])).is_err());
 }
+
+/// The merge as first written: the whole merged book rebuilt from every
+/// synced book, freshest first, each supplying the prices beyond those a
+/// fresher book's window reaches.
+fn rebuilt_reference(book: &MergedBook) -> (Levels, Levels) {
+    let bid_floor = |book: &DepthBook| match book.bids.first_key_value() {
+        Some((price, _)) if book.bids.len() >= usize::from(book.depth) => f64::from_bits(*price),
+        _ => f64::NEG_INFINITY,
+    };
+    let ask_ceiling = |book: &DepthBook| match book.asks.last_key_value() {
+        Some((price, _)) if book.asks.len() >= usize::from(book.depth) => f64::from_bits(*price),
+        _ => f64::INFINITY,
+    };
+    let mut synced = book
+        .books
+        .iter()
+        .filter(|book| book.synced)
+        .collect::<Vec<_>>();
+    synced.sort_by(|a, b| b.seq.cmp(&a.seq).then(b.depth.cmp(&a.depth)));
+    let (mut bids, mut asks) = (Levels::new(), Levels::new());
+    let (mut covered_bid, mut covered_ask) = (f64::INFINITY, f64::NEG_INFINITY);
+    for depth_book in synced {
+        if covered_bid == f64::NEG_INFINITY && covered_ask == f64::INFINITY {
+            break;
+        }
+        bids.extend(
+            depth_book
+                .bids
+                .iter()
+                .filter(|(price, _)| f64::from_bits(**price) < covered_bid),
+        );
+        asks.extend(
+            depth_book
+                .asks
+                .iter()
+                .filter(|(price, _)| f64::from_bits(**price) > covered_ask),
+        );
+        covered_bid = covered_bid.min(bid_floor(depth_book));
+        covered_ask = covered_ask.max(ask_ceiling(depth_book));
+    }
+    (bids, asks)
+}
+
+fn reference_changes(old: &(Levels, Levels), new: &(Levels, Levels)) -> Vec<LevelChange> {
+    let mut changes = Vec::new();
+    for (side, old, new) in [(Side::Buy, &old.0, &new.0), (Side::Sell, &old.1, &new.1)] {
+        let mut diffs = Vec::new();
+        diff_levels(old.iter(), new.iter(), &mut diffs);
+        changes.extend(
+            diffs
+                .into_iter()
+                .map(|(price, size)| change(side, f64::from_bits(price), size)),
+        );
+    }
+    changes
+}
+
+/// Random messages on a narrow price grid, so windows overlap, cross and
+/// shrink below their depth, with `seq` out of arrival order, lost deltas and
+/// restarts: every merged level and every change must match the merge
+/// rebuilt whole.
+#[test]
+fn merging_only_what_moved_matches_rebuilding_the_whole_book() {
+    use rand::{Rng, SeedableRng, rngs::StdRng};
+    let depths = [1_u16, 3, 5, 10];
+    for seed in 0..200 {
+        let mut rng = StdRng::seed_from_u64(seed);
+        let mut book = MergedBook::new(&depths);
+        let mut update_ids = [0_i64; 4];
+        let mut seq = 0_i64;
+        for _ in 0..300 {
+            let index = rng.random_range(0..depths.len());
+            let depth = depths[index];
+            seq += 1;
+            let message_seq = seq - rng.random_range(0..4);
+            let mid = rng.random_range(95..105);
+            let synced = book.books[index].synced;
+            let whole = depth == 1 || !synced || rng.random_bool(0.03);
+            let mut side = |below: bool| {
+                let count = if whole {
+                    rng.random_range(0..=usize::from(depth))
+                } else {
+                    rng.random_range(0..4)
+                };
+                (0..count)
+                    .map(|i| {
+                        let offset = if whole {
+                            i as i64
+                        } else {
+                            rng.random_range(0..12)
+                        };
+                        let price = if below {
+                            mid - 1 - offset
+                        } else {
+                            mid + offset
+                        } as f64;
+                        let size = if !whole && rng.random_bool(0.3) {
+                            0.0
+                        } else {
+                            f64::from(rng.random_range(1..4_u8))
+                        };
+                        (price, size)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (bids, asks) = (side(true), side(false));
+            update_ids[index] += if rng.random_bool(0.02) { 2 } else { 1 };
+            let message = if whole {
+                update_ids[index] = 1;
+                DepthMessage {
+                    update_id: Some(1),
+                    ..snapshot(depth, message_seq, &bids, &asks)
+                }
+            } else {
+                delta(depth, message_seq, update_ids[index], &bids, &asks)
+            };
+            let before = (book.bids.clone(), book.asks.clone());
+            let was_started = book.started;
+            let applied = book.apply(message).unwrap();
+            let expected = rebuilt_reference(&book);
+            assert_eq!(
+                (&book.bids, &book.asks),
+                (&expected.0, &expected.1),
+                "seed {seed}"
+            );
+            if let MergedUpdate::Changes(changes) = applied.update
+                && was_started
+            {
+                assert_eq!(
+                    changes,
+                    reference_changes(&before, &expected),
+                    "seed {seed}"
+                );
+            }
+        }
+    }
+}
