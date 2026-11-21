@@ -55,8 +55,21 @@ fn with_bybit(
     runtime: &tokio::runtime::Runtime,
     name: &str,
     markets: &[(&str, &str)],
+    sockets: (&str, &str),
+    category: Option<&str>,
+    body: impl FnOnce(&std::path::Path),
+) {
+    with_bybit_vars(runtime, name, markets, sockets, category, &[], body);
+}
+
+/// [`with_bybit`], then `vars` set over its own.
+pub(super) fn with_bybit_vars(
+    runtime: &tokio::runtime::Runtime,
+    name: &str,
+    markets: &[(&str, &str)],
     (spot_ws, linear_ws): (&str, &str),
     category: Option<&str>,
+    vars: &[(&str, Option<&str>)],
     body: impl FnOnce(&std::path::Path),
 ) {
     let rest_url = runtime.block_on(serve_json(|target, _| instruments_info(target)));
@@ -64,14 +77,17 @@ fn with_bybit(
         name,
         &entries(markets),
         &[
-            ("BYBIT_REST_URL", Some(&rest_url)),
+            ("BYBIT_REST_URL", Some(rest_url.as_str())),
             ("BYBIT_SPOT_WS_URL", Some(spot_ws)),
             ("BYBIT_LINEAR_WS_URL", Some(linear_ws)),
             ("BYBIT_PERP_WS_URL", None),
             ("BYBIT_WS_URL", None),
             ("BYBIT_ORDERBOOK_DEPTHS", Some("1")),
             ("BYBIT_CATEGORY", category),
-        ],
+        ]
+        .into_iter()
+        .chain(vars.iter().copied())
+        .collect::<Vec<_>>(),
         body,
     );
 }

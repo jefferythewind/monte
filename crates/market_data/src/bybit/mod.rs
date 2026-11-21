@@ -1018,3 +1018,6 @@ mod tests {
 
 #[cfg(test)]
 mod recorder_tests;
+
+#[cfg(test)]
+mod latency_bench;
