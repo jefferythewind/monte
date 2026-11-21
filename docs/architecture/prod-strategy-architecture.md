@@ -34,6 +34,7 @@ Order states and modifies: [Order Management](../concepts/order-management.md).
 - [Order Submission And Order Events](#order-submission-and-order-events)
 - [Risk And Shutdown Behavior](#risk-and-shutdown-behavior)
 - [Post-Trade Records](#post-trade-records)
+- [Packet Timing](#packet-timing)
 - [Operational Assumptions](#operational-assumptions)
 
 ## Overview
@@ -449,6 +450,27 @@ process without graceful shutdown.
   instead of stalling the strategy loop. The main status line includes
   `post_trade_enqueued`, `post_trade_dropped_full`,
   `post_trade_dropped_disconnected`, and `post_trade_write_errors`.
+
+## Packet Timing
+
+- Each status line is followed by a `packet-timing` line covering every
+  packet since the previous one, then cleared:
+
+  ```text
+  live packet-timing packets=1000 packets_with_orders=31 parse_us=p50:3.4,p90:15.0,p99:30.1,p99.9:52.0,max:4638.7,mean:6.3 process_us=... total_us=... total_with_orders_us=...
+  ```
+
+- `parse_us`: envelope off the NATS socket to parsed. `process_us`: parsed to
+  the strategy's cycles done and their orders handed to the venue. `total_us`:
+  the two together. `total_with_orders_us`: `total_us` for packets that sent
+  orders only.
+- Every packet is timed, including those that change nothing. The action
+  records' `packet_receive_ts` and `decision_ts` exist only for packets that
+  sent an order.
+- Times use the monotonic clock. Quantiles come from a log-linear histogram
+  and read at most 6.25% high; `max` and `mean` are exact.
+- It does not cover time spent waiting in the NATS socket before the read,
+  or the venue's sender threads after the hand-off.
 
 ## Operational Assumptions
 

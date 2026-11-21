@@ -50,6 +50,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod kuru_live;
 #[path = "algo_mm_bot/live.rs"]
 mod live;
+#[path = "algo_mm_bot/packet_timing.rs"]
+mod packet_timing;
 #[path = "algo_mm_bot/strategy_control.rs"]
 mod strategy_control;
 #[path = "algo_mm_bot/worker_live.rs"]
@@ -587,18 +589,25 @@ fn run_shadow_live_loop(
         else {
             continue;
         };
+        let received = Instant::now();
         let packet_receive_ts = now_timestamp_ns();
         stats.messages += 1;
 
-        match parse_market_data_envelope(&message.payload) {
+        let parsed_envelope = parse_market_data_envelope(&message.payload);
+        let parsed = Instant::now();
+        match parsed_envelope {
             Ok(Some(envelope)) => {
                 stats.record_meta(&envelope.meta);
-                stats.packets += u64::from(envelope.packet.is_some());
+                let has_packet = envelope.packet.is_some();
+                stats.packets += u64::from(has_packet);
                 // Every envelope goes to the runtime, with or without a
                 // packet: one that normalizes to nothing still accounts for
                 // its publisher sequence, and the cancels a gap forces have
                 // to reach the venue like any others.
                 let cycles = runtime.on_envelope(envelope, packet_receive_ts)?;
+                if has_packet {
+                    stats.record_packet_timing(received, parsed, &cycles);
+                }
                 stats.record_market_cycles(&cycles);
                 drain_shadow_venue(runtime, stats)?;
                 runtime.log_mode_changes(now_timestamp_ns());
@@ -620,6 +629,7 @@ fn run_shadow_live_loop(
                 .is_multiple_of(settings.status_every_messages)
         {
             println!("{}", stats.status_line(runtime.post_trade_metrics()));
+            println!("{}", stats.packet_timings.take_line("shadow-live"));
         }
 
         if settings
@@ -1766,6 +1776,7 @@ struct ShadowLiveStats {
     action_records: u64,
     fill_records: u64,
     last_event_ts_by_instrument: BTreeMap<String, u64>,
+    packet_timings: packet_timing::PacketTimings,
 }
 
 impl ShadowLiveStats {
@@ -1779,6 +1790,21 @@ impl ShadowLiveStats {
             self.last_event_ts_by_instrument
                 .insert(meta.instrument.to_string(), timestamp);
         }
+    }
+
+    /// Time one packet's turnaround: `received` when its envelope came off
+    /// the socket, `parsed` when the envelope was parsed, and now, with its
+    /// `cycles` done and their orders handed to the venue.
+    fn record_packet_timing(
+        &mut self,
+        received: Instant,
+        parsed: Instant,
+        cycles: &[algo_mm_strategy::StrategyEngineCycle],
+    ) {
+        let processed = Instant::now();
+        let sent_orders = cycles.iter().any(|cycle| !cycle.order_requests.is_empty());
+        self.packet_timings
+            .record(received, parsed, processed, sent_orders);
     }
 
     fn record_market_cycles(&mut self, cycles: &[algo_mm_strategy::StrategyEngineCycle]) {

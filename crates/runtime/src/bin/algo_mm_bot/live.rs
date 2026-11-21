@@ -116,13 +116,17 @@ pub(super) fn run_live<V: LiveVenue>(
             }
             Err(error) => return Err(CliError::Live(format!("{error:#}"))),
         };
+        let received = Instant::now();
         let packet_receive_ts = now_timestamp_ns();
         stats.messages += 1;
 
-        match parse_market_data_envelope(&message.payload) {
+        let parsed_envelope = parse_market_data_envelope(&message.payload);
+        let parsed = Instant::now();
+        match parsed_envelope {
             Ok(Some(envelope)) => {
                 stats.record_meta(&envelope.meta);
-                stats.packets += u64::from(envelope.packet.is_some());
+                let has_packet = envelope.packet.is_some();
+                stats.packets += u64::from(has_packet);
                 // Every envelope goes to the runtime, with or without a
                 // packet: one that normalizes to nothing still accounts for
                 // its publisher sequence, and the cancels a gap forces have
@@ -138,6 +142,9 @@ pub(super) fn run_live<V: LiveVenue>(
                         ));
                     }
                 };
+                if has_packet {
+                    stats.record_packet_timing(received, parsed, &cycles);
+                }
                 if let Some(summary) =
                     after_strategy_cycles(&mut runtime, &comms, &mut stats, &cycles)?
                 {
@@ -164,6 +171,7 @@ pub(super) fn run_live<V: LiveVenue>(
                 stats.status_line(runtime.post_trade_metrics()),
                 runtime.waiting_for_feeds_suffix()
             );
+            println!("{}", stats.packet_timings.take_line("live"));
         }
 
         if settings
