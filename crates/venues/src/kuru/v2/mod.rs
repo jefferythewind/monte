@@ -406,12 +406,14 @@ pub(super) fn packed_transaction(
     // book order ID. Its fills come in the same receipt as its accept, so a
     // cancel sent between them is answered here, like a cancel of an order no
     // slot holds; the order then waits for those fills.
+    // Any other ID that is not a book order ID still fails the send. The answers
+    // are held back until the call is known to fit, so a call that fails
+    // leaves no cancel both answered and failed.
+    let mut never_rested = Vec::new();
     let mut live_cancels = Vec::new();
     for cancel in cancels {
-        if cancel.venue_order_id.as_str().parse::<u64>().is_err()
-            && cancel.venue_order_id.as_str().starts_with("0x")
-        {
-            local_events.push(KuruOrderEvent::CancelRejected {
+        if is_transaction_hash(cancel.venue_order_id.as_str()) {
+            never_rested.push(KuruOrderEvent::CancelRejected {
                 timestamp: cancel.timestamp,
                 internal_order_id: cancel.internal_order_id.clone(),
                 reason: RejectReason::OrderAlreadyFilled,
@@ -427,6 +429,7 @@ pub(super) fn packed_transaction(
             slots::MAX_SLOTS
         )));
     }
+    local_events.extend(never_rested);
     let mut placements = Vec::new();
     for submit in submits {
         match place_op(params, ctx, submit) {
@@ -606,6 +609,15 @@ pub(super) fn ioc_transaction(
         ),
         kuru2_intent: Some((intent, client_order_id)),
     })
+}
+
+/// The venue order ID of an order that never rested: the 32-byte hash of the
+/// transaction that placed it (`0x` and 64 hex digits). Book order IDs are
+/// decimal numbers.
+fn is_transaction_hash(venue_order_id: &str) -> bool {
+    venue_order_id
+        .strip_prefix("0x")
+        .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 #[cfg(test)]
