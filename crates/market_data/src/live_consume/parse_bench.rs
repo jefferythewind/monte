@@ -30,8 +30,8 @@ fn book_delta(levels: usize) -> Vec<u8> {
     )
 }
 
-/// A Binance diff-depth recorder's minute image: a whole book of tens of
-/// thousands of levels, in the flat shape exchange recorders publish.
+/// A Binance diff-depth recorder's minute book snapshot: a whole book of
+/// tens of thousands of levels, in the flat shape venue recorders publish.
 fn book_snapshot(levels_per_side: usize) -> Vec<u8> {
     let side = |sign: f64| {
         (0..levels_per_side)

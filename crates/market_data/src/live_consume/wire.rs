@@ -401,6 +401,16 @@ impl<'de> RawFields<'de> {
         if !self.other.is_empty() {
             return None;
         }
+        // Check the shape before parsing anything, so an update that is not
+        // flat never parses a book snapshot's levels only to discard them.
+        let allowed = flat_fields(&raw_str(self.kind?)?)?;
+        if self
+            .known()
+            .iter()
+            .any(|(name, value)| value.is_some() && !allowed.contains(name))
+        {
+            return None;
+        }
         Some(TypedFields {
             kind: raw_field(self.kind, raw_str)?,
             price: raw_field(self.price, raw_f64)?,
@@ -476,6 +486,7 @@ impl<'de> TypedFields<'de> {
     /// The update, if it is exactly one of the [`FlatUpdate`] shapes.
     fn flat(self) -> Option<FlatUpdate> {
         let kind = self.kind.as_deref()?;
+        let allowed = flat_fields(kind)?;
         let present = [
             ("type", true),
             ("price", self.price.is_some()),
@@ -489,16 +500,13 @@ impl<'de> TypedFields<'de> {
             ("bids", self.bids.is_some()),
             ("asks", self.asks.is_some()),
         ];
-        // Only the fields `allowed` names may be present.
-        let only = |allowed: &[&str]| {
-            present
-                .iter()
-                .all(|(name, present)| !present || allowed.contains(name))
-        };
+        if present
+            .iter()
+            .any(|(name, present)| *present && !allowed.contains(name))
+        {
+            return None;
+        }
         if kind.eq_ignore_ascii_case("BookDelta") {
-            if !only(&["type", "price", "side", "qty_after", "qty_before", "level"]) {
-                return None;
-            }
             Some(FlatUpdate::BookDelta {
                 side: side_token(self.side.as_deref()?)?,
                 price: self.price?,
@@ -507,26 +515,32 @@ impl<'de> TypedFields<'de> {
                 level: self.level,
             })
         } else if kind.eq_ignore_ascii_case("Trade") {
-            if !only(&["type", "price", "side", "quantity", "trade_id"]) {
-                return None;
-            }
             Some(FlatUpdate::Trade {
                 side: side_token(self.side.as_deref()?)?,
                 price: self.price?,
                 quantity: self.quantity?,
             })
-        } else if kind.eq_ignore_ascii_case("BookSnapshot") {
-            if !only(&["type", "bids", "asks", "recorder"]) {
-                return None;
-            }
+        } else {
             Some(FlatUpdate::BookSnapshot {
                 bids: checked_levels(self.bids?)?,
                 asks: checked_levels(self.asks?)?,
                 recorder: self.recorder.unwrap_or(false),
             })
-        } else {
-            None
         }
+    }
+}
+
+/// The fields a flat update of `kind` may carry, or `None` if no flat shape
+/// has that `type`.
+fn flat_fields(kind: &str) -> Option<&'static [&'static str]> {
+    if kind.eq_ignore_ascii_case("BookDelta") {
+        Some(&["type", "price", "side", "qty_after", "qty_before", "level"])
+    } else if kind.eq_ignore_ascii_case("Trade") {
+        Some(&["type", "price", "side", "quantity", "trade_id"])
+    } else if kind.eq_ignore_ascii_case("BookSnapshot") {
+        Some(&["type", "bids", "asks", "recorder"])
+    } else {
+        None
     }
 }
 
