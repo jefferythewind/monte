@@ -50,6 +50,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "algo_mm_bot/envelope_timing.rs"]
 mod envelope_timing;
+#[path = "algo_mm_bot/feed_silence.rs"]
+mod feed_silence;
 #[path = "algo_mm_bot/kuru_live.rs"]
 mod kuru_live;
 #[path = "algo_mm_bot/live.rs"]
@@ -59,6 +61,7 @@ mod strategy_control;
 #[path = "algo_mm_bot/worker_live.rs"]
 mod worker_live;
 
+use feed_silence::FeedSilence;
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
 use kuru_live::kuru2_live_runtime;
@@ -1034,6 +1037,7 @@ struct ShadowRuntime {
     fill_markouts: strategy_control::FillMarkouts,
     strategy_log: strategy_control::StrategyLog,
     feed_sequences: FeedSequences,
+    feed_silence: FeedSilence,
 }
 
 impl ShadowRuntime {
@@ -1069,6 +1073,7 @@ impl ShadowRuntime {
             fill_markouts: strategy_control::FillMarkouts::default(),
             strategy_log: strategy_control::StrategyLog::disabled(),
             feed_sequences: FeedSequences::default(),
+            feed_silence: FeedSilence::from_config(config),
         })
     }
 
@@ -1093,6 +1098,37 @@ impl ShadowRuntime {
             );
         }
         !released.is_empty()
+    }
+
+    /// Mark stale every feed that has gone too long without an envelope by
+    /// `now`, the wall clock, and cancel every open order if any did. See
+    /// [`FeedSilence`].
+    fn hold_silent_feeds(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let now = self.runner.engine.market_data.set_live_now_ns(now);
+        let holds = self
+            .feed_silence
+            .hold_silent(&mut self.runner.engine.market_data, now);
+        let mut trigger = None;
+        for hold in &holds {
+            trigger = report_feed_hold(
+                hold,
+                "shadow-live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            )
+            .or(trigger);
+        }
+        let Some(trigger) = trigger else {
+            return Ok(Vec::new());
+        };
+        let cycles = vec![
+            self.runner
+                .cancel_all_for_invalid_feed(now, trigger)
+                .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
+        ];
+        self.record_market_cycles(&cycles);
+        Ok(cycles)
     }
 
     /// Take one envelope: account for its publisher sequence, then apply the
@@ -1131,6 +1167,11 @@ impl ShadowRuntime {
             );
             self.record_market_cycles(&cycles);
         }
+        self.feed_silence.heard(
+            &self.runner.engine.market_data,
+            &envelope.meta.instrument,
+            now,
+        );
         let Some(packet) = envelope.packet else {
             return Ok(cycles);
         };
@@ -1154,8 +1195,10 @@ impl ShadowRuntime {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        if let Some(hold) =
-            update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
+        let age_change =
+            update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now);
+        let fresh_again = age_change.as_ref().is_some_and(|hold| !hold.holds);
+        if let Some(hold) = age_change
             && let Some(trigger) = report_feed_hold(
                 &hold,
                 "shadow-live",
@@ -1186,6 +1229,11 @@ impl ShadowRuntime {
                 .process_live_packet(packet, now, &mut handler)
                 .map_err(|error| CliError::Shadow(format!("{error:?}")))?;
             cycles.extend(handler.cycles);
+        } else if fresh_again {
+            // The recorder snapshot that made its feed fresh again is not
+            // applied, so no cycle priced against the feed: owe one, as a
+            // released gap hold does.
+            self.feed_sequences.release_cycle_due = true;
         }
         log_stale_order_removals(
             &mut self.runner.engine,
@@ -1220,6 +1268,7 @@ impl ShadowRuntime {
             self.event_loop.next_live_clock_ns(),
             self.runner.engine.next_deadline_ns(),
             self.feed_sequences.release_cycle_due.then_some(0),
+            self.feed_silence.next_check_ns(),
         ])
     }
 
@@ -1232,17 +1281,21 @@ impl ShadowRuntime {
         ])
     }
 
-    /// Run the timed event due by `now`, the wall clock: a clock tick first,
-    /// whose cycle may also do what the others are for, then the cycle a
-    /// released feed hold is owed, then a PnL-mark resume or trading hours
-    /// boundary. The loop calls this only when no packet is waiting.
+    /// Run the timed event due by `now`, the wall clock: holding any feed gone
+    /// silent, then a clock tick, whose cycle may also do what the others are
+    /// for, then the cycle a released feed hold is owed, then a PnL-mark
+    /// resume or trading hours boundary. The loop calls this only when no
+    /// packet is waiting, so a packet already here counts before its feed is
+    /// judged silent.
     fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
+        let mut cycles = self.hold_silent_feeds(now)?;
         if live_event_due(self.event_loop.next_live_clock_ns(), now) {
-            let cycles = self.on_live_clock(now)?;
+            let tick_cycles = self.on_live_clock(now)?;
             // Only a tick that ran a cycle has done what the events below are
             // for. The markout timer runs none, so it must not take the pass
             // a released feed hold or a PnL-mark resume is owed.
-            if !cycles.is_empty() {
+            if !tick_cycles.is_empty() {
+                cycles.extend(tick_cycles);
                 return Ok(cycles);
             }
         }
@@ -1251,15 +1304,15 @@ impl ShadowRuntime {
         } else if live_event_due(self.runner.engine.next_deadline_ns(), now) {
             self.runner.engine.deadline_trigger_at(now)
         } else {
-            return Ok(Vec::new());
+            return Ok(cycles);
         };
         let now = self.runner.engine.market_data.set_live_now_ns(now);
-        let cycles = vec![
-            self.runner
-                .on_deadline(now, trigger)
-                .map_err(runner_error)?,
-        ];
-        self.record_market_cycles(&cycles);
+        let cycle = self
+            .runner
+            .on_deadline(now, trigger)
+            .map_err(runner_error)?;
+        self.record_market_cycles(std::slice::from_ref(&cycle));
+        cycles.push(cycle);
         Ok(cycles)
     }
 
@@ -1539,9 +1592,10 @@ impl FeedAgeChange {
 /// runs on receive time too, but a block's data is as old as the block, so
 /// its age comes from the envelope's block time: an RPC node that has fallen
 /// behind hands the recorder old blocks, which it receives, and stamps, late.
-/// A quiet market sends nothing and so never goes stale; a recorder that has
-/// fallen behind delivers old data and does, and stays stale until it has
-/// caught up to within `FRESH_FEED_AGE_NS`. See
+/// A recorder that has fallen behind delivers old data and goes stale here,
+/// and stays stale until it has caught up to within `FRESH_FEED_AGE_NS`; one
+/// that sends nothing at all goes stale on the wall clock instead (see
+/// [`FeedSilence`]) and recovers here the same way. See
 /// docs/architecture/feed-validity.md.
 fn update_feed_age(
     market_data: &mut MarketDataEngine,

@@ -90,7 +90,7 @@ feed is valid again.
 | Case | Becomes invalid when | Becomes valid when | Open orders |
 | --- | --- | --- | --- |
 | Not yet seeded | At startup | A snapshot arrives, or 30 level updates do | None yet |
-| Stale (live only) | Data arrives more than 30 s old | Data arrives less than 2 s old | Canceled |
+| Stale (live only) | Data arrives more than 30 s old, or nothing arrives for 30 s (90 s on chain) | Data arrives less than 2 s old | Canceled |
 | Crossed | Best bid is above best ask | An update uncrosses it | Canceled |
 | Gapped (live only) | The publisher sequence skips | 10 s later | Canceled |
 

@@ -16,7 +16,7 @@ pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
 use validation::{
     finish_validation, validate_actors, validate_feed_settings, validate_feeds,
-    validate_global_position_projectors, validate_lookaheads,
+    validate_global_position_projectors, validate_lookaheads, validate_max_feed_silence,
     validate_optional_non_negative_number, validate_output_format, validate_output_signals,
     validate_pnl_mark_signal, validate_pnl_monitor_params, validate_post_trade, validate_samplers,
     validate_signals, validate_strategy_id, validate_strategy_venue_compatibility, validate_venue,
@@ -36,6 +36,11 @@ pub struct RuntimeConfig {
     /// Off-chain feeds are unaffected.
     #[serde(default)]
     pub onchain_blocks: OnchainBlocks,
+    /// Live only: how many seconds a feed may go without an envelope before
+    /// the runtime marks it stale, for feeds that should not use the default.
+    /// See docs/architecture/feed-validity.md.
+    #[serde(default)]
+    pub max_feed_silence_seconds: BTreeMap<InstrumentId, f64>,
 }
 
 /// Which blocks a live strategy's on-chain feeds follow, as
@@ -83,6 +88,11 @@ impl RuntimeConfig {
         }
         validate_venue(&self.venue, &mut errors);
         validate_post_trade(self.post_trade.as_ref(), &mut errors);
+        validate_max_feed_silence(
+            &self.max_feed_silence_seconds,
+            &self.strategy.feeds,
+            &mut errors,
+        );
         validate_strategy_venue_compatibility(&self.strategy, &self.venue, &mut errors);
         finish_validation(errors)
     }

@@ -4,17 +4,18 @@
   no Actor and submits no order.** PnL is still marked, the strategy keeps its
   mode, and it requotes on the first cycle once every feed is valid again.
 - **There are four cases:** not yet seeded (live and replay), stale (live:
-  data more than 30 s old, valid again under 2 s), crossed (live and replay:
-  best bid above best ask), and gapped (live: the publisher sequence skips,
-  then a 10 s hold).
+  data more than 30 s old, or nothing at all for 30 s, 90 s on chain; valid
+  again once data arrives under 2 s old), crossed (live and replay: best bid
+  above best ask), and gapped (live: the publisher sequence skips, then a 10 s
+  hold).
 - **Stale, crossed, and gapped feeds cancel every open order;** an unseeded
   feed leaves resting orders alone.
 - **A feed seeds from a snapshot, or from 30 level updates** on venues that
   send a snapshot only on subscribe (Coinbase, OKX, Lighter) and Bybit. After
   seeding, the live runtime ignores recorder book snapshots, except the first
   after a feed's publisher session changes, which re-seeds it.
-- **Only arriving data is checked.** A recorder that stops publishing looks
-  like a quiet market, and a wrong book that does not cross stays valid.
+- **A recorder that stops publishing goes stale on the wall clock;** a wrong
+  book that does not cross stays valid.
 
 How each venue's book is built: [Market Data Feeds](market-data-feeds.md).
 Which clock age reads: [Timestamps](../concepts/timestamps.md).
@@ -25,6 +26,7 @@ Which clock age reads: [Timestamps](../concepts/timestamps.md).
 - [The cases](#the-cases)
   - [Not yet seeded](#not-yet-seeded)
   - [Stale](#stale)
+    - [Silent feeds](#silent-feeds)
   - [Crossed](#crossed)
   - [Gapped](#gapped)
 - [Where validity shows](#where-validity-shows)
@@ -54,7 +56,7 @@ feed in a strategy's config is invalid:
 | Case | Applies to | Becomes invalid when | Becomes valid when | Open orders |
 | --- | --- | --- | --- | --- |
 | [Not yet seeded](#not-yet-seeded) | Live and replay | At startup, always | A snapshot arrives, or 30 level updates do | None yet |
-| [Stale](#stale) | Live only | Data arrives more than 30 s old | Data arrives less than 2 s old | Cancelled |
+| [Stale](#stale) | Live only | Data arrives more than 30 s old, or [nothing arrives](#silent-feeds) for 30 s (90 s on chain) | Data arrives less than 2 s old | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
 | [Gapped](#gapped) | Live only | Its publisher sequence skips | 10 s later | Cancelled |
 
@@ -147,10 +149,53 @@ Recovery:
 - Logs `live feed <instrument> fresh again: data arrived <age>s old (under
   2s)`, written as info to the strategy log.
 
-Only arriving data is measured: a market with no activity sends nothing and
-never goes stale (see
-[What does not make a feed invalid](#what-does-not-make-a-feed-invalid)).
 Limits: `STALE_FEED_AGE_NS` and `FRESH_FEED_AGE_NS` in `algo_mm_bot`.
+
+#### Silent feeds
+
+Age measures only data that arrives, and a recorder that has died sends
+nothing to measure: the book stops moving and the strategy would keep quoting
+around it. So the live loop also checks on its own clock, and a feed goes
+stale when **no envelope has arrived for it** for longer than its limit:
+
+| Feed | Default limit | Why |
+| --- | --- | --- |
+| Exchange (Binance, Bybit, Coinbase, OKX, Kraken, Hyperliquid, Lighter, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
+| On chain (Kuru, KURU2, Perpl, Drake, Crystal) | 90 s | The recorder publishes only blocks that touch the market, so a quiet market can send no update for minutes. It also publishes the whole book every minute of block time, which is the signal a healthy quiet feed always sends: one minute, plus the same 30 s. |
+
+In the committed fixture recordings, no exchange feed goes longer than about
+11 s without an envelope (Binance and Coinbase MON), and a quiet Crystal MON
+market goes over 5 minutes without an update while its minute snapshots keep
+coming; the silent-feed tests replay both.
+
+- **Any envelope counts,** with or without a packet: a recorder publishes
+  every envelope it numbers, even one that normalizes to no update (see
+  [Gapped](#gapped)). So does an on-chain recorder's minute book snapshot,
+  though the runtime does not apply it to a seeded book.
+- Recorders send no heartbeat. A `heartbeat` envelope names no instrument, so
+  it could not keep a feed alive even if one were sent.
+- Watching a feed starts with its first envelope; before that it is unseeded,
+  which holds the strategy anyway.
+- A run can set its own limit per feed in the runtime JSON,
+  `max_feed_silence_seconds` (see
+  [Config Schema](../reference/config-schema.md#runtime-config)). An on-chain
+  limit at or under a minute holds a quiet but healthy feed between its
+  snapshots. An exchange market that can go quiet for more than 30 s, such as
+  a thinly traded one or Databento outside trading hours, needs a longer
+  limit, or it holds the strategy while quiet.
+- The check runs only when no message is waiting, so a packet already
+  received counts before its feed is judged silent.
+- Limits: `EXCHANGE_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
+  in `algo_mm_bot/feed_silence.rs`.
+
+When a feed goes silent, the live runtime does what late data does: marks
+the feed stale, cancels every open order with action trigger `stale_feed`,
+and logs `live feed <instrument> stale: nothing arrived for <seconds>s (limit
+<limit>s); ...` as an error to the strategy log. It recovers the same way
+too, once data arrives under 2 seconds old, logging `fresh again`. When that
+data is an on-chain recorder's minute snapshot, which the runtime does not
+apply, the strategy requotes in a cycle of its own (action trigger
+`feed_hold_released`) rather than waiting for the next update.
 
 ### Crossed
 
@@ -281,8 +326,9 @@ What counts:
 Each of these leaves a feed valid though its book may be wrong or old. Each is
 a known gap.
 
-- **A recorder that stops publishing.** Recorders send no heartbeat, so a dead
-  recorder looks like a quiet market. Only arriving data is checked for age.
+- **A recorder that stops publishing, until its limit runs out.** A
+  [silent feed](#silent-feeds) is caught only after 30 s (90 s on chain),
+  and quotes rest at their last prices until then.
 - **A missed message the sequence does not show.**
   - A recorder that restarts drops whatever arrived while it was down without
     skipping a sequence (the new session numbers from zero). Venues that
