@@ -87,6 +87,8 @@ same way on the global position.
   limit is, so they cannot carry the position past flat. One that misses only
   delays the rest of the reduction until it is answered.
 - **Only this Aggressor's IOCs count.** Other Actors on the same instrument
-  share the position but do not see them.
+  share the position but do not see them. The Strategy's
+  `max_short_position` is different: it counts every Actor's unanswered IOC
+  sells in full, whatever these limits are.
 - **An IOC stays in flight until a fill, expiry, or reject.** A venue adapter
   that never answers one would keep that side stopped.

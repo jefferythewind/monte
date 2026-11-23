@@ -7,7 +7,7 @@
   across instruments. Live, the starting position is read from the account; a
   simulation starts flat unless its spec says otherwise.
 - **`max_short_position` caps short exposure per instrument,** counting
-  working sell orders: no sell is sent that would push past it.
+  every sell that could still fill: no sell is sent that would push past it.
 - **The objective is to accumulate quote, not base:** sell above fair value,
   buy below it, and lean back toward flat.
 - **The PnL monitor tracks drawdown from the high-water mark,** counting
@@ -54,8 +54,17 @@ ShortExposure = max(0, WorkingSellQuantity - Position)
 ```
 
 - A new sell order must not make `ShortExposure > max_short_position`.
-- `WorkingSellQuantity` is the base quantity across working sell orders in
-  that instrument; a modify in flight counts once (see
+- `WorkingSellQuantity` is the unfilled base quantity of every sell in that
+  instrument that could still fill, across all Actors:
+  - resting sells, and sells whose submit is not yet acknowledged;
+  - sells with a cancel pending, until the venue confirms the cancel. A cancel
+    sent in the same cycle frees nothing, so in `cancel_and_submit` mode a
+    replacement sell that needs the old one's room is dropped, and sent by a
+    later decision once the cancel is confirmed;
+  - IOC sells the venue has not answered yet, from any cycle, until their
+    fill, expiry, or reject. This holds whatever the Aggressor's
+    `iterations_max_with_inflights` is.
+- A modify in flight counts once, as the larger of its two orders (see
   [Order Management](../order-management.md#what-actors-see)).
 
 ### Objective

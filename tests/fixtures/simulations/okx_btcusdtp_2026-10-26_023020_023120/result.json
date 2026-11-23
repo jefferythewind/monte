@@ -1,22 +1,22 @@
 {
-  "closed_usd": -79.65640000000008,
+  "closed_usd": -238.7940000000001,
   "instr_stats": {
     "OKX.BTCUSDTP": {
       "aggr_volume": 0.0,
       "ending_mark_price": 79601.85,
-      "ending_position": 0.0010000000000000022,
-      "max_position": 0.002000000000000002,
-      "min_position": -0.005,
+      "ending_position": 0.0029999999999999983,
+      "max_position": 0.003999999999999998,
+      "min_position": -0.004,
       "num_cancel_attempts": 218,
       "num_cancel_rejects": 0,
-      "num_cancel_successes": 194,
-      "num_fills": 70,
-      "num_submit_attempts": 229,
+      "num_cancel_successes": 195,
+      "num_fills": 66,
+      "num_submit_attempts": 228,
       "num_submit_rejects": 13,
-      "num_submit_successes": 216,
-      "pass_volume": 0.02099999999999998,
-      "volume": 0.02099999999999998
+      "num_submit_successes": 215,
+      "pass_volume": 0.018999999999999986,
+      "volume": 0.018999999999999986
     }
   },
-  "pnl": -0.05454999999989241
+  "pnl": 0.011549999999800775
 }

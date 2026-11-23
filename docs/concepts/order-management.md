@@ -226,6 +226,11 @@ While a modify is in flight, an Actor sees both orders: the parent in
 order as its quote. Short-position limits count the pair once, as the larger of
 the two, since at most one ends up resting.
 
+`max_short_position` counts every open sell, whatever its status: an order in
+`PendingCancel` still counts until the venue confirms the cancel, and an IOC
+until its fill, expiry, or reject. See
+[Short limit](strategies/README.md#short-limit).
+
 An Actor is woken by the events applied to its orders. A Quoter requotes when an
 order is accepted, and in `cancel_then_submit` and `submit_then_cancel` modes
 when a cancel is accepted.

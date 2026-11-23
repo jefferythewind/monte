@@ -51,7 +51,7 @@ strategy simulation.
 | `signals` | no | Signal graph definitions used by Actors, PnL mark, and any composed Signals. |
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
-| `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. |
+| `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
 

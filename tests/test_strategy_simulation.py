@@ -842,7 +842,10 @@ class StrategySimulationTests(unittest.TestCase):
         # moving back in tops up with one submit and no cancel; moving in
         # from a full ladder cancels the order left outside it. Only a ladder
         # short of num_levels - 1 is refilled outward, and only an emptied
-        # one is rebuilt to num_levels.
+        # one is rebuilt to num_levels. Near the 20,000 short limit, a sell
+        # moved in by one cannot take the room of the sell it cancels until
+        # that cancel is confirmed, so the cancel goes out alone and the
+        # submit follows in a later decision, if there is still room.
         moves = Counter(
             (counts.get("cancel", 0), counts.get("submit", 0))
             for counts in cycle_counts.values()
@@ -851,9 +854,10 @@ class StrategySimulationTests(unittest.TestCase):
             moves,
             {
                 (0, 3): 2,  # the opening ladders
-                (1, 0): 7,  # out by one, or a sell pulled at iterations_max
-                (0, 1): 9,  # back in from num_levels - 1, or a refill
-                (1, 1): 20,  # in by one from a full ladder
+                (1, 0): 10,  # out by one, a sell pulled at a limit, or a cancel
+                # whose submit waits for it to be confirmed
+                (0, 1): 11,  # back in from num_levels - 1, a refill, or that submit
+                (1, 1): 16,  # in by one from a full ladder
                 (2, 1): 3,  # out by two from a full ladder
                 (2, 2): 1,  # in by two
                 (2, 3): 2,  # every order stale: rebuilt
@@ -864,8 +868,8 @@ class StrategySimulationTests(unittest.TestCase):
         cancels = Counter(
             row["actor_id"] for row in action_rows if row["action_type"] == "cancel"
         )
-        self.assertEqual(cancels[depth_id], 39)
-        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 185)
+        self.assertEqual(cancels[depth_id], 38)
+        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 187)
 
     def test_a_paused_strategy_resumes_at_its_pnl_mark_resume_deadline(self) -> None:
         """The run starts paused until Coinbase's midpoint is valid, then waits
@@ -942,7 +946,10 @@ class StrategySimulationTests(unittest.TestCase):
     def test_aggressor_in_flight_limit_out_of_reach_trades_as_before(self) -> None:
         """With iterations_max_with_inflights far above iterations_max, in-flight
         IOCs never stop the Aggressor, so it trades exactly as it did before they
-        counted: IOCs in flight carry the position past the 10,000 limit."""
+        counted: IOCs in flight carry the position past its 10,000 limit.
+
+        The Strategy sets no max_short_position here, which would count those
+        IOCs and stop the position at 10,000."""
         cargo = shutil.which("cargo")
         if cargo is None:
             self.skipTest("cargo is required to run the Rust simulation backend")
@@ -953,7 +960,7 @@ class StrategySimulationTests(unittest.TestCase):
                 responses_csv=Path(tmp) / "responses.csv",
             )
             result = self._aggressor_simulation(
-                output, iterations_max_with_inflights=1e9
+                output, max_short_position=None, iterations_max_with_inflights=1e9
             ).run(self.REPO_ROOT, cargo=cargo)
             stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
             self.assertEqual(stats["num_submit_attempts"], 40)
@@ -963,6 +970,137 @@ class StrategySimulationTests(unittest.TestCase):
             with output.actions_csv.open() as handle:
                 positions = [float(row["position_instr"]) for row in csv.DictReader(handle)]
             self.assertEqual(min(positions), -11_000.0)
+
+    @staticmethod
+    def short_exposure_path(
+        output: SimulationOutput,
+    ) -> list[tuple[int, float, float, int]]:
+        """Replay a run's actions and responses into its short exposure over time.
+
+        Each row is (timestamp, position, short exposure, open sells). A sell
+        counts from the action that sends it until the response that ends it:
+        a fill of its last unit, an IOC expiry, a confirmed cancel, or a
+        reject. A sell whose cancel is pending, or an IOC not answered yet,
+        still counts, since either can still fill. Short exposure is
+        max(0, open sell quantity - position), as `max_short_position` defines
+        it. Responses at a timestamp apply before the actions decided at it.
+        """
+        with output.actions_csv.open() as handle:
+            actions = list(csv.DictReader(handle))
+        with output.responses_csv.open() as handle:
+            responses = list(csv.DictReader(handle))
+        if any(row["action_type"] == "modify" for row in actions):
+            raise ValueError("short_exposure_path does not model modifies")
+        events = sorted(
+            [(int(row["timestamp"]), 0, index, row) for index, row in enumerate(responses)]
+            + [(int(row["timestamp"]), 1, index, row) for index, row in enumerate(actions)],
+            key=lambda event: event[:3],
+        )
+        open_sells: dict[str, float] = {}
+        position = 0.0
+        path = []
+        for timestamp, is_action, _, row in events:
+            order_id = row["internal_order_id"]
+            if is_action:
+                if row["side"] == "sell" and row["action_type"] in ("submit", "ioc_submit"):
+                    open_sells[order_id] = float(row["quantity"])
+            elif row["response_type"] == "fill":
+                position = float(row["position_instr_after_fill"])
+                if order_id in open_sells:
+                    remaining = float(row["remaining_quantity"])
+                    if remaining > 0:
+                        open_sells[order_id] = remaining
+                    else:
+                        del open_sells[order_id]
+            elif row["response_type"] in ("expired", "cancel_accepted", "rejected"):
+                open_sells.pop(order_id, None)
+            exposure = max(0.0, sum(open_sells.values()) - position)
+            path.append((timestamp, position, exposure, len(open_sells)))
+        return path
+
+    def test_aggressor_short_limit_counts_ioc_sells_still_in_flight(self) -> None:
+        """max_short_position counts sell IOCs sent in earlier cycles that the
+        venue has not answered yet.
+
+        The Aggressor's own limit (20 iterations of 1,000) is far from binding
+        and iterations_max_with_inflights is unset, so only the Strategy's
+        5,000 short limit stands in the way. With 1 s to each response, the
+        Aggressor sends sell IOCs on later book updates while earlier ones are
+        still in flight. Before in-flight IOCs counted, three were outstanding
+        at once and filled the position to -7,000.
+        """
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+            result = self._aggressor_simulation(
+                output,
+                max_short_position=5_000,
+                latency_to_md_ms=1_000,
+                iterations_max=20,
+            ).run(self.REPO_ROOT, cargo=cargo)
+            stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
+            path = self.short_exposure_path(output)
+
+            # Short exposure reaches the limit and never passes it.
+            self.assertEqual(max(exposure for _, _, exposure, _ in path), 5_000.0)
+            self.assertEqual(stats["min_position"], -5_000.0)
+            # Sell IOCs from different cycles were in flight at once, so the
+            # limit held because they counted, not because none overlapped.
+            self.assertGreaterEqual(max(open_sells for *_, open_sells in path), 2)
+            self.assertEqual(stats["num_submit_attempts"], 30)
+            self.assertEqual(stats["num_fills"], 21)
+            self.assertEqual(stats["ending_position"], -5_000.0)
+
+    def test_quoter_short_limit_counts_sells_until_their_cancel_is_confirmed(
+        self,
+    ) -> None:
+        """max_short_position counts a sell whose cancel the venue has not
+        confirmed, so a Quoter in cancel_and_submit mode near the limit sends
+        the replacement ask only once the old one is gone.
+
+        Cancels take 2 s to confirm and submits 0.4 s, against a 3,000 short
+        limit the Quoter's own 10 iterations of 1,000 never reach. Before
+        pending cancels counted, the replacement went out at once, the old ask
+        filled before its cancel landed, and the position reached -3,244.5.
+        """
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        with TemporaryDirectory() as tmp:
+            output = SimulationOutput(
+                actions_csv=Path(tmp) / "actions.csv",
+                responses_csv=Path(tmp) / "responses.csv",
+            )
+            result = self._simulation(
+                output,
+                submit_latency_to_md_ms=400,
+                cancel_latency_to_md_ms=2_000,
+                iterations_max=10,
+                max_short_position=3_000,
+            ).run(self.REPO_ROOT, cargo=cargo)
+            stats = result.summary["instr_stats"]["KURU1.MONUSDC"]
+            path = self.short_exposure_path(output)
+
+            self.assertEqual(max(exposure for _, _, exposure, _ in path), 3_000.0)
+            self.assertEqual(stats["min_position"], -3_000.0)
+            with output.actions_csv.open() as handle:
+                sell_cancels = [
+                    row
+                    for row in csv.DictReader(handle)
+                    if row["action_type"] == "cancel" and row["side"] == "sell"
+                ]
+            # The Quoter repriced its ask through cancels while near the limit.
+            self.assertEqual(len(sell_cancels), 9)
+            self.assertEqual(stats["num_submit_attempts"], 208)
+            self.assertEqual(stats["num_cancel_successes"], 175)
+            self.assertEqual(stats["num_fills"], 34)
 
     def test_kuru_coinbase_aggressor_simulation_matches_fixtures(self) -> None:
         cargo = shutil.which("cargo")
@@ -1715,13 +1853,13 @@ class StrategySimulationTests(unittest.TestCase):
 
         13 fills, 10 orders filled in full. At 02:30:37.250 a bid at 79624.1
         that joined at the front of an empty level 21 ms earlier fills on a
-        0.001256 sell there. Its 15 post-only crosses hold sides but never
+        0.001256 sell there. Its 14 post-only crosses hold sides but never
         stop the strategy: expected rejects stop it only by their own run.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdt", "BYBIT.BTCUSDT")
         self.assertEqual(stats["num_fills"], 13)
         self.assertAlmostEqual(stats["pass_volume"], 0.01)
-        self.assertEqual(stats["num_submit_rejects"], 15)
+        self.assertEqual(stats["num_submit_rejects"], 14)
         (queued,) = self.fills_at(responses, "79624.1")
         self.assertEqual((queued["side"], queued["quantity"]), ("buy", "0.001"))
 
@@ -1806,16 +1944,18 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_okx_btcusdtp_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDTP, OKX's BTC swap, quantities in BTC rather than
-        contracts. 70 fills over 21 orders, many orders joining behind real
-        quantity. Three fills come from trades at the order's own price once
-        the quantity ahead had gone: 0.0001 at 79569.3, and 0.0002 at 79558.8
-        and at 79556.6.
+        contracts. 66 fills over 19 orders, many orders joining behind real
+        quantity. Two fills come from trades at the order's own price once
+        the quantity ahead had gone: 0.0002 at 79558.8 and at 79556.6.
+        At 02:30:21.195, short 0.004, the Quoter moves its 0.001 ask; the
+        replacement waits for the old ask's cancel to be confirmed, since both
+        could fill and reach 0.006 against the 0.005 short limit.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 70)
-        self.assertAlmostEqual(stats["pass_volume"], 0.021)
+        self.assertEqual(stats["num_fills"], 66)
+        self.assertAlmostEqual(stats["pass_volume"], 0.019)
         self.assertEqual(stats["num_submit_rejects"], 13)
-        for price, quantity in [("79569.3", "0.0001"), ("79558.8", "0.0002"), ("79556.6", "0.0002")]:
+        for price, quantity in [("79558.8", "0.0002"), ("79556.6", "0.0002")]:
             self.assertIn(quantity, [fill["quantity"] for fill in self.fills_at(responses, price)])
 
     def test_kuru_monusdc_20260628_simulation_rejects_cutoff_tail(self) -> None:
@@ -1868,14 +2008,16 @@ class StrategySimulationTests(unittest.TestCase):
         fill_delta_vs_md_ms: int = 0,
         baseline_edge_bps: float = 0.5,
         pnl_mark_resume_delay_seconds: float = 0,
+        iterations_max: int = 3,
+        max_short_position: float = 10_000,
     ) -> StrategySimulation:
         valuation = Midpoint("COINBASE.MONUSD")
         quoter = Quoter(
             valuation=valuation,
             instrument="KURU1.MONUSDC",
             quantity=1000,
-            iterations_widen=3,
-            iterations_max=3,
+            iterations_widen=iterations_max,
+            iterations_max=iterations_max,
             baseline_edge_bps=baseline_edge_bps,
             prop_skew_entry=0,
             prop_skew_exit=0,
@@ -1890,7 +2032,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "drawdown_shutdown": 1000,
                 "pnl_mark_resume_delay_seconds": pnl_mark_resume_delay_seconds,
             },
-            max_short_position=10_000,
+            max_short_position=max_short_position,
         )
         return StrategySimulation(
             strategy=strategy,
@@ -2050,14 +2192,20 @@ class StrategySimulationTests(unittest.TestCase):
         )
 
     def _aggressor_simulation(
-        self, output: SimulationOutput, **aggressor_params: Any
+        self,
+        output: SimulationOutput,
+        *,
+        max_short_position: float | None = 10_000,
+        latency_to_md_ms: int = 400,
+        iterations_max: int = 10,
+        **aggressor_params: Any,
     ) -> StrategySimulation:
         valuation = Midpoint("COINBASE.MONUSD")
         aggressor = Aggressor(
             valuation=valuation,
             instrument="KURU1.MONUSDC",
             quantity=1000,
-            iterations_max=10,
+            iterations_max=iterations_max,
             baseline_edge_bps=0,
             prop_skew_entry=0,
             prop_skew_exit=0,
@@ -2071,7 +2219,7 @@ class StrategySimulationTests(unittest.TestCase):
                 "drawdown_shutdown": 1000,
                 "pnl_mark_resume_delay_seconds": 0,
             },
-            max_short_position=10_000,
+            max_short_position=max_short_position,
         )
         return StrategySimulation(
             strategy=strategy,
@@ -2081,8 +2229,8 @@ class StrategySimulationTests(unittest.TestCase):
             output=output,
             simulator=SimulatorConfig(
                 "KURU1.MONUSDC",
-                submit_latency_to_md_ms=400,
-                cancel_latency_to_md_ms=400,
+                submit_latency_to_md_ms=latency_to_md_ms,
+                cancel_latency_to_md_ms=latency_to_md_ms,
             ),
             instruments=["KURU1.MONUSDC", "COINBASE.MONUSD"],
             tick_sizes={"KURU1.MONUSDC": 0.000001},

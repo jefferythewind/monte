@@ -1,7 +1,7 @@
 use super::*;
 use algo_mm_actors::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, ActorParams,
-    Aggressor, OrderIntent, Quoter, RestingOrder,
+    Aggressor, InFlightIoc, OrderIntent, Quoter, RestingOrder,
 };
 use algo_mm_config::{SignalConfig, StrategyConfig};
 use algo_mm_core::{
@@ -348,8 +348,10 @@ fn runtime_blocks_sell_intents_that_would_exceed_max_short_position() {
     );
 }
 
+/// The resting sell can still fill until the venue confirms its cancel, so
+/// the cancel frees no short capacity for a replacement in the same cycle.
 #[test]
-fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
+fn runtime_short_limit_counts_a_sell_until_its_cancel_is_confirmed() {
     let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
 
     let mut runtime = StrategyRuntime::new(state);
@@ -388,23 +390,60 @@ fn runtime_treats_cancel_and_replacement_sell_as_repricing_for_short_limits() {
         }]),
     );
 
+    // 900 short plus the 100 resting sell is already the 1000 limit.
     assert_eq!(
         runtime.collect_actor_intents(fair_value(100.0, true), &books()),
-        vec![
-            OrderIntent::Cancel {
-                actor_id: ActorId::from("Actor:test"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Sell,
-            },
-            OrderIntent::SubmitLimit {
-                actor_id: ActorId::from("Actor:test"),
-                instrument: InstrumentId::from("KURU1.MONUSDC"),
-                side: Side::Sell,
-                price: 101.0,
-                quantity: 100.0,
-                post_only: false,
-            },
-        ]
+        vec![OrderIntent::Cancel {
+            actor_id: ActorId::from("Actor:test"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            side: Side::Sell,
+        }]
+    );
+}
+
+/// An unanswered IOC sell can still fill, whichever Actor sent it, so it
+/// counts toward the short limit of every Actor on the instrument.
+#[test]
+fn runtime_short_limit_counts_unanswered_ioc_sells() {
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0)).with_max_short_position(1000.0);
+    let submit = |quantity| OrderIntent::SubmitLimit {
+        actor_id: ActorId::from("Actor:test"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+        side: Side::Sell,
+        price: 101.0,
+        quantity,
+        post_only: false,
+    };
+
+    let mut runtime = StrategyRuntime::new(state);
+    runtime.set_position_for_instrument("KURU1.MONUSDC", -600.0);
+    runtime.add_actor(ActorSlot::new(
+        Box::new(StaticIntentActor::new(
+            "Actor:test",
+            vec![submit(100.0), submit(1.0)],
+        )),
+        "Midpoint:fair",
+        "KURU1.MONUSDC",
+        0.01,
+    ));
+    let mut ioc_sender = ActorSlot::new(
+        Box::new(StaticIntentActor::new("Actor:ioc", Vec::new())),
+        "Midpoint:fair",
+        "KURU1.MONUSDC",
+        0.01,
+    );
+    ioc_sender.in_flight_ioc = InFlightIoc {
+        buy: 500.0,
+        sell: 300.0,
+    };
+    runtime.add_actor(ioc_sender);
+
+    assert_eq!(runtime.working_sell_quantity(), 300.0);
+    // 600 short plus 300 in flight plus 100 is exactly the 1000 limit, so
+    // one more unit is refused. Buys in flight do not offset sells.
+    assert_eq!(
+        runtime.collect_actor_intents(fair_value(100.0, true), &books()),
+        vec![submit(100.0)]
     );
 }
 

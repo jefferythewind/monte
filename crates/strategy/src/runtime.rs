@@ -3,9 +3,8 @@ use crate::{
     SubmitRejectPolicyConfig,
 };
 use algo_mm_actors::{
-    Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, InFlightIoc,
-    OrderIntent, OrderSizeRules, QuoterPriceChangeMode, RestingOrder, StrategyMode,
-    preferred_resting_order,
+    Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, InFlightIoc, OrderIntent,
+    OrderSizeRules, QuoterPriceChangeMode, RestingOrder, StrategyMode, preferred_resting_order,
 };
 use algo_mm_config::{
     ActorConfig, GlobalPositionProjectorConfig, PnlMonitorParams, StrategyConfig,
@@ -585,7 +584,6 @@ impl StrategyRuntime {
                 let Some(intent) = self.gate_intent(intent) else {
                     continue;
                 };
-                project_cancelled_sell_quantity(&intent, slot, projected_sell_quantities);
                 if let Some(intent) =
                     self.gate_short_capacity(intent, slot, projected_sell_quantities)
                 {
@@ -599,11 +597,15 @@ impl StrategyRuntime {
         self.working_sell_quantities().values().sum()
     }
 
+    /// Sell quantity per instrument that can still fill, across every Actor:
+    /// resting sells, including those whose cancel the venue has not
+    /// confirmed, and unanswered IOC sells. A sell leaves it only when the
+    /// venue ends it, so a cancel sent this cycle frees nothing yet.
     pub fn working_sell_quantities(&self) -> BTreeMap<InstrumentId, f64> {
         let mut quantities = BTreeMap::new();
         for slot in &self.actors {
             *quantities.entry(slot.instrument.clone()).or_insert(0.0) +=
-                working_sell_quantity_of(&slot.resting_orders);
+                working_sell_quantity_of(&slot.resting_orders) + slot.in_flight_ioc.sell;
         }
         quantities
     }
@@ -704,40 +706,6 @@ impl StrategyRuntime {
             .project(&self.positions_by_instrument);
         projected_positions.get(output_index).copied()
     }
-}
-
-fn project_cancelled_sell_quantity(
-    intent: &OrderIntent,
-    slot: &ActorSlot,
-    projected_sell_quantities: &mut BTreeMap<InstrumentId, f64>,
-) {
-    let cancelled_quantity = match intent {
-        OrderIntent::Cancel {
-            side: Side::Sell, ..
-        } => preferred_resting_quantity(slot, Side::Sell).unwrap_or(0.0),
-        OrderIntent::CancelOrder {
-            internal_order_id, ..
-        } => slot
-            .resting_orders
-            .iter()
-            .find(|order| order.internal_order_id == *internal_order_id && order.side == Side::Sell)
-            .map(|order| order.quantity)
-            .unwrap_or(0.0),
-        OrderIntent::CancelAllForActor { .. } => slot
-            .resting_orders
-            .iter()
-            .filter(|order| {
-                order.side == Side::Sell && order.status != ActorOrderStatus::PendingCancel
-            })
-            .map(|order| order.quantity)
-            .sum(),
-        _ => 0.0,
-    };
-
-    let projected_sell_quantity = projected_sell_quantities
-        .entry(slot.instrument.clone())
-        .or_insert(0.0);
-    *projected_sell_quantity = (*projected_sell_quantity - cancelled_quantity).max(0.0);
 }
 
 /// Open sell quantity. A modify in flight lists its old and new orders, but
