@@ -21,9 +21,11 @@ use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
+mod one_pass_tests;
+#[cfg(test)]
 mod parse_bench;
 mod wire;
-use wire::{FlatLevel, FlatUpdate, WireEnvelope, WireUpdate};
+use wire::{FlatLevel, FlatUpdate, OnePassUpdate, WireEnvelope, WireUpdate};
 
 /// How long the rest of a message may take once its `MSG` line has been read.
 /// The idle timeout only bounds waiting for a message to start, so a payload
@@ -417,8 +419,25 @@ fn required_header(value: Option<String>, name: &str) -> Result<String> {
 }
 
 fn parse_venue_envelope(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
-    let envelope: WireEnvelope<Vec<WireUpdate>> =
-        serde_json::from_slice(payload).context("invalid market data envelope")?;
+    // Nearly every envelope parses in one pass. One that does not, for any
+    // reason, gets the parse that reads every shape and reports the error.
+    let envelope = match serde_json::from_slice::<WireEnvelope<Vec<OnePassUpdate>>>(payload) {
+        Ok(envelope) => {
+            envelope.map_updates(|updates| updates.into_iter().map(|update| update.0).collect())
+        }
+        Err(_) => serde_json::from_slice(payload).context("invalid market data envelope")?,
+    };
+    venue_envelope(envelope)
+}
+
+/// [`parse_venue_envelope`] without the one-pass parse, which must always
+/// give the same result.
+#[cfg(test)]
+fn parse_venue_envelope_in_two_passes(payload: &[u8]) -> Result<Option<ParsedEnvelope>> {
+    venue_envelope(serde_json::from_slice(payload).context("invalid market data envelope")?)
+}
+
+fn venue_envelope(envelope: WireEnvelope<Vec<WireUpdate>>) -> Result<Option<ParsedEnvelope>> {
     if envelope.is_heartbeat() {
         return Ok(None);
     }
