@@ -1199,6 +1199,37 @@ fn last_fill_an_ulp_above_the_remainder_fills_the_order() {
     );
 }
 
+/// An order waiting in `PendingFill` (its cancel was refused because it left
+/// the book) can end with its remainder expired rather than filled: the venue
+/// matched part of it as it was placed and would not rest the rest.
+#[test]
+fn an_order_waiting_for_its_fill_can_expire_after_a_partial_fill() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid();
+    manager.apply_intents([cancel_bid()], 120).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(130, &bid, RejectReason::OrderAlreadyFilled))
+        .unwrap();
+    manager
+        .apply_order_event(bid_fill(140, &bid, "fill-1", 4.0))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::PendingFill);
+    assert!(
+        manager
+            .apply_order_event(OrderEvent::Expired {
+                timestamp: 150,
+                internal_order_id: bid.clone(),
+                transaction_hash: None,
+            })
+            .unwrap()
+            .is_some()
+    );
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Expired);
+    assert_eq!(order.filled_quantity, 4.0);
+    assert_eq!(order.remaining_quantity, 0.0);
+}
+
 /// A modify sent as a cancel and a separate submit, of a bid that had just
 /// filled, is answered with the parent's cancel refused as already filled and
 /// the new order resting. The parent must not rest again, or the next modify

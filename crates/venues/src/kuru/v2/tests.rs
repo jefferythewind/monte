@@ -311,6 +311,54 @@ fn a_cancel_of_an_order_no_slot_holds_is_answered_without_a_send() {
     ));
 }
 
+/// An order that matched in full as it was placed never rested, so its
+/// venue order ID is the transaction hash. A cancel of it, sent before its
+/// fills arrive, is answered as already filled without a send, and the rest
+/// of the call still goes out.
+#[test]
+fn a_cancel_of_an_order_that_never_rested_is_answered_as_already_filled() {
+    let context = context(&[(0, 100)]);
+    let mut local = Vec::new();
+    let mut never_rested = cancel("t", 0);
+    never_rested.venue_order_id = VenueOrderId::from(
+        "0x2cfceedf3d7c2ad7c77f5e4105f26db416f224cf5daee1863a093d4fa5825ba4".to_owned(),
+    );
+    let request = packed_transaction(
+        &params(&context),
+        &context,
+        &[never_rested.clone(), cancel("c", 100)],
+        &[limit("b", Side::Buy, 0.0206, 1000.0)],
+        &mut local,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(matches!(
+        &local[..],
+        [KuruOrderEvent::CancelRejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "t" && reason == ORDER_ALREADY_FILLED_REASON
+    ));
+    assert_eq!(
+        request.pending.action,
+        KuruOnchainAction::BatchUpdate {
+            cancels: 1,
+            submits: 1
+        }
+    );
+
+    // Alone, it needs no send at all.
+    let mut local = Vec::new();
+    let request = packed_transaction(
+        &params(&context),
+        &context,
+        &[never_rested],
+        &[],
+        &mut local,
+    )
+    .unwrap();
+    assert!(request.is_none());
+    assert_eq!(local.len(), 1);
+}
+
 /// A `BookUpdatesPacked` record, encoded as the contract does.
 struct Book {
     user: u64,

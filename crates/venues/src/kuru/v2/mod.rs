@@ -401,11 +401,27 @@ pub(super) fn packed_transaction(
         reason,
         transaction_hash: None,
     };
-    let cancel_ids = cancels
-        .iter()
-        .map(|cancel| parse_kuru_order_id(&cancel.venue_order_id))
-        .collect::<Result<Vec<_>, _>>()?;
-    if cancels.len() + submits.len() > usize::from(slots::MAX_SLOTS) {
+    // An order that matched in full (or in part, then expired) as it was
+    // placed never rested: its venue order ID is the transaction hash, not a
+    // book order ID. Its fills come in the same receipt as its accept, so a
+    // cancel sent between them is answered here, like a cancel of an order no
+    // slot holds; the order then waits for those fills.
+    let mut live_cancels = Vec::new();
+    for cancel in cancels {
+        if cancel.venue_order_id.as_str().parse::<u64>().is_err()
+            && cancel.venue_order_id.as_str().starts_with("0x")
+        {
+            local_events.push(KuruOrderEvent::CancelRejected {
+                timestamp: cancel.timestamp,
+                internal_order_id: cancel.internal_order_id.clone(),
+                reason: RejectReason::OrderAlreadyFilled,
+                transaction_hash: None,
+            });
+            continue;
+        }
+        live_cancels.push((cancel, parse_kuru_order_id(&cancel.venue_order_id)?));
+    }
+    if live_cancels.len() + submits.len() > usize::from(slots::MAX_SLOTS) {
         return Err(KuruClientError::new(format!(
             "a KURU2 packed call takes at most {} orders",
             slots::MAX_SLOTS
@@ -422,7 +438,7 @@ pub(super) fn packed_transaction(
     let mut slots = ctx.slots();
     // Claim each cancel's slot first: a placement can then replace in place.
     let mut cancelled = Vec::new();
-    for (cancel, order_id) in cancels.iter().zip(cancel_ids) {
+    for (cancel, order_id) in live_cancels {
         match slots.reserve_for_cancel(order_id) {
             Some(slot) => cancelled.push((cancel, order_id, slot)),
             None => local_events.push(KuruOrderEvent::CancelRejected {

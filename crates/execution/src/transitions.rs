@@ -242,6 +242,9 @@ fn apply_fill_after_cancel(
     Ok(true)
 }
 
+/// The venue ended what was left of the order without a fill. That includes
+/// an order waiting in `PendingFill`: its cancel was refused because it left
+/// the book, and leaving partly filled, the rest expired rather than filled.
 pub(crate) fn apply_expired(
     order: &mut LiveOrder,
     timestamp: Timestamp,
@@ -250,7 +253,8 @@ pub(crate) fn apply_expired(
         OrderStatus::PendingSubmit
         | OrderStatus::Resting
         | OrderStatus::PendingCancel
-        | OrderStatus::PendingSubmitAndCancel => {
+        | OrderStatus::PendingSubmitAndCancel
+        | OrderStatus::PendingFill => {
             order.status = OrderStatus::Expired;
             order.remaining_quantity = 0.0;
             order.updated_timestamp = timestamp;
