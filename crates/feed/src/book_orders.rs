@@ -73,7 +73,7 @@ impl From<Vec<BookOrder>> for BookOrders {
 }
 
 /// One allocation, where a `Vec` is built and then copied into the shared
-/// slice: a snapshot of tens of thousands of levels builds one per level.
+/// slice: a book snapshot of tens of thousands of levels builds one per level.
 impl<const N: usize> From<[BookOrder; N]> for BookOrders {
     fn from(orders: [BookOrder; N]) -> Self {
         Self(Arc::from(orders))
