@@ -18,19 +18,14 @@
 //! - Invalid when `side` is empty.
 
 use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate};
+use algo_mm_core::{InstrumentId, Side, SignalId};
+use algo_mm_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
+    book_pricing::{depth_limit_price, is_beyond_depth},
     required_f64_param, required_id, required_string_param,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BookDepthSide {
-    Bid,
-    Ask,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BookDepthUnit {
@@ -42,9 +37,9 @@ enum BookDepthUnit {
 struct BookDepthSignal {
     id: SignalId,
     book_update_subscriptions: Vec<InstrumentId>,
-    side: BookDepthSide,
+    side: Side,
     unit: BookDepthUnit,
-    depth_multiplier: f64,
+    max_depth_bps: f64,
     value: SignalValue,
     is_valid: bool,
     dependencies: Vec<SignalId>,
@@ -68,6 +63,15 @@ impl Signal for BookDepthSignal {
         self.set_number_and_validity(next)
     }
 
+    fn on_multi_level_book_update(
+        &mut self,
+        _ctx: &SignalContext,
+        event: &FeedMultiLevelBookUpdate,
+    ) -> SignalUpdate {
+        let next = self.depth(&event.feed);
+        self.set_number_and_validity(next)
+    }
+
     fn value(&self) -> SignalValue {
         self.value.clone()
     }
@@ -82,22 +86,16 @@ impl BookDepthSignal {
     /// than the few levels near the touch.
     fn depth(&self, feed: &Feed) -> Option<f64> {
         let levels = match self.side {
-            BookDepthSide::Bid => feed.buy_book().levels(),
-            BookDepthSide::Ask => feed.sell_book().levels(),
+            Side::Buy => feed.buy_book().levels(),
+            Side::Sell => feed.sell_book().levels(),
         };
-        let best_price = levels.front()?.price;
-        let within: fn(f64, f64) -> bool = match self.side {
-            BookDepthSide::Bid => |price, limit| price >= limit,
-            BookDepthSide::Ask => |price, limit| price <= limit,
-        };
-        let limit = match self.side {
-            BookDepthSide::Bid => best_price * (1.0 - self.depth_multiplier),
-            BookDepthSide::Ask => best_price * (1.0 + self.depth_multiplier),
-        };
+        // The same limit, and rounding slack, as the PriceForSize and
+        // PriceForNotional walks. None only when the side is empty.
+        let limit = depth_limit_price(levels, self.side, Some(self.max_depth_bps))?;
         Some(
             levels
                 .iter()
-                .take_while(|level| within(level.price, limit))
+                .take_while(|level| !is_beyond_depth(self.side, level.price, limit))
                 .map(|level| match self.unit {
                     BookDepthUnit::Quantity => level.quantity(),
                     BookDepthUnit::Notional => level.price * level.quantity(),
@@ -126,8 +124,8 @@ pub(crate) fn build_book_depth_signal(
         message,
     };
     let side = match required_string_param(config, "side")?.as_str() {
-        "bid" => BookDepthSide::Bid,
-        "ask" => BookDepthSide::Ask,
+        "bid" => Side::Buy,
+        "ask" => Side::Sell,
         other => return Err(invalid("side", format!("must be bid or ask, got {other}"))),
     };
     let unit = match required_string_param(config, "unit")?.as_str() {
@@ -153,7 +151,7 @@ pub(crate) fn build_book_depth_signal(
         book_update_subscriptions: vec![required_string_param(config, "instrument")?.into()],
         side,
         unit,
-        depth_multiplier: max_depth_bps / 10_000.0,
+        max_depth_bps,
         value: SignalValue::default(),
         is_valid: false,
         dependencies: Vec::new(),
@@ -215,6 +213,48 @@ mod tests {
             100.0 + 99.5 * 2.0 + 99.0 * 3.0,
         );
         assert_signal_number_close(&runtime, "BookDepth:ask_top", 4.0);
+    }
+
+    #[test]
+    fn book_depth_counts_a_level_at_the_limit_despite_rounding() {
+        let mut runtime = graph(&[
+            depth_config("BookDepth:bid", "bid", 25.0, "quantity"),
+            depth_config("BookDepth:ask", "ask", 25.0, "quantity"),
+        ]);
+
+        // Each level after the best sits exactly 25 bps from it, but the
+        // computed limits round past it: 0.02 * (1 - 0.0025) is
+        // 0.019950000000000002 and 0.012 * (1 + 0.0025) is
+        // 0.012029999999999999. The last level on each side is a tick outside.
+        apply_book_from_levels(
+            &mut runtime,
+            "EX.A",
+            vec![(0.02, 1.0), (0.01995, 2.0), (0.01994, 40.0)],
+            vec![(0.012, 4.0), (0.01203, 5.0), (0.01204, 50.0)],
+        );
+
+        assert_signal_number_close(&runtime, "BookDepth:bid", 3.0);
+        assert_signal_number_close(&runtime, "BookDepth:ask", 9.0);
+    }
+
+    #[test]
+    fn book_depth_excludes_a_level_one_fine_tick_past_the_limit() {
+        let mut runtime = graph(&[
+            depth_config("BookDepth:bid", "bid", 0.0, "quantity"),
+            depth_config("BookDepth:ask", "ask", 0.0, "quantity"),
+        ]);
+
+        // A 1e-4 tick on a price near 1e6 is 1e-10 of the price: far wider
+        // than float rounding, so the rounding slack must not let it in.
+        apply_book_from_levels(
+            &mut runtime,
+            "EX.A",
+            vec![(1_000_000.0, 1.0), (999_999.9999, 2.0)],
+            vec![(1_000_000.0001, 4.0), (1_000_000.0002, 5.0)],
+        );
+
+        assert_signal_number_close(&runtime, "BookDepth:bid", 1.0);
+        assert_signal_number_close(&runtime, "BookDepth:ask", 4.0);
     }
 
     #[test]
