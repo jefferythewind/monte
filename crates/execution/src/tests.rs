@@ -1132,6 +1132,73 @@ fn fill_that_left_the_book_fills_the_order_despite_a_remainder() {
     assert!((order.filled_quantity - 0.003_999_999_9).abs() < 1e-15);
 }
 
+/// What is left of an order is a running f64 difference, so after a partial
+/// fill it can sit an ulp below the venue's figure for the last fill: a 1,000
+/// order filled 376.7138423393 leaves 623.2861576606999, and the venue fills
+/// 623.2861576607. That last fill fills the order rather than being refused,
+/// whether it arrives while the order rests, after an already-filled cancel
+/// reject, or after the cancel was acknowledged.
+#[test]
+fn last_fill_an_ulp_above_the_remainder_fills_the_order() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let (first, last) = (376.713_842_339_3, 623.286_157_660_7);
+    let partly_filled = || {
+        let mut manager = manager_with_live_bid_of(1000.0);
+        manager
+            .apply_order_event(bid_fill(140, &bid, "fill-1", first))
+            .unwrap();
+        assert!(manager.live_order(&bid).unwrap().remaining_quantity < last);
+        manager
+    };
+
+    let mut manager = partly_filled();
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-2", last))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+    assert_eq!(manager.live_order(&bid).unwrap().remaining_quantity, 0.0);
+
+    let mut manager = partly_filled();
+    manager.apply_intents([cancel_bid()], 145).unwrap();
+    manager
+        .apply_order_event(cancel_rejected(148, &bid, RejectReason::OrderAlreadyFilled))
+        .unwrap();
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-2", last))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Filled);
+
+    let mut manager = manager_with_live_bid_of(1000.0);
+    manager
+        .apply_order_event(bid_fill(140, &bid, "fill-1", first))
+        .unwrap();
+    manager.apply_intents([cancel_bid()], 145).unwrap();
+    manager
+        .apply_order_event(OrderEvent::CancelAccepted {
+            timestamp: 148,
+            internal_order_id: bid.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert!(
+        manager
+            .apply_order_event(bid_fill(150, &bid, "fill-2", last))
+            .unwrap()
+            .is_some()
+    );
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Canceled);
+    assert!((order.filled_quantity - 1000.0).abs() < 1e-9);
+
+    // A fill really larger than what is left is still refused.
+    let mut manager = partly_filled();
+    assert!(
+        manager
+            .apply_order_event(bid_fill(150, &bid, "fill-2", last + 1e-6))
+            .is_err()
+    );
+}
+
 /// A modify sent as a cancel and a separate submit, of a bid that had just
 /// filled, is answered with the parent's cancel refused as already filled and
 /// the new order resting. The parent must not rest again, or the next modify
