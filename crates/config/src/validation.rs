@@ -1201,6 +1201,12 @@ pub(crate) fn validate_strategy_venue_compatibility(
 /// cancel and a separate submit, a modify of an order that has just filled
 /// still rests the new order, while the strategy sees the filled one as
 /// resting; each requote then stacks another order.
+///
+/// KURU2 has no modify call, but it sends a post-only Quoter's modify as one
+/// `replaceBySlotPacked` that cancels the old order and rests the new one in
+/// its slot, in one transaction: both happen or neither does. So KURU2 takes
+/// a `modify` Quoter that is post-only, and refuses one that is not, whose
+/// cancel and submit would go out as separate transactions.
 fn validate_modify_support(
     strategy: &StrategyConfig,
     venue: &VenueConfig,
@@ -1209,19 +1215,28 @@ fn validate_modify_support(
     if venue.supports_native_modify() {
         return;
     }
+    let kuru2 = matches!(venue, VenueConfig::Kuru2(_));
     for (index, actor) in strategy.actors.iter().enumerate() {
-        if actor
-            .as_quoter()
-            .is_some_and(|quoter| quoter.price_change_mode == PriceChangeMode::Modify)
-        {
-            errors.push(ValidationError::new(
-                format!("strategy.actors[{index}].price_change_mode"),
-                format!(
-                    "{} has no native modify; use cancel_then_submit, cancel_and_submit, or submit_then_cancel",
-                    venue.venue_type()
-                ),
-            ));
+        let Some(quoter) = actor.as_quoter() else {
+            continue;
+        };
+        if quoter.price_change_mode != PriceChangeMode::Modify || (kuru2 && quoter.post_only) {
+            continue;
         }
+        let message = if kuru2 {
+            "Kuru2 sends a modify as one in-place replace only for a post-only Quoter; set \
+             post_only: true, or use cancel_then_submit, cancel_and_submit, or submit_then_cancel"
+                .to_owned()
+        } else {
+            format!(
+                "{} has no native modify; use cancel_then_submit, cancel_and_submit, or submit_then_cancel",
+                venue.venue_type()
+            )
+        };
+        errors.push(ValidationError::new(
+            format!("strategy.actors[{index}].price_change_mode"),
+            message,
+        ));
     }
 }
 

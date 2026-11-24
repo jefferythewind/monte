@@ -12,8 +12,9 @@
   ID** (Crystal, HelloTrade). On Kuru, KURU2, and Perpl an order waits for
   its ack before it can be canceled.
 - **A modify is a cancel plus a new order,** sent as one request, and only on
-  a venue with a native modify (Crystal, Perpl, the simulator). Startup
-  rejects a `modify` Quoter anywhere else.
+  a venue with a native modify (Crystal, Perpl, the simulator), or on KURU2
+  for a post-only Quoter (one in-place replace). Startup rejects a `modify`
+  Quoter anywhere else.
 - **Rejects escalate.** Every reject has a kind. Repeated submit rejects hold
   back the order, then block a side, then stop the strategy, after a run of
   one kind on a side or a burst of rejects other than expected ones; live,
@@ -196,7 +197,8 @@ requote stacks another order.
 | Simulator | One modify, visible after `modify_latency_to_md_ms`. |
 | Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
 | Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
-| Kuru, KURU2, HelloTrade | No native modify: rejected at startup. |
+| KURU2 | Post-only Quoter only: one `replaceBySlotPacked` transaction that cancels the parent and rests the new order in its slot. If the parent already left the book, its cancel is answered as already filled (it waits in `PendingFill` for its fill) and the new order still rests. Not post-only: rejected at startup, since the cancel and submit would go out as separate transactions. |
+| Kuru, HelloTrade | No native modify: rejected at startup. |
 | Shadow | Local cancel and submit acknowledgements. |
 
 A venue with a native modify reports the outcome as one event per order

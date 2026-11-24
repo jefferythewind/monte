@@ -11,8 +11,8 @@
   side, but wider** by `prop_skew_entry_widen` (default `0`: no widening). At
   `iterations_max` that side stops.
 - **`price_change_mode` sequences a reprice** (default `cancel_and_submit`).
-  `modify` needs a venue with a native modify (Crystal, Perpl, the simulator)
-  and a single level.
+  `modify` needs a venue with a native modify (Crystal, Perpl, the simulator),
+  or KURU2 with `post_only`, and a single level.
 - **`num_levels > 1` rests a ladder** spaced by `level_spacing`. The band
   applies to the innermost order; while it holds, the ladder holds.
 - **`bid_valuation` and `ask_valuation` price one side off its own Signal**
@@ -169,7 +169,10 @@ The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
 | `modify` | One request cancels the old order and submits the new price and size as a new order. Until the venue answers, the old order cannot be canceled or modified again. |
 
 `modify` needs a venue with a native modify: Crystal, Perpl, and the
-simulator. Startup rejects a `modify` Quoter on any other venue; see
+simulator. On KURU2 it needs `post_only: true`: the venue then sends each
+modify as one in-place `replaceBySlotPacked`, one transaction where a
+cancel-then-submit reprice costs two. Startup rejects a `modify` Quoter on any
+other venue; see
 [Order Management](../order-management.md#modifies).
 
 ## Levels

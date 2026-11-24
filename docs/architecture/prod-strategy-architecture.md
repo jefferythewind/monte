@@ -316,8 +316,9 @@ Many actions can be in flight at once, across orders and sides. For one order
   submit receipt arrives. Actors see `can_cancel_pending_submit = false` and
   leave `PendingSubmit` orders alone.
 - An order with a cancel in flight is not cancelled again.
-- KURU2 has no native modify, so startup rejects a Quoter in `modify` mode on
-  it.
+- KURU2 has no native modify, but a post-only Quoter's modify goes out as one
+  in-place `replaceBySlotPacked`, so startup takes a `modify` Quoter on KURU2
+  only when it is post-only.
 - The Quoter's `price_change_mode` sets the per-side sequence (see
   [Actors](../concepts/actors/README.md)). In `submit_then_cancel`, a side waits for
   its replacement's receipt before cancelling the stale quote, so both rest

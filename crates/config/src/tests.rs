@@ -1914,7 +1914,8 @@ fn kuru2_venue_rejects_foreign_instruments_bad_accounts_and_unknown_fields() {
 }
 
 /// Only a venue with a native modify takes a Quoter in `modify` mode; on the
-/// others a modify of an order that just filled stacks a new order.
+/// others a modify of an order that just filled stacks a new order. KURU2
+/// takes one when the Quoter is post-only.
 #[test]
 fn modify_quoters_need_a_venue_with_a_native_modify() {
     let with_modify = |json: String| {
@@ -1931,21 +1932,36 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
         let config = RuntimeConfig::from_json(&with_modify(json)).unwrap();
         assert!(config.venue.supports_native_modify());
     }
-    for (json, venue_type) in [
-        (kuru2_runtime_json(KURU2_VENUE), "Kuru2"),
-        (hellotrade_runtime_json(HELLOTRADE_VENUE), "HelloTrade"),
-    ] {
-        assert!(
-            !RuntimeConfig::from_json(&json)
-                .unwrap()
-                .venue
-                .supports_native_modify()
-        );
-        assert_validation_message_contains(
-            RuntimeConfig::from_json(&with_modify(json)),
-            &format!("strategy.actors[0].price_change_mode: {venue_type} has no native modify"),
-        );
-    }
+    let json = hellotrade_runtime_json(HELLOTRADE_VENUE);
+    assert!(
+        !RuntimeConfig::from_json(&json)
+            .unwrap()
+            .venue
+            .supports_native_modify()
+    );
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&with_modify(json)),
+        "strategy.actors[0].price_change_mode: HelloTrade has no native modify",
+    );
+
+    // KURU2 replaces a post-only order in place, in one transaction, so it
+    // takes a post-only modify Quoter and refuses any other.
+    let kuru2 = kuru2_runtime_json(KURU2_VENUE);
+    assert!(
+        !RuntimeConfig::from_json(&kuru2)
+            .unwrap()
+            .venue
+            .supports_native_modify()
+    );
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&with_modify(kuru2.clone())),
+        "strategy.actors[0].price_change_mode: Kuru2 sends a modify as one in-place replace only for a post-only Quoter",
+    );
+    let post_only = with_modify(kuru2).replace(
+        "\"price_change_mode\": \"modify\"",
+        "\"price_change_mode\": \"modify\", \"post_only\": true",
+    );
+    RuntimeConfig::from_json(&post_only).unwrap();
 }
 
 fn assert_validation_message_contains<T>(result: Result<T, ConfigError>, expected: &str) {
