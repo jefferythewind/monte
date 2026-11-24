@@ -685,6 +685,11 @@ const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// A send that never lands must surface: without this the poller would retry it
 /// forever while `check_health` stayed green.
 const KURU_RECEIPT_POLL_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a direct send whose nonce the account has not yet used is still
+/// polled after `KURU_RECEIPT_POLL_TIMEOUT`, in steps of that timeout. Such a
+/// transaction can still land, for example once a base fee that rose above
+/// its max fee falls back; dropping it would leave whatever it does untracked.
+const KURU_RECEIPT_UNUSED_NONCE_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PendingKuruTransactionRequest {
@@ -706,6 +711,16 @@ struct SubmittedKuruTransaction {
     /// the chain once past its deadline, never ran: there is no transaction to
     /// poll, and its orders are rejected with this reason.
     never_ran: Option<String>,
+    /// A direct send's sender and nonce; `None` through Relay.
+    nonce: Option<SentNonce>,
+}
+
+/// Which account nonce a direct send used, so the poller can tell whether it
+/// may still land.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SentNonce {
+    from: String,
+    nonce: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -715,17 +730,23 @@ struct PendingSubmittedKuruTransaction {
     action_timing_sent: bool,
     /// When to stop polling and report the transaction as unconfirmed.
     poll_deadline: Instant,
+    /// Past this, it is reported however things stand.
+    last_deadline: Instant,
+    nonce: Option<SentNonce>,
     gas_limit: u64,
     settled: SettleSignal,
 }
 
 impl PendingSubmittedKuruTransaction {
     fn new(submitted: SubmittedKuruTransaction) -> Self {
+        let now = Instant::now();
         Self {
             pending: submitted.pending,
             action_timing: submitted.action_timing,
             action_timing_sent: false,
-            poll_deadline: Instant::now() + KURU_RECEIPT_POLL_TIMEOUT,
+            poll_deadline: now + KURU_RECEIPT_POLL_TIMEOUT,
+            last_deadline: now + KURU_RECEIPT_POLL_TIMEOUT + KURU_RECEIPT_UNUSED_NONCE_TIMEOUT,
+            nonce: submitted.nonce,
             gas_limit: submitted.gas_limit,
             settled: submitted.settled,
         }
@@ -1111,6 +1132,7 @@ fn run_kuru_receipt_worker(
                 Ok(None) => retry_or_expire(
                     tx_hash,
                     None,
+                    |nonce| client.nonce_unused(nonce),
                     &mut pending_by_hash,
                     &mut pending_hashes,
                     &fatal_tx,
@@ -1120,6 +1142,7 @@ fn run_kuru_receipt_worker(
                     retry_or_expire(
                         tx_hash,
                         Some(error),
+                        |nonce| client.nonce_unused(nonce),
                         &mut pending_by_hash,
                         &mut pending_hashes,
                         &fatal_tx,
@@ -1134,17 +1157,38 @@ fn run_kuru_receipt_worker(
 
 /// Requeue a transaction that has no receipt yet, or drop it and report a fatal
 /// once it is past its deadline. Polling forever would hide a dead endpoint.
+///
+/// A direct send whose nonce the account has not used yet (`nonce_unused`,
+/// read from the chain; `None` when that read fails) can still land: its
+/// deadline moves on by `KURU_RECEIPT_POLL_TIMEOUT`, up to its last deadline.
+/// Reporting it instead would stop the strategy while the transaction stays
+/// valid, and when it then lands, the order it places is one nothing tracks.
 fn retry_or_expire(
     tx_hash: String,
     error: Option<KuruClientError>,
+    nonce_unused: impl FnOnce(&SentNonce) -> Option<bool>,
     pending_by_hash: &mut BTreeMap<String, PendingSubmittedKuruTransaction>,
     pending_hashes: &mut VecDeque<String>,
     fatal_tx: &WakingSender<KuruClientError>,
 ) {
-    let expired = pending_by_hash
-        .get(&tx_hash)
-        .is_some_and(|pending| Instant::now() >= pending.poll_deadline);
-    if !expired {
+    let now = Instant::now();
+    let Some(pending) = pending_by_hash.get_mut(&tx_hash) else {
+        return;
+    };
+    if now < pending.poll_deadline {
+        pending_hashes.push_back(tx_hash);
+        return;
+    }
+    if now < pending.last_deadline
+        && let Some(nonce) = &pending.nonce
+        && nonce_unused(nonce) == Some(true)
+    {
+        pending.poll_deadline = (now + KURU_RECEIPT_POLL_TIMEOUT).min(pending.last_deadline);
+        eprintln!(
+            "Kuru transaction {tx_hash} (nonce {}) has no receipt yet and its nonce is unused, \
+             so it can still land; still polling",
+            nonce.nonce
+        );
         pending_hashes.push_back(tx_hash);
         return;
     }
@@ -1422,6 +1466,15 @@ impl KuruRpcReceiptClient {
             poll_limit: poll_limit.max(1),
             gas_spent,
         }
+    }
+
+    /// Whether `sent`'s account has not used its nonce yet, so the transaction
+    /// can still land; `None` when the read fails.
+    fn nonce_unused(&self, sent: &SentNonce) -> Option<bool> {
+        self.rpc
+            .hex_u64("eth_getTransactionCount", json!([sent.from, "latest"]))
+            .ok()
+            .map(|used| used <= sent.nonce)
     }
 
     fn poll_limit(&self) -> usize {
@@ -1991,6 +2044,8 @@ mod tests {
             action_timing: ActionLifecycleTimestamps::default(),
             action_timing_sent: false,
             poll_deadline: deadline,
+            last_deadline: deadline,
+            nonce: None,
             gas_limit: 0,
             settled: SettleSignal::default(),
         }
@@ -2009,6 +2064,7 @@ mod tests {
         retry_or_expire(
             "0xaa".to_owned(),
             None,
+            |_| panic!("not past its deadline: no nonce read"),
             &mut pending_by_hash,
             &mut pending_hashes,
             &fatal_tx,
@@ -2022,6 +2078,7 @@ mod tests {
         retry_or_expire(
             "0xaa".to_owned(),
             Some(KuruClientError::new("connection refused")),
+            |_| None,
             &mut pending_by_hash,
             &mut pending_hashes,
             &fatal_tx,
@@ -2031,6 +2088,89 @@ mod tests {
         let fatal = fatal_rx.try_recv().unwrap().to_string();
         assert!(fatal.contains("0xaa"), "{fatal}");
         assert!(fatal.contains("connection refused"), "{fatal}");
+    }
+
+    /// A direct send past its deadline whose nonce the account has not used can
+    /// still land, so it is polled on until its last deadline; one whose nonce
+    /// is used, or whose nonce cannot be read, is reported as before.
+    #[test]
+    fn an_unconfirmed_direct_send_with_an_unused_nonce_is_polled_on() {
+        let (fatal_tx, fatal_rx) = live_wake::channel();
+        let mut pending_by_hash = BTreeMap::new();
+        let mut pending_hashes = VecDeque::new();
+        let sent = SentNonce {
+            from: "0x01".to_owned(),
+            nonce: 34_483,
+        };
+        let direct = |last_deadline: Instant| PendingSubmittedKuruTransaction {
+            last_deadline,
+            nonce: Some(sent.clone()),
+            ..expiring_pending(Instant::now())
+        };
+
+        pending_by_hash.insert(
+            "0xaa".to_owned(),
+            direct(Instant::now() + Duration::from_secs(300)),
+        );
+        retry_or_expire(
+            "0xaa".to_owned(),
+            None,
+            |nonce| {
+                assert_eq!(nonce, &sent);
+                Some(true)
+            },
+            &mut pending_by_hash,
+            &mut pending_hashes,
+            &fatal_tx,
+        );
+        assert_eq!(pending_hashes.pop_front().as_deref(), Some("0xaa"));
+        assert!(pending_by_hash["0xaa"].poll_deadline > Instant::now());
+        assert!(fatal_rx.try_recv().is_err());
+
+        // Its nonce is used (by it, landing, or by a replacement), or can't be
+        // read, or the last deadline passed: reported, as before.
+        for (nonce_unused, last_deadline) in [
+            (Some(false), Instant::now() + Duration::from_secs(300)),
+            (None, Instant::now() + Duration::from_secs(300)),
+            (Some(true), Instant::now()),
+        ] {
+            pending_by_hash.insert("0xaa".to_owned(), direct(last_deadline));
+            retry_or_expire(
+                "0xaa".to_owned(),
+                None,
+                |_| nonce_unused,
+                &mut pending_by_hash,
+                &mut pending_hashes,
+                &fatal_tx,
+            );
+            assert!(pending_hashes.is_empty());
+            assert!(pending_by_hash.is_empty());
+            assert!(
+                fatal_rx
+                    .try_recv()
+                    .unwrap()
+                    .to_string()
+                    .contains("unconfirmed")
+            );
+        }
+
+        // A Relay send has no nonce of ours: reported at its deadline.
+        pending_by_hash.insert(
+            "0xaa".to_owned(),
+            PendingSubmittedKuruTransaction {
+                last_deadline: Instant::now() + Duration::from_secs(300),
+                ..expiring_pending(Instant::now())
+            },
+        );
+        retry_or_expire(
+            "0xaa".to_owned(),
+            None,
+            |_| panic!("a Relay send has no nonce to read"),
+            &mut pending_by_hash,
+            &mut pending_hashes,
+            &fatal_tx,
+        );
+        assert!(fatal_rx.try_recv().is_ok());
     }
 
     #[derive(Default)]

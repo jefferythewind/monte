@@ -379,6 +379,7 @@ fn run_worker(
             gas_limit: 0,
             settled: SettleSignal(Some(settled_tx)),
             never_ran,
+            nonce: None,
         });
         if tracked.is_err() {
             let _ = fatal_tx.send(KuruClientError::new(

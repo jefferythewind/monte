@@ -7,7 +7,8 @@
 //! including a nonce error, is fatal, and so is a send the sender refuses to
 //! start, but none of them stops the signer, so graceful-shutdown cancels can
 //! still be sent. The poller gives up on a hash after `KURU_RECEIPT_POLL_TIMEOUT`
-//! and reports a fatal.
+//! and reports a fatal, unless the send's nonce is still unused: then it can
+//! still land and is polled on (see `retry_or_expire`).
 
 use super::*;
 use crate::evm::sync_send::{SendOutcome, SyncSender};
@@ -54,12 +55,16 @@ pub(super) fn spawn(
                     }
                 };
                 let (hash, gas_limit) = (signed.hash.clone(), signed.gas_limit);
+                let sent_nonce = SentNonce {
+                    from: client.address_hex(),
+                    nonce,
+                };
                 let label = request.request.internal_order_id.to_string();
                 let handler = outcomes.clone();
                 // Failing to start a send must not kill the signer: it would take
                 // graceful-shutdown cancels down with every later send.
                 if let Err(error) = sender.send(signed, label, move |outcome, timing| {
-                    handler.finish(hash, gas_limit, *request, outcome, timing)
+                    handler.finish(hash, gas_limit, sent_nonce, *request, outcome, timing)
                 }) {
                     let _ = outcomes.fatal_tx.send(error.into());
                 }
@@ -86,6 +91,7 @@ impl KuruSendOutcomes {
         self,
         tx_hash: String,
         gas_limit: u64,
+        nonce: SentNonce,
         request: PendingKuruTransactionRequest,
         outcome: SendOutcome<KuruRpcTransactionReceipt>,
         action_timing: ActionLifecycleTimestamps,
@@ -117,7 +123,9 @@ impl KuruSendOutcomes {
                     let _ = self.event_tx.send(TimedKuruOrderEvent::new(event, timing));
                 }
             }
-            SendOutcome::Unconfirmed => self.poll(tx_hash, gas_limit, request, action_timing),
+            SendOutcome::Unconfirmed => {
+                self.poll(tx_hash, gas_limit, nonce, request, action_timing)
+            }
             SendOutcome::Refused(error) => {
                 let _ = self.fatal_tx.send(error.into());
             }
@@ -128,6 +136,7 @@ impl KuruSendOutcomes {
         self,
         tx_hash: String,
         gas_limit: u64,
+        nonce: SentNonce,
         request: PendingKuruTransactionRequest,
         action_timing: ActionLifecycleTimestamps,
     ) {
@@ -141,6 +150,7 @@ impl KuruSendOutcomes {
                 // Direct sends are ordered by the account nonce; nobody waits.
                 settled: SettleSignal::default(),
                 never_ran: None,
+                nonce: Some(nonce),
             })
             .is_err()
         {
@@ -260,6 +270,10 @@ mod tests {
         outcomes.poll(
             "0x0a".to_owned(),
             cancel_gas(),
+            SentNonce {
+                from: "0x01".to_owned(),
+                nonce: 5,
+            },
             pending_request(),
             ActionLifecycleTimestamps::default(),
         );

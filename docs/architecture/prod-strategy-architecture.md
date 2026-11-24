@@ -145,7 +145,7 @@ Book seeding for order-by-order feeds:
 | Kuru signer | Kuru, and KURU2 with `order_entry` `direct`: assign nonces and sign. | Each order request. |
 | KURU2 Relay workers (`kuru2-relay-<n>`) | KURU2 through Kuru Relay, one per trading key: take the next call from a shared queue, sign it as that key's intent, submit it, hand the `BROADCAST` hash to the receipt poller, and wait for its receipt before taking another (see [Kuru Relay order entry](kuru-relay.md)). | Each order request; while idle, checks every 5 s and renews the Relay token 2 min before expiry. |
 | Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. | One per transaction, alive at most 22 s (send, one resend, slack). At most 256 at once; a refusal at that ceiling is a fatal execution error. |
-| Receipt poller | Kuru and KURU2: resolve sends that returned no receipt, and every Relay broadcast. | Every 50 ms while a send is unresolved; gives up after 30 s. |
+| Receipt poller | Kuru and KURU2: resolve sends that returned no receipt, and every Relay broadcast. | Every 50 ms while a send is unresolved; gives up after 30 s, or for a direct send whose nonce is still unused, after up to 5.5 min. |
 | Order-entry worker (`<venue>-oe`) | Crystal, Perpl, HelloTrade: run the venue's order-entry client, so the main thread only enqueues requests and drains events. Crystal and Perpl sign here and poll the chain for this account's order events. Market data does not pass through it. | Each request. Crystal and Perpl also poll every 250 ms, at once after a send or a read's answer, and every 25 ms while behind. HelloTrade reads its websocket and heartbeats every 10 s. |
 | Chain reader (`<venue>-reads`) | Crystal and Perpl: make the order-entry worker's polling reads (head, block headers, logs, receipts), so a request never waits behind a poll's round trips to the node. A poll runs until its first read not yet answered, then again with each answer. | Each read a poll asks for. |
 | Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. | 1 s between fetches. |
@@ -243,6 +243,10 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
 - A send with no answer is resent once and falls back to receipt polling. No
   receipt within 30 s: the transaction is reported unconfirmed and the strategy
   stops, so a dead RPC endpoint surfaces instead of leaving orders pending.
+  Unless the account has not used the send's nonce yet (read from the chain):
+  then it can still land, for example once a base fee that rose above its max
+  fee falls back, so it is polled on for up to 5 more minutes. Stopping then
+  would leave the order it places untracked when it lands.
 - Any other send error, including a nonce error, stops the strategy. So does a
   send refused at the 256 ceiling, which means sends have stopped completing.
   Since sends are concurrent, transactions signed after the failed one can still
@@ -436,7 +440,8 @@ are a safety condition:
 These stop the strategy on first occurrence, through graceful shutdown:
 
 - an RPC send error other than a timeout, including nonce errors;
-- a transaction still unconfirmed 30 s after its send;
+- a transaction still unconfirmed 30 s after its send, or, while the account
+  has not used its nonce, 5.5 minutes after;
 - a send refused because 256 are already in flight;
 - a full venue command queue;
 - a failed local order check: non-positive price or quantity, the
