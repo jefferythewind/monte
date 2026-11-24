@@ -9,6 +9,8 @@ use algo_mm_runtime::{
     Kuru2PassiveFill, build_guarded_kuru_runner_starting_at, has_kuru2_fill_of,
     kuru2_unmatched_own_fills,
 };
+use algo_mm_venues::evm::fees::FeeCaps;
+use algo_mm_venues::kuru::KuruRpcTransactionClientConfig;
 
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
@@ -52,7 +54,7 @@ pub(super) fn kuru2_live_runtime(
             tx_client,
             &market.market_address,
             account_id,
-            Kuru2Gas::from_env()?,
+            Kuru2Gas::from_env_over(kuru2_config_gas(&config.venue))?,
         )?;
         check_kuru2_tick_size(&params, tick_size)?;
         // Other keys may trade the same account, so claim it as well as the
@@ -69,6 +71,45 @@ pub(super) fn kuru2_live_runtime(
         cancel_kuru2_resting_at_startup(tx_client, &params)?;
         Ok(params)
     })
+}
+
+/// The defaults with `venue.gas` applied; the environment can still override
+/// each limit (`Kuru2Gas::from_env_over`).
+fn kuru2_config_gas(venue: &VenueConfig) -> Kuru2Gas {
+    let mut gas = Kuru2Gas::default();
+    let Some(config) = venue
+        .as_kuru2()
+        .and_then(|venue| venue.params.get("gas"))
+        .and_then(serde_json::Value::as_object)
+    else {
+        return gas;
+    };
+    let limit = |key: &str| config.get(key).and_then(serde_json::Value::as_u64);
+    gas.packed_base = limit("packed_base").unwrap_or(gas.packed_base);
+    gas.packed_per_op = limit("packed_per_op").unwrap_or(gas.packed_per_op);
+    gas.ioc = limit("ioc").unwrap_or(gas.ioc);
+    gas
+}
+
+/// Fee caps from the environment, with each one it leaves unset taken from
+/// `venue.max_fee_per_gas_gwei` / `venue.max_priority_fee_per_gas_gwei`. An
+/// unset cap still follows the network gas price.
+fn kuru2_config_fees(venue: &VenueConfig, env: FeeCaps) -> FeeCaps {
+    let wei = |key: &str| {
+        venue
+            .as_kuru2()
+            .and_then(|venue| venue.params.get(key))
+            .and_then(serde_json::Value::as_f64)
+            .map(|gwei| (gwei * 1e9).round() as u128)
+    };
+    FeeCaps {
+        max_fee_per_gas_wei: env
+            .max_fee_per_gas_wei
+            .or_else(|| wei("max_fee_per_gas_gwei")),
+        max_priority_fee_per_gas_wei: env
+            .max_priority_fee_per_gas_wei
+            .or_else(|| wei("max_priority_fee_per_gas_gwei")),
+    }
 }
 
 /// The strategy's tick must be a whole number of chain ticks, or quotes it
@@ -102,7 +143,13 @@ fn build_kuru_live_runtime(
 ) -> Result<LiveRuntime<KuruLiveVenue>, CliError> {
     let signal_registry = SignalRegistry::with_builtins();
     let market = build_kuru_market(&config.venue)?;
-    let mut tx_client = KuruRpcTransactionClient::from_env()?;
+    let mut tx_config = KuruRpcTransactionClientConfig::from_env()?;
+    tx_config.fees = kuru2_config_fees(&config.venue, tx_config.fees);
+    tx_config
+        .fees
+        .validate()
+        .map_err(|error| CliError::Live(error.to_string()))?;
+    let mut tx_client = KuruRpcTransactionClient::try_new(tx_config)?;
     // Claim the signer's wallet before reading anything from chain.
     algo_mm_runtime::wallet_lock::claim(&tx_client.address_hex())?;
     let params = params(&mut tx_client, &market)?;
@@ -447,5 +494,68 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {
         self.inner.check_health()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kuru2_venue(extra: serde_json::Value) -> VenueConfig {
+        let mut venue = serde_json::json!({
+            "type": "Kuru2",
+            "instrument": "KURU2.MONUSDC",
+            "market_address": "0xc9dE998e272d59a19CEA3783C8dd44f87A86405D",
+            "order_entry": "direct",
+        });
+        venue
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        serde_json::from_value(venue).unwrap()
+    }
+
+    #[test]
+    fn venue_gas_replaces_only_the_limits_it_names() {
+        assert_eq!(
+            kuru2_config_gas(&kuru2_venue(serde_json::json!({}))),
+            Kuru2Gas::default()
+        );
+        let gas = kuru2_config_gas(&kuru2_venue(
+            serde_json::json!({"gas": {"packed_base": 260_000}}),
+        ));
+        assert_eq!(
+            gas,
+            Kuru2Gas {
+                packed_base: 260_000,
+                ..Kuru2Gas::default()
+            }
+        );
+    }
+
+    /// Config fee caps fill only what the environment leaves unset; gwei
+    /// convert to whole wei.
+    #[test]
+    fn venue_fee_caps_fill_what_the_environment_leaves_unset() {
+        let venue = kuru2_venue(serde_json::json!({
+            "max_fee_per_gas_gwei": 250,
+            "max_priority_fee_per_gas_gwei": 2.5,
+        }));
+        assert_eq!(
+            kuru2_config_fees(&venue, FeeCaps::default()),
+            FeeCaps::fixed(250_000_000_000, 2_500_000_000)
+        );
+        let env = FeeCaps {
+            max_fee_per_gas_wei: None,
+            max_priority_fee_per_gas_wei: Some(7),
+        };
+        assert_eq!(
+            kuru2_config_fees(&venue, env),
+            FeeCaps::fixed(250_000_000_000, 7)
+        );
+        assert_eq!(
+            kuru2_config_fees(&kuru2_venue(serde_json::json!({})), FeeCaps::default()),
+            FeeCaps::default()
+        );
     }
 }

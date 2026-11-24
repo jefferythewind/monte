@@ -123,12 +123,16 @@ impl Default for Kuru2Gas {
 impl Kuru2Gas {
     /// `KURU2_PACKED_BASE_GAS`, `KURU2_PACKED_OP_GAS`, `KURU2_IOC_GAS`.
     pub fn from_env() -> Result<Self, KuruClientError> {
-        let defaults = Self::default();
+        Self::from_env_over(Self::default())
+    }
+
+    /// `base` (the defaults with the venue config's `gas` applied), each limit
+    /// replaced by its environment variable when that is set.
+    pub fn from_env_over(base: Self) -> Result<Self, KuruClientError> {
         Ok(Self {
-            packed_base: optional_env_u64("KURU2_PACKED_BASE_GAS")?.unwrap_or(defaults.packed_base),
-            packed_per_op: optional_env_u64("KURU2_PACKED_OP_GAS")?
-                .unwrap_or(defaults.packed_per_op),
-            ioc: optional_env_u64("KURU2_IOC_GAS")?.unwrap_or(defaults.ioc),
+            packed_base: optional_env_u64("KURU2_PACKED_BASE_GAS")?.unwrap_or(base.packed_base),
+            packed_per_op: optional_env_u64("KURU2_PACKED_OP_GAS")?.unwrap_or(base.packed_per_op),
+            ioc: optional_env_u64("KURU2_IOC_GAS")?.unwrap_or(base.ioc),
         })
     }
 

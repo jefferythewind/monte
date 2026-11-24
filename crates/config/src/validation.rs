@@ -1020,12 +1020,97 @@ fn validate_perpl_venue(venue: &PerplVenueConfig, errors: &mut Vec<ValidationErr
     );
 }
 
-const KURU2_PARAMS: [&str; 4] = [
+const KURU2_PARAMS: [&str; 7] = [
     "account_id",
+    "gas",
+    "max_fee_per_gas_gwei",
     "max_order_quantity",
     "max_order_quote_notional",
+    "max_priority_fee_per_gas_gwei",
     "order_entry",
 ];
+
+/// The gas limits a `direct` KURU2 venue may set in `venue.gas`.
+const KURU2_GAS_FIELDS: [&str; 3] = ["ioc", "packed_base", "packed_per_op"];
+
+/// `venue.gas` and the `venue.*_gwei` fee caps: what a `direct` venue's own
+/// transactions pay. Under Relay, Kuru pays the gas, so they would do nothing
+/// and are refused rather than ignored.
+fn validate_kuru2_gas(venue: &KuruVenueConfig, direct: bool, errors: &mut Vec<ValidationError>) {
+    if let Some(gas) = venue.params.get("gas") {
+        match gas.as_object() {
+            None => errors.push(ValidationError::new(
+                "venue.gas",
+                format!(
+                    "must be an object with any of {}",
+                    KURU2_GAS_FIELDS.join(", ")
+                ),
+            )),
+            Some(gas) => {
+                for (key, value) in gas {
+                    let path = format!("venue.gas.{key}");
+                    if !KURU2_GAS_FIELDS.contains(&key.as_str()) {
+                        errors.push(ValidationError::new(
+                            path,
+                            format!(
+                                "unknown gas field; expected one of {}",
+                                KURU2_GAS_FIELDS.join(", ")
+                            ),
+                        ));
+                    } else if !value.as_u64().is_some_and(|gas| gas > 0) {
+                        errors.push(ValidationError::new(
+                            path,
+                            "must be a positive whole number of gas",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    let gwei = |key: &str| {
+        venue.params.get(key).map(|value| {
+            value
+                .as_f64()
+                .filter(|gwei| gwei.is_finite() && *gwei >= 0.0)
+        })
+    };
+    let max_fee = gwei("max_fee_per_gas_gwei");
+    let priority_fee = gwei("max_priority_fee_per_gas_gwei");
+    if matches!(max_fee, Some(None) | Some(Some(0.0))) {
+        errors.push(ValidationError::new(
+            "venue.max_fee_per_gas_gwei",
+            "must be a positive number of gwei",
+        ));
+    }
+    if matches!(priority_fee, Some(None)) {
+        errors.push(ValidationError::new(
+            "venue.max_priority_fee_per_gas_gwei",
+            "must be a number of gwei, 0 or more",
+        ));
+    }
+    if let (Some(Some(max_fee)), Some(Some(priority_fee))) = (max_fee, priority_fee)
+        && priority_fee > max_fee
+    {
+        errors.push(ValidationError::new(
+            "venue.max_priority_fee_per_gas_gwei",
+            "is above venue.max_fee_per_gas_gwei",
+        ));
+    }
+    if !direct {
+        for key in [
+            "gas",
+            "max_fee_per_gas_gwei",
+            "max_priority_fee_per_gas_gwei",
+        ] {
+            if venue.params.contains_key(key) {
+                errors.push(ValidationError::new(
+                    format!("venue.{key}"),
+                    "only applies with venue.order_entry direct: through Relay, Kuru pays the gas",
+                ));
+            }
+        }
+    }
+}
 
 /// KURU2 takes its own instruments, an AccountCore
 /// `account_id` (a `uint40`), and `order_entry`; `symbol` is not needed.
@@ -1079,6 +1164,8 @@ fn validate_kuru2_venue(venue: &KuruVenueConfig, errors: &mut Vec<ValidationErro
             "must be \"relay\" or \"direct\"",
         )),
     }
+    let direct = venue.params.get("order_entry").and_then(Value::as_str) == Some("direct");
+    validate_kuru2_gas(venue, direct, errors);
     validate_kuru_order_params(venue, errors);
 }
 

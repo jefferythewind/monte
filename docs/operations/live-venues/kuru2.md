@@ -97,11 +97,39 @@ In `secrets.env`:
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid. |
 | `KURU_CHAIN_ID` | From the RPC (`eth_chainId`) | Chain to sign for; also picks the Relay URL and Kuru deployment. |
 | `KURU_RECEIPT_POLL_LIMIT` | 256 | Most pending receipts polled per round. |
-| `KURU2_PACKED_BASE_GAS` | 420,000 | `direct` only. Gas limit of a packed call, plus the next per order. |
-| `KURU2_PACKED_OP_GAS` | 100,000 | `direct` only. Added gas per order in a packed call. |
-| `KURU2_IOC_GAS` | 600,000 | `direct` only. Gas limit of an IOC. |
+| `KURU2_PACKED_BASE_GAS` | 420,000 | `direct` only. Overrides `venue.gas.packed_base`. |
+| `KURU2_PACKED_OP_GAS` | 100,000 | `direct` only. Overrides `venue.gas.packed_per_op`. |
+| `KURU2_IOC_GAS` | 600,000 | `direct` only. Overrides `venue.gas.ioc`. |
+| `MAX_FEE_PER_GAS_WEI`, `MAX_PRIORITY_FEE_PER_GAS_WEI` | network gas price | `direct` only. Override `venue.max_fee_per_gas_gwei` / `venue.max_priority_fee_per_gas_gwei`. |
 
-With `direct`, Monad charges the gas limit, not gas used.
+### Gas
+
+With `direct`, Monad charges the gas limit, not gas used, so the limits are
+the cost. Set them in the venue config; each environment variable above,
+when set, still wins.
+
+```json
+"venue": {
+  "type": "Kuru2",
+  "order_entry": "direct",
+  "gas": { "packed_base": 420000, "packed_per_op": 100000, "ioc": 600000 },
+  "max_priority_fee_per_gas_gwei": 2
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `gas.packed_base` | 420,000 | Gas limit of a packed call (`replaceBySlotPacked`) before its orders. |
+| `gas.packed_per_op` | 100,000 | Added per order in a packed call. A reprice of a post-only order replaces it in place: one call, two orders (cancel and place). |
+| `gas.ioc` | 600,000 | Gas limit of an IOC. |
+| `max_fee_per_gas_gwei` | network gas price | Cap on the total gas price. |
+| `max_priority_fee_per_gas_gwei` | network gas price | The tip: where in the block the transaction lands. |
+
+A call that runs out of gas reverts and still pays its whole limit, and its
+orders do not happen. Lower the limits only as far as measured gas allows:
+`eth_estimateGas` on recent calls of the same shape, plus headroom. Placing at
+a price level with no orders yet costs more than at one that has them. The
+fields are refused with `relay`, where Kuru pays the gas.
 
 ## Keys And Accounts
 

@@ -99,7 +99,10 @@ must not contain `strategy` or `strategy_path`.
   `tick_size`, `market_address`, and `symbol`.
 - `Kuru2`: the same fields with `symbol` optional, plus `order_entry`
   (`relay`, the default, or `direct`) and the AccountCore `account_id`,
-  required for `relay`; rejects unknown fields.
+  required for `relay`; rejects unknown fields. With `direct`, also the gas
+  its own transactions pay: `gas` (`packed_base`, `packed_per_op`, `ioc`
+  limits) and `max_fee_per_gas_gwei` / `max_priority_fee_per_gas_gwei`; see
+  [Gas](../operations/live-venues/kuru2.md#gas).
 - `Perpl`: `instrument` (its market ID comes from
   `crates/market_data/config/perpl-market-ids.json`), `tick_size`,
   `leverage`, and limits; see

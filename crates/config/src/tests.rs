@@ -2001,6 +2001,72 @@ fn valid_runtime_json_with_strategy(strategy: &str) -> String {
     )
 }
 
+/// A `direct` KURU2 venue may set its gas limits and fee caps; each is checked,
+/// and under Relay (where Kuru pays the gas) they are refused, not ignored.
+#[test]
+fn kuru2_direct_venue_takes_gas_limits_and_fee_caps() {
+    let direct = |extra: &str| {
+        kuru2_runtime_json(&format!(
+            "{KURU2_VENUE},\n    \"order_entry\": \"direct\",\n{extra}"
+        ))
+    };
+    let config = RuntimeConfig::from_json(&direct(
+        r#"    "gas": {"packed_base": 260000, "packed_per_op": 70000, "ioc": 450000},
+    "max_fee_per_gas_gwei": 250,
+    "max_priority_fee_per_gas_gwei": 2.5"#,
+    ))
+    .unwrap();
+    let venue = config.venue.as_kuru2().unwrap();
+    assert_eq!(venue.params["gas"]["packed_per_op"], Value::from(70000));
+    assert_eq!(
+        venue.params["max_priority_fee_per_gas_gwei"],
+        Value::from(2.5)
+    );
+    // A tip of 0 is allowed.
+    RuntimeConfig::from_json(&direct(r#"    "max_priority_fee_per_gas_gwei": 0"#)).unwrap();
+
+    for (extra, message) in [
+        (
+            r#"    "gas": {"packed_bse": 260000}"#,
+            "venue.gas.packed_bse: unknown gas field",
+        ),
+        (
+            r#"    "gas": {"packed_base": 0}"#,
+            "venue.gas.packed_base: must be a positive whole number of gas",
+        ),
+        (
+            r#"    "gas": {"ioc": 1.5}"#,
+            "venue.gas.ioc: must be a positive whole number of gas",
+        ),
+        (r#"    "gas": 500000"#, "venue.gas: must be an object"),
+        (
+            r#"    "max_fee_per_gas_gwei": 0"#,
+            "venue.max_fee_per_gas_gwei: must be a positive number of gwei",
+        ),
+        (
+            r#"    "max_priority_fee_per_gas_gwei": -1"#,
+            "venue.max_priority_fee_per_gas_gwei: must be a number of gwei",
+        ),
+        (
+            r#"    "max_fee_per_gas_gwei": 100,
+    "max_priority_fee_per_gas_gwei": 150"#,
+            "venue.max_priority_fee_per_gas_gwei: is above venue.max_fee_per_gas_gwei",
+        ),
+    ] {
+        assert_validation_message_contains(RuntimeConfig::from_json(&direct(extra)), message);
+    }
+
+    let relay = kuru2_runtime_json(&format!(
+        "{KURU2_VENUE},\n    \"gas\": {{\"packed_base\": 260000}},\n    \"max_priority_fee_per_gas_gwei\": 2"
+    ));
+    for key in ["venue.gas", "venue.max_priority_fee_per_gas_gwei"] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&relay),
+            &format!("{key}: only applies with venue.order_entry direct"),
+        );
+    }
+}
+
 #[test]
 fn kuru2_order_entry_is_relay_or_direct_and_relay_needs_an_account() {
     let without_account = KURU2_VENUE.replace("\n    \"account_id\": 42,", "");
