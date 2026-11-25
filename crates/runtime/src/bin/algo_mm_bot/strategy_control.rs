@@ -347,10 +347,12 @@ fn control_loop(
         command_tx,
         CONTROL_RECONNECT_DELAY,
         CONTROL_DENIED_MAX_DELAY,
+        || false,
     );
 }
 
-/// [`control_loop`], with its delays, for tests.
+/// [`control_loop`], with its delays and a stop condition, checked between
+/// connections, for tests.
 ///
 /// A denied control subscription is not skipped: the server holds no such
 /// subscription, so the listener would wait for ever on a subject it never
@@ -366,10 +368,11 @@ fn control_loop_with(
     command_tx: SyncSender<PendingControlCommand>,
     reconnect_delay: Duration,
     denied_max_delay: Duration,
+    stop: impl Fn() -> bool,
 ) {
     let mut denials = PermissionDenials::default();
     let mut delay = reconnect_delay;
-    loop {
+    while !stop() {
         let mut client = match NatsClient::connect(
             &nats_addr,
             "algo-mm-strategy-control-listener",
@@ -402,8 +405,11 @@ fn control_loop_with(
                         delay = (delay * 2).min(denied_max_delay);
                         break;
                     }
+                    // An ordinary disconnect: reconnect at once, whatever
+                    // denials came before.
                     None => {
                         eprintln!("strategy control listener failed: {error:#}");
+                        delay = reconnect_delay;
                         break;
                     }
                 },
@@ -570,15 +576,20 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap().to_string();
         let (command_tx, command_rx) = mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            control_loop_with(
-                addr,
-                "strategy.test.control".to_owned(),
-                command_tx,
-                Duration::from_millis(10),
-                Duration::from_millis(40),
-            )
-        });
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let listener_thread = {
+            let stop = std::sync::Arc::clone(&stop);
+            std::thread::spawn(move || {
+                control_loop_with(
+                    addr,
+                    "strategy.test.control".to_owned(),
+                    command_tx,
+                    Duration::from_millis(10),
+                    Duration::from_secs(2),
+                    move || stop.load(std::sync::atomic::Ordering::Relaxed),
+                )
+            })
+        };
         let accept = || {
             let (stream, _) = listener.accept().unwrap();
             stream
@@ -599,8 +610,9 @@ mod tests {
             assert!(subscribed);
             (reader, writer)
         };
-        // Denied twice: each time the listener comes back and subscribes.
-        for _ in 0..2 {
+        // Denied eight times, backing off to the 2 s cap: each time the
+        // listener comes back and subscribes.
+        for _ in 0..8 {
             let (_reader, mut writer) = accept();
             writer
                 .write_all(
@@ -608,8 +620,19 @@ mod tests {
                 )
                 .unwrap();
         }
-        // Allowed: a control request reaches the strategy.
-        let (_reader, mut writer) = accept();
+        // Allowed, then an ordinary disconnect before any request: the
+        // listener reconnects at its base delay, not the backed-off 2 s.
+        let (reader, writer) = accept();
+        drop((reader, writer));
+        let started = std::time::Instant::now();
+        let (reader, mut writer) = accept();
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "reconnected after {:?}",
+            started.elapsed()
+        );
+
+        // A control request reaches the strategy.
         let request = br#"{"command":"set_mode","mode":"Stopped"}"#;
         write!(writer, "MSG strategy.test.control 1 {}\r\n", request.len()).unwrap();
         writer.write_all(request).unwrap();
@@ -618,6 +641,11 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("the control request arrives");
         drop(pending);
+
+        // Stopped, the listener returns once its connection ends.
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop((reader, writer));
+        listener_thread.join().unwrap();
     }
 
     #[test]

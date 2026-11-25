@@ -720,12 +720,31 @@ fn subscription_status_names_ladders_the_subjects_exclude() {
     ]
     .into();
     assert_eq!(
-        subscription_message(&ladders, &["COINBASE.BTCUSD".to_owned()].into()),
+        subscription_message(
+            &ladders,
+            &["COINBASE.BTCUSD".to_owned()].into(),
+            &Default::default()
+        ),
         "waiting for data on 1 ladders; not allowed by --subject: COINBASE.BTCUSD"
     );
     assert_eq!(
-        subscription_message(&Default::default(), &Default::default()),
+        subscription_message(
+            &Default::default(),
+            &Default::default(),
+            &Default::default()
+        ),
         "waiting for open ladders"
+    );
+    // A subject the server refused is named with its reason.
+    let denied = [(
+        "md.kuru.monusdc.default".to_owned(),
+        "-ERR 'Permissions Violation for Subscription to \"md.kuru.monusdc.default\"'".to_owned(),
+    )]
+    .into();
+    assert_eq!(
+        subscription_message(&ladders, &Default::default(), &denied),
+        "waiting for data on 2 ladders; denied by the NATS server: md.kuru.monusdc.default \
+         (-ERR 'Permissions Violation for Subscription to \"md.kuru.monusdc.default\"')"
     );
 }
 

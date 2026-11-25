@@ -78,13 +78,24 @@ pub(crate) fn discover_live_instruments(
     client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
     let deadline = Instant::now() + window;
     let mut seen = BTreeSet::new();
+    let mut denials = PermissionDenials::default();
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Ok(seen);
         }
-        let Some(message) = client.next_message_timeout(remaining)? else {
-            return Ok(seen);
+        // A subject this identity may not read is logged; the others are
+        // still read.
+        let message = match client.next_message_timeout(remaining) {
+            Ok(Some(message)) => message,
+            Ok(None) => return Ok(seen),
+            Err(error) => match PermissionsViolation::find(&error) {
+                Some(violation) => {
+                    denials.log("LiveViewer instrument discovery", violation);
+                    continue;
+                }
+                None => return Err(error),
+            },
         };
         // A heartbeat names nothing, and an envelope without an instrument is
         // reported by the ladder that opens it.
@@ -159,7 +170,7 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
     // Subjects the server refused this identity, and when, so they are not
     // resubscribed every pass; retried after `DENIED_SUBJECT_RETRY`, in case
     // the server's permissions have changed.
-    let mut denied = std::collections::BTreeMap::<String, Instant>::new();
+    let mut denied = std::collections::BTreeMap::<String, (Instant, String)>::new();
     let mut denials = PermissionDenials::default();
     let mut next_sid = 1;
     let mut last_parse_error: Option<std::time::Instant> = None;
@@ -179,7 +190,9 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
                     )
                 })
                 .collect();
-            denied.retain(|_, at| at.elapsed() < DENIED_SUBJECT_RETRY);
+            let retried = denied.len();
+            denied.retain(|_, (at, _)| at.elapsed() < DENIED_SUBJECT_RETRY);
+            let retried = retried != denied.len();
             let desired: std::collections::BTreeSet<_> = ladders
                 .values()
                 .flatten()
@@ -191,7 +204,8 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
                 .filter(|subject| !desired.contains(*subject))
                 .cloned()
                 .collect();
-            let changed = !removed.is_empty()
+            let changed = retried
+                || !removed.is_empty()
                 || desired
                     .iter()
                     .any(|subject| !subscriptions.contains_key(subject))
@@ -227,7 +241,10 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
             if changed {
                 shared.clear_books_except(&requested);
                 shared.set_subjects(subscriptions.keys().cloned().collect());
-                shared.set_connection("connected", subscription_message(&ladders, &disallowed));
+                shared.set_connection(
+                    "connected",
+                    subscription_message(&ladders, &disallowed, &denied_reasons(&denied)),
+                );
             }
         }
         let message = match client.next_message_timeout(Duration::from_millis(100)) {
@@ -242,8 +259,12 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
                         if let Some(sid) = subscriptions.remove(subject) {
                             client.unsubscribe(sid)?;
                         }
-                        denied.insert(subject.to_owned(), Instant::now());
+                        denied.insert(
+                            subject.to_owned(),
+                            (Instant::now(), violation.line().to_owned()),
+                        );
                     }
+                    shared.set_subjects(subscriptions.keys().cloned().collect());
                     shared.set_connection("connected", violation.to_string());
                     continue;
                 }
@@ -286,9 +307,22 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
     }
 }
 
+fn denied_reasons(
+    denied: &std::collections::BTreeMap<String, (Instant, String)>,
+) -> std::collections::BTreeMap<String, String> {
+    denied
+        .iter()
+        .map(|(subject, (_, reason))| (subject.clone(), reason.clone()))
+        .collect()
+}
+
+/// The viewer's connection status: how many ladders wait for data, which the
+/// configured subjects exclude, and which subjects the server refused, with
+/// its reason.
 pub(crate) fn subscription_message(
     ladders: &std::collections::BTreeMap<String, Vec<String>>,
     disallowed: &std::collections::BTreeSet<String>,
+    denied: &std::collections::BTreeMap<String, String>,
 ) -> String {
     let mut message = if ladders.is_empty() {
         "waiting for open ladders".to_owned()
@@ -302,6 +336,16 @@ pub(crate) fn subscription_message(
         message.push_str(&format!(
             "; not allowed by --subject: {}",
             disallowed.iter().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !denied.is_empty() {
+        message.push_str(&format!(
+            "; denied by the NATS server: {}",
+            denied
+                .iter()
+                .map(|(subject, reason)| format!("{subject} ({reason})"))
+                .collect::<Vec<_>>()
+                .join(", ")
         ));
     }
     message

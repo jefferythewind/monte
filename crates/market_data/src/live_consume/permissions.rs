@@ -8,7 +8,8 @@
 //!   per envelope ([`PermissionDenials`]);
 //! - a request reports the server's reason to whoever asked;
 //! - a strategy's market-data connection treats it as fatal, so a strategy
-//!   denied its feed exits and its service manager restarts or alerts.
+//!   denied its live stream subscription exits and its service manager
+//!   restarts or alerts.
 
 use std::collections::BTreeMap;
 
@@ -46,9 +47,17 @@ impl PermissionsViolation {
         self.line.to_ascii_lowercase().contains("for subscription")
     }
 
-    /// The violation inside `error`, if that is what it is.
+    /// The violation inside `error`, if that is what it is: directly, or
+    /// inside an I/O error anywhere in its chain, as
+    /// `NatsClient::answer_server` returns one.
     pub fn find(error: &anyhow::Error) -> Option<&Self> {
-        error.downcast_ref::<Self>()
+        error.chain().find_map(|cause| {
+            cause.downcast_ref::<Self>().or_else(|| {
+                cause
+                    .downcast_ref::<std::io::Error>()
+                    .and_then(Self::find_io)
+            })
+        })
     }
 
     /// The violation inside an I/O error from [`super::answer_server`].
@@ -77,8 +86,8 @@ const MAX_COUNTED_SUBJECTS: usize = 256;
 
 /// Counts a long-lived connection's permissions violations per subject, and
 /// says which to log: the first for each subject, then every power of two,
-/// with the count. A reply inbox (`_INBOX.<owner>.<unique>`) is counted by
-/// its owner, since each request gets a new one.
+/// with the count. Every reply inbox (`_INBOX.…`) is counted under one key,
+/// since each request gets a new one.
 #[derive(Debug, Default)]
 pub struct PermissionDenials {
     counts: BTreeMap<String, u64>,
@@ -106,12 +115,12 @@ impl PermissionDenials {
     }
 }
 
-/// The subject a denial is counted under: an inbox by its first two tokens
-/// (`_INBOX.live_viewer.>`), any other subject as itself.
+/// The subject a denial is counted under: every inbox as `_INBOX.>`, any
+/// other subject as itself.
 fn counted_subject(subject: &str) -> String {
-    match subject.strip_prefix("_INBOX.") {
-        Some(rest) => format!("_INBOX.{}.>", rest.split('.').next().unwrap_or("")),
-        None => subject.to_owned(),
+    match subject.starts_with("_INBOX.") {
+        true => "_INBOX.>".to_owned(),
+        false => subject.to_owned(),
     }
 }
 
@@ -156,7 +165,18 @@ mod tests {
         assert!(!violation.is_subscription());
     }
 
-    /// Each control request replies on a new inbox; its denials are counted
+    /// `find` sees a violation inside an I/O error, as `answer_server`
+    /// returns one, with context around it.
+    #[test]
+    fn find_sees_through_an_io_error() {
+        let violation = PermissionsViolation::from_err_line(DENIED).unwrap();
+        let error = anyhow::Error::new(std::io::Error::other(violation.clone()))
+            .context("NATS connection failed");
+        assert_eq!(PermissionsViolation::find(&error), Some(&violation));
+        assert!(PermissionsViolation::find(&anyhow::anyhow!("closed")).is_none());
+    }
+
+    /// Each request replies on a new inbox; every inbox's denials are counted
     /// together, and the subjects counted apart are capped.
     #[test]
     fn inboxes_are_counted_by_owner_and_the_count_is_bounded() {
@@ -171,6 +191,13 @@ mod tests {
             .filter_map(|unique| denials.record(&inbox(unique)))
             .count();
         assert_eq!(logged, 7);
+        // A standard nuid inbox shares the key.
+        let nuid = PermissionsViolation::from_err_line(
+            "-ERR 'Permissions Violation for Publish to \"_INBOX.Ab3dEf.9\"'",
+        )
+        .unwrap();
+        assert_eq!(denials.record(&nuid), None, "the 101st denial logs nothing");
+        assert_eq!(denials.counts.len(), 1);
         for index in 0..1_000 {
             let violation = PermissionsViolation::from_err_line(&format!(
                 "-ERR 'Permissions Violation for Publish to \"md.x.{index}.default\"'"

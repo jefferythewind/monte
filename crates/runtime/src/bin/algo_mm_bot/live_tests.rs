@@ -391,7 +391,7 @@ fn silent_nats_client() -> (NatsClient, std::net::TcpStream) {
 /// server's permissions violation as a read error, busy-polling or not, and
 /// the live loop stops on any read error (`stop_after_feed_error`): it
 /// exits, cancelling its orders, so its service manager restarts or alerts,
-/// rather than waiting on a feed that never comes.
+/// rather than waiting on a live stream that never comes.
 #[test]
 fn a_denied_market_data_subscription_is_a_read_error() {
     use algo_mm_market_data::live_consume::PermissionsViolation;
