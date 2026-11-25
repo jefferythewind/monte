@@ -172,9 +172,21 @@ authorization {
   subject too, since `strategy.*.control` does not match it.
 - Hash each password with `nats-server passwd` and keep only the hash in
   the config.
-- Apply it with `sudo systemctl reload nats-server`: authorization reloads
-  without dropping connections, but every connection must then present
-  credentials the new config accepts.
+- **Roll it out credentials first, server last.** A reload applies
+  authorization at once and drops every connection the new config does not
+  allow, so every client must already be connecting with credentials it
+  accepts:
+  1. Add the `authorization` block with a `no_auth_user` (an identity with
+     the old, open permissions) and reload, so clients without credentials
+     keep working.
+  2. Give each unit its credentials. Set each live strategy to `Stopped`
+     and confirm it shows no active orders, then restart the strategy
+     units, as in [Restarting](#restarting); restart recorders and
+     LiveViewer.
+  3. Confirm every connection is authenticated: `curl -s
+     '127.0.0.1:8222/connz?auth=1'` shows each one's `authorized_user`, and
+     none should be the `no_auth_user`.
+  4. Remove the `no_auth_user` and `sudo systemctl reload nats-server`.
 
 ### Client credentials
 
@@ -198,9 +210,21 @@ The NATS URL carries them in the standard forms:
   disagree with the connection about where the credentials end. A URL that
   does not parse prints as its scheme, `***`, and its host at most.
 - Recorders read `MARKET_DATA_NATS_URL`; strategy processes and LiveViewer
-  read `NATS_URL`. Put the URL in an `EnvironmentFile` readable only by the
-  unit's user rather than on a command line: `--nats-url` shows in `ps` to
-  every user on the host.
+  read `NATS_URL`. Put the URL in an `EnvironmentFile` rather than on a
+  command line: `--nats-url` shows in `ps` to every user on the host.
+- **Per-process identities need a deployment change.** The services
+  generator gives every unit one shared `EnvironmentFile`, and systemd lets
+  an `EnvironmentFile=` value override `Environment=`, so a NATS URL put
+  there is the same for every unit. Until the generator writes a
+  per-unit `EnvironmentFile` (a follow-up), give a unit its own identity
+  with a drop-in that adds a second `EnvironmentFile=` after the shared one
+  (a later file wins), for example
+  `/etc/systemd/system/<unit>.service.d/nats.conf` with
+  `[Service]` and `EnvironmentFile=/etc/algo-mm/nats-<unit>.env`. Every
+  unit also runs as the same OS user, which can read every other unit's
+  file: per-identity permissions then limit what a misbehaving or forged
+  process can do on NATS, but not which credentials a compromise of that
+  user can read.
 - Every client prints its NATS URL with the password or token replaced by
   `***`, and so does LiveViewer's status, which the browser sees.
 - NKeys, JWTs, and `.creds` files are not supported.

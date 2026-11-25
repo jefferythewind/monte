@@ -140,6 +140,9 @@ pub fn parse_nats_url(value: &str) -> Result<NatsUrl<'_>, String> {
         ));
     }
     if let Some(userinfo) = userinfo {
+        if userinfo.is_empty() {
+            return Err("NATS URL has an @ but no credentials before it".to_owned());
+        }
         let bad = userinfo
             .chars()
             .any(|c| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '@'))
@@ -184,8 +187,12 @@ fn check_host(host: &str) -> Result<(), String> {
         },
         None => host.split_once(':').map(|(_, port)| port),
     };
+    // A port must be a real one, 1 to 65535. Short of that, `user:pass`
+    // written without its `@host` would read as a host and port, and its
+    // password would be printed as the port.
     if let Some(port) = port
-        && (port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()))
+        && (!port.chars().all(|c| c.is_ascii_digit())
+            || !port.parse::<u16>().is_ok_and(|port| port != 0))
     {
         return Err("NATS address has an invalid port".to_owned());
     }
@@ -221,14 +228,17 @@ pub fn redact_nats_url(value: &str) -> String {
 
 /// Something printable for a URL the parser refused, giving nothing of what
 /// could be a secret: the scheme if it looks like one, and the host if the
-/// URL plainly ends with one after an `@`.
+/// authority plainly ends with one after an `@`.
 fn redact_unparsed(value: &str) -> String {
     let value = value.trim();
     let (scheme, rest) = match value.split_once("://") {
         Some((scheme, rest)) => (format!("{}://", printable_scheme(scheme)), rest),
         None => (String::new(), value),
     };
-    let host = rest
+    // The host is looked for only in the authority, before any `/`, `?`,
+    // or `#`: past that is where an unencoded password's tail would be.
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let host = authority
         .rsplit_once('@')
         .map(|(_, after)| after)
         .filter(|after| {
@@ -462,6 +472,12 @@ mod tests {
             ("nats://u:12?ss@h:4222", "12?"),
             ("nats://u:12?ss@h:4222", "?ss"),
             ("nats://u:12?ss@h:4222", ":12"),
+            // `user:pass` with its `@host` left off reads as a host and a
+            // port that is not one.
+            ("nats://viewer:482913", "482913"),
+            ("viewer:482913", "482913"),
+            ("nats://viewer:0", "viewer:0"),
+            ("nats://@127.0.0.1:4222", "nats://@"),
         ] {
             let error = parse_nats_url(url).expect_err(url);
             assert!(!error.contains(secret), "{url}: {error}");
@@ -477,7 +493,9 @@ mod tests {
             "{error}"
         );
         assert_eq!(redact_nats_url("wss://bot:pw@h"), "wss://***@h");
-        assert_eq!(redact_nats_url("nats://u:pa/ss@h"), "nats://***@h");
+        // Only the authority can give the host: what follows a `/` may be
+        // a password's tail.
+        assert_eq!(redact_nats_url("nats://u:pa/ss@h"), "nats://***");
         let error = parse_nats_url("nats://u:pa/ss@h").unwrap_err();
         assert!(error.contains("percent-encode"), "{error}");
     }
@@ -498,7 +516,7 @@ mod tests {
         );
         assert_eq!(
             redact_nats_url("nats://127.0.0.1:4222/?name=a@b"),
-            "nats://***@b"
+            "nats://***"
         );
         let url = parse_nats_url("nats://bot:s3cret@127.0.0.1:4222").unwrap();
         assert_eq!(format!("{url:?}"), "NatsUrl(nats://bot:***@127.0.0.1:4222)");
