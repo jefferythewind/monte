@@ -143,6 +143,14 @@ class ReleaseShipPlanTests(unittest.TestCase):
             "cd /srv/algo-mm && " + install_bundle_script("main"),
         )
         self.assertIn("tar -xzf - -C target/ship-incoming", install_bundle_script("main"))
+        # A run that stops between upload and install still removes each.
+        self.assertEqual(
+            [(action.argv[-2], action.argv[-1]) for action in plan.cleanup],
+            [
+                ("root@prod-a.example", "rm -rf /tmp/algo-mm-deploy-test"),
+                ("ops@prod-b.example", "rm -rf /tmp/algo-mm-deploy-test"),
+            ],
+        )
         self.assertEqual(plan.actions[7].argv[1], "ops@prod-b.example")
         # Each target checks the bundle against its own configured branch.
         self.assertEqual(

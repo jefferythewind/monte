@@ -91,7 +91,17 @@ def build_release_ship_plan(
     ]
     stage = Staging.create(staging_token)
     upload = stage.remote(REMOTE_UPLOAD_NAME)
+    cleanup = []
     for host in target_hosts:
+        # The SSH user made it and the install step removes it; this covers
+        # a run that stops between the two.
+        cleanup.append(
+            _ssh_action(
+                host,
+                f"remove private staging directory on {host.host}",
+                f"rm -rf {shlex.quote(stage.remote_dir)}",
+            )
+        )
         actions.append(
             _ssh_action(
                 host,
@@ -113,7 +123,7 @@ def build_release_ship_plan(
                 _install_bundle_command(host, services_config, stage),
             )
         )
-    return HostDeployPlan(actions=tuple(actions))
+    return HostDeployPlan(actions=tuple(actions), cleanup=tuple(cleanup))
 
 
 def install_bundle_script(branch: str, upload: str = "-") -> str:

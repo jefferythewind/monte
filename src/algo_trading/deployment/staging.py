@@ -21,6 +21,7 @@ from pathlib import Path, PurePosixPath
 import re
 import secrets
 import shlex
+import subprocess
 import sys
 import tempfile
 from tempfile import TemporaryDirectory
@@ -36,6 +37,9 @@ from .services import DeploymentConfig, generate_deployment
 
 REMOTE_STAGING_PARENT = "/tmp"
 STAGING_PREFIX = "algo-mm-deploy-"
+# A different name locally, so the two never collide when the host deployed
+# to is the machine running the plan.
+LOCAL_STAGING_PREFIX = "algo-mm-bundle-"
 SERVICES_CONFIG_NAME = "production-services.json"
 RCLONE_CONFIG_NAME = "rclone.conf"
 BUNDLE_NAME = "bundle"
@@ -61,14 +65,14 @@ class Staging:
         Each is created with `mkdir -m 0700`, which fails if the name exists,
         so the random name works as `mktemp -d` does while staying known to
         the later upload actions of a plan built before any of them runs.
+        Nothing is created while the plan is only built or printed.
         """
         token = secrets.token_hex(16) if token is None else token
         if not _TOKEN.fullmatch(token):
             raise ValueError(f"staging token must match {_TOKEN.pattern}: {token!r}")
-        name = STAGING_PREFIX + token
         return cls(
-            local_dir=str(Path(tempfile.gettempdir()) / name),
-            remote_dir=f"{REMOTE_STAGING_PARENT}/{name}",
+            local_dir=str(Path(tempfile.gettempdir()) / (LOCAL_STAGING_PREFIX + token)),
+            remote_dir=f"{REMOTE_STAGING_PARENT}/{STAGING_PREFIX + token}",
         )
 
     @property
@@ -112,6 +116,35 @@ def remove_local_dir_argv(staging: Staging) -> list[str]:
 def create_remote_dir_command(staging: Staging) -> str:
     """Run as the SSH user, which then owns the directory and uploads into it."""
     return f"mkdir -m 0700 {shlex.quote(staging.remote_dir)}"
+
+
+def remove_remote_dir_command(staging: Staging, become: str) -> str:
+    """Root may have taken the directory by then, so remove it as root."""
+    return f"{become}rm -rf {shlex.quote(staging.remote_dir)}"
+
+
+def local_commit() -> str:
+    """The commit of the checkout whose generator writes the bundle."""
+    return subprocess.run(
+        ["git", "-C", str(SERVICES_SCRIPT.parents[2]), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
+def check_commit_command(repo_path: str, commit: str) -> str:
+    """Fail unless the host checkout is at `commit`, the commit the bundle is
+    generated from, so its units match the binaries the host builds. Run as
+    the service user, which owns the checkout."""
+    repo = shlex.quote(repo_path)
+    expected = shlex.quote(commit)
+    return (
+        f'head=$(git -C {repo} rev-parse HEAD) && if [ "$head" != {expected} ]; then '
+        f'echo "deploy: host checkout is at $head, but the bundle is generated from "{expected}'
+        '"; deploy from a checkout at the host\'s commit, or pass --allow-commit-mismatch" >&2; '
+        "exit 1; fi"
+    )
 
 
 def with_cleanup(command: str, cleanup: str) -> str:

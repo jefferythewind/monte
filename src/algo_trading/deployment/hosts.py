@@ -11,6 +11,7 @@ from typing import Any, Callable
 
 from algo_trading.deployment import staging
 from algo_trading.deployment.market_stats_job import install_market_stats_job_commands
+from algo_trading.deployment.nats_server import nats_server_command
 from algo_trading.deployment.services import DeploymentConfig
 from algo_trading.deployment.staging import Staging
 from algo_trading._subprocess import run_checked as _run_checked
@@ -37,20 +38,6 @@ DEFAULT_PACKAGES = (
     "rclone",
     "sudo",
 )
-
-NATS_SERVER_CONF_PATH = "/etc/nats-server.conf"
-# Recorders, strategy processes, and LiveViewer reach NATS on this address.
-# max_payload matches production; the package default is 1 MB. The local
-# monitoring endpoint names every connection and its pending bytes; see
-# docs/operations/nats-server.md.
-NATS_SERVER_CONF = (
-    "host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\nhttp: 127.0.0.1:8222\n"
-)
-# Two threads stop the server holding a subscriber's data for as long as
-# recorders publish a burst; see docs/operations/nats-server.md.
-NATS_SERVER_DROPIN_PATH = "/etc/systemd/system/nats-server.service.d/gomaxprocs.conf"
-NATS_SERVER_DROPIN = "[Service]\nEnvironment=GOMAXPROCS=2\n"
-
 
 @dataclass(frozen=True)
 class HostDeployConfig:
@@ -179,9 +166,15 @@ class HostDeployAction:
 @dataclass(frozen=True)
 class HostDeployPlan:
     actions: tuple[HostDeployAction, ...]
+    # Run after the actions whether or not they succeed, each best effort:
+    # removing staging directories a failed run would otherwise leave.
+    cleanup: tuple[HostDeployAction, ...] = ()
 
     def to_dict(self) -> JsonObject:
-        return {"actions": [action.to_dict() for action in self.actions]}
+        return {
+            "actions": [action.to_dict() for action in self.actions],
+            "cleanup": [action.to_dict() for action in self.cleanup],
+        }
 
 
 def build_host_deploy_plan(
@@ -190,7 +183,12 @@ def build_host_deploy_plan(
     services_config: DeploymentConfig,
     services_config_path: str | Path | None = None,
     staging_token: str | None = None,
+    check_commit: bool = True,
+    bundle_commit: str | None = None,
 ) -> HostDeployPlan:
+    """`bundle_commit` is the commit the bundle is generated from, this
+    checkout's HEAD unless given (tests). Unless `check_commit` is false, the
+    plan stops before generating if the host checkout is at another commit."""
     repo_path = host_config.repo_path or services_config.repo_path
     local_services_config = (
         str(services_config_path)
@@ -238,8 +236,28 @@ def build_host_deploy_plan(
         if stats_only
         else "config" if host_config.runs_market_stats_job else "off"
     )
-    bundle = staging.bundle_files(services_config, stats_mode) if needs_bundle else None
+    # Only a host that installs services installs units by name; the stats
+    # job installs its own fixed names.
+    bundle = (
+        staging.bundle_files(services_config, stats_mode)
+        if host_config.install_services
+        else None
+    )
     become = host_config.become_prefix()
+
+    if needs_bundle and check_commit:
+        actions.append(
+            _ssh_action(
+                host_config,
+                "check host checkout is at the bundle's commit",
+                _as_service_user(
+                    services_config,
+                    staging.check_commit_command(
+                        repo_path, bundle_commit or staging.local_commit()
+                    ),
+                ),
+            )
+        )
 
     if stage is not None and needs_bundle:
         actions.append(
@@ -335,7 +353,7 @@ def build_host_deploy_plan(
             )
         )
 
-    if stage is not None and bundle is not None:
+    if stage is not None and needs_bundle:
         actions.append(
             _upload_action(
                 host_config,
@@ -347,7 +365,7 @@ def build_host_deploy_plan(
         )
         remote_dir = shlex.quote(stage.remote_dir)
         bundle_dir = shlex.quote(stage.remote_bundle)
-        if host_config.install_services:
+        if bundle is not None:
             description = "install systemd services"
             commands = staging.install_services_commands(
                 services_config=services_config,
@@ -377,13 +395,23 @@ def build_host_deploy_plan(
                 staging.with_cleanup(install, f"{become}rm -rf {remote_dir}"),
             )
         )
-        actions.append(
+
+    cleanup: list[HostDeployAction] = []
+    if stage is not None:
+        cleanup.append(
+            _ssh_action(
+                host_config,
+                "remove private staging directory",
+                staging.remove_remote_dir_command(stage, become),
+            )
+        )
+    if stage is not None and needs_bundle:
+        cleanup.append(
             _local_action(
                 "remove local staging directory", staging.remove_local_dir_argv(stage)
             )
         )
-
-    return HostDeployPlan(actions=tuple(actions))
+    return HostDeployPlan(actions=tuple(actions), cleanup=tuple(cleanup))
 
 
 # The documentation ranges (RFC 5737) the example configs use for `host`.
@@ -421,8 +449,15 @@ def execute_host_deploy_plan(
 ) -> list[subprocess.CompletedProcess[str]]:
     runner = runner or _run_checked
     results: list[subprocess.CompletedProcess[str]] = []
-    for action in plan.actions:
-        results.append(runner(list(action.argv)))
+    try:
+        for action in plan.actions:
+            results.append(runner(list(action.argv)))
+    finally:
+        for action in plan.cleanup:
+            try:
+                runner(list(action.argv))
+            except Exception:  # best effort: keep the actions' own error
+                pass
     return results
 
 
@@ -441,6 +476,7 @@ def main(argv: list[str] | None = None) -> int:
         host_config=host_config,
         services_config=services_config,
         services_config_path=args.services_config,
+        check_commit=not args.allow_commit_mismatch,
     )
     if args.execute:
         results = execute_host_deploy_plan(plan)
@@ -495,33 +531,8 @@ def _bootstrap_command(
         _as_service_user(services_config, _rustup_command(host_config.rust_toolchain)),
     ]
     if host_config.install_services:
-        commands.append(_nats_server_command(become))
+        commands.append(nats_server_command(become))
     return _join_remote_commands(commands)
-
-
-def _nats_server_command(become: str) -> str:
-    # Write the config only while it is still the package's stock file, so a
-    # re-run never restarts a NATS server that is carrying the live stream,
-    # and an operator's own edits are kept. `dpkg -s` fails first when the
-    # package is missing, since `dpkg -V` would then report no changed files.
-    #
-    # The GOMAXPROCS drop-in is written only where there is none, and goes in
-    # first, so a new server starts with it. A server already running picks
-    # it up at its next restart, which a re-run does not do.
-    conf = shlex.quote(NATS_SERVER_CONF_PATH)
-    dropin = shlex.quote(NATS_SERVER_DROPIN_PATH)
-    dropin_dir = shlex.quote(NATS_SERVER_DROPIN_PATH.rsplit("/", 1)[0])
-    return (
-        "dpkg -s nats-server >/dev/null && "
-        f"if [ ! -e {dropin} ]; then "
-        f"{become}install -d -m 0755 {dropin_dir} && "
-        f"printf %s {shlex.quote(NATS_SERVER_DROPIN)} | {become}tee {dropin} >/dev/null && "
-        f"{become}systemctl daemon-reload; fi && "
-        f"if ! dpkg -V nats-server | grep -q ' {NATS_SERVER_CONF_PATH}$'; then "
-        f"printf %s {shlex.quote(NATS_SERVER_CONF)} | {become}tee {conf} >/dev/null && "
-        f"{become}systemctl restart nats-server; fi && "
-        f"{become}systemctl enable --now nats-server"
-    )
 
 
 def _as_service_user(services_config: DeploymentConfig, command: str) -> str:
@@ -755,6 +766,14 @@ def _arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host-config", required=True, help="host deployment JSON")
     parser.add_argument("--services-config", required=True, help="production services JSON")
     parser.add_argument("--execute", action="store_true", help="run the SSH/SCP plan")
+    parser.add_argument(
+        "--allow-commit-mismatch",
+        action="store_true",
+        help=(
+            "install units generated by this checkout even when the host "
+            "checkout is at another commit"
+        ),
+    )
     return parser
 
 

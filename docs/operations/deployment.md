@@ -449,8 +449,10 @@ user can write. The helper (`src/algo_trading/deployment/staging.py`):
 
 - Generates the services bundle on the machine running the plan, with that
   checkout's `scripts/deployment/services.py` and the same services config it
-  uploads. Run it from a checkout at the commit the host deploys, since the
-  units it writes must match the binaries the host builds.
+  uploads, into `algo-mm-bundle-<random>` under its temporary directory. The
+  units it writes must match the binaries the host builds, so right after the
+  checkout the plan stops unless the host checkout is at this checkout's
+  `HEAD`. `--allow-commit-mismatch` skips that check.
 - Creates a staging directory on the host with `mkdir -m 0700` under a random
   name, `/tmp/algo-mm-deploy-<random>`, and uploads the services config, the
   rclone config, and the bundle into it. Each config is removed as soon as it
@@ -462,11 +464,9 @@ user can write. The helper (`src/algo_trading/deployment/staging.py`):
 - `ship-release.py` uploads its release bundle the same way, and the service
   user reads it on stdin, since it cannot open the directory.
 
-A run that fails partway can leave its staging directory: on the host, owned
-by the SSH user or root with mode 0700, and on the machine running the plan,
-the generated bundle in `algo-mm-deploy-<random>` under its temporary
-directory. A credential is left only if the run stops between its upload and
-its install step.
+A run that fails partway still removes both staging directories, best
+effort, after the step that failed. Only a run that is killed outright, or
+loses its SSH connection, can leave one behind.
 
 ### Pull and rebuild
 

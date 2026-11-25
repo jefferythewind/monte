@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import tempfile
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -19,6 +20,7 @@ from algo_trading.deployment.hosts import (
     main,
 )
 from algo_trading.deployment.services import DeploymentConfig
+from algo_trading.deployment.staging import Staging, local_commit as staging_local_commit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 STAGE = "/tmp/algo-mm-deploy-test"
@@ -82,6 +84,7 @@ class DeploymentHostsTests(unittest.TestCase):
             [
                 "bootstrap host packages and directories",
                 "checkout algo-mm repository",
+                "check host checkout is at the bundle's commit",
                 "create local staging directory",
                 "generate services bundle",
                 "create private staging directory",
@@ -92,8 +95,11 @@ class DeploymentHostsTests(unittest.TestCase):
                 "build release binaries",
                 "upload services bundle",
                 "install systemd services",
-                "remove local staging directory",
             ],
+        )
+        self.assertEqual(
+            [action.description for action in plan.cleanup],
+            ["remove private staging directory", "remove local staging directory"],
         )
         bootstrap = plan.actions[0].argv[-1]
         self.assertIn("apt-get update", bootstrap)
@@ -144,19 +150,19 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("/srv/algo-mm", checkout)
         self.assertIn("git config core.sshCommand 'ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes'", checkout)
 
-        upload = plan.actions[5].argv
+        upload = plan.actions[6].argv
         self.assertEqual(upload[0], "scp")
         self.assertIn("deploy/production-services.json", upload)
         self.assertEqual(upload[-1], f"root@203.0.113.10:{STAGE}/production-services.json")
 
-        build = _as_service_user(plan.actions[9].argv[-1])
+        build = _as_service_user(plan.actions[10].argv[-1])
         self.assertEqual(
             build,
             "cd /srv/algo-mm && ($HOME/.cargo/bin/rustup default 1.95.0) && "
             "(scripts/deployment/build-release.sh)",
         )
 
-        install = plan.actions[11].argv[-1]
+        install = plan.actions[12].argv[-1]
         self.assertIn(
             f"install -m 0755 {BUNDLE}/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
             install,
@@ -380,8 +386,12 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIsNotNone(match, create)
         stage = match.group(1)
         # Each plan gets its own unguessable directory.
-        other = self._recording_plan()
-        self.assertNotIn(stage, " ".join(other.actions[2].argv))
+        other = next(
+            action
+            for action in self._recording_plan().actions
+            if action.description == "create private staging directory"
+        )
+        self.assertNotIn(stage, other.argv[-1])
 
         for description in (
             "upload production services config",
@@ -446,6 +456,119 @@ class DeploymentHostsTests(unittest.TestCase):
         }
         self.assertEqual(units, {Path(path).name for path in named if path.startswith("systemd/")
                                  and path.count("/") == 1})
+
+    def test_local_and_remote_staging_never_share_a_path(self) -> None:
+        # Deploying to the machine running the plan puts both under /tmp.
+        saved = tempfile.tempdir
+        tempfile.tempdir = "/tmp"
+        try:
+            stage = Staging.create("same")
+        finally:
+            tempfile.tempdir = saved
+        self.assertEqual(stage.local_dir, "/tmp/algo-mm-bundle-same")
+        self.assertEqual(stage.remote_dir, "/tmp/algo-mm-deploy-same")
+
+    def test_refuses_to_install_units_from_another_commit_than_the_host_checkout(self) -> None:
+        plan = self._recording_plan(bundle_commit="a" * 40)
+        descriptions = [action.description for action in plan.actions]
+        check_index = descriptions.index("check host checkout is at the bundle's commit")
+        # Right after the checkout, before anything is generated or uploaded.
+        self.assertEqual(descriptions[check_index - 1], "checkout algo-mm repository")
+        self.assertLess(check_index, descriptions.index("generate services bundle"))
+        check = _as_service_user(plan.actions[check_index].argv[-1])
+
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                 "commit", "-q", "--allow-empty", "-m", "one"],
+                check=True,
+            )
+            head = subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", "HEAD"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+            def run(commit: str) -> subprocess.CompletedProcess[str]:
+                command = check.replace("/srv/algo-mm", str(repo)).replace("a" * 40, commit)
+                return subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+
+            same = run(head)
+            self.assertEqual(same.returncode, 0, same.stderr)
+            other = run("b" * 40)
+            self.assertEqual(other.returncode, 1)
+            self.assertIn(f"host checkout is at {head}", other.stderr)
+            self.assertIn("--allow-commit-mismatch", other.stderr)
+
+        # The bundle commit defaults to this checkout's HEAD.
+        default = next(
+            action.argv[-1]
+            for action in self._recording_plan().actions
+            if action.description == "check host checkout is at the bundle's commit"
+        )
+        self.assertIn(staging_local_commit(), default)
+        unchecked = self._recording_plan(check_commit=False)
+        self.assertNotIn(
+            "check host checkout is at the bundle's commit",
+            [action.description for action in unchecked.actions],
+        )
+
+    def test_cli_can_allow_a_commit_mismatch(self) -> None:
+        with TemporaryDirectory() as tmp:
+            host_path = Path(tmp) / "host.json"
+            host_path.write_text(json.dumps({"host": "host.example.com"}), encoding="utf-8")
+            descriptions = {}
+            for flag in ((), ("--allow-commit-mismatch",)):
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    main(
+                        [
+                            "--host-config", str(host_path),
+                            "--services-config",
+                            str(REPO_ROOT / "deploy/production-services.json.example"),
+                            *flag,
+                        ]
+                    )
+                descriptions[flag] = [
+                    action["description"] for action in json.loads(stdout.getvalue())["actions"]
+                ]
+        check = "check host checkout is at the bundle's commit"
+        self.assertIn(check, descriptions[()])
+        self.assertNotIn(check, descriptions[("--allow-commit-mismatch",)])
+
+    def test_stats_only_host_does_not_check_recorder_names_it_never_installs(self) -> None:
+        services = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "rclone_remote": "hetzner:team-bucket",
+                "market_stats_job": {"enabled": True},
+                "recorders": [
+                    {
+                        "name": "coin base",
+                        "binary": "coinbase_recorder",
+                        "instruments": [{"product_id": "MON-USD"}],
+                    }
+                ],
+            }
+        )
+        host = HostDeployConfig.from_dict(
+            {"host": "research.example.com", "install_services": False, "market_stats_job": True}
+        )
+        plan = build_host_deploy_plan(
+            host_config=host,
+            services_config=services,
+            services_config_path="services.json",
+            bundle_commit="a" * 40,
+        )
+        self.assertEqual(plan.actions[-1].description, "install hourly market stats job")
+        with self.assertRaisesRegex(ValueError, "refusing to install"):
+            build_host_deploy_plan(
+                host_config=HostDeployConfig.from_dict({"host": "prod.example.com"}),
+                services_config=services,
+                services_config_path="services.json",
+                bundle_commit="a" * 40,
+            )
 
     def test_refuses_a_recorder_name_that_is_not_a_plain_unit_name(self) -> None:
         for name in ("coin base", "../coinbase", "coinbase;reboot"):
@@ -557,6 +680,7 @@ class DeploymentHostsTests(unittest.TestCase):
             [
                 "bootstrap host packages and directories",
                 "checkout algo-mm repository",
+                "check host checkout is at the bundle's commit",
                 "create local staging directory",
                 "generate services bundle",
                 "create private staging directory",
@@ -565,12 +689,11 @@ class DeploymentHostsTests(unittest.TestCase):
                 "build release binaries",
                 "upload services bundle",
                 "install hourly market stats job",
-                "remove local staging directory",
             ],
         )
-        generate = plan.actions[3].argv
+        generate = plan.actions[4].argv
         self.assertEqual(generate[-2:], ("--market-stats-job", "fetch"))
-        install = plan.actions[-2].argv[-1]
+        install = plan.actions[-1].argv[-1]
         self.assertIn(
             "test -f /etc/algo-mm/algo-mm.env || install -m 0640 -o root -g algo "
             f"{BUNDLE}/etc/algo-mm-market-stats.env.example "
@@ -742,7 +865,34 @@ class DeploymentHostsTests(unittest.TestCase):
         results = execute_host_deploy_plan(plan, runner=fake_runner)
 
         self.assertEqual(len(results), len(plan.actions))
-        self.assertEqual(calls, [list(action.argv) for action in plan.actions])
+        self.assertEqual(
+            calls, [list(action.argv) for action in (*plan.actions, *plan.cleanup)]
+        )
+
+    def test_a_failed_run_still_removes_its_staging_directories(self) -> None:
+        plan = self._recording_plan(bundle_commit="0" * 40)
+        failing = next(
+            action.argv for action in plan.actions if action.description == "upload rclone config"
+        )
+        calls: list[list[str]] = []
+
+        def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
+            calls.append(argv)
+            if argv == list(failing):
+                raise subprocess.CalledProcessError(1, argv)
+            if argv[:2] == ["rm", "-rf"]:
+                raise OSError("a failed cleanup must not replace the run's error")
+            return subprocess.CompletedProcess(argv, 0, "", "")
+
+        with self.assertRaises(subprocess.CalledProcessError):
+            execute_host_deploy_plan(plan, runner=fake_runner)
+
+        # Nothing after the failure runs, but both cleanups do.
+        self.assertEqual(calls[-3], list(failing))
+        self.assertEqual(calls[-2:], [list(action.argv) for action in plan.cleanup])
+        remote, local = plan.cleanup
+        self.assertRegex(remote.argv[-1], r"^rm -rf /tmp/algo-mm-deploy-[0-9a-f]{32}$")
+        self.assertEqual(local.argv[:2], ("rm", "-rf"))
 
     def test_cli_refuses_host_configs_with_example_values(self) -> None:
         for example in ("production-host.json.example", "research-host.json.example"):
@@ -809,7 +959,7 @@ class DeploymentHostsTests(unittest.TestCase):
             payload = json.loads(stdout.getvalue())
             self.assertEqual(
                 [action["kind"] for action in payload["actions"][:4]],
-                ["local", "local", "ssh", "upload"],
+                ["ssh", "local", "local", "ssh"],
             )
 
 
