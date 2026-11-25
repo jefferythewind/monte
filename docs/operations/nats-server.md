@@ -190,7 +190,9 @@ The NATS URL carries them in the standard forms:
   `:` `%3A`, `%` `%25`. A URL with any of them unencoded is refused, and its
   error names no part of the credentials.
 - Only `nats://` and `tcp://` (any case), or no scheme, are accepted.
-  `tls://`, `ws://`, `wss://`, and anything else are refused.
+  `tls://`, `ws://`, `wss://`, and anything else are refused. So is a query
+  (`?`), a fragment (`#`), or an `@` after the host: a NATS URL takes none,
+  and each is what an unencoded character in a password leaves behind.
 - Connecting and printing read a URL with the same parser
   (`algo_mm_market_data::nats_auth::parse_nats_url`), so a log can never
   disagree with the connection about where the credentials end. A URL that
@@ -224,10 +226,10 @@ The NATS URL carries them in the standard forms:
   NATS traffic leaving the host: connect to a server on the same host, or
   through an SSH tunnel to one.
 - **A subject outside the user's permissions** (`-ERR 'Permissions
-  Violation for ...'`, naming the subject): NATS refuses that one publish
-  or subscription and keeps the connection, so the client logs the line as
-  a permissions problem and carries on. Every other server error ends the
-  connection.
+  Violation for ...'`, naming the subject): the client reports it as a
+  permissions problem and, for now, treats the connection as failed, as it
+  does any server error. NATS itself keeps the connection; handling that
+  without turning a denial into silence is a follow-up.
 
 ## Restarting
 

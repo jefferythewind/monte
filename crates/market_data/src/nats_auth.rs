@@ -35,7 +35,8 @@ impl std::fmt::Debug for NatsAuth {
 }
 
 /// A NATS URL or address, split by [`parse_nats_url`]. Borrows the input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Its `Debug` prints [`Self::redacted`].
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct NatsUrl<'a> {
     /// The scheme as written, without `://`, if there was one.
     pub scheme: Option<&'a str>,
@@ -43,8 +44,14 @@ pub struct NatsUrl<'a> {
     userinfo: Option<&'a str>,
     /// `host` or `host:port`.
     pub host: &'a str,
-    /// Path, query, and fragment, from the first `/`, `?`, or `#`.
+    /// The path, from the first `/`; there is no query or fragment.
     pub rest: &'a str,
+}
+
+impl std::fmt::Debug for NatsUrl<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "NatsUrl({})", self.redacted())
+    }
 }
 
 impl NatsUrl<'_> {
@@ -86,12 +93,7 @@ impl NatsUrl<'_> {
             None => {}
         }
         out.push_str(self.host);
-        // A query or fragment holding an `@` may be the tail of a password
-        // that was not encoded; it is not printed.
-        match self.rest.contains('@') {
-            true => out.push_str("/***"),
-            false => out.push_str(self.rest),
-        }
+        out.push_str(self.rest);
         out
     }
 }
@@ -128,14 +130,13 @@ pub fn parse_nats_url(value: &str) -> Result<NatsUrl<'_>, String> {
     };
     let encode_hint = "percent-encode reserved characters in the NATS URL's user, password, \
                        or token (space %20, / %2F, ? %3F, # %23, @ %40, : %3A)";
-    // An unencoded `/` in a password ends the authority early and leaves
-    // the rest of it, and its `@`, in the path. A NATS URL has no use for a
-    // path, so an `@` there is refused; one in a query or fragment is not
-    // credentials and is left alone.
-    let path = &tail[..tail.find(['?', '#']).unwrap_or(tail.len())];
-    if path.contains('@') {
+    // A NATS URL has no use for a query or fragment, and an `@` after the
+    // authority is what an unencoded `/`, `?`, or `#` in a password leaves
+    // behind, so all three are refused rather than guessed at.
+    if tail.contains(['?', '#']) || tail.contains('@') {
         return Err(format!(
-            "NATS URL credentials are not encoded: {encode_hint}"
+            "NATS URL has a query, a fragment, or an @ after the host: a NATS URL takes \
+             none, so if this is in the credentials, {encode_hint}"
         ));
     }
     if let Some(userinfo) = userinfo {
@@ -328,10 +329,6 @@ pub(crate) fn await_connect_accepted<R: Read>(
         }
         let line = line.trim_end_matches(['\r', '\n']);
         if line.starts_with("-ERR") {
-            if is_permissions_violation(line) {
-                eprintln!("{}", server_error_message(line));
-                continue;
-            }
             return Err(server_error_message(line));
         }
         if line == "PING" {
@@ -346,18 +343,11 @@ pub(crate) fn await_connect_accepted<R: Read>(
     }
 }
 
-/// Whether a `-ERR` line is a permissions violation: the server refused one
-/// publish or subscription and keeps the connection, so the client logs it
-/// and carries on. Every other `-ERR` ends the connection.
-pub fn is_permissions_violation(line: &str) -> bool {
-    line.to_ascii_lowercase().contains("permissions violation")
-}
-
 /// The error for a server's `-ERR` line, saying what to fix for the ones a
 /// misconfigured identity gets.
 pub fn server_error_message(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
-    if lower.contains("authorization violation") || lower.contains("authentication") {
+    if lower.contains("authorization violation") {
         format!(
             "NATS server rejected this client's authentication ({line}): the server \
              requires credentials, so set or check the user and password \
@@ -365,9 +355,8 @@ pub fn server_error_message(line: &str) -> String {
         )
     } else if lower.contains("permissions violation") {
         format!(
-            "NATS server denied a subject to this client's identity ({line}); the \
-             connection stays up. Check the identity's publish and subscribe \
-             permissions in the server config"
+            "NATS server denied a subject to this client's identity ({line}): check its \
+             publish and subscribe permissions in the server config"
         )
     } else {
         format!("NATS server error: {line}")
@@ -417,7 +406,7 @@ mod tests {
             (None, "127.0.0.1:4222")
         );
         assert_eq!(
-            split_nats_addr("nats://127.0.0.1:4222/x?y#z").unwrap(),
+            split_nats_addr("nats://127.0.0.1:4222/x").unwrap(),
             (None, "127.0.0.1:4222")
         );
         assert_eq!(
@@ -441,11 +430,10 @@ mod tests {
             split_nats_addr("nats://bot:p%40s%20s%3Aw%2F%3F%23d@host:4222").unwrap(),
             (user("bot", "p@s s:w/?#d"), "host:4222")
         );
-        // An `@` in a path or query is not credentials.
-        assert_eq!(
-            split_nats_addr("nats://127.0.0.1:4222/?name=a@b").unwrap(),
-            (None, "127.0.0.1:4222")
-        );
+        // A NATS URL takes no query or fragment, and no `@` past the host.
+        assert!(split_nats_addr("nats://127.0.0.1:4222/?name=a").is_err());
+        assert!(split_nats_addr("nats://127.0.0.1:4222/#a").is_err());
+        assert!(split_nats_addr("nats://127.0.0.1:4222/a@b").is_err());
         assert!(split_nats_addr("nats://bot:pass@").is_err());
         assert!(split_nats_addr("nats://bot:%zz@host:4222").is_err());
         assert!(split_nats_addr("nats://host:42x2").is_err());
@@ -468,6 +456,12 @@ mod tests {
             ("nats://u:p@ss@h", "p@ss"),
             ("nats://u:pa:ss@h", "pa:ss"),
             ("nats://u:%+5@h", "%+5"),
+            ("nats://tok#en@127.0.0.1:4222", "tok#"),
+            ("nats://tok#en@127.0.0.1:4222", "#en"),
+            ("nats://tok#en@127.0.0.1:4222", "tok@"),
+            ("nats://u:12?ss@h:4222", "12?"),
+            ("nats://u:12?ss@h:4222", "?ss"),
+            ("nats://u:12?ss@h:4222", ":12"),
         ] {
             let error = parse_nats_url(url).expect_err(url);
             assert!(!error.contains(secret), "{url}: {error}");
@@ -504,12 +498,10 @@ mod tests {
         );
         assert_eq!(
             redact_nats_url("nats://127.0.0.1:4222/?name=a@b"),
-            "nats://127.0.0.1:4222/***"
+            "nats://***@b"
         );
-        assert_eq!(
-            redact_nats_url("nats://127.0.0.1:4222/?name=a"),
-            "nats://127.0.0.1:4222/?name=a"
-        );
+        let url = parse_nats_url("nats://bot:s3cret@127.0.0.1:4222").unwrap();
+        assert_eq!(format!("{url:?}"), "NatsUrl(nats://bot:***@127.0.0.1:4222)");
         assert_eq!(
             redact_nats_url("nats://bot:p%40ss@host:1"),
             "nats://bot:***@host:1"
@@ -570,9 +562,13 @@ mod tests {
         let auth = server_error_message("-ERR 'Authorization Violation'");
         assert!(auth.contains("requires credentials"), "{auth}");
         let denied = "-ERR 'Permissions Violation for Publish to \"md.x\"'";
-        assert!(is_permissions_violation(denied));
+        assert!(server_error_message(denied).contains("permissions"));
         assert!(server_error_message(denied).contains("md.x"));
-        assert!(!is_permissions_violation("-ERR 'Authorization Violation'"));
+        // Only an authorization violation is about the credentials.
+        assert_eq!(
+            server_error_message("-ERR 'Authentication Timeout'"),
+            "NATS server error: -ERR 'Authentication Timeout'"
+        );
         assert_eq!(
             server_error_message("-ERR 'Stale Connection'"),
             "NATS server error: -ERR 'Stale Connection'"
