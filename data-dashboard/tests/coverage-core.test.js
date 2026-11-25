@@ -4,8 +4,10 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const {
+  MAX_RANGE_DAYS,
   buildCatalogConfigFromEnv,
   buildSegmentDbConfigFromEnv,
+  coverageHandler,
   loadCoverageFromDatabase,
   manifestKeyOverlapsRange,
   parseListObjectsXml,
@@ -199,6 +201,84 @@ test("loads coverage from database with bounded time predicate", async () => {
 
   assert.match(capturedQuery, /FROM "market_data_segments"/);
   assert.match(capturedQuery, /segment_start_ns < \$1/);
+  assert.match(capturedQuery, /LIMIT 500001/);
   assert.deepEqual(capturedParams, ["250", "50"]);
   assert.equal(coverage.file_count, 1);
+});
+
+test("refuses a range with more segment rows than it loads, rather than cutting it short", async () => {
+  const row = {
+    exchange: "COINBASE", instrument_id: "COINBASE.MONUSD", venue_symbol: "MON-USD", stream: "events",
+    object_key: "k", segment_start_ns: "100", segment_end_ns: "200", byte_size: "1",
+  };
+  let capturedQuery = "";
+  await assert.rejects(loadCoverageFromDatabase({
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, maxRows: 2,
+    query: async (queryText) => { capturedQuery = queryText; return [row, row, row]; },
+  }), { statusCode: 400, publicMessage: /too many segments/ });
+  assert.match(capturedQuery, /LIMIT 3$/);
+});
+
+function fakeResponse() {
+  return {
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+}
+
+async function requestCoverage(url) {
+  const res = fakeResponse();
+  await coverageHandler({ method: "GET", url, headers: { host: "dashboard.example" } }, res);
+  return res;
+}
+
+async function withoutDatabaseUrl(run) {
+  const saved = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  try {
+    return await run();
+  } finally {
+    if (saved !== undefined) process.env.DATABASE_URL = saved;
+  }
+}
+
+test("refuses a date range longer than the API serves before querying", async () => {
+  // Past the cap the request fails on its range, not on the missing database.
+  const res = await withoutDatabaseUrl(() => requestCoverage(
+    "/api/coverage?start=2026-01-01T00:00:00Z&end=2026-06-01T00:00:00Z&summary=1"));
+  assert.equal(res.statusCode, 400);
+  assert.deepEqual(res.body, { error: `Select at most ${MAX_RANGE_DAYS} days.` });
+
+  const before = await withoutDatabaseUrl(() => requestCoverage("/api/coverage?start=1970-01-01"));
+  assert.equal(before.statusCode, 400);
+});
+
+test("a range the page can pick passes the range check", async () => {
+  const start = "2026-01-01T00:00:00Z";
+  const end = new Date(Date.parse(start) + MAX_RANGE_DAYS * 86_400_000).toISOString();
+  const res = await withoutDatabaseUrl(() => requestCoverage(`/api/coverage?start=${start}&end=${end}`));
+  // It gets as far as the database configuration.
+  assert.equal(res.statusCode, 500);
+});
+
+test("a server error is logged, and the client gets only a generic message", async () => {
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args);
+  try {
+    const res = await withoutDatabaseUrl(() => requestCoverage("/api/coverage?start=2026-06-01&end=2026-06-02"));
+    assert.equal(res.statusCode, 500);
+    assert.deepEqual(res.body, { error: "coverage request failed" });
+    assert.equal(logged.length, 1);
+    assert.match(String(logged[0][1].message), /DATABASE_URL/);
+  } finally {
+    console.error = original;
+  }
+});
+
+test("a client error keeps its message", async () => {
+  const res = await requestCoverage("/api/coverage?start=2026-06-02&end=2026-06-01");
+  assert.equal(res.statusCode, 400);
+  assert.deepEqual(res.body, { error: "start must be before end" });
 });

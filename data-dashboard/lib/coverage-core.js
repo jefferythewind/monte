@@ -9,15 +9,35 @@ const DEFAULT_CATALOG_PREFIX = "catalog/v1";
 const DEFAULT_REGION = "fsn1";
 const DEFAULT_SEGMENTS_TABLE = "market_data_segments";
 const DAY_NS = 86_400_000_000_000;
+// The API is public. The page's date grid shows 60 days; a request may span
+// a quarter, so a range picked across grid pages still loads.
+const MAX_RANGE_DAYS = 92;
+// Segment rows one request may read: each is one stream's 15-minute window of
+// one market. Past this, a response would be too large to build, so the
+// request is refused rather than its coverage silently cut short.
+const MAX_SEGMENT_ROWS = 500_000;
+const MAX_AVAILABLE_INSTRUMENTS = 10_000;
 const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 
 function coverageHandler(req, res) {
-  return handleCoverageRequest(req, res).catch((error) => {
-    const status = error.statusCode || 500;
-    sendJson(res, status, {
-      error: error.publicMessage || error.message || "coverage request failed",
-    });
+  return handleCoverageRequest(req, res).catch((error) => sendError(res, error, "coverage request failed"));
+}
+
+// A client sees the message of a request it got wrong. Anything else, such as
+// a database or configuration error, is logged here and reported generically.
+function sendError(res, error, genericMessage) {
+  const status = error.statusCode || 500;
+  if (status >= 500) console.error(`${genericMessage}:`, error);
+  sendJson(res, status, {
+    error: status < 500 && error.publicMessage ? error.publicMessage : genericMessage,
   });
+}
+
+function badRequest(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.publicMessage = message;
+  return error;
 }
 
 async function handleCoverageRequest(req, res) {
@@ -48,10 +68,10 @@ async function handleCoverageRequest(req, res) {
     ? parseIsoToNs(requestUrl.searchParams.get("start"))
     : endNs - DAY_NS;
   if (!(Number.isFinite(startNs) && Number.isFinite(endNs)) || startNs >= endNs) {
-    const error = new Error("start must be before end");
-    error.statusCode = 400;
-    error.publicMessage = "start must be before end";
-    throw error;
+    throw badRequest("start must be before end");
+  }
+  if (endNs - startNs > MAX_RANGE_DAYS * DAY_NS) {
+    throw badRequest(`Select at most ${MAX_RANGE_DAYS} days.`);
   }
 
   const exchanges = requestUrl.searchParams.has("exchange")
@@ -296,7 +316,9 @@ async function createNeonQuery(databaseUrl) {
   };
 }
 
-async function loadCoverageFromDatabase({ query, tableName, sourceLabel, startNs, endNs, exchanges = null }) {
+async function loadCoverageFromDatabase({
+  query, tableName, sourceLabel, startNs, endNs, exchanges = null, maxRows = MAX_SEGMENT_ROWS,
+}) {
   const rows = await query(
     `SELECT
         exchange,
@@ -312,9 +334,13 @@ async function loadCoverageFromDatabase({ query, tableName, sourceLabel, startNs
        AND segment_end_ns > $2
        AND status IN ('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')
        ${exchanges === null ? '' : 'AND upper(exchange) = ANY($3::text[])'}
-     ORDER BY exchange, instrument_id, stream, segment_start_ns`,
+     ORDER BY exchange, instrument_id, stream, segment_start_ns
+     LIMIT ${maxRows + 1}`,
     [String(endNs), String(startNs), ...(exchanges === null ? [] : [exchanges])],
   );
+  if (rows.length > maxRows) {
+    throw badRequest("This range has too many segments to load. Select fewer days or exchanges.");
+  }
   const coverage = scanCatalogRows({
     sourceLabel,
     rows,
@@ -325,7 +351,8 @@ async function loadCoverageFromDatabase({ query, tableName, sourceLabel, startNs
   const options = exchanges === null ? rows : await query(
     `SELECT DISTINCT exchange, venue_symbol FROM ${tableName}
      WHERE segment_start_ns < $1 AND segment_end_ns > $2
-       AND status IN ('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')`,
+       AND status IN ('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')
+     LIMIT ${MAX_AVAILABLE_INSTRUMENTS}`,
     [String(endNs), String(startNs)],
   );
   coverage.available_instruments = [...new Map(options.map(row => [
@@ -795,6 +822,7 @@ function sendJson(res, status, payload, headers = {}) {
 }
 
 module.exports = {
+  MAX_RANGE_DAYS,
   summarizeCoverage,
   buildCatalogConfigFromEnv,
   buildSegmentDbConfigFromEnv,

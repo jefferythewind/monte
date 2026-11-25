@@ -4,7 +4,9 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 
 const {
+  MAX_RANGE_DAYS,
   buildHourlyStatsConfigFromEnv,
+  hourlyStatsHandler,
   loadHourlyStats,
   normalizeStatsRow,
   quoteTableName,
@@ -273,4 +275,60 @@ test("a link naming the old KURU venue selects its KURU1 instrument and reads ro
   assert.ok(!result.instruments.includes("KURU.MONUSDC"));
   assert.deepEqual(seen[1][0], ["KURU1.MONUSDC", "KURU.MONUSDC"]);
   assert.equal(result.rows[0].instrument, "KURU1.MONUSDC");
+});
+
+test("refuses a range longer than the API serves before querying", async () => {
+  const now = new Date("2026-06-24T12:00:00Z");
+  const query = async () => { assert.fail("must not query an over-long range"); };
+  await assert.rejects(loadHourlyStats({
+    requestedStart: "2026-01-01", requestedEnd: "2026-06-24", now, query,
+  }), { statusCode: 400, publicMessage: `Select at most ${MAX_RANGE_DAYS} days.` });
+  await assert.rejects(loadHourlyStats({
+    requestedStart: "1970-01-01", requestedEnd: "2026-06-24", now, query,
+  }), { statusCode: 400 });
+});
+
+test("loads a range of exactly the longest span, with a row limit", async () => {
+  const queries = [];
+  const result = await loadHourlyStats({
+    requestedInstrument: "KURU1.MONUSDC",
+    requestedStart: "2026-03-25",
+    requestedEnd: "2026-06-24",
+    now: new Date("2026-06-24T12:00:00Z"),
+    query: async (sql, params) => {
+      queries.push(sql);
+      if (/DISTINCT instrument/.test(sql)) return [{ instrument: "KURU1.MONUSDC" }];
+      if (/DISTINCT to_char/.test(sql)) return [{ date: "2026-06-20" }];
+      return [{ instrument: "KURU1.MONUSDC", date: "2026-06-20", hour: 0 }];
+    },
+  });
+  assert.equal(result.row_count, 1);
+  assert.match(queries.at(-1), /LIMIT 10000$/);
+});
+
+function fakeResponse() {
+  return {
+    headers: {},
+    setHeader(name, value) { this.headers[name] = value; },
+    end(body) { this.body = JSON.parse(body); },
+  };
+}
+
+test("a server error is logged, and the client gets only a generic message", async () => {
+  const saved = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  const logged = [];
+  const original = console.error;
+  console.error = (...args) => logged.push(args);
+  try {
+    const res = fakeResponse();
+    await hourlyStatsHandler({ method: "GET", url: "/api/hourly-stats", headers: {} }, res);
+    assert.equal(res.statusCode, 500);
+    assert.deepEqual(res.body, { error: "hourly stats request failed" });
+    assert.equal(logged.length, 1);
+    assert.match(String(logged[0][1].message), /DATABASE_URL/);
+  } finally {
+    console.error = original;
+    if (saved !== undefined) process.env.DATABASE_URL = saved;
+  }
 });

@@ -5,14 +5,32 @@ const { canonicalInstrumentId, storedInstrumentIds } = require("./venue-names");
 const PROFILED_KURU_INSTRUMENTS = ["KURU1.CBBTCUSDC", "KURU1.MONUSDC", "KURU1.WETHUSDC", "KURU1.XAUT0USDC"];
 const DEFAULT_TABLE_NAME = "hourly_market_stats";
 const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
+const DAY_MS = 86_400_000;
+// The API is public. The page's date grid shows 60 days; a request may span
+// a quarter, so a range picked across grid pages still loads.
+const MAX_RANGE_DAYS = 92;
+// One row per stored instrument name, date, and hour: a full range of a
+// market stored under two names is 4,416 rows.
+const MAX_ROWS = 10_000;
 
 function hourlyStatsHandler(req, res) {
   return handleHourlyStatsRequest(req, res).catch((error) => {
+    // A client sees the message of a request it got wrong. Anything else,
+    // such as a database or configuration error, is logged here and
+    // reported generically.
     const status = error.statusCode || 500;
+    if (status >= 500) console.error("hourly stats request failed:", error);
     sendJson(res, status, {
-      error: error.publicMessage || error.message || "hourly stats request failed",
+      error: status < 500 && error.publicMessage ? error.publicMessage : "hourly stats request failed",
     });
   });
+}
+
+function badRequest(message) {
+  const error = new Error(message);
+  error.statusCode = 400;
+  error.publicMessage = message;
+  return error;
 }
 
 async function handleHourlyStatsRequest(req, res) {
@@ -88,9 +106,10 @@ async function loadHourlyStats({
   let end = requestedEnd || requestedDate || start;
   const validDate = value => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
   if (!validDate(start) || !validDate(end) || start > end || end > now.toISOString().slice(0, 10)) {
-    const error = new Error("Enter a valid UTC date range ending on or before today.");
-    error.statusCode = 400;
-    throw error;
+    throw badRequest("Enter a valid UTC date range ending on or before today.");
+  }
+  if ((Date.parse(end) - Date.parse(start)) / DAY_MS + 1 > MAX_RANGE_DAYS) {
+    throw badRequest(`Select at most ${MAX_RANGE_DAYS} days.`);
   }
   let instruments;
   try {
@@ -158,7 +177,8 @@ async function loadHourlyStats({
                 update_count
              FROM ${tableName}
              WHERE instrument = ANY($1::text[]) AND date >= $2::date AND date <= $3::date
-             ORDER BY date, hour`,
+             ORDER BY date, hour
+             LIMIT ${MAX_ROWS}`,
             [storedInstrumentIds(selectedInstrument), start, end],
           )
         ).map(normalizeStatsRow)
@@ -275,6 +295,7 @@ function sendJson(res, status, payload, headers = {}) {
 }
 
 module.exports = {
+  MAX_RANGE_DAYS,
   buildHourlyStatsConfigFromEnv,
   handleHourlyStatsRequest,
   hourlyStatsHandler,
