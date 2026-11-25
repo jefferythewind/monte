@@ -2,7 +2,7 @@
 //! digests, such as EIP-712 typed data and EIP-191 messages.
 
 use super::EvmError;
-use super::hex::decode_hex_data;
+use super::hex::decode_secret_hex;
 use k256::ecdsa::SigningKey;
 use sha3::{Digest, Keccak256};
 
@@ -14,7 +14,8 @@ pub(crate) struct EvmLocalSigner {
 
 impl EvmLocalSigner {
     pub(crate) fn from_private_key_hex(private_key_hex: &str) -> Result<Self, EvmError> {
-        let private_key = decode_hex_data(private_key_hex)?;
+        // Never quote the key in an error.
+        let private_key = decode_secret_hex(private_key_hex)?;
         let signing_key = SigningKey::from_slice(&private_key)
             .map_err(|error| EvmError::new(format!("invalid EVM private key: {error}")))?;
         let verifying_key = signing_key.verifying_key();

@@ -21,24 +21,26 @@ fn describe(path: &Path, error: dotenvy::Error) -> String {
             None => format!("{file}: a line is not a valid KEY=value line"),
         },
         dotenvy::Error::Io(error) => format!("{file}: {error}"),
-        // A `${NAME}` substitution whose variable cannot be read; its value
-        // is not shown.
-        dotenvy::Error::EnvVar(_) => {
-            format!("{file}: a ${{NAME}} substitution names a variable that cannot be read")
-        }
+        // Loading a file never returns `EnvVar`; any other error is reported
+        // without its text all the same.
         _ => format!("{file}: cannot be loaded"),
     }
 }
 
 /// The 1-based number of the line where `line` (the text dotenvy failed on,
-/// which may span several physical lines) starts.
+/// which may span several physical lines) starts; `None` unless that text
+/// occurs exactly once, rather than risk naming the wrong line.
 fn line_number(path: &Path, line: &str) -> Option<usize> {
     let text = std::fs::read_to_string(path).ok()?;
     let line = line.trim_end_matches(['\r', '\n']);
     if line.is_empty() {
         return None;
     }
-    let start = text.find(line)?;
+    let mut starts = text.match_indices(line).map(|(start, _)| start);
+    let start = starts.next()?;
+    if starts.next().is_some() {
+        return None;
+    }
     Some(text[..start].matches('\n').count() + 1)
 }
 
@@ -59,6 +61,10 @@ mod tests {
         path
     }
 
+    /// Set by the good line of each test file; only these tests use it, and
+    /// they remove it, so other tests in this process never see it.
+    const TEST_VAR: &str = "ALGO_MM_SECRETS_ENV_TEST_ONLY";
+
     #[test]
     fn a_bad_line_is_reported_by_number_without_its_text() {
         for (name, bad_line) in [
@@ -66,12 +72,11 @@ mod tests {
             ("unterminated-quote", format!("STRATEGY_PRIVATE_KEY='{KEY}")),
             ("bad-key", format!("STRATEGY-PRIVATE KEY={KEY}")),
         ] {
-            let path = write(
-                name,
-                &format!("# comment\nRPC_URL=https://rpc.example.com\n{bad_line}\n"),
-            );
+            let path = write(name, &format!("# comment\n{TEST_VAR}=1\n{bad_line}\n"));
             let error = load(&path).unwrap_err();
             std::fs::remove_file(&path).unwrap();
+            // SAFETY: only these tests read or write this variable.
+            unsafe { std::env::remove_var(TEST_VAR) };
             assert!(
                 error.starts_with(&format!("{}: ", path.display())),
                 "{error}"
@@ -82,6 +87,19 @@ mod tests {
                 assert!(!error.contains(digits), "{name}: {error}");
             }
         }
+    }
+
+    #[test]
+    fn a_bad_line_that_occurs_twice_is_not_given_a_number() {
+        let bad_line = format!("STRATEGY_PRIVATE_KEY {KEY}");
+        let path = write("twice", &format!("# {bad_line}\n{bad_line}\n"));
+        let error = load(&path).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(
+            error.ends_with(": a line is not a valid KEY=value line"),
+            "{error}"
+        );
+        assert!(!error.contains(&KEY[..8]), "{error}");
     }
 
     #[test]

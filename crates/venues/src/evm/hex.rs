@@ -1,8 +1,9 @@
 //! Hex quantities, data, and addresses as JSON-RPC carries them.
 //!
-//! The same parsers read private keys, so an error names the problem and the
-//! input's length, never the input: a key one digit short would otherwise be
-//! printed nearly whole.
+//! Errors quote the input, which helps with an RPC response or a configured
+//! address. Private keys go through [`decode_secret_hex`] instead, whose
+//! errors give only the problem and the length: a key one digit short would
+//! otherwise be printed nearly whole.
 
 use super::EvmError;
 
@@ -15,19 +16,28 @@ pub fn hex_body(value: &str) -> &str {
 }
 
 pub fn parse_hex_u64(value: &str) -> Result<u64, EvmError> {
-    let body = hex_body(value);
-    u64::from_str_radix(body, 16)
-        .map_err(|error| EvmError::new(format!("invalid hex u64 ({} digits): {error}", body.len())))
+    u64::from_str_radix(hex_body(value), 16)
+        .map_err(|error| EvmError::new(format!("invalid hex u64 {value}: {error}")))
 }
 
 pub fn parse_hex_u128(value: &str) -> Result<u128, EvmError> {
-    let body = hex_body(value);
-    u128::from_str_radix(body, 16).map_err(|error| {
-        EvmError::new(format!("invalid hex u128 ({} digits): {error}", body.len()))
-    })
+    u128::from_str_radix(hex_body(value), 16)
+        .map_err(|error| EvmError::new(format!("invalid hex u128 {value}: {error}")))
 }
 
 pub fn decode_hex_data(value: &str) -> Result<Vec<u8>, EvmError> {
+    let body = hex_body(value);
+    if !body.len().is_multiple_of(2) {
+        return Err(EvmError::new(format!(
+            "hex data must have an even number of digits: {value}"
+        )));
+    }
+    hex::decode(body).map_err(|error| EvmError::new(format!("invalid hex data: {error}")))
+}
+
+/// [`decode_hex_data`] for secret input, such as a private key: an error
+/// gives the problem and the length, never any of the input.
+pub(crate) fn decode_secret_hex(value: &str) -> Result<Vec<u8>, EvmError> {
     let body = hex_body(value);
     if !body.len().is_multiple_of(2) {
         return Err(EvmError::new(format!(
@@ -54,8 +64,12 @@ pub fn hex_data(bytes: impl AsRef<[u8]>) -> String {
 /// Exactly `N` bytes of hex, such as an address (20) or a hash or topic (32).
 pub fn parse_hex_bytes<const N: usize>(value: &str) -> Result<[u8; N], EvmError> {
     let bytes = decode_hex_data(value)?;
-    <[u8; N]>::try_from(bytes.as_slice())
-        .map_err(|_| EvmError::new(format!("expected {N} bytes, got {}", bytes.len())))
+    <[u8; N]>::try_from(bytes.as_slice()).map_err(|_| {
+        EvmError::new(format!(
+            "expected {N} bytes, got {} for {value}",
+            bytes.len()
+        ))
+    })
 }
 
 pub fn parse_address(value: &str) -> Result<[u8; 20], EvmError> {
@@ -125,8 +139,7 @@ mod tests {
     const KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 
     /// No error from a malformed key repeats any run of its digits.
-    fn assert_no_key_material(error: &EvmError) {
-        let message = error.to_string();
+    fn assert_no_key_material(message: &str) {
         for window in KEY.as_bytes().windows(8) {
             let digits = std::str::from_utf8(window).unwrap();
             assert!(!message.contains(digits), "{message}");
@@ -134,26 +147,53 @@ mod tests {
     }
 
     #[test]
-    fn errors_never_echo_the_input() {
+    fn secret_errors_never_echo_the_input() {
         let short = &KEY[..63];
-        let error = decode_hex_data(short).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "hex data must have an even number of digits, got 63"
-        );
+        let error = decode_secret_hex(short).unwrap_err().to_string();
+        assert_eq!(error, "hex data must have an even number of digits, got 63");
         assert_no_key_material(&error);
-        assert_no_key_material(&decode_hex_data(&format!("0x{short}")).unwrap_err());
+        assert_no_key_material(
+            &decode_secret_hex(&format!("0x{short}"))
+                .unwrap_err()
+                .to_string(),
+        );
 
         let bad_digit = format!("{}g", &KEY[..63]);
-        let error = decode_hex_data(&bad_digit).unwrap_err();
-        assert!(error.to_string().contains("position 63 of 64"), "{error}");
+        let error = decode_secret_hex(&bad_digit).unwrap_err().to_string();
+        assert!(error.contains("position 63 of 64"), "{error}");
         assert_no_key_material(&error);
 
-        assert_no_key_material(&parse_hex_u64(KEY).unwrap_err());
-        assert_no_key_material(&parse_hex_u128(KEY).unwrap_err());
-        assert_no_key_material(&parse_address(KEY).unwrap_err());
-        assert_no_key_material(&parse_hex_bytes::<16>(KEY).unwrap_err());
-        assert_no_key_material(&EvmLocalSigner::from_private_key_hex(short).err().unwrap());
+        // Every way a key is read goes through it.
+        let long = format!("{KEY}00");
+        for key in [short, bad_digit.as_str(), long.as_str()] {
+            let error = EvmLocalSigner::from_private_key_hex(key).err().unwrap();
+            assert_no_key_material(&error.to_string());
+            assert_no_key_material(&crate::strategy_key::address(key).unwrap_err());
+        }
+    }
+
+    /// RPC responses and configured addresses keep the value in the error,
+    /// to see what came back.
+    #[test]
+    fn other_errors_quote_the_value() {
+        assert!(
+            decode_hex_data("0xabc")
+                .unwrap_err()
+                .to_string()
+                .contains("0xabc")
+        );
+        assert!(
+            parse_hex_u64("0xzz")
+                .unwrap_err()
+                .to_string()
+                .contains("0xzz")
+        );
+        assert!(
+            parse_address("0x1234")
+                .unwrap_err()
+                .to_string()
+                .contains("0x1234")
+        );
     }
 
     #[test]
