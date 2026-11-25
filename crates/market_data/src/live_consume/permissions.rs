@@ -40,6 +40,12 @@ impl PermissionsViolation {
         &self.line
     }
 
+    /// Whether the server refused a subscription, which it then does not
+    /// hold, rather than one publish.
+    pub fn is_subscription(&self) -> bool {
+        self.line.to_ascii_lowercase().contains("for subscription")
+    }
+
     /// The violation inside `error`, if that is what it is.
     pub fn find(error: &anyhow::Error) -> Option<&Self> {
         error.downcast_ref::<Self>()
@@ -65,9 +71,14 @@ impl std::fmt::Display for PermissionsViolation {
 
 impl std::error::Error for PermissionsViolation {}
 
+/// How many subjects [`PermissionDenials`] counts on their own; any more are
+/// counted together, so the map cannot grow without bound.
+const MAX_COUNTED_SUBJECTS: usize = 256;
+
 /// Counts a long-lived connection's permissions violations per subject, and
 /// says which to log: the first for each subject, then every power of two,
-/// with the count.
+/// with the count. A reply inbox (`_INBOX.<owner>.<unique>`) is counted by
+/// its owner, since each request gets a new one.
 #[derive(Debug, Default)]
 pub struct PermissionDenials {
     counts: BTreeMap<String, u64>,
@@ -76,7 +87,10 @@ pub struct PermissionDenials {
 impl PermissionDenials {
     /// Count `violation`, and return the line to log for it, if any.
     pub fn record(&mut self, violation: &PermissionsViolation) -> Option<String> {
-        let key = violation.subject().unwrap_or(violation.line()).to_owned();
+        let mut key = counted_subject(violation.subject().unwrap_or(violation.line()));
+        if !self.counts.contains_key(&key) && self.counts.len() >= MAX_COUNTED_SUBJECTS {
+            key = "(other subjects)".to_owned();
+        }
         let count = self.counts.entry(key).or_insert(0);
         *count += 1;
         count
@@ -89,6 +103,15 @@ impl PermissionDenials {
         if let Some(line) = self.record(violation) {
             eprintln!("{prefix}: {line}");
         }
+    }
+}
+
+/// The subject a denial is counted under: an inbox by its first two tokens
+/// (`_INBOX.live_viewer.>`), any other subject as itself.
+fn counted_subject(subject: &str) -> String {
+    match subject.strip_prefix("_INBOX.") {
+        Some(rest) => format!("_INBOX.{}.>", rest.split('.').next().unwrap_or("")),
+        None => subject.to_owned(),
     }
 }
 
@@ -129,5 +152,32 @@ mod tests {
         )
         .unwrap();
         assert!(denials.record(&other).is_some());
+        assert!(other.is_subscription());
+        assert!(!violation.is_subscription());
+    }
+
+    /// Each control request replies on a new inbox; its denials are counted
+    /// together, and the subjects counted apart are capped.
+    #[test]
+    fn inboxes_are_counted_by_owner_and_the_count_is_bounded() {
+        let mut denials = PermissionDenials::default();
+        let inbox = |unique: u64| {
+            PermissionsViolation::from_err_line(&format!(
+                "-ERR 'Permissions Violation for Publish to \"_INBOX.live_viewer.7.{unique}\"'"
+            ))
+            .unwrap()
+        };
+        let logged = (0..100)
+            .filter_map(|unique| denials.record(&inbox(unique)))
+            .count();
+        assert_eq!(logged, 7);
+        for index in 0..1_000 {
+            let violation = PermissionsViolation::from_err_line(&format!(
+                "-ERR 'Permissions Violation for Publish to \"md.x.{index}.default\"'"
+            ))
+            .unwrap();
+            denials.record(&violation);
+        }
+        assert!(denials.counts.len() <= MAX_COUNTED_SUBJECTS + 1);
     }
 }
