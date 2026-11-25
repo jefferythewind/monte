@@ -7,13 +7,15 @@
   data more than 30 s old, or nothing at all for 30 s, 90 s on chain; valid
   again once data arrives under 2 s old), crossed (live and replay: best bid
   above best ask), and gapped (live: the publisher sequence skips, then a 10 s
-  hold).
+  hold; or the publisher session changes, until the new session's book
+  snapshot re-seeds the feed).
 - **Stale, crossed, and gapped feeds cancel every open order;** an unseeded
   feed leaves resting orders alone.
 - **A feed seeds from a snapshot, or from 30 level updates** on venues that
   send a snapshot only on subscribe (Coinbase, OKX, Lighter) and Bybit. After
   seeding, the live runtime ignores recorder book snapshots, except the first
-  after a feed's publisher session changes, which re-seeds it.
+  after a feed's publisher session changes, which re-seeds it and ends the
+  hold the session change put on the feed.
 - **A recorder that stops publishing goes stale on the wall clock;** a wrong
   book that does not cross stays valid.
 
@@ -29,6 +31,7 @@ Which clock age reads: [Timestamps](../concepts/timestamps.md).
     - [Silent feeds](#silent-feeds)
   - [Crossed](#crossed)
   - [Gapped](#gapped)
+  - [A new publisher session](#a-new-publisher-session)
 - [Where validity shows](#where-validity-shows)
 - [What does not make a feed invalid](#what-does-not-make-a-feed-invalid)
 
@@ -59,6 +62,7 @@ feed in a strategy's config is invalid:
 | [Stale](#stale) | Live only | Data arrives more than 30 s old, or [nothing arrives](#silent-feeds) for 30 s (90 s on chain) | Data arrives less than 2 s old | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
 | [Gapped](#gapped) | Live only | Its publisher sequence skips | 10 s later | Cancelled |
+| [Gapped](#a-new-publisher-session), new session | Live only | Its publisher session changes | The new session's first book snapshot is applied (and, if its first envelope here was past sequence 0, 10 s have passed) | Cancelled |
 
 Stale, crossed, and gapped apply the same way in shadow live. In each, updates
 keep being applied to the book while the feed is invalid, and on recovery the
@@ -297,14 +301,68 @@ What counts:
 - Venue-agnostic: every recorder numbers envelopes the same way, so one check
   covers every feed.
 - Not gaps: a sequence at or below the furthest seen (a repeat or reordering,
-  which loses nothing), and a changed `publisher_session_id`: a recorder that
-  restarted and began numbering again, or the on-chain proposed channel's
-  [resync](../reference/market-data-spec/onchain-engine.md#proposed-channel).
-  That restarts the tracking, and the feed re-seeds from the new session's
-  first recorder book snapshot, applied even though the feed is seeded. A new
-  session numbers from zero, so one whose first envelope here is past zero
-  lost the ones before it, and is a gap like any other (logged as
-  `publisher_sequence began a new session at <seen>`).
+  which loses nothing). A changed `publisher_session_id` is not a gap either,
+  but it holds the feed: see [A new publisher session](#a-new-publisher-session).
+
+### A new publisher session
+
+Live only. A changed `publisher_session_id` means the feed's book followed a
+stream that has ended:
+
+- a recorder that restarted and began numbering again, having lost whatever
+  arrived while it was down; or
+- the on-chain proposed channel's
+  [resync](../reference/market-data-spec/onchain-engine.md#proposed-channel),
+  replacing a book an abandoned proposal changed.
+
+It is also what a forged envelope would claim in order to swap a whole book
+into a valid feed. So a session change is a feed-validity event, never a
+silent replacement. The strategy:
+
+1. restarts the sequence tracking from the new session;
+2. marks the feed gapped, so no Actor runs, and cancels every open order,
+   with action trigger `feed_gap`;
+3. logs `live feed <instrument> began publisher_session_id <new> (was
+   <old>); cancelling open orders and holding until a book snapshot from the
+   new session re-seeds it`, written as an error to the strategy log.
+
+Recovery:
+
+- The next book snapshot for the feed re-seeds it: a recorder book snapshot,
+  applied even though the feed is seeded, or a venue snapshot, which is
+  always applied. The hold is released before the packet carrying it is
+  applied, so that packet's own cycle prices against the new book and
+  requotes. Logged as `live feed <instrument> re-seeded from
+  publisher_session_id <session>'s book snapshot; valid again` (info).
+- There is no timer: until a snapshot comes, the feed stays held.
+- A new session numbers from zero, so one whose first envelope here is past
+  zero lost the ones before it, and is also a gap (logged as
+  `publisher_sequence began a new session at <seen>`, with `and until a book
+  snapshot from the new session re-seeds it` added). It is released only
+  once both the 10 s and the snapshot have come.
+
+How long a real session change holds a feed:
+
+- **An on-chain recorder** (Kuru, KURU2, Perpl, Drake, Crystal) publishes a
+  book snapshot of every market as it starts, so the hold lasts from its
+  first envelope to that snapshot, usually the same moment.
+- **The proposed channel's resync** publishes its snapshots as the new
+  session's first envelopes, so the hold is released at once. What it costs
+  is the cancel and requote, about once every 2.4 days on mainnet, and the
+  book being replaced was wrong anyway.
+- **An off-chain recorder** re-seeds from the snapshot its venue sends when
+  it resubscribes (Coinbase, OKX, Lighter, Kraken, Bybit), from the next
+  whole book (Hyperliquid, HelloTrade, Databento send one as every book
+  message), or from its first REST image (Binance): typically within a
+  second or two of the restart, and at most until its next minute image.
+
+What it does not do: stop a publisher with access to the stream from forging
+a session and then a snapshot. That is caught only as a hold with cancelled
+orders and an error line, and the forged book stands until the real
+recorder's next envelope, itself a session change that holds the feed until
+the real recorder's own snapshot. Keeping forgers off the stream is the job
+of NATS authentication (see
+[NATS Server](../operations/nats-server.md#authentication)).
 
 ## Where validity shows
 
@@ -335,7 +393,10 @@ a known gap.
     snapshot on subscribe repair themselves there, since the restart
     resubscribes; an order-by-order venue repairs at its new session's first
     recorder book snapshot, which an on-chain recorder publishes for every
-    market as it starts. Until then the feed stays valid on the old book.
+    market as it starts. From the recorder stopping to the new session's
+    first envelope the feed stays valid on the old book; from that envelope
+    it is held until the repair (see
+    [A new publisher session](#a-new-publisher-session)).
   - A drop between the venue and the recorder: no recorder checks the venue's
     own sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
