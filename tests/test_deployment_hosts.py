@@ -21,6 +21,8 @@ from algo_trading.deployment.hosts import (
 from algo_trading.deployment.services import DeploymentConfig
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+STAGE = "/tmp/algo-mm-deploy-test"
+BUNDLE = f"{STAGE}/bundle"
 
 
 def _as_service_user(command: str, user: str = "algo") -> str:
@@ -71,6 +73,7 @@ class DeploymentHostsTests(unittest.TestCase):
             host_config=host,
             services_config=services,
             services_config_path="deploy/production-services.json",
+            staging_token="test",
         )
 
         descriptions = [action.description for action in plan.actions]
@@ -79,12 +82,17 @@ class DeploymentHostsTests(unittest.TestCase):
             [
                 "bootstrap host packages and directories",
                 "checkout algo-mm repository",
+                "create local staging directory",
+                "generate services bundle",
+                "create private staging directory",
                 "upload production services config",
                 "install production services config",
                 "upload rclone config",
                 "install rclone config",
                 "build release binaries",
-                "generate and install systemd services",
+                "upload services bundle",
+                "install systemd services",
+                "remove local staging directory",
             ],
         )
         bootstrap = plan.actions[0].argv[-1]
@@ -136,27 +144,25 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("/srv/algo-mm", checkout)
         self.assertIn("git config core.sshCommand 'ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes'", checkout)
 
-        upload = plan.actions[2].argv
+        upload = plan.actions[5].argv
         self.assertEqual(upload[0], "scp")
         self.assertIn("deploy/production-services.json", upload)
-        self.assertEqual(upload[-1], "root@203.0.113.10:/tmp/algo-mm-production-services.json")
+        self.assertEqual(upload[-1], f"root@203.0.113.10:{STAGE}/production-services.json")
 
-        build = _as_service_user(plan.actions[6].argv[-1])
+        build = _as_service_user(plan.actions[9].argv[-1])
         self.assertEqual(
             build,
             "cd /srv/algo-mm && ($HOME/.cargo/bin/rustup default 1.95.0) && "
             "(scripts/deployment/build-release.sh)",
         )
 
-        install = plan.actions[7].argv[-1]
-        self.assertIn("cd /srv/algo-mm &&", install)
-        self.assertIn("scripts/deployment/services.py generate", install)
+        install = plan.actions[11].argv[-1]
         self.assertIn(
-            "install -m 0755 /tmp/algo-mm-production-services/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
+            f"install -m 0755 {BUNDLE}/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
             install,
         )
         self.assertIn(
-            "install -m 0755 /tmp/algo-mm-production-services/bin/algo-mm-manifest-export.sh /opt/algo-mm/bin/algo-mm-manifest-export.sh",
+            f"install -m 0755 {BUNDLE}/bin/algo-mm-manifest-export.sh /opt/algo-mm/bin/algo-mm-manifest-export.sh",
             install,
         )
         # The CPU weight drop-ins go in before the reload that applies them.
@@ -166,7 +172,7 @@ class DeploymentHostsTests(unittest.TestCase):
             "user.slice.d",
         ):
             command = (
-                f"install -D -m 0644 /tmp/algo-mm-production-services/systemd/{dropin}/cpu-weight.conf "
+                f"install -D -m 0644 {BUNDLE}/systemd/{dropin}/cpu-weight.conf "
                 f"/etc/systemd/system/{dropin}/cpu-weight.conf"
             )
             self.assertIn(command, install)
@@ -175,7 +181,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 install.index("systemctl daemon-reload", install.index(command)),
             )
         self.assertIn("systemctl enable --now algo-mm-spool-ingest.timer", install)
-        self.assertIn("install -m 0755 /tmp/algo-mm-production-services/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh", install)
+        self.assertIn(f"install -m 0755 {BUNDLE}/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh", install)
         self.assertIn("systemctl enable --now algo-mm-catalog-upload.timer", install)
         self.assertIn("systemctl enable --now algo-mm-manifest-export.timer", install)
         self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", install)
@@ -205,7 +211,7 @@ class DeploymentHostsTests(unittest.TestCase):
             return next(
                 action.argv[-1]
                 for action in plan.actions
-                if action.description == "generate and install systemd services"
+                if action.description == "install systemd services"
             )
 
         start = "systemctl daemon-reload && systemctl enable --now algo-mm-live-viewer.service; fi"
@@ -232,7 +238,7 @@ class DeploymentHostsTests(unittest.TestCase):
         install = next(
             action.argv[-1]
             for action in plan.actions
-            if action.description == "generate and install systemd services"
+            if action.description == "install systemd services"
         )
 
         # The combined unit holds the whole Binance archive, so the split
@@ -269,7 +275,7 @@ class DeploymentHostsTests(unittest.TestCase):
             return next(
                 action.argv[-1]
                 for action in plan.actions
-                if action.description == "generate and install systemd services"
+                if action.description == "install systemd services"
             )
 
         install = install_command(True)
@@ -299,16 +305,17 @@ class DeploymentHostsTests(unittest.TestCase):
                     }
                 ),
                 services_config_path="production-services.json",
+                staging_token="test",
             )
             return next(
                 action.argv[-1]
                 for action in plan.actions
-                if action.description == "generate and install systemd services"
+                if action.description == "install systemd services"
             )
 
         listed = install_command([{"market_address": "0xc9de"}])
         copy = (
-            "install -m 0644 /tmp/algo-mm-production-services/etc/recorded-instruments/*.json "
+            f"install -m 0644 {BUNDLE}/etc/recorded-instruments/kuru2.json "
             "/etc/algo-mm/recorded-instruments/"
         )
         self.assertIn(copy, listed)
@@ -319,6 +326,146 @@ class DeploymentHostsTests(unittest.TestCase):
             HostDeployConfig.from_dict(
                 {"host": "host.example.com", "enable_capture_services": False}
             )
+
+    def test_host_config_rejects_the_removed_bundle_dir_key(self) -> None:
+        with self.assertRaisesRegex(ValueError, "bundle_dir was removed"):
+            HostDeployConfig.from_dict(
+                {"host": "host.example.com", "bundle_dir": "/tmp/algo-mm-production-services"}
+            )
+
+    def _recording_plan(self, **kwargs: object):
+        return build_host_deploy_plan(
+            host_config=HostDeployConfig.from_dict(
+                {
+                    "host": "prod.example.com",
+                    "repo_url": "git@example.com:team/algo-mm.git",
+                    "local_rclone_config_path": "/secrets/rclone.conf",
+                }
+            ),
+            services_config=DeploymentConfig.from_file(
+                REPO_ROOT / "deploy/production-services.json.example"
+            ),
+            services_config_path=str(REPO_ROOT / "deploy/production-services.json.example"),
+            **kwargs,
+        )
+
+    def test_root_runs_no_code_from_the_checkout_the_service_user_owns(self) -> None:
+        plan = self._recording_plan()
+
+        # The bundle is generated by the operator's checkout, on the machine
+        # running the plan, from the config the plan uploads.
+        generate = next(a for a in plan.actions if a.description == "generate services bundle")
+        self.assertEqual(generate.kind, "local")
+        self.assertEqual(
+            generate.argv[1:4],
+            (str(REPO_ROOT / "scripts/deployment/services.py"), "generate", "--config"),
+        )
+        for action in plan.actions:
+            if action.kind != "ssh":
+                continue
+            with self.subTest(action=action.description):
+                command = action.argv[-1]
+                if command.startswith("sudo -u algo -H sh -c"):
+                    continue  # the service user's own pull and build
+                self.assertNotIn("services.py", command)
+                self.assertNotIn("PYTHONPATH", command)
+                self.assertNotIn("cd /srv/algo-mm", command)
+
+    def test_root_installs_staged_files_by_name_from_a_private_directory(self) -> None:
+        plan = self._recording_plan()
+        actions = {action.description: action for action in plan.actions}
+
+        create = actions["create private staging directory"].argv[-1]
+        match = re.fullmatch(r"mkdir -m 0700 (/tmp/algo-mm-deploy-[0-9a-f]{32})", create)
+        self.assertIsNotNone(match, create)
+        stage = match.group(1)
+        # Each plan gets its own unguessable directory.
+        other = self._recording_plan()
+        self.assertNotIn(stage, " ".join(other.actions[2].argv))
+
+        for description in (
+            "upload production services config",
+            "upload rclone config",
+            "upload services bundle",
+        ):
+            self.assertTrue(
+                actions[description].argv[-1].startswith(f"root@prod.example.com:{stage}/"),
+                description,
+            )
+        # Each credential is removed once installed, even when its install fails.
+        for description, name in (
+            ("install production services config", "production-services.json"),
+            ("install rclone config", "rclone.conf"),
+        ):
+            self.assertTrue(
+                actions[description].argv[-1].endswith(
+                    f"; status=$?; rm -f {stage}/{name}; exit $status"
+                ),
+                description,
+            )
+
+        install = actions["install systemd services"].argv[-1]
+        self.assertTrue(install.startswith(f"((chown -R root:root {stage}) && "))
+        self.assertTrue(install.endswith(f"; status=$?; rm -rf {stage}; exit $status"))
+        # Only the legacy unit cleanup globs, and only root's own unit directory.
+        self.assertEqual(
+            re.findall(r"\S*\*\S*", install), ["/etc/systemd/system/algo-mm-capture-*.service"]
+        )
+        self.assertIn(
+            f"{stage}/bundle/systemd/algo-mm-recorder-coinbase.service "
+            f"{stage}/bundle/systemd/algo-mm-recorder-crystal.service",
+            install,
+        )
+        self.assertIn(f"{stage}/bundle/etc/recorded-instruments/kuru2.json", install)
+        self.assertNotIn("/tmp/algo-mm-production-services", " ".join(
+            " ".join(action.argv) for action in plan.actions
+        ))
+
+    def test_generated_bundle_holds_every_file_the_install_names(self) -> None:
+        token = f"test-{os.getpid()}-{id(self)}"
+        plan = self._recording_plan(staging_token=token)
+        actions = {action.description: action for action in plan.actions}
+        stage = f"/tmp/algo-mm-deploy-{token}"
+        local_stage = actions["create local staging directory"].argv[-1]
+        self.addCleanup(subprocess.run, ["rm", "-rf", local_stage], check=False)
+
+        for description in ("create local staging directory", "generate services bundle"):
+            subprocess.run(actions[description].argv, check=True, capture_output=True)
+        self.assertEqual(os.stat(local_stage).st_mode & 0o777, 0o700)
+
+        install = actions["install systemd services"].argv[-1]
+        named = sorted(set(re.findall(rf"{re.escape(stage)}/bundle/(\S+)", install)))
+        self.assertGreater(len(named), 20)
+        for path in named:
+            self.assertTrue((Path(local_stage) / "bundle" / path).is_file(), path)
+        # And every unit the bundle has is installed.
+        units = {
+            path.name
+            for path in (Path(local_stage) / "bundle" / "systemd").iterdir()
+            if path.is_file()
+        }
+        self.assertEqual(units, {Path(path).name for path in named if path.startswith("systemd/")
+                                 and path.count("/") == 1})
+
+    def test_refuses_a_recorder_name_that_is_not_a_plain_unit_name(self) -> None:
+        for name in ("coin base", "../coinbase", "coinbase;reboot"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "refusing to install"):
+                build_host_deploy_plan(
+                    host_config=HostDeployConfig.from_dict({"host": "prod.example.com"}),
+                    services_config=DeploymentConfig.from_dict(
+                        {
+                            "repo_path": "/srv/algo-mm",
+                            "recorders": [
+                                {
+                                    "name": name,
+                                    "binary": "coinbase_recorder",
+                                    "instruments": [{"product_id": "MON-USD"}],
+                                }
+                            ],
+                        }
+                    ),
+                    services_config_path="services.json",
+                )
 
     def test_research_host_builds_without_installing_services(self) -> None:
         services = DeploymentConfig.from_dict(
@@ -353,10 +500,17 @@ class DeploymentHostsTests(unittest.TestCase):
             [
                 "bootstrap host packages and directories",
                 "checkout algo-mm repository",
+                "create private staging directory",
                 "upload rclone config",
                 "install rclone config",
                 "build release binaries",
             ],
+        )
+        # With no bundle to follow, the rclone install removes the staging
+        # directory, whether or not it succeeds.
+        self.assertRegex(
+            plan.actions[4].argv[-1],
+            r"; status=\$\?; rm -rf /tmp/algo-mm-deploy-[0-9a-f]{32}; exit \$status$",
         )
         commands = "\n".join(" ".join(action.argv) for action in plan.actions)
         self.assertNotIn("nats", commands)
@@ -395,6 +549,7 @@ class DeploymentHostsTests(unittest.TestCase):
             host_config=host,
             services_config=self._stats_services(),
             services_config_path="services.json",
+            staging_token="test",
         )
 
         self.assertEqual(
@@ -402,17 +557,23 @@ class DeploymentHostsTests(unittest.TestCase):
             [
                 "bootstrap host packages and directories",
                 "checkout algo-mm repository",
+                "create local staging directory",
+                "generate services bundle",
+                "create private staging directory",
                 "upload production services config",
                 "install production services config",
                 "build release binaries",
+                "upload services bundle",
                 "install hourly market stats job",
+                "remove local staging directory",
             ],
         )
-        install = plan.actions[-1].argv[-1]
-        self.assertIn("--market-stats-job fetch", install)
+        generate = plan.actions[3].argv
+        self.assertEqual(generate[-2:], ("--market-stats-job", "fetch"))
+        install = plan.actions[-2].argv[-1]
         self.assertIn(
             "test -f /etc/algo-mm/algo-mm.env || install -m 0640 -o root -g algo "
-            "/tmp/algo-mm-production-services/etc/algo-mm-market-stats.env.example "
+            f"{BUNDLE}/etc/algo-mm-market-stats.env.example "
             "/etc/algo-mm/algo-mm.env",
             install,
         )
@@ -436,22 +597,28 @@ class DeploymentHostsTests(unittest.TestCase):
             )
 
     def test_recording_host_turned_off_retires_its_stats_job(self) -> None:
-        def install(host_overrides: dict) -> str:
+        def install(host_overrides: dict) -> tuple[str, str]:
             host = HostDeployConfig.from_dict({"host": "prod.example.com", **host_overrides})
             plan = build_host_deploy_plan(
                 host_config=host,
                 services_config=self._stats_services(),
                 services_config_path="services.json",
             )
-            return plan.actions[-1].argv[-1]
+            actions = {action.description: action.argv for action in plan.actions}
+            return (
+                " ".join(actions["generate services bundle"]),
+                actions["install systemd services"][-1],
+            )
 
-        default = install({})
-        self.assertIn("--market-stats-job config", default)
+        generate, default = install({})
+        self.assertIn("--market-stats-job config", generate)
         self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", default)
 
-        off = install({"market_stats_job": False})
-        self.assertIn("--market-stats-job off", off)
+        generate, off = install({"market_stats_job": False})
+        self.assertIn("--market-stats-job off", generate)
         self.assertNotIn("bin/algo-mm-hourly-market-stats.sh /opt", off)
+        # Units are installed by name from a bundle generated without the job.
+        self.assertNotIn("systemd/algo-mm-hourly-market-stats.timer", off)
         self.assertNotIn("enable --now algo-mm-hourly-market-stats.timer", off)
         self.assertIn(
             "if [ -e /etc/systemd/system/algo-mm-hourly-market-stats.timer ]; then "
@@ -461,11 +628,6 @@ class DeploymentHostsTests(unittest.TestCase):
             "/opt/algo-mm/bin/algo-mm-hourly-market-stats.sh && "
             "systemctl daemon-reload; fi",
             off,
-        )
-        # A bundle left from an earlier generate cannot reinstall the unit.
-        self.assertLess(
-            off.index("rm -rf /tmp/algo-mm-production-services"),
-            off.index("services.py generate"),
         )
 
     def test_research_host_example_installs_no_services(self) -> None:
@@ -503,11 +665,22 @@ class DeploymentHostsTests(unittest.TestCase):
             services_config_path="services.json",
         )
 
-        self.assertEqual(plan.actions[0].argv[:3], ("scp", "-P", "2222"))
-        install_config = plan.actions[1].argv
+        actions = {action.description: action.argv for action in plan.actions}
+        self.assertEqual(
+            actions["create private staging directory"][:4],
+            ("ssh", "-p", "2222", "deployer@host.example.com"),
+        )
+        self.assertEqual(actions["upload production services config"][:3], ("scp", "-P", "2222"))
+        self.assertEqual(actions["upload services bundle"][:4], ("scp", "-P", "2222", "-r"))
+        install_config = actions["install production services config"]
         self.assertEqual(install_config[:3], ("ssh", "-p", "2222"))
         self.assertIn("deployer@host.example.com", install_config)
         self.assertIn("sudo install", install_config[-1])
+        # The SSH user made the staging directory, but root takes it before
+        # installing from it, and removes it after.
+        install = actions["install systemd services"][-1]
+        self.assertTrue(install.startswith("((sudo chown -R root:root /tmp/algo-mm-deploy-"))
+        self.assertRegex(install, r"; sudo rm -rf /tmp/algo-mm-deploy-[0-9a-f]{32}; exit \$status$")
 
         bootstrap_host = HostDeployConfig.from_dict(
             {
@@ -634,7 +807,10 @@ class DeploymentHostsTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["actions"][0]["kind"], "upload")
+            self.assertEqual(
+                [action["kind"] for action in payload["actions"][:4]],
+                ["local", "local", "ssh", "upload"],
+            )
 
 
 if __name__ == "__main__":

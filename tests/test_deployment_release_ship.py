@@ -72,6 +72,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
             target_hosts=targets,
             services_config=services,
             local_bundle="/tmp/bundle.tar.gz",
+            staging_token="test",
         )
 
         self.assertEqual(
@@ -79,8 +80,10 @@ class ReleaseShipPlanTests(unittest.TestCase):
             [
                 ("ssh", "build and stage release binaries"),
                 ("download", "download release bundle"),
+                ("ssh", "create private staging directory on prod-a.example"),
                 ("upload", "upload release bundle to prod-a.example"),
                 ("ssh", "install release binaries on prod-a.example"),
+                ("ssh", "create private staging directory on prod-b.example"),
                 ("upload", "upload release bundle to prod-b.example"),
                 ("ssh", "install release binaries on prod-b.example"),
             ],
@@ -110,23 +113,43 @@ class ReleaseShipPlanTests(unittest.TestCase):
                 "/tmp/bundle.tar.gz",
             ),
         )
+        # The upload goes into an owner-only directory made fresh for it,
+        # not a fixed path another account could create first.
         self.assertEqual(
             plan.actions[2].argv,
-            ("scp", "-P", "2222", "/tmp/bundle.tar.gz", "root@prod-a.example:/tmp/algo-mm-release.tar.gz"),
+            ("ssh", "-p", "2222", "root@prod-a.example", "mkdir -m 0700 /tmp/algo-mm-deploy-test"),
         )
-        install = plan.actions[3].argv
+        self.assertEqual(
+            plan.actions[3].argv,
+            (
+                "scp", "-P", "2222", "/tmp/bundle.tar.gz",
+                "root@prod-a.example:/tmp/algo-mm-deploy-test/release.tar.gz",
+            ),
+        )
+        install = plan.actions[4].argv
         self.assertEqual(install[:4], ("ssh", "-p", "2222", "root@prod-a.example"))
         self.assertTrue(
-            install[-1].endswith("; status=$?; rm -f /tmp/algo-mm-release.tar.gz; exit $status")
+            install[-1].endswith("; status=$?; rm -rf /tmp/algo-mm-deploy-test; exit $status")
         )
+        # The service user cannot open the SSH user's directory, so it reads
+        # the bundle on stdin.
+        as_service_user, redirect = (
+            install[-1].split("; status=$?", 1)[0].removeprefix("(").removesuffix(")")
+            .rsplit(" < ", 1)
+        )
+        self.assertEqual(redirect, "/tmp/algo-mm-deploy-test/release.tar.gz")
         self.assertEqual(
-            _service_user_command(install[-1].split("; status=$?", 1)[0]),
+            _service_user_command(as_service_user),
             "cd /srv/algo-mm && " + install_bundle_script("main"),
         )
-        self.assertEqual(plan.actions[5].argv[1], "ops@prod-b.example")
+        self.assertIn("tar -xzf - -C target/ship-incoming", install_bundle_script("main"))
+        self.assertEqual(plan.actions[7].argv[1], "ops@prod-b.example")
         # Each target checks the bundle against its own configured branch.
         self.assertEqual(
-            _service_user_command(plan.actions[5].argv[-1].split("; status=$?", 1)[0]),
+            _service_user_command(
+                plan.actions[7].argv[-1].split("; status=$?", 1)[0]
+                .removeprefix("(").removesuffix(")").rsplit(" < ", 1)[0]
+            ),
             "cd /srv/algo-mm && " + install_bundle_script("release"),
         )
 
@@ -150,7 +173,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 self.assertEqual(main([*common, "--host-config", str(root / "prod.json")]), 0)
-            self.assertEqual(len(json.loads(out.getvalue())["actions"]), 4)
+            self.assertEqual(len(json.loads(out.getvalue())["actions"]), 5)
 
             with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
                 main([*common, "--host-config", str(root / "example.json")])
@@ -206,13 +229,16 @@ class InstallBundleScriptTests(unittest.TestCase):
             tar.add(stage / "bin", "bin")
 
     def _install(self) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["sh", "-c", install_bundle_script("main", str(self.bundle))],
-            cwd=self.checkout,
-            capture_output=True,
-            text=True,
-            env={**os.environ, "PATH": f"{self.fake_bin}:{os.environ['PATH']}"},
-        )
+        # As the plan runs it: the bundle on stdin.
+        with self.bundle.open("rb") as bundle:
+            return subprocess.run(
+                ["sh", "-c", install_bundle_script("main")],
+                cwd=self.checkout,
+                stdin=bundle,
+                capture_output=True,
+                text=True,
+                env={**os.environ, "PATH": f"{self.fake_bin}:{os.environ['PATH']}"},
+            )
 
     def _release(self, name: str) -> Path:
         return self.checkout / "target" / "release" / name

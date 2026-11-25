@@ -9,14 +9,10 @@ import shlex
 import subprocess
 from typing import Any, Callable
 
-from algo_trading.deployment import segment_compaction
-from algo_trading.deployment.cpu_weights import DROPIN_FILE_NAME, DROPINS
-from algo_trading.deployment.market_stats_job import (
-    MARKET_STATS_TIMER,
-    install_market_stats_job_commands,
-    retire_market_stats_job_command,
-)
+from algo_trading.deployment import staging
+from algo_trading.deployment.market_stats_job import install_market_stats_job_commands
 from algo_trading.deployment.services import DeploymentConfig
+from algo_trading.deployment.staging import Staging
 from algo_trading._subprocess import run_checked as _run_checked
 from algo_trading._config import optional_str as _optional_str
 
@@ -24,7 +20,6 @@ JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 DEFAULT_REMOTE_SERVICES_CONFIG = "/etc/algo-mm/production-services.json"
 DEFAULT_REMOTE_RCLONE_CONFIG = "/etc/algo-mm/rclone.conf"
-DEFAULT_BUNDLE_DIR = "/tmp/algo-mm-production-services"
 DEFAULT_RUST_TOOLCHAIN = "1.95.0"
 # Builds the release binaries services run; see the script for why it refuses root.
 BUILD_RELEASE_SCRIPT = "scripts/deployment/build-release.sh"
@@ -72,7 +67,6 @@ class HostDeployConfig:
     remote_services_config_path: str = DEFAULT_REMOTE_SERVICES_CONFIG
     local_rclone_config_path: str | None = None
     remote_rclone_config_path: str = DEFAULT_REMOTE_RCLONE_CONFIG
-    bundle_dir: str = DEFAULT_BUNDLE_DIR
     rust_toolchain: str = DEFAULT_RUST_TOOLCHAIN
     bootstrap: bool = True
     build_release: bool = True
@@ -105,6 +99,11 @@ class HostDeployConfig:
             raise ValueError("host is required")
         if "enable_capture_services" in data:
             raise ValueError("enable_capture_services was renamed to enable_recorders")
+        if "bundle_dir" in data:
+            raise ValueError(
+                "bundle_dir was removed: each deploy stages the bundle in a private "
+                "directory it creates; delete the key"
+            )
 
         base_dir = base_dir or Path.cwd()
         return cls(
@@ -131,7 +130,6 @@ class HostDeployConfig:
             remote_rclone_config_path=str(
                 data.get("remote_rclone_config_path", DEFAULT_REMOTE_RCLONE_CONFIG)
             ),
-            bundle_dir=str(data.get("bundle_dir", DEFAULT_BUNDLE_DIR)),
             rust_toolchain=str(data.get("rust_toolchain", DEFAULT_RUST_TOOLCHAIN)),
             bootstrap=bool(data.get("bootstrap", True)),
             build_release=bool(data.get("build_release", True)),
@@ -191,6 +189,7 @@ def build_host_deploy_plan(
     host_config: HostDeployConfig,
     services_config: DeploymentConfig,
     services_config_path: str | Path | None = None,
+    staging_token: str | None = None,
 ) -> HostDeployPlan:
     repo_path = host_config.repo_path or services_config.repo_path
     local_services_config = (
@@ -229,50 +228,98 @@ def build_host_deploy_plan(
             )
         )
 
-    if host_config.install_services or stats_only:
+    # Root installs only what the operator's checkout generated and uploaded
+    # into a fresh owner-only directory; see `staging`.
+    needs_bundle = host_config.install_services or stats_only
+    rclone_config = host_config.local_rclone_config_path
+    stage = Staging.create(staging_token) if needs_bundle or rclone_config else None
+    stats_mode = (
+        "fetch"
+        if stats_only
+        else "config" if host_config.runs_market_stats_job else "off"
+    )
+    bundle = staging.bundle_files(services_config, stats_mode) if needs_bundle else None
+    become = host_config.become_prefix()
+
+    if stage is not None and needs_bundle:
+        actions.append(
+            _local_action(
+                "create local staging directory", staging.create_local_dir_argv(stage)
+            )
+        )
+        actions.append(
+            _local_action(
+                "generate services bundle",
+                staging.generate_bundle_argv(stage, local_services_config, stats_mode),
+            )
+        )
+    if stage is not None:
+        actions.append(
+            _ssh_action(
+                host_config,
+                "create private staging directory",
+                staging.create_remote_dir_command(stage),
+            )
+        )
+
+    if stage is not None and needs_bundle:
+        staged_config = stage.remote(staging.SERVICES_CONFIG_NAME)
         actions.append(
             _upload_action(
                 host_config,
                 "upload production services config",
                 local_services_config,
-                "/tmp/algo-mm-production-services.json",
+                staged_config,
             )
         )
         actions.append(
             _ssh_action(
                 host_config,
                 "install production services config",
-                _install_file_command(
-                    host_config,
-                    "/tmp/algo-mm-production-services.json",
-                    host_config.remote_services_config_path,
-                    mode="0640",
-                    owner="root",
-                    group=services_config.group,
+                staging.with_cleanup(
+                    _install_file_command(
+                        host_config,
+                        staged_config,
+                        host_config.remote_services_config_path,
+                        mode="0640",
+                        owner="root",
+                        group=services_config.group,
+                    ),
+                    f"rm -f {shlex.quote(staged_config)}",
                 ),
             )
         )
 
-    if host_config.local_rclone_config_path:
+    if stage is not None and rclone_config:
+        staged_rclone = stage.remote(staging.RCLONE_CONFIG_NAME)
+        # With no bundle to follow, the staging directory goes with it.
+        cleanup = (
+            f"rm -f {shlex.quote(staged_rclone)}"
+            if needs_bundle
+            else f"rm -rf {shlex.quote(stage.remote_dir)}"
+        )
         actions.append(
             _upload_action(
                 host_config,
                 "upload rclone config",
-                host_config.local_rclone_config_path,
-                "/tmp/algo-mm-rclone.conf",
+                rclone_config,
+                staged_rclone,
             )
         )
         actions.append(
             _ssh_action(
                 host_config,
                 "install rclone config",
-                _install_file_command(
-                    host_config,
-                    "/tmp/algo-mm-rclone.conf",
-                    host_config.remote_rclone_config_path,
-                    mode="0640",
-                    owner="root",
-                    group=services_config.group,
+                staging.with_cleanup(
+                    _install_file_command(
+                        host_config,
+                        staged_rclone,
+                        host_config.remote_rclone_config_path,
+                        mode="0640",
+                        owner="root",
+                        group=services_config.group,
+                    ),
+                    cleanup,
                 ),
             )
         )
@@ -288,20 +335,51 @@ def build_host_deploy_plan(
             )
         )
 
-    if host_config.install_services:
+    if stage is not None and bundle is not None:
         actions.append(
-            _ssh_action(
+            _upload_action(
                 host_config,
-                "generate and install systemd services",
-                _install_services_command(host_config, services_config, repo_path),
+                "upload services bundle",
+                stage.local_bundle,
+                stage.remote_bundle,
+                recursive=True,
             )
         )
-    elif stats_only:
+        remote_dir = shlex.quote(stage.remote_dir)
+        bundle_dir = shlex.quote(stage.remote_bundle)
+        if host_config.install_services:
+            description = "install systemd services"
+            commands = staging.install_services_commands(
+                services_config=services_config,
+                become=become,
+                enable_recorders=host_config.enable_recorders,
+                runs_market_stats_job=host_config.runs_market_stats_job,
+                bundle_dir=bundle_dir,
+                bundle=bundle,
+            )
+        else:
+            description = "install hourly market stats job"
+            commands = install_market_stats_job_commands(
+                become=become,
+                bundle_dir=bundle_dir,
+                env_file=shlex.quote(services_config.env_file),
+                group=shlex.quote(services_config.group),
+            )
+        # Root takes the directory before installing from it, so the SSH
+        # user's later writes cannot reach what root installs either.
+        install = _join_remote_commands(
+            [f"{become}chown -R root:root {remote_dir}", *commands]
+        )
         actions.append(
             _ssh_action(
                 host_config,
-                "install hourly market stats job",
-                _install_market_stats_job_command(host_config, services_config, repo_path),
+                description,
+                staging.with_cleanup(install, f"{become}rm -rf {remote_dir}"),
+            )
+        )
+        actions.append(
+            _local_action(
+                "remove local staging directory", staging.remove_local_dir_argv(stage)
             )
         )
 
@@ -542,142 +620,6 @@ def _git_command(host_config: HostDeployConfig) -> str:
     return f"GIT_SSH_COMMAND={shlex.quote(host_config.git_ssh_command)} git"
 
 
-# Units that recorded spot and perp in one process, before each category got
-# its own unit (see `CATEGORY_RECORDERS` in services.py).
-COMBINED_CATEGORY_RECORDER_UNITS = (
-    "algo-mm-recorder-binance.service",
-    "algo-mm-recorder-bybit.service",
-    "algo-mm-recorder-okx.service",
-)
-
-
-def _install_services_command(
-    host_config: HostDeployConfig,
-    services_config: DeploymentConfig,
-    repo_path: str,
-) -> str:
-    become = host_config.become_prefix()
-    repo_path_q = shlex.quote(repo_path)
-    bundle_dir = shlex.quote(host_config.bundle_dir)
-    config_path = shlex.quote(host_config.remote_services_config_path)
-    service_units = " ".join(
-        shlex.quote(service.unit_name)
-        for service in services_config.recorders
-    )
-    # Recorder units were named algo-mm-capture-<venue>.service, and the
-    # venues that now record each category in its own unit had one unit for
-    # both. Stop and remove those first: a replacement started beside its old
-    # twin would fail on the archive lock the old one still holds.
-    configured_units = {service.unit_name for service in services_config.recorders}
-    combined_units = " ".join(
-        f"/etc/systemd/system/{unit}"
-        for unit in COMBINED_CATEGORY_RECORDER_UNITS
-        if unit not in configured_units
-    )
-    retire_legacy_units = (
-        f"for unit in /etc/systemd/system/algo-mm-capture-*.service {combined_units}; do "
-        '[ -e "$unit" ] || continue; '
-        f'{become}systemctl disable --now "$(basename "$unit")" && {become}rm -f "$unit"; '
-        f"done && {become}systemctl daemon-reload"
-    )
-    # The viewer unit was algo-mm-market-data-viewer.service. It holds the
-    # viewer port, so stop it, and start its replacement only where the old
-    # one was installed: a fresh viewer is still enabled by hand.
-    legacy_viewer = "/etc/systemd/system/algo-mm-market-data-viewer.service"
-    start_viewer = (
-        f" && {become}systemctl enable --now {services_config.viewer_service.unit_name}"
-        if services_config.viewer_service.enabled
-        else ""
-    )
-    retire_legacy_viewer = (
-        f"if [ -e {legacy_viewer} ]; then "
-        f"{become}systemctl disable --now algo-mm-market-data-viewer.service && "
-        f"{become}rm -f {legacy_viewer} && {become}systemctl daemon-reload{start_viewer}; fi"
-    )
-    enable_recording = (
-        f"{retire_legacy_units} && "
-        f"{become}systemctl enable {service_units} && {become}systemctl restart {service_units}"
-        if host_config.enable_recorders and service_units
-        else "true"
-    )
-    instruments_dir = shlex.quote(services_config.recorded_instruments_dir)
-    runs_stats = (
-        host_config.runs_market_stats_job and services_config.market_stats_job.enabled
-    )
-    stats_mode = "config" if host_config.runs_market_stats_job else "off"
-    commands = [
-        # Clear an earlier bundle, so a unit it held is not installed again.
-        f"rm -rf {bundle_dir}",
-        (
-            f"PYTHONPATH=src python3 scripts/deployment/services.py generate --config {config_path} "
-            f"--output-dir {bundle_dir} --market-stats-job {stats_mode}"
-        ),
-        f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
-        f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh",
-        f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/algo-mm-catalog-upload.sh",
-        f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-manifest-export.sh /opt/algo-mm/bin/algo-mm-manifest-export.sh",
-        *(
-            [
-                f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh"
-            ]
-            if runs_stats
-            else []
-        ),
-        (
-            f"test -f {shlex.quote(services_config.env_file)} || "
-            f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "
-            f"{bundle_dir}/etc/algo-mm.env.example {shlex.quote(services_config.env_file)}"
-        ),
-        *(
-            [
-                f"{become}install -d -m 0755 {instruments_dir}",
-                f"{become}install -m 0644 {bundle_dir}/etc/recorded-instruments/*.json {instruments_dir}/",
-            ]
-            if services_config.recorders
-            else []
-        ),
-        f"{become}install -m 0644 {bundle_dir}/systemd/*.service /etc/systemd/system/",
-        f"{become}install -m 0644 {bundle_dir}/systemd/*.timer /etc/systemd/system/",
-        # CPU weights for strategies, NATS, and SSH sessions, units this
-        # bundle does not write. A reload applies them to running units.
-        *(
-            f"{become}install -D -m 0644 {bundle_dir}/systemd/{directory}/{DROPIN_FILE_NAME} "
-            f"/etc/systemd/system/{directory}/{DROPIN_FILE_NAME}"
-            for directory, _, _ in DROPINS
-        ),
-        f"{become}systemctl daemon-reload",
-        retire_legacy_viewer,
-        f"{become}systemctl enable --now algo-mm-spool-ingest.timer",
-        f"{become}systemctl enable --now algo-mm-catalog-upload.timer",
-        f"{become}systemctl enable --now algo-mm-manifest-export.timer",
-        (
-            f"{become}systemctl enable --now {MARKET_STATS_TIMER}"
-            if runs_stats
-            else retire_market_stats_job_command(become)
-        ),
-        *segment_compaction.install_commands(services_config, become),
-        enable_recording,
-    ]
-    return _join_remote_commands_in_dir(repo_path_q, commands)
-
-
-def _install_market_stats_job_command(
-    host_config: HostDeployConfig,
-    services_config: DeploymentConfig,
-    repo_path: str,
-) -> str:
-    return _join_remote_commands_in_dir(
-        shlex.quote(repo_path),
-        install_market_stats_job_commands(
-            become=host_config.become_prefix(),
-            bundle_dir=shlex.quote(host_config.bundle_dir),
-            config_path=shlex.quote(host_config.remote_services_config_path),
-            env_file=shlex.quote(services_config.env_file),
-            group=shlex.quote(services_config.group),
-        ),
-    )
-
-
 def _bootstrap_dirs(
     *,
     services_config: DeploymentConfig,
@@ -754,16 +696,22 @@ def _ssh_action(
     )
 
 
+def _local_action(description: str, argv: list[str]) -> HostDeployAction:
+    return HostDeployAction(kind="local", description=description, argv=tuple(argv))
+
+
 def _upload_action(
     host_config: HostDeployConfig,
     description: str,
     local_path: str | Path,
     remote_path: str,
+    *,
+    recursive: bool = False,
 ) -> HostDeployAction:
     return HostDeployAction(
         kind="upload",
         description=description,
-        argv=tuple(_scp_argv(host_config, local_path, remote_path)),
+        argv=tuple(_scp_argv(host_config, local_path, remote_path, recursive=recursive)),
     )
 
 
@@ -779,10 +727,14 @@ def _scp_argv(
     host_config: HostDeployConfig,
     local_path: str | Path,
     remote_path: str,
+    *,
+    recursive: bool = False,
 ) -> list[str]:
     argv = ["scp", *host_config.ssh_args]
     if host_config.ssh_port != 22:
         argv.extend(["-P", str(host_config.ssh_port)])
+    if recursive:
+        argv.append("-r")
     argv.extend([str(local_path), f"{host_config.ssh_target}:{remote_path}"])
     return argv
 

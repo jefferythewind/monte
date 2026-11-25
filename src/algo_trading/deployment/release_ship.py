@@ -35,6 +35,7 @@ from algo_trading.deployment.hosts import (
     host_config_placeholders,
 )
 from algo_trading.deployment.services import DeploymentConfig
+from algo_trading.deployment.staging import Staging, create_remote_dir_command, with_cleanup
 
 DEFAULT_LOCAL_BUNDLE = "/tmp/algo-mm-release.tar.gz"
 # Under the checkout's target/, so the service user owns them and a staged
@@ -42,7 +43,8 @@ DEFAULT_LOCAL_BUNDLE = "/tmp/algo-mm-release.tar.gz"
 STAGE_DIR = "target/ship-release"
 BUNDLE_FILE = "target/ship-release.tar.gz"
 INCOMING_DIR = "target/ship-incoming"
-REMOTE_UPLOAD = "/tmp/algo-mm-release.tar.gz"
+# Inside the owner-only staging directory each target host gets.
+REMOTE_UPLOAD_NAME = "release.tar.gz"
 
 
 def build_release_ship_plan(
@@ -51,6 +53,7 @@ def build_release_ship_plan(
     target_hosts: Sequence[HostDeployConfig],
     services_config: DeploymentConfig,
     local_bundle: str = DEFAULT_LOCAL_BUNDLE,
+    staging_token: str | None = None,
 ) -> HostDeployPlan:
     if not target_hosts:
         raise ValueError("at least one target host is required")
@@ -86,28 +89,36 @@ def build_release_ship_plan(
             ),
         ),
     ]
+    stage = Staging.create(staging_token)
+    upload = stage.remote(REMOTE_UPLOAD_NAME)
     for host in target_hosts:
+        actions.append(
+            _ssh_action(
+                host,
+                f"create private staging directory on {host.host}",
+                create_remote_dir_command(stage),
+            )
+        )
         actions.append(
             HostDeployAction(
                 kind="upload",
                 description=f"upload release bundle to {host.host}",
-                argv=tuple(
-                    _scp_argv(host, local_bundle, f"{host.ssh_target}:{REMOTE_UPLOAD}")
-                ),
+                argv=tuple(_scp_argv(host, local_bundle, f"{host.ssh_target}:{upload}")),
             )
         )
         actions.append(
             _ssh_action(
                 host,
                 f"install release binaries on {host.host}",
-                _install_bundle_command(host, services_config),
+                _install_bundle_command(host, services_config, stage),
             )
         )
     return HostDeployPlan(actions=tuple(actions))
 
 
-def install_bundle_script(branch: str, upload: str = REMOTE_UPLOAD) -> str:
-    """The service user's commands that install an uploaded bundle.
+def install_bundle_script(branch: str, upload: str = "-") -> str:
+    """The service user's commands that install an uploaded bundle, read from
+    `upload`, standard input by default.
 
     `branch` is the target host's configured branch: the bundle's commit must
     already be on it at origin, so a build host left on another branch cannot
@@ -165,15 +176,17 @@ def install_bundle_script(branch: str, upload: str = REMOTE_UPLOAD) -> str:
 
 
 def _install_bundle_command(
-    host: HostDeployConfig, services_config: DeploymentConfig
+    host: HostDeployConfig, services_config: DeploymentConfig, stage: Staging
 ) -> str:
     repo = shlex.quote(_repo_path(host, services_config))
+    # The SSH user's owner-only staging directory is closed to the service
+    # user, so the SSH user opens the bundle and hands it over on stdin.
     install = _as_service_user(
         services_config, f"cd {repo} && {install_bundle_script(host.branch)}"
-    )
-    # The SSH user uploaded it, so can remove it, whether or not the install
-    # succeeded; the command keeps the install's exit status.
-    return f"{install}; status=$?; rm -f {REMOTE_UPLOAD}; exit $status"
+    ) + f" < {shlex.quote(stage.remote(REMOTE_UPLOAD_NAME))}"
+    # The SSH user made the directory, so can remove it, whether or not the
+    # install succeeded; the command keeps the install's exit status.
+    return with_cleanup(install, f"rm -rf {shlex.quote(stage.remote_dir)}")
 
 
 def _repo_path(host: HostDeployConfig, services_config: DeploymentConfig) -> str:

@@ -39,6 +39,7 @@ How the pieces fit together:
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
 - [Host Deployment](#host-deployment)
+  - [What root installs](#what-root-installs)
   - [Pull and rebuild](#pull-and-rebuild)
   - [Build on another host](#build-on-another-host)
   - [Running commit](#running-commit)
@@ -56,8 +57,9 @@ by two git-ignored configs under `deploy/`:
 
 `scripts/deployment/hosts.py` prints the plan for a host; `--execute` runs it.
 It installs build packages, Rust, and NATS, checks out and builds the repo,
-generates the services bundle, installs the env file only if it does not exist
-yet, and enables the timers and recorder units:
+generates the services bundle on the machine running it, installs the env file
+only if it does not exist yet, and enables the timers and recorder units. See
+[What root installs](#what-root-installs) for how files reach the host:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/hosts.py \
@@ -139,7 +141,7 @@ PYTHONPATH=src python3 scripts/deployment/services.py validate \
 
 PYTHONPATH=src python3 scripts/deployment/services.py generate \
   --config deploy/production-services.json \
-  --output-dir /tmp/algo-mm-production-services
+  --output-dir "$(mktemp -d)"
 ```
 
 ### Recorded instruments
@@ -438,6 +440,33 @@ recorder's `instruments` and backfill the range it covers.
 
 For host bootstrapping and installation, see the deployment host helpers in
 `src/algo_trading/deployment/hosts.py`.
+
+### What root installs
+
+The service user owns the checkout and its processes parse network data, so
+root never runs code from the checkout or installs from a path the service
+user can write. The helper (`src/algo_trading/deployment/staging.py`):
+
+- Generates the services bundle on the machine running the plan, with that
+  checkout's `scripts/deployment/services.py` and the same services config it
+  uploads. Run it from a checkout at the commit the host deploys, since the
+  units it writes must match the binaries the host builds.
+- Creates a staging directory on the host with `mkdir -m 0700` under a random
+  name, `/tmp/algo-mm-deploy-<random>`, and uploads the services config, the
+  rclone config, and the bundle into it. Each config is removed as soon as it
+  is installed, whether or not the install succeeds.
+- Before installing the bundle, root takes the directory (`chown -R
+  root:root`), installs each unit, script, and recorded instruments file by
+  its exact name, never by glob, and then removes the directory. A recorder
+  name that is not a plain unit name stops the plan before anything runs.
+- `ship-release.py` uploads its release bundle the same way, and the service
+  user reads it on stdin, since it cannot open the directory.
+
+A run that fails partway can leave its staging directory: on the host, owned
+by the SSH user or root with mode 0700, and on the machine running the plan,
+the generated bundle in `algo-mm-deploy-<random>` under its temporary
+directory. A credential is left only if the run stops between its upload and
+its install step.
 
 ### Pull and rebuild
 

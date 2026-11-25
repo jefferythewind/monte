@@ -387,20 +387,17 @@ def _valid_identifier(value: str) -> bool:
 
 
 def install_market_stats_job_commands(
-    *, become: str, bundle_dir: str, config_path: str, env_file: str, group: str
+    *, become: str, bundle_dir: str, env_file: str, group: str
 ) -> list[str]:
     """Install only the stats job, fetching each day from object storage, on a
-    host that installs no other service. Arguments are shell-quoted already.
+    host that installs no other service, from a bundle generated with
+    `--market-stats-job fetch` and staged at `bundle_dir`. Arguments are
+    shell-quoted already.
 
     The env file is installed from its example only if missing; the operator
     fills in the database URLs.
     """
     return [
-        f"rm -rf {bundle_dir}",
-        (
-            f"PYTHONPATH=src python3 scripts/deployment/services.py generate --config {config_path} "
-            f"--output-dir {bundle_dir} --market-stats-job fetch"
-        ),
         f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
         f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-hourly-market-stats.sh {MARKET_STATS_SCRIPT}",
         (
