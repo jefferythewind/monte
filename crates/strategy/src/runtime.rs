@@ -31,6 +31,13 @@ pub struct ActorSlot {
     pub can_cancel_pending_submit: bool,
     pub global_position_projector: Option<String>,
     pub global_position_projector_output_index: Option<usize>,
+    /// The Actor's configured order quantity, which
+    /// [`crate::OrderMinimumNotice`]s value against the venue's minimum; 0
+    /// leaves the check off.
+    pub order_quantity: f64,
+    /// Whether the configured order was last found worth less than the
+    /// venue's minimum.
+    pub below_minimum: bool,
 }
 
 impl ActorSlot {
@@ -54,7 +61,14 @@ impl ActorSlot {
             can_cancel_pending_submit: true,
             global_position_projector: None,
             global_position_projector_output_index: None,
+            order_quantity: 0.0,
+            below_minimum: false,
         }
+    }
+
+    pub fn with_order_quantity(mut self, quantity: f64) -> Self {
+        self.order_quantity = quantity;
+        self
     }
 
     pub fn with_actor_type(mut self, actor_type: impl Into<String>) -> Self {
@@ -347,6 +361,10 @@ impl StrategyRuntime {
 
     pub fn actors(&self) -> &[ActorSlot] {
         &self.actors
+    }
+
+    pub(crate) fn actors_mut(&mut self) -> &mut [ActorSlot] {
+        &mut self.actors
     }
 
     pub fn positions_by_instrument(&self) -> &BTreeMap<InstrumentId, f64> {
@@ -909,6 +927,7 @@ fn build_actor_slot(
         });
     }
 
+    let order_quantity = params.quantity;
     let actor: Box<dyn Actor> = match config {
         ActorConfig::Quoter(quoter) => {
             let price_change_mode = quoter_price_change_mode(quoter.price_change_mode);
@@ -931,7 +950,8 @@ fn build_actor_slot(
     let mut slot = ActorSlot::new(actor, valuation, instrument, tick_size)
         .with_side_valuations(bid_valuation, ask_valuation)
         .with_actor_type(config.type_name())
-        .with_order_rules(order_rules);
+        .with_order_rules(order_rules)
+        .with_order_quantity(order_quantity);
     slot.can_cancel_pending_submit = options
         .cancel_identifier_for(&slot.instrument)
         .can_cancel_pending_submit();

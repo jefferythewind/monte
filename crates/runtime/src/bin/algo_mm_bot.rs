@@ -1193,6 +1193,12 @@ impl ShadowRuntime {
             "shadow-live",
             now,
         );
+        log_order_minimum_notices(
+            &mut self.runner.engine,
+            &mut self.strategy_log,
+            "shadow-live",
+            now,
+        );
         for change in feed_cross_changes(&self.runner.engine, &crossed_before, envelope) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
@@ -1869,6 +1875,26 @@ fn log_stale_order_removals(
         let message = removal.message();
         println!("{prefix} {message}");
         strategy_log.warn(now, message);
+    }
+}
+
+/// Print and log each Actor whose configured order became worth less than its
+/// venue's minimum, as a warning (it sends no order until that changes), or
+/// worth it again. See `StrategyEngine::take_order_minimum_notices`.
+fn log_order_minimum_notices(
+    engine: &mut StrategyEngine,
+    strategy_log: &mut strategy_control::StrategyLog,
+    prefix: &str,
+    now: u64,
+) {
+    for notice in engine.take_order_minimum_notices() {
+        let message = notice.message();
+        println!("{prefix} {message}");
+        if notice.below {
+            strategy_log.warn(now, message);
+        } else {
+            strategy_log.info(now, message);
+        }
     }
 }
 

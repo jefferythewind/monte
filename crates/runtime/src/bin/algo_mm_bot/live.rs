@@ -810,6 +810,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
             self.record_order_event_cycles(&order_event_cycles);
         }
         log_stale_order_removals(&mut self.runner.engine, &mut self.strategy_log, "live", now);
+        log_order_minimum_notices(&mut self.runner.engine, &mut self.strategy_log, "live", now);
         for change in feed_cross_changes(&self.runner.engine, &crossed_before, envelope) {
             println!("live {}", change.message());
             self.status_dirty = true;

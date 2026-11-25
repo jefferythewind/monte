@@ -3,6 +3,7 @@ mod cancel_identifier;
 mod cancel_recovery;
 pub mod engine;
 mod feed_indices;
+mod order_minimum;
 #[cfg(feature = "profiling")]
 mod profile;
 pub mod runner;
@@ -14,6 +15,7 @@ use algo_mm_core::{InstrumentId, SignalId};
 pub use algo_mm_engine::*;
 pub use cancel_identifier::{cancel_identifier_for_exchange, cancel_identifier_for_instrument};
 pub use engine::*;
+pub use order_minimum::OrderMinimumNotice;
 #[cfg(feature = "profiling")]
 pub use profile::StrategyEngineProfile;
 pub use runner::*;

@@ -527,6 +527,17 @@ impl StrategyEngine {
         self.strategy.state.take_mode_changes()
     }
 
+    /// Each Actor whose configured order became worth less than its venue's
+    /// minimum order value, or worth it again, since the last call: such an
+    /// Actor sends no order, which nothing else reports. Valued at the fair
+    /// values of the last cycle, so it adds no signal reads.
+    pub fn take_order_minimum_notices(&mut self) -> Vec<crate::OrderMinimumNotice> {
+        crate::order_minimum::order_minimum_notices(
+            self.strategy.actors_mut(),
+            &self.fair_values_scratch,
+        )
+    }
+
     pub fn request_shutdown_cancels(
         &mut self,
         timestamp: Timestamp,

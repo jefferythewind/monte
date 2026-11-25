@@ -193,6 +193,14 @@ refuses every time. In every mode, an order under the venue's minimums is
 not sent. A configured `quantity` off the grid or under the minimum
 quantity fails the strategy's build: it is never rounded.
 
+The minimum value can only be checked against a price, so a `quantity` that
+was worth enough can fall under it when the price drops, and the actor then
+sends nothing for as long as that lasts. The live loop says so: when an
+actor's configured order, valued at its fair value, becomes worth less than
+the venue's minimum, it prints and logs a warning to the strategy log naming
+the order's value and the minimum, and an info line when it is worth the
+minimum again.
+
 ## When Actors Reevaluate
 
 - When their fair value changes or becomes invalid.
