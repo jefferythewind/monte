@@ -32,24 +32,8 @@ pub struct Quoter {
     level_spacing: Option<f64>,
 }
 
+/// Every constructor takes `post_only`: like the config, it has no default.
 impl Quoter {
-    pub fn new(params: ActorParams, prop_maintain: f64) -> Self {
-        Self::with_price_change_mode_and_post_only(
-            params,
-            prop_maintain,
-            QuoterPriceChangeMode::CancelAndSubmit,
-            false,
-        )
-    }
-
-    pub fn with_price_change_mode(
-        params: ActorParams,
-        prop_maintain: f64,
-        price_change_mode: QuoterPriceChangeMode,
-    ) -> Self {
-        Self::with_price_change_mode_and_post_only(params, prop_maintain, price_change_mode, false)
-    }
-
     pub fn with_price_change_mode_and_post_only(
         params: ActorParams,
         prop_maintain: f64,

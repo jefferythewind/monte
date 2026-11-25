@@ -148,6 +148,11 @@ Keep each strategy's files in a dedicated host-local directory:
   permissions, such as `0600`.
 - Version-control `strategy.json` and `runtime.json`, never `secrets.env`, in a
   team repo; see [Tracking Production Strategies](strategy-repo.md).
+- Every Quoter must set `post_only` (`true`: never take liquidity; `false`:
+  may cross the book). A deployed `strategy.json` whose Quoter leaves it out
+  fails to load on upgrade, as does an archived research `strategy.json`
+  rerun through `StrategySimulation(strategy_json=...)`. There is no
+  fallback: add `"post_only": false` to keep the old behaviour, or `true`.
 
 ### Secrets
 

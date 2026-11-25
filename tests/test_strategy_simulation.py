@@ -290,6 +290,9 @@ class StrategySimulationTests(unittest.TestCase):
             "prop_skew_entry": 0.1,
             "prop_skew_exit": 0,
             "prop_maintain": 0.1,
+            # Live Perpl refuses a Quoter that is not post-only; this
+            # simulation (and its fixture) keeps the value it always ran with,
+            # from before post_only was required.
             "post_only": False,
             "price_change_mode": "cancel_and_submit",
         }
@@ -2220,6 +2223,9 @@ class StrategySimulationTests(unittest.TestCase):
             prop_skew_entry=0,
             prop_skew_exit=0,
             prop_maintain=0,
+            # Live Perpl refuses a Quoter that is not post-only; the
+            # simulation keeps the value it always ran with (before post_only
+            # was required it defaulted to false) so its fixture is unchanged.
             post_only=False,
             price_change_mode="cancel_and_submit",
         )

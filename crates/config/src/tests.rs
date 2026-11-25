@@ -754,6 +754,18 @@ fn rejects_quoter_without_prop_maintain() {
     );
 }
 
+/// A misspelt `post_only` is reported as the unknown key it is, not as the
+/// missing one.
+#[test]
+fn a_misspelt_post_only_is_reported_as_unknown() {
+    let json = VALID_STRATEGY.replace("\"post_only\": false", "\"postOnly\": true");
+
+    assert_json_error_contains(
+        StrategyConfig::from_json(&json),
+        "actors[0] (Quoter:q1): unknown field `postOnly`",
+    );
+}
+
 /// `post_only` has no default: a Quoter that leaves it out would otherwise
 /// cross the book without its config ever saying so.
 #[test]

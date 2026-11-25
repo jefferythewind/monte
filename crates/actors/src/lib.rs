@@ -359,6 +359,28 @@ mod tests {
     use algo_mm_core::BookLevel;
     use algo_mm_signals::{SignalSnapshot, SignalValue};
 
+    /// A Quoter that may cross the book (`post_only` false).
+    fn taker_quoter(params: ActorParams, prop_maintain: f64) -> Quoter {
+        taker_quoter_with_mode(
+            params,
+            prop_maintain,
+            QuoterPriceChangeMode::CancelAndSubmit,
+        )
+    }
+
+    fn taker_quoter_with_mode(
+        params: ActorParams,
+        prop_maintain: f64,
+        price_change_mode: QuoterPriceChangeMode,
+    ) -> Quoter {
+        Quoter::with_price_change_mode_and_post_only(
+            params,
+            prop_maintain,
+            price_change_mode,
+            false,
+        )
+    }
+
     /// (buy edge, sell edge) in bps, rounded to stay clear of float noise.
     fn edges(params: &ActorParams, position: f64, global_position: Option<f64>) -> (f64, f64) {
         let edges = skewed_edges(params, position, global_position);
@@ -588,7 +610,7 @@ mod tests {
 
     #[test]
     fn submit_then_cancel_quoter_cancels_bid_acked_at_iterations_max() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::SubmitThenCancel,
@@ -650,7 +672,7 @@ mod tests {
 
     #[test]
     fn quoter_cancels_global_position_increasing_side_at_global_iterations_max() {
-        let quoter = Quoter::new(
+        let quoter = taker_quoter(
             sample_actor_params("Quoter:q1").with_global_skew(
                 IterationLimits::quoter(0.05, 0.1, 0.0),
                 0.0,
@@ -673,7 +695,7 @@ mod tests {
 
     #[test]
     fn quoter_only_submits_global_position_reducing_side_at_global_iterations_max() {
-        let quoter = Quoter::new(
+        let quoter = taker_quoter(
             sample_actor_params("Quoter:q1").with_global_skew(
                 IterationLimits::quoter(0.05, 0.1, 0.0),
                 0.0,
@@ -712,7 +734,7 @@ mod tests {
 
     #[test]
     fn quoter_adds_global_position_skew() {
-        let quoter = Quoter::new(
+        let quoter = taker_quoter(
             ActorParams::new(
                 "Quoter:q1",
                 "KURU1.MONUSDC",
@@ -1027,7 +1049,7 @@ mod tests {
 
     #[test]
     fn quoter_maintains_more_aggressive_order_with_sufficient_maintain_edge() {
-        let quoter = Quoter::new(sample_actor_params("Quoter:q1"), 0.75);
+        let quoter = taker_quoter(sample_actor_params("Quoter:q1"), 0.75);
         let resting = vec![
             RestingOrder {
                 internal_order_id: InternalOrderId::from("resting-buy"),
@@ -1208,7 +1230,7 @@ mod tests {
 
     #[test]
     fn quoter_can_modify_for_price_changes() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::Modify,
@@ -1279,7 +1301,7 @@ mod tests {
 
     #[test]
     fn quoter_can_wait_for_cancel_before_resubmitting() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::CancelThenSubmit,
@@ -1338,7 +1360,7 @@ mod tests {
 
     #[test]
     fn quoter_can_submit_before_canceling_old_quote() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::SubmitThenCancel,
@@ -1546,7 +1568,7 @@ mod tests {
 
     #[test]
     fn quoter_levels_wait_for_cancels_before_submitting_in_cancel_then_submit_mode() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::CancelThenSubmit,
@@ -1573,7 +1595,7 @@ mod tests {
 
     #[test]
     fn quoter_levels_cancel_only_once_replacements_rest_in_submit_then_cancel_mode() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::SubmitThenCancel,
@@ -1661,7 +1683,7 @@ mod tests {
 
     #[test]
     fn quoter_levels_wait_for_any_pending_submit_in_submit_then_cancel_mode() {
-        let quoter = Quoter::with_price_change_mode(
+        let quoter = taker_quoter_with_mode(
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::SubmitThenCancel,
@@ -2076,7 +2098,7 @@ mod tests {
     }
 
     fn sample_quoter() -> Quoter {
-        Quoter::new(sample_actor_params("Quoter:q1"), 0.5)
+        taker_quoter(sample_actor_params("Quoter:q1"), 0.5)
     }
 
     /// Returns the side of each IOC in `intents`, in order.

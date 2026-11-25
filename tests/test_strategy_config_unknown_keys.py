@@ -105,7 +105,8 @@ class StrategyConfigUnknownKeyTests(unittest.TestCase):
                 "unknown field `max_short_postion`, expected one of",
             ),
             (
-                # Optional, defaulting to false: before, the Quoter was not
+                # Required, so `post_only` is missing too, but the misspelling
+                # is reported first: before, the Quoter silently was not
                 # post-only.
                 "postOnly",
                 _set_actor_key("postOnly", True),

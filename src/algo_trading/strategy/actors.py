@@ -250,6 +250,17 @@ POST_ONLY_REQUIRED = (
 )
 
 
+def _post_only(value: object) -> bool:
+    if value is None:
+        raise ValueError(POST_ONLY_REQUIRED)
+    if isinstance(value, bool):
+        return value
+    # numpy.bool_, as a sweep over a numpy array yields.
+    if type(value).__module__ == "numpy" and type(value).__name__ in ("bool_", "bool"):
+        return bool(value)
+    raise ValueError("post_only must be True or False")
+
+
 @dataclass(frozen=True)
 class Quoter(Actor):
     """Rests limit orders around `valuation`.
@@ -301,8 +312,7 @@ class Quoter(Actor):
         bid_valuation: Signal | str | None = None,
         ask_valuation: Signal | str | None = None,
     ) -> None:
-        if not isinstance(post_only, bool):
-            raise ValueError(POST_ONLY_REQUIRED)
+        post_only = _post_only(post_only)
         if isinstance(num_levels, bool) or not isinstance(num_levels, int) or num_levels < 1:
             raise ValueError("num_levels must be a positive integer")
         if level_spacing is not None and not level_spacing > 0:

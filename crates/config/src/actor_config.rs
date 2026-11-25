@@ -32,12 +32,18 @@ impl<'de> Deserialize<'de> for ActorConfig {
             .remove("type")
             .ok_or_else(|| de::Error::missing_field("type"))?;
         let config = match actor_type.as_str() {
-            Some("Quoter") => {
-                if !object.contains_key("post_only") {
-                    return Err(de::Error::custom(POST_ONLY_REQUIRED));
-                }
-                QuoterConfig::deserialize(value).map(Self::Quoter)
-            }
+            // serde reports an unknown key (a misspelt `postOnly`) before a
+            // missing one, so only a plain missing `post_only` gets the
+            // explanation.
+            Some("Quoter") => QuoterConfig::deserialize(value)
+                .map(Self::Quoter)
+                .map_err(|error| {
+                    if error.to_string().starts_with("missing field `post_only`") {
+                        de::Error::custom(POST_ONLY_REQUIRED)
+                    } else {
+                        error
+                    }
+                }),
             Some("Aggressor") => AggressorConfig::deserialize(value).map(Self::Aggressor),
             Some(other) => return Err(de::Error::unknown_variant(other, TYPES)),
             None => return Err(de::Error::custom("type must be a string")),

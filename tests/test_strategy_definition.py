@@ -153,6 +153,18 @@ class StrategyDefinitionTests(unittest.TestCase):
             quoter()
         with self.assertRaisesRegex(ValueError, "^post_only is required on a Quoter"):
             quoter(post_only=None)
+        for value in (0, 1, "false", "true"):
+            with self.subTest(post_only=value):
+                with self.assertRaisesRegex(ValueError, "^post_only must be True or False$"):
+                    quoter(post_only=value)
+        try:
+            import numpy
+        except ImportError:
+            pass
+        else:
+            coerced = quoter(post_only=numpy.bool_(True))
+            self.assertIs(coerced.post_only, True)
+            self.assertIs(coerced.to_json()["post_only"], True)
         taker = quoter(post_only=False)
         maker = quoter(post_only=True)
         self.assertIs(taker.to_json()["post_only"], False)

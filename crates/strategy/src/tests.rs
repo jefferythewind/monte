@@ -4277,7 +4277,7 @@ fn books() -> BTreeMap<InstrumentId, BookEvent> {
 }
 
 fn sample_quoter() -> Quoter {
-    Quoter::new(
+    Quoter::with_price_change_mode_and_post_only(
         ActorParams::new(
             "Quoter:q1",
             "KURU1.MONUSDC",
@@ -4288,6 +4288,8 @@ fn sample_quoter() -> Quoter {
             0.25,
         ),
         0.5,
+        algo_mm_actors::QuoterPriceChangeMode::CancelAndSubmit,
+        false,
     )
 }
 
