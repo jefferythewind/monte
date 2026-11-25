@@ -25,6 +25,7 @@ pub mod hellotrade;
 mod onchain;
 pub mod order_rules;
 pub mod perpl;
+pub mod secrets_env;
 pub mod venue_position;
 pub mod wallet_lock;
 pub mod wallet_telemetry;

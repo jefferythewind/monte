@@ -197,8 +197,7 @@ fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
 }
 
 fn load_secrets_env(path: &PathBuf) -> Result<(), CliError> {
-    dotenvy::from_path_override(path)?;
-    Ok(())
+    algo_mm_runtime::secrets_env::load(path).map_err(CliError::Secrets)
 }
 
 fn read_config(path: &PathBuf, strategy_path: &PathBuf) -> Result<RuntimeConfig, CliError> {
@@ -518,7 +517,8 @@ enum CliError {
     Usage(String),
     Io(std::io::Error),
     Config(algo_mm_config::ConfigError),
-    Dotenv(dotenvy::Error),
+    /// A `--secrets-env` file that does not load; never quotes its text.
+    Secrets(String),
     Build(RuntimeBuildError),
     KuruClient(KuruClientError),
     Shadow(String),
@@ -531,7 +531,7 @@ impl fmt::Display for CliError {
             Self::Usage(message) => message.fmt(f),
             Self::Io(error) => error.fmt(f),
             Self::Config(error) => error.fmt(f),
-            Self::Dotenv(error) => error.fmt(f),
+            Self::Secrets(message) => message.fmt(f),
             Self::Build(error) => error.fmt(f),
             Self::KuruClient(error) => error.fmt(f),
             Self::Shadow(message) => message.fmt(f),
@@ -549,12 +549,6 @@ impl From<std::io::Error> for CliError {
 impl From<algo_mm_config::ConfigError> for CliError {
     fn from(error: algo_mm_config::ConfigError) -> Self {
         Self::Config(error)
-    }
-}
-
-impl From<dotenvy::Error> for CliError {
-    fn from(error: dotenvy::Error) -> Self {
-        Self::Dotenv(error)
     }
 }
 

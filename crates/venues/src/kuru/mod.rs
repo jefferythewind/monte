@@ -1276,13 +1276,38 @@ fn events_for_kuru_receipt(
     v2::events_from_receipt(pending, receipt, params, params.kuru2())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `Debug` is written by hand: it shows the key's length, never the key,
+/// and only the RPC URL's origin, since a provider's API key often sits in
+/// its path.
+#[derive(Clone, PartialEq, Eq)]
 pub struct KuruRpcTransactionClientConfig {
     pub rpc_url: String,
     pub private_key_hex: String,
     pub chain_id: Option<u64>,
     pub fees: FeeCaps,
     pub poll_limit: usize,
+}
+
+impl std::fmt::Debug for KuruRpcTransactionClientConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KuruRpcTransactionClientConfig")
+            .field("rpc_url", &url_origin(&self.rpc_url))
+            .field(
+                "private_key_hex",
+                &format_args!("<redacted, {} chars>", self.private_key_hex.len()),
+            )
+            .field("chain_id", &self.chain_id)
+            .field("fees", &self.fees)
+            .field("poll_limit", &self.poll_limit)
+            .finish()
+    }
+}
+
+/// `scheme://host[:port]`, without the path or query.
+fn url_origin(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or_else(|_| "<unparsable URL>".to_owned())
 }
 
 impl KuruRpcTransactionClientConfig {
@@ -2020,6 +2045,23 @@ fn client_error(error: KuruClientError) -> ExecutionError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn config_debug_never_shows_the_key_or_the_rpc_path() {
+        let key = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+        let config =
+            KuruRpcTransactionClientConfig::new("https://rpc.example.com/v2/PROVIDERAPIKEY", key)
+                .with_chain_id(143);
+        let debug = format!("{config:?}");
+        assert!(!debug.contains(&key[..8]), "{debug}");
+        assert!(!debug.contains(&key[40..]), "{debug}");
+        assert!(!debug.contains("PROVIDERAPIKEY"), "{debug}");
+        assert!(debug.contains("<redacted, 64 chars>"), "{debug}");
+        assert!(debug.contains("https://rpc.example.com"), "{debug}");
+        assert!(debug.contains("chain_id: Some(143)"), "{debug}");
+        let pretty = format!("{config:#?}");
+        assert!(!pretty.contains(&key[..8]), "{pretty}");
+    }
 
     #[derive(Clone, Debug, PartialEq)]
     enum KuruCall {

@@ -47,7 +47,7 @@ fn run(args: Vec<String>) -> Result<String, String> {
         }
     }
     let secrets = secrets.ok_or(USAGE)?;
-    dotenvy::from_path_override(&secrets).map_err(|error| format!("{secrets}: {error}"))?;
+    algo_mm_runtime::secrets_env::load(std::path::Path::new(&secrets))?;
     let rpc_url = fees::rpc_url_from_env("Kuru").map_err(|error| error.to_string())?;
     let owner_key = env::var(OWNER_KEY)
         .ok()
