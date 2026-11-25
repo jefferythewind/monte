@@ -8,7 +8,8 @@
   again once data arrives under 2 s old), crossed (live and replay: best bid
   above best ask), and gapped (live: the publisher sequence skips, then a 10 s
   hold; or the publisher session changes, until the new session's book
-  snapshot re-seeds the feed, at most 10 s).
+  snapshot re-seeds the feed, at most 10 s on a level venue and 130 s on an
+  order-by-order one).
 - **Stale, crossed, and gapped feeds cancel every open order;** an unseeded
   feed leaves resting orders alone.
 - **A feed seeds from a snapshot, or from 30 level updates** on venues that
@@ -62,7 +63,7 @@ feed in a strategy's config is invalid:
 | [Stale](#stale) | Live only | Data arrives more than 30 s old, or [nothing arrives](#silent-feeds) for 30 s (90 s on chain) | Data arrives less than 2 s old | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
 | [Gapped](#gapped) | Live only | Its publisher sequence skips | 10 s later | Cancelled |
-| [Gapped](#a-new-publisher-session), new session | Live only | Its publisher session changes | The new session's first book snapshot is applied (and, if its first envelope here was past sequence 0, 10 s have passed), or 10 s pass without one | Cancelled |
+| [Gapped](#a-new-publisher-session), new session | Live only | Its publisher session changes | The new session's first book snapshot is applied (and, if its first envelope here was past sequence 0, 10 s have passed), or, without one, 10 s pass (level venue) or 130 s (order-by-order venue) | Cancelled |
 
 Stale, crossed, and gapped apply the same way in shadow live. In each, updates
 keep being applied to the book while the feed is invalid, and on recovery the
@@ -326,8 +327,8 @@ silent replacement. The strategy:
    with action trigger `feed_gap`;
 3. logs `live feed <instrument> began publisher_session_id <new> (was
    <old>); cancelling open orders and holding until a book snapshot from the
-   new session re-seeds it (at most 10s)`, written as an error to the strategy
-   log.
+   new session re-seeds it (at most <10 or 130>s)`, written as an error to
+   the strategy log.
 
 Recovery:
 
@@ -337,29 +338,41 @@ Recovery:
   applied, so that packet's own cycle prices against the new book and
   requotes. Logged as `live feed <instrument> re-seeded from
   publisher_session_id <session>'s book snapshot; valid again` (info).
-- If no snapshot comes within 10 s (`SESSION_RESEED_TIMEOUT_NS`, the same as
-  a gap's hold), the loop releases the feed on its own clock, as it does a
-  gap's hold, logging `live feed <instrument> got no book snapshot from
-  publisher_session_id <session> within 10s of its session change; ...` as
-  an error and `... valid again after 10s without a book snapshot from its
-  new publisher session` as info. The feed then prices on its old book plus
-  the new session's updates, exactly what a gap leaves behind, and a
-  snapshot that comes later still re-seeds it. A real snapshot comes well
-  inside 10 s (below), so this only runs out when it was lost: a level
-  venue (Coinbase, OKX, Lighter, Kraken, Bybit) sends one only on subscribe,
-  so a lost one would otherwise hold the feed for good, as would a Databento
-  recorder restarting while its market is closed.
+- If no snapshot comes in time, the loop releases the feed on its own
+  clock, as it does a gap's hold, logging `live feed <instrument> got no
+  book snapshot from publisher_session_id <session> within <n>s of its
+  session change; ...` as an error and `... valid again after <n>s without
+  a book snapshot from its new publisher session` as info. The feed then
+  prices on its old book plus the new session's updates, and a snapshot
+  that comes later still re-seeds it. How long it waits depends on the
+  feed:
+  - **A level venue's feed: 10 s** (`SESSION_RESEED_TIMEOUT_NS`, the same as
+    a gap's hold). Its snapshot comes on subscribe, well inside that, so the
+    timeout only runs out when it was lost, and a level venue (Coinbase,
+    OKX, Lighter, Kraken, Bybit) sends no other: without it a lost one
+    would hold the feed for good, as would a Databento recorder restarting
+    while its market is closed. What a lost snapshot leaves a level book is
+    what a gap leaves it, and later level updates repair it the same way.
+  - **An order-by-order venue's feed: 130 s**
+    (`ORDER_BY_ORDER_RESEED_TIMEOUT_NS`). Nothing but the recorder's
+    snapshot repairs a book keyed by order, and the recorder publishes one
+    as it starts and then only at each minute boundary. Releasing sooner
+    would quote a book known to be wrong for up to a minute, so it waits
+    through two minute boundaries, covering one lost snapshot, plus 10 s for
+    the recorder's lag behind the chain. Past that the recorder is not
+    publishing snapshots at all.
 - A new session numbers from zero, so one whose first envelope here is past
   zero lost the ones before it, and is also a gap (logged as
   `publisher_sequence began a new session at <seen>`, with `and until a book
   snapshot from the new session re-seeds it` added). It is released only
-  once both the 10 s and the snapshot have come.
+  once both the gap's 10 s and the snapshot (or its timeout) have come.
 
 How long a real session change holds a feed:
 
 - **An on-chain recorder** (Kuru, KURU2, Perpl, Drake, Crystal) publishes a
   book snapshot of every market as it starts, so the hold lasts from its
-  first envelope to that snapshot, usually the same moment.
+  first envelope to that snapshot, usually the same moment. If that one is
+  lost, the hold lasts to the next minute boundary's snapshot.
 - **The proposed channel's resync** publishes its snapshots as the new
   session's first envelopes, so the hold is released at once. What it costs
   is the cancel and requote, about once every 2.4 days on mainnet, and the
@@ -382,7 +395,10 @@ a session and then a snapshot, or from forging updates within the real
 session (a level venue's venue snapshot included). A forged session is
 caught only as a hold with cancelled orders and an error line, and the
 forged book stands until the real recorder's next envelope, itself a
-session change that holds the feed until the real recorder's own snapshot.
+session change. On an order-by-order feed that holds the feed until the real
+recorder's own snapshot replaces the forged book, up to a minute later; on a
+level venue's, until its snapshot or 10 s, after which the real updates
+overwrite the forged levels as they change.
 Keeping forgers off the stream is the job of NATS authentication (see
 [NATS Server](../operations/nats-server.md#authentication)).
 

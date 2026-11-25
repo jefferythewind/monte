@@ -302,12 +302,14 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
     assert_eq!(at_fill[1..], [0.0; 5], "no later horizon has passed yet");
 
     // A packet moves the marks and still scores nothing: scoring is the
-    // timer's job, so the trading path never pays for it.
+    // timer's job, so the trading path never pays for it. A level venue's
+    // snapshot, which reaches the strategy: the seeded KURU2 feed takes no
+    // venue snapshot.
     for _ in 0..3 {
         let packet = MarketDataPacket::single(algo_mm_engine::MarketDataUpdate::book_snapshot(
             algo_mm_engine::BookSnapshot::new(
                 now_timestamp_ns(),
-                "KURU2.XAUT0USDC",
+                "BINANCE.XAUTUSDTP",
                 vec![algo_mm_feed::FeedBookLevel::aggregate(2400.0, 1.0)],
                 vec![algo_mm_feed::FeedBookLevel::aggregate(2401.0, 1.0)],
             ),

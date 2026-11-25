@@ -57,27 +57,48 @@ pub enum SourceExchange {
 
 impl SourceExchange {
     pub fn from_instrument(instrument: &InstrumentId) -> Self {
-        match instrument
-            .as_str()
-            .split_once('.')
-            .map(|(exchange, _)| exchange)
-        {
-            Some("BINANCE") => Self::Binance,
-            Some("BYBIT") => Self::Bybit,
-            Some("COINBASE") => Self::Coinbase,
-            Some("HYPERLIQUID") => Self::Hyperliquid,
-            Some("KRAKEN") => Self::Kraken,
-            Some("KURU1") => Self::Kuru,
-            Some("KURU2") => Self::Kuru2,
-            Some("LIGHTER") => Self::Lighter,
-            Some("OKX") => Self::Okx,
-            Some("PERPL") => Self::Perpl,
-            Some("DRAKE") => Self::Drake,
-            Some("CRYSTAL") => Self::Crystal,
-            Some("HELLOTRADE") => Self::HelloTrade,
-            Some(other) => Self::Other(other.to_owned()),
-            None => Self::Other(String::new()),
-        }
+        Self::named_venue(instrument).unwrap_or_else(|| {
+            Self::Other(
+                instrument
+                    .as_str()
+                    .split_once('.')
+                    .map_or(String::new(), |(exchange, _)| exchange.to_owned()),
+            )
+        })
+    }
+
+    /// The venue `instrument` names, if it is one with a variant, without
+    /// allocating, for checks on every packet.
+    fn named_venue(instrument: &InstrumentId) -> Option<Self> {
+        Some(
+            match instrument
+                .as_str()
+                .split_once('.')
+                .map(|(exchange, _)| exchange)?
+            {
+                "BINANCE" => Self::Binance,
+                "BYBIT" => Self::Bybit,
+                "COINBASE" => Self::Coinbase,
+                "HYPERLIQUID" => Self::Hyperliquid,
+                "KRAKEN" => Self::Kraken,
+                "KURU1" => Self::Kuru,
+                "KURU2" => Self::Kuru2,
+                "LIGHTER" => Self::Lighter,
+                "OKX" => Self::Okx,
+                "PERPL" => Self::Perpl,
+                "DRAKE" => Self::Drake,
+                "CRYSTAL" => Self::Crystal,
+                "HELLOTRADE" => Self::HelloTrade,
+                _ => return None,
+            },
+        )
+    }
+
+    /// Whether `instrument` is an order-by-order venue's, read from its name
+    /// alone: no feed lookup and no allocation, so the live loop can ask it
+    /// of every packet.
+    pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
+        Self::named_venue(instrument).is_some_and(|venue| venue.is_order_by_order())
     }
 
     /// Whether this venue's events are chain events. Those are timestamped by

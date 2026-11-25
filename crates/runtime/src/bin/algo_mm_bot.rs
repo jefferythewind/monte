@@ -64,10 +64,10 @@ mod strategy_control;
 #[path = "algo_mm_bot/worker_live.rs"]
 mod worker_live;
 
-#[cfg(test)]
-use feed_sequences::SESSION_RESEED_TIMEOUT_NS;
 use feed_sequences::{FeedSequences, report_feed_errors, without_seeded_recorder_snapshots};
 use feed_silence::FeedSilence;
+#[cfg(test)]
+use feed_sequences::{ORDER_BY_ORDER_RESEED_TIMEOUT_NS, SESSION_RESEED_TIMEOUT_NS};
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
 use kuru_live::kuru2_live_runtime;
@@ -3014,7 +3014,7 @@ mod tests {
     fn quoting_runtime_for_session_tests() -> (
         ShadowRuntime,
         u64,
-        impl Fn(&str, u64, Option<f64>) -> ParsedEnvelope,
+        impl Fn(&str, u64, Option<f64>, u64) -> ParsedEnvelope,
     ) {
         use algo_mm_engine::MarketDataUpdate;
         let mut config = RuntimeConfig::from_json(runtime_config_json()).unwrap();
@@ -3042,26 +3042,27 @@ mod tests {
         }
         runtime.poll_venue().unwrap();
         // A KURU2 envelope on `session`, carrying a recorder book snapshot
-        // with its best bid at `bid`, or nothing.
-        let kuru2 = move |session: &str, sequence: u64, bid: Option<f64>| ParsedEnvelope {
-            meta: envelope_meta("KURU2.XAUT0USDC", Some(sequence), session),
-            packet: bid.map(|bid| {
-                MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
-                    algo_mm_engine::BookSnapshot::new(
-                        start_ns,
-                        "KURU2.XAUT0USDC",
-                        vec![algo_mm_feed::FeedBookLevel::new(
-                            bid,
-                            vec![algo_mm_feed::BookOrder::new("1", 1.0)],
-                        )],
-                        vec![algo_mm_feed::FeedBookLevel::new(
-                            bid + 1.0,
-                            vec![algo_mm_feed::BookOrder::new("2", 1.0)],
-                        )],
-                    ),
-                ))
-            }),
-        };
+        // of the book at `at_ns` with its best bid at `bid`, or nothing.
+        let kuru2 =
+            move |session: &str, sequence: u64, bid: Option<f64>, at_ns: u64| ParsedEnvelope {
+                meta: envelope_meta("KURU2.XAUT0USDC", Some(sequence), session),
+                packet: bid.map(|bid| {
+                    MarketDataPacket::single(MarketDataUpdate::kuru2_order_book_snapshot(
+                        algo_mm_engine::BookSnapshot::new(
+                            at_ns,
+                            "KURU2.XAUT0USDC",
+                            vec![algo_mm_feed::FeedBookLevel::new(
+                                bid,
+                                vec![algo_mm_feed::BookOrder::new("1", 1.0)],
+                            )],
+                            vec![algo_mm_feed::FeedBookLevel::new(
+                                bid + 1.0,
+                                vec![algo_mm_feed::BookOrder::new("2", 1.0)],
+                            )],
+                        ),
+                    ))
+                }),
+            };
         (runtime, start_ns, kuru2)
     }
 
@@ -3081,8 +3082,9 @@ mod tests {
     /// snapshot, used to swap a whole book into a valid feed without a trace.
     /// Now the session change holds the feed and cancels open orders, and
     /// the real recorder's next envelope, still on its own session, is a
-    /// session change too: the feed holds again until the real recorder's
-    /// own snapshot replaces the forged book.
+    /// session change too: the feed, order-by-order, holds again until the
+    /// real recorder's own snapshot replaces the forged book, which can be a
+    /// minute away. Its gap's 10 s running out first releases nothing.
     #[test]
     fn a_forged_new_session_on_a_valid_feed_holds_it_and_cancels_orders() {
         let kuru2_id = InstrumentId::from("KURU2.XAUT0USDC");
@@ -3091,7 +3093,7 @@ mod tests {
 
         // The forged session's first envelope: held, orders cancelled.
         let cycles = runtime
-            .on_envelope(kuru2("forged", 0, None), start_ns + 1_000)
+            .on_envelope(kuru2("forged", 0, None, start_ns), start_ns + 1_000)
             .unwrap();
         assert!(timed_event_triggers(&cycles).contains(&ActionTriggerType::FeedGap));
         assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
@@ -3102,29 +3104,67 @@ mod tests {
         // access can still do, but not silently.
         runtime.poll_venue().unwrap();
         runtime
-            .on_envelope(kuru2("forged", 1, Some(1000.0)), start_ns + 2_000)
+            .on_envelope(kuru2("forged", 1, Some(1000.0), start_ns), start_ns + 2_000)
             .unwrap();
         assert_eq!(kuru2_best_bid(&runtime), 1000.0);
 
         // The real recorder's next envelope: its session differs from the
-        // forged one, so the feed holds again, here with a gap's 10 s too,
-        // since its sequence is past zero.
+        // forged one, so the feed holds again, with a gap's 10 s too, since
+        // its sequence is past zero.
         runtime.poll_venue().unwrap();
         let cycles = runtime
-            .on_envelope(kuru2("session-1", 2, None), start_ns + 3_000)
+            .on_envelope(kuru2("session-1", 2, None, start_ns), start_ns + 3_000)
             .unwrap();
         assert!(timed_event_triggers(&cycles).contains(&ActionTriggerType::FeedGap));
         assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        assert_eq!(
+            runtime.feed_sequences.next_hold_expiry_ns(),
+            Some(start_ns + 3_000 + FEED_GAP_HOLD_NS),
+            "the gap's 10 s first, then the snapshot's bound"
+        );
 
-        // The real recorder's snapshot replaces the forged book; the feed is
-        // valid once the gap's hold runs out.
+        // The gap's 10 s pass: still held on the forged book, waiting for
+        // the real recorder's next minute snapshot.
+        assert!(!runtime.release_expired_feed_holds(start_ns + 3_000 + FEED_GAP_HOLD_NS));
+        assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        assert_eq!(
+            runtime.feed_sequences.next_hold_expiry_ns(),
+            Some(start_ns + 3_000 + ORDER_BY_ORDER_RESEED_TIMEOUT_NS)
+        );
+
+        // The real recorder's minute snapshot replaces the forged book and
+        // releases the feed in the same packet.
+        let minute = start_ns + 60_000_000_000;
         runtime
-            .on_envelope(kuru2("session-1", 3, Some(2400.0)), start_ns + 4_000)
+            .on_envelope(kuru2("session-1", 3, Some(2400.0), minute), minute)
             .unwrap();
         assert_eq!(kuru2_best_bid(&runtime), 2400.0);
-        assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
-        assert!(runtime.release_expired_feed_holds(start_ns + 3_000 + FEED_GAP_HOLD_NS));
         assert!(runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        assert_eq!(runtime.feed_sequences.next_hold_expiry_ns(), None);
+    }
+
+    /// An order-by-order feed whose new session never sends a snapshot,
+    /// such as a forged session the real recorder never answers, stays held
+    /// through the minute snapshots it could have sent, and is released only
+    /// at `ORDER_BY_ORDER_RESEED_TIMEOUT_NS`, with an error.
+    #[test]
+    fn an_order_by_order_feed_without_its_snapshot_is_held_to_the_long_bound() {
+        let kuru2_id = InstrumentId::from("KURU2.XAUT0USDC");
+        let (mut runtime, start_ns, kuru2) = quoting_runtime_for_session_tests();
+        runtime
+            .on_envelope(kuru2("session-2", 0, None, start_ns), start_ns + 1_000)
+            .unwrap();
+        let deadline = start_ns + 1_000 + ORDER_BY_ORDER_RESEED_TIMEOUT_NS;
+        assert_eq!(runtime.feed_sequences.next_hold_expiry_ns(), Some(deadline));
+        // Past a level venue's 10 s, and past two minute boundaries: held.
+        assert!(!runtime.release_expired_feed_holds(start_ns + 1_000 + SESSION_RESEED_TIMEOUT_NS));
+        assert!(!runtime.release_expired_feed_holds(deadline - 1));
+        assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        // The bound: released, and the loop owes the strategy a cycle.
+        assert!(runtime.release_expired_feed_holds(deadline));
+        assert!(runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        assert!(runtime.feed_sequences.release_cycle_due);
+        assert!(runtime.feed_sequences.errors.is_empty(), "reported");
     }
 
     /// A recorder that restarts begins a new session from zero: the feed is
@@ -3137,18 +3177,21 @@ mod tests {
         let (mut runtime, start_ns, kuru2) = quoting_runtime_for_session_tests();
 
         let cycles = runtime
-            .on_envelope(kuru2("session-2", 0, None), start_ns + 1_000)
+            .on_envelope(kuru2("session-2", 0, None, start_ns), start_ns + 1_000)
             .unwrap();
         assert!(timed_event_triggers(&cycles).contains(&ActionTriggerType::FeedGap));
         assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
         assert_eq!(
             runtime.feed_sequences.next_hold_expiry_ns(),
-            Some(start_ns + 1_000 + SESSION_RESEED_TIMEOUT_NS)
+            Some(start_ns + 1_000 + ORDER_BY_ORDER_RESEED_TIMEOUT_NS)
         );
         runtime.poll_venue().unwrap();
 
         let cycles = runtime
-            .on_envelope(kuru2("session-2", 1, Some(2402.0)), start_ns + 2_000)
+            .on_envelope(
+                kuru2("session-2", 1, Some(2402.0), start_ns),
+                start_ns + 2_000,
+            )
             .unwrap();
         assert!(runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
         assert_eq!(kuru2_best_bid(&runtime), 2402.0);
@@ -3717,10 +3760,11 @@ mod tests {
         assert_eq!(open_orders(&runtime), 0, "every open order is cancelled");
         assert!(!runtime.runner.engine.feeds_valid());
 
-        // Fresh data on another feed moves the book but quotes nothing.
+        // Fresh data on another feed moves the book but quotes nothing. A
+        // level venue's: the seeded KURU2 feed takes no venue snapshot.
         runtime
             .on_market_data_packet(
-                snapshot("KURU2.XAUT0USDC", now_timestamp_ns()),
+                snapshot("BINANCE.XAUTUSDTP", now_timestamp_ns()),
                 now_timestamp_ns(),
                 lifecycle,
                 None,
