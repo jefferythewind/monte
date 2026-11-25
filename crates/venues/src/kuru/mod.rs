@@ -1343,6 +1343,8 @@ pub struct KuruRpcTransactionClient {
 impl KuruRpcTransactionClient {
     pub fn try_new(config: KuruRpcTransactionClientConfig) -> Result<Self, KuruClientError> {
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)?;
+        crate::secure_url::require_secure_url("RPC_URL", &config.rpc_url)
+            .map_err(KuruClientError::new)?;
         let rpc = JsonRpc::new(config.rpc_url, None)?;
         let chain_id = match config.chain_id.filter(|&chain_id| chain_id != 0) {
             Some(chain_id) => chain_id,

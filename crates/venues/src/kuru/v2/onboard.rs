@@ -78,6 +78,7 @@ impl Onboarding {
         owner_private_key: &str,
         trading_private_key: &str,
     ) -> Result<Self, KuruClientError> {
+        crate::secure_url::require_secure_url("RPC_URL", rpc_url).map_err(KuruClientError::new)?;
         let rpc = JsonRpc::new(rpc_url, None)?;
         let chain_id = match chain_id {
             Some(chain_id) => chain_id,

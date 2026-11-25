@@ -221,7 +221,7 @@ pub(crate) fn balance_reader(
                 VenueConfig::Crystal(_) => "Crystal",
                 _ => "Perpl",
             })
-            .map_err(|_| "Missing balance RPC")?,
+            .map_err(|error| format!("balance RPC: {error}"))?,
         )
     };
     BalanceReader::new(source, address, rpc_url).map_err(|e| e.to_string())

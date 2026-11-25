@@ -268,6 +268,7 @@ impl RpcTransport {
         contract: String,
         topics: LogTopics,
     ) -> Result<Self> {
+        crate::secure_url::require_secure_url("RPC_URL", &config.rpc_url).map_err(error)?;
         let rpc = JsonRpc::new(config.rpc_url.clone(), Some(RPC_TIMEOUT))?;
         let sender = SyncSender::new(venue, &config.rpc_url, NonceSequence::default())?;
         let (sent_tx, sent_rx) = mpsc::channel();

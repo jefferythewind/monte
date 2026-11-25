@@ -160,14 +160,22 @@ the same on every venue:
 | `RPC_URL` | Kuru, Kuru2, Crystal, Perpl | Yes | |
 | `MAX_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
+| `INSECURE_RPC_HOSTS` | Kuru, Kuru2, Crystal, Perpl | No | Plain `http://` only to loopback |
 
 - An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a
   HelloTrade strategy only the key.
-- `RPC_URL` (and Kuru2's `KURU_RELAY_URL`) must be `https://` or `wss://`.
-  Plain `http://` or `ws://` is accepted only to a loopback host
-  (`127.0.0.0/8`, `::1`, `localhost`), such as a local node or an SSH tunnel;
-  anything else is a startup error. Over plain HTTP anyone on the path could
-  forge gas prices, receipts, nonces, and Relay responses.
+- `RPC_URL` (and Kuru2's `KURU_RELAY_URL`) must be `https://`. Plain
+  `http://` is accepted only to a loopback host (`127.0.0.0/8`, `::1`,
+  `localhost`), such as a local node or an SSH tunnel, or to a host listed in
+  `INSECURE_RPC_HOSTS`; anything else, including `ws://` and `wss://`, is a
+  startup error. Over plain HTTP anyone on the path could forge gas prices,
+  receipts, nonces, and Relay responses.
+- `INSECURE_RPC_HOSTS`: for a node on a private network you trust (a VPC
+  address, a Docker service name, a VPN host), a comma-separated list of the
+  exact hostnames or IPs allowed over plain `http://`, such as
+  `INSECURE_RPC_HOSTS=10.0.0.5,node.internal`. There are no wildcards or
+  ranges, and private address ranges are not allowed without it. Startup
+  warns for each URL it allows this way.
 - Fees: Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`.
   - Neither set: pay the network gas price (`eth_gasPrice`, refreshed every
     second).

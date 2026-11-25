@@ -12,7 +12,7 @@
 
 use super::EvmError;
 use super::rpc::JsonRpc;
-use crate::secure_url::require_secure_url;
+use crate::secure_url::{INSECURE_RPC_HOSTS, require_secure_url_allowing};
 use serde_json::json;
 use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,7 +39,15 @@ fn rpc_url(venue: &str, lookup: &Lookup) -> Result<String, EvmError> {
             "{RPC_URL} is not set; add it to the --secrets-env file"
         ))
     })?;
-    require_secure_url(RPC_URL, &url).map_err(EvmError::new)?;
+    // Name the variable the URL came from: the old prefixed one if only it
+    // is set.
+    let source = if lookup(RPC_URL)?.is_some() {
+        RPC_URL.to_owned()
+    } else {
+        format!("{}_{RPC_URL}", venue.to_ascii_uppercase())
+    };
+    let insecure_hosts = lookup(INSECURE_RPC_HOSTS)?;
+    require_secure_url_allowing(&source, &url, insecure_hosts.as_deref()).map_err(EvmError::new)?;
     Ok(url)
 }
 
@@ -296,7 +304,21 @@ mod tests {
         assert_eq!(rpc_url("Kuru", &local).unwrap(), "http://127.0.0.1:8545");
         let plain = env(&[("RPC_URL", "http://rpc.example.com")]);
         let error = rpc_url("Kuru", &plain).unwrap_err().to_string();
-        assert!(error.contains("non-loopback"), "{error}");
+        assert!(error.starts_with("RPC_URL uses http://"), "{error}");
+        // The refusal names the variable actually read.
+        let old_plain = env(&[("KURU_RPC_URL", "http://rpc.example.com")]);
+        let error = rpc_url("Kuru", &old_plain).unwrap_err().to_string();
+        assert!(error.starts_with("KURU_RPC_URL uses http://"), "{error}");
+        // A private node is allowed only when its exact host is listed.
+        let private = env(&[("RPC_URL", "http://10.0.0.5:8545")]);
+        assert!(rpc_url("Kuru", &private).is_err());
+        let listed = env(&[
+            ("RPC_URL", "http://10.0.0.5:8545"),
+            ("INSECURE_RPC_HOSTS", "node.internal,10.0.0.5"),
+        ]);
+        assert_eq!(rpc_url("Kuru", &listed).unwrap(), "http://10.0.0.5:8545");
+        let websocket = env(&[("RPC_URL", "wss://rpc.example.com")]);
+        assert!(rpc_url("Kuru", &websocket).is_err());
 
         let mixed = env(&[
             ("MAX_FEE_PER_GAS_WEI", "100"),

@@ -90,6 +90,23 @@ fn the_owner_key_cannot_be_its_own_trading_key() {
     assert!(error.message().contains("CannotAuthorizeOwner"), "{error}");
 }
 
+#[test]
+fn a_plain_http_rpc_off_loopback_is_refused_before_any_request() {
+    let error = Onboarding::new(
+        "http://rpc.example.com",
+        Some("http://127.0.0.1:1".into()),
+        Some(143),
+        &key(2),
+        &key(1),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        error.message().starts_with("RPC_URL uses http://"),
+        "{error}"
+    );
+}
+
 /// A fresh trading key: delegated and granted in one Relay request, logged
 /// in wallet-only, then checked on chain.
 #[test]
