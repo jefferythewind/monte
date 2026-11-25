@@ -8,7 +8,9 @@ const DEFAULT_SUBJECT: &str = "md.*.*.*";
 const DEFAULT_STRATEGY_SUBJECTS: &[&str] = &["strategy.*.status", "strategy.*.log"];
 const DEFAULT_BOOK_DEPTH: usize = 50;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// `Debug` is written out to redact `nats_addr`, which carries the NATS
+/// credentials.
+#[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ViewerConfig {
     pub(crate) bind_addr: String,
     pub(crate) nats_addr: String,
@@ -23,6 +25,24 @@ pub(crate) struct ViewerConfig {
     /// cannot change a live strategy.
     pub(crate) read_only: bool,
     pub(crate) show_help: bool,
+}
+
+impl std::fmt::Debug for ViewerConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ViewerConfig")
+            .field("bind_addr", &self.bind_addr)
+            .field("nats_addr", &redact_nats_url(&self.nats_addr))
+            .field("nats_label", &self.nats_label)
+            .field("subjects", &self.subjects)
+            .field("strategy_subjects", &self.strategy_subjects)
+            .field("book_depth", &self.book_depth)
+            .field("allowed_origins", &self.allowed_origins)
+            .field("ui_from_source", &self.ui_from_source)
+            .field("read_only", &self.read_only)
+            .field("show_help", &self.show_help)
+            .finish()
+    }
 }
 
 impl ViewerConfig {

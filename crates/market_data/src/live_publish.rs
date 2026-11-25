@@ -315,33 +315,13 @@ pub fn market_data_subject(exchange: &str, instrument: &str, channel: &str) -> S
 }
 
 /// The address a NATS client connects to, from a NATS URL or a bare
-/// `host:port`. Credentials in the URL stay on it as `user:pass@host:port` or
-/// `token@host:port`, for the client's `CONNECT`, so the address is as secret
-/// as the URL: print either only through
-/// [`crate::nats_auth::redact_nats_url`].
+/// `host:port`, parsed by [`crate::nats_auth::parse_nats_url`]. Credentials
+/// in the URL stay on it as `user:pass@host:port` or `token@host:port`, for
+/// the client's `CONNECT`, so the address is as secret as the URL: print
+/// either only through [`crate::nats_auth::redact_nats_url`]. No error quotes
+/// the input.
 pub fn nats_addr_from_url(value: &str) -> Result<String, String> {
-    let raw = value.trim();
-    if raw.is_empty() {
-        return Err("address is empty".to_string());
-    }
-    if raw.starts_with("tls://") {
-        return Err("tls:// URLs are not supported by the built-in NATS client".to_string());
-    }
-    let stripped = raw
-        .strip_prefix("nats://")
-        .or_else(|| raw.strip_prefix("tcp://"))
-        .unwrap_or(raw);
-    // Credentials run to the last `@`, so one holding `/` keeps it.
-    let (userinfo, host) = crate::nats_auth::split_authority(stripped);
-    let addr = match userinfo {
-        Some(userinfo) => format!("{userinfo}@{host}"),
-        None => host.to_string(),
-    };
-    let (_, host) = crate::nats_auth::split_nats_addr(&addr)?;
-    if host.is_empty() {
-        return Err("address must include host:port".to_string());
-    }
-    Ok(addr)
+    crate::nats_auth::parse_nats_url(value).map(|url| url.address())
 }
 
 /// A serialized envelope still open for its last field, `published_ts_ns`.
@@ -512,11 +492,13 @@ mod tests {
             nats_addr_from_url("nats://t0ken@127.0.0.1:4222/").unwrap(),
             "t0ken@127.0.0.1:4222"
         );
-        assert!(nats_addr_from_url("nats://bot:pw@").is_err());
         assert_eq!(
-            nats_addr_from_url("nats://bot:p/w?x#y@127.0.0.1:4222/path").unwrap(),
-            "bot:p/w?x#y@127.0.0.1:4222"
+            nats_addr_from_url("nats://bot:p%2Fw@127.0.0.1:4222/path").unwrap(),
+            "bot:p%2Fw@127.0.0.1:4222"
         );
+        assert!(nats_addr_from_url("nats://bot:pw@").is_err());
+        assert!(nats_addr_from_url("nats://bot:p/w@127.0.0.1:4222").is_err());
+        assert!(nats_addr_from_url("ws://127.0.0.1:4222").is_err());
     }
 
     #[test]

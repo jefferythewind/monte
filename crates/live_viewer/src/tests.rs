@@ -111,28 +111,40 @@ fn parses_cli_subjects_and_nats_url() {
 }
 
 /// The viewer serves its NATS label to the browser, so the password never
-/// reaches it, even one holding `/`, `?`, or `#`; the address keeps it for
-/// `CONNECT`. A URL it cannot parse is reported redacted too.
+/// reaches it, nor its `Debug`; the address keeps it for `CONNECT`. A URL
+/// whose credentials are not percent-encoded is refused, and its error
+/// carries none of them either.
 #[test]
 fn the_nats_label_never_carries_the_password() {
-    for password in ["s3cret", "s3/cret", "s3?cret", "s3#cret"] {
+    for (password, encoded) in [
+        ("s3cret", "s3cret"),
+        ("s3/cret", "s3%2Fcret"),
+        ("s3?c#r et", "s3%3Fc%23r%20et"),
+    ] {
         let config = ViewerConfig::from_env_and_args([
             "--nats-url".to_owned(),
-            format!("nats://viewer:{password}@localhost:4222"),
+            format!("nats://viewer:{encoded}@localhost:4222"),
         ])
         .unwrap();
         assert_eq!(config.nats_label, "nats://viewer:***@localhost:4222");
-        assert_eq!(
-            config.nats_addr,
-            format!("viewer:{password}@localhost:4222")
-        );
+        assert_eq!(config.nats_addr, format!("viewer:{encoded}@localhost:4222"));
+        let debug = format!("{config:?}");
+        assert!(!debug.contains(encoded), "{debug}");
+        assert!(!debug.contains(password), "{debug}");
     }
-    let error = ViewerConfig::from_env_and_args([
-        "--nats-url".to_owned(),
-        "nats://viewer:s3/cret@".to_owned(),
-    ])
-    .unwrap_err();
-    assert!(!format!("{error:#}").contains("s3/cret"), "{error:#}");
+    for url in [
+        "nats://viewer:s3/cret@localhost:4222",
+        "nats://viewer:s3 cret@localhost:4222",
+        "wss://viewer:s3cret@localhost:4222",
+        "nats://viewer:s3cret@",
+    ] {
+        let error =
+            ViewerConfig::from_env_and_args(["--nats-url".to_owned(), url.to_owned()]).unwrap_err();
+        let message = format!("{error:#}");
+        for secret in ["s3/cret", "s3 cret", "s3cret"] {
+            assert!(!message.contains(secret), "{url}: {message}");
+        }
+    }
 }
 
 #[test]

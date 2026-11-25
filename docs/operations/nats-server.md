@@ -149,7 +149,8 @@ authorization {
     }
     # LiveViewer reads market data and every strategy's status and log,
     # and sends control requests, whose replies come to its own inbox.
-    # A read-only viewer leaves out the control subjects.
+    # A read-only viewer leaves out the control subjects; add any custom
+    # --strategy-control-subject a strategy runs with.
     {
       user: live-viewer
       password: "$2a$11$..."
@@ -167,7 +168,8 @@ authorization {
   ID lowercased, with each run of other characters made one `_`, as
   `crates/core/src/strategy_subjects.rs` builds it. A strategy run with
   `--strategy-status-subject` or `--strategy-control-subject` needs those
-  subjects instead.
+  subjects instead, and the viewer user needs publish on that custom control
+  subject too, since `strategy.*.control` does not match it.
 - Hash each password with `nats-server passwd` and keep only the hash in
   the config.
 - Apply it with `sudo systemctl reload nats-server`: authorization reloads
@@ -183,9 +185,16 @@ The NATS URL carries them in the standard forms:
 | `nats://user:pass@127.0.0.1:4222` | `user` and `pass` |
 | `nats://token@127.0.0.1:4222` | `auth_token` |
 
-- Percent-encode `@`, `:`, `/`, `?`, `#`, and `%` in a user, password, or
-  token, as for any URL. Unencoded ones still work: everything before the
-  last `@` is read as credentials, and redacted as such.
+- Percent-encode every reserved character in a user, password, or token,
+  as for any URL: space `%20`, `/` `%2F`, `?` `%3F`, `#` `%23`, `@` `%40`,
+  `:` `%3A`, `%` `%25`. A URL with any of them unencoded is refused, and its
+  error names no part of the credentials.
+- Only `nats://` and `tcp://` (any case), or no scheme, are accepted.
+  `tls://`, `ws://`, `wss://`, and anything else are refused.
+- Connecting and printing read a URL with the same parser
+  (`algo_mm_market_data::nats_auth::parse_nats_url`), so a log can never
+  disagree with the connection about where the credentials end. A URL that
+  does not parse prints as its scheme, `***`, and its host at most.
 - Recorders read `MARKET_DATA_NATS_URL`; strategy processes and LiveViewer
   read `NATS_URL`. Put the URL in an `EnvironmentFile` readable only by the
   unit's user rather than on a command line: `--nats-url` shows in `ps` to
@@ -209,9 +218,16 @@ The NATS URL carries them in the standard forms:
   on any loss of NATS. A recorder logs it and keeps recording to disk,
   retrying the connection with a growing backoff (up to 10 s); its live
   stream is down until the credentials are fixed.
+- **The server requires TLS** (`tls_required` in its `INFO`): the client
+  sends no `CONNECT`, so no credentials cross the wire in cleartext, and
+  fails with `NATS server requires TLS ...`. By decision TLS is only for
+  NATS traffic leaving the host: connect to a server on the same host, or
+  through an SSH tunnel to one.
 - **A subject outside the user's permissions** (`-ERR 'Permissions
-  Violation ...'`): the client reports it as a permissions problem and
-  treats the connection as failed, as it does any server error.
+  Violation for ...'`, naming the subject): NATS refuses that one publish
+  or subscription and keeps the connection, so the client logs the line as
+  a permissions problem and carries on. Every other server error ends the
+  connection.
 
 ## Restarting
 

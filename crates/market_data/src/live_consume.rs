@@ -107,9 +107,9 @@ impl NatsClient {
             payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
         };
         let info = client.read_info_line()?;
-        let auth_required = nats_auth::info_requires_auth(&info).map_err(|error| anyhow!(error))?;
+        let server = nats_auth::read_server_info(&info).map_err(|error| anyhow!(error))?;
         client.write_line(&nats_auth::connect_line(client_name, auth.as_ref()))?;
-        if auth.is_some() || auth_required {
+        if auth.is_some() || server.auth_required {
             client.await_connect_accepted()?;
         }
         for (index, subject) in subjects.iter().enumerate() {
@@ -280,6 +280,11 @@ impl NatsClient {
                 return Ok(Some(message));
             }
             if line.starts_with("-ERR") {
+                // A refused publish or subscription leaves the connection up.
+                if nats_auth::is_permissions_violation(line) {
+                    eprintln!("{}", nats_auth::server_error_message(line));
+                    continue;
+                }
                 bail!(nats_auth::server_error_message(line));
             }
         }
@@ -477,6 +482,11 @@ pub(crate) fn answer_server(
         if line == "PING" {
             writer.write_all(b"PONG\r\n")?;
         } else if line.starts_with("-ERR") {
+            // A refused publish leaves the connection up: log it and go on.
+            if nats_auth::is_permissions_violation(line) {
+                eprintln!("{}", nats_auth::server_error_message(line));
+                continue;
+            }
             return Err(Error::other(nats_auth::server_error_message(line)));
         } else if !(line == "PONG" || line == "+OK" || line.starts_with("INFO ")) {
             return Err(Error::new(
@@ -1355,6 +1365,22 @@ mod answer_server_tests {
         assert_eq!(&answers, b"PONG\r\nPONG\r\n");
     }
 
+    /// A permissions violation refuses one publish and leaves the
+    /// connection up, so a publisher answering the server logs it and keeps
+    /// going; the next ping is still answered.
+    #[test]
+    fn a_permissions_violation_does_not_end_a_publishing_connection() {
+        let (mut reader, mut writer, mut server) = connected();
+        server
+            .write_all(b"-ERR 'Permissions Violation for Publish to \"md.x\"'\r\nPING\r\n")
+            .unwrap();
+        settle();
+        answer_server(&mut reader, &mut writer).unwrap();
+        let mut reply = [0_u8; 6];
+        server.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"PONG\r\n");
+    }
+
     #[test]
     fn a_server_error_or_close_is_an_error() {
         let (mut reader, mut writer, mut server) = connected();
@@ -1573,6 +1599,30 @@ mod busy_poll_tests {
         drop(server);
         let error = poll(&mut client).unwrap_err();
         assert!(error.to_string().contains("closed"), "{error:#}");
+    }
+
+    /// A permissions violation refuses one subscription or publish and
+    /// leaves the connection up, so the client logs it and reads on; any
+    /// other server error ends the connection.
+    #[test]
+    fn a_permissions_violation_is_logged_and_the_connection_kept() {
+        let (mut client, mut server) = connected();
+        server
+            .write_all(
+                b"-ERR 'Permissions Violation for Subscription to \"strategy.x.control\"'\r\n\
+                  MSG md.a 1 2\r\nhi\r\n",
+            )
+            .unwrap();
+        let message = poll(&mut client)
+            .unwrap()
+            .expect("the next message arrives");
+        assert_eq!(message.payload, b"hi");
+
+        server
+            .write_all(b"-ERR 'Authorization Violation'\r\n")
+            .unwrap();
+        let error = poll(&mut client).unwrap_err();
+        assert!(error.to_string().contains("authentication"), "{error:#}");
     }
 }
 

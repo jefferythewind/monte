@@ -360,7 +360,8 @@ fn connect_nats(
     let mut reader = BufReader::new(stream);
     let mut info = String::new();
     reader.read_line(&mut info)?;
-    nats_auth::info_requires_auth(&info).map_err(std::io::Error::other)?;
+    // A server that requires TLS gets no CONNECT, so no credentials.
+    nats_auth::read_server_info(&info).map_err(std::io::Error::other)?;
     write!(
         writer,
         "{}\r\nPING\r\n",

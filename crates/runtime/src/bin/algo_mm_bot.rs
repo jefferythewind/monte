@@ -442,7 +442,9 @@ enum CliMode {
     Live(ShadowLiveSettings),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// `Debug` is written out to redact `nats_addr`, which carries the NATS
+/// credentials.
+#[derive(Clone, Default, PartialEq, Eq)]
 struct ShadowLiveSettings {
     nats_label: String,
     nats_addr: String,
@@ -457,6 +459,24 @@ struct ShadowLiveSettings {
     busy_poll: bool,
     /// `--pin-cpu`: the CPU the loop's thread runs on.
     pin_cpu: Option<usize>,
+}
+
+impl fmt::Debug for ShadowLiveSettings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ShadowLiveSettings")
+            .field("nats_label", &self.nats_label)
+            .field("nats_addr", &redact_nats_url(&self.nats_addr))
+            .field("subjects", &self.subjects)
+            .field("max_messages", &self.max_messages)
+            .field("status_every_messages", &self.status_every_messages)
+            .field("strategy_status_subject", &self.strategy_status_subject)
+            .field("strategy_control_subject", &self.strategy_control_subject)
+            .field("initial_strategy_mode", &self.initial_strategy_mode)
+            .field("busy_poll", &self.busy_poll)
+            .field("pin_cpu", &self.pin_cpu)
+            .finish()
+    }
 }
 
 fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
@@ -2295,6 +2315,21 @@ mod tests {
                 prod_strategy_id: 0,
             }
         );
+    }
+
+    /// The settings hold the address with its credentials, for `CONNECT`;
+    /// their label and their `Debug` carry neither password nor token.
+    #[test]
+    fn nats_credentials_never_show_in_the_settings_label_or_debug() {
+        let settings = ShadowLiveSettings {
+            nats_label: redact_nats_url("nats://bot:s3cret@127.0.0.1:4222"),
+            nats_addr: nats_addr_from_url("nats://bot:s3cret@127.0.0.1:4222").unwrap(),
+            ..ShadowLiveSettings::default()
+        };
+        assert_eq!(settings.nats_addr, "bot:s3cret@127.0.0.1:4222");
+        assert_eq!(settings.nats_label, "nats://bot:***@127.0.0.1:4222");
+        let debug = format!("{settings:?}");
+        assert!(!debug.contains("s3cret"), "{debug}");
     }
 
     #[test]
