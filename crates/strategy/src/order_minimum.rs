@@ -47,30 +47,67 @@ impl OrderMinimumNotice {
     }
 }
 
-/// Whether an order of `quantity` at `price` is worth less than `rules`'
-/// minimum. `None` when there is no minimum or nothing to value.
-fn below_minimum(rules: &OrderSizeRules, quantity: f64, price: f64) -> Option<bool> {
-    (rules.min_notional > 0.0 && quantity > 0.0 && price.is_finite() && price > 0.0)
-        .then(|| !rules.meets_minimum(quantity, price))
+/// How far under its fair value an order is valued: about where a bid rests,
+/// since a bid is the side of a quote that is worth the least.
+const BID_MARGIN: f64 = 0.01;
+/// The headroom over the minimum an order needs to count as worth it again,
+/// so a price sitting at the minimum does not report a crossing every cycle.
+const RECOVERY_MARGIN: f64 = 0.01;
+
+/// Whether an order of `quantity` valued at `price` is worth less than
+/// `rules`' minimum, given whether it was last time: a below order counts as
+/// recovered only with [`RECOVERY_MARGIN`] to spare. `None` when there is
+/// nothing to value.
+fn below_minimum(rules: &OrderSizeRules, quantity: f64, price: f64, was_below: bool) -> Option<bool> {
+    if !(price.is_finite() && price > 0.0) {
+        return None;
+    }
+    let value = quantity * price;
+    Some(if was_below {
+        value < rules.min_notional * (1.0 + RECOVERY_MARGIN)
+    } else {
+        value < rules.min_notional
+    })
+}
+
+fn valid_number(fair_values: &BTreeMap<SignalId, SignalSnapshot>, id: &SignalId) -> Option<f64> {
+    match fair_values.get(id) {
+        Some(SignalSnapshot {
+            value: SignalValue::Number(value),
+            is_valid: true,
+        }) => Some(*value),
+        _ => None,
+    }
 }
 
 /// A notice for each Actor whose configured order crossed its venue's minimum
-/// since the last call, valued at its fair value in `fair_values`. An Actor
-/// with no valid fair value keeps its last state.
+/// since the last call. The order is valued [`BID_MARGIN`] under the lower of
+/// its fair value and any bid-side fair value in `fair_values`, about where a
+/// bid rests: the Actor checks the minimum at each order's own price, so
+/// valuing at the fair value itself would miss a bid dropped just under it. An
+/// Actor with no valid fair value keeps its last state.
 pub(crate) fn order_minimum_notices(
     actors: &mut [ActorSlot],
     fair_values: &BTreeMap<SignalId, SignalSnapshot>,
 ) -> Vec<OrderMinimumNotice> {
     let mut notices = Vec::new();
     for slot in actors {
-        let Some(SignalSnapshot {
-            value: SignalValue::Number(price),
-            is_valid: true,
-        }) = fair_values.get(&slot.valuation)
-        else {
+        // The cheap tests first: most venues set no minimum.
+        if !(slot.order_rules.min_notional > 0.0 && slot.order_quantity > 0.0) {
+            continue;
+        }
+        let Some(fair_value) = valid_number(fair_values, &slot.valuation) else {
             continue;
         };
-        let Some(below) = below_minimum(&slot.order_rules, slot.order_quantity, *price) else {
+        let bid_fair_value = slot
+            .bid_valuation
+            .as_ref()
+            .and_then(|id| valid_number(fair_values, id))
+            .unwrap_or(fair_value);
+        let price = fair_value.min(bid_fair_value) * (1.0 - BID_MARGIN);
+        let Some(below) =
+            below_minimum(&slot.order_rules, slot.order_quantity, price, slot.below_minimum)
+        else {
             continue;
         };
         if below != slot.below_minimum {
@@ -79,7 +116,7 @@ pub(crate) fn order_minimum_notices(
                 actor_id: slot.actor.id().clone(),
                 instrument: slot.instrument.clone(),
                 quantity: slot.order_quantity,
-                price: *price,
+                price,
                 min_notional: slot.order_rules.min_notional,
                 below,
             });
@@ -92,20 +129,21 @@ pub(crate) fn order_minimum_notices(
 mod tests {
     use super::*;
 
-    const KURU2_MON: OrderSizeRules = OrderSizeRules {
+    const MIN_10: OrderSizeRules = OrderSizeRules {
         size_units: None,
         min_notional: 10.0,
         min_quantity: 0.0,
     };
 
     #[test]
-    fn a_minimum_is_crossed_only_by_the_order_value() {
-        // 800 MON was worth $10.72 at $0.0134 and $8.24 at $0.0103.
-        assert_eq!(below_minimum(&KURU2_MON, 800.0, 0.0134), Some(false));
-        assert_eq!(below_minimum(&KURU2_MON, 800.0, 0.0103), Some(true));
-        assert_eq!(below_minimum(&KURU2_MON, 1_200.0, 0.0103), Some(false));
-        assert_eq!(below_minimum(&OrderSizeRules::default(), 800.0, 0.0103), None);
-        assert_eq!(below_minimum(&KURU2_MON, 800.0, f64::NAN), None);
+    fn a_minimum_is_crossed_by_the_order_value_and_recovered_with_headroom() {
+        // 1,000 units against a 10 minimum: 11 at 0.011, 9 at 0.009.
+        assert_eq!(below_minimum(&MIN_10, 1_000.0, 0.011, false), Some(false));
+        assert_eq!(below_minimum(&MIN_10, 1_000.0, 0.009, false), Some(true));
+        // Back at exactly the minimum is not yet recovered; 1% over is.
+        assert_eq!(below_minimum(&MIN_10, 1_000.0, 0.010, true), Some(true));
+        assert_eq!(below_minimum(&MIN_10, 1_000.0, 0.0101, true), Some(false));
+        assert_eq!(below_minimum(&MIN_10, 1_000.0, f64::NAN, false), None);
     }
 
     struct Idle(ActorId);
@@ -132,16 +170,17 @@ mod tests {
     fn an_actor_is_reported_once_when_its_order_falls_under_the_minimum_and_once_when_it_recovers()
     {
         let fair_value = SignalId::from("PriceForNotional:fv");
-        let mut actors = vec![
+        let bid_fair_value = SignalId::from("PriceForNotional:bid");
+        let slot = |id: &str| {
             ActorSlot::new(
-                Box::new(Idle(ActorId::from("Quoter:q1"))),
+                Box::new(Idle(ActorId::from(id))),
                 fair_value.clone(),
-                "KURU2.MONUSDC",
+                "VENUE.BASEQUOTE",
                 0.000_001,
             )
-            .with_order_rules(KURU2_MON)
-            .with_order_quantity(800.0),
-        ];
+            .with_order_rules(MIN_10)
+            .with_order_quantity(1_000.0)
+        };
         let at = |price: f64, is_valid: bool| {
             BTreeMap::from([(
                 fair_value.clone(),
@@ -151,27 +190,44 @@ mod tests {
                 },
             )])
         };
+        let mut actors = vec![slot("Quoter:q1")];
 
-        assert!(order_minimum_notices(&mut actors, &at(0.0134, true)).is_empty());
-        let notices = order_minimum_notices(&mut actors, &at(0.0103, true));
+        assert!(order_minimum_notices(&mut actors, &at(0.0110, true)).is_empty());
+        // Worth 10.1 at fair value, but a bid 1% under it is worth 9.999:
+        // reported, since the Actor drops that bid.
+        let notices = order_minimum_notices(&mut actors, &at(0.0101, true));
         assert_eq!(notices.len(), 1);
         assert!(notices[0].below);
-        assert!(order_minimum_notices(&mut actors, &at(0.0102, true)).is_empty());
+        assert!(order_minimum_notices(&mut actors, &at(0.0100, true)).is_empty());
         // An invalid fair value says nothing either way.
         assert!(order_minimum_notices(&mut actors, &at(0.0200, false)).is_empty());
-        let notices = order_minimum_notices(&mut actors, &at(0.0130, true));
+        // Hysteresis: 10.098 at the bid is over the minimum but not by 1%.
+        assert!(order_minimum_notices(&mut actors, &at(0.0102, true)).is_empty());
+        let notices = order_minimum_notices(&mut actors, &at(0.0103, true));
         assert_eq!(notices.len(), 1);
         assert!(!notices[0].below);
-        // An Actor with no configured quantity, or a venue with no minimum, is
-        // never reported.
+
+        // A lower bid-side fair value is where the bid rests.
+        let mut sided = vec![slot("Quoter:q2").with_side_valuations(Some(bid_fair_value.clone()), None)];
+        let mut values = at(0.0110, true);
+        values.insert(
+            bid_fair_value.clone(),
+            SignalSnapshot {
+                value: SignalValue::Number(0.0095),
+                is_valid: true,
+            },
+        );
+        assert!(order_minimum_notices(&mut sided, &values)[0].below);
+
+        // An Actor with no configured quantity is never reported.
         let mut no_quantity = vec![
             ActorSlot::new(
-                Box::new(Idle(ActorId::from("Quoter:q2"))),
+                Box::new(Idle(ActorId::from("Quoter:q3"))),
                 fair_value.clone(),
-                "KURU2.MONUSDC",
+                "VENUE.BASEQUOTE",
                 0.000_001,
             )
-            .with_order_rules(KURU2_MON),
+            .with_order_rules(MIN_10),
         ];
         assert!(order_minimum_notices(&mut no_quantity, &at(0.0001, true)).is_empty());
     }
@@ -180,21 +236,21 @@ mod tests {
     fn the_message_names_the_order_value_and_the_minimum() {
         let notice = OrderMinimumNotice {
             actor_id: ActorId::from("Quoter:q1"),
-            instrument: InstrumentId::from("KURU2.MONUSDC"),
-            quantity: 800.0,
-            price: 0.0103,
+            instrument: InstrumentId::from("VENUE.BASEQUOTE"),
+            quantity: 1_000.0,
+            price: 0.009,
             min_notional: 10.0,
             below: true,
         };
         assert_eq!(
             notice.message(),
-            "Quoter:q1: an order of 800 KURU2.MONUSDC at 0.0103 is worth 8.2400, under the venue's \
+            "Quoter:q1: an order of 1000 VENUE.BASEQUOTE at 0.009 is worth 9.0000, under the venue's \
              minimum of 10; the Actor sends no order until the price rises or its quantity is raised"
         );
-        let back = OrderMinimumNotice { below: false, price: 0.0134, ..notice };
+        let back = OrderMinimumNotice { below: false, price: 0.011, ..notice };
         assert_eq!(
             back.message(),
-            "Quoter:q1: an order of 800 KURU2.MONUSDC at 0.0134 is worth 10.7200, at least the \
+            "Quoter:q1: an order of 1000 VENUE.BASEQUOTE at 0.011 is worth 11.0000, at least the \
              venue's minimum of 10 again"
         );
     }

@@ -54,7 +54,9 @@ pub struct StrategyEngine {
     /// The fair values a market data cycle reads, refreshed in place each
     /// cycle by `with_fair_values` rather than collected into a new map. Its
     /// ids never change, so after the first cycle refreshing allocates
-    /// nothing. Read only through `with_fair_values`.
+    /// nothing. Read only through `with_fair_values`, and by
+    /// `take_order_minimum_notices`, which wants the last market data cycle's
+    /// values and runs only after one (they are as old as that cycle).
     pub(crate) fair_values_scratch: BTreeMap<SignalId, SignalSnapshot>,
     #[cfg(feature = "profiling")]
     pub(crate) profile: StrategyEngineProfile,

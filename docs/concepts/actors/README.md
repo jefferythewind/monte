@@ -195,11 +195,13 @@ quantity fails the strategy's build: it is never rounded.
 
 The minimum value can only be checked against a price, so a `quantity` that
 was worth enough can fall under it when the price drops, and the actor then
-sends nothing for as long as that lasts. The live loop says so: when an
-actor's configured order, valued at its fair value, becomes worth less than
-the venue's minimum, it prints and logs a warning to the strategy log naming
-the order's value and the minimum, and an info line when it is worth the
-minimum again.
+sends nothing for as long as that lasts. The live loop says so after each
+cycle: when an actor's configured order becomes worth less than the venue's
+minimum, it prints and logs a warning to the strategy log naming the order's
+value and the minimum, and an info line when it is worth the minimum again.
+The order is valued 1% under the lower of its fair value and any bid-side
+fair value, about where a bid rests, and counts as recovered only with 1% to
+spare, so a price at the minimum does not log a line every cycle.
 
 ## When Actors Reevaluate
 

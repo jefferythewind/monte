@@ -1193,12 +1193,6 @@ impl ShadowRuntime {
             "shadow-live",
             now,
         );
-        log_order_minimum_notices(
-            &mut self.runner.engine,
-            &mut self.strategy_log,
-            "shadow-live",
-            now,
-        );
         for change in feed_cross_changes(&self.runner.engine, &crossed_before, envelope) {
             println!("shadow-live {}", change.message());
             self.status_dirty = true;
@@ -1377,6 +1371,15 @@ impl ShadowRuntime {
     fn record_market_cycles(&mut self, cycles: &[StrategyEngineCycle]) {
         if market_cycles_change_order_state(cycles) {
             self.status_dirty = true;
+        }
+        // After every cycle, whether a packet or a timer ran it, and only then.
+        if !cycles.is_empty() {
+            log_order_minimum_notices(
+                &mut self.runner.engine,
+                &mut self.strategy_log,
+                "shadow-live",
+                now_timestamp_ns(),
+            );
         }
         for cycle in cycles {
             record_action_diagnostics(&mut self.action_diagnostics, &cycle.action_records);
