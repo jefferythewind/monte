@@ -350,9 +350,10 @@ Recovery:
   How long it waits depends on the feed:
   - **A feed that gets a whole book every minute: 130 s**
     (`MINUTE_BOOK_RESEED_TIMEOUT_NS`): order-by-order venues, whose recorder
-    publishes a snapshot as it starts and then at each minute boundary, and
-    Binance, Kraken, and Bybit, whose recorders publish a minute image
-    (`SourceExchange::instrument_gets_minute_books`). An order-keyed book is
+    publishes a snapshot as it starts and then at each minute boundary;
+    Binance, Kraken, and Bybit, whose recorders publish a minute image; and
+    Hyperliquid and HelloTrade, which send a whole book as every book
+    message (`SourceExchange::instrument_gets_minute_books`). An order-keyed book is
     repaired by nothing else, so releasing sooner would quote a book known
     to be wrong for up to a minute. It waits through two minute boundaries,
     covering one lost snapshot, plus 10 s for a recorder's lag behind its

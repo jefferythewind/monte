@@ -71,11 +71,6 @@ pub(super) struct FeedSequences {
     pub(super) errors: Vec<String>,
     /// Feeds already reported for a venue book snapshot they cannot have.
     unexpected_snapshots: BTreeSet<InstrumentId>,
-    /// A packet whose every update [`without_seeded_recorder_snapshots`]
-    /// dropped, the first being its recorder's snapshot of a seeded feed:
-    /// what the feed's age check reads instead. Taken by
-    /// [`Self::take_dropped_for_age`] after every packet.
-    dropped_for_age: Option<MarketDataPacket>,
     /// Set when a hold is released, until the loop runs the strategy cycle
     /// that prices against the feed again.
     pub(super) release_cycle_due: bool,
@@ -168,6 +163,9 @@ impl FeedSequences {
             false => "",
         };
         if missing == 0 {
+            // The previous session's gaps are about a stream that has ended;
+            // only the new session's snapshot decides when this feed is good.
+            tracked.hold_until_ns = None;
             return Some(FeedHold {
                 message: format!(
                     "feed {instrument} began publisher_session_id {}{}; cancelling open \
@@ -276,11 +274,12 @@ impl FeedSequences {
             let still_held =
                 tracked.hold_until_ns.is_some() || tracked.reseed_deadline_ns.is_some();
             let released_now = !still_held && market_data.set_feed_gapped(instrument, false);
-            if reseed_ran_out {
-                let after = match (released_now, still_held) {
-                    (true, _) => ", so it prices on its old book and the new session's updates",
-                    (false, true) => "; it stays held for lost messages",
-                    (false, false) => "",
+            // A feed that changed session before it was seeded was never held,
+            // and has nothing to report when it stops waiting.
+            if reseed_ran_out && (released_now || still_held) {
+                let after = match released_now {
+                    true => ", so it prices on its old book and the new session's updates",
+                    false => "; it stays held for lost messages",
                 };
                 self.errors.push(format!(
                     "feed {instrument} got no book snapshot from publisher_session_id {} \
@@ -335,15 +334,21 @@ pub(super) fn report_feed_errors(
     true
 }
 
-impl FeedSequences {
-    /// What the age check reads for a packet the snapshot filter dropped
-    /// whole: its recorder's snapshot, which says how old the feed's data is
-    /// though the book does not need it. `None` for every other packet, and
-    /// for one dropped as a snapshot not from its recorder, which says
-    /// nothing true about the feed's age.
-    pub(super) fn take_dropped_for_age(&mut self) -> Option<MarketDataPacket> {
-        self.dropped_for_age.take()
-    }
+/// Whether `packet` is one [`without_seeded_recorder_snapshots`] will drop
+/// as not from its recorder: a venue book snapshot on a seeded
+/// order-by-order feed. The age check skips it, since it says nothing true
+/// about the feed's age. A packet that does not open with a book snapshot,
+/// which is nearly every one, is answered by one match; a venue snapshot of
+/// a level venue by its name, without a feed lookup.
+pub(super) fn is_unexpected_snapshot(
+    packet: &MarketDataPacket,
+    market_data: &MarketDataEngine,
+) -> bool {
+    let first = &packet.updates()[0];
+    first.as_book_snapshot().is_some()
+        && !first.is_recorder_book_snapshot()
+        && SourceExchange::instrument_is_order_by_order(first.instrument())
+        && market_data.feed_is_seeded_order_by_order(first.instrument())
 }
 
 /// Drop recorders' book snapshots for feeds that are already seeded; `None` if
@@ -410,17 +415,11 @@ pub(super) fn without_seeded_recorder_snapshots(
         return Some(packet);
     }
     let mut kept = Vec::with_capacity(packet.updates().len());
-    let mut first_dropped = None;
-    for (index, update) in packet.into_updates().into_iter().enumerate() {
+    for update in packet.into_updates() {
         if update.as_book_snapshot().is_some() {
             match snapshot_action(&update, sequences) {
                 SnapshotAction::Apply => {}
-                SnapshotAction::Drop => {
-                    if index == 0 {
-                        first_dropped = Some(update);
-                    }
-                    continue;
-                }
+                SnapshotAction::Drop => continue,
                 SnapshotAction::Reseed => {
                     let instrument = update.instrument().clone();
                     sequences.reseeding.remove(&instrument);
@@ -442,11 +441,7 @@ pub(super) fn without_seeded_recorder_snapshots(
         }
         kept.push(update);
     }
-    if kept.is_empty() {
-        sequences.dropped_for_age = first_dropped.map(MarketDataPacket::single);
-        return None;
-    }
-    Some(MarketDataPacket::new(kept))
+    (!kept.is_empty()).then(|| MarketDataPacket::new(kept))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -64,7 +64,9 @@ mod strategy_control;
 #[path = "algo_mm_bot/worker_live.rs"]
 mod worker_live;
 
-use feed_sequences::{FeedSequences, report_feed_errors, without_seeded_recorder_snapshots};
+use feed_sequences::{
+    FeedSequences, is_unexpected_snapshot, report_feed_errors, without_seeded_recorder_snapshots,
+};
 use feed_silence::FeedSilence;
 #[cfg(test)]
 use feed_sequences::{MINUTE_BOOK_RESEED_TIMEOUT_NS, SESSION_RESEED_TIMEOUT_NS};
@@ -1234,6 +1236,29 @@ impl ShadowRuntime {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
+        // Marked before the packet is applied, and before the snapshot filter
+        // reads the feed's validity, so data the strategy cannot trust never
+        // prices an order, and recovering releases the hold in the same cycle.
+        // A snapshot the filter drops as not from its recorder says nothing
+        // true about the feed's age, so it is left out.
+        if !is_unexpected_snapshot(&packet, &self.runner.engine.market_data)
+            && let Some(hold) =
+                update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
+            && let Some(trigger) = report_feed_hold(
+                &hold,
+                "shadow-live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            )
+        {
+            cycles.push(
+                self.runner
+                    .cancel_all_for_invalid_feed(now, trigger)
+                    .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
+            );
+        }
+        let crossed_before = self.runner.engine.crossed_feeds().clone();
         let packet = without_seeded_recorder_snapshots(
             packet,
             &self.runner.engine.market_data,
@@ -1260,28 +1285,6 @@ impl ShadowRuntime {
             &mut self.status_dirty,
             now,
         );
-        // Age reads only what the filter kept, or its recorder's snapshot of
-        // a seeded feed it dropped whole: a snapshot dropped as not from its
-        // recorder must not mark the feed fresh or stale.
-        let dropped = self.feed_sequences.take_dropped_for_age();
-        if let Some(aged) = packet.as_ref().or(dropped.as_ref())
-            && let Some(hold) =
-                update_feed_age(&mut self.runner.engine.market_data, aged, envelope, now)
-            && let Some(trigger) = report_feed_hold(
-                &hold,
-                "shadow-live",
-                &mut self.strategy_log,
-                &mut self.status_dirty,
-                now,
-            )
-        {
-            cycles.push(
-                self.runner
-                    .cancel_all_for_invalid_feed(now, trigger)
-                    .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
-            );
-        }
-        let crossed_before = self.runner.engine.crossed_feeds().clone();
         if let Some(packet) = packet {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
@@ -2623,8 +2626,8 @@ mod tests {
     /// A session change whose book snapshot was lost on the way, as a level
     /// venue's one snapshot on subscribe can be, does not hold the feed for
     /// ever: after `SESSION_RESEED_TIMEOUT_NS` it is released on the loop's
-    /// own clock, as a gap's hold is, with an error saying so. A snapshot
-    /// that comes later still re-seeds it.
+    /// own clock, as a gap's hold is, with an error saying so. It stops
+    /// re-seeding, so a snapshot that comes later is dropped, not a re-seed.
     #[test]
     fn a_session_change_whose_snapshot_was_lost_is_released_after_the_timeout() {
         let mut market_data = gap_test_engine();
@@ -3333,6 +3336,55 @@ mod tests {
         assert!(!runtime.runner.engine.market_data.feed_is_crossed(&kuru2_id));
         assert!(runtime.runner.engine.feeds_valid());
         assert!(submits(&cycles) > 0, "the strategy quotes again");
+    }
+
+    /// A seeded order-by-order feed that went stale is marked fresh by its
+    /// recorder's next minute snapshot before the snapshot filter looks, so
+    /// the filter sees a valid feed and drops the snapshot, as on main,
+    /// rather than letting it replace the book.
+    #[test]
+    fn a_stale_feed_recovering_on_its_minute_snapshot_keeps_its_book() {
+        let kuru2_id = InstrumentId::from("KURU2.XAUT0USDC");
+        let (mut runtime, start_ns, kuru2) = quoting_runtime_for_session_tests();
+        let now = start_ns + 60_000_000_000;
+        // A minute-old update: stale.
+        runtime
+            .on_envelope(kuru2("session-1", 2, Some(2400.0), start_ns), now)
+            .unwrap();
+        assert!(runtime.runner.engine.market_data.feed_is_stale(&kuru2_id));
+        // Its recorder's fresh minute snapshot, of a different book.
+        runtime
+            .on_envelope(kuru2("session-1", 3, Some(1000.0), now), now)
+            .unwrap();
+        assert!(!runtime.runner.engine.market_data.feed_is_stale(&kuru2_id));
+        assert!(runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        assert_eq!(kuru2_best_bid(&runtime), 2400.0, "the snapshot was dropped");
+    }
+
+    /// A gap's hold from the previous session is about a stream that has
+    /// ended: a new session from sequence 0 replaces it with its own wait,
+    /// so the new session's snapshot releases the feed at once.
+    #[test]
+    fn a_new_session_drops_the_previous_sessions_gap_hold() {
+        let kuru2_id = InstrumentId::from("KURU2.XAUT0USDC");
+        let (mut runtime, start_ns, kuru2) = quoting_runtime_for_session_tests();
+        // The old session skips a sequence: a 10 s gap hold.
+        runtime
+            .on_envelope(kuru2("session-1", 5, None, start_ns), start_ns + 1_000)
+            .unwrap();
+        assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        // A restart and its snapshot, well inside those 10 s.
+        runtime
+            .on_envelope(kuru2("session-2", 0, None, start_ns), start_ns + 2_000)
+            .unwrap();
+        runtime
+            .on_envelope(
+                kuru2("session-2", 1, Some(2402.0), start_ns),
+                start_ns + 3_000,
+            )
+            .unwrap();
+        assert!(runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
+        assert_eq!(kuru2_best_bid(&runtime), 2402.0);
     }
 
     /// A recorder that restarts begins a new session from zero: the feed is

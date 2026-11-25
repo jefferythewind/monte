@@ -816,9 +816,29 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        // Marked before the packet is applied, so data the strategy cannot
-        // trust never prices an order, and recovering releases the hold in the
-        // same cycle.
+        // Marked before the packet is applied, and before the snapshot filter
+        // reads the feed's validity, so data the strategy cannot trust never
+        // prices an order, and recovering releases the hold in the same cycle.
+        // A snapshot the filter drops as not from its recorder says nothing
+        // true about the feed's age, so it is left out.
+        if !is_unexpected_snapshot(&packet, &self.runner.engine.market_data)
+            && let Some(hold) =
+                update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
+            && let Some(trigger) = report_feed_hold(
+                &hold,
+                "live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            )
+        {
+            cycles.push(
+                self.runner
+                    .cancel_all_for_invalid_feed(now, trigger)
+                    .map_err(|error| CliError::Live(format!("{error:?}")))?,
+            );
+        }
+        let crossed_before = self.runner.engine.crossed_feeds().clone();
         let packet = without_seeded_recorder_snapshots(
             packet,
             &self.runner.engine.market_data,
@@ -845,28 +865,6 @@ impl<V: LiveVenue> LiveRuntime<V> {
             &mut self.status_dirty,
             now,
         );
-        // Age reads only what the filter kept, or its recorder's snapshot of
-        // a seeded feed it dropped whole: a snapshot dropped as not from its
-        // recorder must not mark the feed fresh or stale.
-        let dropped = self.feed_sequences.take_dropped_for_age();
-        if let Some(aged) = packet.as_ref().or(dropped.as_ref())
-            && let Some(hold) =
-                update_feed_age(&mut self.runner.engine.market_data, aged, envelope, now)
-            && let Some(trigger) = report_feed_hold(
-                &hold,
-                "live",
-                &mut self.strategy_log,
-                &mut self.status_dirty,
-                now,
-            )
-        {
-            cycles.push(
-                self.runner
-                    .cancel_all_for_invalid_feed(now, trigger)
-                    .map_err(|error| CliError::Live(format!("{error:?}")))?,
-            );
-        }
-        let crossed_before = self.runner.engine.crossed_feeds().clone();
         if let Some(packet) = packet {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
