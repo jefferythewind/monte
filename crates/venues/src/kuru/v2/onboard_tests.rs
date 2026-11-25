@@ -80,7 +80,7 @@ fn the_delegation_matches_the_sdk_authorization() {
 fn the_owner_key_cannot_be_its_own_trading_key() {
     let error = Onboarding::new(
         "http://127.0.0.1:1",
-        Some("http://relay".into()),
+        Some("http://127.0.0.1:1".into()),
         Some(143),
         &key(1),
         &key(1),

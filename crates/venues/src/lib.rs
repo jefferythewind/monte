@@ -15,6 +15,7 @@ mod market_rest;
 pub mod okx;
 pub mod perpl;
 mod resting_at_startup;
+pub mod secure_url;
 pub mod strategy_key;
 mod units;
 pub mod wallet_balances;

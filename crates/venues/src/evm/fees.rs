@@ -12,6 +12,7 @@
 
 use super::EvmError;
 use super::rpc::JsonRpc;
+use crate::secure_url::require_secure_url;
 use serde_json::json;
 use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,16 +27,20 @@ pub const MAX_PRIORITY_FEE_PER_GAS_WEI: &str = "MAX_PRIORITY_FEE_PER_GAS_WEI";
 const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 
 /// The RPC endpoint from `RPC_URL`, or the venue's old `<venue>_RPC_URL`.
+/// It must be `https://` or `wss://`, or plain only to a loopback host (see
+/// `crate::secure_url`).
 pub fn rpc_url_from_env(venue: &str) -> Result<String, EvmError> {
     rpc_url(venue, &process_env)
 }
 
 fn rpc_url(venue: &str, lookup: &Lookup) -> Result<String, EvmError> {
-    var(RPC_URL, venue, lookup)?.ok_or_else(|| {
+    let url = var(RPC_URL, venue, lookup)?.ok_or_else(|| {
         EvmError::new(format!(
             "{RPC_URL} is not set; add it to the --secrets-env file"
         ))
-    })
+    })?;
+    require_secure_url(RPC_URL, &url).map_err(EvmError::new)?;
+    Ok(url)
 }
 
 /// Fee caps a strategy fixes; an unset cap follows the network gas price.
@@ -280,13 +285,18 @@ mod tests {
             FeeCaps::from_lookup("Kuru", &env(&[])).unwrap(),
             FeeCaps::default()
         );
-        let old = env(&[("KURU_RPC_URL", "http://old")]);
-        assert_eq!(rpc_url("Kuru", &old).unwrap(), "http://old");
-        let both = env(&[("RPC_URL", "http://a"), ("KURU_RPC_URL", "http://a")]);
-        assert_eq!(rpc_url("Kuru", &both).unwrap(), "http://a");
-        let differ = env(&[("RPC_URL", "http://new"), ("KURU_RPC_URL", "http://old")]);
+        let old = env(&[("KURU_RPC_URL", "https://old")]);
+        assert_eq!(rpc_url("Kuru", &old).unwrap(), "https://old");
+        let both = env(&[("RPC_URL", "https://a"), ("KURU_RPC_URL", "https://a")]);
+        assert_eq!(rpc_url("Kuru", &both).unwrap(), "https://a");
+        let differ = env(&[("RPC_URL", "https://new"), ("KURU_RPC_URL", "https://old")]);
         let error = rpc_url("Kuru", &differ).unwrap_err().to_string();
         assert!(error.contains("both set and differ"), "{error}");
+        let local = env(&[("RPC_URL", "http://127.0.0.1:8545")]);
+        assert_eq!(rpc_url("Kuru", &local).unwrap(), "http://127.0.0.1:8545");
+        let plain = env(&[("RPC_URL", "http://rpc.example.com")]);
+        let error = rpc_url("Kuru", &plain).unwrap_err().to_string();
+        assert!(error.contains("non-loopback"), "{error}");
 
         let mixed = env(&[
             ("MAX_FEE_PER_GAS_WEI", "100"),

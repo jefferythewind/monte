@@ -163,6 +163,11 @@ the same on every venue:
 
 - An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a
   HelloTrade strategy only the key.
+- `RPC_URL` (and Kuru2's `KURU_RELAY_URL`) must be `https://` or `wss://`.
+  Plain `http://` or `ws://` is accepted only to a loopback host
+  (`127.0.0.0/8`, `::1`, `localhost`), such as a local node or an SSH tunnel;
+  anything else is a startup error. Over plain HTTP anyone on the path could
+  forge gas prices, receipts, nonces, and Relay responses.
 - Fees: Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`.
   - Neither set: pay the network gas price (`eth_gasPrice`, refreshed every
     second).

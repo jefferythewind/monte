@@ -93,7 +93,7 @@ In `secrets.env`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | `relay` only. Extra trading keys for the same account, comma-separated, each onboarded like the first. Each adds one call in flight; useful up to about the number of order groups the strategy updates independently. |
-| `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. |
+| `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. Must be `https://`, or `http://` only to a loopback host, like `RPC_URL` (see [Secrets](../live-strategies.md#secrets)). |
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid. |
 | `KURU_CHAIN_ID` | From the RPC (`eth_chainId`) | Chain to sign for; also picks the Relay URL and Kuru deployment. |
 | `KURU_RECEIPT_POLL_LIMIT` | 256 | Most pending receipts polled per round. |

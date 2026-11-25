@@ -13,6 +13,7 @@
 use crate::evm::EvmError;
 use crate::evm::eip712::personal_message_digest;
 use crate::evm::signer::EvmLocalSigner;
+use crate::secure_url::require_secure_url;
 use serde_json::{Value, json};
 use std::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -28,9 +29,12 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 /// its expiry.
 const TOKEN_RENEW_MARGIN: Duration = Duration::from_secs(120);
 
-/// Relay's base URL: `KURU_RELAY_URL`, else the one for `chain_id`.
+/// Relay's base URL: `KURU_RELAY_URL`, else the one for `chain_id`. A
+/// configured one must be `https://`, or `http://` only to a loopback host
+/// (see `crate::secure_url`).
 pub(crate) fn base_url(configured: Option<String>, chain_id: u64) -> Result<String, String> {
     if let Some(url) = configured.filter(|url| !url.trim().is_empty()) {
+        require_secure_url("KURU_RELAY_URL", &url)?;
         return Ok(url.trim().trim_end_matches('/').to_owned());
     }
     match chain_id {
@@ -685,8 +689,14 @@ pub(crate) mod tests {
         assert_eq!(base_url(None, 10_143).unwrap(), TESTNET_URL);
         assert!(base_url(None, 1).is_err());
         assert_eq!(
-            base_url(Some("http://relay.local/".into()), 1).unwrap(),
-            "http://relay.local"
+            base_url(Some("https://relay.example.com/".into()), 1).unwrap(),
+            "https://relay.example.com"
         );
+        assert_eq!(
+            base_url(Some("http://127.0.0.1:8080/".into()), 1).unwrap(),
+            "http://127.0.0.1:8080"
+        );
+        let error = base_url(Some("http://relay.example.com".into()), 143).unwrap_err();
+        assert!(error.contains("KURU_RELAY_URL"), "{error}");
     }
 }
