@@ -18,8 +18,10 @@
 //! startup.
 
 use reqwest::Url;
+use std::collections::HashSet;
 use std::env;
 use std::net::IpAddr;
+use std::sync::{Mutex, OnceLock};
 
 /// The `--secrets-env` variable listing hosts allowed over plain `http://`.
 pub const INSECURE_RPC_HOSTS: &str = "INSECURE_RPC_HOSTS";
@@ -41,17 +43,21 @@ pub fn require_secure_url_allowing(
     url: &str,
     insecure_hosts: Option<&str>,
 ) -> Result<(), String> {
+    // A malformed list is an error even when this URL does not need it.
+    let insecure_hosts = parse_insecure_hosts(insecure_hosts.unwrap_or(""))?;
     let parsed =
         Url::parse(url.trim()).map_err(|error| format!("{name} is not a valid URL: {error}"))?;
     let host = parsed.host_str().unwrap_or("");
     match parsed.scheme() {
         "https" => Ok(()),
         "http" if is_loopback(host) => Ok(()),
-        "http" if is_listed(host, insecure_hosts) => {
-            eprintln!(
-                "{name} uses plain http:// to {host}, allowed by {INSECURE_RPC_HOSTS}; \
-                 anyone on the path to it could forge its responses"
-            );
+        "http" if !host.is_empty() && insecure_hosts.contains(&normalize_host(host)) => {
+            warn_once(&parsed.origin().ascii_serialization(), || {
+                eprintln!(
+                    "{name} uses plain http:// to {host}, allowed by {INSECURE_RPC_HOSTS}; \
+                     anyone on the path to it could forge its responses"
+                );
+            });
             Ok(())
         }
         "http" => Err(format!(
@@ -79,15 +85,55 @@ fn is_loopback(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-/// Exact, case-insensitive host matches; an IPv6 entry may have brackets or
-/// not. No wildcards or ranges.
-fn is_listed(host: &str, insecure_hosts: Option<&str>) -> bool {
-    !host.is_empty()
-        && insecure_hosts.is_some_and(|list| {
-            list.split(',')
-                .map(|entry| bare(entry.trim()))
-                .any(|entry| !entry.is_empty() && entry.eq_ignore_ascii_case(bare(host)))
-        })
+/// A host as compared: an IP in canonical form (an IPv6 one without
+/// brackets), else lowercase without a trailing dot.
+fn normalize_host(host: &str) -> String {
+    let host = bare(host.trim());
+    match host.parse::<IpAddr>() {
+        Ok(ip) => ip.to_string(),
+        Err(_) => host.trim_end_matches('.').to_ascii_lowercase(),
+    }
+}
+
+/// The `INSECURE_RPC_HOSTS` entries, normalized. Exact hosts only: no
+/// wildcards or ranges, and an entry with a port is refused rather than
+/// silently never matching.
+fn parse_insecure_hosts(list: &str) -> Result<Vec<String>, String> {
+    let mut hosts = Vec::new();
+    for entry in list
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        let bracketed_with_port = entry.starts_with('[') && !entry.ends_with(']');
+        let is_ip = bare(entry).parse::<IpAddr>().is_ok();
+        if bracketed_with_port || (!is_ip && entry.contains(':')) {
+            return Err(format!(
+                "{INSECURE_RPC_HOSTS} entry {entry} has a port; list the host only, without :port"
+            ));
+        }
+        if entry.contains(['/', '*', ' ']) {
+            return Err(format!(
+                "{INSECURE_RPC_HOSTS} entry {entry} is not a host; list exact hostnames or IPs, \
+                 comma-separated"
+            ));
+        }
+        hosts.push(normalize_host(entry));
+    }
+    Ok(hosts)
+}
+
+/// Runs `warn` the first time `key` is seen in this process: the same URL is
+/// checked by each client built from it.
+fn warn_once(key: &str, warn: impl FnOnce()) {
+    static WARNED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let mut warned = WARNED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if warned.insert(key.to_owned()) {
+        warn();
+    }
 }
 
 #[cfg(test)]
@@ -140,6 +186,38 @@ mod tests {
         }
     }
 
+    /// A port in an entry would never match a host, so it is refused, even
+    /// when the URL itself does not need the list.
+    #[test]
+    fn insecure_rpc_hosts_entries_with_a_port_are_refused() {
+        for list in [
+            "10.0.0.5:8545",
+            "node.internal:8545",
+            "[fd00::1]:8545",
+            "a,b:1",
+        ] {
+            for url in ["http://10.0.0.5:8545", "https://rpc.example.com"] {
+                let error = require_secure_url_allowing("RPC_URL", url, Some(list)).unwrap_err();
+                assert!(error.contains("without :port"), "{list}: {error}");
+            }
+        }
+        for list in ["10.0.0.0/8", "*.internal"] {
+            let error =
+                require_secure_url_allowing("RPC_URL", "http://10.0.0.5", Some(list)).unwrap_err();
+            assert!(error.contains("not a host"), "{list}: {error}");
+        }
+    }
+
+    #[test]
+    fn warn_once_runs_once_per_key() {
+        let mut count = 0;
+        for _ in 0..3 {
+            warn_once("http://warn-once-test", || count += 1);
+        }
+        warn_once("http://warn-once-other", || count += 1);
+        assert_eq!(count, 2);
+    }
+
     /// Both endpoints are HTTP POSTs through reqwest, which cannot speak
     /// websocket, so a ws URL is refused even to loopback.
     #[test]
@@ -188,6 +266,19 @@ mod tests {
             assert!(allowing(url).is_err(), "{url}");
         }
         assert!(require_secure_url_allowing("RPC_URL", "http://10.0.0.5", Some("")).is_err());
+        // Entries and hosts are compared normalized.
+        let normalized = Some("Node.Internal., FD00:0:0::1");
+        for url in [
+            "http://node.internal",
+            "http://node.internal.",
+            "http://[fd00::1]",
+        ] {
+            assert_eq!(
+                require_secure_url_allowing("RPC_URL", url, normalized),
+                Ok(()),
+                "{url}"
+            );
+        }
         assert!(require_secure_url_allowing("RPC_URL", "http://10.0.0.5", Some(" , ")).is_err());
     }
 }

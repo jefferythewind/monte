@@ -95,7 +95,8 @@ fn a_plain_http_rpc_off_loopback_is_refused_before_any_request() {
     let error = Onboarding::new(
         "http://rpc.example.com",
         Some("http://127.0.0.1:1".into()),
-        Some(143),
+        // No chain id, so getting past the check would ask the RPC for one.
+        None,
         &key(2),
         &key(1),
     )

@@ -169,13 +169,16 @@ the same on every venue:
   `localhost`), such as a local node or an SSH tunnel, or to a host listed in
   `INSECURE_RPC_HOSTS`; anything else, including `ws://` and `wss://`, is a
   startup error. Over plain HTTP anyone on the path could forge gas prices,
-  receipts, nonces, and Relay responses.
+  receipts, nonces, and Relay responses. The rule covers every RPC read the
+  bot makes, including wallet balance telemetry in shadow mode, where a
+  refused URL shows as the telemetry's error instead of stopping the run.
 - `INSECURE_RPC_HOSTS`: for a node on a private network you trust (a VPC
   address, a Docker service name, a VPN host), a comma-separated list of the
   exact hostnames or IPs allowed over plain `http://`, such as
-  `INSECURE_RPC_HOSTS=10.0.0.5,node.internal`. There are no wildcards or
+  `INSECURE_RPC_HOSTS=10.0.0.5,node.internal`. List hosts only, without a
+  port; an entry with one is a startup error. There are no wildcards or
   ranges, and private address ranges are not allowed without it. Startup
-  warns for each URL it allows this way.
+  warns once for each URL it allows this way.
 - Fees: Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`.
   - Neither set: pay the network gas price (`eth_gasPrice`, refreshed every
     second).

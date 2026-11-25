@@ -30,8 +30,8 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 const TOKEN_RENEW_MARGIN: Duration = Duration::from_secs(120);
 
 /// Relay's base URL: `KURU_RELAY_URL`, else the one for `chain_id`. A
-/// configured one must be `https://`, or `http://` only to a loopback host
-/// (see `crate::secure_url`).
+/// configured one must be `https://`, or `http://` only to a loopback host or
+/// one listed in `INSECURE_RPC_HOSTS` (see `crate::secure_url`).
 pub(crate) fn base_url(configured: Option<String>, chain_id: u64) -> Result<String, String> {
     if let Some(url) = configured.filter(|url| !url.trim().is_empty()) {
         require_secure_url("KURU_RELAY_URL", &url)?;

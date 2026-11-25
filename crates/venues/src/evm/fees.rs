@@ -27,8 +27,8 @@ pub const MAX_PRIORITY_FEE_PER_GAS_WEI: &str = "MAX_PRIORITY_FEE_PER_GAS_WEI";
 const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 
 /// The RPC endpoint from `RPC_URL`, or the venue's old `<venue>_RPC_URL`.
-/// It must be `https://` or `wss://`, or plain only to a loopback host (see
-/// `crate::secure_url`).
+/// It must be `https://`, or `http://` only to a loopback host or one listed
+/// in `INSECURE_RPC_HOSTS` (see `crate::secure_url`).
 pub fn rpc_url_from_env(venue: &str) -> Result<String, EvmError> {
     rpc_url(venue, &process_env)
 }
