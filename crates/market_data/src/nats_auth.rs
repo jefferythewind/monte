@@ -7,9 +7,14 @@
 //!
 //! An address handed to a client keeps its credentials (`user:pass@host:port`),
 //! so it is a secret: print or log one only through [`redact_nats_url`].
+//!
+//! The last `@` ends the credentials, wherever it is, so a password holding
+//! an unencoded `/`, `?`, or `#` is still read as a password and redacted
+//! rather than mistaken for the end of the host.
 
 use serde::Deserialize;
 use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Read, Write};
 
 /// The credentials a client sends in `CONNECT`.
 #[derive(Clone, PartialEq, Eq)]
@@ -27,13 +32,27 @@ impl std::fmt::Debug for NatsAuth {
     }
 }
 
+/// The credentials of a URL or address, if any, and its `host:port`: the
+/// scheme is dropped, credentials run to the last `@`, and the host ends at
+/// a path, query, or fragment.
+pub(crate) fn split_authority(addr: &str) -> (Option<&str>, &str) {
+    let addr = addr.trim();
+    let rest = addr.split_once("://").map_or(addr, |(_, rest)| rest);
+    let (userinfo, host) = match rest.rsplit_once('@') {
+        Some((userinfo, host)) => (Some(userinfo), host),
+        None => (None, rest),
+    };
+    let end = host.find(['/', '?', '#']).unwrap_or(host.len());
+    (userinfo, &host[..end])
+}
+
 /// Split an address into its credentials, if any, and `host:port`. Takes a
-/// bare address or a whole URL; a scheme and anything after the authority are
+/// bare address or a whole URL; a scheme and anything after the host are
 /// dropped. User, password, and token are percent-decoded.
 pub fn split_nats_addr(addr: &str) -> Result<(Option<NatsAuth>, &str), String> {
-    let authority = authority(addr.trim());
-    let Some((userinfo, host)) = authority.rsplit_once('@') else {
-        return Ok((None, authority));
+    let (userinfo, host) = split_authority(addr);
+    let Some(userinfo) = userinfo else {
+        return Ok((None, host));
     };
     if host.is_empty() {
         return Err("address must include host:port after the credentials".to_owned());
@@ -49,26 +68,22 @@ pub fn split_nats_addr(addr: &str) -> Result<(Option<NatsAuth>, &str), String> {
 }
 
 /// `value` with any password or token replaced by `***`, for printing a NATS
-/// URL or address, or an error that quotes one. A user name stays, so a log
-/// still says which identity connected.
+/// URL or address. Everything before the last `@` of the URL is credentials,
+/// so a password holding `/`, `?`, or `#` is hidden too. A user name stays,
+/// so a log still says which identity connected.
 pub fn redact_nats_url(value: &str) -> String {
     let start = value.find("://").map_or(0, |index| index + 3);
-    let authority_len = value[start..]
-        .find(['/', '?', '#', ' ', '\t', '\r', '\n'])
-        .unwrap_or(value.len() - start);
-    let authority = &value[start..start + authority_len];
-    let Some((userinfo, _)) = authority.rsplit_once('@') else {
+    let end = value[start..]
+        .find(char::is_whitespace)
+        .map_or(value.len(), |index| start + index);
+    let Some(at) = value[start..end].rfind('@').map(|index| start + index) else {
         return value.to_owned();
     };
-    let redacted = match userinfo.split_once(':') {
+    let redacted = match value[start..at].split_once(':') {
         Some((user, _)) => format!("{user}:***"),
         None => "***".to_owned(),
     };
-    format!(
-        "{}{redacted}{}",
-        &value[..start],
-        &value[start + userinfo.len()..]
-    )
+    format!("{}{redacted}{}", &value[..start], &value[at..])
 }
 
 /// The `CONNECT` line, without its terminator, carrying `auth` if any.
@@ -95,10 +110,11 @@ pub(crate) fn connect_line(client_name: &str, auth: Option<&NatsAuth>) -> String
     line
 }
 
-/// Check the server's `INFO` line before connecting: a server that requires
-/// credentials refuses a client without them, and saying so here is clearer
-/// than the `Authorization Violation` that would follow.
-pub(crate) fn check_info(info_line: &str, auth: Option<&NatsAuth>) -> Result<(), String> {
+/// Whether the server's `INFO` line says it requires authentication. The
+/// client connects either way: a server with a `no_auth_user` advertises it
+/// and still accepts a client without credentials, so only the server's
+/// answer to `CONNECT` decides. It tells the client to wait for that answer.
+pub(crate) fn info_requires_auth(info_line: &str) -> Result<bool, String> {
     #[derive(Deserialize)]
     struct Info {
         #[serde(default)]
@@ -110,16 +126,39 @@ pub(crate) fn check_info(info_line: &str, auth: Option<&NatsAuth>) -> Result<(),
             info_line.trim_end()
         ));
     };
-    // An INFO this cannot read still lets the client try; the server decides.
-    let required = serde_json::from_str::<Info>(json).is_ok_and(|info| info.auth_required);
-    if required && auth.is_none() {
-        return Err(
-            "NATS server requires authentication, but the NATS URL has no \
-                    credentials: use nats://user:pass@host:port or nats://token@host:port"
-                .to_owned(),
-        );
+    Ok(serde_json::from_str::<Info>(json).is_ok_and(|info| info.auth_required))
+}
+
+/// After `CONNECT` and a `PING`, wait for the server's `PONG`, answering its
+/// pings: a server that refuses the client answers `-ERR` instead and closes
+/// the connection. Runs once per connection, never per message; the caller
+/// bounds it with a read timeout.
+pub(crate) fn await_connect_accepted<R: Read>(
+    reader: &mut BufReader<R>,
+    writer: &mut impl Write,
+) -> Result<(), String> {
+    loop {
+        let mut line = String::new();
+        let bytes = reader
+            .read_line(&mut line)
+            .map_err(|error| format!("NATS server did not answer CONNECT: {error}"))?;
+        if bytes == 0 {
+            return Err("NATS server closed the connection after CONNECT".to_owned());
+        }
+        let line = line.trim_end_matches(['\r', '\n']);
+        if line.starts_with("-ERR") {
+            return Err(server_error_message(line));
+        }
+        if line == "PING" {
+            writer
+                .write_all(b"PONG\r\n")
+                .and_then(|()| writer.flush())
+                .map_err(|error| format!("failed to answer NATS PING: {error}"))?;
+        }
+        if line == "PONG" {
+            return Ok(());
+        }
     }
-    Ok(())
 }
 
 /// The error for a server's `-ERR` line, saying what to fix for the ones a
@@ -128,8 +167,9 @@ pub fn server_error_message(line: &str) -> String {
     let lower = line.to_ascii_lowercase();
     if lower.contains("authorization violation") || lower.contains("authentication") {
         format!(
-            "NATS server rejected this client's credentials ({line}): check the user, \
-             password, or token in the NATS URL"
+            "NATS server rejected this client's authentication ({line}): the server \
+             requires credentials, so set or check the user and password \
+             (nats://user:pass@host:port) or token (nats://token@host:port) in the NATS URL"
         )
     } else if lower.contains("permissions violation") {
         format!(
@@ -141,23 +181,18 @@ pub fn server_error_message(line: &str) -> String {
     }
 }
 
-fn authority(addr: &str) -> &str {
-    let rest = addr.split_once("://").map_or(addr, |(_, rest)| rest);
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    &rest[..end]
-}
-
 fn percent_decode(value: &str) -> Result<String, String> {
     let bytes = value.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' {
-            let hex = value
+            let byte = bytes
                 .get(index + 1..index + 3)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+                .and_then(|hex| u8::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok())
                 .ok_or_else(|| "invalid percent-encoding in NATS credentials".to_owned())?;
-            decoded.push(hex);
+            decoded.push(byte);
             index += 3;
         } else {
             decoded.push(bytes[index]);
@@ -189,6 +224,10 @@ mod tests {
             (None, "127.0.0.1:4222")
         );
         assert_eq!(
+            split_nats_addr("nats://127.0.0.1:4222/x?y#z").unwrap(),
+            (None, "127.0.0.1:4222")
+        );
+        assert_eq!(
             split_nats_addr("nats://bot:s3cret@127.0.0.1:4222").unwrap(),
             (user("bot", "s3cret"), "127.0.0.1:4222")
         );
@@ -208,6 +247,36 @@ mod tests {
         );
         assert!(split_nats_addr("nats://bot:pass@").is_err());
         assert!(split_nats_addr("nats://bot:%zz@host:4222").is_err());
+    }
+
+    /// A password with an unencoded `/`, `?`, or `#` is still a password:
+    /// the host is what follows the last `@`.
+    #[test]
+    fn reserved_characters_in_a_password_stay_in_the_password() {
+        for password in ["pa/ss", "pa?ss", "pa#ss", "a/b?c#d"] {
+            let url = format!("nats://bot:{password}@host:4222/path");
+            assert_eq!(
+                split_nats_addr(&url).unwrap(),
+                (user("bot", password), "host:4222"),
+                "{url}"
+            );
+            assert_eq!(redact_nats_url(&url), "nats://bot:***@host:4222/path");
+            let token = format!("nats://{password}@host:4222");
+            assert_eq!(redact_nats_url(&token), "nats://***@host:4222");
+        }
+    }
+
+    /// `%` must be followed by two hex digits; `from_str_radix` alone also
+    /// takes a sign.
+    #[test]
+    fn percent_escapes_need_two_hex_digits() {
+        assert!(split_nats_addr("nats://bot:%+5@host:4222").is_err());
+        assert!(split_nats_addr("nats://bot:%-5@host:4222").is_err());
+        assert!(split_nats_addr("nats://bot:%4@host:4222").is_err());
+        assert_eq!(
+            split_nats_addr("nats://bot:%2f%2F@host:4222").unwrap(),
+            (user("bot", "//"), "host:4222")
+        );
     }
 
     #[test]
@@ -253,18 +322,18 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_requires_auth_refuses_a_client_without_credentials() {
+    fn info_says_whether_the_server_requires_auth() {
         let info = r#"INFO {"server_id":"x","auth_required":true}"#;
-        let error = check_info(info, None).unwrap_err();
-        assert!(error.contains("requires authentication"), "{error}");
-        assert!(check_info(info, user("bot", "pw").as_ref()).is_ok());
-        assert!(check_info("INFO {}", None).is_ok());
-        assert!(check_info("-ERR 'x'", None).is_err());
+        assert_eq!(info_requires_auth(info), Ok(true));
+        assert_eq!(info_requires_auth("INFO {}"), Ok(false));
+        assert_eq!(info_requires_auth("INFO not json"), Ok(false));
+        assert!(info_requires_auth("-ERR 'x'").is_err());
     }
 
     #[test]
     fn server_errors_name_what_to_fix() {
-        assert!(server_error_message("-ERR 'Authorization Violation'").contains("credentials"));
+        let auth = server_error_message("-ERR 'Authorization Violation'");
+        assert!(auth.contains("requires credentials"), "{auth}");
         assert!(
             server_error_message("-ERR 'Permissions Violation for Publish to \"md.x\"'")
                 .contains("permissions")
@@ -275,11 +344,14 @@ mod tests {
         );
     }
 
-    /// A fake server that requires `bot`/`pw`: it answers a client's
-    /// `CONNECT` and `PING` with `PONG`, or with `-ERR`, and returns the
-    /// `CONNECT` line it read.
-    fn auth_server(listener: std::net::TcpListener) -> std::thread::JoinHandle<String> {
-        use std::io::{BufRead, BufReader, Write};
+    /// A fake server that advertises `auth_required`. It accepts `bot`/`pw`,
+    /// and a client without credentials only if `no_auth_user` is set, as a
+    /// server rolling auth out gradually does; anything else gets
+    /// `-ERR 'Authorization Violation'`. Returns the `CONNECT` line it read.
+    fn auth_server(
+        listener: std::net::TcpListener,
+        no_auth_user: bool,
+    ) -> std::thread::JoinHandle<String> {
         std::thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();
@@ -291,7 +363,8 @@ mod tests {
             if reader.read_line(&mut connect).unwrap() == 0 {
                 return connect;
             }
-            if connect.contains(r#""user":"bot","pass":"pw""#) {
+            let anonymous = !connect.contains(r#""user""#) && !connect.contains("auth_token");
+            if connect.contains(r#""user":"bot","pass":"pw""#) || (anonymous && no_auth_user) {
                 writer.write_all(b"PONG\r\n").unwrap();
             } else {
                 writer
@@ -306,15 +379,15 @@ mod tests {
         })
     }
 
-    fn fake_server() -> (String, std::thread::JoinHandle<String>) {
+    fn fake_server(no_auth_user: bool) -> (String, std::thread::JoinHandle<String>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let host = listener.local_addr().unwrap().to_string();
-        (host, auth_server(listener))
+        (host, auth_server(listener, no_auth_user))
     }
 
     #[test]
     fn a_client_authenticates_with_the_credentials_in_its_url() {
-        let (host, server) = fake_server();
+        let (host, server) = fake_server(false);
         let addr =
             crate::live_publish::nats_addr_from_url(&format!("nats://bot:pw@{host}")).unwrap();
         crate::live_consume::NatsClient::connect(&addr, "test", &[]).unwrap();
@@ -324,29 +397,40 @@ mod tests {
 
     #[test]
     fn wrong_credentials_fail_to_connect_without_printing_them() {
-        let (host, server) = fake_server();
+        let (host, server) = fake_server(false);
         let error =
             crate::live_consume::NatsClient::connect(&format!("bot:wrong-secret@{host}"), "t", &[])
                 .err()
                 .expect("rejected credentials fail the connect");
         let message = format!("{error:#}");
         assert!(
-            message.contains("rejected this client's credentials"),
+            message.contains("rejected this client's authentication"),
             "{message}"
         );
         assert!(!message.contains("wrong-secret"), "{message}");
         server.join().unwrap();
     }
 
+    /// A server that requires auth refuses a client without credentials at
+    /// connect, with the error saying credentials are needed.
     #[test]
     fn a_server_that_requires_auth_fails_a_client_without_credentials() {
-        let (host, server) = fake_server();
+        let (host, server) = fake_server(false);
         let error = crate::live_consume::NatsClient::connect(&host, "t", &[])
             .err()
             .expect("no credentials fail the connect");
-        assert!(format!("{error:#}").contains("requires authentication"));
+        assert!(format!("{error:#}").contains("requires credentials"));
         drop(error);
-        // The client sent nothing before closing.
-        assert_eq!(server.join().unwrap(), "");
+        assert!(server.join().unwrap().starts_with("CONNECT "));
+    }
+
+    /// A server with a `no_auth_user` advertises `auth_required` yet accepts
+    /// a client with no credentials, so the client must not refuse first.
+    #[test]
+    fn a_no_auth_user_server_accepts_a_client_without_credentials() {
+        let (host, server) = fake_server(true);
+        crate::live_consume::NatsClient::connect(&host, "t", &[]).unwrap();
+        let connect = server.join().unwrap();
+        assert!(!connect.contains("pass"), "{connect}");
     }
 }

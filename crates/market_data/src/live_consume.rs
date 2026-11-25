@@ -87,8 +87,9 @@ impl NatsClient {
     /// Connect to `addr`, `host:port` or `user:pass@host:port` /
     /// `token@host:port` as [`crate::live_publish::nats_addr_from_url`]
     /// returns it, and subscribe to `subjects`. Credentials go only in
-    /// `CONNECT`; with them, this waits for the server to accept them, so a
-    /// rejected identity fails here rather than on the first read.
+    /// `CONNECT`. With credentials, or a server that says it requires them,
+    /// this waits for the server to accept the client, so a rejected identity
+    /// fails here rather than on the first read.
     pub fn connect(addr: &str, client_name: &str, subjects: &[String]) -> Result<Self> {
         let (auth, host) = nats_auth::split_nats_addr(addr).map_err(|error| anyhow!(error))?;
         let stream =
@@ -106,9 +107,9 @@ impl NatsClient {
             payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
         };
         let info = client.read_info_line()?;
-        nats_auth::check_info(&info, auth.as_ref()).map_err(|error| anyhow!(error))?;
+        let auth_required = nats_auth::info_requires_auth(&info).map_err(|error| anyhow!(error))?;
         client.write_line(&nats_auth::connect_line(client_name, auth.as_ref()))?;
-        if auth.is_some() {
+        if auth.is_some() || auth_required {
             client.await_connect_accepted()?;
         }
         for (index, subject) in subjects.iter().enumerate() {
@@ -125,27 +126,8 @@ impl NatsClient {
         self.write_line("PING")?;
         self.flush()?;
         self.set_read_timeout(Some(CONNECT_ACCEPT_TIMEOUT))?;
-        loop {
-            let mut line = String::new();
-            let bytes = self
-                .reader
-                .read_line(&mut line)
-                .context("NATS server did not answer CONNECT")?;
-            if bytes == 0 {
-                bail!("NATS server closed the connection after CONNECT");
-            }
-            let line = line.trim_end_matches(['\r', '\n']);
-            if line.starts_with("-ERR") {
-                bail!(nats_auth::server_error_message(line));
-            }
-            if line == "PING" {
-                self.write_line("PONG")?;
-                self.flush()?;
-            }
-            if line == "PONG" {
-                break;
-            }
-        }
+        nats_auth::await_connect_accepted(&mut self.reader, &mut self.writer)
+            .map_err(|error| anyhow!(error))?;
         self.set_read_timeout(None)
     }
 

@@ -183,7 +183,9 @@ The NATS URL carries them in the standard forms:
 | `nats://user:pass@127.0.0.1:4222` | `user` and `pass` |
 | `nats://token@127.0.0.1:4222` | `auth_token` |
 
-- Percent-encode `@`, `:`, `/`, and `%` in a user, password, or token.
+- Percent-encode `@`, `:`, `/`, `?`, `#`, and `%` in a user, password, or
+  token, as for any URL. Unencoded ones still work: everything before the
+  last `@` is read as credentials, and redacted as such.
 - Recorders read `MARKET_DATA_NATS_URL`; strategy processes and LiveViewer
   read `NATS_URL`. Put the URL in an `EnvironmentFile` readable only by the
   unit's user rather than on a command line: `--nats-url` shows in `ps` to
@@ -194,14 +196,19 @@ The NATS URL carries them in the standard forms:
 
 ### Failures
 
-- **The server requires authentication and the URL has none:** the client
-  fails at connect with `NATS server requires authentication, but the NATS
-  URL has no credentials`.
-- **The server rejects the credentials** (`-ERR 'Authorization
-  Violation'`): a strategy process or LiveViewer fails at connect, naming
-  the credentials as the problem. A strategy process exits, as on any loss of
-  NATS. A recorder logs it and keeps recording to disk, retrying the
-  connection; its live stream is down until the credentials are fixed.
+- **The URL has no credentials:** the client sends `CONNECT` without any,
+  and the server decides. A server with a `no_auth_user` (useful while
+  rolling auth out) accepts it as that user, although its `INFO` says
+  `auth_required`; any other server that requires auth answers
+  `-ERR 'Authorization Violation'`, below.
+- **The server rejects the client** (`-ERR 'Authorization Violation'`):
+  every client waits for the server to accept `CONNECT` when it sends
+  credentials or the server says auth is required, so it fails at connect
+  with `NATS server rejected this client's authentication ...: the server
+  requires credentials, so set or check ...`. A strategy process exits, as
+  on any loss of NATS. A recorder logs it and keeps recording to disk,
+  retrying the connection with a growing backoff (up to 10 s); its live
+  stream is down until the credentials are fixed.
 - **A subject outside the user's permissions** (`-ERR 'Permissions
   Violation ...'`): the client reports it as a permissions problem and
   treats the connection as failed, as it does any server error.

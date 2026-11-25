@@ -110,6 +110,31 @@ fn parses_cli_subjects_and_nats_url() {
     assert!(config.read_only);
 }
 
+/// The viewer serves its NATS label to the browser, so the password never
+/// reaches it, even one holding `/`, `?`, or `#`; the address keeps it for
+/// `CONNECT`. A URL it cannot parse is reported redacted too.
+#[test]
+fn the_nats_label_never_carries_the_password() {
+    for password in ["s3cret", "s3/cret", "s3?cret", "s3#cret"] {
+        let config = ViewerConfig::from_env_and_args([
+            "--nats-url".to_owned(),
+            format!("nats://viewer:{password}@localhost:4222"),
+        ])
+        .unwrap();
+        assert_eq!(config.nats_label, "nats://viewer:***@localhost:4222");
+        assert_eq!(
+            config.nats_addr,
+            format!("viewer:{password}@localhost:4222")
+        );
+    }
+    let error = ViewerConfig::from_env_and_args([
+        "--nats-url".to_owned(),
+        "nats://viewer:s3/cret@".to_owned(),
+    ])
+    .unwrap_err();
+    assert!(!format!("{error:#}").contains("s3/cret"), "{error:#}");
+}
+
 #[test]
 fn cors_headers_require_an_allowed_origin() {
     let mut config = ViewerConfig {
@@ -348,7 +373,11 @@ fn a_long_run_coarsens_strategy_history_rather_than_losing_its_start() {
     assert_eq!(history.points.len(), HISTORY_CAPACITY / 2 + 1);
     assert_eq!(history.sample_interval_ms, 2 * step / 1_000_000);
     assert_eq!(history.points[0].pnl, Some(0.0), "the run's start is kept");
-    assert_eq!(history.points[1].pnl, Some(2.0), "every other point is kept");
+    assert_eq!(
+        history.points[1].pnl,
+        Some(2.0),
+        "every other point is kept"
+    );
     assert_eq!(
         history.points.last().unwrap().pnl,
         Some((count - 1) as f64),

@@ -360,16 +360,18 @@ fn connect_nats(
     let mut reader = BufReader::new(stream);
     let mut info = String::new();
     reader.read_line(&mut info)?;
-    nats_auth::check_info(&info, auth.as_ref()).map_err(std::io::Error::other)?;
-    reader.get_ref().set_read_timeout(None)?;
-    // A rejected identity gets `-ERR` and a closed connection, which the
-    // connection thread's next read reports.
+    nats_auth::info_requires_auth(&info).map_err(std::io::Error::other)?;
     write!(
         writer,
         "{}\r\nPING\r\n",
         nats_auth::connect_line(client_name, auth.as_ref())
     )?;
     writer.flush()?;
+    // Wait for the server to accept the client before calling it connected:
+    // a rejected identity answers `-ERR`, which fails this connect, so the
+    // connection thread backs off and logs why. Once per connection.
+    nats_auth::await_connect_accepted(&mut reader, &mut writer).map_err(std::io::Error::other)?;
+    reader.get_ref().set_read_timeout(None)?;
     Ok((reader, writer))
 }
 
@@ -469,9 +471,42 @@ mod tests {
             connect.contains(r#""user":"recorder","pass":"pw""#),
             "{connect}"
         );
+        read_until(&mut reader, |line| line == "PING");
+        writer.write_all(b"PONG\r\n").unwrap();
         let publisher = publisher.join().unwrap();
         publish(&publisher, 7, 0);
         assert_eq!(read_envelope(&mut reader)["publisher_sequence"], json!(7));
+    }
+
+    /// A server that rejects the publisher's credentials fails the connect
+    /// with an error naming the authentication, rather than letting it look
+    /// connected until a write meets the closed socket.
+    #[test]
+    fn rejected_credentials_fail_the_publisher_connect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut writer = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            writer
+                .write_all(b"INFO {\"auth_required\":true}\r\n")
+                .unwrap();
+            read_until(&mut reader, |line| line.starts_with("CONNECT "));
+            writer
+                .write_all(b"-ERR 'Authorization Violation'\r\n")
+                .unwrap();
+        });
+        let error = connect_nats(&format!("recorder:wrong-secret@{host}"), "test")
+            .err()
+            .expect("a rejected identity fails the connect");
+        let message = error.to_string();
+        assert!(
+            message.contains("rejected this client's authentication"),
+            "{message}"
+        );
+        assert!(!message.contains("wrong-secret"), "{message}");
+        server.join().unwrap();
     }
 
     /// Envelopes go out from the publishing thread, stamped as they are

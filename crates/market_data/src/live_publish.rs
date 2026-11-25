@@ -331,12 +331,17 @@ pub fn nats_addr_from_url(value: &str) -> Result<String, String> {
         .strip_prefix("nats://")
         .or_else(|| raw.strip_prefix("tcp://"))
         .unwrap_or(raw);
-    let without_path = stripped.split('/').next().unwrap_or(stripped);
-    let (_, host) = crate::nats_auth::split_nats_addr(without_path)?;
+    // Credentials run to the last `@`, so one holding `/` keeps it.
+    let (userinfo, host) = crate::nats_auth::split_authority(stripped);
+    let addr = match userinfo {
+        Some(userinfo) => format!("{userinfo}@{host}"),
+        None => host.to_string(),
+    };
+    let (_, host) = crate::nats_auth::split_nats_addr(&addr)?;
     if host.is_empty() {
         return Err("address must include host:port".to_string());
     }
-    Ok(without_path.to_string())
+    Ok(addr)
 }
 
 /// A serialized envelope still open for its last field, `published_ts_ns`.
@@ -508,6 +513,10 @@ mod tests {
             "t0ken@127.0.0.1:4222"
         );
         assert!(nats_addr_from_url("nats://bot:pw@").is_err());
+        assert_eq!(
+            nats_addr_from_url("nats://bot:p/w?x#y@127.0.0.1:4222/path").unwrap(),
+            "bot:p/w?x#y@127.0.0.1:4222"
+        );
     }
 
     #[test]
