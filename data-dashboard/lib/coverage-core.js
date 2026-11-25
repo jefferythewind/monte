@@ -19,6 +19,8 @@ const MAX_PERIOD_ROWS = 100_000;
 // A request for every segment (no summary=1) returns one row per stream's
 // 15-minute window; it is counted first and refused past this.
 const MAX_DETAIL_ROWS = 50_000;
+// Markets listed for the filters; past this the list is left out.
+const MAX_OPTION_ROWS = 10_000;
 const LOADED_STATUSES = "('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')";
 const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 
@@ -334,17 +336,27 @@ async function loadCoverageFromDatabase({
        AND status IN ${LOADED_STATUSES}
        ${exchanges === null ? "" : "AND upper(exchange) = ANY($3::text[])"}`;
   const params = [String(endNs), String(startNs), ...(exchanges === null ? [] : [exchanges])];
-  // Every market in the range, whatever the exchange filter, for the filters.
-  const options = async () => availableInstruments(await query(
-    `SELECT DISTINCT exchange, venue_symbol FROM ${tableName}
-     WHERE segment_start_ns < $1 AND segment_end_ns > $2 AND status IN ${LOADED_STATUSES}
-     ORDER BY exchange, venue_symbol`,
-    [String(endNs), String(startNs)],
-  ));
-  const tooLarge = async (message) => {
+  // Every market in the range, whatever the exchange filter, for the
+  // filters; null when there are more than the list holds.
+  const options = async () => {
+    const rows = await query(
+      `SELECT DISTINCT exchange, venue_symbol FROM ${tableName}
+       WHERE segment_start_ns < $1 AND segment_end_ns > $2 AND status IN ${LOADED_STATUSES}
+       ORDER BY exchange, venue_symbol
+       LIMIT ${MAX_OPTION_ROWS + 1}`,
+      [String(endNs), String(startNs)],
+    );
+    return rows.length > MAX_OPTION_ROWS ? null : availableInstruments(rows);
+  };
+  const tooLarge = async (message, { withOptions }) => {
     const error = badRequest(message);
-    // The filters stay usable, so the range can be narrowed by exchange.
-    error.publicPayload = { available_instruments: await options() };
+    // A refused summary still lists the markets, so the page's filters can
+    // narrow the range, at the cost of one bounded query. A refused detail
+    // request gets none: it costs one count, and summary=1 lists them.
+    if (withOptions) {
+      const available = await options();
+      if (available) error.publicPayload = { available_instruments: available };
+    }
     return error;
   };
 
@@ -358,6 +370,7 @@ async function loadCoverageFromDatabase({
     if (Number(count) > maxRows) {
       throw await tooLarge(
         "This range has too many segments to list. Use summary=1 or select fewer days or exchanges.",
+        { withOptions: false },
       );
     }
   }
@@ -385,7 +398,8 @@ async function loadCoverageFromDatabase({
            ) AS period
          FROM segments
        )
-       SELECT exchange, instrument_id, min(venue_symbol) AS venue_symbol, stream,
+       SELECT exchange, instrument_id, min(venue_symbol) AS venue_symbol,
+         array_agg(DISTINCT venue_symbol) AS venue_symbols, stream,
          min(segment_start_ns) AS segment_start_ns, max(segment_end_ns) AS segment_end_ns,
          count(*) AS file_count, sum(byte_size) AS byte_size
        FROM periods
@@ -396,7 +410,10 @@ async function loadCoverageFromDatabase({
   );
   if (rows.length > maxRows) {
     throw await tooLarge(
-      "This range has too many recording gaps to load. Select fewer days or exchanges.",
+      detail
+        ? "This range has too many segments to list. Use summary=1 or select fewer days or exchanges."
+        : "This range has too many recording gaps to load. Select fewer days or exchanges.",
+      { withOptions: !detail },
     );
   }
   const coverage = scanCatalogRows({
@@ -406,15 +423,22 @@ async function loadCoverageFromDatabase({
     endNs,
     generatedAtNs: Date.now() * 1_000_000,
   });
-  coverage.available_instruments = exchanges === null ? availableInstruments(rows) : await options();
+  // Unfiltered, the rows already name every market, each period with all
+  // its venue symbols; filtered, the other exchanges' markets need a query.
+  const available = exchanges === null ? availableInstruments(rows) : await options();
+  if (available) {
+    coverage.available_instruments = available;
+  } else {
+    coverage.warnings.push("Too many markets in this range to list in the filters.");
+  }
   return coverage;
 }
 
 function availableInstruments(rows) {
-  return [...new Map(rows.map(row => [
-    canonicalInstrumentId(`${String(row.exchange).toUpperCase()}.${row.venue_symbol}`),
-    { exchange: canonicalVenue(String(row.exchange).toUpperCase()), raw_id: row.venue_symbol },
-  ])).values()];
+  return [...new Map(rows.flatMap(row => (row.venue_symbols || [row.venue_symbol]).map(symbol => [
+    canonicalInstrumentId(`${String(row.exchange).toUpperCase()}.${symbol}`),
+    { exchange: canonicalVenue(String(row.exchange).toUpperCase()), raw_id: symbol },
+  ]))).values()];
 }
 
 function catalogCacheKey(config, suffix) {

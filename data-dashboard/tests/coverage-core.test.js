@@ -252,7 +252,25 @@ test("refuses a summary with more periods than it loads, keeping the filter opti
     return true;
   });
   assert.match(queries[0], /LIMIT 3$/);
-  assert.match(queries[1], /ORDER BY exchange, venue_symbol$/);
+  assert.match(queries[1], /ORDER BY exchange, venue_symbol\s+LIMIT 10001$/);
+});
+
+test("leaves out filter options past the limit rather than reading them all", async () => {
+  const many = Array.from({ length: 10_001 }, (_, index) => ({ exchange: "BINANCE", venue_symbol: `S${index}` }));
+  const coverage = await loadCoverageFromDatabase({
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, exchanges: ["COINBASE"],
+    query: async (queryText) => (/DISTINCT exchange, venue_symbol/.test(queryText) ? many : [SEGMENT_ROW]),
+  });
+  assert.equal(coverage.available_instruments, undefined);
+  assert.match(coverage.warnings.join(" "), /Too many markets/);
+});
+
+test("lists every venue symbol of a merged period in the filter options", async () => {
+  const coverage = await loadCoverageFromDatabase({
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250,
+    query: async () => [{ ...SEGMENT_ROW, venue_symbol: "MON-USD", venue_symbols: ["MON-USD", "MONUSD"] }],
+  });
+  assert.deepEqual(coverage.available_instruments.map(option => option.raw_id).sort(), ["MON-USD", "MONUSD"]);
 });
 
 test("counts a detailed request's segments before fetching any", async () => {
@@ -263,10 +281,15 @@ test("counts a detailed request's segments before fetching any", async () => {
     query: async (queryText) => {
       queries.push(queryText);
       if (/count\(\*\)/.test(queryText)) return [{ count: "3" }];
-      if (/DISTINCT exchange, venue_symbol/.test(queryText)) return OPTION_ROWS;
-      assert.fail(`must not fetch segments: ${queryText}`);
+      // A refused detail request costs its count and nothing more.
+      assert.fail(`must not query past the count: ${queryText}`);
     },
-  }), { statusCode: 400, publicMessage: /Use summary=1/ });
+  }), (error) => {
+    assert.equal(error.statusCode, 400);
+    assert.match(error.publicMessage, /Use summary=1/);
+    assert.equal(error.publicPayload, undefined);
+    return true;
+  });
   assert.match(queries[0], /SELECT count\(\*\) AS count FROM \(SELECT 1 FROM "market_data_segments"[\s\S]*LIMIT 3\) bounded/);
 
   const loaded = await loadCoverageFromDatabase({

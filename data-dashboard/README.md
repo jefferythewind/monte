@@ -74,8 +74,11 @@ days.`, and both pages keep a picked range within it.
   coverage.
 - A request without `summary=1` lists every segment. It counts them first and
   returns 400 over 50,000, before fetching any.
-- A refused availability request still returns `available_instruments`, so
-  the exchange filter can narrow it.
+- A refused summary request still returns `available_instruments`, from one
+  query capped at 10,000 markets, so the exchange filter can narrow it. A
+  refused request without `summary=1` returns no options: it costs only its
+  count, and `summary=1` lists them. Past 10,000 markets the options are
+  left out with a warning.
 - Hourly stats returns 400 rather than a partial range over 10,000 rows.
 - A client sees the message of a request it got wrong; any other error is
   logged in the function log and returned as a generic message.

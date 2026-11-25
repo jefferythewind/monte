@@ -730,8 +730,11 @@
       for (const button of els.rangeControls.querySelectorAll("[data-bound]")) {
         const bound = button.dataset.bound;
         const date = addUtcDays(state[bound], Number(button.dataset.step));
+        // Only a move that lengthens the range is held to the API's limit,
+        // so a longer range from a link can still be shortened.
+        const lengthens = (bound === "start") === (Number(button.dataset.step) < 0);
         button.disabled = datesLoading || (bound === "start" ? date > state.end : date < state.start || date > todayDateString())
-          || (bound === "start" ? rangeDays(date, state.end) : rangeDays(state.start, date)) > maxRangeDays;
+          || (lengthens && (bound === "start" ? rangeDays(date, state.end) : rangeDays(state.start, date)) > maxRangeDays);
       }
     }
 

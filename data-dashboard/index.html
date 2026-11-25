@@ -851,7 +851,7 @@
       } catch (error) {
         if (request !== coverageRequest || error.name === "AbortError") return;
         els.status.textContent = "error";
-        els.warnings.textContent = error.message;
+        els.warnings.textContent = [rangeNotice, error.message].filter(Boolean).join(" | ");
         els.warnings.style.display = "block";
         // A refused range still names every market in it, so the exchange
         // filter can narrow it.
@@ -1084,7 +1084,8 @@
       } else {
         const [start, end] = [pendingStart, date].sort();
         pendingStart = hoverDate = null;
-        if (commitDateRange(start, end, "range")) loadCoverage();
+        // The date just clicked stays if the range must be shortened.
+        if (commitDateRange(start, end, date === end ? "end" : "start")) loadCoverage();
       }
     });
     function previewDate(event) {
