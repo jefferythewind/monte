@@ -153,7 +153,7 @@ mod tests {
                              "instrument": "KURU2.WETHUSDC", "quantity": 0.006,
                              "iterations_widen": 2, "iterations_max": 4, "baseline_edge_bps": 4,
                              "prop_skew_entry": 0.3, "prop_skew_exit": 0.15,
-                             "prop_maintain": 0.4}}],
+                             "prop_maintain": 0.4, "post_only": false}}],
                 "signals": [{{"id": "Midpoint:fair", "type": "Midpoint",
                               "instrument": "COINBASE.ETHUSD"}}],
                 "feeds": [{{"instrument": "KURU2.WETHUSDC"}}, {{"instrument": "COINBASE.ETHUSD"}}],

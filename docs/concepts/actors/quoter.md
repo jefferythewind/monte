@@ -43,7 +43,7 @@ On top of the [shared parameters](README.md#shared-parameters):
 | `prop_maintain` | required | Share of submit edge an existing order may lose before it is repriced wider. |
 | `prop_improve` | `0` | Share of extra edge an existing order may have before it is repriced tighter. |
 | `price_change_mode` | `cancel_and_submit` | How a reprice is sequenced; see [Price change modes](#price-change-modes). |
-| `post_only` | `False` | Mark limit orders post-only at venues that support it. |
+| `post_only` | required | `True`: every order is post-only and never takes liquidity. `False`: an order may cross the book and take liquidity. No default, so a config always states which; a Quoter without it fails to load. Crystal and Perpl require `True`. |
 | `num_levels` | `1` | Orders rested per side. |
 | `level_spacing` | tick size | Price grid for every order and distance between levels. A multiple of the tick size; required when `num_levels > 1`. |
 | `bid_valuation` | none | Signal the bid is priced and maintained against instead of `valuation`. See [Per-side valuations](#per-side-valuations). |
@@ -62,6 +62,7 @@ quoter = Quoter(
     prop_skew_entry=0.5,
     prop_skew_exit=0.25,
     prop_maintain=0.3,
+    post_only=False,
 )
 ```
 
@@ -243,6 +244,7 @@ depth_quoter = Quoter(
     prop_skew_entry=0.5,
     prop_skew_exit=0.25,
     prop_maintain=0.5,
+    post_only=False,
     prop_improve=1,
     num_levels=3,
     level_spacing=0.00001,

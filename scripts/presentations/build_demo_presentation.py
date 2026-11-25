@@ -137,6 +137,7 @@ strategy = Strategy(
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         ),
     ],
     pnl_monitor_params={"drawdown_reduce": 500, "drawdown_shutdown": 1_500},

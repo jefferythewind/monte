@@ -241,6 +241,15 @@ def _normalize_global_position_params(
     )
 
 
+# A Quoter must say whether it may take liquidity; the strategy config
+# requires it too.
+POST_ONLY_REQUIRED = (
+    "post_only is required on a Quoter: set True to never take liquidity (every "
+    "order is post-only), or False to let its orders cross the book and take "
+    "liquidity"
+)
+
+
 @dataclass(frozen=True)
 class Quoter(Actor):
     """Rests limit orders around `valuation`.
@@ -277,7 +286,7 @@ class Quoter(Actor):
         prop_skew_exit: int | float,
         prop_maintain: int | float,
         price_change_mode: str = "cancel_and_submit",
-        post_only: bool = False,
+        post_only: bool | None = None,
         prop_skew_entry_widen: int | float = 0,
         global_iterations_widen: int | float | None = None,
         global_iterations_max: int | float | None = None,
@@ -292,6 +301,8 @@ class Quoter(Actor):
         bid_valuation: Signal | str | None = None,
         ask_valuation: Signal | str | None = None,
     ) -> None:
+        if not isinstance(post_only, bool):
+            raise ValueError(POST_ONLY_REQUIRED)
         if isinstance(num_levels, bool) or not isinstance(num_levels, int) or num_levels < 1:
             raise ValueError("num_levels must be a positive integer")
         if level_spacing is not None and not level_spacing > 0:
@@ -348,6 +359,11 @@ class Quoter(Actor):
         object.__setattr__(self, "bid_valuation", bid_valuation)
         object.__setattr__(self, "ask_valuation", ask_valuation)
 
+    def to_json(self) -> JsonObject:
+        # Always written, since the config requires it; the id hashes it only
+        # when true, keeping the id of a Quoter from before it was required.
+        return {**super().to_json(), "post_only": self.post_only}
+
     def signal_closure(self) -> list[Signal]:
         signals = super().signal_closure()
         for side_valuation in (self.bid_valuation, self.ask_valuation):
@@ -376,6 +392,7 @@ class Quoter(Actor):
         payload["price_change_mode"] = self.price_change_mode
         if self.prop_improve != 0:
             payload["prop_improve"] = self.prop_improve
+        # Hashed only when true; `to_json` always writes it.
         if self.post_only:
             payload["post_only"] = True
         if self.num_levels != 1:

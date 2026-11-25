@@ -68,7 +68,8 @@ fn engine() -> StrategyEngine {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [

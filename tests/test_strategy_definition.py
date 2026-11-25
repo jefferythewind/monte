@@ -26,6 +26,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
         aggressor = Aggressor(
             valuation=fair_value,
@@ -59,6 +60,7 @@ class StrategyDefinitionTests(unittest.TestCase):
                         "prop_skew_entry": 0.5,
                         "prop_skew_exit": 0.25,
                         "prop_maintain": 0.3,
+                        "post_only": False,
                         "price_change_mode": "cancel_and_submit",
                     },
                     {
@@ -120,16 +122,44 @@ class StrategyDefinitionTests(unittest.TestCase):
                 prop_skew_entry=0.5,
                 prop_skew_exit=0.25,
                 prop_maintain=0.3,
+                post_only=False,
                 **options,
             )
 
         default_quoter = quoter()
-        for option, value in [("post_only", True), ("prop_improve", 0.5)]:
-            with self.subTest(option=option):
-                configured = quoter(**{option: value})
-                self.assertNotIn(option, default_quoter.to_json())
-                self.assertEqual(configured.to_json()[option], value)
-                self.assertNotEqual(default_quoter.id, configured.id)
+        configured = quoter(prop_improve=0.5)
+        self.assertNotIn("prop_improve", default_quoter.to_json())
+        self.assertEqual(configured.to_json()["prop_improve"], 0.5)
+        self.assertNotEqual(default_quoter.id, configured.id)
+
+    def test_quoter_post_only_is_required_and_always_written(self) -> None:
+        fair_value = Midpoint("COINBASE.MONUSD")
+
+        def quoter(**options):
+            return Quoter(
+                valuation=fair_value,
+                instrument="KURU1.MONUSDC",
+                quantity=1000,
+                iterations_widen=100,
+                iterations_max=100,
+                baseline_edge_bps=2,
+                prop_skew_entry=0.5,
+                prop_skew_exit=0.25,
+                prop_maintain=0.3,
+                **options,
+            )
+
+        with self.assertRaisesRegex(ValueError, "^post_only is required on a Quoter"):
+            quoter()
+        with self.assertRaisesRegex(ValueError, "^post_only is required on a Quoter"):
+            quoter(post_only=None)
+        taker = quoter(post_only=False)
+        maker = quoter(post_only=True)
+        self.assertIs(taker.to_json()["post_only"], False)
+        self.assertIs(maker.to_json()["post_only"], True)
+        # False keeps the id a Quoter had before post_only was required.
+        self.assertNotEqual(taker.id, maker.id)
+        self.assertNotIn("post_only", taker._params_for_hash())
 
     def test_quoter_levels_serialize_only_when_set(self) -> None:
         params = {
@@ -142,6 +172,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             "prop_skew_entry": 0.5,
             "prop_skew_exit": 0.25,
             "prop_maintain": 0.3,
+            "post_only": False,
         }
         default_quoter = Quoter(**params)
         depth_quoter = Quoter(num_levels=3, level_spacing=0.00002, **params)
@@ -179,6 +210,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             "prop_skew_entry": 0.5,
             "prop_skew_exit": 0.25,
             "prop_maintain": 0.3,
+            "post_only": False,
         }
         default_quoter = Quoter(**params)
         quoter = Quoter(ask_valuation=ask_valuation, **params)
@@ -212,6 +244,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
 
         plain = Strategy(actors=[quoter], pnl_monitor_params={}).to_dict()
@@ -244,6 +277,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
         self.assertNotIn(
             "trading_hours", Strategy(actors=[quoter], pnl_monitor_params={}).to_dict()
@@ -307,6 +341,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
         second = Quoter(
             valuation=valuation,
@@ -318,6 +353,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
         different = Quoter(
             valuation=valuation,
@@ -329,6 +365,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
         different_mode = Quoter(
             valuation=valuation,
@@ -340,6 +377,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
             price_change_mode="modify",
         )
 
@@ -368,6 +406,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
             global_iterations_widen=10,
             global_iterations_max=10,
             prop_skew_global_entry=1,
@@ -411,6 +450,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             "prop_skew_entry": 0.5,
             "prop_skew_exit": 0.25,
             "prop_maintain": 0.3,
+            "post_only": False,
         }
         global_params = {
             "global_iterations_widen": 1,
@@ -464,7 +504,7 @@ class StrategyDefinitionTests(unittest.TestCase):
         aggressor = {
             key: value
             for key, value in base.items()
-            if key not in ("iterations_widen", "prop_maintain")
+            if key not in ("iterations_widen", "prop_maintain", "post_only")
         }
         self.assertEqual(Aggressor(**aggressor).to_json()["iterations_max"], 4)
         self.assertNotIn("iterations_widen", Aggressor(**aggressor).to_json())
@@ -523,6 +563,7 @@ class StrategyDefinitionTests(unittest.TestCase):
                 prop_skew_entry=0.5,
                 prop_skew_exit=0.25,
                 prop_maintain=0.3,
+                post_only=False,
                 global_iterations_widen=10,
                 global_iterations_max=10,
             )
@@ -539,6 +580,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
 
         payload = Strategy(
@@ -574,6 +616,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
 
         payload = Strategy(
@@ -609,6 +652,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
 
         payload = Strategy(
@@ -652,6 +696,7 @@ class StrategyDefinitionTests(unittest.TestCase):
             prop_skew_entry=0.5,
             prop_skew_exit=0.25,
             prop_maintain=0.3,
+            post_only=False,
         )
         strategy = Strategy(
             actors=[quoter],

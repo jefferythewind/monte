@@ -437,6 +437,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 prop_skew_entry=0,
                 prop_skew_exit=0,
                 prop_maintain=0,
+                post_only=False,
             )
             simulation = StrategySimulation(
                 strategy=Strategy(
@@ -640,6 +641,7 @@ class HistoricalResearchTests(unittest.TestCase):
                             prop_skew_entry=0,
                             prop_skew_exit=0,
                             prop_maintain=0,
+                            post_only=False,
                         )
                     ],
                     pnl_mark_signal=valuation,

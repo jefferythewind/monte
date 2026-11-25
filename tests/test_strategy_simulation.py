@@ -290,6 +290,7 @@ class StrategySimulationTests(unittest.TestCase):
             "prop_skew_entry": 0.1,
             "prop_skew_exit": 0,
             "prop_maintain": 0.1,
+            "post_only": False,
             "price_change_mode": "cancel_and_submit",
         }
         strategy = Strategy(
@@ -2074,6 +2075,7 @@ class StrategySimulationTests(unittest.TestCase):
             prop_skew_entry=0,
             prop_skew_exit=0,
             prop_maintain=0,
+            post_only=False,
             price_change_mode="cancel_and_submit",
         )
         strategy = Strategy(
@@ -2169,10 +2171,11 @@ class StrategySimulationTests(unittest.TestCase):
             "prop_skew_exit": 0,
             "price_change_mode": "cancel_and_submit",
         }
-        tight = Quoter(baseline_edge_bps=1, prop_maintain=0, **common_params)
+        tight = Quoter(baseline_edge_bps=1, prop_maintain=0, post_only=False, **common_params)
         depth = Quoter(
             baseline_edge_bps=4,
             prop_maintain=0.5,
+            post_only=False,
             prop_improve=1,
             num_levels=3,
             level_spacing=0.00001,
@@ -2217,6 +2220,7 @@ class StrategySimulationTests(unittest.TestCase):
             prop_skew_entry=0,
             prop_skew_exit=0,
             prop_maintain=0,
+            post_only=False,
             price_change_mode="cancel_and_submit",
         )
         strategy = Strategy(

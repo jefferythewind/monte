@@ -66,6 +66,7 @@ quoter = Quoter(
     prop_skew_entry=0.5,
     prop_skew_exit=0.25,
     prop_maintain=0.3,
+    post_only=False,
 )
 
 pnl_mark_signal = SpreadFilteredMidpointFitSignal(
@@ -139,6 +140,7 @@ quoter = Quoter(
     prop_skew_entry=0,
     prop_skew_exit=0,
     prop_maintain=0,
+    post_only=False,
 )
 
 strategy = Strategy(
@@ -223,6 +225,7 @@ for edge_bps in [1, 2, 4, 8]:
                 prop_skew_entry=0,
                 prop_skew_exit=0,
                 prop_maintain=0,
+                post_only=False,
             )
         ],
         pnl_mark_signal=valuation,

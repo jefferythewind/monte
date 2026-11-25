@@ -101,6 +101,7 @@ kuru2_quoter = Quoter(
     prop_skew_entry=0.1,
     prop_skew_exit=0,
     prop_maintain=0.1,
+    post_only=False,
     global_iterations_widen=5,
     global_iterations_max=10,
     prop_skew_global_entry=0.2,

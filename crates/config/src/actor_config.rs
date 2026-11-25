@@ -32,7 +32,12 @@ impl<'de> Deserialize<'de> for ActorConfig {
             .remove("type")
             .ok_or_else(|| de::Error::missing_field("type"))?;
         let config = match actor_type.as_str() {
-            Some("Quoter") => QuoterConfig::deserialize(value).map(Self::Quoter),
+            Some("Quoter") => {
+                if !object.contains_key("post_only") {
+                    return Err(de::Error::custom(POST_ONLY_REQUIRED));
+                }
+                QuoterConfig::deserialize(value).map(Self::Quoter)
+            }
             Some("Aggressor") => AggressorConfig::deserialize(value).map(Self::Aggressor),
             Some(other) => return Err(de::Error::unknown_variant(other, TYPES)),
             None => return Err(de::Error::custom("type must be a string")),
@@ -40,6 +45,12 @@ impl<'de> Deserialize<'de> for ActorConfig {
         config.map_err(de::Error::custom)
     }
 }
+
+/// A Quoter must say whether it may take liquidity: a default of `false`
+/// would let a config that never thought about it cross the book.
+pub const POST_ONLY_REQUIRED: &str = "post_only is required on a Quoter: \
+     set true to never take liquidity (every order is post-only), or false to let \
+     its orders cross the book and take liquidity";
 
 /// How a Quoter moves a resting order to a new price.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -218,7 +229,8 @@ actor_config! {
         pub prop_improve: f64,
         #[serde(default)]
         pub price_change_mode: PriceChangeMode,
-        #[serde(default)]
+        /// Required: `true` never takes liquidity; `false` may cross the
+        /// book. See `POST_ONLY_REQUIRED`.
         pub post_only: bool,
         #[serde(default = "one_level")]
         pub num_levels: u64,

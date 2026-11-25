@@ -1712,7 +1712,8 @@ fn quoter_config_json(id: &str, instrument: &str) -> String {
           "baseline_edge_bps": 2,
           "prop_skew_entry": 0.5,
           "prop_skew_exit": 0.25,
-          "prop_maintain": 0.3
+          "prop_maintain": 0.3,
+          "post_only": false
         }}"#
     )
 }
@@ -1953,7 +1954,8 @@ fn from_config_builds_runtime_with_actor_valuations() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             },
             {
               "id": "Aggressor:json",
@@ -2049,7 +2051,8 @@ fn builder_refuses_invalid_iteration_limits_without_validation() {
                 "baseline_edge_bps": 10,
                 "prop_skew_entry": 0,
                 "prop_skew_exit": 0,
-                "prop_maintain": 0.3
+                "prop_maintain": 0.3,
+                "post_only": false
               }}],
               "signals": [{{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC"}}],
               "feeds": [{{"instrument": "KURU1.MONUSDC"}}, {{"instrument": "REF.MONUSDC"}}],
@@ -2129,6 +2132,7 @@ fn linear_projector_uses_initial_positions_and_fill_updates() {
               "prop_skew_entry": 0,
               "prop_skew_exit": 0,
               "prop_maintain": 0.3,
+              "post_only": false,
               "global_iterations_widen": 1,
               "global_iterations_max": 2,
               "prop_skew_global_entry": 1,
@@ -2255,6 +2259,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
               "prop_skew_entry": 0.1,
               "prop_skew_exit": 0,
               "prop_maintain": 0.1,
+              "post_only": false,
               "global_iterations_widen": 5,
               "global_iterations_max": 10,
               "prop_skew_global_entry": 0.2,
@@ -2274,6 +2279,7 @@ fn multi_instrument_quoters_use_linear_projector_for_global_skew() {
               "prop_skew_entry": 0.1,
               "prop_skew_exit": 0,
               "prop_maintain": 0.1,
+              "post_only": false,
               "global_iterations_widen": 5,
               "global_iterations_max": 10,
               "prop_skew_global_entry": 0.2,
@@ -2441,7 +2447,8 @@ fn engine_uses_strategy_pnl_mark_signal() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -2512,7 +2519,8 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             },
             {
               "id": "Quoter:perpl",
@@ -2525,7 +2533,8 @@ fn engine_accepts_instrument_pnl_mark_signal_map() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -2601,7 +2610,8 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -2862,7 +2872,8 @@ fn requote_after_buy_reject_with(
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -2971,7 +2982,8 @@ fn engine_action_records_carry_only_the_actors_instrument_position() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -3204,7 +3216,8 @@ fn engine_warmup_updates_market_data_without_trading() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -3316,7 +3329,8 @@ fn engine_time_clock_updates_clocked_valuation_and_trades_after_start() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -3444,7 +3458,8 @@ fn engine_applies_order_events_to_execution_and_strategy_state() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -3636,7 +3651,8 @@ fn runner_dispatches_requests_and_writes_post_trade_records() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -4133,7 +4149,8 @@ fn quoter_with_reference_feed_config(quoter_fields: &str) -> StrategyConfig {
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
               {quoter_fields}
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }}
           ],
           "signals": [
@@ -4507,7 +4524,8 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [

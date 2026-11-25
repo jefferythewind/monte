@@ -1301,8 +1301,7 @@ pub(crate) fn validate_strategy_venue_compatibility(
             ));
         }
         // Crystal and Perpl refuse resting orders that could take liquidity,
-        // so a Quoter left at the default post_only=false would have every
-        // order rejected.
+        // so a Quoter with post_only false would have every order rejected.
         if matches!(venue, VenueConfig::Crystal(_) | VenueConfig::Perpl(_))
             && actor.as_quoter().is_some_and(|quoter| !quoter.post_only)
         {

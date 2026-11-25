@@ -7,6 +7,7 @@
       "price_change_mode": "cancel_and_submit",
       "prop_improve": 0.2,
       "prop_maintain": 0.0,
+      "post_only": false,
       "prop_skew_entry": 0.0,
       "prop_skew_exit": 0.0,
       "quantity": 10000,

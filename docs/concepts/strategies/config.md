@@ -154,10 +154,10 @@ Actor config:
 - `instrument`, `quantity`, `iterations_max`, `baseline_edge_bps`,
   `prop_skew_entry`, `prop_skew_exit`: see
   [Actors](../actors/README.md#shared-parameters).
-- Quoter only: `iterations_widen` and `prop_maintain` (required), and optional
-  `prop_skew_entry_widen`, `prop_improve`,
-  `price_change_mode`, `post_only`, `num_levels`, `level_spacing`,
-  `bid_valuation`, `ask_valuation`; see [Actors](../actors/quoter.md).
+- Quoter only: `iterations_widen`, `prop_maintain`, and `post_only`
+  (required), and optional `prop_skew_entry_widen`, `prop_improve`,
+  `price_change_mode`, `num_levels`, `level_spacing`, `bid_valuation`,
+  `ask_valuation`; see [Actors](../actors/quoter.md).
 - Aggressor only: optional `iterations_max_with_inflights`; see
   [Actors](../actors/aggressor.md).
 - Either type: optional global-position parameters; see
@@ -214,6 +214,7 @@ common_quoter_params = {
     "prop_skew_entry": 0.1,
     "prop_skew_exit": 0,
     "prop_maintain": 0.1,
+    "post_only": False,
     "price_change_mode": "cancel_and_submit",
 }
 

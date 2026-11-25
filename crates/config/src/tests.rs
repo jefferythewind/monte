@@ -16,7 +16,8 @@ const VALID_STRATEGY: &str = r#"
           "baseline_edge_bps": 2,
           "prop_skew_entry": 0.5,
           "prop_skew_exit": 0.25,
-          "prop_maintain": 0.3
+          "prop_maintain": 0.3,
+          "post_only": false
         },
         {
           "id": "Aggressor:a1",
@@ -578,7 +579,8 @@ fn rejects_signal_dependency_cycles() {
               "baseline_edge_bps": 2,
               "prop_skew_entry": 0.5,
               "prop_skew_exit": 0.25,
-              "prop_maintain": 0.3
+              "prop_maintain": 0.3,
+              "post_only": false
             }
           ],
           "signals": [
@@ -744,11 +746,26 @@ fn rejects_negative_max_short_position() {
 
 #[test]
 fn rejects_quoter_without_prop_maintain() {
-    let json = VALID_STRATEGY.replace("\"prop_maintain\": 0.3", "\"post_only\": true");
+    let json = VALID_STRATEGY.replace("\"prop_maintain\": 0.3,", "");
 
     assert_json_error_contains(
         StrategyConfig::from_json(&json),
         "actors[0] (Quoter:q1): missing field `prop_maintain`",
+    );
+}
+
+/// `post_only` has no default: a Quoter that leaves it out would otherwise
+/// cross the book without its config ever saying so.
+#[test]
+fn rejects_quoter_without_post_only() {
+    let json = VALID_STRATEGY.replace(",\n          \"post_only\": false", "");
+    assert!(!json.contains("post_only"));
+
+    assert_json_error_contains(
+        StrategyConfig::from_json(&json),
+        "actors[0] (Quoter:q1): post_only is required on a Quoter: set true to never take \
+         liquidity (every order is post-only), or false to let its orders cross the book and \
+         take liquidity",
     );
 }
 
@@ -817,7 +834,7 @@ fn each_actor_type_rejects_keys_it_does_not_take() {
     let quoter = r#"{"type": "Quoter", "id": "Quoter:q", "valuation": "Midpoint:m",
         "instrument": "KURU2.MONUSDC", "quantity": 1, "iterations_widen": 1,
         "iterations_max": 1, "baseline_edge_bps": 0, "prop_skew_entry": 0,
-        "prop_skew_exit": 0, "prop_maintain": 0"#;
+        "prop_skew_exit": 0, "prop_maintain": 0, "post_only": false"#;
     let parse = |extra: &str| serde_json::from_str::<ActorConfig>(&format!("{quoter}{extra}}}"));
 
     let ActorConfig::Quoter(config) = parse("").unwrap() else {
@@ -834,7 +851,9 @@ fn each_actor_type_rejects_keys_it_does_not_take() {
     );
     // The Aggressor's struct has no Quoter fields, so the same keys fail
     // there on `prop_maintain`.
-    let aggressor = quoter.replace("\"Quoter\",", "\"Aggressor\",");
+    let aggressor = quoter
+        .replace("\"Quoter\",", "\"Aggressor\",")
+        .replace(", \"post_only\": false", "");
     assert!(
         serde_json::from_str::<ActorConfig>(&format!("{aggressor}}}"))
             .unwrap_err()
@@ -1065,10 +1084,7 @@ fn rejects_invalid_quoter_num_levels() {
 
 #[test]
 fn rejects_invalid_quoter_post_only() {
-    let json = VALID_STRATEGY.replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3, \"post_only\": \"yes\"",
-    );
+    let json = VALID_STRATEGY.replace("\"post_only\": false", "\"post_only\": \"yes\"");
 
     assert_json_error_contains(
         StrategyConfig::from_json(&json),
@@ -1622,10 +1638,7 @@ fn crystal_runtime_json(venue: &str) -> String {
     )
     .replace("KURU2.MONUSDC", "CRYSTAL.MONUSDC")
     // Crystal only accepts post-only resting orders.
-    .replace(
-        "\"prop_maintain\": 0.3",
-        "\"prop_maintain\": 0.3,\n          \"post_only\": true",
-    )
+    .replace("\"post_only\": false", "\"post_only\": true")
 }
 
 const CRYSTAL_VENUE: &str = r#"    "instrument": "CRYSTAL.MONUSDC",
@@ -1710,10 +1723,7 @@ fn perpl_runtime_json(venue: &str) -> String {
         )
         .replace("KURU2.MONUSDC", "PERPL.MONAUSDP")
         // Perpl only accepts post-only resting orders.
-        .replace(
-            "\"prop_maintain\": 0.3",
-            "\"prop_maintain\": 0.3,\n          \"post_only\": true",
-        )
+        .replace("\"post_only\": false", "\"post_only\": true")
 }
 
 const PERPL_VENUE: &str = r#"    "instrument": "PERPL.MONAUSDP",
@@ -1992,10 +2002,7 @@ fn modify_quoters_need_a_venue_with_a_native_modify() {
         RuntimeConfig::from_json(&with_modify(kuru2.clone())),
         "strategy.actors[0].price_change_mode: Kuru2 sends a modify as one in-place replace only for a post-only Quoter",
     );
-    let post_only = with_modify(kuru2).replace(
-        "\"price_change_mode\": \"modify\"",
-        "\"price_change_mode\": \"modify\", \"post_only\": true",
-    );
+    let post_only = with_modify(kuru2).replace("\"post_only\": false", "\"post_only\": true");
     RuntimeConfig::from_json(&post_only).unwrap();
 }
 

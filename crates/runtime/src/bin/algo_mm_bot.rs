@@ -4762,6 +4762,7 @@ mod tests {
                 "prop_skew_entry": 0.3,
                 "prop_skew_exit": 0.15,
                 "prop_maintain": 0.1,
+                "post_only": false,
                 "price_change_mode": "cancel_and_submit"
               }
             ],
@@ -4834,6 +4835,7 @@ mod tests {
               "prop_skew_entry": 0.3,
               "prop_skew_exit": 0.15,
               "prop_maintain": 0.1,
+              "post_only": false,
               "price_change_mode": "cancel_and_submit"
             }
           ],

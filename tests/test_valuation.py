@@ -84,6 +84,7 @@ class SignalSerializationTests(unittest.TestCase):
             prop_skew_entry=0,
             prop_skew_exit=0,
             prop_maintain=0,
+            post_only=False,
         )
 
         payload = Strategy(
@@ -179,6 +180,7 @@ class SignalSerializationTests(unittest.TestCase):
             prop_skew_entry=0,
             prop_skew_exit=0,
             prop_maintain=0,
+            post_only=False,
         )
         strategy = Strategy(
             actors=[quoter],
