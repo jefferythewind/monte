@@ -387,6 +387,35 @@ fn silent_nats_client() -> (NatsClient, std::net::TcpStream) {
     (client, server.join().unwrap())
 }
 
+/// A strategy whose identity may not subscribe to its market data gets the
+/// server's permissions violation as a read error, busy-polling or not, and
+/// the live loop stops on any read error (`stop_after_feed_error`): it
+/// exits, cancelling its orders, so its service manager restarts or alerts,
+/// rather than waiting on a feed that never comes.
+#[test]
+fn a_denied_market_data_subscription_is_a_read_error() {
+    use algo_mm_market_data::live_consume::PermissionsViolation;
+    use std::io::Write;
+    for busy_poll in [false, true] {
+        let (mut client, mut server) = silent_nats_client();
+        server
+            .write_all(
+                b"-ERR 'Permissions Violation for Subscription to \"md.kuru2.x.default\"'\r\n",
+            )
+            .unwrap();
+        // Another test's venue wake can end a wait first; read again.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let error = loop {
+            assert!(Instant::now() < deadline, "{busy_poll}: no error");
+            if let Err(error) = next_live_message(&mut client, Duration::from_secs(1), busy_poll) {
+                break error;
+            }
+        };
+        let violation = PermissionsViolation::find(&error).expect("typed");
+        assert_eq!(violation.subject(), Some("md.kuru2.x.default"));
+    }
+}
+
 /// A venue thread's wake ends the wait for market data at once, sleeping or
 /// spinning, instead of leaving its ack for the next message or the timeout.
 #[cfg(target_os = "linux")]

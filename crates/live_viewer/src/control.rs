@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::state::{SharedState, ViewerStrategy};
 use algo_mm_core::strategy_subjects::default_control_subject;
-use algo_mm_market_data::live_consume::NatsClient;
+use algo_mm_market_data::live_consume::{NatsClient, PermissionsViolation};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value as JsonValue;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -59,10 +59,16 @@ fn request_control(nats_addr: &str, control_subject: &str, payload: &[u8]) -> Re
         std::slice::from_ref(&inbox),
     )?;
     client.publish_with_reply(control_subject, Some(&inbox), payload)?;
-    let Some(response) = client
-        .next_message_timeout(CONTROL_TIMEOUT)
-        .context("strategy control request failed")?
-    else {
+    let response = match client.next_message_timeout(CONTROL_TIMEOUT) {
+        Ok(response) => response,
+        // A denied control publish or reply inbox: the server's reason, not a
+        // timeout, is what the operator needs to see.
+        Err(error) => match PermissionsViolation::find(&error) {
+            Some(violation) => bail!("strategy control request refused: {violation}"),
+            None => return Err(error).context("strategy control request failed"),
+        },
+    };
+    let Some(response) = response else {
         bail!("strategy control request timed out");
     };
     Ok(response.payload)

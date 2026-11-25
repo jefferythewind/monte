@@ -222,6 +222,46 @@ fn accepts_lower_strategy_sequence_for_new_session() {
     assert_eq!(snapshot.strategies[0].mode, "Stopped");
 }
 
+/// A control request the server refuses for the viewer's identity reports
+/// the server's reason to the operator, not a timeout.
+#[test]
+fn a_denied_control_request_reports_the_servers_reason() {
+    use std::io::{BufRead, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = test_config();
+    config.nats_addr = listener.local_addr().unwrap().to_string();
+    let shared = SharedState::new(config.clone());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        let mut line = String::new();
+        while !line.starts_with("PUB ") {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        socket
+            .write_all(b"-ERR 'Permissions Violation for Publish to \"strategy.s.control\"'\r\n")
+            .unwrap();
+        // Hold the connection until the viewer closes it.
+        let mut rest = String::new();
+        while reader.read_line(&mut rest).is_ok_and(|read| read > 0) {}
+    });
+    let body = json!({"strategy_id": "s", "command": {"set_mode": "Stopped"}}).to_string();
+    let started = std::time::Instant::now();
+    let error = crate::control::send_strategy_control(&config, &shared, body.as_bytes())
+        .expect_err("a denied request is an error");
+    let message = format!("{error:#}");
+    assert!(message.contains("refused"), "{message}");
+    assert!(message.contains("strategy.s.control"), "{message}");
+    assert!(!message.contains("timed out"), "{message}");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "answered at once"
+    );
+    server.join().unwrap();
+}
+
 #[test]
 fn applies_strategy_status_from_control_response() {
     let shared = SharedState::new(test_config());

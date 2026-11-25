@@ -1,7 +1,7 @@
 use algo_mm_core::strategy_subjects::{
     default_control_subject, default_log_subject, default_status_subject, subject_token,
 };
-use algo_mm_market_data::live_consume::NatsClient;
+use algo_mm_market_data::live_consume::{NatsClient, PermissionDenials, PermissionsViolation};
 use algo_mm_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -252,13 +252,17 @@ fn telemetry_loop(
 ) {
     let mut client: Option<NatsClient> = None;
     let mut answered_at = Instant::now();
+    // A status or log subject the identity may not publish on is logged once
+    // and then on powers of two; the server keeps the connection.
+    let mut denials = PermissionDenials::default();
     loop {
         // The publisher answers the server's pings between messages and while
         // idle; one that never does is closed as stale about every two hours.
         if answered_at.elapsed() >= TELEMETRY_ANSWER_SERVER_INTERVAL {
             answered_at = Instant::now();
             if let Some(nats) = client.as_mut()
-                && let Err(error) = nats.answer_server()
+                && let Err(error) = nats
+                    .answer_server_skipping_denials(&mut denials, "strategy telemetry publisher")
             {
                 eprintln!("strategy telemetry publisher: {error:#}");
                 client = None;
@@ -334,6 +338,7 @@ fn control_loop(
     control_subject: String,
     command_tx: SyncSender<PendingControlCommand>,
 ) {
+    let mut denials = PermissionDenials::default();
     loop {
         let mut client = match NatsClient::connect(
             &nats_addr,
@@ -351,6 +356,15 @@ fn control_loop(
         loop {
             let message = match client.next_message() {
                 Ok(message) => message,
+                // A denied reply, or a denied control subscription, which
+                // leaves the listener deaf: logged once and then on powers of
+                // two, and the connection, which the server keeps, stays.
+                Err(error) if PermissionsViolation::find(&error).is_some() => {
+                    if let Some(violation) = PermissionsViolation::find(&error) {
+                        denials.log("strategy control listener", violation);
+                    }
+                    continue;
+                }
                 Err(error) => {
                     eprintln!("strategy control listener failed: {error:#}");
                     break;

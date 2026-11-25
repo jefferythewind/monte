@@ -28,7 +28,9 @@ mod canonical_tests;
 mod one_pass_tests;
 #[cfg(test)]
 mod parse_bench;
+mod permissions;
 mod wire;
+pub use permissions::{PermissionDenials, PermissionsViolation};
 use wire::{FlatLevel, FlatUpdate, OnePassUpdate, WireEnvelope, WireUpdate};
 
 /// How long the rest of a message may take once its `MSG` line has been read.
@@ -253,6 +255,18 @@ impl NatsClient {
         answer_server(&mut self.reader, &mut self.writer).context("NATS connection failed")
     }
 
+    /// [`Self::answer_server`] for a long-lived publisher that carries on
+    /// past a [`PermissionsViolation`]: each is counted in `denials`, logged
+    /// as it says, and skipped. Any other error is the connection's end.
+    pub fn answer_server_skipping_denials(
+        &mut self,
+        denials: &mut PermissionDenials,
+        prefix: &str,
+    ) -> Result<()> {
+        answer_server_skipping_denials(&mut self.reader, &mut self.writer, denials, prefix)
+            .context("NATS connection failed")
+    }
+
     fn next_message_inner(&mut self, allow_idle_timeout: bool) -> Result<Option<NatsMessage>> {
         loop {
             let bytes = match self.reader.read_line(&mut self.pending_line) {
@@ -280,6 +294,11 @@ impl NatsClient {
                 return Ok(Some(message));
             }
             if line.starts_with("-ERR") {
+                // The server refused one publish or subscription and kept
+                // the connection; the caller decides what that means for it.
+                if let Some(violation) = PermissionsViolation::from_err_line(line) {
+                    return Err(anyhow::Error::new(violation));
+                }
                 bail!(nats_auth::server_error_message(line));
             }
         }
@@ -459,7 +478,9 @@ fn has_pending(reader: &BufReader<TcpStream>) -> std::io::Result<bool> {
 ///
 /// An error means the connection is unusable: the server closed it, reported
 /// an error, or sent a message, which a connection with no subscriptions
-/// never gets.
+/// never gets. The exception is a [`PermissionsViolation`], returned as the
+/// error's inner value with the connection still up and the lines after it
+/// unread; [`answer_server_skipping_denials`] carries on past it.
 pub(crate) fn answer_server(
     reader: &mut BufReader<TcpStream>,
     writer: &mut impl Write,
@@ -477,6 +498,9 @@ pub(crate) fn answer_server(
         if line == "PING" {
             writer.write_all(b"PONG\r\n")?;
         } else if line.starts_with("-ERR") {
+            if let Some(violation) = PermissionsViolation::from_err_line(line) {
+                return Err(Error::other(violation));
+            }
             return Err(Error::other(nats_auth::server_error_message(line)));
         } else if !(line == "PONG" || line == "+OK" || line.starts_with("INFO ")) {
             return Err(Error::new(
@@ -486,6 +510,27 @@ pub(crate) fn answer_server(
         }
     }
     Ok(())
+}
+
+/// [`answer_server`] for a long-lived publisher: a [`PermissionsViolation`]
+/// is counted in `denials`, logged as it says, and skipped, and the rest of
+/// what the server sent is still answered. Costs nothing unless the server
+/// sent a `-ERR`.
+pub(crate) fn answer_server_skipping_denials(
+    reader: &mut BufReader<TcpStream>,
+    writer: &mut impl Write,
+    denials: &mut PermissionDenials,
+    prefix: &str,
+) -> std::io::Result<()> {
+    loop {
+        match answer_server(reader, writer) {
+            Ok(()) => return Ok(()),
+            Err(error) => match PermissionsViolation::find_io(&error) {
+                Some(violation) => denials.log(prefix, violation),
+                None => return Err(error),
+            },
+        }
+    }
 }
 
 fn is_timeout_error(error: &std::io::Error) -> bool {
@@ -1355,6 +1400,36 @@ mod answer_server_tests {
         assert_eq!(&answers, b"PONG\r\nPONG\r\n");
     }
 
+    /// A publisher denied a subject gets a violation per publish. Skipping
+    /// them answers everything else the server sent, pings included, and
+    /// keeps the connection; any other error still ends it.
+    #[test]
+    fn a_publisher_skips_denials_and_still_answers_pings() {
+        let (mut reader, mut writer, mut server) = connected();
+        let mut burst = Vec::new();
+        for _ in 0..50 {
+            burst.extend_from_slice(
+                b"-ERR 'Permissions Violation for Publish to \"md.okx.x.default\"'\r\n",
+            );
+        }
+        burst.extend_from_slice(b"PING\r\n");
+        server.write_all(&burst).unwrap();
+        settle();
+        let mut denials = PermissionDenials::default();
+        answer_server_skipping_denials(&mut reader, &mut writer, &mut denials, "test").unwrap();
+        let mut reply = [0_u8; 6];
+        server.read_exact(&mut reply).unwrap();
+        assert_eq!(&reply, b"PONG\r\n");
+
+        server
+            .write_all(b"-ERR 'Authorization Violation'\r\n")
+            .unwrap();
+        settle();
+        assert!(
+            answer_server_skipping_denials(&mut reader, &mut writer, &mut denials, "test").is_err()
+        );
+    }
+
     #[test]
     fn a_server_error_or_close_is_an_error() {
         let (mut reader, mut writer, mut server) = connected();
@@ -1573,6 +1648,29 @@ mod busy_poll_tests {
         drop(server);
         let error = poll(&mut client).unwrap_err();
         assert!(error.to_string().contains("closed"), "{error:#}");
+    }
+
+    /// A permissions violation comes back as its own typed error, naming the
+    /// subject, with the connection still readable after it; any other
+    /// server error stays a plain one.
+    #[test]
+    fn a_permissions_violation_is_a_typed_error_and_the_connection_reads_on() {
+        let (mut client, mut server) = connected();
+        server
+            .write_all(
+                b"-ERR 'Permissions Violation for Subscription to \"md.okx.x.default\"'\r\n\
+                  MSG md.a 1 2\r\nhi\r\n",
+            )
+            .unwrap();
+        let error = poll(&mut client).unwrap_err();
+        let violation = PermissionsViolation::find(&error).expect("typed");
+        assert_eq!(violation.subject(), Some("md.okx.x.default"));
+        assert_eq!(poll(&mut client).unwrap().unwrap().payload, b"hi");
+
+        server.write_all(b"-ERR 'Stale Connection'\r\n").unwrap();
+        let error = poll(&mut client).unwrap_err();
+        assert!(PermissionsViolation::find(&error).is_none());
+        assert!(error.to_string().contains("Stale Connection"), "{error:#}");
     }
 }
 

@@ -259,6 +259,10 @@ fn connection_loop(
     mut reader: Option<BufReader<TcpStream>>,
 ) {
     let mut reconnect_delay = Duration::from_millis(250);
+    // A subject this recorder's identity may not publish on is refused per
+    // envelope; it is logged once and then on powers of two, not per envelope,
+    // and the connection, which the server keeps, goes on carrying the rest.
+    let mut denials = crate::live_consume::PermissionDenials::default();
     loop {
         let Some(mut connected) = reader.take() else {
             match connect_nats(&addr, &client_name) {
@@ -304,7 +308,12 @@ fn connection_loop(
             let mut result = Ok(());
             if answered_at.elapsed() >= ANSWER_SERVER_INTERVAL {
                 answered_at = Instant::now();
-                result = crate::live_consume::answer_server(&mut connected, &mut replies);
+                result = crate::live_consume::answer_server_skipping_denials(
+                    &mut connected,
+                    &mut replies,
+                    &mut denials,
+                    "live market-data NATS publish",
+                );
             }
             let mut connection = inner.lock();
             if connection.socket.is_none() {
