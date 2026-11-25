@@ -57,6 +57,8 @@ impl FakeChain {
                 tag => self.block(u64::from_str_radix(tag.trim_start_matches("0x"), 16).unwrap()),
             },
             "eth_getLogs" => json!([]),
+            // Monad mainnet.
+            "eth_chainId" => json!("0x8f"),
             "eth_call" => {
                 let to = params[0]["to"]
                     .as_str()

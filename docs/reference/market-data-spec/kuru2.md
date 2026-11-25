@@ -96,6 +96,10 @@ chain.
   deployment (or none, which means the head), since an empty book there would
   miss every resting order. `ALLOW_EMPTY_BOOK_START=true` starts empty on
   purpose.
+- **That deployment block is mainnet's.** The recorder reads the chain ID; on
+  any other chain (testnet's block numbers are all below it) no
+  `START_BLOCK` counts as before deployment, so an unseeded archive needs
+  `ALLOW_EMPTY_BOOK_START=true`.
 - **Checked against the chain:** a replay of every event from deployment has
   matched `getL2Book`'s top five levels exactly on MON, XAUt0, and EWYx.
 - **Once per window**, for blocks under ten minutes old, the top ten levels

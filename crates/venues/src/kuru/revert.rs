@@ -2,8 +2,11 @@
 //! reverted send is traced with `debug_traceTransaction` and its revert data is
 //! decoded against the OrderBook and MarginAccount errors, KURU2's OrderBook,
 //! AccountCore, and trading-wallet errors, `Error(string)`, and `Panic(uint256)`. Without revert data the tracer's own error is used (for
-//! example `out of gas`). Tracing is best effort: when it fails the reason stays
-//! the bare `transaction reverted`.
+//! example `out of gas`). A bare `execution reverted` with no data is traced
+//! again with every nested call: Monad reports a call that ran out of gas only
+//! in the frame that did, and every enclosing frame as a plain revert (its
+//! gas used is always the limit, so gas used tells nothing). Tracing is best
+//! effort: when it fails the reason stays the bare `transaction reverted`.
 
 use super::*;
 #[cfg(test)]
@@ -194,18 +197,43 @@ struct CallFrame {
     error: Option<String>,
     output: Option<String>,
     revert_reason: Option<String>,
+    /// Nested calls; only a trace without `onlyTopCall` has them.
+    #[serde(default)]
+    calls: Vec<CallFrame>,
 }
 
+impl CallFrame {
+    /// Whether this call or any call nested in it ran out of gas.
+    fn ran_out_of_gas(&self) -> bool {
+        self.error.as_deref() == Some(OUT_OF_GAS) || self.calls.iter().any(Self::ran_out_of_gas)
+    }
+}
+
+const OUT_OF_GAS: &str = "out of gas";
+/// What a revert with no data and no more specific tracer error reads as.
+const BARE_REVERT: &str = "execution reverted";
+
 fn trace_revert_reason(rpc: &JsonRpc, tx_hash: &str) -> Result<String, KuruClientError> {
-    let frame: CallFrame = crate::evm::rpc::post_json_rpc_with_timeout(
+    let reason = describe_frame(&trace(rpc, tx_hash, true)?);
+    if reason != BARE_REVERT {
+        return Ok(reason);
+    }
+    // Only a bare revert pays for the full call tree, which can be large.
+    Ok(match trace(rpc, tx_hash, false) {
+        Ok(frame) if frame.ran_out_of_gas() => format!("{OUT_OF_GAS} in a nested call"),
+        _ => reason,
+    })
+}
+
+fn trace(rpc: &JsonRpc, tx_hash: &str, only_top_call: bool) -> Result<CallFrame, KuruClientError> {
+    crate::evm::rpc::post_json_rpc_with_timeout(
         rpc.http(),
         rpc.url(),
         "debug_traceTransaction",
-        json!([tx_hash, {"tracer": "callTracer", "tracerConfig": {"onlyTopCall": true}}]),
+        json!([tx_hash, {"tracer": "callTracer", "tracerConfig": {"onlyTopCall": only_top_call}}]),
         Some(TRACE_TIMEOUT),
     )?
-    .ok_or_else(|| KuruClientError::new("debug_traceTransaction returned no result"))?;
-    Ok(describe_frame(&frame))
+    .ok_or_else(|| KuruClientError::new("debug_traceTransaction returned no result"))
 }
 
 fn describe_frame(frame: &CallFrame) -> String {
@@ -332,14 +360,38 @@ mod tests {
                 hex::encode(function_selector("SizeError()"))
             )),
             revert_reason: None,
+            calls: Vec::new(),
         };
         assert_eq!(describe_frame(&frame), "SizeError()");
         let out_of_gas = CallFrame {
             error: Some("out of gas".to_owned()),
             output: Some("0x".to_owned()),
             revert_reason: None,
+            calls: Vec::new(),
         };
         assert_eq!(describe_frame(&out_of_gas), "out of gas");
+    }
+
+    /// Monad on testnet: a 520,000-gas packed call whose AccountCore call ran
+    /// out of gas reads as `execution reverted` at every level but the one
+    /// that did; an InsufficientBalance revert reads the same at the top.
+    #[test]
+    fn a_bare_revert_is_out_of_gas_only_if_a_nested_frame_says_so() {
+        let frame = |error: &str, calls: Vec<CallFrame>| CallFrame {
+            error: Some(error.to_owned()),
+            output: Some("0x".to_owned()),
+            revert_reason: None,
+            calls,
+        };
+        let tree = frame(
+            BARE_REVERT,
+            vec![frame(BARE_REVERT, vec![frame(BARE_REVERT, vec![frame(OUT_OF_GAS, vec![])])])],
+        );
+        assert_eq!(describe_frame(&tree), BARE_REVERT);
+        assert!(tree.ran_out_of_gas());
+        assert!(!frame(BARE_REVERT, vec![frame(BARE_REVERT, vec![])]).ran_out_of_gas());
+        let invalid = frame("invalid opcode: INVALID", vec![]);
+        assert_eq!(describe_frame(&invalid), "invalid opcode: INVALID");
     }
 
     #[test]

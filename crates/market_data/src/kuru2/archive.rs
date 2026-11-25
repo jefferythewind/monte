@@ -14,9 +14,17 @@ use serde::Deserialize;
 use std::{env, path::Path};
 
 const RPC_TIMEOUT_SECS: u64 = 30;
-/// Every configured market was deployed after this block (blocks
+/// Monad mainnet: every KURU2 market was deployed after this block (blocks
 /// 113639072-113639202, 2026-10-15), so a book is empty here by definition.
 pub(crate) const DEPLOYMENT_BLOCK: u64 = 113_639_000;
+const MAINNET_CHAIN_ID: u64 = 143;
+
+/// The block before every KURU2 market on `chain_id`, where known. Only
+/// mainnet's is: on any other chain (testnet is far below mainnet's block
+/// numbers) no `START_BLOCK` can be shown to precede the markets.
+fn deployment_block(chain_id: u64) -> Option<u64> {
+    (chain_id == MAINNET_CHAIN_ID).then_some(DEPLOYMENT_BLOCK)
+}
 
 /// Whether any snapshot is archived under `root`, to seed from.
 fn has_snapshot(dir: &Path) -> Result<bool> {
@@ -39,28 +47,57 @@ fn has_snapshot(dir: &Path) -> Result<bool> {
 /// The chain has no per-order book to read, so with nothing archived to seed
 /// from, a book is only right if recording starts before the markets existed.
 /// Anywhere later it would silently report resting orders as absent.
-fn ensure_seedable(run_config: &RunConfig) -> Result<()> {
+///
+/// `chain_id` is read only when nothing is archived, so a seeded restart makes
+/// no extra RPC call.
+async fn ensure_seedable<F, Fut>(run_config: &RunConfig, chain_id: F) -> Result<()>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<u64>>,
+{
     let snapshots = run_config.root.join(ROOT_DIR).join("snapshot");
-    if has_snapshot(&snapshots)?
-        || run_config
-            .start
-            .is_some_and(|start| start <= DEPLOYMENT_BLOCK)
+    if has_snapshot(&snapshots)? {
+        return Ok(());
+    }
+    let chain_id = chain_id().await?;
+    let deployment = deployment_block(chain_id);
+    if deployment.is_some_and(|deployment| run_config.start.is_some_and(|start| start <= deployment))
     {
         return Ok(());
     }
     if env::var("ALLOW_EMPTY_BOOK_START")
         .is_ok_and(|value| value.trim().eq_ignore_ascii_case("true"))
     {
-        eprintln!("KURU2: starting from an empty book on request; resting orders will be missing");
+        eprintln!(
+            "KURU2: starting from an empty book on request; orders resting before the start \
+             are missing until they change"
+        );
         return Ok(());
     }
-    bail!(
-        "KURU2: nothing archived under {} to seed from, and START_BLOCK {:?} is after the \
-         markets' deployment. Start at or before block {DEPLOYMENT_BLOCK} (a ClickHouse-backed \
-         bounded backfill is fastest), or set ALLOW_EMPTY_BOOK_START=true to start empty on purpose.",
-        snapshots.display(),
-        run_config.start
-    )
+    match deployment {
+        Some(deployment) => bail!(
+            "KURU2: nothing archived under {} to seed from, and START_BLOCK {:?} is after the \
+             markets' deployment. Start at or before block {deployment} (a ClickHouse-backed \
+             bounded backfill is fastest), or set ALLOW_EMPTY_BOOK_START=true to start empty on \
+             purpose.",
+            snapshots.display(),
+            run_config.start
+        ),
+        None => bail!(
+            "KURU2: nothing archived under {} to seed from, and no market deployment block is \
+             known for chain {chain_id}, so START_BLOCK {:?} cannot be shown to precede the \
+             markets. Set ALLOW_EMPTY_BOOK_START=true to start empty on purpose (orders resting \
+             before the start are missing until they change; none are if it precedes the markets).",
+            snapshots.display(),
+            run_config.start
+        ),
+    }
+}
+
+async fn chain_id(rpc: &EvmRpcClient) -> Result<u64> {
+    let hex: String = rpc.rpc("eth_chainId", serde_json::json!([])).await?;
+    u64::from_str_radix(hex.trim_start_matches("0x"), 16)
+        .with_context(|| format!("eth_chainId returned {hex}"))
 }
 
 /// Record KURU2 through the shared on-chain engine: a bounded backfill with
@@ -81,8 +118,9 @@ pub async fn run_from_env() -> Result<()> {
         RPC_TIMEOUT_SECS,
     )?;
     let run_config = RunConfig::from_env()?;
+    // Before resolving markets, so a start that cannot be seeded fails fast.
+    ensure_seedable(&run_config, || chain_id(&rpc)).await?;
     let (config, definitions) = resolve_markets(&rpc, ResolveAt::from_env()?).await?;
-    ensure_seedable(&run_config)?;
     let venue = Kuru2Venue::new(config, rpc.clone()).with_definitions(definitions);
     let publisher = "kuru2-market-data-writer";
 
@@ -168,6 +206,15 @@ mod tests {
     use crate::test_env::with_env;
 
     fn check(root: &Path, start: Option<&str>, allow: Option<&str>) -> Result<()> {
+        check_on(MAINNET_CHAIN_ID, root, start, allow)
+    }
+
+    fn check_on(
+        chain_id: u64,
+        root: &Path,
+        start: Option<&str>,
+        allow: Option<&str>,
+    ) -> Result<()> {
         let root = root.to_str().unwrap().to_owned();
         let mut result = Ok(());
         with_env(
@@ -179,7 +226,14 @@ mod tests {
                 ("MARKET_DATA_SEGMENT_SPOOL", Some("none")),
                 ("ALLOW_EMPTY_BOOK_START", allow),
             ],
-            || result = ensure_seedable(&RunConfig::from_env().unwrap()),
+            || {
+                result = tokio::runtime::Builder::new_current_thread()
+                    .build()
+                    .unwrap()
+                    .block_on(ensure_seedable(&RunConfig::from_env().unwrap(), || async {
+                        Ok(chain_id)
+                    }))
+            },
         );
         result
     }
@@ -204,6 +258,26 @@ mod tests {
         std::fs::create_dir_all(&snapshot).unwrap();
         std::fs::write(snapshot.join("1_2.avro"), b"").unwrap();
         assert!(check(&root, Some("113700000"), None).is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Testnet's block numbers are all below mainnet's deployment block, so
+    /// that block must not let any testnet start through unseeded.
+    #[test]
+    fn a_chain_with_no_known_deployment_needs_a_snapshot_or_an_explicit_empty_start() {
+        let root = std::env::temp_dir().join(format!("kuru2-seedable-tn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let error = check_on(10_143, &root, Some("82651158"), None)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no market deployment block is known for chain 10143"), "{error}");
+        assert!(!error.contains("113639000"), "{error}");
+        assert!(check_on(10_143, &root, Some("82651158"), Some("true")).is_ok());
+
+        let snapshot = root.join("kuru2/snapshot/0xmarket/2026/11/25");
+        std::fs::create_dir_all(&snapshot).unwrap();
+        std::fs::write(snapshot.join("1_2.avro"), b"").unwrap();
+        assert!(check_on(10_143, &root, Some("82651158"), None).is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

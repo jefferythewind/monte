@@ -131,6 +131,13 @@ orders do not happen. Lower the limits only as far as measured gas allows:
 a price level with no orders yet costs more than at one that has them. The
 fields are refused with `relay`, where Kuru pays the gas.
 
+A call that ran out shows as `transaction reverted: out of gas in a nested
+call` on every order in it. Monad's tracer reports it only in the nested call
+that ran out, and every enclosing call as a bare revert (with gas used always
+equal to the limit), so the venue traces a bare revert's whole call tree to
+find it. A crossing order that matches many small resting orders can need well
+over `packed_per_op`.
+
 ## Keys And Accounts
 
 Through Relay, each strategy has two keys and its own root account. Why the
