@@ -65,12 +65,20 @@ with 300 seconds of stale-while-revalidate. Refresh sends `refresh=1` and return
 ## API limits
 
 Both APIs are public. Each serves at most 92 days per request (the page's
-date grid shows 60) and returns 400 with `Select at most 92 days.` beyond
-that. Availability reads at most 500,000 segment rows and returns 400 rather
-than a partial coverage when a range has more; select fewer days or
-exchanges. Hourly stats reads at most 10,000 rows. A client sees the message
-of a request it got wrong; any other error is logged in the function log and
-returned as a generic message.
+date grid shows 60); beyond that it returns 400 with `Select at most 92
+days.`, and both pages keep a picked range within it.
+
+- A `summary=1` availability request merges each stream's contiguous segments
+  into periods in Postgres, so the rows it reads grow with recording gaps,
+  not with days. Over 100,000 periods it returns 400 rather than a partial
+  coverage.
+- A request without `summary=1` lists every segment. It counts them first and
+  returns 400 over 50,000, before fetching any.
+- A refused availability request still returns `available_instruments`, so
+  the exchange filter can narrow it.
+- Hourly stats returns 400 rather than a partial range over 10,000 rows.
+- A client sees the message of a request it got wrong; any other error is
+  logged in the function log and returned as a generic message.
 
 ## Hourly stats date ranges
 

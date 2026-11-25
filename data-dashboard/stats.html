@@ -431,6 +431,9 @@
     };
 
     const dayMs = 86400000;
+    // The longest range /api/hourly-stats serves (MAX_RANGE_DAYS in lib/hourly-stats-core.js).
+    const maxRangeDays = 92;
+    const rangeDays = (start, end) => (dateToMs(end) - dateToMs(start)) / dayMs + 1;
     const todayDateString = () => new Date().toISOString().slice(0, 10);
     const dateToMs = value => Date.parse(`${value}T00:00:00Z`);
     const addUtcDays = (value, days) => new Date(dateToMs(value) + days * dayMs).toISOString().slice(0, 10);
@@ -462,13 +465,16 @@
         const payload = await response.json();
         if (id !== requestId) return;
         if (!response.ok) {
-          throw new Error(payload.error || `HTTP ${response.status}`);
+          const error = new Error(payload.error || `HTTP ${response.status}`);
+          error.status = response.status;
+          throw error;
         }
         render(payload, { urlMode: options.urlMode || "replace" });
       } catch (error) {
         if (id !== requestId) return;
         els.status.textContent = "error";
-        els.source.textContent = "database error";
+        // A 4xx is a selection the API refuses, such as too long a range.
+        els.source.textContent = error.status >= 400 && error.status < 500 ? "invalid selection" : "database error";
         els.error.textContent = error.message;
         els.error.style.display = "block";
         els.empty.style.display = "none";
@@ -724,7 +730,8 @@
       for (const button of els.rangeControls.querySelectorAll("[data-bound]")) {
         const bound = button.dataset.bound;
         const date = addUtcDays(state[bound], Number(button.dataset.step));
-        button.disabled = datesLoading || (bound === "start" ? date > state.end : date < state.start || date > todayDateString());
+        button.disabled = datesLoading || (bound === "start" ? date > state.end : date < state.start || date > todayDateString())
+          || (bound === "start" ? rangeDays(date, state.end) : rangeDays(state.start, date)) > maxRangeDays;
       }
     }
 
@@ -756,7 +763,12 @@
         hoverDate = null;
         paintDateSquares();
       } else {
-        const [start, end] = [pendingStart, date].sort();
+        let [start, end] = [pendingStart, date].sort();
+        // Keep the date just picked and move the other within the API's limit.
+        if (rangeDays(start, end) > maxRangeDays) {
+          if (date === end) start = addUtcDays(end, 1 - maxRangeDays);
+          else end = addUtcDays(start, maxRangeDays - 1);
+        }
         pendingStart = hoverDate = null;
         state.start = start;
         state.end = end;

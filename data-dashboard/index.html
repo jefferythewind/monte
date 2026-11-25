@@ -546,6 +546,9 @@
     const nf = new Intl.NumberFormat();
     const pct = new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const dayMs = 24 * 60 * 60 * 1000;
+    // The longest range /api/coverage serves (MAX_RANGE_DAYS in lib/coverage-core.js).
+    const maxRangeDays = 92;
+    let rangeNotice = "";
     let coverageData = null;
     let calendarEnd = todayDateString(), pendingStart = null, hoverDate = null;
     const dates = document.getElementById("dateSquares");
@@ -722,6 +725,16 @@
           start = end;
         }
       }
+      // Keep the bound just set and move the other one within the API's limit.
+      rangeNotice = "";
+      if ((dateToMs(end) - dateToMs(start)) / dayMs + 1 > maxRangeDays) {
+        if (changedField === "end") {
+          start = addUtcDays(end, 1 - maxRangeDays);
+        } else {
+          end = addUtcDays(start, maxRangeDays - 1);
+        }
+        rangeNotice = `Ranges are limited to ${maxRangeDays} days; showing ${start} – ${end}.`;
+      }
 
       els.start.value = start;
       els.end.value = end;
@@ -826,7 +839,9 @@
         const response = await fetch(`/api/coverage?${params}`, { signal: coverageAbort.signal });
         const payload = await response.json();
         if (!response.ok) {
-          throw new Error(payload.error || `HTTP ${response.status}`);
+          const error = new Error(payload.error || `HTTP ${response.status}`);
+          error.payload = payload;
+          throw error;
         }
         if (request !== coverageRequest) return;
         loadedFilterKey = filterKey;
@@ -838,6 +853,12 @@
         els.status.textContent = "error";
         els.warnings.textContent = error.message;
         els.warnings.style.display = "block";
+        // A refused range still names every market in it, so the exchange
+        // filter can narrow it.
+        if (error.payload?.available_instruments) {
+          coverageData = { available_instruments: error.payload.available_instruments, exchanges: [] };
+          renderFilters();
+        }
         els.summary.innerHTML = "";
         els.exchanges.innerHTML = "";
         updateExpandButton();
@@ -860,9 +881,10 @@
         metric("Updated", timePart(data.generated_at), datePart(data.generated_at)),
       ].join("");
 
-      if (Array.isArray(data.warnings) && data.warnings.length) {
+      const warnings = [...(rangeNotice ? [rangeNotice] : []), ...(data.warnings || [])];
+      if (warnings.length) {
         els.warnings.style.display = "block";
-        els.warnings.textContent = data.warnings.join(" | ");
+        els.warnings.textContent = warnings.join(" | ");
       } else {
         els.warnings.style.display = "none";
         els.warnings.textContent = "";

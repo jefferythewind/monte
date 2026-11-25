@@ -92,6 +92,7 @@ async function createNeonQuery(databaseUrl) {
 
 async function loadHourlyStats({
   query,
+  maxRows = MAX_ROWS,
   tableName = quoteTableName(DEFAULT_TABLE_NAME),
   requestedInstrument = "",
   requestedDate = "",
@@ -178,11 +179,15 @@ async function loadHourlyStats({
              FROM ${tableName}
              WHERE instrument = ANY($1::text[]) AND date >= $2::date AND date <= $3::date
              ORDER BY date, hour
-             LIMIT ${MAX_ROWS}`,
+             LIMIT ${maxRows + 1}`,
             [storedInstrumentIds(selectedInstrument), start, end],
           )
         ).map(normalizeStatsRow)
       : [];
+  // Refused rather than returned without its latest days.
+  if (rows.length > maxRows) {
+    throw badRequest("This range has too many rows to load. Select fewer days.");
+  }
 
   return {
     generated_at: new Date().toISOString().replace(".000Z", "Z"),

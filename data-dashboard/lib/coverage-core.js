@@ -12,11 +12,14 @@ const DAY_NS = 86_400_000_000_000;
 // The API is public. The page's date grid shows 60 days; a request may span
 // a quarter, so a range picked across grid pages still loads.
 const MAX_RANGE_DAYS = 92;
-// Segment rows one request may read: each is one stream's 15-minute window of
-// one market. Past this, a response would be too large to build, so the
-// request is refused rather than its coverage silently cut short.
-const MAX_SEGMENT_ROWS = 500_000;
-const MAX_AVAILABLE_INSTRUMENTS = 10_000;
+// A summary merges each stream's contiguous segments into periods in the
+// database, so its rows grow with gaps in recording, not with days. A range
+// with more periods than this is refused rather than cut short.
+const MAX_PERIOD_ROWS = 100_000;
+// A request for every segment (no summary=1) returns one row per stream's
+// 15-minute window; it is counted first and refused past this.
+const MAX_DETAIL_ROWS = 50_000;
+const LOADED_STATUSES = "('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')";
 const TABLE_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/;
 
 function coverageHandler(req, res) {
@@ -29,6 +32,7 @@ function sendError(res, error, genericMessage) {
   const status = error.statusCode || 500;
   if (status >= 500) console.error(`${genericMessage}:`, error);
   sendJson(res, status, {
+    ...(status < 500 ? error.publicPayload : {}),
     error: status < 500 && error.publicMessage ? error.publicMessage : genericMessage,
   });
 }
@@ -77,6 +81,7 @@ async function handleCoverageRequest(req, res) {
   const exchanges = requestUrl.searchParams.has("exchange")
     ? requestUrl.searchParams.getAll("exchange").filter(Boolean).flatMap(value => storedVenues(value))
     : null;
+  const summary = requestUrl.searchParams.get("summary") === "1";
   const dbConfig = buildSegmentDbConfigFromEnv(process.env);
   const coverage = await loadCoverageFromDatabase({
     query: await createNeonQuery(dbConfig.databaseUrl),
@@ -85,11 +90,11 @@ async function handleCoverageRequest(req, res) {
     exchanges,
     startNs,
     endNs,
+    detail: !summary,
   });
   const families = requestUrl.searchParams.has("family")
     ? requestUrl.searchParams.getAll("family").filter(Boolean).map(value => value.toUpperCase()) : null;
-  const response = requestUrl.searchParams.get("summary") === "1"
-    ? summarizeCoverage(coverage, families) : coverage;
+  const response = summary ? summarizeCoverage(coverage, families) : coverage;
   sendJson(res, 200, response, {
     "Cache-Control": requestUrl.searchParams.get("refresh") === "1"
       ? "no-store" : "s-maxage=60, stale-while-revalidate=300",
@@ -316,30 +321,83 @@ async function createNeonQuery(databaseUrl) {
   };
 }
 
+// Loads a summary's periods by default: each stream's contiguous segments
+// merged in the database, with their file count and size, so the rows sent
+// here do not grow with the range. `detail` loads every segment instead,
+// after counting them.
 async function loadCoverageFromDatabase({
-  query, tableName, sourceLabel, startNs, endNs, exchanges = null, maxRows = MAX_SEGMENT_ROWS,
+  query, tableName, sourceLabel, startNs, endNs, exchanges = null, detail = false,
+  maxRows = detail ? MAX_DETAIL_ROWS : MAX_PERIOD_ROWS,
 }) {
-  const rows = await query(
-    `SELECT
-        exchange,
-        instrument_id,
-        venue_symbol,
-        stream,
-        object_key,
-        segment_start_ns,
-        segment_end_ns,
-        byte_size
-     FROM ${tableName}
-     WHERE segment_start_ns < $1
+  const where = `WHERE segment_start_ns < $1
        AND segment_end_ns > $2
-       AND status IN ('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')
-       ${exchanges === null ? '' : 'AND upper(exchange) = ANY($3::text[])'}
-     ORDER BY exchange, instrument_id, stream, segment_start_ns
-     LIMIT ${maxRows + 1}`,
-    [String(endNs), String(startNs), ...(exchanges === null ? [] : [exchanges])],
+       AND status IN ${LOADED_STATUSES}
+       ${exchanges === null ? "" : "AND upper(exchange) = ANY($3::text[])"}`;
+  const params = [String(endNs), String(startNs), ...(exchanges === null ? [] : [exchanges])];
+  // Every market in the range, whatever the exchange filter, for the filters.
+  const options = async () => availableInstruments(await query(
+    `SELECT DISTINCT exchange, venue_symbol FROM ${tableName}
+     WHERE segment_start_ns < $1 AND segment_end_ns > $2 AND status IN ${LOADED_STATUSES}
+     ORDER BY exchange, venue_symbol`,
+    [String(endNs), String(startNs)],
+  ));
+  const tooLarge = async (message) => {
+    const error = badRequest(message);
+    // The filters stay usable, so the range can be narrowed by exchange.
+    error.publicPayload = { available_instruments: await options() };
+    return error;
+  };
+
+  if (detail) {
+    // Counted before any segment is fetched, so a refused request costs one
+    // bounded count rather than the rows themselves.
+    const [{ count }] = await query(
+      `SELECT count(*) AS count FROM (SELECT 1 FROM ${tableName} ${where} LIMIT ${maxRows + 1}) bounded`,
+      params,
+    );
+    if (Number(count) > maxRows) {
+      throw await tooLarge(
+        "This range has too many segments to list. Use summary=1 or select fewer days or exchanges.",
+      );
+    }
+  }
+  const rows = await query(detail
+    ? `SELECT exchange, instrument_id, venue_symbol, stream, object_key,
+          segment_start_ns, segment_end_ns, byte_size
+       FROM ${tableName}
+       ${where}
+       ORDER BY exchange, instrument_id, stream, segment_start_ns
+       LIMIT ${maxRows + 1}`
+    : `WITH segments AS (
+         SELECT exchange, instrument_id, venue_symbol, stream, segment_start_ns, segment_end_ns, byte_size,
+           max(segment_end_ns) OVER (
+             PARTITION BY exchange, instrument_id, stream
+             ORDER BY segment_start_ns, segment_end_ns
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+           ) AS previous_end
+         FROM ${tableName}
+         ${where}
+       ), periods AS (
+         SELECT *, sum(CASE WHEN previous_end IS NULL OR segment_start_ns > previous_end THEN 1 ELSE 0 END) OVER (
+             PARTITION BY exchange, instrument_id, stream
+             ORDER BY segment_start_ns, segment_end_ns
+             ROWS UNBOUNDED PRECEDING
+           ) AS period
+         FROM segments
+       )
+       SELECT exchange, instrument_id, min(venue_symbol) AS venue_symbol, stream,
+         min(segment_start_ns) AS segment_start_ns, max(segment_end_ns) AS segment_end_ns,
+         count(*) AS file_count, sum(byte_size) AS byte_size
+       FROM periods
+       GROUP BY exchange, instrument_id, stream, period
+       ORDER BY exchange, instrument_id, stream, segment_start_ns
+       LIMIT ${maxRows + 1}`,
+    params,
   );
   if (rows.length > maxRows) {
-    throw badRequest("This range has too many segments to load. Select fewer days or exchanges.");
+    throw await tooLarge(
+      "This range has too many recording gaps to load. Select fewer days or exchanges.",
+    );
   }
   const coverage = scanCatalogRows({
     sourceLabel,
@@ -348,18 +406,15 @@ async function loadCoverageFromDatabase({
     endNs,
     generatedAtNs: Date.now() * 1_000_000,
   });
-  const options = exchanges === null ? rows : await query(
-    `SELECT DISTINCT exchange, venue_symbol FROM ${tableName}
-     WHERE segment_start_ns < $1 AND segment_end_ns > $2
-       AND status IN ('closed_local', 'upload_pending', 'uploading', 'uploaded', 'verified')
-     LIMIT ${MAX_AVAILABLE_INSTRUMENTS}`,
-    [String(endNs), String(startNs)],
-  );
-  coverage.available_instruments = [...new Map(options.map(row => [
+  coverage.available_instruments = exchanges === null ? availableInstruments(rows) : await options();
+  return coverage;
+}
+
+function availableInstruments(rows) {
+  return [...new Map(rows.map(row => [
     canonicalInstrumentId(`${String(row.exchange).toUpperCase()}.${row.venue_symbol}`),
     { exchange: canonicalVenue(String(row.exchange).toUpperCase()), raw_id: row.venue_symbol },
   ])).values()];
-  return coverage;
 }
 
 function catalogCacheKey(config, suffix) {
@@ -591,6 +646,8 @@ function scanCatalogRows({ sourceLabel, rows, startNs, endNs, generatedAtNs }) {
       endNs: Math.min(segmentEnd, endNs),
       file: String(row.object_key || ""),
       dataSizeBytes: Number(row.byte_size || 0),
+      // A summary row is a period of merged segments and counts them.
+      ...(row.file_count === undefined ? {} : { fileCount: Number(row.file_count) }),
       precise: true,
     });
   }
@@ -625,6 +682,7 @@ function addSegment(exchangeBuilders, rawSegment) {
     end: nsToIso(segment.endNs),
     file: segment.file,
     data_size_bytes: segment.dataSizeBytes,
+    ...(segment.fileCount === undefined ? {} : { file_count: segment.fileCount }),
     precise: segment.precise,
   });
 }
@@ -652,7 +710,7 @@ function finishCoverage(exchangeBuilders, sourceLabel, startNs, endNs, generated
           .slice()
           .sort((a, b) => a.start_ns - b.start_ns || a.end_ns - b.end_ns || a.file.localeCompare(b.file));
         const streamPeriods = mergePeriods(segments.map((segment) => [segment.start_ns, segment.end_ns]));
-        const streamFiles = segments.length;
+        const streamFiles = segments.reduce((sum, segment) => sum + (segment.file_count ?? 1), 0);
         const streamBytes = segments.reduce((sum, segment) => sum + segment.data_size_bytes, 0);
         const streamCovered = coveredNs(streamPeriods);
         streams.push({

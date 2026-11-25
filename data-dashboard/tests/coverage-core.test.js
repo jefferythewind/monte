@@ -201,22 +201,79 @@ test("loads coverage from database with bounded time predicate", async () => {
 
   assert.match(capturedQuery, /FROM "market_data_segments"/);
   assert.match(capturedQuery, /segment_start_ns < \$1/);
-  assert.match(capturedQuery, /LIMIT 500001/);
+  // A summary reads periods merged in the database, not every segment.
+  assert.match(capturedQuery, /GROUP BY exchange, instrument_id, stream, period/);
+  assert.doesNotMatch(capturedQuery, /object_key/);
+  assert.match(capturedQuery, /LIMIT 100001$/);
   assert.deepEqual(capturedParams, ["250", "50"]);
   assert.equal(coverage.file_count, 1);
 });
 
-test("refuses a range with more segment rows than it loads, rather than cutting it short", async () => {
-  const row = {
-    exchange: "COINBASE", instrument_id: "COINBASE.MONUSD", venue_symbol: "MON-USD", stream: "events",
-    object_key: "k", segment_start_ns: "100", segment_end_ns: "200", byte_size: "1",
-  };
-  let capturedQuery = "";
+test("a merged period counts the segments it holds", () => {
+  const coverage = scanCatalogRows({
+    sourceLabel: "segments",
+    startNs: 0,
+    endNs: 1000,
+    generatedAtNs: 0,
+    rows: [
+      { exchange: "COINBASE", instrument_id: "COINBASE.MONUSD", venue_symbol: "MON-USD", stream: "events",
+        segment_start_ns: "0", segment_end_ns: "400", file_count: "4", byte_size: "40" },
+      { exchange: "COINBASE", instrument_id: "COINBASE.MONUSD", venue_symbol: "MON-USD", stream: "events",
+        segment_start_ns: "600", segment_end_ns: "800", file_count: "2", byte_size: "20" },
+    ],
+  });
+  assert.equal(coverage.file_count, 6);
+  assert.equal(coverage.data_size_bytes, 60);
+  assert.equal(coverage.covered_ns, 600);
+});
+
+const SEGMENT_ROW = {
+  exchange: "COINBASE", instrument_id: "COINBASE.MONUSD", venue_symbol: "MON-USD", stream: "events",
+  object_key: "k", segment_start_ns: "100", segment_end_ns: "200", byte_size: "1",
+};
+const OPTION_ROWS = [
+  { exchange: "BINANCE", venue_symbol: "BTCUSDT" },
+  { exchange: "COINBASE", venue_symbol: "MON-USD" },
+];
+
+test("refuses a summary with more periods than it loads, keeping the filter options", async () => {
+  const queries = [];
   await assert.rejects(loadCoverageFromDatabase({
     tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, maxRows: 2,
-    query: async (queryText) => { capturedQuery = queryText; return [row, row, row]; },
-  }), { statusCode: 400, publicMessage: /too many segments/ });
-  assert.match(capturedQuery, /LIMIT 3$/);
+    query: async (queryText) => {
+      queries.push(queryText);
+      return /DISTINCT exchange, venue_symbol/.test(queryText) ? OPTION_ROWS : [SEGMENT_ROW, SEGMENT_ROW, SEGMENT_ROW];
+    },
+  }), (error) => {
+    assert.equal(error.statusCode, 400);
+    assert.match(error.publicMessage, /too many recording gaps/);
+    // The page can still offer every exchange to narrow the range by.
+    assert.deepEqual(error.publicPayload.available_instruments.map(option => option.exchange), ["BINANCE", "COINBASE"]);
+    return true;
+  });
+  assert.match(queries[0], /LIMIT 3$/);
+  assert.match(queries[1], /ORDER BY exchange, venue_symbol$/);
+});
+
+test("counts a detailed request's segments before fetching any", async () => {
+  const queries = [];
+  await assert.rejects(loadCoverageFromDatabase({
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250,
+    detail: true, maxRows: 2,
+    query: async (queryText) => {
+      queries.push(queryText);
+      if (/count\(\*\)/.test(queryText)) return [{ count: "3" }];
+      if (/DISTINCT exchange, venue_symbol/.test(queryText)) return OPTION_ROWS;
+      assert.fail(`must not fetch segments: ${queryText}`);
+    },
+  }), { statusCode: 400, publicMessage: /Use summary=1/ });
+  assert.match(queries[0], /SELECT count\(\*\) AS count FROM \(SELECT 1 FROM "market_data_segments"[\s\S]*LIMIT 3\) bounded/);
+
+  const loaded = await loadCoverageFromDatabase({
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, detail: true,
+    query: async (queryText) => (/count\(\*\)/.test(queryText) ? [{ count: "1" }] : [SEGMENT_ROW]),
+  });
+  assert.equal(loaded.exchanges[0].instruments[0].streams[0].segments[0].file, "k");
 });
 
 function fakeResponse() {

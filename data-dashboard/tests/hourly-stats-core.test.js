@@ -303,7 +303,23 @@ test("loads a range of exactly the longest span, with a row limit", async () => 
     },
   });
   assert.equal(result.row_count, 1);
-  assert.match(queries.at(-1), /LIMIT 10000$/);
+  assert.match(queries.at(-1), /LIMIT 10001$/);
+});
+
+test("refuses a range with more rows than it loads, rather than dropping its latest days", async () => {
+  await assert.rejects(loadHourlyStats({
+    requestedInstrument: "KURU1.MONUSDC",
+    requestedStart: "2026-06-20",
+    requestedEnd: "2026-06-21",
+    now: new Date("2026-06-24T12:00:00Z"),
+    maxRows: 2,
+    query: async (sql) => {
+      if (/DISTINCT instrument/.test(sql)) return [{ instrument: "KURU1.MONUSDC" }];
+      if (/DISTINCT to_char/.test(sql)) return [{ date: "2026-06-20" }];
+      assert.match(sql, /LIMIT 3$/);
+      return [0, 1, 2].map(hour => ({ instrument: "KURU1.MONUSDC", date: "2026-06-20", hour }));
+    },
+  }), { statusCode: 400, publicMessage: /too many rows/ });
 });
 
 function fakeResponse() {
