@@ -35,6 +35,10 @@ carries is in
 - [Configuration](#configuration)
   - [Monitoring endpoint](#monitoring-endpoint)
   - [GOMAXPROCS](#gomaxprocs)
+- [Authentication](#authentication)
+  - [Server config](#server-config)
+  - [Client credentials](#client-credentials)
+  - [Failures](#failures)
 - [Restarting](#restarting)
 - [Finding Slow Consumers](#finding-slow-consumers)
 - [Delivery Latency](#delivery-latency)
@@ -89,6 +93,118 @@ sudo systemctl daemon-reload
 - To undo it, delete `gomaxprocs.conf`, run `daemon-reload`, and restart.
 
 Why it helps: [Delivery Latency](#delivery-latency).
+
+## Authentication
+
+Without it, any process on the host can publish on the live stream as a
+recorder, or send a strategy a control request. With it, each process
+connects as its own user, and the server lets that user publish and
+subscribe only on its own subjects.
+
+- **Every client in this repo can authenticate:** recorders, strategy
+  processes (live and shadow-live, with their status publishers),
+  LiveViewer. Each reads its credentials from its NATS URL.
+- **Credentials cost nothing per message.** A client sends them once, in
+  `CONNECT`; the server checks permissions on its own side.
+- **Loopback stays plaintext, by decision.** Recorders, strategies, and the
+  server share a host, so TLS on `127.0.0.1` would protect nothing an
+  attacker with the host does not already have, and would cost every
+  envelope. TLS is only for NATS traffic that leaves the host; the built-in
+  client does not speak it (`tls://` URLs are refused), so reach a remote
+  server through an SSH tunnel.
+- **Production does not require it yet.** Turning it on needs every unit's
+  credentials in place first: a server that requires authentication refuses
+  every client without them.
+
+### Server config
+
+Add an `authorization` block to `/etc/nats-server.conf`, one user per
+identity. A user with a `publish` or `subscribe` allow list may use only
+those subjects; `deny: ">"` takes away a direction entirely.
+
+```
+authorization {
+  users = [
+    # A recorder publishes its venue's market data and reads nothing.
+    # A renamed venue's recorder publishes under its old name.
+    {
+      user: recorder-binance
+      password: "$2a$11$..."
+      permissions: {
+        publish: ["md.binance.>"]
+        subscribe: { deny: ">" }
+      }
+    }
+    # A strategy reads market data and its own control subject, and
+    # publishes its status and log. allow_responses lets it answer a control
+    # request on the requester's reply subject.
+    {
+      user: strategy-example
+      password: "$2a$11$..."
+      permissions: {
+        publish: ["strategy.example.status", "strategy.example.log"]
+        subscribe: ["md.>", "strategy.example.control"]
+        allow_responses: true
+      }
+    }
+    # LiveViewer reads market data and every strategy's status and log,
+    # and sends control requests, whose replies come to its own inbox.
+    # A read-only viewer leaves out the control subjects.
+    {
+      user: live-viewer
+      password: "$2a$11$..."
+      permissions: {
+        publish: ["strategy.*.control"]
+        subscribe: ["md.>", "strategy.*.status", "strategy.*.log",
+                    "_INBOX.live_viewer.>"]
+      }
+    }
+  ]
+}
+```
+
+- `strategy.example` stands for the strategy's subject token: its strategy
+  ID lowercased, with each run of other characters made one `_`, as
+  `crates/core/src/strategy_subjects.rs` builds it. A strategy run with
+  `--strategy-status-subject` or `--strategy-control-subject` needs those
+  subjects instead.
+- Hash each password with `nats-server passwd` and keep only the hash in
+  the config.
+- Apply it with `sudo systemctl reload nats-server`: authorization reloads
+  without dropping connections, but every connection must then present
+  credentials the new config accepts.
+
+### Client credentials
+
+The NATS URL carries them in the standard forms:
+
+| URL | Sends in `CONNECT` |
+| --- | --- |
+| `nats://user:pass@127.0.0.1:4222` | `user` and `pass` |
+| `nats://token@127.0.0.1:4222` | `auth_token` |
+
+- Percent-encode `@`, `:`, `/`, and `%` in a user, password, or token.
+- Recorders read `MARKET_DATA_NATS_URL`; strategy processes and LiveViewer
+  read `NATS_URL`. Put the URL in an `EnvironmentFile` readable only by the
+  unit's user rather than on a command line: `--nats-url` shows in `ps` to
+  every user on the host.
+- Every client prints its NATS URL with the password or token replaced by
+  `***`, and so does LiveViewer's status, which the browser sees.
+- NKeys, JWTs, and `.creds` files are not supported.
+
+### Failures
+
+- **The server requires authentication and the URL has none:** the client
+  fails at connect with `NATS server requires authentication, but the NATS
+  URL has no credentials`.
+- **The server rejects the credentials** (`-ERR 'Authorization
+  Violation'`): a strategy process or LiveViewer fails at connect, naming
+  the credentials as the problem. A strategy process exits, as on any loss of
+  NATS. A recorder logs it and keeps recording to disk, retrying the
+  connection; its live stream is down until the credentials are fixed.
+- **A subject outside the user's permissions** (`-ERR 'Permissions
+  Violation ...'`): the client reports it as a permissions problem and
+  treats the connection as failed, as it does any server error.
 
 ## Restarting
 

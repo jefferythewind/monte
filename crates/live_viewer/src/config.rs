@@ -1,3 +1,4 @@
+use algo_mm_market_data::nats_auth::redact_nats_url;
 use anyhow::{Context, Result, anyhow, bail};
 use std::env;
 
@@ -25,6 +26,12 @@ pub(crate) struct ViewerConfig {
 }
 
 impl ViewerConfig {
+    fn set_nats_url(&mut self, url: &str) -> Result<()> {
+        self.nats_addr = nats_addr_from_url(url)?;
+        self.nats_label = redact_nats_url(url);
+        Ok(())
+    }
+
     pub(crate) fn from_env_and_args(args: impl IntoIterator<Item = String>) -> Result<Self> {
         reject_renamed_env()?;
         let mut config = Self {
@@ -51,7 +58,7 @@ impl ViewerConfig {
             read_only: false,
             show_help: false,
         };
-        config.nats_addr = nats_addr_from_url(&config.nats_label)?;
+        config.set_nats_url(&config.nats_label.clone())?;
 
         let mut args = args.into_iter();
         while let Some(arg) = args.next() {
@@ -61,7 +68,7 @@ impl ViewerConfig {
                 }
                 "--nats-url" | "--nats-addr" => {
                     config.nats_label = next_arg(&mut args, arg.as_str())?;
-                    config.nats_addr = nats_addr_from_url(&config.nats_label)?;
+                    config.set_nats_url(&config.nats_label.clone())?;
                 }
                 "--subject" => {
                     config.subjects.push(next_arg(&mut args, "--subject")?);
@@ -166,23 +173,14 @@ fn parse_book_depth(value: &str) -> Result<usize> {
     Ok(depth)
 }
 
+/// Credentials stay on the address for `CONNECT`; the label, which the
+/// viewer prints and serves to the browser, has them redacted.
 fn nats_addr_from_url(value: &str) -> Result<String> {
-    let raw = value.trim();
-    if raw.is_empty() {
+    if value.trim().is_empty() {
         bail!("NATS address must be non-empty");
     }
-    let stripped = raw
-        .strip_prefix("nats://")
-        .or_else(|| raw.strip_prefix("tcp://"))
-        .unwrap_or(raw);
-    if stripped.starts_with("tls://") {
-        bail!("tls:// NATS URLs are not supported by the built-in viewer client");
-    }
-    let without_path = stripped.split('/').next().unwrap_or(stripped);
-    if without_path.is_empty() {
-        bail!("NATS address must include host:port");
-    }
-    Ok(without_path.to_owned())
+    algo_mm_market_data::live_publish::nats_addr_from_url(value)
+        .map_err(|error| anyhow!("invalid NATS address {}: {error}", redact_nats_url(value)))
 }
 
 pub(crate) fn usage() -> &'static str {

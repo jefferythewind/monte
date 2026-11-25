@@ -15,6 +15,7 @@ use algo_mm_market_data::live_consume::{
     market_data_subject_for_instrument, parse_market_data_envelope, subject_matches,
 };
 use algo_mm_market_data::live_publish::nats_addr_from_url;
+use algo_mm_market_data::nats_auth::redact_nats_url;
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, ActionType};
 use algo_mm_runtime::{
     DEFAULT_OUTPUT_ROOT, RunOutput, RuntimeBuildError, RuntimePostTradeSink,
@@ -387,9 +388,14 @@ impl CliArgs {
         }
 
         if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::Live(_))) {
+            // The label is printed; the address keeps the credentials.
             let nats_addr = nats_addr_from_url(&nats_label).map_err(|error| {
-                CliError::Usage(format!("invalid NATS address {nats_label}: {error}"))
+                CliError::Usage(format!(
+                    "invalid NATS address {}: {error}",
+                    redact_nats_url(&nats_label)
+                ))
             })?;
+            let nats_label = redact_nats_url(&nats_label);
             let settings = ShadowLiveSettings {
                 nats_label,
                 nats_addr,

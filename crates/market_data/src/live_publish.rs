@@ -33,7 +33,10 @@ impl BestEffortNatsPublisher {
         let addr = match nats_addr_from_url(&url) {
             Ok(addr) => addr,
             Err(error) => {
-                eprintln!("live market-data NATS disabled: invalid address {url}: {error}");
+                eprintln!(
+                    "live market-data NATS disabled: invalid address {}: {error}",
+                    crate::nats_auth::redact_nats_url(&url)
+                );
                 return Self::disabled();
             }
         };
@@ -311,20 +314,26 @@ pub fn market_data_subject(exchange: &str, instrument: &str, channel: &str) -> S
     )
 }
 
+/// The address a NATS client connects to, from a NATS URL or a bare
+/// `host:port`. Credentials in the URL stay on it as `user:pass@host:port` or
+/// `token@host:port`, for the client's `CONNECT`, so the address is as secret
+/// as the URL: print either only through
+/// [`crate::nats_auth::redact_nats_url`].
 pub fn nats_addr_from_url(value: &str) -> Result<String, String> {
     let raw = value.trim();
     if raw.is_empty() {
         return Err("address is empty".to_string());
     }
+    if raw.starts_with("tls://") {
+        return Err("tls:// URLs are not supported by the built-in NATS client".to_string());
+    }
     let stripped = raw
         .strip_prefix("nats://")
         .or_else(|| raw.strip_prefix("tcp://"))
         .unwrap_or(raw);
-    if stripped.starts_with("tls://") {
-        return Err("tls:// URLs are not supported by the built-in publisher".to_string());
-    }
     let without_path = stripped.split('/').next().unwrap_or(stripped);
-    if without_path.is_empty() {
+    let (_, host) = crate::nats_auth::split_nats_addr(without_path)?;
+    if host.is_empty() {
         return Err("address must include host:port".to_string());
     }
     Ok(without_path.to_string())
@@ -489,6 +498,16 @@ mod tests {
         );
         assert!(nats_addr_from_url("").is_err());
         assert!(nats_addr_from_url("tls://127.0.0.1:4222").is_err());
+        // Credentials stay on the address for the client's CONNECT.
+        assert_eq!(
+            nats_addr_from_url("nats://bot:pw@127.0.0.1:4222").unwrap(),
+            "bot:pw@127.0.0.1:4222"
+        );
+        assert_eq!(
+            nats_addr_from_url("nats://t0ken@127.0.0.1:4222/").unwrap(),
+            "t0ken@127.0.0.1:4222"
+        );
+        assert!(nats_addr_from_url("nats://bot:pw@").is_err());
     }
 
     #[test]

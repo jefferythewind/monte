@@ -1,4 +1,5 @@
 use crate::live_publish::market_data_subject;
+use crate::nats_auth;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
     BookSnapshot, ChangeOrderUpdate, DrakeAddOrderUpdate, DrakeCancelOrderUpdate,
@@ -44,6 +45,9 @@ const DEFAULT_PAYLOAD_READ_TIMEOUT: Duration = Duration::from_secs(2);
 /// back to spinning instead of sleeping in the kernel.
 const BUSY_POLL_READ_TIMEOUT: Duration = Duration::from_micros(1);
 
+/// How long a server may take to accept or reject credentials.
+const CONNECT_ACCEPT_TIMEOUT: Duration = Duration::from_secs(5);
+
 #[derive(Clone, Debug)]
 pub struct ParsedEnvelope {
     pub meta: EnvelopeMeta,
@@ -80,9 +84,15 @@ pub struct NatsClient {
 }
 
 impl NatsClient {
+    /// Connect to `addr`, `host:port` or `user:pass@host:port` /
+    /// `token@host:port` as [`crate::live_publish::nats_addr_from_url`]
+    /// returns it, and subscribe to `subjects`. Credentials go only in
+    /// `CONNECT`; with them, this waits for the server to accept them, so a
+    /// rejected identity fails here rather than on the first read.
     pub fn connect(addr: &str, client_name: &str, subjects: &[String]) -> Result<Self> {
+        let (auth, host) = nats_auth::split_nats_addr(addr).map_err(|error| anyhow!(error))?;
         let stream =
-            TcpStream::connect(addr).with_context(|| format!("failed to connect {addr}"))?;
+            TcpStream::connect(host).with_context(|| format!("failed to connect {host}"))?;
         stream
             .set_nodelay(true)
             .context("failed to set TCP_NODELAY")?;
@@ -95,17 +105,48 @@ impl NatsClient {
             pending_line: String::new(),
             payload_read_timeout: DEFAULT_PAYLOAD_READ_TIMEOUT,
         };
-        client.read_info_line()?;
-        client.write_line(&format!(
-            r#"CONNECT {{"verbose":false,"pedantic":false,"name":"{}"}}"#,
-            escape_nats_json(client_name)
-        ))?;
+        let info = client.read_info_line()?;
+        nats_auth::check_info(&info, auth.as_ref()).map_err(|error| anyhow!(error))?;
+        client.write_line(&nats_auth::connect_line(client_name, auth.as_ref()))?;
+        if auth.is_some() {
+            client.await_connect_accepted()?;
+        }
         for (index, subject) in subjects.iter().enumerate() {
             client.write_line(&format!("SUB {subject} {}", index + 1))?;
         }
         client.write_line("PING")?;
         client.flush()?;
         Ok(client)
+    }
+
+    /// Ping after `CONNECT` and wait for the `PONG`: a server that rejects
+    /// the credentials answers `-ERR` instead and closes the connection.
+    fn await_connect_accepted(&mut self) -> Result<()> {
+        self.write_line("PING")?;
+        self.flush()?;
+        self.set_read_timeout(Some(CONNECT_ACCEPT_TIMEOUT))?;
+        loop {
+            let mut line = String::new();
+            let bytes = self
+                .reader
+                .read_line(&mut line)
+                .context("NATS server did not answer CONNECT")?;
+            if bytes == 0 {
+                bail!("NATS server closed the connection after CONNECT");
+            }
+            let line = line.trim_end_matches(['\r', '\n']);
+            if line.starts_with("-ERR") {
+                bail!(nats_auth::server_error_message(line));
+            }
+            if line == "PING" {
+                self.write_line("PONG")?;
+                self.flush()?;
+            }
+            if line == "PONG" {
+                break;
+            }
+        }
+        self.set_read_timeout(None)
     }
 
     /// Add or remove a subscription without interrupting other instruments.
@@ -257,7 +298,7 @@ impl NatsClient {
                 return Ok(Some(message));
             }
             if line.starts_with("-ERR") {
-                bail!("NATS server error: {line}");
+                bail!(nats_auth::server_error_message(line));
             }
         }
     }
@@ -292,7 +333,7 @@ impl NatsClient {
             .context("failed to set NATS read timeout")
     }
 
-    fn read_info_line(&mut self) -> Result<()> {
+    fn read_info_line(&mut self) -> Result<String> {
         let mut line = String::new();
         self.reader
             .read_line(&mut line)
@@ -300,7 +341,7 @@ impl NatsClient {
         if !line.starts_with("INFO ") {
             bail!("expected NATS INFO line, received {}", line.trim_end());
         }
-        Ok(())
+        Ok(line)
     }
 
     fn write_line(&mut self, line: &str) -> Result<()> {
@@ -454,7 +495,7 @@ pub(crate) fn answer_server(
         if line == "PING" {
             writer.write_all(b"PONG\r\n")?;
         } else if line.starts_with("-ERR") {
-            return Err(Error::other(format!("NATS server error: {line}")));
+            return Err(Error::other(nats_auth::server_error_message(line)));
         } else if !(line == "PONG" || line == "+OK" || line.starts_with("INFO ")) {
             return Err(Error::new(
                 ErrorKind::InvalidData,
@@ -1294,10 +1335,6 @@ fn unix_time_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
         .unwrap_or(0)
-}
-
-fn escape_nats_json(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 #[cfg(test)]

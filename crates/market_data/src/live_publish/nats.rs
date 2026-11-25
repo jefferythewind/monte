@@ -1,6 +1,7 @@
 //! The NATS transport behind [`BestEffortNatsPublisher`]: each envelope is
 //! written to the socket from the publishing thread, without blocking.
 use super::{EnvelopeBody, now_unix_nanos};
+use crate::nats_auth;
 use std::{
     io::{BufRead, BufReader, ErrorKind, Write},
     net::{TcpStream, ToSocketAddrs},
@@ -332,14 +333,16 @@ fn connection_loop(
 }
 
 /// Connect and introduce ourselves: the reader for the server's lines, and
-/// the socket publishers write to.
+/// the socket publishers write to. `addr` may carry credentials; see
+/// [`crate::nats_auth`].
 fn connect_nats(
     addr: &str,
     client_name: &str,
 ) -> std::io::Result<(BufReader<TcpStream>, TcpStream)> {
+    let (auth, host) = nats_auth::split_nats_addr(addr).map_err(std::io::Error::other)?;
     let mut last_error = None;
     let mut stream = None;
-    for candidate in addr.to_socket_addrs()? {
+    for candidate in host.to_socket_addrs()? {
         match TcpStream::connect_timeout(&candidate, CONNECT_TIMEOUT) {
             Ok(connected) => {
                 stream = Some(connected);
@@ -349,7 +352,7 @@ fn connect_nats(
         }
     }
     let stream = stream.ok_or_else(|| {
-        last_error.unwrap_or_else(|| std::io::Error::other(format!("{addr} resolves to nothing")))
+        last_error.unwrap_or_else(|| std::io::Error::other(format!("{host} resolves to nothing")))
     })?;
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(CONNECT_TIMEOUT))?;
@@ -357,10 +360,14 @@ fn connect_nats(
     let mut reader = BufReader::new(stream);
     let mut info = String::new();
     reader.read_line(&mut info)?;
+    nats_auth::check_info(&info, auth.as_ref()).map_err(std::io::Error::other)?;
     reader.get_ref().set_read_timeout(None)?;
+    // A rejected identity gets `-ERR` and a closed connection, which the
+    // connection thread's next read reports.
     write!(
         writer,
-        "CONNECT {{\"verbose\":false,\"pedantic\":false,\"name\":\"{client_name}\"}}\r\nPING\r\n"
+        "{}\r\nPING\r\n",
+        nats_auth::connect_line(client_name, auth.as_ref())
     )?;
     writer.flush()?;
     Ok((reader, writer))
@@ -439,6 +446,32 @@ mod tests {
         reader.read_exact(&mut payload).unwrap();
         assert_eq!(&payload[length..], b"\r\n");
         serde_json::from_slice(&payload[..length]).unwrap()
+    }
+
+    /// A recorder authenticates with the credentials in its NATS URL, sent
+    /// once in `CONNECT`, and publishes as before.
+    #[test]
+    fn the_publisher_authenticates_with_its_url_credentials() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = format!("recorder:pw@{}", listener.local_addr().unwrap());
+        let publisher = thread::spawn(move || BestEffortNatsPublisher::connect(addr, "test", 1024));
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer
+            .write_all(b"INFO {\"auth_required\":true}\r\n")
+            .unwrap();
+        let connect = read_until(&mut reader, |line| line.starts_with("CONNECT "));
+        assert!(
+            connect.contains(r#""user":"recorder","pass":"pw""#),
+            "{connect}"
+        );
+        let publisher = publisher.join().unwrap();
+        publish(&publisher, 7, 0);
+        assert_eq!(read_envelope(&mut reader)["publisher_sequence"], json!(7));
     }
 
     /// Envelopes go out from the publishing thread, stamped as they are

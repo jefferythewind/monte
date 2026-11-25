@@ -268,7 +268,7 @@ are account balances, not funds allocated only to this strategy.
 
 | Flag | Environment variable | Meaning |
 | --- | --- | --- |
-| `--nats-url nats://HOST:PORT` | `NATS_URL` or `NATS_ADDR` | NATS server. Default `127.0.0.1:4222`. |
+| `--nats-url nats://HOST:PORT` | `NATS_URL` or `NATS_ADDR` | NATS server. Default `127.0.0.1:4222`. Credentials go in the URL (`nats://user:pass@HOST:PORT` or `nats://token@HOST:PORT`); prefer the variable, since a flag shows in `ps`. See [NATS authentication](../../operations/nats-server.md#authentication). |
 | `--subject SUBJECT` (repeatable) | `LIVE_VIEWER_SUBJECTS`, comma-separated | Core NATS subjects ladders may request. |
 | `--clear-subjects` | | Remove the default `md.*.*.*` before adding explicit subjects. |
 | `--book-depth N` | `LIVE_VIEWER_BOOK_DEPTH` | Levels sent to the browser. Default 50. |
