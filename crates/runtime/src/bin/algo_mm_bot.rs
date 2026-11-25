@@ -64,7 +64,9 @@ mod strategy_control;
 #[path = "algo_mm_bot/worker_live.rs"]
 mod worker_live;
 
-use feed_sequences::{FeedSequences, without_seeded_recorder_snapshots};
+#[cfg(test)]
+use feed_sequences::SESSION_RESEED_TIMEOUT_NS;
+use feed_sequences::{FeedSequences, report_feed_errors, without_seeded_recorder_snapshots};
 use feed_silence::FeedSilence;
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
@@ -1117,6 +1119,13 @@ impl ShadowRuntime {
         let released = self
             .feed_sequences
             .release_expired(&mut self.runner.engine.market_data, now_ns);
+        report_feed_errors(
+            &mut self.feed_sequences,
+            "shadow-live",
+            &mut self.strategy_log,
+            &mut self.status_dirty,
+            now_ns,
+        );
         for hold in &released {
             report_feed_hold(
                 hold,
@@ -1243,13 +1252,12 @@ impl ShadowRuntime {
             );
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        let reseeding = !self.feed_sequences.reseeding.is_empty();
         let packet = without_seeded_recorder_snapshots(
             packet,
             &self.runner.engine.market_data,
-            &mut self.feed_sequences.reseeding,
+            &mut self.feed_sequences,
         );
-        if reseeding {
+        if !self.feed_sequences.reseeded.is_empty() {
             for release in self
                 .feed_sequences
                 .release_reseeded(&mut self.runner.engine.market_data)
@@ -1263,6 +1271,13 @@ impl ShadowRuntime {
                 );
             }
         }
+        report_feed_errors(
+            &mut self.feed_sequences,
+            "shadow-live",
+            &mut self.strategy_log,
+            &mut self.status_dirty,
+            now,
+        );
         if let Some(packet) = packet {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
@@ -2564,41 +2579,87 @@ mod tests {
         );
         assert!(market_data.feed_is_gapped(&okx));
 
-        // The 10 s run out first: still held, waiting for the snapshot.
+        // The snapshot comes inside the 10 s: the gap's hold still runs out
+        // on its own clock.
+        sequences.reseeding.remove(&okx);
+        sequences.reseeded.push(okx.clone());
+        assert!(sequences.release_reseeded(&mut market_data).is_empty());
+        assert!(market_data.feed_is_gapped(&okx));
+        let released = sequences.release_expired(&mut market_data, now + FEED_GAP_HOLD_NS);
+        assert_eq!(
+            released
+                .iter()
+                .map(|hold| hold.message.as_str())
+                .collect::<Vec<_>>(),
+            ["feed OKX.TEST valid again after its 10s hold for lost messages"]
+        );
+        assert!(sequences.errors.is_empty());
+        assert!(!market_data.feed_is_gapped(&okx));
+    }
+
+    /// A session change whose book snapshot was lost on the way, as a level
+    /// venue's one snapshot on subscribe can be, does not hold the feed for
+    /// ever: after `SESSION_RESEED_TIMEOUT_NS` it is released on the loop's
+    /// own clock, as a gap's hold is, with an error saying so. A snapshot
+    /// that comes later still re-seeds it.
+    #[test]
+    fn a_session_change_whose_snapshot_was_lost_is_released_after_the_timeout() {
+        let mut market_data = gap_test_engine();
+        let mut sequences = FeedSequences::default();
+        let okx = InstrumentId::from("OKX.TEST");
+        let now = 1_000_000_000_000;
+        let first = envelope_meta("OKX.TEST", Some(900), "okx-7-1");
+        assert_eq!(sequences.observe(&mut market_data, &first, now), None);
+        let restarted = envelope_meta("OKX.TEST", Some(0), "okx-8-2");
         assert!(
             sequences
-                .release_expired(&mut market_data, now + FEED_GAP_HOLD_NS)
+                .observe(&mut market_data, &restarted, now)
+                .is_some()
+        );
+        let deadline = now + SESSION_RESEED_TIMEOUT_NS;
+        assert_eq!(sequences.next_hold_expiry_ns(), Some(deadline));
+
+        assert!(
+            sequences
+                .release_expired(&mut market_data, deadline - 1)
                 .is_empty()
         );
         assert!(market_data.feed_is_gapped(&okx));
-        // The snapshot re-seeds it (`without_seeded_recorder_snapshots` ends
-        // its `reseeding`), which lets it go.
-        sequences.reseeding.remove(&okx);
-        let released = sequences.release_reseeded(&mut market_data);
-        assert_eq!(released.len(), 1);
-        assert!(!market_data.feed_is_gapped(&okx));
-
-        // The other order: a snapshot inside the 10 s leaves the timed hold
-        // to run out.
-        let again = envelope_meta("OKX.TEST", Some(3), "okx-9-3");
-        assert!(sequences.observe(&mut market_data, &again, now).is_some());
-        sequences.reseeding.remove(&okx);
-        assert!(sequences.release_reseeded(&mut market_data).is_empty());
-        assert!(market_data.feed_is_gapped(&okx));
+        let released = sequences.release_expired(&mut market_data, deadline);
         assert_eq!(
-            sequences
-                .release_expired(&mut market_data, now + FEED_GAP_HOLD_NS)
-                .len(),
-            1
+            released
+                .iter()
+                .map(|hold| hold.message.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "feed OKX.TEST valid again after 10s without a book snapshot from its new \
+              publisher session"
+            ]
+        );
+        assert!(!released[0].holds);
+        assert!(sequences.release_cycle_due);
+        assert_eq!(
+            sequences.errors,
+            [
+                "feed OKX.TEST got no book snapshot from publisher_session_id okx-8-2 within \
+              10s of its session change; no longer waiting for one, so it prices on its \
+              old book and the new session's updates"
+            ]
         );
         assert!(!market_data.feed_is_gapped(&okx));
+        assert_eq!(sequences.next_hold_expiry_ns(), None);
+        // Still re-seeding: a late snapshot replaces the book, holding nothing.
+        assert!(sequences.reseeding.contains(&okx));
+        sequences.reseeding.remove(&okx);
+        sequences.reseeded.push(okx.clone());
+        assert!(sequences.release_reseeded(&mut market_data).is_empty());
     }
 
     /// A recorder that restarted numbers from zero again. That loses nothing
     /// the sequence shows, but its book followed a stream that ended, and a
     /// new session is also what a forged envelope would claim, so the feed is
-    /// held, with no timer, until the new session's book snapshot re-seeds
-    /// it. A repeated or reordered envelope is not a loss and holds nothing.
+    /// held until the new session's book snapshot re-seeds it. A repeated or
+    /// reordered envelope is not a loss and holds nothing.
     #[test]
     fn a_restarted_publisher_holds_until_it_reseeds_and_a_repeat_is_not_a_gap() {
         let mut market_data = gap_test_engine();
@@ -2628,7 +2689,8 @@ mod tests {
         assert_eq!(
             hold.message,
             "feed OKX.TEST began publisher_session_id okx-8-2 (was okx-7-1); cancelling \
-             open orders and holding until a book snapshot from the new session re-seeds it"
+             open orders and holding until a book snapshot from the new session re-seeds it \
+             (at most 10s)"
         );
         assert!(hold.holds);
         assert_eq!(hold.trigger, ActionTriggerType::FeedGap);
@@ -2636,13 +2698,8 @@ mod tests {
         assert!(market_data.feed_is_gapped(&okx));
         assert_eq!(
             sequences.next_hold_expiry_ns(),
-            None,
-            "no timer: only the snapshot releases it"
-        );
-        assert!(
-            sequences
-                .release_expired(&mut market_data, now + 60 * FEED_GAP_HOLD_NS)
-                .is_empty()
+            Some(now + SESSION_RESEED_TIMEOUT_NS),
+            "the loop wakes to fall back if the snapshot never comes"
         );
         assert_eq!(
             observe(&mut sequences, &mut market_data, 1, "okx-8-2"),
@@ -2663,6 +2720,7 @@ mod tests {
         assert!(market_data.feed_is_gapped(&okx));
 
         sequences.reseeding.remove(&okx);
+        sequences.reseeded.push(okx.clone());
         let released = sequences.release_reseeded(&mut market_data);
         assert_eq!(
             released
@@ -2676,6 +2734,7 @@ mod tests {
         assert!(!released[0].holds);
         assert!(!market_data.feed_is_gapped(&okx));
         assert!(sequences.release_reseeded(&mut market_data).is_empty());
+        assert_eq!(sequences.next_hold_expiry_ns(), None);
 
         // The furthest sequence still stands, so the next real gap is measured
         // from it rather than from the reordered one.
@@ -3082,7 +3141,10 @@ mod tests {
             .unwrap();
         assert!(timed_event_triggers(&cycles).contains(&ActionTriggerType::FeedGap));
         assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
-        assert_eq!(runtime.feed_sequences.next_hold_expiry_ns(), None);
+        assert_eq!(
+            runtime.feed_sequences.next_hold_expiry_ns(),
+            Some(start_ns + 1_000 + SESSION_RESEED_TIMEOUT_NS)
+        );
         runtime.poll_venue().unwrap();
 
         let cycles = runtime
@@ -3261,10 +3323,12 @@ mod tests {
         runtime.poll_venue().unwrap();
         assert!(open_orders(&runtime) > 0, "a seeded strategy quotes");
 
-        // The traded book's best bid moves above its best ask.
+        // A book the strategy reads has its best bid move above its best
+        // ask. A venue snapshot carries it: the KURU2 feed, seeded, takes
+        // book snapshots only from its recorder.
         let cycles = runtime
             .on_market_data_packet(
-                snapshot("KURU2.XAUT0USDC", 2402.0, 2401.0),
+                snapshot("BINANCE.XAUTUSDTP", 2402.0, 2401.0),
                 now_timestamp_ns(),
                 lifecycle,
                 None,
@@ -3285,7 +3349,7 @@ mod tests {
         assert_eq!(open_orders(&runtime), 0, "every open order is cancelled");
         assert!(!runtime.runner.engine.feeds_valid());
 
-        // A reference feed moving quotes nothing while the book is crossed.
+        // Another feed moving quotes nothing while the book is crossed.
         runtime
             .on_market_data_packet(
                 snapshot("OKX.XAUUSDTP", 2405.0, 2406.0),
@@ -3300,7 +3364,7 @@ mod tests {
         // An uncrossed book releases the hold.
         runtime
             .on_market_data_packet(
-                snapshot("KURU2.XAUT0USDC", 2400.0, 2401.0),
+                snapshot("BINANCE.XAUTUSDTP", 2400.0, 2401.0),
                 now_timestamp_ns(),
                 lifecycle,
                 None,
@@ -3999,11 +4063,11 @@ mod tests {
             )
         };
 
-        let mut reseeding = BTreeSet::new();
+        let mut sequences = FeedSequences::default();
         // The first snapshot seeds the feed, so it passes through.
         let seed = MarketDataPacket::single(snapshot(10, 100.0));
         assert_eq!(
-            without_seeded_recorder_snapshots(seed.clone(), &market_data, &mut reseeding),
+            without_seeded_recorder_snapshots(seed.clone(), &market_data, &mut sequences),
             Some(seed.clone())
         );
         market_data.on_packet(seed);
@@ -4016,7 +4080,7 @@ mod tests {
         assert!(market_data.feed_is_valid(&InstrumentId::from("BINANCE.TEST")));
         let binance = MarketDataPacket::single(venue_snapshot(16, 51.0));
         assert_eq!(
-            without_seeded_recorder_snapshots(binance.clone(), &market_data, &mut reseeding),
+            without_seeded_recorder_snapshots(binance.clone(), &market_data, &mut sequences),
             Some(binance)
         );
 
@@ -4026,7 +4090,7 @@ mod tests {
             without_seeded_recorder_snapshots(
                 MarketDataPacket::new(vec![snapshot(20, 200.0), level(20)]),
                 &market_data,
-                &mut reseeding,
+                &mut sequences,
             ),
             Some(MarketDataPacket::single(level(20)))
         );
@@ -4034,25 +4098,25 @@ mod tests {
             without_seeded_recorder_snapshots(
                 MarketDataPacket::single(snapshot(30, 300.0)),
                 &market_data,
-                &mut reseeding,
+                &mut sequences,
             ),
             None
         );
 
         // After its publisher session changes, the feed's next book snapshot
         // re-seeds it, once; those after are dropped again.
-        reseeding.insert(InstrumentId::from("KURU2.TEST"));
+        sequences.reseeding.insert(InstrumentId::from("KURU2.TEST"));
         let reseed = MarketDataPacket::new(vec![level(40), snapshot(40, 400.0)]);
         assert_eq!(
-            without_seeded_recorder_snapshots(reseed.clone(), &market_data, &mut reseeding),
+            without_seeded_recorder_snapshots(reseed.clone(), &market_data, &mut sequences),
             Some(reseed)
         );
-        assert!(reseeding.is_empty());
+        assert!(sequences.reseeding.is_empty());
         assert_eq!(
             without_seeded_recorder_snapshots(
                 MarketDataPacket::single(snapshot(50, 500.0)),
                 &market_data,
-                &mut reseeding,
+                &mut sequences,
             ),
             None
         );
@@ -4060,19 +4124,71 @@ mod tests {
         // A venue whose whole books are venue snapshots re-seeds from one, so
         // its session change does not wait for a recorder snapshot it never
         // sends. Other updates leave it re-seeding.
-        reseeding.insert(InstrumentId::from("BINANCE.TEST"));
+        sequences
+            .reseeding
+            .insert(InstrumentId::from("BINANCE.TEST"));
         let trade = MarketDataPacket::single(level(55));
         assert_eq!(
-            without_seeded_recorder_snapshots(trade.clone(), &market_data, &mut reseeding),
+            without_seeded_recorder_snapshots(trade.clone(), &market_data, &mut sequences),
             Some(trade)
         );
-        assert!(!reseeding.is_empty());
+        assert!(!sequences.reseeding.is_empty());
         let binance = MarketDataPacket::single(venue_snapshot(60, 52.0));
         assert_eq!(
-            without_seeded_recorder_snapshots(binance.clone(), &market_data, &mut reseeding),
+            without_seeded_recorder_snapshots(binance.clone(), &market_data, &mut sequences),
             Some(binance)
         );
-        assert!(reseeding.is_empty());
+        assert!(sequences.reseeding.is_empty());
+        assert_eq!(
+            sequences.reseeded,
+            [
+                InstrumentId::from("KURU2.TEST"),
+                InstrumentId::from("BINANCE.TEST")
+            ]
+        );
+
+        // An order-by-order feed's recorder types its own snapshots, so a
+        // venue snapshot on one came from elsewhere: dropped whether or not
+        // the feed is re-seeding, and logged once.
+        let forged = || {
+            MarketDataUpdate::book_snapshot(algo_mm_engine::BookSnapshot::new(
+                70,
+                "KURU2.TEST",
+                vec![algo_mm_feed::FeedBookLevel::aggregate(1.0, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(2.0, 1.0)],
+            ))
+        };
+        sequences.reseeded.clear();
+        sequences.reseeding.insert(InstrumentId::from("KURU2.TEST"));
+        assert_eq!(
+            without_seeded_recorder_snapshots(
+                MarketDataPacket::new(vec![forged(), level(70)]),
+                &market_data,
+                &mut sequences,
+            ),
+            Some(MarketDataPacket::single(level(70)))
+        );
+        assert!(
+            sequences
+                .reseeding
+                .contains(&InstrumentId::from("KURU2.TEST"))
+        );
+        assert!(sequences.reseeded.is_empty());
+        assert_eq!(sequences.errors.len(), 1);
+        assert!(
+            sequences.errors[0].contains("dropped a venue book snapshot"),
+            "{}",
+            sequences.errors[0]
+        );
+        assert_eq!(
+            without_seeded_recorder_snapshots(
+                MarketDataPacket::single(forged()),
+                &market_data,
+                &mut sequences,
+            ),
+            None
+        );
+        assert_eq!(sequences.errors.len(), 1, "logged once per feed");
     }
 
     /// Market data lags our receipts (the KURU2 recorder follows finalized

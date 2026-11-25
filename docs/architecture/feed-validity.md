@@ -8,7 +8,7 @@
   again once data arrives under 2 s old), crossed (live and replay: best bid
   above best ask), and gapped (live: the publisher sequence skips, then a 10 s
   hold; or the publisher session changes, until the new session's book
-  snapshot re-seeds the feed).
+  snapshot re-seeds the feed, at most 10 s).
 - **Stale, crossed, and gapped feeds cancel every open order;** an unseeded
   feed leaves resting orders alone.
 - **A feed seeds from a snapshot, or from 30 level updates** on venues that
@@ -62,7 +62,7 @@ feed in a strategy's config is invalid:
 | [Stale](#stale) | Live only | Data arrives more than 30 s old, or [nothing arrives](#silent-feeds) for 30 s (90 s on chain) | Data arrives less than 2 s old | Cancelled |
 | [Crossed](#crossed) | Live and replay | Its best bid is above its best ask | An update uncrosses it | Cancelled |
 | [Gapped](#gapped) | Live only | Its publisher sequence skips | 10 s later | Cancelled |
-| [Gapped](#a-new-publisher-session), new session | Live only | Its publisher session changes | The new session's first book snapshot is applied (and, if its first envelope here was past sequence 0, 10 s have passed) | Cancelled |
+| [Gapped](#a-new-publisher-session), new session | Live only | Its publisher session changes | The new session's first book snapshot is applied (and, if its first envelope here was past sequence 0, 10 s have passed), or 10 s pass without one | Cancelled |
 
 Stale, crossed, and gapped apply the same way in shadow live. In each, updates
 keep being applied to the book while the feed is invalid, and on recovery the
@@ -82,7 +82,9 @@ A feed seeds in one of two ways:
   venue snapshot, or a recorder's book snapshot for an order-by-order venue
   (Kuru, KURU2, Perpl, Drake, Crystal), which a live strategy waits up to
   about a minute for. After seeding, the live runtime ignores a recorder's
-  later book snapshots; venue snapshots are always applied.
+  later book snapshots; venue snapshots are applied, except on a seeded
+  order-by-order feed, which never legitimately gets one (see
+  [A new publisher session](#a-new-publisher-session)).
 - **`LEVEL_UPDATES_TO_SEED` (30) level updates**, only for venues that send a
   snapshot only on subscribe (Coinbase, OKX, Lighter), plus Bybit: its
   recorder has sent an image every minute since 2026-10-29, but a replay of an
@@ -324,17 +326,29 @@ silent replacement. The strategy:
    with action trigger `feed_gap`;
 3. logs `live feed <instrument> began publisher_session_id <new> (was
    <old>); cancelling open orders and holding until a book snapshot from the
-   new session re-seeds it`, written as an error to the strategy log.
+   new session re-seeds it (at most 10s)`, written as an error to the strategy
+   log.
 
 Recovery:
 
 - The next book snapshot for the feed re-seeds it: a recorder book snapshot,
-  applied even though the feed is seeded, or a venue snapshot, which is
-  always applied. The hold is released before the packet carrying it is
+  applied even though the feed is seeded, or a venue snapshot on a level
+  venue. The hold is released before the packet carrying it is
   applied, so that packet's own cycle prices against the new book and
   requotes. Logged as `live feed <instrument> re-seeded from
   publisher_session_id <session>'s book snapshot; valid again` (info).
-- There is no timer: until a snapshot comes, the feed stays held.
+- If no snapshot comes within 10 s (`SESSION_RESEED_TIMEOUT_NS`, the same as
+  a gap's hold), the loop releases the feed on its own clock, as it does a
+  gap's hold, logging `live feed <instrument> got no book snapshot from
+  publisher_session_id <session> within 10s of its session change; ...` as
+  an error and `... valid again after 10s without a book snapshot from its
+  new publisher session` as info. The feed then prices on its old book plus
+  the new session's updates, exactly what a gap leaves behind, and a
+  snapshot that comes later still re-seeds it. A real snapshot comes well
+  inside 10 s (below), so this only runs out when it was lost: a level
+  venue (Coinbase, OKX, Lighter, Kraken, Bybit) sends one only on subscribe,
+  so a lost one would otherwise hold the feed for good, as would a Databento
+  recorder restarting while its market is closed.
 - A new session numbers from zero, so one whose first envelope here is past
   zero lost the ones before it, and is also a gap (logged as
   `publisher_sequence began a new session at <seen>`, with `and until a book
@@ -354,14 +368,22 @@ How long a real session change holds a feed:
   it resubscribes (Coinbase, OKX, Lighter, Kraken, Bybit), from the next
   whole book (Hyperliquid, HelloTrade, Databento send one as every book
   message), or from its first REST image (Binance): typically within a
-  second or two of the restart, and at most until its next minute image.
+  second or two of the restart. A level venue publishes no snapshot after
+  that one, so if it was lost the 10 s timeout releases the feed.
+
+A venue snapshot on a seeded order-by-order feed is dropped, with an error
+logged once per feed: those venues' recorders publish their own snapshots,
+typed by venue, so one that is not came from somewhere else. It does not
+re-seed the feed either. Before a feed is seeded one is applied, since a
+forger could as well mark its snapshot a recorder's.
 
 What it does not do: stop a publisher with access to the stream from forging
-a session and then a snapshot. That is caught only as a hold with cancelled
-orders and an error line, and the forged book stands until the real
-recorder's next envelope, itself a session change that holds the feed until
-the real recorder's own snapshot. Keeping forgers off the stream is the job
-of NATS authentication (see
+a session and then a snapshot, or from forging updates within the real
+session (a level venue's venue snapshot included). A forged session is
+caught only as a hold with cancelled orders and an error line, and the
+forged book stands until the real recorder's next envelope, itself a
+session change that holds the feed until the real recorder's own snapshot.
+Keeping forgers off the stream is the job of NATS authentication (see
 [NATS Server](../operations/nats-server.md#authentication)).
 
 ## Where validity shows

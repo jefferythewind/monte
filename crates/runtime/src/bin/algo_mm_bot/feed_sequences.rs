@@ -3,6 +3,15 @@
 //! seeded feed drops.
 
 use super::*;
+use algo_mm_engine::MarketDataUpdate;
+
+/// How long a session change holds a feed waiting for the new session's book
+/// snapshot before it falls back to releasing it as a gap's hold would. A
+/// real snapshot comes well inside it (an on-chain recorder's as it starts, a
+/// level venue's on subscribe), so it only runs out when that snapshot was
+/// lost on the way, and a level venue sends no other. The same 10 s as a gap:
+/// what a lost snapshot leaves behind is what lost messages leave behind.
+pub(super) const SESSION_RESEED_TIMEOUT_NS: u64 = FEED_GAP_HOLD_NS;
 
 /// Watches every feed's publisher sequence for messages lost between the
 /// recorder and here.
@@ -22,16 +31,24 @@ use super::*;
 /// its numbering again from zero, or the proposed channel replacing a book it
 /// got wrong. That restarts the tracking, and the feed re-seeds from the new
 /// session's first book snapshot (see [`without_seeded_recorder_snapshots`]).
-/// Until that snapshot is applied the feed is held invalid, as for a gap: its
-/// book followed a stream that has ended, and a new session is also what a
-/// forged envelope would claim to swap in a whole book, so the change cancels
-/// open orders and is logged rather than passing silently.
+/// Until that snapshot is applied, or `SESSION_RESEED_TIMEOUT_NS` passes, the
+/// feed is held invalid, as for a gap: its book followed a stream that has
+/// ended, and a new session is also what a forged envelope would claim to
+/// swap in a whole book, so the change cancels open orders and is logged
+/// rather than passing silently.
 #[derive(Debug, Default)]
 pub(super) struct FeedSequences {
     pub(super) feeds: BTreeMap<InstrumentId, FeedSequence>,
-    /// Feeds whose publisher session changed, until the new session's first
+    /// Feeds the strategy reads whose publisher session changed, until a
     /// book snapshot re-seeds them.
     pub(super) reseeding: BTreeSet<InstrumentId>,
+    /// Feeds [`without_seeded_recorder_snapshots`] just let a re-seeding
+    /// snapshot through for, for [`Self::release_reseeded`].
+    pub(super) reseeded: Vec<InstrumentId>,
+    /// Error lines to log, drained by [`report_feed_errors`].
+    pub(super) errors: Vec<String>,
+    /// Feeds already reported for a venue book snapshot they cannot have.
+    unexpected_snapshots: BTreeSet<InstrumentId>,
     /// Set when a hold is released, until the loop runs the strategy cycle
     /// that prices against the feed again.
     pub(super) release_cycle_due: bool,
@@ -43,14 +60,15 @@ pub(super) struct FeedSequence {
     pub(super) last_sequence: u64,
     /// When the hold a gap put on this feed runs out, while it is held.
     pub(super) hold_until_ns: Option<u64>,
-    /// Whether a session change holds this feed until it re-seeds.
-    pub(super) held_for_reseed: bool,
+    /// While a session change holds this feed for its new session's book
+    /// snapshot: when it stops waiting (`SESSION_RESEED_TIMEOUT_NS`).
+    pub(super) reseed_deadline_ns: Option<u64>,
 }
 
 impl FeedSequences {
     /// Account for `envelope` on its own feed, holding it invalid when its
-    /// sequence skipped. `None` when nothing changed, which is the case for
-    /// every envelope that follows the last one.
+    /// sequence skipped or its session changed. `None` when nothing changed,
+    /// which is the case for every envelope that follows the last one.
     pub(super) fn observe(
         &mut self,
         market_data: &mut MarketDataEngine,
@@ -70,7 +88,7 @@ impl FeedSequences {
                     session: session.map(str::to_owned),
                     last_sequence: sequence,
                     hold_until_ns: None,
-                    held_for_reseed: false,
+                    reseed_deadline_ns: None,
                 },
             );
             return None;
@@ -80,7 +98,6 @@ impl FeedSequences {
         let mut previous_session = None;
         if restarted {
             previous_session = std::mem::replace(&mut tracked.session, session.map(str::to_owned));
-            self.reseeding.insert(instrument.clone());
         }
         // A repeat or a reordering leaves the furthest sequence standing; a
         // restart starts again from wherever the new session has got to.
@@ -99,14 +116,16 @@ impl FeedSequences {
         if missing == 0 && !restarted {
             return None;
         }
-        // An instrument the strategy does not read has no feed to hold.
+        // An instrument the strategy does not read has no feed to hold or
+        // re-seed.
         if !market_data.feeds.contains_key(instrument) {
             return None;
         }
         market_data.set_feed_gapped(instrument, true);
         let reseed_clause = match restarted {
             true => {
-                tracked.held_for_reseed = true;
+                self.reseeding.insert(instrument.clone());
+                tracked.reseed_deadline_ns = Some(now_ns.saturating_add(SESSION_RESEED_TIMEOUT_NS));
                 " and until a book snapshot from the new session re-seeds it"
             }
             false => "",
@@ -116,11 +135,12 @@ impl FeedSequences {
                 message: format!(
                     "feed {instrument} began publisher_session_id {}{}; cancelling open \
                      orders and holding until a book snapshot from the new session \
-                     re-seeds it",
+                     re-seeds it (at most {}s)",
                     session.unwrap_or("none"),
                     previous_session
                         .as_deref()
                         .map_or(String::new(), |previous| format!(" (was {previous})")),
+                    SESSION_RESEED_TIMEOUT_NS / 1_000_000_000
                 ),
                 holds: true,
                 trigger: ActionTriggerType::FeedGap,
@@ -146,20 +166,22 @@ impl FeedSequences {
         })
     }
 
-    /// Release every feed a session change held whose new session's book
-    /// snapshot [`without_seeded_recorder_snapshots`] has just let through,
-    /// before the packet carrying it is applied, so the cycle that packet
-    /// runs prices against the re-seeded book. A feed still inside a gap's
-    /// timed hold stays held until that runs out. Only called while some feed
-    /// is re-seeding.
+    /// Release the feeds whose new session's book snapshot
+    /// [`without_seeded_recorder_snapshots`] has just let through, before the
+    /// packet carrying it is applied, so the cycle that packet runs prices
+    /// against the re-seeded book. A feed still inside a gap's timed hold
+    /// stays held until that runs out. Touches only those feeds, and the
+    /// loop calls it only when there are some.
     pub(super) fn release_reseeded(&mut self, market_data: &mut MarketDataEngine) -> Vec<FeedHold> {
         let mut released = Vec::new();
-        for (instrument, tracked) in &mut self.feeds {
-            if !tracked.held_for_reseed || self.reseeding.contains(instrument) {
+        for instrument in std::mem::take(&mut self.reseeded) {
+            let Some(tracked) = self.feeds.get_mut(&instrument) else {
                 continue;
-            }
-            tracked.held_for_reseed = false;
-            if tracked.hold_until_ns.is_some() || !market_data.set_feed_gapped(instrument, false) {
+            };
+            if tracked.reseed_deadline_ns.take().is_none()
+                || tracked.hold_until_ns.is_some()
+                || !market_data.set_feed_gapped(&instrument, false)
+            {
                 continue;
             }
             released.push(FeedHold {
@@ -175,17 +197,22 @@ impl FeedSequences {
         released
     }
 
-    /// When the next hold runs out, so the loop wakes for it.
+    /// When the next hold runs out, a gap's or a session change's, so the
+    /// loop wakes for it.
     pub(super) fn next_hold_expiry_ns(&self) -> Option<u64> {
         self.feeds
             .values()
-            .filter_map(|tracked| tracked.hold_until_ns)
+            .flat_map(|tracked| [tracked.hold_until_ns, tracked.reseed_deadline_ns])
+            .flatten()
             .min()
     }
 
     /// Release every feed whose hold has run out. Driven by the live loop's
     /// own clock rather than by arriving data, so a feed that went quiet right
-    /// after its gap is still released on time.
+    /// after its gap is still released on time. A session change whose book
+    /// snapshot never came falls back to this too, logged as an error: the
+    /// feed then prices on its old book and the new session's updates, as
+    /// after a gap, and the snapshot still re-seeds it if it comes later.
     pub(super) fn release_expired(
         &mut self,
         market_data: &mut MarketDataEngine,
@@ -193,20 +220,45 @@ impl FeedSequences {
     ) -> Vec<FeedHold> {
         let mut released = Vec::new();
         for (instrument, tracked) in &mut self.feeds {
-            if tracked.hold_until_ns.is_none_or(|until| now_ns < until) {
+            let gap_ran_out = tracked.hold_until_ns.is_some_and(|until| now_ns >= until);
+            let reseed_ran_out = tracked
+                .reseed_deadline_ns
+                .is_some_and(|until| now_ns >= until);
+            if !gap_ran_out && !reseed_ran_out {
                 continue;
             }
-            tracked.hold_until_ns = None;
-            // A session change still waiting for its snapshot keeps holding.
-            if tracked.held_for_reseed || !market_data.set_feed_gapped(instrument, false) {
+            if gap_ran_out {
+                tracked.hold_until_ns = None;
+            }
+            if reseed_ran_out {
+                tracked.reseed_deadline_ns = None;
+                self.errors.push(format!(
+                    "feed {instrument} got no book snapshot from publisher_session_id {} \
+                     within {}s of its session change; no longer waiting for one, so it \
+                     prices on its old book and the new session's updates",
+                    tracked.session.as_deref().unwrap_or("none"),
+                    SESSION_RESEED_TIMEOUT_NS / 1_000_000_000
+                ));
+            }
+            if tracked.hold_until_ns.is_some()
+                || tracked.reseed_deadline_ns.is_some()
+                || !market_data.set_feed_gapped(instrument, false)
+            {
                 continue;
             }
             self.release_cycle_due = true;
             released.push(FeedHold {
-                message: format!(
-                    "feed {instrument} valid again after its {}s hold for lost messages",
-                    FEED_GAP_HOLD_NS / 1_000_000_000
-                ),
+                message: match reseed_ran_out {
+                    true => format!(
+                        "feed {instrument} valid again after {}s without a book snapshot \
+                         from its new publisher session",
+                        SESSION_RESEED_TIMEOUT_NS / 1_000_000_000
+                    ),
+                    false => format!(
+                        "feed {instrument} valid again after its {}s hold for lost messages",
+                        FEED_GAP_HOLD_NS / 1_000_000_000
+                    ),
+                },
                 holds: false,
                 trigger: ActionTriggerType::FeedGap,
             });
@@ -215,57 +267,110 @@ impl FeedSequences {
     }
 }
 
+/// Print and write to the strategy log, as errors, what [`FeedSequences`]
+/// found that holds nothing: a re-seed it gave up waiting for, or a book
+/// snapshot it dropped. Free when there is none.
+pub(super) fn report_feed_errors(
+    sequences: &mut FeedSequences,
+    label: &str,
+    strategy_log: &mut strategy_control::StrategyLog,
+    status_dirty: &mut bool,
+    now_ns: u64,
+) {
+    if sequences.errors.is_empty() {
+        return;
+    }
+    for message in sequences.errors.drain(..) {
+        println!("{label} {message}");
+        strategy_log.error(now_ns, message);
+    }
+    *status_dirty = true;
+}
+
 /// Drop recorders' book snapshots for feeds that are already seeded; `None` if
 /// nothing is left. An order-by-order recorder publishes a book snapshot every
 /// minute; a live strategy seeds from the first and then follows incremental
 /// updates only, since re-applying each one is a blind resync and recovering
 /// from missed messages belongs with detecting them, which the live loop does
-/// not do yet. Venue snapshots (Binance sends every book update as one) are
-/// always applied.
+/// not do yet. Venue snapshots (whole books Binance's images, Hyperliquid,
+/// and others send) are applied.
 ///
 /// The exception is a feed in `reseeding`, whose publisher session changed:
 /// its book followed a stream that has ended, so the new session's first
 /// recorder book snapshot replaces it. A recorder that restarted lost what
 /// arrived while it was down, and the proposed channel starts a new session
-/// to replace a book an abandoned proposal changed. A venue snapshot, always
-/// applied, re-seeds such a feed too. Either ends its `reseeding`, and
-/// [`FeedSequences::release_reseeded`] then releases the hold the session
+/// to replace a book an abandoned proposal changed. A venue snapshot re-seeds
+/// such a feed too. Either ends its `reseeding` and is noted in `reseeded`,
+/// and [`FeedSequences::release_reseeded`] then releases the hold the session
 /// change put on it.
+///
+/// An order-by-order feed never gets a venue snapshot: its recorders publish
+/// their own, typed by venue (`MarketDataUpdate::is_recorder_book_snapshot`).
+/// One that arrives anyway, once the feed is seeded, did not come from its
+/// recorder, so it is dropped, never re-seeds, and is logged as an error once
+/// per feed. Before seeding nothing is lost by applying one: a forger could as
+/// well mark its snapshot a recorder's, which seeds an unseeded feed too.
 pub(super) fn without_seeded_recorder_snapshots(
     packet: MarketDataPacket,
     market_data: &MarketDataEngine,
-    reseeding: &mut BTreeSet<InstrumentId>,
+    sequences: &mut FeedSequences,
 ) -> Option<MarketDataPacket> {
-    // Every envelope's updates pass through here, so nothing allocates unless
-    // the packet holds a recorder book snapshot, or a book snapshot while a
-    // feed is re-seeding, which only follows a publisher session change.
-    if !packet
-        .updates()
-        .iter()
-        .any(|update| update.is_recorder_book_snapshot())
-        && (reseeding.is_empty()
-            || !packet
-                .updates()
-                .iter()
-                .any(|update| update.as_book_snapshot().is_some()))
-    {
+    // Every envelope's updates pass through here, so a packet with no book
+    // snapshot leaves at once, and one with nothing to drop or re-seed
+    // leaves without allocating.
+    let snapshot_action = |update: &MarketDataUpdate, sequences: &FeedSequences| {
+        let instrument = update.instrument();
+        let recorder = update.is_recorder_book_snapshot();
+        if !recorder && market_data.feed_is_seeded_order_by_order(instrument) {
+            SnapshotAction::DropUnexpected
+        } else if sequences.reseeding.contains(instrument) {
+            SnapshotAction::Reseed
+        } else if recorder && market_data.feed_is_valid(instrument) {
+            SnapshotAction::Drop
+        } else {
+            SnapshotAction::Apply
+        }
+    };
+    if !packet.updates().iter().any(|update| {
+        update.as_book_snapshot().is_some()
+            && snapshot_action(update, sequences) != SnapshotAction::Apply
+    }) {
         return Some(packet);
     }
-    let mut reseeded = Vec::new();
     let mut kept = Vec::with_capacity(packet.updates().len());
     for update in packet.into_updates() {
         if update.as_book_snapshot().is_some() {
-            let instrument = update.instrument();
-            if reseeding.contains(instrument) {
-                reseeded.push(instrument.clone());
-            } else if update.is_recorder_book_snapshot() && market_data.feed_is_valid(instrument) {
-                continue;
+            match snapshot_action(&update, sequences) {
+                SnapshotAction::Apply => {}
+                SnapshotAction::Drop => continue,
+                SnapshotAction::Reseed => {
+                    let instrument = update.instrument().clone();
+                    sequences.reseeding.remove(&instrument);
+                    sequences.reseeded.push(instrument);
+                }
+                SnapshotAction::DropUnexpected => {
+                    let instrument = update.instrument();
+                    if sequences.unexpected_snapshots.insert(instrument.clone()) {
+                        sequences.errors.push(format!(
+                            "feed {instrument} dropped a venue book snapshot: an \
+                             order-by-order feed takes book snapshots only from its \
+                             recorder, so this one came from elsewhere (logged once per \
+                             feed)"
+                        ));
+                    }
+                    continue;
+                }
             }
         }
         kept.push(update);
     }
-    for instrument in reseeded {
-        reseeding.remove(&instrument);
-    }
     (!kept.is_empty()).then(|| MarketDataPacket::new(kept))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SnapshotAction {
+    Apply,
+    Drop,
+    DropUnexpected,
+    Reseed,
 }

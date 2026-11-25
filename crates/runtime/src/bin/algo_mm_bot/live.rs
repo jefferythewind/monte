@@ -701,6 +701,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
         let released = self
             .feed_sequences
             .release_expired(&mut self.runner.engine.market_data, now_ns);
+        report_feed_errors(
+            &mut self.feed_sequences,
+            "live",
+            &mut self.strategy_log,
+            &mut self.status_dirty,
+            now_ns,
+        );
         for hold in &released {
             report_feed_hold(
                 hold,
@@ -830,13 +837,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
             );
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        let reseeding = !self.feed_sequences.reseeding.is_empty();
         let packet = without_seeded_recorder_snapshots(
             packet,
             &self.runner.engine.market_data,
-            &mut self.feed_sequences.reseeding,
+            &mut self.feed_sequences,
         );
-        if reseeding {
+        if !self.feed_sequences.reseeded.is_empty() {
             for release in self
                 .feed_sequences
                 .release_reseeded(&mut self.runner.engine.market_data)
@@ -850,6 +856,13 @@ impl<V: LiveVenue> LiveRuntime<V> {
                 );
             }
         }
+        report_feed_errors(
+            &mut self.feed_sequences,
+            "live",
+            &mut self.strategy_log,
+            &mut self.status_dirty,
+            now,
+        );
         if let Some(packet) = packet {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
