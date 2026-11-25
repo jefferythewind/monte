@@ -44,7 +44,8 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    # walk cannot run and there is no archive behind it. A real
                    # backfill refuses to start empty there; this recording
                    # genuinely begins with an empty book at FIRST_BLOCK.
-                   ALLOW_EMPTY_BOOK_START='true')
+                   ALLOW_EMPTY_BOOK_START='true',
+                   PERPL_SEED_FROM_CHAIN='false')
         subprocess.run([str(REPO/'target/debug/perpl_recorder')], cwd=root, env=env,
                        check=True, capture_output=True, text=True)
 
