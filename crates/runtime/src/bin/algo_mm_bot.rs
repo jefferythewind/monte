@@ -1282,7 +1282,7 @@ impl ShadowRuntime {
     }
 
     /// Run the timed event due by `now`, the wall clock: holding any feed gone
-    /// silent, then a clock tick, whose cycle may also do what the others are
+    /// silent, then a clock event, whose cycle may also do what the others are
     /// for, then the cycle a released feed hold is owed, then a PnL-mark
     /// resume or trading hours boundary. The loop calls this only when no
     /// packet is waiting, so a packet already here counts before its feed is
@@ -1290,12 +1290,12 @@ impl ShadowRuntime {
     fn on_timed_event(&mut self, now: u64) -> Result<Vec<StrategyEngineCycle>, CliError> {
         let mut cycles = self.hold_silent_feeds(now)?;
         if live_event_due(self.event_loop.next_live_clock_ns(), now) {
-            let tick_cycles = self.on_live_clock(now)?;
+            let clock_cycles = self.on_live_clock(now)?;
             // Only a tick that ran a cycle has done what the events below are
             // for. The markout timer runs none, so it must not take the pass
             // a released feed hold or a PnL-mark resume is owed.
-            if !tick_cycles.is_empty() {
-                cycles.extend(tick_cycles);
+            if !clock_cycles.is_empty() {
+                cycles.extend(clock_cycles);
                 return Ok(cycles);
             }
         }

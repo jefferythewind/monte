@@ -385,6 +385,12 @@ fn max_feed_silence_seconds_names_a_feed_and_a_positive_limit() {
         RuntimeConfig::from_json(&with(r#"{"COINBASE.MONUSD": 0}"#)),
         "max_feed_silence_seconds.COINBASE.MONUSD: must be a positive number of seconds",
     );
+    // A huge limit, as if to turn the check off, would overflow the live
+    // loop's wake-up deadline.
+    assert_validation_message_contains(
+        RuntimeConfig::from_json(&with(r#"{"COINBASE.MONUSD": 1e12}"#)),
+        "max_feed_silence_seconds.COINBASE.MONUSD: must be a positive number of seconds, at most 86400",
+    );
 }
 
 #[test]

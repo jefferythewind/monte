@@ -160,10 +160,10 @@ stale when **no envelope has arrived for it** for longer than its limit:
 
 | Feed | Default limit | Why |
 | --- | --- | --- |
-| Exchange (Binance, Bybit, Coinbase, OKX, Kraken, Hyperliquid, Lighter, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
+| Off-chain venue (Binance, Bybit, Coinbase, OKX, Kraken, Hyperliquid, Lighter, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
 | On chain (Kuru, KURU2, Perpl, Drake, Crystal) | 90 s | The recorder publishes only blocks that touch the market, so a quiet market can send no update for minutes. It also publishes the whole book every minute of block time, which is the signal a healthy quiet feed always sends: one minute, plus the same 30 s. |
 
-In the committed fixture recordings, no exchange feed goes longer than about
+In the committed fixture recordings, no off-chain venue feed goes longer than about
 11 s without an envelope (Binance and Coinbase MON), and a quiet Crystal MON
 market goes over 5 minutes without an update while its minute snapshots keep
 coming; the silent-feed tests replay both.
@@ -180,7 +180,7 @@ coming; the silent-feed tests replay both.
   `max_feed_silence_seconds` (see
   [Config Schema](../reference/config-schema.md#runtime-config)). An on-chain
   limit at or under a minute holds a quiet but healthy feed between its
-  snapshots. An exchange market that can go quiet for more than 30 s, such as
+  snapshots. An off-chain market that can go quiet for more than 30 s, such as
   a thinly traded one or Databento outside trading hours, needs a longer
   limit, or it holds the strategy while quiet.
 - The check runs only when no message is waiting, so a packet already

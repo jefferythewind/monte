@@ -9,7 +9,7 @@
 //! or without a packet: a recorder publishes every envelope it numbers, even
 //! one that normalizes to no update. What a quiet but healthy feed still sends:
 //!
-//! - An exchange recorder publishes each venue stream message it receives,
+//! - An off-chain venue's recorder publishes each stream message it receives,
 //!   and the venue streams a strategy reads keep sending while the market
 //!   trades. The limit is the same 30 s that marks arriving data stale.
 //! - An on-chain recorder publishes only the blocks that touch the market, so
@@ -20,8 +20,8 @@
 //! See docs/architecture/feed-validity.md.
 use super::*;
 
-/// How long an exchange feed may go without an envelope.
-const EXCHANGE_FEED_SILENCE_LIMIT_NS: u64 = STALE_FEED_AGE_NS;
+/// How long an off-chain venue's feed may go without an envelope.
+const OFFCHAIN_FEED_SILENCE_LIMIT_NS: u64 = STALE_FEED_AGE_NS;
 
 /// How long an on-chain feed may go without an envelope: the minute between
 /// its recorder's book snapshots, plus `STALE_FEED_AGE_NS`.
@@ -63,7 +63,7 @@ impl FeedSilence {
             if SourceExchange::from_instrument(instrument).is_onchain() {
                 ONCHAIN_FEED_SILENCE_LIMIT_NS
             } else {
-                EXCHANGE_FEED_SILENCE_LIMIT_NS
+                OFFCHAIN_FEED_SILENCE_LIMIT_NS
             }
         })
     }
@@ -102,7 +102,7 @@ impl FeedSilence {
         self.feeds
             .values()
             .filter(|feed| !feed.silent)
-            .map(|feed| feed.last_heard_ns.saturating_add(feed.limit_ns) + 1)
+            .map(|feed| feed.last_heard_ns.saturating_add(feed.limit_ns).saturating_add(1))
             .min()
     }
 

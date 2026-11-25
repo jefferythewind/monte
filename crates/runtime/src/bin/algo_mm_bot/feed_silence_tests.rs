@@ -171,7 +171,7 @@ fn live_runtime(config: &RuntimeConfig) -> LiveRuntime<ShadowExecutionVenue> {
 }
 
 /// A Quoter on Perpl's MON perpetual priced from Coinbase's MON book, which
-/// also reads Kuru's MON market: one exchange feed and two on-chain ones.
+/// also reads Kuru's MON market: one off-chain venue feed and two on-chain ones.
 /// `overrides` is added to the runtime JSON.
 fn mon_runtime(overrides: &str) -> LiveRuntime<ShadowExecutionVenue> {
     live_runtime(&mon_config(overrides))
@@ -417,11 +417,11 @@ fn healthy_recorded_feeds_are_never_held_for_silence() {
     assert!(runtime.open_order_count() > 0, "and is quoting at the end");
 }
 
-/// The reference exchange feed's recorder dies for two minutes, then comes
+/// The reference off-chain venue feed's recorder dies for two minutes, then comes
 /// back. Quotes stay until 30 s after its last message, are pulled then, and
 /// return with its data. Live and shadow live alike.
 #[test]
-fn a_silent_exchange_feed_pulls_quotes_after_30s_and_requotes_when_it_returns() {
+fn a_silent_offchain_feed_pulls_quotes_after_30s_and_requotes_when_it_returns() {
     let config = mon_config("");
     let mut live = live_runtime(&config);
     assert_coinbase_outage_pulls_and_restores_quotes(&mut live);
@@ -517,7 +517,7 @@ fn a_silent_onchain_feed_is_held_after_90s_and_released_by_its_minute_snapshot()
 /// Crystal's MON market on 2026-09-20 06:12:20 to 06:22:50 UTC barely
 /// trades: one stretch goes more than 5 minutes without a book change, and the
 /// only thing its recorder sends then is the whole book every minute. That is
-/// enough at the on-chain default of 90 s; at an exchange feed's 30 s the
+/// enough at the on-chain default of 90 s; at an off-chain venue feed's 30 s the
 /// feed would be pulled every minute.
 #[test]
 fn a_quiet_onchain_market_stays_live_on_its_minute_snapshots() {

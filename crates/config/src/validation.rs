@@ -841,6 +841,11 @@ pub(crate) fn validate_feed_settings(
 
 /// Each override names one of the strategy's feeds and allows it a positive
 /// number of seconds.
+/// The longest `max_feed_silence_seconds` a feed may set: a day. A limit is a
+/// wall-clock deadline the live loop wakes for, so it must stay far from
+/// overflowing nanoseconds.
+const MAX_FEED_SILENCE_SECONDS: f64 = 86_400.0;
+
 pub(crate) fn validate_max_feed_silence(
     max_feed_silence_seconds: &BTreeMap<InstrumentId, f64>,
     feeds: &[FeedConfig],
@@ -858,10 +863,10 @@ pub(crate) fn validate_max_feed_silence(
                 "names an instrument with no feed",
             ));
         }
-        if !(seconds.is_finite() && *seconds > 0.0) {
+        if !(seconds.is_finite() && *seconds > 0.0 && *seconds <= MAX_FEED_SILENCE_SECONDS) {
             errors.push(ValidationError::new(
                 owner,
-                "must be a positive number of seconds",
+                format!("must be a positive number of seconds, at most {MAX_FEED_SILENCE_SECONDS}"),
             ));
         }
     }
