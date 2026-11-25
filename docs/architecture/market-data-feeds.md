@@ -209,9 +209,11 @@ forever: the add was applied and the cancel never was.
 
 - **Viewer**: the next book snapshot replaces the feed wholesale, bounding
   the damage to 60 seconds, with no signal that it happened.
-- **Live strategy**: ignores book snapshots once a feed is seeded, so nothing
-  repairs its book. What it does detect is in
-  [Feed Validity](feed-validity.md).
+- **Live strategy**: ignores its recorder's book snapshots once a feed is
+  seeded, so nothing repairs its book, except after a publisher session
+  change, which holds the feed until the new session's snapshot re-seeds it
+  ([A new publisher session](feed-validity.md#a-new-publisher-session)).
+  What else it detects is in [Feed Validity](feed-validity.md).
 
 ## Not implemented yet
 
@@ -230,8 +232,11 @@ before 2026-10-29, which carry no image, are replayed.
 
 **No resync after a gap.** The live strategy detects a `publisher_sequence`
 gap but only holds the feed for 10 seconds; it does not re-seed. A
-`publisher_session_id` change (a recorder restart) only restarts the
-tracking, so whatever the recorder missed while down is not detected.
+`publisher_session_id` change (a recorder restart) holds the feed and
+re-seeds it from the new session's snapshot
+([A new publisher session](feed-validity.md#a-new-publisher-session)), so
+what the recorder missed while down is repaired there; what is lost on the
+way between recorder and strategy within a session is not.
 
 **Durable transport: considered, not chosen.** Sequence gaps measure at zero
 today, the live path is latency sensitive, and durability would not address

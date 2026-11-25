@@ -67,7 +67,7 @@ mod worker_live;
 use feed_sequences::{FeedSequences, report_feed_errors, without_seeded_recorder_snapshots};
 use feed_silence::FeedSilence;
 #[cfg(test)]
-use feed_sequences::{ORDER_BY_ORDER_RESEED_TIMEOUT_NS, SESSION_RESEED_TIMEOUT_NS};
+use feed_sequences::{MINUTE_BOOK_RESEED_TIMEOUT_NS, SESSION_RESEED_TIMEOUT_NS};
 #[cfg(test)]
 use kuru_live::KuruLiveSafetyVenue;
 use kuru_live::kuru2_live_runtime;
@@ -1112,14 +1112,15 @@ impl ShadowRuntime {
     /// the loop's clock rather than by arriving data, so a feed that went quiet
     /// right after its gap still comes back on time. Releasing cancels nothing;
     /// the loop then runs a cycle, so the strategy requotes without waiting for
-    /// a packet. Returns whether any feed was released, which the loop
+    /// a packet. Returns whether any feed was released or an error reported
+    /// (a re-seed it gave up waiting for), which the loop
     /// publishes a status for: this runs on the idle path, where no packet
     /// follows to carry the change out.
     fn release_expired_feed_holds(&mut self, now_ns: u64) -> bool {
         let released = self
             .feed_sequences
             .release_expired(&mut self.runner.engine.market_data, now_ns);
-        report_feed_errors(
+        let reported = report_feed_errors(
             &mut self.feed_sequences,
             "shadow-live",
             &mut self.strategy_log,
@@ -1135,7 +1136,7 @@ impl ShadowRuntime {
                 now_ns,
             );
         }
-        !released.is_empty()
+        !released.is_empty() || reported
     }
 
     /// Mark stale every feed that has gone too long without an envelope by
@@ -1233,25 +1234,6 @@ impl ShadowRuntime {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        let age_change =
-            update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now);
-        let fresh_again = age_change.as_ref().is_some_and(|hold| !hold.holds);
-        if let Some(hold) = age_change
-            && let Some(trigger) = report_feed_hold(
-                &hold,
-                "shadow-live",
-                &mut self.strategy_log,
-                &mut self.status_dirty,
-                now,
-            )
-        {
-            cycles.push(
-                self.runner
-                    .cancel_all_for_invalid_feed(now, trigger)
-                    .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
-            );
-        }
-        let crossed_before = self.runner.engine.crossed_feeds().clone();
         let packet = without_seeded_recorder_snapshots(
             packet,
             &self.runner.engine.market_data,
@@ -1278,6 +1260,28 @@ impl ShadowRuntime {
             &mut self.status_dirty,
             now,
         );
+        // Age reads only what the filter kept, or its recorder's snapshot of
+        // a seeded feed it dropped whole: a snapshot dropped as not from its
+        // recorder must not mark the feed fresh or stale.
+        let dropped = self.feed_sequences.take_dropped_for_age();
+        if let Some(aged) = packet.as_ref().or(dropped.as_ref())
+            && let Some(hold) =
+                update_feed_age(&mut self.runner.engine.market_data, aged, envelope, now)
+            && let Some(trigger) = report_feed_hold(
+                &hold,
+                "shadow-live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            )
+        {
+            cycles.push(
+                self.runner
+                    .cancel_all_for_invalid_feed(now, trigger)
+                    .map_err(|error| CliError::Shadow(format!("{error:?}")))?,
+            );
+        }
+        let crossed_before = self.runner.engine.crossed_feeds().clone();
         if let Some(packet) = packet {
             let mut handler = ShadowRuntimeLoopHandler {
                 runner: &mut self.runner,
@@ -2477,13 +2481,32 @@ mod tests {
         }
     }
 
+    /// A strategy's market data reading one OKX feed, seeded.
     fn gap_test_engine() -> MarketDataEngine {
-        MarketDataEngine::from_signal_configs(
+        let mut engine = MarketDataEngine::from_signal_configs(
             &[],
             [InstrumentId::from("OKX.TEST")],
             &SignalRegistry::with_builtins(),
         )
-        .unwrap()
+        .unwrap();
+        engine.on_packet(okx_test_snapshot(1, false));
+        assert!(engine.feed_is_valid(&InstrumentId::from("OKX.TEST")));
+        engine
+    }
+
+    /// A whole OKX.TEST book at `timestamp`: its recorder's snapshot, or the
+    /// venue's.
+    fn okx_test_snapshot(timestamp: u64, recorder: bool) -> MarketDataPacket {
+        let snapshot = algo_mm_engine::BookSnapshot::new(
+            timestamp,
+            "OKX.TEST",
+            vec![algo_mm_feed::FeedBookLevel::aggregate(100.0, 1.0)],
+            vec![algo_mm_feed::FeedBookLevel::aggregate(101.0, 1.0)],
+        );
+        MarketDataPacket::single(match recorder {
+            true => algo_mm_engine::MarketDataUpdate::recorder_book_snapshot(snapshot),
+            false => algo_mm_engine::MarketDataUpdate::book_snapshot(snapshot),
+        })
     }
 
     /// Every recorder numbers its envelopes per instrument from zero, one up
@@ -2648,11 +2671,103 @@ mod tests {
         );
         assert!(!market_data.feed_is_gapped(&okx));
         assert_eq!(sequences.next_hold_expiry_ns(), None);
-        // Still re-seeding: a late snapshot replaces the book, holding nothing.
+        // No longer re-seeding, so the snapshot filter's fast path is back,
+        // and a late recorder snapshot is one on a seeded feed: dropped, not
+        // a re-seed that would replace a valid book with no hold.
+        assert!(sequences.reseeding.is_empty());
+        assert_eq!(
+            without_seeded_recorder_snapshots(
+                okx_test_snapshot(2, true),
+                &market_data,
+                &mut sequences,
+            ),
+            None
+        );
+        assert!(sequences.reseeded.is_empty());
+        assert!(market_data.feed_is_valid(&okx));
+    }
+
+    /// A feed not yet seeded already holds the strategy and has no book to
+    /// distrust, so a session change on it cancels nothing and holds nothing
+    /// of its own; it still waits for the new session's snapshot, with the
+    /// same bound.
+    #[test]
+    fn a_session_change_on_an_unseeded_feed_only_waits_for_its_snapshot() {
+        let mut market_data = MarketDataEngine::from_signal_configs(
+            &[],
+            [InstrumentId::from("OKX.TEST")],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+        let mut sequences = FeedSequences::default();
+        let okx = InstrumentId::from("OKX.TEST");
+        let now = 1_000_000_000_000;
+        let first = envelope_meta("OKX.TEST", Some(900), "okx-7-1");
+        assert_eq!(sequences.observe(&mut market_data, &first, now), None);
+        let restarted = envelope_meta("OKX.TEST", Some(0), "okx-8-2");
+        assert_eq!(sequences.observe(&mut market_data, &restarted, now), None);
+        assert!(!market_data.feed_is_gapped(&okx));
         assert!(sequences.reseeding.contains(&okx));
-        sequences.reseeding.remove(&okx);
-        sequences.reseeded.push(okx.clone());
-        assert!(sequences.release_reseeded(&mut market_data).is_empty());
+        assert_eq!(
+            sequences.next_hold_expiry_ns(),
+            Some(now + SESSION_RESEED_TIMEOUT_NS)
+        );
+        // Its timeout releases nothing, since nothing was held.
+        assert!(
+            sequences
+                .release_expired(&mut market_data, now + SESSION_RESEED_TIMEOUT_NS)
+                .is_empty()
+        );
+        assert!(sequences.reseeding.is_empty());
+    }
+
+    /// Feeds that get a whole book every minute wait through two minute
+    /// boundaries for it; one that gets it only on subscribe waits 10 s.
+    #[test]
+    fn the_reseed_bound_follows_how_often_a_feed_gets_a_whole_book() {
+        let bound = |instrument: &str| {
+            let mut market_data = MarketDataEngine::from_signal_configs(
+                &[],
+                [InstrumentId::from(instrument)],
+                &SignalRegistry::with_builtins(),
+            )
+            .unwrap();
+            let snapshot = algo_mm_engine::BookSnapshot::new(
+                1,
+                instrument,
+                vec![algo_mm_feed::FeedBookLevel::aggregate(100.0, 1.0)],
+                vec![algo_mm_feed::FeedBookLevel::aggregate(101.0, 1.0)],
+            );
+            market_data.on_packet(MarketDataPacket::single(
+                algo_mm_engine::MarketDataUpdate::recorder_book_snapshot(snapshot),
+            ));
+            let mut sequences = FeedSequences::default();
+            let first = envelope_meta(instrument, Some(5), "a");
+            sequences.observe(&mut market_data, &first, 0);
+            let restarted = envelope_meta(instrument, Some(0), "b");
+            sequences.observe(&mut market_data, &restarted, 0);
+            sequences.next_hold_expiry_ns()
+        };
+        for minute_books in [
+            "KURU2.TEST",
+            "BINANCE.TEST",
+            "KRAKEN.TEST",
+            "BYBIT.TEST",
+            "HYPERLIQUID.TEST",
+        ] {
+            assert_eq!(
+                bound(minute_books),
+                Some(MINUTE_BOOK_RESEED_TIMEOUT_NS),
+                "{minute_books}"
+            );
+        }
+        for on_subscribe in ["OKX.TEST", "COINBASE.TEST", "LIGHTER.TEST"] {
+            assert_eq!(
+                bound(on_subscribe),
+                Some(SESSION_RESEED_TIMEOUT_NS),
+                "{on_subscribe}"
+            );
+        }
     }
 
     /// A recorder that restarted numbers from zero again. That loses nothing
@@ -3129,7 +3244,7 @@ mod tests {
         assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
         assert_eq!(
             runtime.feed_sequences.next_hold_expiry_ns(),
-            Some(start_ns + 3_000 + ORDER_BY_ORDER_RESEED_TIMEOUT_NS)
+            Some(start_ns + 3_000 + MINUTE_BOOK_RESEED_TIMEOUT_NS)
         );
 
         // The real recorder's minute snapshot replaces the forged book and
@@ -3146,7 +3261,7 @@ mod tests {
     /// An order-by-order feed whose new session never sends a snapshot,
     /// such as a forged session the real recorder never answers, stays held
     /// through the minute snapshots it could have sent, and is released only
-    /// at `ORDER_BY_ORDER_RESEED_TIMEOUT_NS`, with an error.
+    /// at `MINUTE_BOOK_RESEED_TIMEOUT_NS`, with an error.
     #[test]
     fn an_order_by_order_feed_without_its_snapshot_is_held_to_the_long_bound() {
         let kuru2_id = InstrumentId::from("KURU2.XAUT0USDC");
@@ -3154,7 +3269,7 @@ mod tests {
         runtime
             .on_envelope(kuru2("session-2", 0, None, start_ns), start_ns + 1_000)
             .unwrap();
-        let deadline = start_ns + 1_000 + ORDER_BY_ORDER_RESEED_TIMEOUT_NS;
+        let deadline = start_ns + 1_000 + MINUTE_BOOK_RESEED_TIMEOUT_NS;
         assert_eq!(runtime.feed_sequences.next_hold_expiry_ns(), Some(deadline));
         // Past a level venue's 10 s, and past two minute boundaries: held.
         assert!(!runtime.release_expired_feed_holds(start_ns + 1_000 + SESSION_RESEED_TIMEOUT_NS));
@@ -3165,6 +3280,59 @@ mod tests {
         assert!(runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
         assert!(runtime.feed_sequences.release_cycle_due);
         assert!(runtime.feed_sequences.errors.is_empty(), "reported");
+    }
+
+    /// The traded order-by-order book can cross only through a snapshot, as
+    /// a restarted recorder's re-seed: the strategy then quotes nothing
+    /// until the next session's snapshot uncrosses it.
+    #[test]
+    fn a_crossed_reseed_of_the_traded_book_holds_quoting_until_it_uncrosses() {
+        use algo_mm_engine::MarketDataUpdate;
+        let kuru2_id = InstrumentId::from("KURU2.XAUT0USDC");
+        let (mut runtime, start_ns, kuru2) = quoting_runtime_for_session_tests();
+        let crossed = ParsedEnvelope {
+            meta: envelope_meta("KURU2.XAUT0USDC", Some(0), "session-2"),
+            packet: Some(MarketDataPacket::single(
+                MarketDataUpdate::kuru2_order_book_snapshot(algo_mm_engine::BookSnapshot::new(
+                    start_ns,
+                    "KURU2.XAUT0USDC",
+                    vec![algo_mm_feed::FeedBookLevel::new(
+                        2402.0,
+                        vec![algo_mm_feed::BookOrder::new("1", 1.0)],
+                    )],
+                    vec![algo_mm_feed::FeedBookLevel::new(
+                        2401.0,
+                        vec![algo_mm_feed::BookOrder::new("2", 1.0)],
+                    )],
+                )),
+            )),
+        };
+        runtime.on_envelope(crossed, start_ns + 1_000).unwrap();
+        runtime.poll_venue().unwrap();
+        assert!(runtime.runner.engine.market_data.feed_is_crossed(&kuru2_id));
+        assert!(!runtime.runner.engine.feeds_valid());
+        let open_orders = |runtime: &ShadowRuntime| {
+            runtime
+                .runner
+                .engine
+                .order_manager
+                .orders()
+                .values()
+                .filter(|order| order.is_open())
+                .count()
+        };
+        assert_eq!(open_orders(&runtime), 0, "nothing is quoted while crossed");
+
+        // The next session's snapshot uncrosses it, and the strategy quotes.
+        let cycles = runtime
+            .on_envelope(
+                kuru2("session-3", 0, Some(2400.0), start_ns),
+                start_ns + 2_000,
+            )
+            .unwrap();
+        assert!(!runtime.runner.engine.market_data.feed_is_crossed(&kuru2_id));
+        assert!(runtime.runner.engine.feeds_valid());
+        assert!(submits(&cycles) > 0, "the strategy quotes again");
     }
 
     /// A recorder that restarts begins a new session from zero: the feed is
@@ -3183,7 +3351,7 @@ mod tests {
         assert!(!runtime.runner.engine.market_data.feed_is_valid(&kuru2_id));
         assert_eq!(
             runtime.feed_sequences.next_hold_expiry_ns(),
-            Some(start_ns + 1_000 + ORDER_BY_ORDER_RESEED_TIMEOUT_NS)
+            Some(start_ns + 1_000 + MINUTE_BOOK_RESEED_TIMEOUT_NS)
         );
         runtime.poll_venue().unwrap();
 

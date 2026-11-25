@@ -62,7 +62,7 @@ impl SourceExchange {
                 instrument
                     .as_str()
                     .split_once('.')
-                    .map_or(String::new(), |(exchange, _)| exchange.to_owned()),
+                    .map_or(String::new(), |(venue, _)| venue.to_owned()),
             )
         })
     }
@@ -74,7 +74,7 @@ impl SourceExchange {
             match instrument
                 .as_str()
                 .split_once('.')
-                .map(|(exchange, _)| exchange)?
+                .map(|(venue, _)| venue)?
             {
                 "BINANCE" => Self::Binance,
                 "BYBIT" => Self::Bybit,
@@ -99,6 +99,18 @@ impl SourceExchange {
     /// of every packet.
     pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
         Self::named_venue(instrument).is_some_and(|venue| venue.is_order_by_order())
+    }
+
+    /// Whether a live feed of `instrument` gets a whole book at least every
+    /// minute without asking: every venue `feed_waits_for_a_snapshot` names
+    /// (order-by-order recorders' minute snapshots, Binance's and Kraken's
+    /// minute images, Hyperliquid's and HelloTrade's whole books), and Bybit,
+    /// whose recorder has published a minute image since 2026-10-29 but whose
+    /// feed still seeds from level updates for older replays. Read from the
+    /// name alone, without allocating.
+    pub fn instrument_gets_minute_books(instrument: &InstrumentId) -> bool {
+        Self::named_venue(instrument)
+            .is_some_and(|venue| venue.feed_waits_for_a_snapshot() || venue == Self::Bybit)
     }
 
     /// Whether this venue's events are chain events. Those are timestamped by
