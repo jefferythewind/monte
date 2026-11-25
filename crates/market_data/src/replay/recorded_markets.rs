@@ -162,13 +162,45 @@ fn find_market(stream_root: &Path, instrument: &str) -> Result<Option<Found>> {
     Ok(sidecar_naming(stream_root, instrument)?.map(|(dir, raw)| Found::Sidecar { dir, raw }))
 }
 
-/// The market directory whose newest segment's definition names
+/// The market directory whose newest readable segment's definition names
 /// `instrument`, and that definition's raw JSON.
 fn header_naming(stream_root: &Path, instrument: &str) -> Option<(String, Vec<u8>)> {
     market_dirs(stream_root).into_iter().find_map(|dir| {
-        let raw = definition_json(&newest_avro_file(&dir)?)?;
+        let raw = newest_definition_json(&dir)?;
         names(&raw, instrument).then(|| (dir_name(&dir), raw))
     })
+}
+
+/// The definition in the header of the newest readable segment under `dir`.
+/// Newest, because a market directory's older segments may predate the
+/// definition header. Readable, because a recorder's open segment has no
+/// header until its window closes (it is an empty file until then): skipping
+/// it keeps a market that is still recording visible to a replay of the
+/// segments already closed.
+fn newest_definition_json(dir: &Path) -> Option<Vec<u8>> {
+    let mut segments = Vec::new();
+    avro_files_under(dir, &mut segments);
+    segments.sort();
+    segments
+        .iter()
+        .rev()
+        .find_map(|path| header_definition(path))?
+}
+
+fn avro_files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        if path.is_dir() {
+            avro_files_under(&path, out);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "avro")
+        {
+            out.push(path);
+        }
+    }
 }
 
 /// The market directory whose sidecar names `instrument`, and the sidecar's
@@ -237,31 +269,11 @@ fn dir_name(dir: &Path) -> String {
         .unwrap_or_default()
 }
 
-/// The newest segment under `dir`. Newest, because a market directory's
-/// older segments may predate the definition header.
-pub(crate) fn newest_avro_file(dir: &Path) -> Option<PathBuf> {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .collect();
-    entries.sort();
-    entries.into_iter().rev().find_map(|path| {
-        if path.is_dir() {
-            newest_avro_file(&path)
-        } else {
-            (path
-                .extension()
-                .is_some_and(|extension| extension == "avro"))
-            .then_some(path)
-        }
-    })
-}
-
-/// The raw definition in the header of the segment at `path`, if any.
-pub(crate) fn definition_json(path: &Path) -> Option<Vec<u8>> {
+/// The raw definition in the header of the segment at `path`: `None` if the
+/// segment cannot be read, `Some(None)` if its header has no definition.
+fn header_definition(path: &Path) -> Option<Option<Vec<u8>>> {
     let reader = apache_avro::Reader::new(fs::File::open(path).ok()?).ok()?;
-    reader.user_metadata().get(MARKET_DEFINITION_KEY).cloned()
+    Some(reader.user_metadata().get(MARKET_DEFINITION_KEY).cloned())
 }
 
 /// Write `instrument`'s sidecar into the market directory `dir`, as the
@@ -340,6 +352,72 @@ mod tests {
             .unwrap();
         assert_eq!(found.0, "1");
         assert!(matches!(found.1, RecordedMarket::Legacy(_)));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn write_segment(path: &Path, definition: &serde_json::Value) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let schema = apache_avro::Schema::parse_str(
+            r#"{"type":"record","name":"Row","fields":[{"name":"x","type":"long"}]}"#,
+        )
+        .unwrap();
+        let mut writer = apache_avro::Writer::new(&schema, fs::File::create(path).unwrap());
+        writer
+            .add_user_metadata(MARKET_DEFINITION_KEY.to_owned(), definition.to_string())
+            .unwrap();
+        writer
+            .append(apache_avro::types::Value::Record(vec![(
+                "x".to_owned(),
+                apache_avro::types::Value::Long(1),
+            )]))
+            .unwrap();
+        writer.flush().unwrap();
+    }
+
+    #[test]
+    fn a_market_still_recording_is_found_by_its_closed_segments() {
+        let root = scratch("open_segment_lookup");
+        let dir = root.join("MON-USD");
+        let definition = json!({"instrument": "COINBASE.MONUSD", "id": 7});
+        write_segment(
+            &dir.join("2026-11-24/1000_1900.avro"),
+            &json!({"instrument": "COINBASE.MONUSD", "id": 6}),
+        );
+        write_segment(&dir.join("2026-11-25/1000_1900.avro"), &definition);
+        // The open segment, newest by name, before its window closes.
+        fs::write(dir.join("2026-11-25/1900.avro"), b"").unwrap();
+        let (found, market) = recorded_market::<serde_json::Value, Entry>(&root, "COINBASE.MONUSD")
+            .unwrap()
+            .expect("the closed segments name the market");
+        assert_eq!(found, "MON-USD");
+        let RecordedMarket::Definition(found) = market else {
+            panic!("a header names the market");
+        };
+        assert_eq!(found, definition, "the newest readable header wins");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_older_header_does_not_name_a_market_whose_newest_segment_has_none() {
+        let root = scratch("headerless_newest_lookup");
+        let dir = root.join("MON-USD");
+        write_segment(
+            &dir.join("1000_1900.avro"),
+            &json!({"instrument": "COINBASE.MONUSD"}),
+        );
+        let schema = apache_avro::Schema::parse_str(r#""long""#).unwrap();
+        let mut writer = apache_avro::Writer::new(
+            &schema,
+            fs::File::create(dir.join("1900_2800.avro")).unwrap(),
+        );
+        writer.append(1i64).unwrap();
+        writer.flush().unwrap();
+        assert!(
+            recorded_market::<serde_json::Value, Entry>(&root, "COINBASE.MONUSD")
+                .unwrap()
+                .is_none(),
+            "only the newest readable segment's header counts"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
