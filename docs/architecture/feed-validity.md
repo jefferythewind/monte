@@ -307,8 +307,8 @@ What counts:
   change is logged (`publisher session changed from <old> to <new>`) but does
   not hold the feed or cancel orders. Anyone who can publish to NATS can
   start a session too, so until NATS authentication is on, a forged session
-  can replace a book this way; the threat model records that as an accepted
-  risk. A new
+  can replace a book this way, a risk accepted in exchange for not pulling
+  quotes on every recorder restart. A new
   session numbers from zero, so one whose first envelope here is past zero
   lost the ones before it, and is a gap like any other (logged as
   `publisher_sequence began a new session at <seen>`).

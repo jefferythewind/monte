@@ -1325,6 +1325,34 @@ impl MarketDataPacket {
 mod tests {
     use super::*;
 
+    #[test]
+    fn instrument_is_order_by_order_matches_every_venue() {
+        for venue in [
+            "BINANCE",
+            "BYBIT",
+            "COINBASE",
+            "HYPERLIQUID",
+            "KRAKEN",
+            "KURU1",
+            "KURU2",
+            "LIGHTER",
+            "OKX",
+            "PERPL",
+            "DRAKE",
+            "CRYSTAL",
+            "HELLOTRADE",
+            "DATABENTO",
+            "OTHER",
+        ] {
+            let instrument = InstrumentId::from(format!("{venue}.TEST").as_str());
+            assert_eq!(
+                SourceExchange::instrument_is_order_by_order(&instrument),
+                SourceExchange::from_instrument(&instrument).is_order_by_order(),
+                "{venue}"
+            );
+        }
+    }
+
     fn exchange(instrument: &str) -> SourceExchange {
         SourceExchange::from_instrument(&InstrumentId::from(instrument))
     }
