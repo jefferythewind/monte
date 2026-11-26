@@ -821,22 +821,25 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // prices an order, and recovering releases the hold in the same cycle.
         // A snapshot the filter drops as not from its recorder says nothing
         // true about the feed's age, so it is left out.
+        let mut fresh_again = false;
         if !is_unexpected_snapshot(&packet, &self.runner.engine.market_data)
             && let Some(hold) =
                 update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now)
-            && let Some(trigger) = report_feed_hold(
+        {
+            fresh_again = !hold.holds;
+            if let Some(trigger) = report_feed_hold(
                 &hold,
                 "live",
                 &mut self.strategy_log,
                 &mut self.status_dirty,
                 now,
-            )
-        {
-            cycles.push(
-                self.runner
-                    .cancel_all_for_invalid_feed(now, trigger)
-                    .map_err(|error| CliError::Live(format!("{error:?}")))?,
-            );
+            ) {
+                cycles.push(
+                    self.runner
+                        .cancel_all_for_invalid_feed(now, trigger)
+                        .map_err(|error| CliError::Live(format!("{error:?}")))?,
+                );
+            }
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
         let packet = without_seeded_recorder_snapshots(
