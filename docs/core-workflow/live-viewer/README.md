@@ -6,8 +6,10 @@
   the running bots.
 - **It binds to `127.0.0.1:8787` by default; do not expose that port.** Reach
   it through an SSH tunnel, or put an authenticating proxy in front.
-- **Run a local viewer against production NATS with `--read-only`,**
-  otherwise its controls reach the live bots.
+- **It is not read-only: whoever can use it can control the live bots.**
+  Access is controlled at the edge (loopback, SSH tunnel, authenticating
+  proxy), not by the viewer. Pass `--read-only` only when you want a viewer
+  that cannot send controls.
 - **A ladder shows a book only once it is open and a new snapshot arrives.**
   The viewer subscribes only to instruments with open ladders.
 - **It keeps only what it saw live,** the last 2000 log lines per strategy.

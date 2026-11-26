@@ -618,8 +618,10 @@ def bundle_readme(config: DeploymentConfig) -> str:
     )
     viewer_note = (
         f"\nEnable `{config.viewer_service.unit_name}` to serve the browser viewer "
-        f"on `{config.viewer_service.bind}`. It only reads NATS and serves HTTP, so "
-        "it can be restarted without affecting recording or trading.\n"
+        f"on `{config.viewer_service.bind}`. It is not read-only: anyone who can "
+        "reach its port can change running strategies' modes and drawdown limits, "
+        "so keep it on loopback or behind an authenticating proxy. It can be "
+        "restarted without affecting recording or trading.\n"
         if config.viewer_service.enabled
         else ""
     )

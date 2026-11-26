@@ -238,8 +238,11 @@ same host as NATS and the recorders. See
 
 Set `viewer_service.enabled` to generate `algo-mm-live-viewer.service`.
 
-- The viewer only reads NATS and serves HTTP, so it can be restarted on its
-  own without affecting recording or a running strategy:
+- The viewer is not read-only. Anyone who can reach its HTTP port can send
+  strategy controls (mode, drawdown limits, high-water mark reset) to the
+  running bots, so keep it on loopback or behind an authenticating proxy.
+- It can be restarted on its own without affecting recording or a running
+  strategy:
 
   ```sh
   systemctl restart algo-mm-live-viewer
