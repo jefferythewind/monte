@@ -115,6 +115,12 @@ impl Feeds {
         self.slot(index).order_by_order
     }
 
+    /// Whether the feed is keyed by order and has been seeded.
+    pub(crate) fn is_seeded_order_by_order_at(&self, index: FeedIndex) -> bool {
+        let slot = self.slot(index);
+        slot.order_by_order && slot.feed.is_valid()
+    }
+
     pub(crate) fn trades_lead_the_book_at(&self, index: FeedIndex) -> bool {
         self.slot(index).trades_lead_the_book
     }

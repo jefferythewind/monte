@@ -78,7 +78,9 @@ A feed seeds in one of two ways:
   venue snapshot, or a recorder's book snapshot for an order-by-order venue
   (Kuru, KURU2, Perpl, Drake, Crystal), which a live strategy waits up to
   about a minute for. After seeding, the live runtime ignores a recorder's
-  later book snapshots; venue snapshots are always applied.
+  later book snapshots. Venue snapshots are applied, except on a seeded
+  order-by-order feed: its recorder sends its own, so a venue snapshot there
+  came from elsewhere and is dropped, reported once per feed as an error.
 - **`LEVEL_UPDATES_TO_SEED` (30) level updates**, only for venues that send a
   snapshot only on subscribe (Coinbase, OKX, Lighter), plus Bybit: its
   recorder has sent an image every minute since 2026-10-29, but a replay of an
@@ -301,7 +303,12 @@ What counts:
   restarted and began numbering again, or the on-chain proposed channel's
   [resync](../reference/market-data-spec/onchain-engine.md#proposed-channel).
   That restarts the tracking, and the feed re-seeds from the new session's
-  first recorder book snapshot, applied even though the feed is seeded. A new
+  first recorder book snapshot, applied even though the feed is seeded. The
+  change is logged (`publisher session changed from <old> to <new>`) but does
+  not hold the feed or cancel orders. Anyone who can publish to NATS can
+  start a session too, so until NATS authentication is on, a forged session
+  can replace a book this way; the threat model records that as an accepted
+  risk. A new
   session numbers from zero, so one whose first envelope here is past zero
   lost the ones before it, and is a gap like any other (logged as
   `publisher_sequence began a new session at <seen>`).

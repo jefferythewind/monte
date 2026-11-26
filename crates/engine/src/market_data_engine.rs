@@ -1392,6 +1392,14 @@ impl MarketDataEngine {
             .is_some_and(|index| self.feeds.is_valid_at(index))
     }
 
+    /// Whether `instrument`'s feed is keyed by order, as an order-by-order
+    /// venue's is, and has been seeded. False for an instrument with no feed.
+    pub fn feed_is_seeded_order_by_order(&self, instrument: &InstrumentId) -> bool {
+        self.feeds
+            .index_of(instrument)
+            .is_some_and(|index| self.feeds.is_seeded_order_by_order_at(index))
+    }
+
     /// Whether `instrument`'s book has its best bid above its best ask.
     pub fn feed_is_crossed(&self, instrument: &InstrumentId) -> bool {
         self.feeds

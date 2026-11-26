@@ -56,6 +56,16 @@ pub enum SourceExchange {
 }
 
 impl SourceExchange {
+    /// Whether `instrument` names an order-by-order venue, read off its venue
+    /// prefix without allocating; the same answer as
+    /// `SourceExchange::from_instrument(instrument).is_order_by_order()`.
+    pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
+        matches!(
+            instrument.as_str().split_once('.').map(|(venue, _)| venue),
+            Some("KURU1" | "KURU2" | "PERPL" | "DRAKE" | "CRYSTAL")
+        )
+    }
+
     pub fn from_instrument(instrument: &InstrumentId) -> Self {
         match instrument
             .as_str()

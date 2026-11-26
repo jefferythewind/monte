@@ -830,11 +830,21 @@ impl<V: LiveVenue> LiveRuntime<V> {
             );
         }
         let crossed_before = self.runner.engine.crossed_feeds().clone();
-        if let Some(packet) = without_seeded_recorder_snapshots(
+        let packet = without_seeded_recorder_snapshots(
             packet,
             &self.runner.engine.market_data,
-            &mut self.feed_sequences.reseeding,
-        ) {
+            &mut self.feed_sequences,
+        );
+        if !self.feed_sequences.errors.is_empty() {
+            report_snapshot_errors(
+                &mut self.feed_sequences,
+                "live",
+                &mut self.strategy_log,
+                &mut self.status_dirty,
+                now,
+            );
+        }
+        if let Some(packet) = packet {
             let mut handler = LiveRuntimeLoopHandler {
                 runner: &mut self.runner,
                 fill_markouts: &mut self.fill_markouts,
