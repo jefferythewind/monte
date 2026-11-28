@@ -760,8 +760,16 @@ function renderStrategyRow(strategy) {
 /// The bot rounds markouts to cents. A strategy built before markouts sends
 /// none, which shows blank and sorts last.
 function strategyMarkout(strategy, seconds) {
-  const markout = (strategy.markouts || []).find(entry => entry.horizon_seconds === seconds);
-  return finiteOrNull(markout?.markout_quote);
+  return markoutNetOfFees((strategy.markouts || []).find(entry => entry.horizon_seconds === seconds));
+}
+
+/// A horizon's markout net of the fees of the fills in it, as the server's
+/// chart history keeps it (`ViewerStrategyMarkout::net_quote`). A bot from
+/// before fees were counted sends none, so its markout shows before fees.
+function markoutNetOfFees(entry) {
+  const markout = finiteOrNull(entry?.markout_quote);
+  if (markout == null) return null;
+  return Math.round((markout - (finiteOrNull(entry.fee_quote) ?? 0)) * 100) / 100;
 }
 
 function renderMarkoutCell(strategy, seconds) {
@@ -984,7 +992,7 @@ function chartPointFromStatus(strategy, horizons) {
     pnl: finiteOrNull(strategy.pnl),
     drawdown: finiteOrNull(strategy.drawdown),
     markouts: horizons.map(seconds =>
-      finiteOrNull(markouts.find(entry => entry.horizon_seconds === seconds)?.markout_quote)),
+      markoutNetOfFees(markouts.find(entry => entry.horizon_seconds === seconds))),
   };
 }
 
@@ -1077,7 +1085,7 @@ function renderChartPanel() {
         className: markoutSeriesClass(horizons[index]),
         values: chartValues(points, point => point.markouts[index]),
       })),
-      ariaLabel: "Cumulative markout by horizon over this run",
+      ariaLabel: "Cumulative markout net of fees by horizon over this run",
     })
     : `<div class="chart-empty">This strategy reports no markouts.</div>`;
   const legend = horizons.map((seconds, index) => `<span class="chart-legend-item">
@@ -1090,7 +1098,7 @@ function renderChartPanel() {
       ${pnlSvg}
     </div>
     <div class="chart-block">
-      <div class="chart-heading"><span>Cumulative markout</span><div class="chart-legend">${legend}</div></div>
+      <div class="chart-heading"><span>Cumulative markout, net of fees</span><div class="chart-legend">${legend}</div></div>
       ${markoutSvg}
     </div>
     <div class="chart-tooltip" hidden></div>`;

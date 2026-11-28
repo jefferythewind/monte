@@ -34,7 +34,8 @@ fn mark_tolerance_ns(horizon_ns: Timestamp) -> Timestamp {
 }
 
 /// Every fill this session marked to its instrument's PnL mark signal a fixed
-/// time after it, summed in the quote currency at each horizon. A fill counts
+/// time after it, summed in the quote currency at each horizon, with the fees
+/// of the fills each horizon counted beside it. A fill counts
 /// toward a horizon only once that much time has passed since it, and only if
 /// a valid mark was there within `mark_tolerance_ns` of that point; a longer
 /// horizon waits longer, so a fill the mark was briefly invalid through can
@@ -77,6 +78,10 @@ struct MarkoutHorizon {
     /// Fills too recent to mark at this horizon, oldest first.
     pending: VecDeque<MarkoutFill>,
     markout_quote: f64,
+    /// The fees of the fills in `markout_quote`, and only those: a fill's fee
+    /// is counted when this horizon marks it, so a horizon that has not
+    /// reached a fill yet, or gave up on it, does not carry its fee either.
+    fee_quote: f64,
     /// Fills this horizon gave up on, so the total is known to be short of
     /// the fills rather than wrong about them.
     unmarked_fills: u64,
@@ -89,13 +94,20 @@ struct MarkoutFill {
     /// Positive for a buy, so a mark above the fill price is a gain either way.
     signed_quantity: f64,
     price: f64,
+    /// As the venue reported it; negative for a rebate.
+    fee_quote: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct StrategyMarkoutSnapshot {
     pub(crate) horizon_seconds: u64,
-    /// Rounded to two decimals.
+    /// Before fees. Rounded to two decimals.
     pub(crate) markout_quote: f64,
+    /// The fees of the fills in `markout_quote`, negative for net rebates, so
+    /// `markout_quote - fee_quote` is the markout net of fees. Rounded to two
+    /// decimals. A status from a bot before fees were counted has none.
+    #[serde(default)]
+    pub(crate) fee_quote: f64,
 }
 
 impl FillMarkouts {
@@ -112,6 +124,7 @@ impl FillMarkouts {
             side,
             price,
             quantity,
+            fee_quote,
             ..
         }) = &cycle.applied_order_event
         else {
@@ -127,6 +140,7 @@ impl FillMarkouts {
                 *side,
                 *price,
                 *quantity,
+                *fee_quote,
                 mark,
             );
         }
@@ -141,6 +155,7 @@ impl FillMarkouts {
         side: Side,
         price: f64,
         quantity: f64,
+        fee_quote: f64,
         mark_at_fill: Option<f64>,
     ) {
         let signed_quantity = match side {
@@ -151,12 +166,14 @@ impl FillMarkouts {
             timestamp_ns,
             signed_quantity,
             price,
+            fee_quote,
         };
         let instrument = self.instruments.entry(instrument).or_default();
         let (at_fill, later) = instrument.horizons.split_at_mut(1);
         let first_pending = match mark_at_fill {
             Some(mark) => {
                 at_fill[0].markout_quote += signed_quantity * (mark - price);
+                at_fill[0].fee_quote += fee_quote;
                 1
             }
             None => {
@@ -213,6 +230,7 @@ impl FillMarkouts {
                         break;
                     };
                     horizon.markout_quote += fill.signed_quantity * (mark - fill.price);
+                    horizon.fee_quote += fill.fee_quote;
                     horizon.pending.pop_front();
                 }
                 // Whatever the loop stopped on is when this horizon next has
@@ -247,13 +265,18 @@ impl FillMarkouts {
 
     pub(crate) fn snapshots(&self) -> Vec<StrategyMarkoutSnapshot> {
         let quotes = self.fold_horizons(0.0, |total, horizon| total + horizon.markout_quote);
+        let fees = self.fold_horizons(0.0, |total, horizon| total + horizon.fee_quote);
         MARKOUT_HORIZONS_SECONDS
             .iter()
             .zip(quotes)
-            .map(|(seconds, markout_quote)| StrategyMarkoutSnapshot {
-                horizon_seconds: *seconds,
-                markout_quote: round_to_cents(markout_quote),
-            })
+            .zip(fees)
+            .map(
+                |((seconds, markout_quote), fee_quote)| StrategyMarkoutSnapshot {
+                    horizon_seconds: *seconds,
+                    markout_quote: round_to_cents(markout_quote),
+                    fee_quote: round_to_cents(fee_quote),
+                },
+            )
             .collect()
     }
 }
@@ -283,6 +306,14 @@ mod tests {
             .collect()
     }
 
+    fn fees(markouts: &FillMarkouts) -> Vec<f64> {
+        markouts
+            .snapshots()
+            .into_iter()
+            .map(|snapshot| snapshot.fee_quote)
+            .collect()
+    }
+
     /// Score the way the timer does: every tick from `from_ns` through
     /// `to_ns`, rather than once at a time of the test's choosing, so a
     /// horizon is never judged against a scorer that was not running.
@@ -303,8 +334,16 @@ mod tests {
     fn a_fill_counts_toward_each_horizon_once_that_much_time_has_passed() {
         let instrument = InstrumentId::from("KURU1.MONUSDC");
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(10 * SECOND, instrument.clone(), Side::Buy, 2.0, 100.0, None);
-        markouts.record_fill(10 * SECOND, instrument, Side::Sell, 2.5, 10.0, None);
+        markouts.record_fill(
+            10 * SECOND,
+            instrument.clone(),
+            Side::Buy,
+            2.0,
+            100.0,
+            0.0,
+            None,
+        );
+        markouts.record_fill(10 * SECOND, instrument, Side::Sell, 2.5, 10.0, 0.0, None);
 
         // Buy 100 at 2 and sell 10 at 2.5, marked at 3: 100 - 5. The 0s
         // horizon is due at once.
@@ -335,6 +374,7 @@ mod tests {
             Side::Sell,
             2.0,
             10.0,
+            0.0,
             Some(2.1),
         );
         assert_eq!(quotes(&markouts), [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
@@ -348,8 +388,8 @@ mod tests {
     #[test]
     fn each_fill_is_marked_to_its_own_instrument() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "A".into(), Side::Buy, 1.0, 1.0, Some(1.5));
-        markouts.record_fill(0, "B".into(), Side::Buy, 1.0, 1.0, Some(0.75));
+        markouts.record_fill(0, "A".into(), Side::Buy, 1.0, 1.0, 0.0, Some(1.5));
+        markouts.record_fill(0, "B".into(), Side::Buy, 1.0, 1.0, 0.0, Some(0.75));
 
         markouts.mark(SECOND, |instrument| {
             Some(if instrument.as_str() == "A" {
@@ -369,7 +409,15 @@ mod tests {
         let mut markouts = FillMarkouts::default();
         assert_eq!(markouts.next_due_ns, Timestamp::MAX, "nothing pending");
 
-        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, Some(2.5));
+        markouts.record_fill(
+            0,
+            "KURU1.MONUSDC".into(),
+            Side::Buy,
+            2.0,
+            100.0,
+            0.0,
+            Some(2.5),
+        );
         assert_eq!(markouts.next_due_ns, SECOND, "the 1s horizon is due first");
 
         // Drain every horizon: 100 * (2.5 - 2) at each.
@@ -384,6 +432,7 @@ mod tests {
             Side::Buy,
             2.0,
             100.0,
+            0.0,
             Some(2.5),
         );
         assert_eq!(markouts.next_due_ns, 61 * SECOND);
@@ -396,7 +445,7 @@ mod tests {
     #[test]
     fn an_invalid_mark_leaves_the_next_due_gate_open() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, None);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, 0.0, None);
 
         tick_through(&mut markouts, 0, SECOND, |_| None);
         assert!(
@@ -408,6 +457,37 @@ mod tests {
         // The retry marks it, still inside the 1s tolerance.
         tick_through(&mut markouts, SECOND, SECOND + SECOND / 10, |_| Some(2.5));
         assert_eq!(quotes(&markouts)[1], 50.0);
+    }
+
+    /// Each horizon carries the fees of exactly the fills it has marked, so
+    /// `markout_quote - fee_quote` is net of fees at every horizon even while
+    /// the longer ones have yet to reach a fill. A rebate counts negative.
+    #[test]
+    fn each_horizon_counts_the_fees_of_the_fills_it_marked() {
+        let mut markouts = FillMarkouts::default();
+        markouts.record_fill(0, "A".into(), Side::Buy, 2.0, 100.0, 0.3, Some(2.5));
+        markouts.record_fill(0, "A".into(), Side::Sell, 2.5, 10.0, -0.05, Some(2.5));
+        assert_eq!(fees(&markouts), [0.25, 0.0, 0.0, 0.0, 0.0, 0.0]);
+
+        tick_through(&mut markouts, 0, 2 * SECOND, |_| Some(2.5));
+        assert_eq!(fees(&markouts), [0.25, 0.25, 0.25, 0.0, 0.0, 0.0]);
+        assert_eq!(quotes(&markouts), [50.0, 50.0, 50.0, 0.0, 0.0, 0.0]);
+
+        tick_through(&mut markouts, 2 * SECOND, 17 * SECOND, |_| Some(2.5));
+        assert_eq!(fees(&markouts), [0.25; 6]);
+    }
+
+    /// A horizon that gives up on a fill leaves its fee out too, so the
+    /// fees never describe fills the markout does not.
+    #[test]
+    fn a_fill_a_horizon_gave_up_on_brings_no_fee_to_it() {
+        let mut markouts = FillMarkouts::default();
+        markouts.record_fill(0, "A".into(), Side::Buy, 2.0, 100.0, 0.4, None);
+
+        tick_through(&mut markouts, 0, 3 * SECOND - 1, |_| None);
+        tick_through(&mut markouts, 3 * SECOND, 17 * SECOND, |_| Some(2.5));
+        assert_eq!(markouts.unmarked_fills(), [1, 1, 1, 0, 0, 0]);
+        assert_eq!(fees(&markouts), [0.0, 0.0, 0.0, 0.4, 0.4, 0.4]);
     }
 
     #[test]
@@ -424,7 +504,7 @@ mod tests {
     #[test]
     fn a_fill_the_mark_was_invalid_through_goes_uncounted_not_marked_late() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, None);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, 0.0, None);
 
         // The mark is invalid for the first three seconds, so the 0s, 1s and
         // 2s tolerances run out while it is gone.
@@ -447,8 +527,8 @@ mod tests {
     #[test]
     fn an_unmarkable_instrument_does_not_cost_the_others_their_fills() {
         let mut markouts = FillMarkouts::default();
-        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, None);
-        markouts.record_fill(0, "CRYSTAL.MONUSDC".into(), Side::Buy, 1.0, 10.0, None);
+        markouts.record_fill(0, "KURU1.MONUSDC".into(), Side::Buy, 2.0, 100.0, 0.0, None);
+        markouts.record_fill(0, "CRYSTAL.MONUSDC".into(), Side::Buy, 1.0, 10.0, 0.0, None);
         let only_crystal_marks =
             |instrument: &InstrumentId| (instrument.as_str() == "CRYSTAL.MONUSDC").then_some(1.5);
 
@@ -470,6 +550,7 @@ mod tests {
             Side::Buy,
             1.0,
             10.0,
+            0.0,
             None,
         );
         tick_through(&mut markouts, 3 * SECOND, 5 * SECOND, only_crystal_marks);

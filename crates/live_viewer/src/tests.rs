@@ -364,6 +364,7 @@ fn status_at(
         .map(|(horizon_seconds, markout_quote)| ViewerStrategyMarkout {
             horizon_seconds: *horizon_seconds,
             markout_quote: *markout_quote,
+            fee_quote: None,
         })
         .collect();
     status
@@ -391,6 +392,29 @@ fn samples_strategy_history_once_per_interval() {
         "markouts line up with the horizons, whatever order the status sends"
     );
     assert!(shared.strategy_history("Strategy:other").points.is_empty());
+}
+
+/// The chart shows markouts net of fees, where a net rebate adds to the
+/// markout, and before fees for a horizon the bot sent no fees for, as a bot
+/// from before fees were counted does.
+#[test]
+fn strategy_history_charts_markouts_net_of_fees() {
+    let shared = SharedState::new(test_config());
+    let mut status = status_at(
+        "run-1",
+        HISTORY_SAMPLE_INTERVAL_NS,
+        1.0,
+        &[(0, 2.0), (1, -1.0), (2, 3.0)],
+    );
+    status.markouts[0].fee_quote = Some(0.5);
+    status.markouts[1].fee_quote = Some(-0.25);
+    shared.apply_strategy(status);
+
+    let history = shared.strategy_history("Strategy:test");
+    assert_eq!(
+        history.points[0].markouts,
+        [Some(1.5), Some(-0.75), Some(3.0)]
+    );
 }
 
 /// The chart is of one run: a new session starts it over, and a status from

@@ -512,7 +512,19 @@ pub(crate) struct ViewerStrategyFeed {
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ViewerStrategyMarkout {
     pub(crate) horizon_seconds: u64,
+    /// Before fees.
     pub(crate) markout_quote: f64,
+    /// The fees of the fills in `markout_quote`. `None` from a bot before
+    /// fees were counted, whose markouts can only be shown before fees.
+    #[serde(default)]
+    pub(crate) fee_quote: Option<f64>,
+}
+
+impl ViewerStrategyMarkout {
+    /// Net of fees where the bot sends them, else before fees.
+    pub(crate) fn net_quote(&self) -> f64 {
+        self.markout_quote - self.fee_quote.unwrap_or(0.0)
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]

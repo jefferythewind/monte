@@ -156,8 +156,8 @@ refreshing the page resets all EMAs.
 **MO 1s** through **MO 16s** are the strategy's markouts at 1, 2, 4, 8, and
 16 seconds since the bot started: each fill marked to its instrument's
 `pnl_mark_signal` that long after the bot applied it, as
-`signed quantity × (mark − fill price)`, summed in the quote currency. Fees are
-not included. A fill counts toward a horizon only once that much time has
+`signed quantity × (mark − fill price)`, summed in the quote currency, less the
+fees of the fills in it. A fill counts toward a horizon only once that much time has
 passed, so a fill 3 seconds old is in **MO 1s** and **MO 2s** but not yet in
 **MO 4s**. A timer clock scores them every 100 ms, which the live loop fires on
 the wall clock and only when no packet is waiting, so a packet never pays for
@@ -172,6 +172,15 @@ them, and since a longer horizon waits longer, a fill can reach **MO 16s**
 without reaching **MO 1s**. Fills queue per instrument, so an instrument whose
 mark is invalid only ever costs its own fills; the others go on marking. The
 bot rounds each total to two decimals before publishing it.
+
+The columns and the chart are net of fees. The bot publishes each horizon's
+markout before fees (`markout_quote`) and the fees of the fills in it
+(`fee_quote`), each as the venue reported it, so a maker rebate counts
+negative and adds to the markout. A horizon counts a fill's fee when it marks
+the fill, so a horizon that has not reached a fill yet, or gave up on it, does
+not carry its fee either, and every column is net of the same fills it counts.
+A bot from before fees were counted sends no `fee_quote`, and its markouts
+show before fees. Gas is in neither.
 
 **MO fill** marks each fill to the mark in effect when the bot applied it: how
 far on the wrong side of the mark fills already were, before the market moved.

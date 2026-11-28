@@ -8,7 +8,7 @@
 //! that, every other point is dropped and the interval doubles, so a long run
 //! is charted whole at a coarser grain rather than losing its start.
 
-use crate::state::ViewerStrategy;
+use crate::state::{ViewerStrategy, ViewerStrategyMarkout};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -27,8 +27,9 @@ pub(crate) struct StrategyHistoryPoint {
     pub(crate) timestamp_ns: u64,
     pub(crate) pnl: Option<f64>,
     pub(crate) drawdown: Option<f64>,
-    /// One per `horizons_seconds`, in its order; `None` where the status
-    /// carried no markout for that horizon.
+    /// One per `horizons_seconds`, in its order, net of fees (see
+    /// `ViewerStrategyMarkout::net_quote`); `None` where the status carried no
+    /// markout for that horizon.
     pub(crate) markouts: Vec<Option<f64>>,
 }
 
@@ -86,7 +87,7 @@ impl StrategyHistories {
                         .markouts
                         .iter()
                         .find(|markout| markout.horizon_seconds == *seconds)
-                        .map(|markout| markout.markout_quote)
+                        .map(ViewerStrategyMarkout::net_quote)
                 })
                 .collect(),
         };
