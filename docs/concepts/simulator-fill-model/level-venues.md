@@ -103,10 +103,12 @@ The share of a cancel that was ahead of ours is `(ahead / level) ^ k`, with
     comes back again and again, each time at the back. Its first exit may be
     from ahead of ours; every later one is from behind. Split by the share
     ahead instead, each round trip took a share of the queue ahead of ours,
-    and a few moved it to the front. On Lighter MON (2026-11-25), a 246,000
-    MON order moving between two prices about every five seconds took an
-    order of ours from 114,000 MON behind to 4,000 in four round trips, and a
-    trade of 80,000 then filled it.
+    and a few moved it toward the front. On Lighter MON (2026-11-25), a
+    246,000 MON order moved from our bid's price to the next one down and
+    back four times in five seconds. Its first exit really was from ahead
+    of ours, leaving 114,000 MON ahead; its next three, all from behind,
+    took that to 64,000, and 80,000 MON then traded at our price and filled
+    us. With the 114,000 still ahead, it would not have.
 - **An approximation.** The venue removed whole orders, each either ahead of
   ours or behind it; the levels give no way to tell which, so the cancel is
   split by a fraction.
