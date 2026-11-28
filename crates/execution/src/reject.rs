@@ -45,8 +45,13 @@ pub enum RejectReason {
     // The venue refused for another reason.
     /// The transaction reverted, with its decoded reason where there is one.
     Reverted(String),
-    /// An error the venue reported: insufficient balance or margin, a rate
-    /// limit, an outcome it did not account for.
+    /// The venue's rate limit: it took nothing. One burst of requests can
+    /// draw several at once, answered together. The reject policies leave it
+    /// to the strategy's rate-limit backoff, which mutes the venue's submits
+    /// or delays its cancels for a while; see `rate_limit_backoff`.
+    RateLimited(String),
+    /// An error the venue reported: insufficient balance or margin, an
+    /// outcome it did not account for.
     VenueError(String),
 
     // Not known to have reached the venue.
@@ -84,7 +89,9 @@ impl RejectReason {
             | Self::ReplacedOrderGone
             | Self::BatchRolledBack
             | Self::NoFreeSlot(_) => RejectKind::Expected,
-            Self::Reverted(_) | Self::VenueError(_) => RejectKind::Unexpected,
+            Self::Reverted(_) | Self::RateLimited(_) | Self::VenueError(_) => {
+                RejectKind::Unexpected
+            }
             Self::NotSent(_) => RejectKind::UnknownOutcome,
         }
     }
@@ -104,6 +111,7 @@ impl RejectReason {
             Self::BatchRolledBack => "batch_rolled_back",
             Self::NoFreeSlot(_) => "no_free_slot",
             Self::Reverted(_) => "reverted",
+            Self::RateLimited(_) => "rate_limited",
             Self::VenueError(_) => "venue_error",
             Self::NotSent(_) => "not_sent",
         }
@@ -122,6 +130,7 @@ impl RejectReason {
             | Self::PostOnlyWouldCross(message)
             | Self::OrderNotLive(message)
             | Self::NoFreeSlot(message)
+            | Self::RateLimited(message)
             | Self::Reverted(message)
             | Self::VenueError(message)
             | Self::NotSent(message) => message,
@@ -205,6 +214,7 @@ mod tests {
             (RejectReason::BatchRolledBack, RejectKind::Expected),
             (RejectReason::NoFreeSlot(text()), RejectKind::Expected),
             (RejectReason::Reverted(text()), RejectKind::Unexpected),
+            (RejectReason::RateLimited(text()), RejectKind::Unexpected),
             (RejectReason::VenueError(text()), RejectKind::Unexpected),
             (RejectReason::NotSent(text()), RejectKind::UnknownOutcome),
         ] {
@@ -228,6 +238,7 @@ mod tests {
             RejectReason::BatchRolledBack,
             RejectReason::NoFreeSlot(text()),
             RejectReason::Reverted(text()),
+            RejectReason::RateLimited(text()),
             RejectReason::VenueError(text()),
             RejectReason::NotSent(text()),
         ]
@@ -248,6 +259,7 @@ mod tests {
                 "batch_rolled_back",
                 "no_free_slot",
                 "reverted",
+                "rate_limited",
                 "venue_error",
                 "not_sent",
             ]

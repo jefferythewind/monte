@@ -4509,6 +4509,25 @@ mod tests {
         assert!(policy.stop_reason().is_some());
     }
 
+    /// The strategy's rate-limit backoff delays a venue's cancels and stops
+    /// the strategy if they keep being refused, so a rate-limited cancel does
+    /// not count here: a burst of them would shut down within milliseconds.
+    #[test]
+    fn rate_limited_cancel_rejects_are_left_to_the_backoff() {
+        let mut policy = CancelRejectPolicy::default();
+        for timestamp in [0, 8, 59, 64, 1_000] {
+            policy.record_applied_order_event(&OrderEvent::CancelRejected {
+                timestamp,
+                internal_order_id: "burst".into(),
+                reason: RejectReason::RateLimited("HelloTrade error 4029".into()),
+                transaction_hash: None,
+            });
+        }
+        assert!(policy.take_shutdown_reason().is_none());
+        assert!(policy.stop_reason().is_none());
+        assert!(policy.counts.is_empty());
+    }
+
     #[test]
     fn already_filled_cancel_rejects_wait_for_the_fill_instead_of_counting() {
         let already_filled = |internal_order_id: &str| OrderEvent::CancelRejected {

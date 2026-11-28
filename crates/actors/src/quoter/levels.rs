@@ -88,6 +88,13 @@ impl Quoter {
         });
         let missing = if awaiting_submit { Vec::new() } else { missing };
 
+        // No level can be submitted while the venue's submits are muted, and
+        // a stale level is at a price the strategy has moved away from, so it
+        // goes now rather than once its replacement rests.
+        if ctx.submits_muted {
+            self.cancel_orders(ctx, stale, intents);
+            return;
+        }
         match self.price_change_mode {
             QuoterPriceChangeMode::CancelThenSubmit => {
                 let stale: Vec<_> = stale.collect();

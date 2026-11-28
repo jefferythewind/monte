@@ -6,6 +6,7 @@ mod feed_indices;
 mod order_minimum;
 #[cfg(feature = "profiling")]
 mod profile;
+mod rate_limit_backoff;
 pub mod runner;
 pub mod runtime;
 pub mod state;

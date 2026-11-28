@@ -3,7 +3,8 @@ use crate::feed_indices::FeedIndices;
 use crate::profile::{StrategyEngineProfile, profile_start, record_profile_counter};
 use crate::{
     ActorSlot, Fill, MarketDataEngine, MarketDataPacket, RuntimeBuildOptions, StrategyBuildError,
-    StrategyMetrics, StrategyRuntime, submit_reject_policy::SubmitRejectPolicy,
+    StrategyMetrics, StrategyRuntime, rate_limit_backoff::RateLimitBackoff,
+    submit_reject_policy::SubmitRejectPolicy,
 };
 use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
 use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
@@ -46,6 +47,7 @@ pub struct StrategyEngine {
     pub(crate) feeds_seen_valid: bool,
     pub(crate) feed_invalid_since_seen_valid: bool,
     pub(crate) submit_reject_policy: Option<SubmitRejectPolicy>,
+    pub(crate) rate_limit_backoff: RateLimitBackoff,
     pub(crate) cancel_recovery: crate::cancel_recovery::CancelRecovery,
     /// The last deadline a deadline cycle ran for, which `next_deadline_ns`
     /// never reports again, so a cycle that did not clear it cannot be run
@@ -209,6 +211,7 @@ impl StrategyEngine {
             feeds_seen_valid: false,
             feed_invalid_since_seen_valid: false,
             cancel_recovery: Default::default(),
+            rate_limit_backoff: RateLimitBackoff::default(),
             last_deadline_ns: None,
             fair_values_scratch: BTreeMap::new(),
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
@@ -732,6 +735,18 @@ impl StrategyEngine {
                     _ => {}
                 }
             }
+            if let Some(stop_reason) =
+                self.rate_limit_backoff
+                    .record_event(applied_order_event, &order, timestamp)
+            {
+                self.strategy
+                    .state
+                    .set_mode(StrategyMode::Stopped, stop_reason);
+            }
+            self.rate_limit_backoff
+                .release_after_order_event(timestamp, &self.order_manager);
+            self.strategy.submit_muted_venues =
+                self.rate_limit_backoff.submit_muted_venues(timestamp);
             if let OrderEvent::Filled {
                 side,
                 price,
@@ -842,7 +857,13 @@ impl StrategyEngine {
             ..metrics
         });
         let notifications = signal_notifications.as_slice();
-        let crossed_cancels =
+        // A rate-limit wait that ended evaluates every Actor, which the quiet
+        // book of a venue that just refused us need not prompt soon.
+        let rate_limit_released = self
+            .rate_limit_backoff
+            .release(timestamp, &self.order_manager);
+        self.strategy.submit_muted_venues = self.rate_limit_backoff.submit_muted_venues(timestamp);
+        let mut crossed_cancels =
             self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;
         if feeds_valid {
             self.feeds_seen_valid = true;
@@ -856,6 +877,7 @@ impl StrategyEngine {
         // Releasing the hold evaluates every Actor rather than waiting for a
         // Signal to move, which a quiet reference feed need not do soon.
         let force_all = force_actor_evaluation
+            || rate_limit_released
             || self.strategy.state.mode != prior_mode
             || (feeds_valid && std::mem::take(&mut self.held_for_unseeded_feeds));
         if !feeds_valid
@@ -864,6 +886,34 @@ impl StrategyEngine {
                     .strategy
                     .actor_valuation_notifications_changed(notifications))
         {
+            // Cancels the backoff held back are owed even when no Actor runs,
+            // as while a feed is invalid.
+            if self
+                .rate_limit_backoff
+                .has_owed_cancels_due(timestamp, &self.order_manager)
+            {
+                let owed_books;
+                let owed_books = match &books {
+                    CycleBooks::Shared { books, .. } => *books,
+                    CycleBooks::Deferred => {
+                        owed_books = self.aggregate_books();
+                        &owed_books
+                    }
+                };
+                let order_requests = self.apply_order_intents(Vec::new(), timestamp)?;
+                crossed_cancels
+                    .order_intents
+                    .extend(order_requests.iter().filter_map(owed_cancel_intent));
+                crossed_cancels
+                    .action_records
+                    .extend(self.action_records_for_requests_from(
+                        &order_requests,
+                        fair_values,
+                        owed_books,
+                        ActionTriggerType::RateLimitBackoff,
+                    ));
+                crossed_cancels.order_requests.extend(order_requests);
+            }
             let cycle = StrategyEngineCycle {
                 signal_notifications: signal_notifications.into_stored(),
                 end_of_packet_signal_notifications: Vec::new(),
@@ -1251,6 +1301,9 @@ impl StrategyEngine {
             .cancel_recovery
             .filter_intents(order_intents, &self.order_manager);
         let order_intents = self.filter_submit_reject_policy(order_intents, timestamp);
+        let order_intents =
+            self.rate_limit_backoff
+                .filter_intents(order_intents, timestamp, &self.order_manager);
         let order_requests = self.order_manager.apply_intents(order_intents, timestamp)?;
         if !order_requests.is_empty() {
             self.mark_resting_orders_dirty();
@@ -1496,9 +1549,26 @@ fn actor_order_event_kind(event: &OrderEvent) -> ActorOrderEventKind {
     }
 }
 
+/// The intent behind a cancel the rate-limit backoff sent when it owed one,
+/// for the cycle's record.
+fn owed_cancel_intent(request: &OrderRequest) -> Option<OrderIntent> {
+    match request {
+        OrderRequest::Cancel(cancel) => Some(OrderIntent::CancelOrder {
+            actor_id: cancel.actor_id.clone(),
+            instrument: cancel.instrument.clone(),
+            internal_order_id: cancel.internal_order_id.clone(),
+        }),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 #[path = "cancel_recovery_tests.rs"]
 mod cancel_recovery_tests;
+
+#[cfg(test)]
+#[path = "engine_rate_limit_tests.rs"]
+mod rate_limit_tests;
 
 #[path = "engine_deadline.rs"]
 mod deadline;

@@ -118,6 +118,10 @@ pub struct ActorContext {
     pub resting_orders: Vec<RestingOrder>,
     /// IOC orders are never resting, so `resting_orders` leaves them out.
     pub in_flight_ioc: InFlightIoc,
+    /// The venue refused a request over its rate limit and new orders on it
+    /// are muted for now. An order the Actor would reprice is cancelled
+    /// instead, so it does not rest at a price the strategy moved away from.
+    pub submits_muted: bool,
 }
 
 impl ActorContext {
@@ -1101,6 +1105,38 @@ mod tests {
         );
     }
 
+    /// While the venue's submits are muted by a rate limit, an order the
+    /// Quoter would reprice is cancelled in every price change mode, and no
+    /// new order or modify is sent.
+    #[test]
+    fn a_muted_quoter_cancels_what_it_would_reprice() {
+        for mode in [
+            QuoterPriceChangeMode::CancelThenSubmit,
+            QuoterPriceChangeMode::CancelAndSubmit,
+            QuoterPriceChangeMode::SubmitThenCancel,
+            QuoterPriceChangeMode::Modify,
+        ] {
+            let quoter =
+                Quoter::with_price_change_mode(sample_actor_params("Quoter:q1"), 0.5, mode);
+            // Both quotes on the wrong side of a fair value of 100.
+            let bid = resting_order(Side::Buy, 100.01, 1000.0);
+            let ask = resting_order(Side::Sell, 99.99, 1000.0);
+            let mut context = ctx(
+                0.0,
+                StrategyMode::Normal,
+                true,
+                vec![bid.clone(), ask.clone()],
+            );
+            context.submits_muted = true;
+
+            assert_eq!(
+                quoter.on_signal_update(&context),
+                vec![cancel_order(&bid), cancel_order(&ask)],
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn quoter_waits_for_pending_submit_before_repricing() {
         let quoter = sample_quoter();
@@ -1600,6 +1636,25 @@ mod tests {
         assert_eq!(
             side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
             vec![cancel_order(&buys[3])]
+        );
+    }
+
+    /// Muted, a ladder in `SubmitThenCancel` mode cancels its stale level now
+    /// rather than once a replacement that cannot be sent rests.
+    #[test]
+    fn a_muted_quoter_ladder_cancels_stale_levels_without_submitting() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        )
+        .with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        context.submits_muted = true;
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![cancel_order(&buys[2])]
         );
     }
 
@@ -2266,6 +2321,7 @@ mod tests {
             can_cancel_pending_submit: true,
             resting_orders,
             in_flight_ioc: InFlightIoc::default(),
+            submits_muted: false,
         }
     }
 }

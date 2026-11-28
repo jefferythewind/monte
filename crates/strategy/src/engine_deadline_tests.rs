@@ -340,3 +340,44 @@ fn drawdown_outside_trading_hours_reduces_without_trading() {
     state.apply_trading_hours(10 * SECOND_NS);
     assert_eq!(state.mode, StrategyMode::ReducePosition);
 }
+
+/// A Quoter whose submits a venue refused over its rate limit quotes again in
+/// the cycle that comes due when the mute ends, though no packet arrives to
+/// prompt it.
+#[test]
+fn a_deadline_cycle_quotes_again_when_a_rate_limit_mute_ends() {
+    let mut engine = paused_with_marks_valid_since_1ns();
+    let resumed_ns = 1 + RESUME_DELAY_NS;
+    let cycle = engine
+        .on_deadline(resumed_ns, ActionTriggerType::PnlMarkResume)
+        .unwrap();
+    assert!(submits(&cycle) > 0);
+    for request in &cycle.order_requests {
+        engine
+            .on_order_event(OrderEvent::Rejected {
+                timestamp: resumed_ns,
+                internal_order_id: request.internal_order_id().clone(),
+                reason: algo_mm_execution::RejectReason::RateLimited("rate limited".to_owned()),
+                transaction_hash: None,
+            })
+            .unwrap();
+    }
+    let mute_end_ns = resumed_ns + 1_000_000_000;
+    assert_eq!(
+        engine.next_deadline(),
+        Some((mute_end_ns, ActionTriggerType::RateLimitBackoff))
+    );
+
+    let cycle = engine
+        .on_deadline(mute_end_ns, ActionTriggerType::RateLimitBackoff)
+        .unwrap();
+
+    assert!(submits(&cycle) > 0, "the Quoter quotes again");
+    assert!(
+        cycle
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::RateLimitBackoff)
+    );
+    assert_eq!(engine.next_deadline_ns(), None);
+}

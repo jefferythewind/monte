@@ -97,6 +97,10 @@ pub enum ActionTriggerType {
     /// Live only: a feed's hold for lost messages ran out, so the strategy
     /// priced again with nothing else to run a cycle.
     FeedHoldReleased,
+    /// Live only: a rate-limit backoff wait ended, so the strategy priced
+    /// again, or sent the cancels it held back, with nothing else to run a
+    /// cycle.
+    RateLimitBackoff,
     Accepted,
     Rejected,
     CancelAccepted,

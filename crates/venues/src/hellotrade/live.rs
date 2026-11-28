@@ -6,7 +6,7 @@
 //! account's position, then authenticates and subscribes to execution
 //! reports. After that the worker sends the strategy's requests as they come
 //! and turns replies and execution reports into order events. Nothing paces requests here: one over the
-//! venue's rate limit comes back as a rejection like any other.
+//! venue's rate limit comes back as a `rate_limited` rejection.
 //!
 //! A replace is sent as a cancel and then a new order. HelloTrade's own
 //! `replaceOrder` keeps the order's IDs, which the order manager's separate

@@ -173,13 +173,17 @@ impl SubmitRejectPolicy {
     /// run of one kind with nothing accepted, or after a burst of rejects
     /// other than expected ones on the actor. A replace whose parent had
     /// already left the book holds nothing back, but counts toward the run
-    /// of expected rejects.
+    /// of expected rejects. A venue's rate limit is left to the rate-limit
+    /// backoff, which mutes the whole venue.
     pub fn record_rejected_order(
         &mut self,
         order: &LiveOrder,
         reason: &RejectReason,
         timestamp: Timestamp,
     ) -> SubmitRejectPolicyAction {
+        if matches!(reason, RejectReason::RateLimited(_)) {
+            return SubmitRejectPolicyAction::default();
+        }
         let fingerprint = self.fingerprint_for_order(order);
         let side_key = SubmitSideKey::from(&fingerprint);
         let kind = reason.kind();
@@ -603,6 +607,24 @@ mod tests {
                 6 * NANOS_PER_SECOND,
             ));
         }
+    }
+
+    /// A venue's rate limit is left to the rate-limit backoff: refusals hold
+    /// back nothing here and never stop the strategy.
+    #[test]
+    fn rate_limits_are_left_to_the_backoff() {
+        let rate_limited =
+            RejectReason::RateLimited("HelloTrade error 4029: Rate limit exceeded".to_owned());
+        let mut policy = policy();
+        for idx in 0..60 {
+            let action = policy.record_rejected_order(
+                &live_order(Side::Buy, 100.0, 1.0),
+                &rate_limited,
+                idx,
+            );
+            assert!(action.stop_reason.is_none());
+        }
+        assert!(policy.allows_intent(&submit(Side::Buy, 100.0, 1.0), 60));
     }
 
     /// An accepted submit on the side starts its count again; the other side

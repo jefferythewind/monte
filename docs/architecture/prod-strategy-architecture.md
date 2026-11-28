@@ -414,12 +414,13 @@ reject/resubmit loop:
 - Counted: submit legs of a reverted packed call, and the new order of a
   rejected modify. The same cooldowns also hold back a matching modify.
 - Not counted: a modify of an order that had already left the book
-  (`replaced order already left the book`).
+  (`replaced order already left the book`), and a venue's rate limit
+  (`rate_limited`), which the [rate-limit backoff](#rate-limits) handles.
 
 ### Cancel Rejects
 
-For on-chain order-book venues, repeated applied cancel rejects on one order
-are a safety condition:
+On every live venue, repeated applied cancel rejects on one order are a
+safety condition:
 
 - 3 on the same order: graceful shutdown.
 - 6 on the same order: stop immediately rather than send more cancels.
@@ -433,8 +434,39 @@ are a safety condition:
   cancels or modifies it again meanwhile. If it is still waiting 60 s after
   the reject, its fill was missed and the position is wrong: graceful
   shutdown (`fill_unconfirmed`).
+- Not counted: a cancel refused by the venue's rate limit (`rate_limited`);
+  see [Rate Limits](#rate-limits).
 - LiveViewer's **CxlRej** column counts applied cancel rejects, batch
   rollbacks excepted; **Rej** counts rejected orders.
+
+### Rate Limits
+
+A venue that refuses a request over its rate limit (`rate_limited`, so far
+only HelloTrade's code 4029) is backed off. The limit is a budget for the
+whole account, so a refusal mutes the venue: both sides and every Actor on
+it, not just the order's side. Submits and cancels back off separately, so
+cancels can still go out while submits wait:
+
+| Refused | Effect | Waits |
+| --- | --- | --- |
+| A submit | The venue's submits are muted. | 1, 2, 4, 8, 16 s |
+| A cancel | The venue's cancels are delayed, and its submits muted until every refused cancel's order has ended. | 250 ms, 500 ms, 1, 2, 4 s |
+
+- One more refusal after the last wait puts the strategy in `Stopped` mode,
+  which keeps cancelling its orders through the same cancel delays.
+- A refusal that arrives while its kind is already waiting answers a request
+  sent before the wait began (a burst is refused in one go), so it does not
+  count. A venue that refuses nothing for twice the last wait starts over at
+  the first wait.
+- While submits are muted, a Quoter cancels an order it would reprice rather
+  than leave it at a price the strategy moved away from, and the engine turns
+  any modify into a cancel of its side. A refused cancel, and any cancel
+  dropped while cancels are delayed, is sent again when the delay ends,
+  whether or not an Actor still asks for it.
+- The end of each wait runs a cycle that evaluates every Actor (trigger
+  `rate_limit_backoff`), so a quiet book does not hold quoting back.
+- Cancels are shorter-delayed than submits because an order that cannot be
+  cancelled in a fast market is the exposure the backoff exists to limit.
 
 ### Fatal Errors
 

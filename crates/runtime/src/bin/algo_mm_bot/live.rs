@@ -494,7 +494,9 @@ const FILL_UNCONFIRMED_SHUTDOWN: Duration = Duration::from_secs(60);
 /// do rejects because the order already filled: it was picked off, waits in
 /// `PendingFill`, and its fill is on the way. If it is still waiting 60 s
 /// after that reject, the fill was missed and the position is wrong: graceful
-/// shutdown.
+/// shutdown. A venue's rate limit does not count either: the strategy's
+/// rate-limit backoff delays the venue's cancels and stops the strategy if
+/// the venue keeps refusing them.
 #[derive(Default)]
 pub(super) struct CancelRejectPolicy {
     pub(super) counts: BTreeMap<InternalOrderId, usize>,
@@ -517,7 +519,7 @@ impl CancelRejectPolicy {
     pub(super) fn record_applied_order_event(&mut self, event: &OrderEvent) {
         match event {
             OrderEvent::CancelRejected {
-                reason: RejectReason::BatchRolledBack,
+                reason: RejectReason::BatchRolledBack | RejectReason::RateLimited(_),
                 ..
             } => {}
             OrderEvent::CancelRejected {

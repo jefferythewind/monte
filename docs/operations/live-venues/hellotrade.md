@@ -10,8 +10,12 @@
   sets it on the instrument and stops above its `maxLeverage`; past free
   collateral divided by it, orders reject with `4100 Insufficient margin`.
 - **No modify and no local pacing.** Startup rejects a `modify` Quoter, and
-  requests over HelloTrade's rate limits come back as rejections that count
-  toward the reject policies.
+  requests over HelloTrade's rate limit come back as `rate_limited`
+  rejections (code 4029), which back the strategy off the venue: submits
+  muted, or cancels delayed, for growing waits, then `Stopped` mode; see
+  [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
+  The limit measured from production rejects is about 20 requests in any 2 s
+  (a requote is two: a cancel and a new order).
 - **Anything that may leave the position wrong is fatal:** a fill the
   strategy did not place, a liquidation, or a lost connection cancels every
   order on the instrument and stops the venue, with no reconnect. An order on

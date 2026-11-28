@@ -189,6 +189,9 @@ pub struct StrategyRuntime {
     positions_by_instrument: BTreeMap<InstrumentId, f64>,
     starting_positions_by_instrument: BTreeMap<InstrumentId, f64>,
     global_position_projectors: BTreeMap<String, GlobalPositionProjector>,
+    /// Venues whose submits the rate-limit backoff mutes, which the engine
+    /// sets before each cycle's Actors run.
+    pub(crate) submit_muted_venues: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -315,6 +318,7 @@ impl StrategyRuntime {
             positions_by_instrument: BTreeMap::new(),
             starting_positions_by_instrument: BTreeMap::new(),
             global_position_projectors: BTreeMap::new(),
+            submit_muted_venues: BTreeSet::new(),
         }
     }
 
@@ -649,6 +653,9 @@ impl StrategyRuntime {
                 can_cancel_pending_submit: slot.can_cancel_pending_submit,
                 resting_orders: slot.resting_orders.clone(),
                 in_flight_ioc: slot.in_flight_ioc,
+                submits_muted: self
+                    .submit_muted_venues
+                    .contains(crate::rate_limit_backoff::venue_of(&slot.instrument)),
             };
 
             for intent in actor_intents(slot, &ctx) {

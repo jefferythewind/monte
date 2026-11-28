@@ -308,6 +308,12 @@ impl Quoter {
         desired_quantity: f64,
         intents: &mut Vec<OrderIntent>,
     ) {
+        // A new order cannot go out, and the old one is at a price the
+        // strategy has moved away from, so it goes.
+        if ctx.submits_muted {
+            self.cancel_side(ctx, side, intents);
+            return;
+        }
         match self.price_change_mode {
             QuoterPriceChangeMode::CancelThenSubmit => {
                 intents.push(OrderIntent::Cancel {

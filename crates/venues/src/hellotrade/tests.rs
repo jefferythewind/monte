@@ -485,7 +485,8 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
     assert!(matches!(
         reaction.events.as_slice(),
         [OrderEvent::Rejected { internal_order_id, reason, .. }]
-            if internal_order_id.as_str() == "o2" && reason.message().contains("4100")
+            if internal_order_id.as_str() == "o2"
+                && matches!(reason, RejectReason::VenueError(text) if text.contains("4100"))
     ));
 }
 
@@ -530,7 +531,8 @@ fn a_failed_cancel_is_rejected_unless_the_order_already_left() {
     let rate_limited = json!({"type": "error", "code": 4029, "message": "Rate limit exceeded", "traderOrderId": id});
     assert!(matches!(
         events(&mut orders, rate_limited).as_slice(),
-        [OrderEvent::CancelRejected { reason, .. }] if reason.message().contains("4029")
+        [OrderEvent::CancelRejected { reason: RejectReason::RateLimited(text), .. }]
+            if text == "HelloTrade error 4029: Rate limit exceeded"
     ));
 
     orders.cancel(&cancel("o1", Side::Buy), NOW);
@@ -1115,7 +1117,7 @@ fn an_order_the_history_never_shows_ended_stops_the_venue() {
 }
 
 /// Requests go out as they come, with no local pacing; one over HelloTrade's
-/// rate limit comes back as a rejection.
+/// rate limit comes back as a `rate_limited` rejection.
 #[test]
 fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
     let mock = MockVenue::start();
@@ -1142,7 +1144,8 @@ fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
     assert!(matches!(
         events.as_slice(),
         [OrderEvent::Rejected { internal_order_id, reason, .. }]
-            if internal_order_id.as_str() == "o24" && reason.message().contains("4029")
+            if internal_order_id.as_str() == "o24"
+                && matches!(reason, RejectReason::RateLimited(_))
     ));
 
     // Dropping the venue with orders open cancels them.
