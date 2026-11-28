@@ -43,9 +43,11 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // (blog.kraken.com/product/pro/new-kraken-pro-fee-tiers).
         kraken::VENUE => bps(40.0, 80.0),
         hyperliquid::VENUE => hyperliquid_fees(symbol, perp),
-        // A Standard account, which every account is unless it opts into
-        // Premium (docs.lighter.xyz/trading/trading-fees), 2026-11.
-        lighter::VENUE => bps(0.0, 0.0),
+        // A Premium account with no LIT staked, the tier we trade on: a
+        // Standard account pays nothing but waits 300 ms on every cancel and
+        // takes 60 requests a minute. 2026-11.
+        // https://docs.lighter.xyz/trading/trading-fees
+        lighter::VENUE => bps(0.4, 2.8),
         // Tier 0 (docs.kuru.io/matching-engine/fees), 2026-11. A market may
         // cap fees lower; the account's tier sets them under the cap.
         kuru::definition::CURRENT_VENUE | kuru2::definition::VENUE => bps(1.0, 2.0),
@@ -102,7 +104,7 @@ mod tests {
             ("HYPERLIQUID.BTCUSDCP", (1.5, 4.5)),
             ("HYPERLIQUID.HYPEUSDC", (4.0, 7.0)),
             ("HYPERLIQUID.XYZ.TSLAUSDCP", (3.0, 9.0)),
-            ("LIGHTER.BTCUSDCP", (0.0, 0.0)),
+            ("LIGHTER.BTCUSDCP", (0.4, 2.8)),
             ("KURU2.MONUSDC", (1.0, 2.0)),
             ("CRYSTAL.MONUSDC", (-0.5, 3.5)),
             ("PERPL.MONAUSDP", (0.45, 3.45)),

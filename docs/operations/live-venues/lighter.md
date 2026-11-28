@@ -9,12 +9,14 @@
   0 to 3 are Lighter's apps') and put its private key in the venue's
   `private_key_env`. Its transaction nonces are one sender's: the wallet lock
   keeps a second process off the key and the account.
-- **Mind the account tier.** A Standard account pays no fees but may make 60
-  REST requests a minute in all, and waits 300 ms before a cancel or an order
-  that takes executes (post-only orders wait none). Sends are paced to
-  `requests_per_minute` (50 by default); Premium pays fees (0.4 bps maker,
-  2.8 bps taker) for no wait on cancels and post-only orders, and its own
-  request budget.
+- **Trade on a Premium account.** Premium pays 0.4 bps maker and 2.8 bps
+  taker (with no LIT staked) for no wait on cancels and post-only orders and
+  4,000 sends a minute; the defaults assume it. A Standard account pays no
+  fees but may make 60 REST requests a minute in all, and waits 300 ms before
+  a cancel or an order that takes executes, so a Quoter's stale quotes rest
+  300 ms longer: set `requests_per_minute` to 50 there. Switch tier in the
+  app or with `changeAccountTier`
+  ([fees and tiers](https://docs.lighter.xyz/trading/trading-fees)).
 - **A lost connection, or a send whose reply never came, is recovered;
   anything that may leave the position wrong is fatal:** a fill the strategy
   did not place, a liquidation or deleverage of the account, or a position
@@ -68,11 +70,11 @@ Comparison with other venues: [Live Venues](README.md).
   USDC). The strategy sizes reducing orders by these, and a simulation reads
   the same limits from the recording's market definition.
 - **Optional**: `network` (`mainnet`, the default, or `testnet`),
-  `requests_per_minute` (50; raise it on Plus or Premium), and
+  `requests_per_minute` (3,000, under Premium's 4,000; 50 on Standard), and
   `shutdown_grace_secs` (10). Unknown fields are rejected.
 - **Fees** come from each trade's maker or taker rate, so there is no fee
   config: `maker_fee_bps` or `taker_fee_bps` is refused. A simulation
-  defaults to a Standard account's 0 / 0.
+  defaults to a Premium account's 0.4 / 2.8 bps.
 - **`post_only` Quoters** send post-only orders; resting orders need not be
   post-only. `price_change_mode: modify` is refused: the adapter sends no
   modify.
@@ -117,8 +119,8 @@ Comparison with other venues: [Live Venues](README.md).
   order, and requests that arrive meanwhile wait for the next. A batch counts
   as one request against the account's REST budget.
 - **Speed bumps**: the whole batch waits for its slowest transaction, and a
-  post-only order sent after a cancel waits for it, so on a Standard account
-  a reprice lands 300 ms after it is sent.
+  post-only order sent after a cancel waits for it. On Premium neither waits;
+  on a Standard account a reprice lands 300 ms after it is sent.
 - **No modify.** `ModifyOrder` keeps the order's index rather than giving the
   new order its own, which the order manager's parent and child need, and on
   a Standard account it waits as long as a cancel.

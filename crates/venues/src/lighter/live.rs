@@ -13,12 +13,14 @@
 //! one at a time, so the key's nonces reach the venue in order and each
 //! reply is the answer to one batch. Requests that arrive while a batch is
 //! out wait for the next. Sends are paced to `requests_per_minute`: a
-//! Standard account may make 60 REST requests a minute in all, and requests
-//! queued meanwhile go out together in the next batch.
+//! Premium account, the default, may send 4,000 a minute (a Standard one 60
+//! REST requests in all), and requests queued meanwhile go out together in
+//! the next batch.
 //!
 //! Every transaction waits out the account tier's speed bump before it
-//! executes: on a Standard account 300 ms for a cancel or an order that
-//! takes, none for a post-only order, and the API key's transactions run in
+//! executes: on a Premium account none for a cancel or a post-only order and
+//! 140 ms for an order that takes; on a Standard account 300 ms for a cancel
+//! or an order that takes, none for a post-only order; and the API key's transactions run in
 //! nonce order, so a post-only order sent after a cancel waits for it.
 //!
 //! Auth tokens for the private channels last 7 hours, so every 6 hours the

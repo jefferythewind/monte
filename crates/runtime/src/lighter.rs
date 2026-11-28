@@ -19,11 +19,13 @@ use algo_mm_venues::lighter::{
 use algo_mm_venues::strategy_key;
 use std::time::Duration;
 
-/// Cancels execute within the account tier's speed bump, 300 ms on Standard.
+/// Cancels execute within the account tier's speed bump: none on Premium,
+/// 300 ms on Standard.
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-/// Under a Standard account's 60 REST requests a minute, leaving room for
-/// reads.
-const DEFAULT_REQUESTS_PER_MINUTE: u32 = 50;
+/// Under a Premium account's 4,000 sends a minute with no LIT staked,
+/// leaving room for bursts. A Standard account, at 60 REST requests a minute
+/// with reads, needs `requests_per_minute` set to 50.
+const DEFAULT_REQUESTS_PER_MINUTE: u32 = 3_000;
 
 /// A Lighter deployment: mainnet is production.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
