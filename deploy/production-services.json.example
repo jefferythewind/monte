@@ -246,6 +246,7 @@
         }
       ],
       "extra_env": {
+        "DATABENTO_DATASET": "EQUS.MINI",
         "SEGMENT_SECONDS": "900",
         "AVRO_ZSTD_LEVEL": "19"
       }
