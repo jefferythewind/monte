@@ -205,12 +205,13 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
         // rather than giving the new order its own, and on a Standard account
         // it waits out the same 300 ms as a cancel. Resting orders need not be
         // post-only. Each trade carries its maker or taker fee rate (in
-        // millionths), which the adapter charges. No cancel-all yet: Lighter's
-        // `CancelAllOrders` for one market is signed and checked against the
-        // reference SDK, but what it reports per order is not pinned by a live
-        // test, so shutdown cancels each order.
+        // millionths), which the adapter charges. `CancelAllOrders` scoped to
+        // the market cancels whatever rests there, and Lighter reports each
+        // order it removes as `canceled` (pinned on mainnet by
+        // `live_venue_reports_each_order_a_cancel_all_removes`).
         "LIGHTER" => VenueCapabilities {
             modify: ModifySupport::Unsupported,
+            cancel_all: true,
             ..NO_ADAPTER
         },
         _ => NO_ADAPTER,
@@ -302,7 +303,7 @@ mod tests {
                 ModifyPipelining::None,
                 false,
                 true,
-                false,
+                true,
             ),
             (
                 "BINANCE",

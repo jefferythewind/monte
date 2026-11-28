@@ -33,7 +33,7 @@ steps: shadow mode, secrets, wallets, and pre-trade checks.
 | Resting orders at startup | Cancelled (own market only) | Cancelled | Cancelled | Cancelled | Cancelled | Cancelled |
 | Position at startup | Config | Config | Account | Account | Account | Account |
 | `post_only` required | No | Yes | Yes | No | No | No |
-| Shutdown cancels | A cancel per order (packed) | A cancel per order | A cancel per order | One `cancelAll` for the instrument | A cancel per order (one batch) | A cancel per order (one batch) |
+| Shutdown cancels | A cancel per order (packed) | A cancel per order | A cancel per order | One `cancelAll` for the instrument | A cancel per order (one batch) | One `CancelAllOrders` for the market |
 | Shutdown grace | 5 s | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) |
 
 Every venue takes optional `max_order_quantity` and

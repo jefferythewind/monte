@@ -103,6 +103,9 @@ struct Order {
     order_index: Option<i64>,
     accepted: bool,
     cancel: CancelState,
+    /// Whether its cancel is the strategy's cancel-all for the market rather
+    /// than one of its own.
+    in_cancel_all: bool,
     /// Filled so far, in size units.
     filled: u64,
     ending: Option<Ending>,
@@ -190,6 +193,8 @@ pub(crate) struct LighterOrders {
     indexes: HashMap<InternalOrderId, ClientIndex>,
     queued_places: Vec<ClientIndex>,
     queued_cancels: Vec<ClientIndex>,
+    /// Whether a cancel-all for the market waits to be sent.
+    queued_cancel_all: bool,
     in_flight: Option<InFlight>,
     /// Transactions the API server took, by hash, until `account_tx` says
     /// what they did.
@@ -221,6 +226,7 @@ impl LighterOrders {
             indexes: HashMap::new(),
             queued_places: Vec::new(),
             queued_cancels: Vec::new(),
+            queued_cancel_all: false,
             in_flight: None,
             executing: HashMap::new(),
             seen_trades: HashSet::new(),
@@ -333,6 +339,7 @@ impl LighterOrders {
                 order_index: None,
                 accepted: false,
                 cancel: CancelState::None,
+                in_cancel_all: false,
                 filled: 0,
                 ending: None,
             },
@@ -362,17 +369,50 @@ impl LighterOrders {
         }
     }
 
+    /// The strategy's cancel-all for the market: one `CancelAllOrders` in the
+    /// next batch, after its placements, so in nonce order it reaches every
+    /// order placed before it. Each order of `requests` is marked as having
+    /// its cancel requested, so the update that ends it accepts the cancel.
+    /// Returns the requests refused, with why: an order that is not open.
+    pub(crate) fn cancel_all(
+        &mut self,
+        requests: &[CancelOrderRequest],
+    ) -> Vec<(CancelOrderRequest, RejectReason)> {
+        let mut refused = Vec::new();
+        for request in requests {
+            let Some(order) = self
+                .indexes
+                .get(&request.internal_order_id)
+                .and_then(|index| self.orders.get_mut(index))
+            else {
+                refused.push((
+                    request.clone(),
+                    RejectReason::OrderNotLive(format!(
+                        "Lighter order {} is not open",
+                        request.internal_order_id
+                    )),
+                ));
+                continue;
+            };
+            // An order whose own cancel is already sent needs nothing more.
+            if order.cancel != CancelState::Sent {
+                order.cancel = CancelState::Queued;
+                order.in_cancel_all = true;
+                self.queued_cancel_all = true;
+            }
+        }
+        refused
+    }
+
     /// Whether a flush has anything to send now: something queued, no batch
     /// in flight, and the nonce known.
     pub(crate) fn can_send(&self) -> bool {
-        (!self.queued_places.is_empty() || !self.queued_cancels.is_empty())
-            && self.in_flight.is_none()
-            && self.next_nonce.is_some()
+        self.has_queued_requests() && self.in_flight.is_none() && self.next_nonce.is_some()
     }
 
     /// Whether anything waits to be sent, whatever holds it back.
     pub(crate) fn has_queued_requests(&self) -> bool {
-        !self.queued_places.is_empty() || !self.queued_cancels.is_empty()
+        !self.queued_places.is_empty() || !self.queued_cancels.is_empty() || self.queued_cancel_all
     }
 
     /// Sign what is queued into one batch, up to [`MAX_BATCH`]: cancels of
@@ -387,9 +427,9 @@ impl LighterOrders {
         let cancels: Vec<ClientIndex> = std::mem::take(&mut self.queued_cancels)
             .into_iter()
             .filter(|index| {
-                self.orders
-                    .get(index)
-                    .is_some_and(|order| order.cancel == CancelState::Queued)
+                self.orders.get(index).is_some_and(|order| {
+                    order.cancel == CancelState::Queued && !order.in_cancel_all
+                })
             })
             .collect();
         let placing: HashSet<ClientIndex> = self.queued_places.iter().copied().collect();
@@ -403,13 +443,16 @@ impl LighterOrders {
             .collect();
         carried.extend(places.iter().map(|index| Carried::Place(*index)));
         carried.extend(late.iter().map(|index| Carried::Cancel(*index)));
+        if std::mem::take(&mut self.queued_cancel_all) {
+            carried.push(Carried::CancelAll);
+        }
         // Anything past the batch limit waits for the next flush, in order.
         let rest = carried.split_off(carried.len().min(MAX_BATCH));
         for entry in rest {
             match entry {
                 Carried::Place(index) => self.queued_places.push(index),
                 Carried::Cancel(index) => self.queued_cancels.push(index),
-                Carried::CancelAll => {}
+                Carried::CancelAll => self.queued_cancel_all = true,
             }
         }
         if carried.is_empty() {
@@ -427,6 +470,7 @@ impl LighterOrders {
             }
         }
         self.queued_cancels.clear();
+        self.queued_cancel_all = false;
         self.sign_batch(vec![Carried::CancelAll], now)
     }
 
@@ -478,10 +522,20 @@ impl LighterOrders {
                 first_nonce + offset as i64,
                 now_ms + TX_LIFETIME_MS,
             )?;
-            if let Carried::Cancel(index) = entry
-                && let Some(order) = self.orders.get_mut(&index)
-            {
-                order.cancel = CancelState::Sent;
+            match entry {
+                Carried::Cancel(index) => {
+                    if let Some(order) = self.orders.get_mut(&index) {
+                        order.cancel = CancelState::Sent;
+                    }
+                }
+                Carried::CancelAll => {
+                    for order in self.orders.values_mut() {
+                        if order.in_cancel_all && order.cancel == CancelState::Queued {
+                            order.cancel = CancelState::Sent;
+                        }
+                    }
+                }
+                Carried::Place(_) => {}
             }
             entries.push((signed.hash.clone(), entry));
             txs.push(signed);
@@ -604,7 +658,24 @@ impl LighterOrders {
                     });
                 }
             }
-            Carried::CancelAll => {}
+            // Each order the strategy's cancel-all covered keeps resting.
+            Carried::CancelAll => {
+                for order in self.orders.values_mut() {
+                    if order.in_cancel_all
+                        && order.cancel == CancelState::Sent
+                        && order.ending.is_none()
+                    {
+                        order.cancel = CancelState::None;
+                        order.in_cancel_all = false;
+                        events.push(OrderEvent::CancelRejected {
+                            timestamp,
+                            internal_order_id: order.internal_order_id.clone(),
+                            reason: reason.clone(),
+                            transaction_hash: None,
+                        });
+                    }
+                }
+            }
         }
     }
 

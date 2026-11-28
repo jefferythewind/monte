@@ -355,11 +355,12 @@ impl Session {
                 now,
                 RejectReason::InvalidOrder("Lighter order entry does not modify orders".to_owned()),
             )),
-            // No cancel-all (see the capability table): the cancels go out
-            // together, as one batch.
+            // One `CancelAllOrders` for the market, after the batch's
+            // placements; Lighter reports each order it removes.
             WorkerCommand::CancelAll(cancels) => {
-                for cancel in cancels {
-                    self.on_command(WorkerCommand::Cancel(cancel.clone()));
+                for (request, reason) in self.orders.cancel_all(cancels) {
+                    self.output
+                        .emit_all(WorkerCommand::Cancel(request).rejected(now, reason));
                 }
             }
         }

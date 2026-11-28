@@ -3,8 +3,9 @@
 - **Lighter order entry trades one perp.** Orders are transactions an API
   key signs (Schnorr over ECgFp5, Poseidon2 hashes), sent over Lighter's REST
   API with no gas. Transactions and auth tokens match the official signer
-  byte for byte, but none has been sent to the venue yet: check on testnet
-  before trading (see [Not Yet Checked Live](#not-yet-checked-live)).
+  byte for byte. Startup, post-only orders, and the shutdown's cancel-all
+  have run on mainnet at minimum size; fills, rejects, and recovery have not
+  (see [Checked Live](#checked-live)).
 - **Use a dedicated API key.** Create one for the strategy (index 4 to 254;
   0 to 3 are Lighter's apps') and put its private key in the venue's
   `private_key_env`. Its transaction nonces are one sender's: the wallet lock
@@ -35,7 +36,7 @@ Comparison with other venues: [Live Venues](README.md).
 - [Fills](#fills)
 - [Nonces](#nonces)
 - [Failures](#failures)
-- [Not Yet Checked Live](#not-yet-checked-live)
+- [Checked Live](#checked-live)
 
 ## Config
 
@@ -187,21 +188,34 @@ Two nonces must never repeat, and neither does:
   a position the trades do not add up to.
 - **On a fatal**, and **dropping the venue with orders still open**, the
   venue reads the nonce and sends one cancel-all for the market.
+- **A graceful shutdown** cancels with one `CancelAllOrders` for the market
+  (the `cancel_all` capability), after anything still queued. Lighter reports
+  each order it removes as `canceled`, which ends each as `CancelAccepted`.
 
-## Not Yet Checked Live
+## Checked Live
 
 The adapter is tested against a local stand-in for Lighter, built from its
-docs and SDKs. Check on testnet (`"network": "testnet"`), then on mainnet at
-minimum size, before trading:
+docs and SDKs. On mainnet, at minimum size, from 2026-11-28
+(`live_venue_reports_each_order_a_cancel_all_removes`):
 
-- the `sendTx` / `sendTxBatch` replies, including a refusal's body and HTTP
-  status, and that the hashes Lighter returns are ours;
-- `account_orders`, `account_all_trades` and `account_tx` payloads: that
-  subscribing answers with `subscribed/...`, the order statuses, the trade's
-  client order indexes and fee rates, and `event_info`'s `ae`;
+- startup: the market and tick, the API key against the account's, and the
+  position;
+- post-only orders signed by our signer, accepted and acknowledged on
+  `account_orders` with their client order index;
+- the shutdown's one `CancelAllOrders`, and a `canceled` update for each
+  order it removed.
+
+Lighter refuses transactions from some jurisdictions, whatever the account.
+
+Not yet checked live, before trading:
+
+- a refusal's body and HTTP status, and that the hashes Lighter returns are
+  ours;
+- `account_all_trades` and `account_tx` payloads: the trade's client order
+  indexes and fee rates, and `event_info`'s `ae`;
 - fills and the position, post-only crossing (`canceled-post-only`), an IOC
   that partly fills, and the reject texts;
-- the startup and shutdown cancels, recovery after a disconnect, and the
-  6-hourly connection renewal;
+- a cancel of one order, the startup sweep of resting orders, recovery after
+  a disconnect, and the 6-hourly connection renewal;
 - the `accountInactiveOrders` and `trades` reads recovery uses (their
   pagination), and `account`'s position fields.

@@ -411,6 +411,100 @@ fn cancels_go_out_by_client_order_index_in_nonce_order() {
     ));
 }
 
+/// The strategy's cancel-all goes as one `CancelAllOrders` for the market,
+/// after the batch's placements, so in nonce order it reaches an order placed
+/// in the same batch. Lighter reports each order it removes as `canceled`
+/// (as on mainnet), which ends each as `CancelAccepted`.
+#[test]
+fn a_cancel_all_goes_as_one_transaction_and_each_order_reports_its_cancel() {
+    let mut orders = orders();
+    let first = resting(&mut orders, "o1", 281_474_976_710_700);
+    orders
+        .submit(&submit("o2", Side::Buy, 0.0097, 2500.0), NOW)
+        .unwrap();
+    let refused = orders.cancel_all(&[cancel("o1"), cancel("o2"), cancel("gone")]);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0.internal_order_id.as_str(), "gone");
+    assert!(matches!(refused[0].1, RejectReason::OrderNotLive(_)));
+    let batch = take(&mut orders);
+    let sent = txs(&batch);
+    let kinds: Vec<u8> = sent.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(kinds, vec![14, 16], "the placement, then the cancel-all");
+    assert_eq!(sent[1].1["Nonce"], 42);
+    // Nothing else is queued: no cancel of either order of its own.
+    send(&mut orders, &batch);
+    assert!(orders.take_batch(NOW).unwrap().is_none());
+    assert_eq!(
+        events(
+            &mut orders,
+            update(order_json(
+                first,
+                281_474_976_710_700,
+                "canceled",
+                "2500.0",
+                "0.0"
+            ))
+        ),
+        vec![OrderEvent::CancelAccepted {
+            timestamp: VENUE_TIME,
+            internal_order_id: "o1".into(),
+            transaction_hash: None,
+        }]
+    );
+    let ended = events(
+        &mut orders,
+        update(order_json(
+            index(2),
+            281_474_976_710_701,
+            "canceled",
+            "2500.0",
+            "0.0",
+        )),
+    );
+    assert!(
+        matches!(
+            ended.as_slice(),
+            [
+                OrderEvent::Accepted { .. },
+                OrderEvent::CancelAccepted { .. }
+            ]
+        ),
+        "{ended:?}"
+    );
+    assert!(!orders.has_open_orders());
+}
+
+/// A refused cancel-all leaves each order it covered resting, its cancel
+/// rejected, so the strategy can cancel it again.
+#[test]
+fn a_refused_cancel_all_rejects_each_cancel_it_covered() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 281_474_976_710_700);
+    resting(&mut orders, "o2", 281_474_976_710_701);
+    assert!(orders.cancel_all(&[cancel("o1"), cancel("o2")]).is_empty());
+    let batch = take(&mut orders);
+    assert_eq!(txs(&batch).len(), 1);
+    let mut events = orders
+        .on_send_reply(
+            SendReply::Refused {
+                code: Some(23000),
+                message: "too many requests".to_owned(),
+            },
+            NOW,
+        )
+        .unwrap();
+    events.sort_by_key(|event| format!("{event:?}"));
+    assert!(
+        matches!(
+            events.as_slice(),
+            [OrderEvent::CancelRejected { internal_order_id: a, .. }, OrderEvent::CancelRejected { internal_order_id: b, .. }]
+                if a.as_str() == "o1" && b.as_str() == "o2"
+        ),
+        "{events:?}"
+    );
+    assert_eq!(orders.cancel(&cancel("o1")), CancelAction::Queued);
+}
+
 /// One batch carries at most 50 transactions; the rest wait for the next,
 /// which can go only once the first has its reply.
 #[test]
@@ -1583,4 +1677,93 @@ fn a_refused_send_rejects_and_the_next_reuses_the_nonce() {
         .submit(submit("o2", Side::Buy, 0.0098, 2500.0))
         .unwrap();
     assert_eq!(api.expect_send().txs()[0].1["Nonce"], 40);
+}
+
+/// Whether Lighter reports each order a market's `CancelAllOrders` removes,
+/// which a graceful shutdown relies on to end each order. Against mainnet
+/// with a funded test account (`LIGHTER_TEST_ACCOUNT`, its API key's private
+/// key in `LIGHTER_TEST_KEY` at `LIGHTER_TEST_API_KEY_INDEX`, default 4,
+/// with at least $5 of collateral and no resting MON orders): two
+/// minimum-size post-only MON bids 10% under the best bid, which cannot
+/// fill, then the shutdown's cancels, which go as one `CancelAllOrders`.
+/// Each order must come back `CancelAccepted`. Prints every event. Lighter
+/// refuses transactions from some jurisdictions. Run with
+/// `LIGHTER_TEST_ACCOUNT=... LIGHTER_TEST_KEY=0x... cargo test -p
+/// algo-mm-venues lighter::order_entry_tests::live_venue_reports_each_order_a_cancel_all_removes
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore = "trades on Lighter mainnet"]
+fn live_venue_reports_each_order_a_cancel_all_removes() {
+    use algo_mm_execution::OrderRequest;
+    const REST: &str = "https://mainnet.zklighter.elliot.ai";
+    let definition = crate::lighter::fetch_definition_blocking(REST, MARKET).unwrap();
+    let book: Value = reqwest::blocking::get(format!(
+        "{REST}/api/v1/orderBookOrders?market_id={MARKET}&limit=1"
+    ))
+    .and_then(reqwest::blocking::Response::json)
+    .unwrap();
+    let best_bid: f64 = book["bids"][0]["price"].as_str().unwrap().parse().unwrap();
+    let price = (best_bid * 0.9 * 1e5).round() / 1e5;
+    let quantity = (250.0f64).max((11.0 / price * 10.0).ceil() / 10.0);
+    let config = LighterLiveConfig {
+        instrument: instrument(),
+        definition,
+        tick_size: 0.00001,
+        rest_url: REST.to_owned(),
+        websocket_url: "wss://mainnet.zklighter.elliot.ai/stream".to_owned(),
+        chain_id: 304,
+        api_private_key_hex: std::env::var("LIGHTER_TEST_KEY").expect("set LIGHTER_TEST_KEY"),
+        account_index: std::env::var("LIGHTER_TEST_ACCOUNT")
+            .expect("set LIGHTER_TEST_ACCOUNT")
+            .parse()
+            .unwrap(),
+        api_key_index: std::env::var("LIGHTER_TEST_API_KEY_INDEX")
+            .map_or(4, |index| index.parse().unwrap()),
+    };
+    let mut venue = super::connect_lighter_live_venue(config).unwrap();
+    println!("two bids for {quantity} MON at {price}, 10% under the best bid {best_bid}");
+    for (name, offset) in [("cancel-all-1", 0.0), ("cancel-all-2", 0.00001)] {
+        venue
+            .submit(submit(name, Side::Buy, price - offset, quantity))
+            .unwrap();
+    }
+    let long = |venue: &mut _, done: &dyn Fn(&[OrderEvent]) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut events = Vec::new();
+        while Instant::now() < deadline {
+            events.extend(ExecutionVenue::poll(venue));
+            if done(&events) {
+                return events;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out; events so far: {events:?}");
+    };
+    let events = long(&mut venue, &|events| events.len() >= 2);
+    println!("after submits: {events:?}");
+    assert!(
+        events
+            .iter()
+            .all(|event| matches!(event, OrderEvent::Accepted { .. })),
+        "{events:?}"
+    );
+
+    let cancel = |id: &str| OrderRequest::Cancel(cancel(id));
+    venue
+        .send_shutdown_cancels(&[cancel("cancel-all-1"), cancel("cancel-all-2")])
+        .unwrap();
+    let events = long(&mut venue, &|events| events.len() >= 2);
+    println!("after CancelAllOrders: {events:?}");
+    let mut cancelled: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            OrderEvent::CancelAccepted {
+                internal_order_id, ..
+            } => Some(internal_order_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    cancelled.sort_unstable();
+    assert_eq!(cancelled, ["cancel-all-1", "cancel-all-2"], "{events:?}");
+    assert!(venue.check_health().is_ok());
 }
