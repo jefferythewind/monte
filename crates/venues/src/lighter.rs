@@ -11,6 +11,9 @@
 //!
 //! Every market already recorded is named by it, which a test pins.
 
+mod signing;
+mod tx;
+
 use serde::{Deserialize, Serialize};
 
 /// The instrument ID prefix.

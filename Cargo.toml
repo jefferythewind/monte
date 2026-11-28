@@ -46,6 +46,7 @@ algo-mm-signal-sampling = { path = "crates/signal_sampling" }
 algo-mm-runtime = { path = "crates/runtime" }
 anyhow = "1"
 apache-avro = { version = "0.18", features = ["zstandard"] }
+base64 = "0.22"
 chrono = { version = "0.4", features = ["clock", "serde"] }
 chrono-tz = "0.10"
 crc32fast = "1"
@@ -53,11 +54,16 @@ databento = { version = "0.61", default-features = false, features = ["live"] }
 dotenvy = "0.15"
 flate2 = "1"
 futures-util = "0.3"
+getrandom = "0.3"
+# Lighter signing: Goldilocks field, Poseidon2 and ECgFp5 arithmetic only.
+# Pinned exactly: signing code is reviewed against these versions.
+goldilocks-crypto = "=0.1.2"
 hex = "0.4"
 k256 = "0.13"
 libc = "0.2"
 num-bigint = "0.4"
 num-traits = "0.2"
+poseidon-hash = "=0.1.4"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
@@ -66,4 +72,5 @@ sha3 = "0.10"
 tikv-jemallocator = "0.6"
 tokio = { version = "1", features = ["net"] }
 tokio-tungstenite = { version = "0.27", features = ["rustls-tls-webpki-roots"] }
+zeroize = "1"
 zstd = "0.13"
