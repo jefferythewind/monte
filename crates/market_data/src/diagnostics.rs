@@ -291,7 +291,10 @@ fn write_diagnostic_event<K: std::fmt::Display>(
         "keys": keys,
     });
     {
-        let mut file = fs::File::create(&tmp_path)
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
             .with_context(|| format!("failed to create {}", tmp_path.display()))?;
         serde_json::to_writer(&mut file, &payload)
             .with_context(|| format!("failed to write {}", tmp_path.display()))?;

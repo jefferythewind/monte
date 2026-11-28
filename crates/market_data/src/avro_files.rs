@@ -298,12 +298,18 @@ pub fn write_segment_spool_event(
         "created_at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     });
     {
-        let mut file = File::create(&tmp_path).with_context(|| {
-            format!(
-                "failed to create segment spool event {}",
-                tmp_path.display()
-            )
-        })?;
+        // Never truncate another writer's file: a repeated name fails here
+        // rather than losing an event.
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)
+            .with_context(|| {
+                format!(
+                    "failed to create segment spool event {}",
+                    tmp_path.display()
+                )
+            })?;
         serde_json::to_writer(&mut file, &payload).with_context(|| {
             format!("failed to write segment spool event {}", tmp_path.display())
         })?;
