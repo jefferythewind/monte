@@ -123,7 +123,7 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Databento**: the market data vendor we record US equities from, venue
   `DB`. It is not a venue we trade on. Each Databento dataset is its own
   namespace (`EQUSM` for `EQUS.MINI`), so one share recorded from two
-  datasets is two instruments: `DB.EQUSM.ANT` and, say, `DB.XNASB.ANT`.
+  datasets is two instruments: `DB.EQUSM.ANT` and `DB.XNASB.ANT`.
   - Replaces: `DATABENTO` as the venue ID. Unlike `KURU`, the archive was
     rewritten to the new names, so nothing persisted keeps the old one.
 - **Instrument**: one tradable book on one venue. Its **instrument ID** is

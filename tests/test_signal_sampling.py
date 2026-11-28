@@ -1457,6 +1457,52 @@ output_path.write_text("timestamp,value\\n1,2\\n")
             any(float(row["trade_signed_quantity"]) < 0 for row in trade_rows),
         )
 
+    def test_databento_one_share_from_two_datasets(self) -> None:
+        """ANT from Nasdaq Basic (`DB.XNASB.ANT`, Nasdaq's own best bid and
+        ask, recorded from `cmbp-1`) and from EQUS.MINI (`DB.EQUSM.ANT`, a
+        composite of smaller venues) over the same five seconds: two
+        instruments with their own books. Nasdaq's is usually the tighter,
+        and only Nasdaq Basic carries the FINRA/Nasdaq TRF's off-exchange
+        prints, so it has many more trades."""
+        cases = [
+            ("DB.XNASB.ANT", "databento_xnasb_ant_bbo_2026-11-23_144500_144505"),
+            ("DB.EQUSM.ANT", "databento_equsm_ant_bbo_2026-11-23_144500_144505"),
+        ]
+        for instrument, fixture_stem in cases:
+            with self.subTest(instrument=instrument):
+                fields = [
+                    BookField(instrument, "bid", "price", 0),
+                    BookField(instrument, "bid", "quantity", 0),
+                    BookField(instrument, "ask", "quantity", 0),
+                    BookField(instrument, "ask", "price", 0),
+                    Midpoint(instrument),
+                    TradeAttrImpulse(instrument, "signed_quantity"),
+                    TradeAttrImpulse(instrument, "price"),
+                ]
+                with TemporaryDirectory() as tmpdir:
+                    output_path = Path(tmpdir) / "samples.csv"
+                    spec = SignalSamplingSpec(
+                        signals=fields,
+                        output_signals=fields,
+                        samplers=[
+                            BookSampler(instrument=instrument, intra_packet=True),
+                            TradeSampler(instrument=instrument, intra_packet=True),
+                        ],
+                        start_ts="2026-11-23T14:45:00 GMT",
+                        end_ts="2026-11-23T14:45:05 GMT",
+                        output_path=str(output_path),
+                        output_format="csv",
+                    )
+
+                    SignalSampling.run(
+                        spec,
+                        env={"MARKET_DATA_ROOT": self.FIXTURES / "market_data"},
+                    )
+
+                    produced = output_path.read_text()
+                    self.assertGreaterEqual(len(produced.splitlines()), 201)
+                    self.assert_matches_fixture(produced, fixture_stem)
+
     def test_bybit_mon_bbo_csv_signal_sampling_uses_rust_engine(self) -> None:
         cases = [
             ("BYBIT.MONUSDT", "bybit_spot_monusdt_bbo_2026-06-04_145100_145102"),

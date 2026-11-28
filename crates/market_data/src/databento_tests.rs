@@ -5,7 +5,7 @@ use crate::test_env::{
 use algo_mm_venues::databento::MarketDefinition;
 use databento::dbn::{
     ErrorCode, ErrorMsg, Metadata, RecordRef, SymbolMappingMsg,
-    encode::{EncodeRecord, dbn::Encoder},
+    encode::{DbnEncodable, EncodeRecord, dbn::Encoder},
 };
 use serde_json::{Value as JsonValue, json};
 use std::path::Path;
@@ -122,7 +122,7 @@ fn the_recorded_instruments_file_lists_raw_symbols_once() {
 }
 
 /// A DBN body of `records` for `schema`, as the historical API answers.
-fn dbn_body(schema: DbnSchema, records: &[Mbp1Msg]) -> Vec<u8> {
+fn dbn_body<R: DbnEncodable>(schema: DbnSchema, records: &[R]) -> Vec<u8> {
     let metadata = Metadata::builder()
         .dataset("EQUS.MINI")
         .schema(Some(schema))
@@ -139,9 +139,18 @@ fn dbn_body(schema: DbnSchema, records: &[Mbp1Msg]) -> Vec<u8> {
     body
 }
 
-/// A historical API answering every MBP-1 request with `book` and every
+/// The one top of book a fake historical API serves, in the schema its
+/// dataset offers.
+#[derive(Clone)]
+enum Book {
+    Mbp1(Mbp1Msg),
+    Cmbp1(Cmbp1Msg),
+}
+
+/// A historical API answering a request for its book's schema with the book,
+/// a request for the other book schema with Databento's refusal, and every
 /// trades request with nothing. Returns its URL.
-async fn fake_historical(book: Mbp1Msg) -> String {
+async fn fake_historical(book: Book) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -154,13 +163,26 @@ async fn fake_historical(book: Mbp1Msg) -> String {
                     let Some(body) = next_form(&mut stream, &mut buffer).await else {
                         return;
                     };
-                    let response = if body.contains("schema=mbp-1") {
-                        dbn_body(DbnSchema::Mbp1, std::slice::from_ref(&book))
-                    } else {
-                        dbn_body(DbnSchema::Trades, &[])
+                    let response = match (
+                        &book,
+                        body.contains("schema=mbp-1"),
+                        body.contains("schema=cmbp-1"),
+                    ) {
+                        (Book::Mbp1(book), true, _) => {
+                            Ok(dbn_body(DbnSchema::Mbp1, std::slice::from_ref(book)))
+                        }
+                        (Book::Cmbp1(book), _, true) => {
+                            Ok(dbn_body(DbnSchema::Cmbp1, std::slice::from_ref(book)))
+                        }
+                        (_, false, false) => Ok(dbn_body::<TradeMsg>(DbnSchema::Trades, &[])),
+                        _ => Err(br#"{"detail":{"case":"dataset_schema_not_supported"}}"#.to_vec()),
+                    };
+                    let (status, response) = match response {
+                        Ok(body) => ("200 OK", body),
+                        Err(body) => ("422 Unprocessable Entity", body),
                     };
                     let head = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/octet-stream\r\n\
+                        "HTTP/1.1 {status}\r\ncontent-type: application/octet-stream\r\n\
                          content-length: {}\r\n\r\n",
                         response.len()
                     );
@@ -214,7 +236,7 @@ fn a_backfill_carries_the_definition_and_replays_by_it() {
     book.levels[0].bid_sz = 300;
     book.levels[0].ask_px = 101_750_000_000;
     book.levels[0].ask_sz = 200;
-    let historical_url = runtime.block_on(fake_historical(book));
+    let historical_url = runtime.block_on(fake_historical(Book::Mbp1(book)));
     let start = (now - 120_000_000_000).to_string();
     let end = (now - 60_000_000_000).to_string();
     with_symbols(
@@ -244,6 +266,67 @@ fn a_backfill_carries_the_definition_and_replays_by_it() {
             let packets = replay_recent(&market_data, "DB.EQUSM.AAPL").unwrap();
             assert_eq!(packets.len(), 1, "the one book");
             let error = replay_recent(&market_data, "DB.EQUSM.NOPE").unwrap_err();
+            assert!(
+                format!("{error:#}").contains("no Databento market recorded under"),
+                "{error:#}"
+            );
+        },
+    );
+}
+
+/// Nasdaq Basic offers its top of book only as `cmbp-1`: a backfill asks for
+/// that, records it as every other dataset's book, and names the market in
+/// the dataset's namespace, beside the same symbol from EQUS.MINI.
+#[test]
+fn a_nasdaq_basic_backfill_records_its_consolidated_book() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now = now_timestamp_ns().unwrap();
+    let ts = u64::try_from(now - 90_000_000_000).unwrap();
+    let mut book = Cmbp1Msg::default_for_schema(DbnSchema::Cmbp1);
+    book.hd.ts_event = ts;
+    book.ts_recv = ts;
+    book.hd.instrument_id = 7;
+    book.hd.publisher_id = 93;
+    book.action = b'A' as std::ffi::c_char;
+    book.side = b'B' as std::ffi::c_char;
+    book.price = 87_510_000_000;
+    book.size = 16;
+    book.levels[0].bid_px = 87_510_000_000;
+    book.levels[0].bid_sz = 16;
+    book.levels[0].bid_pb = 81;
+    book.levels[0].ask_px = 87_530_000_000;
+    book.levels[0].ask_sz = 100;
+    book.levels[0].ask_pb = 81;
+    let historical_url = runtime.block_on(fake_historical(Book::Cmbp1(book)));
+    let start = (now - 120_000_000_000).to_string();
+    let end = (now - 60_000_000_000).to_string();
+    with_symbols(
+        "databento_backfill_xnas_basic",
+        &[json!({"raw_symbol": "ANT"})],
+        &[
+            ("DATABENTO_DATASET", Some("XNAS.BASIC")),
+            ("DATABENTO_API_KEY", Some("db-test")),
+            ("DATABENTO_HISTORICAL_URL", Some(historical_url.as_str())),
+            ("WRITE_START_NS", Some(start.as_str())),
+            ("WRITE_END_NS", Some(end.as_str())),
+            ("DATABENTO_BACKFILL_CHUNK_SECONDS", None),
+            ("BACKFILL_CHUNK_SECONDS", None),
+            ("DATABENTO_BACKFILL_REQUEST_PAD_SECONDS", None),
+            ("BACKFILL_REQUEST_PAD_SECONDS", None),
+        ],
+        |root| {
+            runtime.block_on(run_backfill_from_env()).unwrap();
+            let market_data = root.join("market_data");
+            let files = segment_files(&market_data.join("db/xnasb/events/ANT"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let definition: MarketDefinition = segment_definition(&files[0]);
+            assert_eq!(definition.instrument, "DB.XNASB.ANT");
+            assert_eq!(definition.dataset, "XNAS.BASIC");
+            assert_eq!(segment_rows(&files[0]), 1, "the one book");
+
+            let packets = replay_recent(&market_data, "DB.XNASB.ANT").unwrap();
+            assert_eq!(packets.len(), 1, "the one book");
+            let error = replay_recent(&market_data, "DB.EQUSM.ANT").unwrap_err();
             assert!(
                 format!("{error:#}").contains("no Databento market recorded under"),
                 "{error:#}"

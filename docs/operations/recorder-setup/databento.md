@@ -3,8 +3,17 @@
 Recording US equity data from Databento. Shared settings are in
 [Live Recording Setup](README.md).
 
-The recorder subscribes to `MBP-1` for top-of-book updates and `Trades` for
-public trade prints. Set `DATABENTO_API_KEY` in the recorder environment.
+The recorder subscribes to the dataset's top of book and `Trades` for public
+trade prints. Set `DATABENTO_API_KEY` in the recorder environment.
+
+| Dataset | Namespace | Top of book | Trades |
+| --- | --- | --- | --- |
+| `EQUS.MINI` | `EQUSM` | `MBP-1`: a composite of the smaller venues licensed for it; not Nasdaq or NYSE | Its venues' prints, anonymized |
+| `XNAS.BASIC` | `XNASB` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq, PSX, and Texas, plus the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83), which can print well away from the book |
+
+Both are recorded into the same Avro schema. `CMBP-1` has no sequence number
+or order counts, so those are recorded as absent and zero. Every row keeps its
+`publisherId`, so a reader can tell the TRF prints apart.
 
 ## Recorded instruments
 

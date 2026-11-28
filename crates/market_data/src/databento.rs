@@ -13,8 +13,8 @@ use config::{BackfillConfig, Config, MarketConfig, SymbolCheck, normalize_raw_sy
 use databento::{
     LiveClient,
     dbn::{
-        Action as DbnAction, Mbp1Msg, PitSymbolMap, SType, Schema as DbnSchema, Side as DbnSide,
-        TradeMsg,
+        Action as DbnAction, Cmbp1Msg, Mbp1Msg, PitSymbolMap, SType, Schema as DbnSchema,
+        Side as DbnSide, TradeMsg,
         decode::{DbnDecoder, DecodeRecord},
     },
     live::Subscription,
@@ -27,6 +27,16 @@ mod config;
 
 /// How long after the live session starts every raw symbol must be mapped.
 const SYMBOL_MAPPING_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The schema carrying `dataset`'s best bid and ask. Nasdaq Basic offers
+/// only the consolidated `cmbp-1`, whose quotes are Nasdaq's own; the
+/// others offer `mbp-1`.
+fn book_schema(dataset: &str) -> DbnSchema {
+    match dataset {
+        "XNAS.BASIC" => DbnSchema::Cmbp1,
+        _ => DbnSchema::Mbp1,
+    }
+}
 
 /// The dataset whose live sessions map no symbols when started in
 /// [`closed_until`]'s window.
@@ -155,12 +165,17 @@ impl App {
             .subscribe(
                 Subscription::builder()
                     .symbols(symbols.clone())
-                    .schema(DbnSchema::Mbp1)
+                    .schema(book_schema(&self.config.dataset))
                     .stype_in(SType::RawSymbol)
                     .build(),
             )
             .await
-            .context("failed to subscribe Databento MBP-1")?;
+            .with_context(|| {
+                format!(
+                    "failed to subscribe Databento {}",
+                    book_schema(&self.config.dataset)
+                )
+            })?;
         client
             .subscribe(
                 Subscription::builder()
@@ -214,6 +229,8 @@ impl App {
                     };
                     if let Some(mbp1) = record.get::<Mbp1Msg>() {
                         self.handle_mbp1(&symbol_map, mbp1)?;
+                    } else if let Some(cmbp1) = record.get::<Cmbp1Msg>() {
+                        self.handle_cmbp1(&symbol_map, cmbp1)?;
                     } else if let Some(trade) = record.get::<TradeMsg>() {
                         self.handle_trade(&symbol_map, trade)?;
                     } else {
@@ -235,6 +252,14 @@ impl App {
             return Ok(());
         };
         market.append_event(DatabentoEvent::from_mbp1(&raw_symbol, msg)?)
+    }
+
+    fn handle_cmbp1(&mut self, symbol_map: &PitSymbolMap, msg: &Cmbp1Msg) -> Result<()> {
+        let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
+        let Some(market) = self.markets.get_mut(&raw_symbol) else {
+            return Ok(());
+        };
+        market.append_event(DatabentoEvent::from_cmbp1(&raw_symbol, msg)?)
     }
 
     fn handle_trade(&mut self, symbol_map: &PitSymbolMap, msg: &TradeMsg) -> Result<()> {
@@ -348,7 +373,7 @@ impl BackfillApp {
             self.fetch_schema_events(
                 client,
                 market,
-                DbnSchema::Mbp1,
+                book_schema(&self.config.dataset),
                 chunk_start_ns,
                 chunk_end_ns
             ),
@@ -424,6 +449,17 @@ impl BackfillApp {
                     .context("failed to decode Databento MBP-1 record")?
                 {
                     let event = DatabentoEvent::from_mbp1(&market.raw_symbol, msg)?;
+                    if event.ts_event_ns >= chunk_start_ns && event.ts_event_ns < chunk_end_ns {
+                        events.push(event);
+                    }
+                }
+            }
+            DbnSchema::Cmbp1 => {
+                while let Some(msg) = decoder
+                    .decode_record::<Cmbp1Msg>()
+                    .context("failed to decode Databento CMBP-1 record")?
+                {
+                    let event = DatabentoEvent::from_cmbp1(&market.raw_symbol, msg)?;
                     if event.ts_event_ns >= chunk_start_ns && event.ts_event_ns < chunk_end_ns {
                         events.push(event);
                     }
@@ -560,6 +596,33 @@ impl DatabentoEvent {
                 ask_price: level.ask_px_f64(),
                 ask_size: f64::from(level.ask_sz),
                 ask_count: i32::try_from(level.ask_ct).context("ask count exceeds i32")?,
+            },
+        })
+    }
+
+    /// A consolidated top of book. It has no sequence number and no order
+    /// counts, which are recorded as absent and zero; the venue holding each
+    /// side (`bid_pb`, `ask_pb`) is not recorded.
+    fn from_cmbp1(raw_symbol: &str, msg: &Cmbp1Msg) -> Result<Self> {
+        let level = &msg.levels[0];
+        Ok(Self {
+            ts_event_ns: ns_u64_to_i64(msg.hd.ts_event, "ts_event")?,
+            ts_recv_ns: ns_u64_to_i64(msg.ts_recv, "ts_recv")?,
+            publisher_id: i32::from(msg.hd.publisher_id),
+            instrument_id: i64::from(msg.hd.instrument_id),
+            raw_symbol: raw_symbol.to_string(),
+            source_sequence: None,
+            payload: DatabentoPayload::Bbo {
+                action: dbn_action_code(msg.action()?),
+                side: side_from_dbn(msg.side()?),
+                event_price: msg.price_f64(),
+                event_size: f64::from(msg.size),
+                bid_price: level.bid_px_f64(),
+                bid_size: f64::from(level.bid_sz),
+                bid_count: 0,
+                ask_price: level.ask_px_f64(),
+                ask_size: f64::from(level.ask_sz),
+                ask_count: 0,
             },
         })
     }

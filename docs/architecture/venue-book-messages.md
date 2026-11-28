@@ -43,7 +43,7 @@ message" does not mean "whole book"; see
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
-| Databento | `MBP-1` and `Trades` | A venue snapshot of the best bid and ask, every time | Every book message | Not measured | One |
+| Databento | `MBP-1` (EQUS.MINI) or `CMBP-1` (XNAS.BASIC), and `Trades` | A venue snapshot of the best bid and ask, every time | Every book message | Not measured | One |
 | HelloTrade | `orderbook` and `trades` | A venue snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
 | Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. `bbo` reaches listeners as a status message with no prices | Every book message | About 4 on ETH, 2 on MON | Several |
 | Binance | `<symbol>@depth@100ms` and `<symbol>@trade`, with a REST depth snapshot (`<symbol>@depth20@100ms` with `book_stream: partial`, and before the diff stream) | Level deltas against the REST snapshot; the recorder adds an image of its whole book every minute (the partial stream: a venue snapshot of the top 20 levels a side, every time) | On start, after a lost diff, and every minute (partial: every book message) | At most 10; about 9 on ETH perp, 3 on MON perp, measured on the partial stream | One |

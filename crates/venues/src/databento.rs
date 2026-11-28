@@ -49,10 +49,17 @@ pub struct Dataset {
 /// Every dataset a recorder may record. Add one only after checking against
 /// Databento's catalogue that it is a US equity dataset, whose sizes are
 /// shares, and give it a namespace no other dataset has: a test refuses two.
-pub const DATASETS: &[Dataset] = &[Dataset {
-    name: "EQUS.MINI",
-    namespace: "EQUSM",
-}];
+pub const DATASETS: &[Dataset] = &[
+    Dataset {
+        name: "EQUS.MINI",
+        namespace: "EQUSM",
+    },
+    // Nasdaq Basic: Nasdaq's own best bid and ask, as `cmbp-1`.
+    Dataset {
+        name: "XNAS.BASIC",
+        namespace: "XNASB",
+    },
+];
 
 /// The dataset named `name`, if a recorder may record it.
 pub fn dataset(name: &str) -> Option<&'static Dataset> {
@@ -197,7 +204,7 @@ mod tests {
                 .iter()
                 .map(|dataset| (dataset.name, dataset.namespace))
                 .collect::<Vec<_>>(),
-            vec![("EQUS.MINI", "EQUSM")]
+            vec![("EQUS.MINI", "EQUSM"), ("XNAS.BASIC", "XNASB")]
         );
     }
 
@@ -219,6 +226,18 @@ mod tests {
             }
         );
         assert_eq!(definition.symbol(), "EQUSM.BRKB");
+    }
+
+    #[test]
+    fn a_symbol_in_two_datasets_is_two_instruments() {
+        assert_eq!(
+            instruments(&["ANT"], "XNAS.BASIC").unwrap(),
+            vec!["DB.XNASB.ANT".to_owned()]
+        );
+        assert_eq!(
+            dataset_for_namespace("XNASB").map(archive_namespace_dir),
+            Some("xnasb".to_owned())
+        );
     }
 
     #[test]
