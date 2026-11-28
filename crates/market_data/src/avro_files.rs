@@ -8,6 +8,7 @@ use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     process,
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -286,14 +287,7 @@ pub fn write_segment_spool_event(
 ) -> Result<()> {
     fs::create_dir_all(spool_root)
         .with_context(|| format!("failed to create segment spool {}", spool_root.display()))?;
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .context("system clock is before the Unix epoch")?;
-    let basename = format!(
-        "segment-{start_ns}-{stop_ns}-{}-{}.json",
-        process::id(),
-        now.as_nanos()
-    );
+    let basename = format!("segment-{start_ns}-{stop_ns}-{}.json", spool_event_id()?);
     let tmp_path = spool_root.join(format!(".{basename}.tmp"));
     let event_path = spool_root.join(basename);
     let payload = json!({
@@ -331,6 +325,27 @@ pub fn write_segment_spool_event(
         )
     })?;
     Ok(())
+}
+
+/// What makes a spool event's name unique: the process, the time, and a
+/// count of the events this process has named.
+///
+/// The time alone is not enough. A recorder finalizes each market's segment
+/// on that market's writer thread, and at a window boundary they all finalize
+/// at once with the same window start and stop. Two threads can read the same
+/// nanosecond; the second then truncates the first's temporary file, and the
+/// first's rename finds nothing and stops the recorder.
+pub(crate) fn spool_event_id() -> Result<String> {
+    static EVENTS_NAMED: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .context("system clock is before the Unix epoch")?;
+    Ok(format!(
+        "{}-{}-{}",
+        process::id(),
+        now.as_nanos(),
+        EVENTS_NAMED.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
 pub fn find_avro_file_by_start(active_path: &Path, start_ns: i64) -> Result<Option<PathBuf>> {
@@ -731,6 +746,30 @@ mod tests {
             live_segment_end_for(10 * 60 * 1_000_000_000, Some(FIVE_MIN_NS)),
             15 * 60 * 1_000_000_000
         );
+    }
+
+    /// A recorder's writer threads finalize together at each window boundary,
+    /// every segment with the same start and stop. Each announcement must
+    /// land, even when two threads read the same nanosecond.
+    #[test]
+    fn writer_threads_finalizing_one_window_each_announce_their_segment() {
+        let spool = unique_temp_dir("algo-mm-spool-threads");
+        let (threads, per_thread) = (9, 500);
+        let barrier = std::sync::Barrier::new(threads);
+        std::thread::scope(|scope| {
+            for thread in 0..threads {
+                let (spool, barrier) = (&spool, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    for event in 0..per_thread {
+                        let segment = PathBuf::from(format!("/data/{thread}/{event}.avro"));
+                        write_segment_spool_event(spool, &segment, 900, 1800).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(&spool).unwrap().count(), threads * per_thread);
+        fs::remove_dir_all(spool).unwrap();
     }
 
     #[test]

@@ -252,18 +252,14 @@ fn write_diagnostic_event<K: std::fmt::Display>(
     summary: &DiagnosticSummary<K>,
 ) -> anyhow::Result<()> {
     use anyhow::Context;
-    use std::{fs, io::Write, path::PathBuf, process, time::UNIX_EPOCH};
+    use std::{fs, io::Write, path::PathBuf};
 
     let spool_root = PathBuf::from(spool_root);
     fs::create_dir_all(&spool_root)
         .with_context(|| format!("failed to create diagnostic spool {}", spool_root.display()))?;
-    let now = std::time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .context("system clock is before the Unix epoch")?;
     let basename = format!(
-        "diagnostic-{exchange}-{kind}-{}-{}.json",
-        process::id(),
-        now.as_nanos()
+        "diagnostic-{exchange}-{kind}-{}.json",
+        crate::avro_files::spool_event_id()?
     );
     let tmp_path = spool_root.join(format!(".{basename}.tmp"));
     let event_path = spool_root.join(&basename);
