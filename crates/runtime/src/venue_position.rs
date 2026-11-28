@@ -7,7 +7,8 @@
 //! startup cancels have left nothing resting, so no fill can move it before
 //! the first quote, and the strategy starts from it:
 //!
-//! - a perpetual (Perpl, HelloTrade, Hyperliquid) from the account's position;
+//! - a perpetual (Perpl, HelloTrade, Hyperliquid, Lighter) from the account's
+//!   position;
 //! - a spot venue (KURU2, Crystal) from its base balance minus the venue's
 //!   `target_base_quantity`, the balance it holds when flat. A fill moves the
 //!   base balance by exactly its size, so a restart resumes the last run's
@@ -27,9 +28,10 @@ pub fn venue_starting_positions(
     config: &VenueConfig,
 ) -> Result<BTreeMap<InstrumentId, f64>, String> {
     let read = match config {
-        VenueConfig::Perpl(_) | VenueConfig::HelloTrade(_) | VenueConfig::Hyperliquid(_) => {
-            AccountRead::Position
-        }
+        VenueConfig::Perpl(_)
+        | VenueConfig::HelloTrade(_)
+        | VenueConfig::Hyperliquid(_)
+        | VenueConfig::Lighter(_) => AccountRead::Position,
         VenueConfig::Kuru2(_) | VenueConfig::Crystal(_) => {
             AccountRead::BaseBalance(config.target_base_quantity().ok_or(
                 "venue.target_base_quantity is required to trade spot live: set it to the base \
@@ -51,8 +53,14 @@ pub fn venue_starting_positions(
 }
 
 /// The account whose balances and position the strategy reads: the signing
-/// key's own, or on Hyperliquid the account an API wallet signs for.
+/// key's own, on Hyperliquid the account an API wallet signs for, and on
+/// Lighter the configured account index, once its API key is in the
+/// environment.
 pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
+    if let VenueConfig::Lighter(venue) = config {
+        strategy_key::from_env_named(config.private_key_env())?;
+        return crate::lighter::lighter_account(venue);
+    }
     let key_address = strategy_key::from_env_named(config.private_key_env())
         .and_then(|key| strategy_key::address(&key))?;
     Ok(match config {

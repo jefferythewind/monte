@@ -4708,6 +4708,27 @@ mod tests {
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
 
+    /// Nor a connection to Lighter or a key.
+    #[test]
+    fn lighter_config_validates_and_dry_runs_offline() {
+        let dir = test_dir("lighter-dry-run");
+        let config = r#"{
+              "strategy_id": "Strategy:lighter",
+              "venue": {
+                "type": "Lighter",
+                "instrument": "LIGHTER.MONUSDCP",
+                "tick_size": 0.00001,
+                "market_index": 91,
+                "account_index": 12345,
+                "api_key_index": 4,
+                "max_order_quantity": 5000,
+                "max_order_quote_notional": 100
+              }
+            }"#;
+        let strategy = strategy_json().replace("KURU2.XAUT0USDC", "LIGHTER.MONUSDCP");
+        assert_validates_and_dry_runs_offline(&dir, config, &strategy);
+    }
+
     fn assert_validates_and_dry_runs_offline(
         dir: &std::path::Path,
         runtime_json: &str,

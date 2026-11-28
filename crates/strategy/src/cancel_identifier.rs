@@ -7,8 +7,8 @@ use algo_mm_execution::CancelOrderIdentifier;
 /// (`algo_mm_core::venue_capabilities`). The live runtime and strategy
 /// simulation both read it, so a simulated order waits for its ack exactly
 /// when a live order on its venue does: Kuru, KURU2, and Perpl cancel by an ID
-/// only the ack provides; Crystal, HelloTrade, and Hyperliquid by one the
-/// adapter assigns before sending.
+/// only the ack provides; Crystal, HelloTrade, Hyperliquid, and Lighter by one
+/// the adapter assigns before sending.
 pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderIdentifier {
     let venue = match exchange {
         SourceExchange::Binance => "BINANCE",
@@ -59,6 +59,7 @@ mod tests {
             "CRYSTAL.MONUSDC",
             "HELLOTRADE.BTCUSD",
             "HYPERLIQUID.MONUSDCP",
+            "LIGHTER.MONUSDCP",
             "BINANCE.MONUSDTP",
             "MONUSDC",
         ] {

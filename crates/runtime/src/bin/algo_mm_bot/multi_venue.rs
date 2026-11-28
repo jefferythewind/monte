@@ -468,7 +468,8 @@ pub(super) fn live_runtime(
             VenueConfig::Crystal(_)
             | VenueConfig::Perpl(_)
             | VenueConfig::HelloTrade(_)
-            | VenueConfig::Hyperliquid(_) => {
+            | VenueConfig::Hyperliquid(_)
+            | VenueConfig::Lighter(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;
                 (LiveVenueSlot::Worker(Box::new(venue)), rules, grace)
             }

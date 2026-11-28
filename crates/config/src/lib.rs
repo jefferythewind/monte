@@ -186,9 +186,9 @@ pub enum KeyUse {
     /// the trading wallet, and sends no transaction: KURU2 through Relay. Its
     /// account nonce never moves.
     RelayIntents,
-    /// Signs for an off-chain venue (HelloTrade, Hyperliquid), whose signing
-    /// nonces are not checked against the others; it shares its key with
-    /// nothing.
+    /// Signs for an off-chain venue (HelloTrade, Hyperliquid, Lighter), whose
+    /// signing nonces are not checked against the others; it shares its key
+    /// with nothing.
     Unshared,
 }
 
@@ -216,6 +216,7 @@ pub enum VenueConfig {
     Crystal(CrystalVenueConfig),
     HelloTrade(HelloTradeVenueConfig),
     Hyperliquid(HyperliquidVenueConfig),
+    Lighter(LighterVenueConfig),
     Perpl(PerplVenueConfig),
 }
 
@@ -255,6 +256,11 @@ impl<'de> Deserialize<'de> for VenueConfig {
                 let config = serde_json::from_value(Value::Object(object.clone()))
                     .map_err(de::Error::custom)?;
                 Ok(Self::Hyperliquid(config))
+            }
+            "Lighter" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Lighter(config))
             }
             "Perpl" => {
                 let config = serde_json::from_value(Value::Object(object.clone()))
@@ -305,6 +311,7 @@ impl VenueConfig {
             Self::Crystal(_) => "Crystal",
             Self::HelloTrade(_) => "HelloTrade",
             Self::Hyperliquid(_) => "Hyperliquid",
+            Self::Lighter(_) => "Lighter",
             Self::Perpl(_) => "Perpl",
         }
     }
@@ -315,6 +322,7 @@ impl VenueConfig {
             Self::Crystal(config) => config.instrument.as_ref(),
             Self::HelloTrade(config) => config.instrument.as_ref(),
             Self::Hyperliquid(config) => config.instrument.as_ref(),
+            Self::Lighter(config) => config.instrument.as_ref(),
             Self::Perpl(config) => config.instrument.as_ref(),
         }
     }
@@ -326,7 +334,7 @@ impl VenueConfig {
         match self {
             Self::Kuru2(venue) => venue.target_base_quantity,
             Self::Crystal(venue) => venue.target_base_quantity,
-            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
+            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) | Self::Perpl(_) => None,
         }
     }
 
@@ -347,7 +355,7 @@ impl VenueConfig {
                 _ => KeyUse::RelayIntents,
             },
             Self::Crystal(_) | Self::Perpl(_) => KeyUse::AccountNonce,
-            Self::HelloTrade(_) | Self::Hyperliquid(_) => KeyUse::Unshared,
+            Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Lighter(_) => KeyUse::Unshared,
         }
     }
 
@@ -358,6 +366,7 @@ impl VenueConfig {
             Self::Crystal(config) => config.private_key_env.as_deref(),
             Self::HelloTrade(config) => config.private_key_env.as_deref(),
             Self::Hyperliquid(config) => config.private_key_env.as_deref(),
+            Self::Lighter(config) => config.private_key_env.as_deref(),
             Self::Perpl(config) => config.private_key_env.as_deref(),
         }
     }
@@ -368,6 +377,7 @@ impl VenueConfig {
             Self::Crystal(config) => config.tick_size,
             Self::HelloTrade(config) => config.tick_size,
             Self::Hyperliquid(config) => config.tick_size,
+            Self::Lighter(config) => config.tick_size,
             Self::Perpl(config) => config.tick_size,
         }
     }
@@ -375,35 +385,66 @@ impl VenueConfig {
     pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru2(config) => Some(config),
-            Self::Crystal(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
+            Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Lighter(_)
+            | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru2(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Lighter(_)
+            | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_perpl(&self) -> Option<&PerplVenueConfig> {
         match self {
             Self::Perpl(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Hyperliquid(_) => None,
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Lighter(_) => None,
         }
     }
 
     pub fn as_hellotrade(&self) -> Option<&HelloTradeVenueConfig> {
         match self {
             Self::HelloTrade(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::Hyperliquid(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::Hyperliquid(_)
+            | Self::Lighter(_)
+            | Self::Perpl(_) => None,
+        }
+    }
+
+    pub fn as_lighter(&self) -> Option<&LighterVenueConfig> {
+        match self {
+            Self::Lighter(config) => Some(config),
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Hyperliquid(_)
+            | Self::Perpl(_) => None,
         }
     }
 
     pub fn as_hyperliquid(&self) -> Option<&HyperliquidVenueConfig> {
         match self {
             Self::Hyperliquid(config) => Some(config),
-            Self::Kuru2(_) | Self::Crystal(_) | Self::HelloTrade(_) | Self::Perpl(_) => None,
+            Self::Kuru2(_)
+            | Self::Crystal(_)
+            | Self::HelloTrade(_)
+            | Self::Lighter(_)
+            | Self::Perpl(_) => None,
         }
     }
 }
@@ -562,6 +603,57 @@ pub struct HyperliquidVenueConfig {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HyperliquidNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+/// A Lighter perp, traded with transactions an API key signs, sent over
+/// Lighter's REST API. The market's units and minimums are read from Lighter
+/// at startup, so only what it cannot say is configured here. The key is the
+/// API private key (40 bytes of hex), from `private_key_env`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LighterVenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    /// Price tick the strategy rounds to: a whole number of the market's.
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// The market's index, e.g. 91 for the MON perp. Required.
+    #[serde(default)]
+    pub market_index: Option<i64>,
+    /// The account traded (`accountsByL1Address` lists them). Required.
+    #[serde(default)]
+    pub account_index: Option<i64>,
+    /// The API key's index on the account, 4 to 254 (0 to 3 are Lighter's
+    /// apps'). Required.
+    #[serde(default)]
+    pub api_key_index: Option<u64>,
+    /// Defaults to mainnet (production).
+    #[serde(default)]
+    pub network: Option<LighterNetworkConfig>,
+    /// REST requests a minute the account may make, reads included; sends are
+    /// paced to stay under it. Defaults to 50, under a Standard account's 60.
+    #[serde(default)]
+    pub requests_per_minute: Option<u32>,
+    /// How long graceful shutdown waits for cancels to be confirmed.
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+    /// The environment variable holding this venue's API private key;
+    /// defaults to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every
+    /// venue of a strategy that trades several.
+    #[serde(default)]
+    pub private_key_env: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LighterNetworkConfig {
     #[default]
     Mainnet,
     Testnet,

@@ -7,7 +7,8 @@
 //! process holds it.
 //!
 //! A venue whose funds sit in an account other signers may trade (KURU2
-//! through Kuru Relay, Hyperliquid through API wallets) also claims that
+//! through Kuru Relay, Hyperliquid through API wallets, Lighter through API
+//! keys) also claims that
 //! account, so two strategies with different keys cannot share one balance.
 //!
 //! A strategy trading several venues may sign for two of them with one key
@@ -64,6 +65,36 @@ pub fn claim_hyperliquid_account(account: &str) -> Result<(), RuntimeBuildError>
     claim_named(&format!("hyperliquid-{account}"), |holder| {
         format!(
             "Hyperliquid account {account} is already trading under {holder}. Each strategy \
+             needs its own account; give this one a separate account or stop the other first."
+        )
+    })
+}
+
+/// Claim Lighter API key `api_key_index` of account `account_index` for this
+/// process until it exits: its transaction nonces are one sender's.
+pub fn claim_lighter_api_key(
+    account_index: i64,
+    api_key_index: u8,
+) -> Result<(), RuntimeBuildError> {
+    claim_named(
+        &format!("lighter-{account_index}-key-{api_key_index}"),
+        |holder| {
+            format!(
+                "Lighter API key {api_key_index} of account {account_index} is already trading \
+                 under {holder}. Each strategy needs its own API key; give this one another \
+                 key or stop the other first."
+            )
+        },
+    )
+}
+
+/// Claim Lighter account `account_index` for this process until it exits.
+/// An account can hold many API keys, so the key's claim alone would let two
+/// strategies trade one account.
+pub fn claim_lighter_account(account_index: i64) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("lighter-{account_index}"), |holder| {
+        format!(
+            "Lighter account {account_index} is already trading under {holder}. Each strategy \
              needs its own account; give this one a separate account or stop the other first."
         )
     })

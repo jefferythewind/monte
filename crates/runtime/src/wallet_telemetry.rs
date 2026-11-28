@@ -102,6 +102,7 @@ impl WalletMonitor {
             VenueConfig::Perpl(v) => v.instrument.clone(),
             VenueConfig::HelloTrade(v) => v.instrument.clone(),
             VenueConfig::Hyperliquid(v) => v.instrument.clone(),
+            VenueConfig::Lighter(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -219,10 +220,21 @@ pub(crate) fn balance_reader(
             info_url: crate::hyperliquid::hyperliquid_network(v).info_url(),
             coin: v.native_id.clone().ok_or("Missing Hyperliquid coin")?,
         },
+        VenueConfig::Lighter(v) => BalanceSource::Lighter {
+            rest_url: crate::lighter::lighter_network(v).rest_url.into(),
+            market_index: v.market_index.ok_or("Missing Lighter market")?,
+            instrument: v
+                .instrument
+                .as_ref()
+                .map(|instrument| instrument.to_string())
+                .ok_or("Missing instrument")?,
+        },
     };
     let rpc_url = if matches!(
         source,
-        BalanceSource::HelloTrade { .. } | BalanceSource::Hyperliquid { .. }
+        BalanceSource::HelloTrade { .. }
+            | BalanceSource::Hyperliquid { .. }
+            | BalanceSource::Lighter { .. }
     ) {
         None
     } else {

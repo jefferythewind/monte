@@ -1592,6 +1592,91 @@ fn hyperliquid_venue_trades_one_main_dex_perp() {
     );
 }
 
+/// The valid runtime JSON trading Lighter instead of Kuru, with `venue` as
+/// the body of the venue object.
+fn lighter_runtime_json(venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            DEFAULT_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Lighter\",\n{venue}\n  }}"),
+        )
+        .replace("KURU2.MONUSDC", "LIGHTER.MONUSDCP")
+}
+
+const LIGHTER_VENUE: &str = r#"    "instrument": "LIGHTER.MONUSDCP",
+    "tick_size": 0.00001,
+    "market_index": 91,
+    "account_index": 12345,
+    "api_key_index": 4,
+    "max_order_quantity": 5000"#;
+
+#[test]
+fn parses_lighter_venue() {
+    let config = RuntimeConfig::from_json(&lighter_runtime_json(LIGHTER_VENUE)).unwrap();
+    assert_eq!(config.venues[0].venue_type(), "Lighter");
+    assert_eq!(
+        config.venues[0].instrument(),
+        Some(&InstrumentId::from("LIGHTER.MONUSDCP"))
+    );
+    assert_eq!(config.venues[0].tick_size(), Some(0.00001));
+    assert_eq!(config.venues[0].target_base_quantity(), None);
+    assert_eq!(config.venues[0].key_use(), KeyUse::Unshared);
+    let venue = config.venues[0].as_lighter().unwrap();
+    assert_eq!(venue.market_index, Some(91));
+    assert_eq!(venue.account_index, Some(12345));
+    assert_eq!(venue.api_key_index, Some(4));
+    assert_eq!(venue.network, None);
+    assert_eq!(venue.requests_per_minute, None);
+
+    let venue = format!(
+        "{LIGHTER_VENUE},\n    \"network\": \"testnet\",\n    \"requests_per_minute\": 4000"
+    );
+    let config = RuntimeConfig::from_json(&lighter_runtime_json(&venue)).unwrap();
+    let venue = config.venues[0].as_lighter().unwrap();
+    assert_eq!(venue.network, Some(LighterNetworkConfig::Testnet));
+    assert_eq!(venue.requests_per_minute, Some(4000));
+}
+
+#[test]
+fn lighter_venue_names_its_market_account_and_key() {
+    for (venue, expected) in [
+        (
+            LIGHTER_VENUE.replace("    \"market_index\": 91,\n", ""),
+            "venue.market_index: missing integer field",
+        ),
+        (
+            LIGHTER_VENUE.replace("    \"account_index\": 12345,\n", ""),
+            "venue.account_index: missing integer field",
+        ),
+        (
+            LIGHTER_VENUE.replace("\"api_key_index\": 4", "\"api_key_index\": 2"),
+            "venue.api_key_index: must be from 4 to 254",
+        ),
+        (
+            LIGHTER_VENUE.replace("\"api_key_index\": 4", "\"api_key_index\": 255"),
+            "venue.api_key_index: must be from 4 to 254",
+        ),
+        (
+            LIGHTER_VENUE.replace("LIGHTER.MONUSDCP", "OTHER.MONUSDCP"),
+            "venue.instrument: Lighter instruments start with LIGHTER.",
+        ),
+        (
+            format!("{LIGHTER_VENUE},\n    \"requests_per_minute\": 0"),
+            "venue.requests_per_minute: must be positive",
+        ),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&lighter_runtime_json(&venue)),
+            expected,
+        );
+    }
+    let venue = format!("{LIGHTER_VENUE},\n    \"maker_fee_bps\": 0");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&lighter_runtime_json(&venue)),
+        "venue.maker_fee_bps: Lighter fills report their own fee, so it is not configurable",
+    );
+}
+
 /// Fees are configurable only where fills do not report them: elsewhere a
 /// fee setting would change nothing, and whoever set it would think it did.
 #[test]

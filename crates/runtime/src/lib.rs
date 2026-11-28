@@ -23,6 +23,7 @@ use algo_mm_venues::kuru::{
 pub mod crystal;
 pub mod hellotrade;
 pub mod hyperliquid;
+pub mod lighter;
 mod onchain;
 pub mod order_rules;
 pub mod output_access;
@@ -328,6 +329,7 @@ fn cancel_identifier_for_venue(venue: &VenueConfig) -> CancelOrderIdentifier {
         VenueConfig::Crystal(_) => SourceExchange::Crystal,
         VenueConfig::HelloTrade(_) => SourceExchange::HelloTrade,
         VenueConfig::Hyperliquid(_) => SourceExchange::Hyperliquid,
+        VenueConfig::Lighter(_) => SourceExchange::Lighter,
     })
 }
 

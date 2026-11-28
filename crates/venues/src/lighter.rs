@@ -11,8 +11,15 @@
 //!
 //! Every market already recorded is named by it, which a test pins.
 
+mod live;
+#[cfg(test)]
+mod order_entry_tests;
+mod orders;
 mod signing;
 mod tx;
+mod units;
+
+pub use live::{LighterLiveConfig, connect_lighter_live_venue};
 
 use serde::{Deserialize, Serialize};
 
@@ -191,6 +198,25 @@ pub async fn fetch_definitions(
     let url = format!("{}/api/v1/orderBooks", rest_url.trim_end_matches('/'));
     let books: OrderBooks = crate::market_rest::get_json(http, "Lighter", &url).await?;
     resolve(market_indexes, &books)
+}
+
+/// The definition of market `market_index` from `orderBooks` at `rest_url`,
+/// blocking: for live startup, before the venue's worker runs.
+pub fn fetch_definition_blocking(
+    rest_url: &str,
+    market_index: i64,
+) -> Result<MarketDefinition, String> {
+    let url = format!("{}/api/v1/orderBooks", rest_url.trim_end_matches('/'));
+    let books: OrderBooks = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .and_then(|client| client.get(&url).send())
+        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(reqwest::blocking::Response::json)
+        .map_err(|error| format!("Lighter orderBooks: {}", error.without_url()))?;
+    resolve(&[market_index], &books)?
+        .pop()
+        .ok_or_else(|| format!("Lighter lists no market {market_index}"))
 }
 
 #[cfg(test)]

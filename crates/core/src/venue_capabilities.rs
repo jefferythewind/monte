@@ -196,6 +196,23 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             modify_pipelining: ModifyPipelining::Unordered,
             ..NO_ADAPTER
         },
+        // Orders are named by client order index, assigned before sending;
+        // cancels take it (docs.lighter.xyz, Signing Transactions: "Cancel
+        // and modify accept either your client_order_index or the
+        // exchange-assigned order_index"), and the API key's transactions run
+        // in nonce order, so a cancel can follow its order before the ack.
+        // The adapter sends no modify: `ModifyOrder` keeps the order's index
+        // rather than giving the new order its own, and on a Standard account
+        // it waits out the same 300 ms as a cancel. Resting orders need not be
+        // post-only. Each trade carries its maker or taker fee rate (in
+        // millionths), which the adapter charges. No cancel-all yet: Lighter's
+        // `CancelAllOrders` for one market is signed and checked against the
+        // reference SDK, but what it reports per order is not pinned by a live
+        // test, so shutdown cancels each order.
+        "LIGHTER" => VenueCapabilities {
+            modify: ModifySupport::Unsupported,
+            ..NO_ADAPTER
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -213,7 +230,7 @@ pub fn venue_capabilities_for_instrument(instrument: &InstrumentId) -> VenueCapa
 mod tests {
     use super::*;
 
-    /// Pins every venue with an order adapter, plus Hyperliquid.
+    /// Pins every venue with an order adapter.
     #[test]
     fn each_venue_has_its_rules() {
         let table = [
@@ -278,6 +295,16 @@ mod tests {
                 false,
             ),
             (
+                "LIGHTER",
+                true,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
+            ),
+            (
                 "BINANCE",
                 true,
                 ModifySupport::Supported,
@@ -332,6 +359,8 @@ mod tests {
         assert!(!venue_capabilities("KURU2").allows_modify(false));
         assert!(venue_capabilities("KURU2").allows_modify(true));
         assert!(!venue_capabilities("HELLOTRADE").allows_modify(true));
+        assert!(!venue_capabilities("LIGHTER").allows_modify(true));
+        assert!(venue_capabilities("LIGHTER").cancels_before_ack());
         assert!(venue_capabilities("HYPERLIQUID").allows_modify(true));
         assert!(venue_capabilities("HYPERLIQUID").pipelines_modifies());
         // Pipelining needs modifies.

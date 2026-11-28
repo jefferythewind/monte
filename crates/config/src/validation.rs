@@ -1,8 +1,9 @@
 use crate::{
     ActorConfig, ActorFields, CrystalVenueConfig, FeedConfig, FeedSettings,
     GlobalPositionProjectorConfig, HelloTradeVenueConfig, HyperliquidVenueConfig, KuruVenueConfig,
-    LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig,
-    PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
+    LighterVenueConfig, LookaheadConfig, PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams,
+    PostTradeConfig, PriceChangeMode, QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig,
+    VenueConfig,
 };
 use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
@@ -1049,7 +1050,7 @@ fn validate_separate_signing_keys(
             format!(
                 "{} all sign with {name}, and their nonces would collide; give each venue \
                  that sends its own transactions (Perpl, Crystal, Kuru2 direct) or trades \
-                 HelloTrade or Hyperliquid its own key. A Kuru2 venue through Relay may share \
+                 HelloTrade, Hyperliquid or Lighter its own key. A Kuru2 venue through Relay may share \
                  one",
                 paths.join(", ")
             ),
@@ -1068,6 +1069,7 @@ pub(crate) fn validate_venue(venue: &VenueConfig, errors: &mut Vec<ValidationErr
         VenueConfig::Crystal(config) => validate_crystal_venue(config, errors),
         VenueConfig::HelloTrade(config) => validate_hellotrade_venue(config, errors),
         VenueConfig::Hyperliquid(config) => validate_hyperliquid_venue(config, errors),
+        VenueConfig::Lighter(config) => validate_lighter_venue(config, errors),
         VenueConfig::Perpl(config) => validate_perpl_venue(config, errors),
     }
 }
@@ -1194,6 +1196,60 @@ fn validate_hyperliquid_venue(venue: &HyperliquidVenueConfig, errors: &mut Vec<V
         errors.push(ValidationError::new(
             "venue.account_address",
             "must be a 0x-prefixed 20-byte hex address",
+        ));
+    }
+    validate_nonzero_options(
+        &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
+        errors,
+    );
+    validate_order_caps(
+        venue.max_order_quantity,
+        venue.max_order_quote_notional,
+        errors,
+    );
+}
+
+fn validate_lighter_venue(venue: &LighterVenueConfig, errors: &mut Vec<ValidationError>) {
+    validate_venue_instrument(venue.instrument.as_ref(), "LIGHTER.", "Lighter", errors);
+    validate_positive_option(venue.tick_size, "venue.tick_size", errors);
+    match venue.market_index {
+        None => errors.push(ValidationError::new(
+            "venue.market_index",
+            "missing integer field",
+        )),
+        Some(index) if index < 0 => errors.push(ValidationError::new(
+            "venue.market_index",
+            "must be a market index, such as 91",
+        )),
+        Some(_) => {}
+    }
+    match venue.account_index {
+        None => errors.push(ValidationError::new(
+            "venue.account_index",
+            "missing integer field",
+        )),
+        Some(index) if index < 1 => errors.push(ValidationError::new(
+            "venue.account_index",
+            "must be the account's index, a positive integer",
+        )),
+        Some(_) => {}
+    }
+    // Lighter reserves API keys 0 to 3 for its own apps, and 255 is no key.
+    match venue.api_key_index {
+        None => errors.push(ValidationError::new(
+            "venue.api_key_index",
+            "missing integer field",
+        )),
+        Some(index) if !(4..=254).contains(&index) => errors.push(ValidationError::new(
+            "venue.api_key_index",
+            "must be from 4 to 254",
+        )),
+        Some(_) => {}
+    }
+    if venue.requests_per_minute == Some(0) {
+        errors.push(ValidationError::new(
+            "venue.requests_per_minute",
+            "must be positive",
         ));
     }
     validate_nonzero_options(

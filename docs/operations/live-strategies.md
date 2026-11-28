@@ -13,7 +13,7 @@
   `--live --max-messages 0` runs the venue's startup checks without sending an
   order.
 - **Startup cleans up and reads the account.** On KURU2, Crystal, Perpl,
-  HelloTrade, and Hyperliquid it cancels orders left resting in its market,
+  HelloTrade, Hyperliquid, and Lighter it cancels orders left resting in its market,
   then starts from
   the account's position. It refuses to start on a pending transaction, an
   order in another market (KURU2 checks only its own), or a failed position
@@ -50,7 +50,7 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, or over HelloTrade's or Hyperliquid's websocket. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's or Hyperliquid's websocket, or over Lighter's REST API. |
 
 - Both modes share the runtime config, signal graph, actor logic, post-trade
   action records, and `VenueEventLoop::process_live_packet` path; only the
@@ -58,7 +58,8 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
   `runtime.json`
-  (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, or `Hyperliquid`). A config
+  (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or `Lighter`). A
+  config
   for the retired
   KURU1 (`Kuru1`, or the older `Kuru`) is refused.
 
@@ -167,7 +168,8 @@ the same on every venue:
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru, Kuru2, Crystal, Perpl | No | Network gas price |
 
 - An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a
-  HelloTrade or Hyperliquid strategy only the key.
+  HelloTrade, Hyperliquid, or Lighter strategy only the key (on Lighter, the
+  API key's private key).
 - Fees: Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`.
   - Neither set: pay the network gas price (`eth_gasPrice`, refreshed every
     second).
@@ -228,7 +230,8 @@ the Perpl account.
   each other's nonces, which stops Perpl. KURU2 through Relay only signs
   intents, on their own nonce, and never moves the account nonce, so it may
   share a key with one of them; two Relay venues on one key would interleave
-  intent nonces. HelloTrade and Hyperliquid share their key with nothing.
+  intent nonces. HelloTrade, Hyperliquid, and Lighter share their key with
+  nothing.
   Validation applies this to `private_key_env` names (unset is
   `STRATEGY_PRIVATE_KEY`), and startup applies it to the keys they hold
   before any venue claims a wallet. Put every key in the strategy's one
@@ -294,7 +297,7 @@ the Perpl account.
 
 A run that stops without its cancels landing (say, a fatal venue error while
 the RPC is down) leaves orders on the book. Before a KURU2, Crystal, Perpl,
-HelloTrade, or Hyperliquid strategy trades, startup:
+HelloTrade, Hyperliquid, or Lighter strategy trades, startup:
 
 - cancels every order its account rests in the strategy's market;
 - reads the account again and refuses to start unless it is empty;
@@ -342,8 +345,8 @@ and starts from it; with nothing resting, no fill can move it between the read
 and the first quote. The Quoter's position limits and skew act on it, and PnL
 counts it as the starting position.
 
-- Perps (Perpl, HelloTrade, Hyperliquid): the account's position in the
-  instrument.
+- Perps (Perpl, HelloTrade, Hyperliquid, Lighter): the account's position in
+  the instrument.
 - With several venues, each venue's account gives its own instrument's
   position.
 - Spot (KURU2, Crystal): the account's base balance minus the venue's
@@ -359,7 +362,8 @@ counts it as the starting position.
   - The balance counts funds reserved by resting orders (KURU2) or locked in
     them (Crystal deposits); after the startup cancels there are none.
 - The read is the one the dashboard's wallet balances use (HelloTrade's
-  `account_summary`, Hyperliquid's `clearinghouseState`, Perpl's
+  `account_summary`, Hyperliquid's `clearinghouseState`, Lighter's `account`,
+  Perpl's
   `getPosition`, KURU2 AccountCore balances,
   Crystal deposited or wallet balances). The log shows it:
 

@@ -1,0 +1,246 @@
+//! Lighter's REST API for one account: reads, and sending signed batches.
+
+use super::super::orders::{OutgoingBatch, SendReply};
+use serde_json::Value;
+use std::time::Duration;
+
+/// Bounds each read.
+const READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// Bounds a send: past it, whether the batch arrived is unknown.
+const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// The most orders `accountInactiveOrders` returns at once.
+const INACTIVE_ORDERS_PAGE: u32 = 100;
+/// The most trades `trades` returns at once.
+const TRADES_PAGE: u32 = 100;
+
+pub(crate) struct Rest {
+    client: reqwest::Client,
+    rest_url: String,
+    pub(crate) account_index: i64,
+    pub(crate) api_key_index: u8,
+}
+
+impl Rest {
+    pub(crate) fn new(
+        rest_url: &str,
+        account_index: i64,
+        api_key_index: u8,
+    ) -> Result<Self, String> {
+        let client = reqwest::Client::builder()
+            .timeout(READ_TIMEOUT)
+            .build()
+            .map_err(|error| format!("cannot build the Lighter REST client: {error}"))?;
+        Ok(Self {
+            client,
+            rest_url: rest_url.trim_end_matches('/').to_owned(),
+            account_index,
+            api_key_index,
+        })
+    }
+
+    /// GET `path` with `query`, authorized by `auth` where given. A reply
+    /// whose `code` is not 200 is an error.
+    pub(crate) async fn get(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        auth: Option<&str>,
+    ) -> Result<Value, String> {
+        let url = format!("{}/api/v1/{path}", self.rest_url);
+        let mut request = self.client.get(&url).query(query);
+        if let Some(auth) = auth {
+            request = request.header("authorization", auth);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|error| format!("Lighter {path}: {}", error.without_url()))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| format!("Lighter {path}: {}", error.without_url()))?;
+        let body: Value = serde_json::from_str(&text)
+            .map_err(|_| format!("Lighter {path} ({status}): {text}"))?;
+        if !status.is_success() || body.get("code").is_some_and(|code| code != 200) {
+            return Err(format!("Lighter {path} refused ({status}): {text}"));
+        }
+        Ok(body)
+    }
+
+    /// Send `batch`. `Err` means its outcome is unknown: the request may or
+    /// may not have reached the venue.
+    pub(crate) async fn send(&self, batch: &OutgoingBatch) -> Result<SendReply, String> {
+        let (path, fields) = batch.request();
+        let url = format!("{}/api/v1/{path}", self.rest_url);
+        let response = self
+            .client
+            .post(&url)
+            .timeout(SEND_TIMEOUT)
+            .form(&fields)
+            .send()
+            .await
+            .map_err(|error| format!("Lighter {path}: {}", error.without_url()))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|error| format!("Lighter {path}: {}", error.without_url()))?;
+        let body: Option<Value> = serde_json::from_str(&text).ok();
+        let code = body
+            .as_ref()
+            .and_then(|body| body.get("code"))
+            .and_then(Value::as_i64);
+        Ok(match (status.is_success(), code, body) {
+            (true, Some(200), Some(body)) => SendReply::Accepted(body),
+            // A refusal names its code in its body; a rate limit or a
+            // refusal at the edge may carry none.
+            (_, code, body) => SendReply::Refused {
+                code,
+                message: body
+                    .as_ref()
+                    .and_then(|body| body["message"].as_str())
+                    .map_or_else(|| format!("{status}: {text}"), str::to_owned),
+            },
+        })
+    }
+
+    /// The API key's next transaction nonce.
+    pub(crate) async fn next_nonce(&self) -> Result<i64, String> {
+        let reply = self
+            .get(
+                "nextNonce",
+                &[
+                    ("account_index", self.account_index.to_string()),
+                    ("api_key_index", self.api_key_index.to_string()),
+                ],
+                None,
+            )
+            .await?;
+        reply["nonce"]
+            .as_i64()
+            .ok_or_else(|| format!("Lighter nextNonce: unexpected reply {reply}"))
+    }
+
+    /// The public key the venue holds for the API key, lowercase hex without
+    /// `0x`.
+    pub(crate) async fn api_key_public(&self) -> Result<String, String> {
+        let reply = self
+            .get(
+                "apikeys",
+                &[
+                    ("account_index", self.account_index.to_string()),
+                    ("api_key_index", self.api_key_index.to_string()),
+                ],
+                None,
+            )
+            .await?;
+        reply["api_keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|key| key["api_key_index"].as_u64() == Some(u64::from(self.api_key_index)))
+            .and_then(|key| key["public_key"].as_str())
+            .map(|key| key.trim_start_matches("0x").to_ascii_lowercase())
+            .ok_or_else(|| {
+                format!(
+                    "Lighter account {} has no API key {}",
+                    self.account_index, self.api_key_index
+                )
+            })
+    }
+
+    /// The account, as `account` describes it: its positions and collateral.
+    pub(crate) async fn account(&self) -> Result<Value, String> {
+        self.get(
+            "account",
+            &[
+                ("by", "index".to_owned()),
+                ("value", self.account_index.to_string()),
+            ],
+            None,
+        )
+        .await
+    }
+
+    /// The account's resting orders, on `market_index` or, with `None`, on
+    /// every market.
+    pub(crate) async fn active_orders(
+        &self,
+        market_index: Option<i64>,
+        auth: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut query = vec![("account_index", self.account_index.to_string())];
+        if let Some(market) = market_index {
+            query.push(("market_id", market.to_string()));
+        }
+        let reply = self.get("accountActiveOrders", &query, Some(auth)).await?;
+        orders_of(&reply, "accountActiveOrders")
+    }
+
+    /// The account's most recently ended orders on `market_index`.
+    pub(crate) async fn inactive_orders(
+        &self,
+        market_index: i64,
+        auth: &str,
+    ) -> Result<Vec<Value>, String> {
+        let reply = self
+            .get(
+                "accountInactiveOrders",
+                &[
+                    ("account_index", self.account_index.to_string()),
+                    ("market_id", market_index.to_string()),
+                    ("limit", INACTIVE_ORDERS_PAGE.to_string()),
+                ],
+                Some(auth),
+            )
+            .await?;
+        orders_of(&reply, "accountInactiveOrders")
+    }
+
+    /// The account's trades on `market_index` from `since_ms` on, newest
+    /// first, every page.
+    pub(crate) async fn trades_since(
+        &self,
+        market_index: i64,
+        since_ms: u64,
+        auth: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut trades = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let mut query = vec![
+                ("account_index", self.account_index.to_string()),
+                ("market_id", market_index.to_string()),
+                ("sort_by", "timestamp".to_owned()),
+                ("limit", TRADES_PAGE.to_string()),
+            ];
+            if let Some(cursor) = &cursor {
+                query.push(("cursor", cursor.clone()));
+            }
+            let reply = self.get("trades", &query, Some(auth)).await?;
+            let page = reply["trades"]
+                .as_array()
+                .ok_or_else(|| format!("Lighter trades: unexpected reply {reply}"))?;
+            let reached = page
+                .iter()
+                .filter_map(|trade| trade["timestamp"].as_u64())
+                .any(|ms| ms < since_ms);
+            trades.extend(page.iter().cloned());
+            cursor = reply["next_cursor"]
+                .as_str()
+                .filter(|cursor| !cursor.is_empty())
+                .map(str::to_owned);
+            if reached || page.len() < TRADES_PAGE as usize || cursor.is_none() {
+                return Ok(trades);
+            }
+        }
+    }
+}
+
+fn orders_of(reply: &Value, path: &str) -> Result<Vec<Value>, String> {
+    reply["orders"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| format!("Lighter {path}: unexpected reply {reply}"))
+}

@@ -48,6 +48,12 @@ pub enum BalanceSource {
         info_url: String,
         coin: String,
     },
+    /// The owner is the account index.
+    Lighter {
+        rest_url: String,
+        market_index: i64,
+        instrument: String,
+    },
 }
 
 /// Owns no private key. Reads use a separate client and a bounded timeout.
@@ -61,7 +67,16 @@ type Result<T> = std::result::Result<T, EvmError>;
 
 impl BalanceReader {
     pub fn new(source: BalanceSource, owner: String, rpc_url: Option<String>) -> Result<Self> {
-        parse_address(&owner)?;
+        match &source {
+            BalanceSource::Lighter { .. } => {
+                owner
+                    .parse::<i64>()
+                    .map_err(|_| EvmError::new("Lighter account index invalid"))?;
+            }
+            _ => {
+                parse_address(&owner)?;
+            }
+        }
         let rpc = rpc_url
             .map(|url| JsonRpc::new(url, Some(Duration::from_secs(5))))
             .transpose()?;
@@ -104,6 +119,28 @@ impl BalanceReader {
                     EvmError::new(format!("Hyperliquid balance request: {}", e.without_url()))
                 })?;
             return hyperliquid_balances(&response, coin);
+        }
+        if let BalanceSource::Lighter {
+            rest_url,
+            market_index,
+            instrument,
+        } = &self.source
+        {
+            let response: Value = reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .and_then(|client| {
+                    client
+                        .get(format!("{}/api/v1/account", rest_url.trim_end_matches('/')))
+                        .query(&[("by", "index"), ("value", self.owner.as_str())])
+                        .send()
+                })
+                .and_then(reqwest::blocking::Response::error_for_status)
+                .and_then(reqwest::blocking::Response::json)
+                .map_err(|e| {
+                    EvmError::new(format!("Lighter balance request: {}", e.without_url()))
+                })?;
+            return lighter_balances(&response, *market_index, instrument);
         }
         self.rpc
             .as_ref()
@@ -226,14 +263,16 @@ impl BalanceReader {
                     },
                 ])
             }
-            BalanceSource::HelloTrade { .. } | BalanceSource::Hyperliquid { .. } => {
+            BalanceSource::HelloTrade { .. }
+            | BalanceSource::Hyperliquid { .. }
+            | BalanceSource::Lighter { .. } => {
                 unreachable!("read over HTTP above")
             }
         }
     }
 
     /// MON held directly by the account, which pays gas; `None` for venues
-    /// that send no transactions (HelloTrade, Hyperliquid).
+    /// that send no transactions (HelloTrade, Hyperliquid, Lighter).
     pub fn native_balance(&self) -> Result<Option<String>> {
         let Some(rpc) = &self.rpc else {
             return Ok(None);
@@ -383,6 +422,62 @@ fn hello_balances(response: &Value, native_id: &str) -> Result<Vec<WalletBalance
     ])
 }
 
+/// A Lighter `account`: its USDC collateral, and market `market_index`'s
+/// signed position (a `sign` and a magnitude), named for its symbol.
+fn lighter_balances(
+    response: &Value,
+    market_index: i64,
+    instrument: &str,
+) -> Result<Vec<WalletBalance>> {
+    let account = response["accounts"]
+        .as_array()
+        .and_then(|accounts| accounts.first())
+        .ok_or_else(|| EvmError::new("Lighter account missing"))?;
+    let collateral = account["collateral"]
+        .as_str()
+        .filter(|text| text.parse::<f64>().is_ok_and(f64::is_finite))
+        .ok_or_else(|| EvmError::new("Lighter collateral invalid"))?;
+    let positions = account["positions"]
+        .as_array()
+        .ok_or_else(|| EvmError::new("Lighter positions missing"))?;
+    let mut size = BigInt::from(0);
+    let mut asset = instrument.to_owned();
+    for position in positions {
+        if position["market_id"].as_i64() != Some(market_index) {
+            continue;
+        }
+        if let Some(symbol) = position["symbol"].as_str() {
+            asset = symbol.to_owned();
+        }
+        let magnitude = position["position"]
+            .as_str()
+            .ok_or_else(|| EvmError::new("Lighter position invalid"))?;
+        let magnitude = decimal_units(magnitude.trim_start_matches('-'))?;
+        size += if position["sign"].as_i64() == Some(-1) {
+            -magnitude
+        } else {
+            magnitude
+        };
+    }
+    let amount = decimal_amount(size.magnitude().clone(), 36)?;
+    Ok(vec![
+        WalletBalance {
+            asset: "USDC".into(),
+            amount: collateral.to_owned(),
+            kind: "deposited collateral".into(),
+        },
+        WalletBalance {
+            asset,
+            amount: if size.sign() == Sign::Minus {
+                format!("-{amount}")
+            } else {
+                amount
+            },
+            kind: "position".into(),
+        },
+    ])
+}
+
 /// A Hyperliquid `clearinghouseState`: the collateral deposited, which is the
 /// account value less unrealized PnL (so neither equity nor what is
 /// withdrawable), and the coin's signed position.
@@ -505,6 +600,34 @@ mod tests {
         assert_eq!(balances[1].kind, "position");
         assert_eq!(hyperliquid_balances(&data, "MON").unwrap()[1].amount, "0");
         assert!(hyperliquid_balances(&json!({}), "BTC").is_err());
+    }
+
+    #[test]
+    fn lighter_reads_collateral_and_the_signed_position() {
+        let data = json!({"code": 200, "total": 1, "accounts": [{
+            "index": 12345, "collateral": "100.250000",
+            "positions": [
+                {"market_id": 1, "symbol": "BTC", "sign": 1, "position": "0.5"},
+                {"market_id": 91, "symbol": "MON", "sign": -1, "position": "1234.5"}
+            ]
+        }]});
+        let balances = lighter_balances(&data, 91, "LIGHTER.MONUSDCP").unwrap();
+        assert_eq!(balances[0].amount, "100.250000");
+        assert_eq!(balances[0].kind, "deposited collateral");
+        assert_eq!(balances[1].asset, "MON");
+        assert_eq!(balances[1].amount, "-1234.5");
+        assert_eq!(balances[1].kind, "position");
+        let flat = lighter_balances(&data, 2, "LIGHTER.SOLUSDCP").unwrap();
+        assert_eq!(flat[1].amount, "0");
+        assert!(lighter_balances(&json!({"accounts": []}), 91, "LIGHTER.MONUSDCP").is_err());
+        // The owner is an account index, not an address.
+        let source = |rest_url: &str| BalanceSource::Lighter {
+            rest_url: rest_url.into(),
+            market_index: 91,
+            instrument: "LIGHTER.MONUSDCP".into(),
+        };
+        assert!(BalanceReader::new(source("http://x"), "12345".into(), None).is_ok());
+        assert!(BalanceReader::new(source("http://x"), "0xabc".into(), None).is_err());
     }
 
     #[test]

@@ -90,7 +90,7 @@ must not contain `strategy` or `strategy_path`.
 | Field | Required | Meaning |
 | --- | --- | --- |
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
-| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, or `Hyperliquid`. |
+| `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or `Lighter`. |
 | `venues` | one of `venue`, `venues` | A list of venue configs, for a strategy trading several venues: one per instrument its actors trade. Errors name each as `venues[i]`. See [Several Venues](../operations/live-strategies.md#several-venues). |
 | `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
 | `max_feed_silence_seconds` | no | Instrument-to-seconds map: how long a feed may go without an envelope before the live runtime marks it stale, for feeds that should not use the default of 30 s (90 s for an on-chain feed). Each instrument must be one of the strategy's feeds, and each limit positive. See [Silent Feeds](../architecture/feed-validity.md#silent-feeds). |
@@ -99,8 +99,8 @@ Every venue type also takes `private_key_env`, the environment variable its
 signing key is read from (default `STRATEGY_PRIVATE_KEY`). Venues may share a
 key only where their nonces cannot collide: at most one venue per key sends
 its own transactions (Perpl, Crystal, `Kuru2` with `order_entry` `direct`),
-at most one signs Kuru Relay intents (`Kuru2` through Relay), and a HelloTrade
-or Hyperliquid venue shares its key with nothing.
+at most one signs Kuru Relay intents (`Kuru2` through Relay), and a
+HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
 
 `venue` fields by `type`:
 
@@ -117,6 +117,9 @@ or Hyperliquid venue shares its key with nothing.
   `leverage`, and limits; see
   [Perpl Live](../operations/live-venues/perpl.md).
 - `Crystal`, `HelloTrade`: their own fields.
+- `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
+  `api_key_index`, and optionally `network` and `requests_per_minute`; see
+  [Lighter Live](../operations/live-venues/lighter.md).
 - `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
   the account holds when flat. Required to trade live: the run starts at the
   account's base balance minus it. See
