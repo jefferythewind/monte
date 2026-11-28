@@ -14,7 +14,7 @@
   4,000 sends a minute; the defaults assume it. A Standard account pays no
   fees but may make 60 REST requests a minute in all, and waits 300 ms before
   a cancel or an order that takes executes, so a Quoter's stale quotes rest
-  300 ms longer: set `requests_per_minute` to 50 there. Switch tier in the
+  300 ms longer and its sends soon pass the limit. Switch tier in the
   app or with `changeAccountTier`
   ([fees and tiers](https://docs.lighter.xyz/trading/trading-fees)).
 - **A lost connection, or a send whose reply never came, is recovered;
@@ -69,8 +69,7 @@ Comparison with other venues: [Live Venues](README.md).
   `min_base_amount` (250 MON) and worth at least `min_quote_amount` (10
   USDC). The strategy sizes reducing orders by these, and a simulation reads
   the same limits from the recording's market definition.
-- **Optional**: `network` (`mainnet`, the default, or `testnet`),
-  `requests_per_minute` (3,000, under Premium's 4,000; 50 on Standard), and
+- **Optional**: `network` (`mainnet`, the default, or `testnet`) and
   `shutdown_grace_secs` (10). Unknown fields are rejected.
 - **Fees** come from each trade's maker or taker rate, so there is no fee
   config: `maker_fee_bps` or `taker_fee_bps` is refused. A simulation
@@ -117,7 +116,9 @@ Comparison with other venues: [Live Venues](README.md).
   most 50 transactions), cancels first, each transaction with the key's next
   nonce. One batch is in flight at a time, so the nonces reach Lighter in
   order, and requests that arrive meanwhile wait for the next. A batch counts
-  as one request against the account's REST budget.
+  as one request against the account's REST budget. Nothing else paces
+  sends: one over the account's rate limit is rejected like any other
+  refusal, as on Hyperliquid and HelloTrade.
 - **Speed bumps**: the whole batch waits for its slowest transaction, and a
   post-only order sent after a cancel waits for it. On Premium neither waits;
   on a Standard account a reprice lands 300 ms after it is sent.

@@ -118,7 +118,7 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   [Perpl Live](../operations/live-venues/perpl.md).
 - `Crystal`, `HelloTrade`: their own fields.
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
-  `api_key_index`, and optionally `network` and `requests_per_minute`; see
+  `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see
   [Lighter Live](../operations/live-venues/lighter.md).
 - `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
   the account holds when flat. Required to trade live: the run starts at the

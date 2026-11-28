@@ -1041,6 +1041,8 @@ struct MockApi {
     url: String,
     replies: Arc<Mutex<HashMap<String, VecDeque<Value>>>>,
     requests: std_mpsc::Receiver<Request>,
+    /// While set, a send's reply waits until it is cleared.
+    sends_held: Arc<(Mutex<bool>, std::sync::Condvar)>,
 }
 
 impl MockApi {
@@ -1051,6 +1053,8 @@ impl MockApi {
         let replies = Arc::new(Mutex::new(HashMap::new()));
         let shared = replies.clone();
         let (requests_tx, requests) = std_mpsc::channel();
+        let sends_held = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let held = sends_held.clone();
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
@@ -1104,7 +1108,14 @@ impl MockApi {
                     ("sendTx" | "sendTxBatch", _) => Some(accept(&request)),
                     (_, _) => None,
                 };
+                let is_send = request.path.starts_with("sendTx");
                 let _ = requests_tx.send(request);
+                if is_send {
+                    let (lock, released) = &*held;
+                    let _guard = released
+                        .wait_while(lock.lock().unwrap(), |held| *held)
+                        .unwrap();
+                }
                 let (status, body) = match reply {
                     Some(body) => ("200 OK", body.to_string()),
                     None => (
@@ -1123,6 +1134,7 @@ impl MockApi {
             url,
             replies,
             requests,
+            sends_held,
         };
         api.reply("apikeys", json!({"code": 200, "api_keys": [
             {"account_index": ACCOUNT, "api_key_index": API_KEY, "nonce": 40, "public_key": format!("0x{TEST_PUBLIC_KEY}")},
@@ -1145,6 +1157,16 @@ impl MockApi {
             .lock()
             .unwrap()
             .insert(path.to_owned(), bodies.into());
+    }
+
+    /// Hold every send's reply until [`Self::release_sends`].
+    fn hold_sends(&self) {
+        *self.sends_held.0.lock().unwrap() = true;
+    }
+
+    fn release_sends(&self) {
+        *self.sends_held.0.lock().unwrap() = false;
+        self.sends_held.1.notify_all();
     }
 
     /// The next request to `path`, skipping others.
@@ -1203,7 +1225,6 @@ fn live_config(socket: &MockSocket, api: &MockApi) -> LighterLiveConfig {
         api_private_key_hex: TEST_KEY.to_owned(),
         account_index: ACCOUNT,
         api_key_index: API_KEY,
-        requests_per_minute: 60_000,
     }
 }
 
@@ -1350,15 +1371,16 @@ fn the_live_venue_starts_and_trades() {
     );
 }
 
-/// A burst of submits while a send is paced out goes in one batch.
+/// A burst of submits while a send is unanswered goes in one batch once it
+/// is answered: one batch is in flight at a time, so the nonces reach the
+/// venue in order.
 #[test]
 fn a_burst_of_submits_goes_out_in_one_batch() {
     let socket = MockSocket::start();
     let api = MockApi::start();
-    let mut config = live_config(&socket, &api);
-    config.requests_per_minute = 120;
-    let mut venue = spawn(config, Duration::from_secs(1)).unwrap();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
     socket.expect_subscription("account_tx");
+    api.hold_sends();
     venue
         .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
         .unwrap();
@@ -1368,6 +1390,9 @@ fn a_burst_of_submits_goes_out_in_one_batch() {
             .submit(submit(&format!("o{n}"), Side::Buy, 0.0097, 2500.0))
             .unwrap();
     }
+    // Let the worker take all three before the first send is answered.
+    thread::sleep(Duration::from_millis(200));
+    api.release_sends();
     let batch = api.expect_send();
     assert_eq!(batch.path, "sendTxBatch");
     let nonces: Vec<i64> = batch

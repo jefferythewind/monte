@@ -1246,12 +1246,6 @@ fn validate_lighter_venue(venue: &LighterVenueConfig, errors: &mut Vec<Validatio
         )),
         Some(_) => {}
     }
-    if venue.requests_per_minute == Some(0) {
-        errors.push(ValidationError::new(
-            "venue.requests_per_minute",
-            "must be positive",
-        ));
-    }
     validate_nonzero_options(
         &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
         errors,

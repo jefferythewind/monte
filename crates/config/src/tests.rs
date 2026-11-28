@@ -1626,15 +1626,11 @@ fn parses_lighter_venue() {
     assert_eq!(venue.account_index, Some(12345));
     assert_eq!(venue.api_key_index, Some(4));
     assert_eq!(venue.network, None);
-    assert_eq!(venue.requests_per_minute, None);
 
-    let venue = format!(
-        "{LIGHTER_VENUE},\n    \"network\": \"testnet\",\n    \"requests_per_minute\": 4000"
-    );
+    let venue = format!("{LIGHTER_VENUE},\n    \"network\": \"testnet\"");
     let config = RuntimeConfig::from_json(&lighter_runtime_json(&venue)).unwrap();
     let venue = config.venues[0].as_lighter().unwrap();
     assert_eq!(venue.network, Some(LighterNetworkConfig::Testnet));
-    assert_eq!(venue.requests_per_minute, Some(4000));
 }
 
 #[test]
@@ -1659,10 +1655,6 @@ fn lighter_venue_names_its_market_account_and_key() {
         (
             LIGHTER_VENUE.replace("LIGHTER.MONUSDCP", "OTHER.MONUSDCP"),
             "venue.instrument: Lighter instruments start with LIGHTER.",
-        ),
-        (
-            format!("{LIGHTER_VENUE},\n    \"requests_per_minute\": 0"),
-            "venue.requests_per_minute: must be positive",
         ),
     ] {
         assert_validation_message_contains(

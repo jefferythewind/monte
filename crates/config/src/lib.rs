@@ -633,11 +633,6 @@ pub struct LighterVenueConfig {
     /// Defaults to mainnet (production).
     #[serde(default)]
     pub network: Option<LighterNetworkConfig>,
-    /// REST requests a minute the account may make, reads included; sends are
-    /// paced to stay under it. Defaults to 3,000, under a Premium account's
-    /// 4,000; set 50 on a Standard account, which has 60.
-    #[serde(default)]
-    pub requests_per_minute: Option<u32>,
     /// How long graceful shutdown waits for cancels to be confirmed.
     #[serde(default)]
     pub shutdown_grace_secs: Option<u64>,

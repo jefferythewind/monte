@@ -12,10 +12,9 @@
 //! [`super::orders`]) and sends them over REST (`sendTx`, `sendTxBatch`),
 //! one at a time, so the key's nonces reach the venue in order and each
 //! reply is the answer to one batch. Requests that arrive while a batch is
-//! out wait for the next. Sends are paced to `requests_per_minute`: a
-//! Premium account, the default, may send 4,000 a minute (a Standard one 60
-//! REST requests in all), and requests queued meanwhile go out together in
-//! the next batch.
+//! out wait for the next, and go out together as one batch. Nothing else
+//! paces requests: one over the account's rate limit comes back as a
+//! rejection like any other.
 //!
 //! Every transaction waits out the account tier's speed bump before it
 //! executes: on a Premium account none for a cancel or a post-only order and
@@ -94,9 +93,6 @@ pub struct LighterLiveConfig {
     pub api_private_key_hex: String,
     pub account_index: i64,
     pub api_key_index: u8,
-    /// REST requests a minute the account may make; sends are paced to stay
-    /// under it with room for reads.
-    pub requests_per_minute: u32,
 }
 
 /// Check the account, open the session, and start the venue. Sends no order.
@@ -216,8 +212,6 @@ fn start(
         )
         .await
     })?;
-    let send_interval =
-        Duration::from_millis(60_000 / u64::from(config.requests_per_minute.max(1)));
     Ok(Session {
         websocket_url: config.websocket_url,
         rest,
@@ -229,8 +223,6 @@ fn start(
         auth,
         last_frame: Instant::now(),
         opened: Instant::now(),
-        send_interval,
-        last_send: None,
     })
 }
 
@@ -271,8 +263,6 @@ struct Session {
     last_frame: Instant,
     /// When the current connection was opened.
     opened: Instant,
-    send_interval: Duration,
-    last_send: Option<Instant>,
 }
 
 impl Session {
@@ -309,7 +299,6 @@ impl Session {
             if let Err(end) = self.flush().await {
                 return end;
             }
-            let pace = self.until_next_send();
             tokio::select! {
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame) {
@@ -327,8 +316,6 @@ impl Session {
                     }
                     None => return SessionEnd::Shutdown,
                 },
-                // A send held back by the pace is due.
-                () = tokio::time::sleep(pace.unwrap_or(HEARTBEAT_INTERVAL)), if pace.is_some() => {}
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
                         return disconnected(format!(
@@ -347,15 +334,6 @@ impl Session {
                 }
             }
         }
-    }
-
-    /// How long until the pace allows the next send, when one is waiting.
-    fn until_next_send(&self) -> Option<Duration> {
-        if !self.orders.can_send() {
-            return None;
-        }
-        let elapsed = self.last_send?.elapsed();
-        self.send_interval.checked_sub(elapsed)
     }
 
     fn on_command(&mut self, command: WorkerCommand) {
@@ -426,8 +404,8 @@ impl Session {
         Ok(())
     }
 
-    /// Sign and send what the order state has queued, as one batch, when the
-    /// pace allows. The nonce is read first if a refusal left it unknown.
+    /// Sign and send what the order state has queued, as one batch. The nonce
+    /// is read first if a refusal left it unknown.
     async fn flush(&mut self) -> Result<(), SessionEnd> {
         if self.orders.needs_nonce() {
             if !self.orders.has_queued_requests() {
@@ -440,7 +418,7 @@ impl Session {
                 }
             }
         }
-        if !self.orders.can_send() || self.until_next_send().is_some_and(|wait| !wait.is_zero()) {
+        if !self.orders.can_send() {
             return Ok(());
         }
         let batch = self
@@ -459,7 +437,6 @@ impl Session {
     /// Send `batch`, which the order state tracks, and apply its reply. A
     /// send whose outcome is unknown is recovered as a lost connection.
     async fn send_tracked(&mut self, batch: &OutgoingBatch) -> Result<(), SessionEnd> {
-        self.last_send = Some(Instant::now());
         let reply = self
             .rest
             .send(batch)
