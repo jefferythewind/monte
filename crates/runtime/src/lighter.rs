@@ -39,8 +39,8 @@ pub fn lighter_network(venue: &LighterVenueConfig) -> LighterNetwork {
             chain_id: 304,
         },
         LighterNetworkConfig::Testnet => LighterNetwork {
-            rest_url: "https://testnet.zklighter.elliot.ai",
-            websocket_url: "wss://testnet.zklighter.elliot.ai/stream",
+            rest_url: "https://api.testnet.lighter.xyz",
+            websocket_url: "wss://api.testnet.lighter.xyz/stream",
             chain_id: 300,
         },
     }
