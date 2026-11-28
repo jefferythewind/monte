@@ -3,7 +3,7 @@
 
 use super::{LevelKey, LevelQueuePosition, OrderBookExchangeSimulator};
 use crate::util::QTY_EPSILON;
-use algo_mm_core::{Side, Timestamp};
+use algo_mm_core::{InternalOrderId, Side, Timestamp};
 use algo_mm_engine::BookSnapshot;
 use algo_mm_execution::FillLiquidity;
 use algo_mm_feed::BookUpdate;
@@ -51,18 +51,25 @@ impl OrderBookExchangeSimulator {
     /// fills nothing more. Each order fills from the level nearest its price
     /// first, leaving the levels further through it to orders of ours that
     /// they cross and the nearer ones do not. A book whose own levels cross
-    /// says nothing about which side is stale, so it fills nothing. With
-    /// `level_crossing_book_fills` off, nothing fills: the venue would have
-    /// refused the other side's order as post-only.
+    /// says nothing about which side is stale, so it fills nothing.
+    ///
+    /// On a venue whose feed has `crossing_spares_canceling` (Lighter), an
+    /// order of ours with a cancel or modify already in flight is not filled
+    /// this way. We were racing the other side's order, a post-only one the
+    /// venue would have refused once it met ours. One we were not trying to
+    /// move would have rested there to meet it, and fills.
     fn fill_level_crosses(&mut self, timestamp: Timestamp) {
-        if !self.config.level_crossing_book_fills || self.level_book.crosses_itself() {
+        if self.level_book.crosses_itself() {
             return;
         }
+        let spare_canceling = self.level_book.feed().crossing_spares_canceling;
         for side in [Side::Buy, Side::Sell] {
             let crossed = self.orders_best_first(side, |order| {
-                self.level_book
-                    .nearest_level_crossing(side, order.price)
-                    .is_some()
+                !(spare_canceling && self.cancel_in_flight(&order.local_order_id))
+                    && self
+                        .level_book
+                        .nearest_level_crossing(side, order.price)
+                        .is_some()
             });
             for (key, local_order_id) in crossed {
                 while let Some(remaining) = self
@@ -86,6 +93,18 @@ impl OrderBookExchangeSimulator {
                 }
             }
         }
+    }
+
+    /// Whether a cancel or modify of `local_order_id` has been sent and has
+    /// not yet reached the venue.
+    fn cancel_in_flight(&self, local_order_id: &InternalOrderId) -> bool {
+        self.pending_cancels
+            .iter()
+            .any(|pending| &pending.cancel.local_order_id == local_order_id)
+            || self
+                .pending_replaces
+                .iter()
+                .any(|pending| &pending.replace.parent.local_order_id == local_order_id)
     }
 
     /// A trade on a level venue. A trade priced through orders of ours fills

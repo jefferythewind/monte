@@ -12,8 +12,8 @@
   order that joined behind ours is that order leaving again, from behind.
 - **A book message showing the other side through a resting order of ours
   fills it,** at its own price, from only what those levels hold. A crossed
-  book message fills nothing. `level_crossing_book_fills: false` turns this
-  off, to bracket a venue whose makers reprice onto our price post-only.
+  book message fills nothing, and on Lighter neither does one crossing an
+  order whose cancel or modify is already in flight.
 - **On Coinbase and Hyperliquid the book can lead its trades.** A drop still
   counts as a cancel, but a trade within the venue's book lead that the drop
   explains is the same trade: the cancel share goes back and the trade takes
@@ -142,15 +142,21 @@ prints for it, since the venue had no order of ours to trade with.
 - **A crossed book fills nothing.** If the message's own best bid is at or
   above its best ask, it says nothing about which side is stale, and the real
   orders ahead of ours would have met the crossing order first.
-- **Or nothing at all, with `level_crossing_book_fills: false`.** The order
-  that came to rest at our price is then taken as post-only: the venue would
-  have refused it for crossing ours, and ours rests on. The levels cannot say
-  which it was. Where makers reprice by moving their quotes onto our price
-  with no trade printing, as on Lighter MON, most such orders are likely
-  post-only, and the default fills ours on most of them: on 2026-11-25, 78%
-  of a Quoter's simulated fills came from book messages, at about −8 bps
-  markout, against +5 bps for the fills trades explained. Run a venue like
-  that both ways to bracket it.
+- **On Lighter, not an order we were already canceling.** If a cancel or
+  modify of ours was in flight when the book message came, the order is not
+  filled.
+  We were racing the other side's order, and the levels cannot say which got
+  there first. Where the order that came to rest was post-only, as makers
+  repricing onto our price usually are, the venue refused it on meeting
+  ours. An order we were not trying to move would have rested there to meet
+  it, and fills. On Lighter a post-only order pays no speed bump, where any
+  other order waits 300 ms on a Standard account, so its makers' quotes are
+  post-only. Other level venues keep the plain rule.
+  - **Why:** on Lighter MON (2026-11-25), before this rule, 78% of a
+    Quoter's simulated fills came from book messages with no trade printing,
+    at about −8 bps markout, against +5 bps for the fills trades explained:
+    makers moving their quotes onto ours as the book slid, while our cancels
+    were on their way.
 
 ## Crossing and post-only
 

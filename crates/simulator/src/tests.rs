@@ -2076,14 +2076,11 @@ fn a_level_change_priced_through_an_order_fills_it() {
     assert_eq!(ahead(&simulator, "bid"), Some(0.0));
 }
 
-/// With crossing book fills off, the ask that came to rest through our bid
-/// is taken as a post-only order the venue would have refused: ours rests on.
-#[test]
-fn a_level_change_through_an_order_fills_nothing_without_crossing_book_fills() {
-    let mut simulator = OrderBookExchangeSimulator::new(
-        BYBIT,
-        OrderBookExchangeSimulatorConfig::new(0, 0).with_level_crossing_book_fills(false),
-    );
+/// A bid of ours with a cancel in flight, then an ask coming to rest through
+/// it; returns what filled.
+fn cross_while_canceling(instrument: &str) -> Vec<(String, f64)> {
+    let mut simulator =
+        OrderBookExchangeSimulator::new(instrument, OrderBookExchangeSimulatorConfig::new(0, 5));
     level_changes(
         &mut simulator,
         MS,
@@ -2094,8 +2091,25 @@ fn a_level_change_through_an_order_fills_nothing_without_crossing_book_fills() {
         .unwrap();
     simulator.advance_to(2 * MS);
     simulator.poll_events();
-    level_changes(&mut simulator, 3 * MS, &[(Side::Sell, 99.9, 1.5)]);
-    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+    simulator
+        .cancel_order(3 * MS, GenericCancel::new("bid", None))
+        .unwrap();
+    level_changes(&mut simulator, 4 * MS, &[(Side::Sell, 99.9, 1.5)]);
+    filled_quantities(&simulator.poll_events())
+}
+
+/// On Lighter, an ask coming to rest through a bid of ours whose cancel is
+/// already in flight fills nothing: we were racing it, and a post-only ask
+/// would have been refused on meeting ours.
+#[test]
+fn on_lighter_a_change_through_an_order_being_canceled_fills_nothing() {
+    assert!(cross_while_canceling("LIGHTER.BTCUSDCP").is_empty());
+}
+
+/// Elsewhere the cross fills the order, cancel or not.
+#[test]
+fn elsewhere_a_change_through_an_order_being_canceled_fills_it() {
+    assert_eq!(cross_while_canceling(BYBIT), vec![("bid".to_owned(), 1.5)]);
 }
 
 /// A book whose own levels cross says nothing about which side is stale, so

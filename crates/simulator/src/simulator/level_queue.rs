@@ -32,6 +32,7 @@ impl QueueModel {
             Some(Self::Levels(LevelFeed {
                 images,
                 book_lead_ns,
+                crossing_spares_canceling: false,
             }))
         };
         match SourceExchange::from_instrument(instrument) {
@@ -43,10 +44,14 @@ impl QueueModel {
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
-            SourceExchange::Bybit
-            | SourceExchange::Kraken
-            | SourceExchange::Lighter
-            | SourceExchange::Okx => levels(false, 0),
+            SourceExchange::Bybit | SourceExchange::Kraken | SourceExchange::Okx => {
+                levels(false, 0)
+            }
+            SourceExchange::Lighter => Some(Self::Levels(LevelFeed {
+                images: false,
+                book_lead_ns: 0,
+                crossing_spares_canceling: true,
+            })),
             SourceExchange::Other(_) => None,
         }
     }
@@ -74,6 +79,14 @@ pub(super) struct LevelFeed {
     /// How long a level's drop can come before the trades it shows. Zero on
     /// a venue whose trades come before the book message that shows them.
     pub(super) book_lead_ns: Timestamp,
+    /// Whether a book message showing the other side at or through an order
+    /// of ours leaves it unfilled while a cancel or modify of it is in
+    /// flight. On Lighter, makers moving their quotes onto ours as the book
+    /// slides, with no trade printing, are post-only: a post-only order pays
+    /// no speed bump there, where any other waits 300 ms on a Standard
+    /// account. We were racing that order, and the venue would have refused
+    /// it on meeting ours.
+    pub(super) crossing_spares_canceling: bool,
 }
 
 /// The share of a level's canceled quantity that was ahead of an order of
@@ -737,6 +750,7 @@ mod tests {
     const IMAGES: LevelFeed = LevelFeed {
         images: true,
         book_lead_ns: 0,
+        crossing_spares_canceling: false,
     };
 
     /// Images from a venue whose book can lead its trades, as Hyperliquid's
@@ -744,12 +758,14 @@ mod tests {
     const LEADING_IMAGES: LevelFeed = LevelFeed {
         images: true,
         book_lead_ns: 5 * NS_PER_MS,
+        crossing_spares_canceling: false,
     };
 
     /// Changes from a venue whose trades lead its book, as Bybit's do.
     const CHANGES: LevelFeed = LevelFeed {
         images: false,
         book_lead_ns: 0,
+        crossing_spares_canceling: false,
     };
 
     fn in_view(ahead: f64, level_quantity: f64) -> LevelQueuePosition {

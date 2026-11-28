@@ -2053,16 +2053,16 @@ class StrategySimulationTests(unittest.TestCase):
     def test_lighter_btcusdcp_simulation_matches_fixtures(self) -> None:
         """LIGHTER.BTCUSDCP, a level venue that sends changes after its
         trades. Its touch is often 0.0002 BTC, so sells sweep several levels
-        and fill our bids from trades priced through them, 28 of the 56
+        and fill our bids from trades priced through them, 22 of the 35
         fills. One sweep at 02:30:36.027 fills a bid at 79598.3 in six trades.
-        The other 28 come from changes showing the other side at or through
-        our quotes, often several 0.0002 levels for one order. A post-only ask
-        sent after one is rejected against the bids that ask already took.
+        The other 13 come from changes showing the other side at or through
+        our quotes, often several 0.0002 levels for one order. On Lighter a
+        change that crosses an order whose cancel is in flight fills nothing.
         """
         stats, responses = self.run_level_venue_quoter("lighter_btcusdcp", "LIGHTER.BTCUSDCP")
-        self.assertEqual(stats["num_fills"], 56)
-        self.assertAlmostEqual(stats["pass_volume"], 0.02657)
-        self.assertEqual(stats["num_submit_rejects"], 8)
+        self.assertEqual(stats["num_fills"], 35)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01618)
+        self.assertEqual(stats["num_submit_rejects"], 7)
         swept = self.fills_at(responses, "79598.3")
         self.assertEqual(len(swept), 6)
         self.assertEqual(swept[-1]["remaining_quantity"], "0")

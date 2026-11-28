@@ -1,22 +1,22 @@
 {
-  "closed_usd": -454.6347442911601,
+  "closed_usd": -397.96838829684003,
   "instr_stats": {
     "LIGHTER.BTCUSDCP": {
       "aggr_volume": 0.0,
       "ending_mark_price": 79598.6,
-      "ending_position": 0.005709999999999999,
-      "max_position": 0.005709999999999999,
-      "min_position": -0.002810000000000001,
-      "num_cancel_attempts": 257,
+      "ending_position": 0.005,
+      "max_position": 0.005409999999999999,
+      "min_position": -0.00043000000000000004,
+      "num_cancel_attempts": 223,
       "num_cancel_rejects": 0,
-      "num_cancel_successes": 240,
-      "num_fills": 56,
-      "num_submit_attempts": 273,
-      "num_submit_rejects": 8,
-      "num_submit_successes": 264,
-      "pass_volume": 0.02657,
-      "volume": 0.02657
+      "num_cancel_successes": 214,
+      "num_fills": 35,
+      "num_submit_attempts": 237,
+      "num_submit_rejects": 7,
+      "num_submit_successes": 229,
+      "pass_volume": 0.016180000000000003,
+      "volume": 0.016180000000000003
     }
   },
-  "pnl": -0.12673829116010893
+  "pnl": 0.02461170316001926
 }

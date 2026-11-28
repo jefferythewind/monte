@@ -609,8 +609,7 @@ fn simulator_from_spec(spec: &SimulationSpec) -> Result<MultiInstrumentOrderBook
                 simulator
                     .level_cancel_ahead_exponent
                     .unwrap_or(DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT),
-            )
-            .with_level_crossing_book_fills(simulator.level_crossing_book_fills.unwrap_or(true)),
+            ),
         )
     }))
     .map_err(anyhow::Error::from)
