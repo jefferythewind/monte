@@ -34,6 +34,8 @@
   `PYTHONPATH=src python3 -m unittest discover -s tests`.
   The Python signal replay tests build and run the recorder and
   `signal_sampling` binaries, so a Rust-only change can break them.
+- A change that touches only Markdown (`*.md`) can skip both: nothing builds
+  or reads it, and CI still runs them.
 - The Python suite needs Python 3.10 or newer. Where `python3` is older, use a
   newer interpreter such as `python3.12`.
 - CI runs both suites on every PR (`.github/workflows/tests.yml`).
