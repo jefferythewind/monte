@@ -291,9 +291,9 @@ def validate_deployment(
             errors.append(f"duplicate recorder unit {service.unit_name}")
         seen_units.add(service.unit_name)
 
-        category_env = CATEGORY_RECORDERS.get(service.binary)
-        if category_env is not None:
-            category = (service.extra_env or {})[category_env]
+        category_recorder = CATEGORY_RECORDERS.get(service.binary)
+        if category_recorder is not None:
+            category = (service.extra_env or {})[category_recorder[0]]
             other = seen_categories.setdefault((service.binary, category), service.name)
             if other != service.name:
                 errors.append(
@@ -682,18 +682,25 @@ _RENAMED_RECORDER_BINARIES = {
 }
 
 
-# Recorders that record spot and perp markets over separate connections, and
-# the variable that picks the one category a process records. Each category
-# runs as its own unit: in one process, a connection that ended in one
-# category left the other keeping the process alive, so systemd never
+SPOT_OR_PERP = ("spot", "perp")
+# The datasets a Databento recorder may record: `DATASETS` in
+# crates/venues/src/databento.rs, which a test keeps this in step with.
+DATABENTO_DATASETS = ("EQUS.MINI", "XNAS.BASIC")
+
+# Recorders that record their categories over separate connections, and the
+# variable that picks the one category a process records, with its values:
+# spot or perp, or a Databento dataset, each its own live session. Each
+# category runs as its own unit: in one process, a connection that ended in
+# one category left the other keeping the process alive, so systemd never
 # restarted it and the first category went unrecorded for days.
-CATEGORY_RECORDERS = {
-    "binance_recorder": "BINANCE_CATEGORY",
-    "bybit_recorder": "BYBIT_CATEGORY",
-    "okx_recorder": "OKX_CATEGORY",
+CATEGORY_RECORDERS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "binance_recorder": ("BINANCE_CATEGORY", SPOT_OR_PERP),
+    "bybit_recorder": ("BYBIT_CATEGORY", SPOT_OR_PERP),
+    "okx_recorder": ("OKX_CATEGORY", SPOT_OR_PERP),
+    "databento_recorder": ("DATABENTO_DATASET", DATABENTO_DATASETS),
 }
 
-CATEGORY_RECORDER_ENV = frozenset(CATEGORY_RECORDERS.values())
+CATEGORY_RECORDER_ENV = frozenset(env for env, _ in CATEGORY_RECORDERS.values())
 
 
 def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
@@ -715,12 +722,14 @@ def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
     extra_env = data.get("extra_env")
     if extra_env is not None and not isinstance(extra_env, dict):
         raise ValueError("recorder extra_env must be an object")
-    category_env = CATEGORY_RECORDERS.get(binary)
-    if category_env is not None and (extra_env or {}).get(category_env) not in ("spot", "perp"):
-        raise ValueError(
-            f"recorder {name}: {binary} records one category per unit; "
-            f"set extra_env.{category_env} to spot or perp"
-        )
+    category = CATEGORY_RECORDERS.get(binary)
+    if category is not None:
+        category_env, values = category
+        if (extra_env or {}).get(category_env) not in values:
+            raise ValueError(
+                f"recorder {name}: {binary} records one category per unit; "
+                f"set extra_env.{category_env} to {' or '.join(values)}"
+            )
     stale = [key for key in ("config_env", "config_path") if key in data]
     if stale:
         raise ValueError(

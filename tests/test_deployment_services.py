@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -11,6 +12,8 @@ from unittest.mock import patch
 
 from algo_trading.deployment.recorded_instruments import NATIVE_ID_RECORDERS
 from algo_trading.deployment.services import (
+    CATEGORY_RECORDERS,
+    DATABENTO_DATASETS,
     DeploymentConfig,
     env_example,
     generate_deployment,
@@ -247,6 +250,35 @@ class DeploymentServicesTests(unittest.TestCase):
                     }
                 )
 
+    def test_config_requires_each_databento_recorder_to_name_its_dataset(self) -> None:
+        # The binary defaults to EQUS.MINI, but a unit that forgot its dataset
+        # beside another would fail only at start, on the other's lock.
+        for extra_env in (None, {}, {"DATABENTO_DATASET": "GLBX.MDP3"}):
+            with self.assertRaisesRegex(
+                ValueError, "set extra_env.DATABENTO_DATASET to EQUS.MINI or XNAS.BASIC"
+            ):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm",
+                        "recorders": [
+                            {
+                                "name": "databento",
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": extra_env,
+                            }
+                        ],
+                    }
+                )
+
+    def test_databento_datasets_match_the_recorders(self) -> None:
+        source = Path("crates/venues/src/databento.rs").read_text(encoding="utf-8")
+        datasets = source.split("pub const DATASETS: &[Dataset] = &[", 1)[1].split("\n];", 1)[0]
+        self.assertEqual(
+            tuple(re.findall(r'^\s*name: "([^"]+)",$', datasets, re.MULTILINE)),
+            DATABENTO_DATASETS,
+        )
+
     def test_validate_rejects_two_units_recording_one_category(self) -> None:
         config = DeploymentConfig.from_dict(
             {
@@ -266,6 +298,28 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
 
         self.assertIn("binance-usdm and binance-perp both record binance_recorder perp", errors)
+
+    def test_validate_rejects_two_units_recording_one_databento_dataset(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": name,
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "EQUS.MINI"},
+                    }
+                    for name in ("databento", "databento-equsm")
+                ],
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+
+        self.assertIn(
+            "databento-equsm and databento both record databento_recorder EQUS.MINI", errors
+        )
 
     def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
         recorder = {"name": "coinbase", "binary": "coinbase_recorder"}
@@ -326,6 +380,8 @@ class DeploymentServicesTests(unittest.TestCase):
             ("hellotrade_recorder", {"native_id": "BTC"}, {"native_id": "BTC "}),
         ):
             entry = {"name": "unit", "binary": binary}
+            if binary == "databento_recorder":
+                entry["extra_env"] = {"DATABENTO_DATASET": "EQUS.MINI"}
             config = DeploymentConfig.from_dict(
                 {"repo_path": "/srv/algo-mm", "recorders": [{**entry, "instruments": [valid]}]}
             )
@@ -457,6 +513,8 @@ class DeploymentServicesTests(unittest.TestCase):
                 }
             )
         for binary in NATIVE_ID_RECORDERS:
+            category = CATEGORY_RECORDERS.get(binary)
+            extra_env = {} if category is None else {category[0]: category[1][0]}
             with self.subTest(binary=binary), self.assertRaisesRegex(ValueError, "invalid instrument"):
                 DeploymentConfig.from_dict(
                     {
@@ -466,7 +524,7 @@ class DeploymentServicesTests(unittest.TestCase):
                                 "name": "unit",
                                 "binary": binary,
                                 "instruments": ["KURU1.MONUSDC"],
-                                "extra_env": {f"{binary.split('_')[0].upper()}_CATEGORY": "spot"},
+                                "extra_env": extra_env,
                             }
                         ],
                     }
@@ -552,6 +610,31 @@ class DeploymentServicesTests(unittest.TestCase):
         for category in ("spot", "perp"):
             service = next(s for s in config.recorders if s.name == f"binance-{category}")
             self.assertIn(f"Environment=BINANCE_CATEGORY={category}", recorder_unit(config, service))
+
+    def test_the_shared_env_file_leaves_the_databento_dataset_to_each_unit(self) -> None:
+        names = {"EQUS.MINI": "databento", "XNAS.BASIC": "databento-xnasb"}
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "recorders": [
+                    {
+                        "name": name,
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "ANT"}],
+                        "extra_env": {"DATABENTO_DATASET": dataset},
+                    }
+                    for dataset, name in names.items()
+                ],
+            }
+        )
+
+        self.assertEqual(validate_deployment(config, repo_root="."), [])
+        # As with the category above: a line here would give both units the
+        # dataset written last.
+        self.assertNotIn("DATABENTO_DATASET", env_example(config))
+        for dataset, name in names.items():
+            service = next(s for s in config.recorders if s.name == name)
+            self.assertIn(f"Environment=DATABENTO_DATASET={dataset}", recorder_unit(config, service))
 
     def test_stats_job_discovers_instruments_with_local_segments(self) -> None:
         config = DeploymentConfig.from_dict(

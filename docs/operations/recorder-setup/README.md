@@ -70,10 +70,12 @@ Each rotating writer:
 - **Locks its tree.** It takes `.writer.lock` on `MARKET_DATA_ROOT/<venue>`
   exclusively, so a second recorder or backfill fails at start. A
   one-category recorder (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`:
-  `spot` or `perp`) locks the venue shared and `<venue>/<category>`
-  exclusively, so spot and perp run side by side.
+  `spot` or `perp`; Databento's `DATABENTO_DATASET`, under the dataset's
+  namespace directory) locks the venue shared and `<venue>/<category>`
+  exclusively, so spot and perp, or two datasets, run side by side.
 - **Exits when the venue closes its websocket**, so the service manager
-  restarts it. Binance, Bybit, and OKX run one unit per category.
+  restarts it. Binance, Bybit, and OKX run one unit per category, and
+  Databento one per dataset.
 - **Queues rows on bounded writer threads** before publishing to the live
   stream. Rotation is queued too, so the thread that reads and publishes
   never waits for a segment to be compressed; a failed write or rotation

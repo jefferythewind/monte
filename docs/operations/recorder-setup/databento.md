@@ -29,9 +29,12 @@ The file lists raw symbols, trimmed and uppercase, and nothing else:
 - **`DATABENTO_DATASET`** names the dataset (default `EQUS.MINI`). It must be
   one of the US equity datasets in `DATASETS` (`crates/venues/src/databento.rs`),
   whose sizes are shares, so Databento instruments need no
-  `instrument-metadata.json` entry. One recorder records one dataset: to
-  record a second, add another `databento_recorder` unit with
-  `"extra_env": {"DATABENTO_DATASET": "<dataset>"}`.
+  `instrument-metadata.json` entry. One recorder records one dataset, over
+  its own live session, so each dataset runs as its own
+  `databento_recorder` unit. The production services config requires every
+  such unit to set `"extra_env": {"DATABENTO_DATASET": "<dataset>"}`, and
+  refuses two units with one dataset. The generated unit sets it, never the
+  shared environment file, which would give every unit the same dataset.
 - **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
   `crates/venues/src/databento.rs`. The namespace is the dataset's (`EQUSM`
   for `EQUS.MINI`); the symbol is the raw symbol keeping only letters and
