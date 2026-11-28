@@ -151,13 +151,29 @@ impl HyperliquidOrders {
         };
         let Some(error) = status.get("error") else {
             // "success": the order's update ends it.
+            order.cancel_early = false;
             return;
         };
         let reason = text(error);
         if reason.contains(ORDER_GONE) {
-            // The cancel raced a fill or another cancel; that ends the order.
+            if order.cancel_early && order.ending.is_none() {
+                // Sent before the placement was acknowledged, the cancel may
+                // have reached the venue ahead of it: send it once more, now
+                // if the order is acknowledged, else when it is. A cancel
+                // that raced a fill is refused again, and the fill ends it.
+                order.cancel_early = false;
+                if order.placing {
+                    order.cancel = CancelState::Deferred;
+                } else {
+                    order.cancel = CancelState::Queued;
+                    self.queued_cancels.push(cloid);
+                }
+            }
+            // Otherwise the cancel raced a fill or another cancel; that ends
+            // the order.
             return;
         }
+        order.cancel_early = false;
         order.cancel = CancelState::None;
         events.push(OrderEvent::CancelRejected {
             timestamp: now,

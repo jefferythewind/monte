@@ -29,9 +29,15 @@
 //! An IOC that matches nothing expires rather than being rejected: the venue
 //! calls it a rejection, but it is no fault of the order's.
 //!
-//! A cancel requested while its order's placement is unacknowledged waits for
-//! the acknowledgment, so the cancel can never reach the exchange first and
-//! leave the order resting. At most one cancel per order is in flight.
+//! A cancel goes out at the next flush, even while its order's placement is
+//! unanswered: it names the order by cloid, so it needs no `oid`. It never goes
+//! out before the placement itself: one requested before its placement is sent
+//! follows that placement in the same flush. The venue was not seen to apply a
+//! cancel ahead of the placement sent before it (80 of 80 on testnet), but in
+//! case it does, a cancel sent before the acknowledgment and refused as
+//! [`ORDER_GONE`] while the order has not ended is sent once more, at the
+//! acknowledgment if there is none yet. At most one cancel per order is in
+//! flight.
 //!
 //! A replace is one `batchModify` entry: it names the old order by cloid and
 //! gives the new order its own cloid, so the venue cancels the one and rests
@@ -84,7 +90,8 @@ pub(crate) type Cloid = u128;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CancelState {
     None,
-    /// Requested while the placement was unacknowledged.
+    /// Refused as sent ahead of its unacknowledged placement: sent again at
+    /// the acknowledgment.
     Deferred,
     /// Waiting for the next flush.
     Queued,
@@ -118,8 +125,13 @@ struct Order {
     oid: Option<u64>,
     /// The placement has had no reply or update yet.
     placing: bool,
+    /// The placement, or the modify carrying it, has been posted.
+    placement_sent: bool,
     accepted: bool,
     cancel: CancelState,
+    /// The cancel in flight was sent before the placement was acknowledged,
+    /// and has not been sent again.
+    cancel_early: bool,
     /// Filled so far, in lots.
     filled: u64,
     ending: Option<Ending>,
@@ -148,7 +160,7 @@ impl Batch {
 pub(crate) enum CancelAction {
     /// Queued for the next flush.
     Queued,
-    /// Waits on the placement's acknowledgment, or a cancel already sent.
+    /// A cancel already requested for the order decides the outcome.
     Deferred,
     /// Nothing will be sent: the reason for a cancel rejection.
     Refused(RejectReason),
@@ -293,8 +305,10 @@ impl HyperliquidOrders {
                 submitted_ms: now / 1_000_000,
                 oid: None,
                 placing: true,
+                placement_sent: false,
                 accepted: false,
                 cancel: CancelState::None,
+                cancel_early: false,
                 filled: 0,
                 ending: None,
             },
@@ -314,10 +328,6 @@ impl HyperliquidOrders {
             .get_mut(&cloid)
             .expect("indexed orders are open");
         match order.cancel {
-            CancelState::None if order.placing => {
-                order.cancel = CancelState::Deferred;
-                CancelAction::Deferred
-            }
             CancelState::None => {
                 order.cancel = CancelState::Queued;
                 self.queued_cancels.push(cloid);
@@ -337,29 +347,24 @@ impl HyperliquidOrders {
             || !self.queued_modifies.is_empty()
     }
 
-    /// Sign the queued requests into websocket posts, cancels first. Requests
-    /// past the in-flight limit wait for replies. An error is fatal: the
-    /// signer refused to sign.
+    /// Sign the queued requests into websocket posts: cancels of placements
+    /// already sent, modifies, placements, then cancels of the placements
+    /// just sent, so no cancel goes out before its order. Requests past the
+    /// in-flight limit wait for replies. An error is fatal: the signer refused
+    /// to sign.
     pub(crate) fn take_posts(&mut self, now: Timestamp) -> Result<Vec<String>, String> {
         let mut posts = Vec::new();
-        let cancels: Vec<Cloid> = std::mem::take(&mut self.queued_cancels)
+        let (ready, held): (Vec<Cloid>, Vec<Cloid>) = std::mem::take(&mut self.queued_cancels)
             .into_iter()
             .filter(|cloid| {
                 self.orders
                     .get(cloid)
                     .is_some_and(|order| order.cancel == CancelState::Queued)
             })
-            .collect();
-        if !cancels.is_empty() {
-            if self.in_flight.len() >= MAX_POSTS_IN_FLIGHT {
-                self.queued_cancels = cancels;
-            } else {
-                for cloid in &cancels {
-                    self.orders.get_mut(cloid).expect("filtered open").cancel = CancelState::Sent;
-                }
-                let action = self.cancel_action(&cancels);
-                posts.push(self.post(action, Some(Batch::Cancel(cancels)), now)?);
-            }
+            .partition(|cloid| self.orders[cloid].placement_sent);
+        self.queued_cancels = held;
+        if let Some(post) = self.cancel_post(ready, now)? {
+            posts.push(post);
         }
         if let Some(post) = self.modify_post(now)? {
             posts.push(post);
@@ -382,9 +387,46 @@ impl HyperliquidOrders {
                 ("orders", Wire::Array(orders)),
                 ("grouping", Wire::str("na")),
             ]);
+            for cloid in &batch {
+                self.orders
+                    .get_mut(cloid)
+                    .expect("filtered open")
+                    .placement_sent = true;
+            }
             posts.push(self.post(action, Some(Batch::Place(batch)), now)?);
         }
+        let (ready, held): (Vec<Cloid>, Vec<Cloid>) = std::mem::take(&mut self.queued_cancels)
+            .into_iter()
+            .partition(|cloid| self.orders[cloid].placement_sent);
+        self.queued_cancels = held;
+        if let Some(post) = self.cancel_post(ready, now)? {
+            posts.push(post);
+        }
         Ok(posts)
+    }
+
+    /// `cancels` as one signed post, or `None` when there are none; past the
+    /// in-flight limit they stay queued.
+    fn cancel_post(
+        &mut self,
+        cancels: Vec<Cloid>,
+        now: Timestamp,
+    ) -> Result<Option<String>, String> {
+        if cancels.is_empty() {
+            return Ok(None);
+        }
+        if self.in_flight.len() >= MAX_POSTS_IN_FLIGHT {
+            self.queued_cancels.extend(cancels);
+            return Ok(None);
+        }
+        for cloid in &cancels {
+            let order = self.orders.get_mut(cloid).expect("filtered open");
+            order.cancel = CancelState::Sent;
+            order.cancel_early = order.placing;
+        }
+        let action = self.cancel_action(&cancels);
+        self.post(action, Some(Batch::Cancel(cancels)), now)
+            .map(Some)
     }
 
     fn order_wire(&self, cloid: Cloid) -> Wire {

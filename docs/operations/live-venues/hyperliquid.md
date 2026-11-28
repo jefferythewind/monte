@@ -105,9 +105,14 @@ Comparison with other venues: [Live Venues](README.md).
 
 - **Cloids**: each order carries a 128-bit client order ID the venue picks
   before sending it (the run's start time, then a counter), and cancels name
-  it (`cancelByCloid`). So an order can be cancelled before Hyperliquid
-  acknowledges it; the cancel waits for the acknowledgment, so it can never
-  reach the exchange first.
+  it (`cancelByCloid`). So a cancel goes out at once, without waiting for
+  Hyperliquid to acknowledge the order: one round trip instead of two. It
+  never goes out before its order's placement (a cancel requested before the
+  placement is sent follows it in the same flush). On testnet, 80 of 80
+  cancels sent right behind their order landed after it. In case one lands
+  first, a cancel sent before the acknowledgment and refused as never
+  placed, while the order has not ended, is sent once more, at the
+  acknowledgment if there is none yet.
 - **Batching**: requests that queue together go out as one action per kind,
   one cancel action and one order action per time in force, each with one
   signature. The address budget still counts every order in it.

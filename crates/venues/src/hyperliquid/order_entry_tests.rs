@@ -528,8 +528,10 @@ fn an_update_can_accept_the_order_before_its_reply() {
     assert!(events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}]))).is_empty());
 }
 
+/// A cancel goes out by cloid at the next flush, without waiting for its
+/// placement's acknowledgment.
 #[test]
-fn a_cancel_waits_for_the_placement_then_goes_out_by_cloid() {
+fn a_cancel_goes_out_by_cloid_before_the_placement_is_acknowledged() {
     let mut orders = orders();
     orders
         .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
@@ -537,10 +539,8 @@ fn a_cancel_waits_for_the_placement_then_goes_out_by_cloid() {
     let post = posts(&mut orders).remove(0);
     assert_eq!(
         orders.cancel(&cancel("o1", Side::Buy)),
-        CancelAction::Deferred
+        CancelAction::Queued
     );
-    assert!(posts(&mut orders).is_empty());
-    events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}])));
     let cancels = posts(&mut orders);
     assert_eq!(
         action(&cancels[0]),
@@ -552,7 +552,11 @@ fn a_cancel_waits_for_the_placement_then_goes_out_by_cloid() {
         CancelAction::Deferred
     );
     assert!(posts(&mut orders).is_empty());
+    let accepted = events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}])));
+    assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
     assert!(events(&mut orders, reply(&cancels[0], json!(["success"]))).is_empty());
+    // Nothing more to send: the cancel was not held for the acknowledgment.
+    assert!(posts(&mut orders).is_empty());
     let ended = events(
         &mut orders,
         update(cloid(1), 77, "canceled", "0.003", "0.003"),
@@ -566,6 +570,100 @@ fn a_cancel_waits_for_the_placement_then_goes_out_by_cloid() {
         orders.cancel(&cancel("o1", Side::Buy)),
         CancelAction::Refused(_)
     ));
+}
+
+/// A cancel requested before its placement is sent follows the placement in
+/// the same flush, so it never reaches the venue first.
+#[test]
+fn a_cancel_of_an_unsent_placement_follows_it_in_the_same_flush() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders
+        .submit(&submit("o2", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    orders.cancel(&cancel("o2", Side::Buy));
+    orders.cancel(&cancel("o1", Side::Buy));
+    let sent = posts(&mut orders);
+    let kinds: Vec<&str> = sent
+        .iter()
+        .map(|post| action(post)["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["cancelByCloid", "order", "cancelByCloid"]);
+    assert_eq!(
+        action(&sent[0])["cancels"][0]["cloid"],
+        cloid_text(cloid(1))
+    );
+    assert_eq!(
+        action(&sent[2])["cancels"][0]["cloid"],
+        cloid_text(cloid(2))
+    );
+}
+
+/// The venue may apply a cancel ahead of the unacknowledged placement it
+/// follows, and refuse it as never placed. Sent once more, at the
+/// acknowledgment, it cancels the order.
+#[test]
+fn an_early_cancel_refused_as_never_placed_is_sent_again_at_the_acknowledgment() {
+    let gone =
+        || json!([{"error": "Order was never placed, already canceled, or filled. asset=0"}]);
+    let mut orders = orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    let post = posts(&mut orders).remove(0);
+    orders.cancel(&cancel("o1", Side::Buy));
+    let first = posts(&mut orders).remove(0);
+    assert!(events(&mut orders, reply(&first, gone())).is_empty());
+    assert!(posts(&mut orders).is_empty());
+    events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}])));
+    let again = posts(&mut orders);
+    assert_eq!(
+        action(&again[0]),
+        &json!({"type": "cancelByCloid", "cancels": [{"asset": 0, "cloid": cloid_text(cloid(1))}]})
+    );
+    events(&mut orders, reply(&again[0], json!(["success"])));
+    let ended = events(
+        &mut orders,
+        update(cloid(1), 77, "canceled", "0.003", "0.003"),
+    );
+    assert!(matches!(
+        ended.as_slice(),
+        [OrderEvent::CancelAccepted { .. }]
+    ));
+
+    // Acknowledged before the refusal arrives, it goes again at once; refused
+    // again, it raced a fill, which ends the order.
+    orders
+        .submit(&submit("o2", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    let post = posts(&mut orders).remove(0);
+    orders.cancel(&cancel("o2", Side::Buy));
+    let first = posts(&mut orders).remove(0);
+    events(&mut orders, reply(&post, json!([{"resting": {"oid": 78}}])));
+    assert!(events(&mut orders, reply(&first, gone())).is_empty());
+    let again = posts(&mut orders);
+    assert_eq!(again.len(), 1);
+    assert!(events(&mut orders, reply(&again[0], gone())).is_empty());
+    assert!(posts(&mut orders).is_empty());
+    let filled = events(
+        &mut orders,
+        fills(vec![fill_json(78, 4, "B", "0.003", false)]),
+    );
+    assert!(matches!(filled.as_slice(), [OrderEvent::Filled { .. }]));
+    assert!(!orders.has_open_orders());
+}
+
+/// A cancel sent after the acknowledgment and refused as never placed raced a
+/// fill or another cancel: it is not sent again.
+#[test]
+fn a_late_cancel_refused_as_never_placed_is_not_sent_again() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.cancel(&cancel("o1", Side::Buy));
+    let post = posts(&mut orders).remove(0);
+    let gone = json!([{"error": "Order was never placed, already canceled, or filled. asset=0"}]);
+    assert!(events(&mut orders, reply(&post, gone)).is_empty());
+    assert!(posts(&mut orders).is_empty());
 }
 
 /// The cancel's update can overtake the report of the fill before it: the

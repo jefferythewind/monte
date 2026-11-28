@@ -74,6 +74,12 @@ impl HyperliquidOrders {
             ("type", Wire::str("batchModify")),
             ("modifies", Wire::Array(entries)),
         ]);
+        for (_, child) in &modifies {
+            self.orders
+                .get_mut(child)
+                .expect("filtered open")
+                .placement_sent = true;
+        }
         self.post(action, Some(Batch::Modify(modifies)), now)
             .map(Some)
     }
