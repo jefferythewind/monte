@@ -152,7 +152,7 @@ class MarketDataBackfillTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             request = BackfillRequest(
-                exchange="databento",
+                exchange="db",
                 write_start_ns=100,
                 write_end_ns=200,
                 market_data_root=root / "market_data",
@@ -191,7 +191,7 @@ class MarketDataBackfillTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             request = BackfillRequest(
-                exchange="databento",
+                exchange="db",
                 write_start_ns=100,
                 write_end_ns=200,
                 market_data_root=root / "market_data",
@@ -208,7 +208,8 @@ class MarketDataBackfillTests(unittest.TestCase):
                 if any(Path(arg).name == "databento_backfill" for arg in argv):
                     path = (
                         plan.staging_market_data_root
-                        / "databento"
+                        / "db"
+                        / "equsm"
                         / "events"
                         / "SPY"
                         / "2026"
@@ -225,7 +226,8 @@ class MarketDataBackfillTests(unittest.TestCase):
             target = (
                 root
                 / "market_data"
-                / "databento"
+                / "db"
+                / "equsm"
                 / "events"
                 / "SPY"
                 / "2026"
@@ -241,7 +243,7 @@ class MarketDataBackfillTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             request = BackfillRequest(
-                exchange="databento",
+                exchange="db",
                 write_start_ns=100,
                 write_end_ns=200,
                 market_data_root=root / "market_data",

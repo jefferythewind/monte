@@ -18,14 +18,16 @@ use serde::Deserialize;
 use std::{collections::BTreeSet, env, path::PathBuf};
 use tokio::time::Duration;
 
-const DATABENTO_DATA_DIR_NAME: &str = "databento";
 const DEFAULT_BACKFILL_QUERY_CHUNK: Duration = Duration::from_secs(3 * 60 * 60);
 const DEFAULT_HISTORICAL_URL: &str = "https://hist.databento.com";
 
 #[derive(Clone)]
 pub(super) struct Config {
     pub(super) dataset: String,
+    /// The venue's archive tree, `{MARKET_DATA_ROOT}/db`.
     pub(super) data_dir: PathBuf,
+    /// The dataset's directory under it, `equsm`, holding its streams.
+    pub(super) namespace_dir: String,
     pub(super) run_seconds: Option<Duration>,
     pub(super) segment_duration: Option<Duration>,
     pub(super) avro_codec: AvroCodecChoice,
@@ -40,6 +42,9 @@ impl Config {
             .unwrap_or_else(|| definitions::DEFAULT_DATASET.to_string());
         let market_data_root = market_data_root_env();
         let run_seconds = run_seconds_env()?;
+        let namespace_dir = definitions::dataset(&dataset)
+            .map(definitions::archive_namespace_dir)
+            .unwrap_or_default();
         let markets = definitions::define(&raw_symbols, &dataset)
             .map_err(|error| anyhow!(error))?
             .into_iter()
@@ -47,7 +52,8 @@ impl Config {
             .collect::<Result<Vec<_>>>()?;
         Ok(Self {
             dataset,
-            data_dir: market_data_root.join(DATABENTO_DATA_DIR_NAME),
+            data_dir: market_data_root.join(definitions::ARCHIVE_DIR),
+            namespace_dir,
             run_seconds,
             segment_duration: parse_segment_duration_env()?,
             avro_codec: AvroCodecChoice::from_env()?,
@@ -164,6 +170,7 @@ impl SymbolCheck {
 pub(super) struct BackfillConfig {
     pub(super) dataset: String,
     pub(super) data_dir: PathBuf,
+    pub(super) namespace_dir: String,
     pub(super) api_key: String,
     /// The historical API's base URL.
     pub(super) historical_url: String,
@@ -202,6 +209,7 @@ impl BackfillConfig {
         Ok(Self {
             dataset: base.dataset,
             data_dir: base.data_dir,
+            namespace_dir: base.namespace_dir,
             api_key,
             historical_url: env_var_any(&["DATABENTO_HISTORICAL_URL"])
                 .unwrap_or_else(|| DEFAULT_HISTORICAL_URL.to_string()),

@@ -1379,7 +1379,7 @@ output_path.write_text("timestamp,value\\n1,2\\n")
     def test_databento_spy_bbo_and_trades_csv_signal_sampling_uses_rust_engine(
         self,
     ) -> None:
-        instrument = "DATABENTO.SPY"
+        instrument = "DB.EQUSM.SPY"
         fields = [
             BookField(instrument, "bid", "price", 0),
             BookField(instrument, "bid", "quantity", 0),

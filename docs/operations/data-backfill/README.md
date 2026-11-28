@@ -80,7 +80,7 @@ command to inspect paths before `run`.
 
 | Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
 | --- | --- | --- | --- | --- |
-| Databento | `backfill.py --exchange databento` | Timestamps | None (level data) | None |
+| Databento | `backfill.py --exchange db` | Timestamps | None (level data) | None |
 | Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [the market data spec](../../reference/market-data-spec/kuru.md) | None |
 | Drake | `backfill.py --exchange drake` | Blocks | Newest archived book snapshot; chain walk fallback | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | [Closing orders; V1/V2 and expiry](perpl.md#repairing-recorded-history) |
@@ -113,7 +113,7 @@ command to inspect paths before `run`.
 
 ```bash
 PYTHONPATH=src python3 scripts/market_data/backfill.py run \
-  --exchange databento \
+  --exchange db \
   --start 2026-09-18T14:30:00Z \
   --end 2026-09-18T14:31:00Z \
   --market-data-root /data/market_data \

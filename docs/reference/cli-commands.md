@@ -240,7 +240,7 @@ Databento backfill (timestamps only; no block, checkpoint, or RPC options):
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py run \
-  --exchange databento \
+  --exchange db \
   --start 2026-09-18T14:30:00Z \
   --end 2026-09-18T14:31:00Z \
   --market-data-root /data/market_data \

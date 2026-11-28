@@ -85,7 +85,8 @@ dot. A rule must:
   and say so in the PR: the segment index needs those rows re-registered;
 - give two markets the same name never: the resolver refuses a duplicate;
 - use only uppercase ASCII letters and digits, plus a dot where a venue has
-  namespaces within it (a Hyperliquid builder dex: `HYPERLIQUID.XYZ.TSLAUSDCP`).
+  namespaces within it (a Hyperliquid builder dex: `HYPERLIQUID.XYZ.TSLAUSDCP`;
+  a Databento dataset: `DB.EQUSM.SPY`).
 
 ## Where each piece lives
 
@@ -113,7 +114,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |
 | Lighter | `{"market_index": 91}` |
-| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` |
+| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET`; named `DB.<dataset namespace>.<symbol>` |
 | HelloTrade | `{"native_id": "BTC"}` |
 | Kuru | `{"market_address": "0x..."}` |
 | KURU2 | `{"market_address": "0x..."}` |

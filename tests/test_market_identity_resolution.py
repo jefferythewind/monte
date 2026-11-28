@@ -23,7 +23,7 @@ CASES = [
     ('hyperliquid/events/@107', 'HYPERLIQUID.HYPEUSDC'),
     ('coinbase/events/MON-USD', 'COINBASE.MONUSD'),
     ('kraken/events/BTC-USD', 'KRAKEN.BTCUSD'),
-    ('databento/events/SPY', 'DATABENTO.SPY'),
+    ('db/equsm/events/SPY', 'DB.EQUSM.SPY'),
     ('hellotrade/events/BTC', 'HELLOTRADE.BTCUSDCP'),
     ('okx/swap/events/MON-USDT-SWAP', 'OKX.MONUSDTP'),
     ('lighter/perp/events/MON', 'LIGHTER.MONUSDCP'),

@@ -376,7 +376,7 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD"),
             (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD"),
             (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC"),
-            (("databento", "events", "AAPL"), "DATABENTO.AAPL"),
+            (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL"),
             (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP"),
         ]
         with TemporaryDirectory() as tmp:

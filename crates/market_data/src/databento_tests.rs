@@ -95,7 +95,7 @@ fn the_recorded_instruments_file_lists_raw_symbols_once() {
         &[],
         "invalid",
     );
-    refused("databento_ids", &[json!("DATABENTO.SPY")], &[], "invalid");
+    refused("databento_ids", &[json!("DB.EQUSM.SPY")], &[], "invalid");
     refused(
         "databento_dataset",
         &[spy.clone()],
@@ -109,8 +109,14 @@ fn the_recorded_instruments_file_lists_raw_symbols_once() {
         |_| {
             let config = Config::from_env().unwrap();
             assert_eq!(config.dataset, "EQUS.MINI");
+            assert_eq!(config.namespace_dir, "equsm");
+            assert!(
+                config.data_dir.ends_with("db"),
+                "{}",
+                config.data_dir.display()
+            );
             let symbols: Vec<&str> = config.markets.iter().map(|m| m.symbol.as_str()).collect();
-            assert_eq!(symbols, ["SPY", "BRKB"]);
+            assert_eq!(symbols, ["EQUSM.SPY", "EQUSM.BRKB"]);
         },
     );
 }
@@ -227,17 +233,17 @@ fn a_backfill_carries_the_definition_and_replays_by_it() {
         |root| {
             runtime.block_on(run_backfill_from_env()).unwrap();
             let market_data = root.join("market_data");
-            let files = segment_files(&market_data.join("databento/events/AAPL"));
+            let files = segment_files(&market_data.join("db/equsm/events/AAPL"));
             assert_eq!(files.len(), 1, "{files:?}");
             let definition: MarketDefinition = segment_definition(&files[0]);
             let rows = segment_rows(&files[0]);
-            assert_eq!(definition.instrument, "DATABENTO.AAPL");
+            assert_eq!(definition.instrument, "DB.EQUSM.AAPL");
             assert_eq!(definition.dataset, "EQUS.MINI");
             assert_eq!(rows, 1, "the one book");
 
-            let packets = replay_recent(&market_data, "DATABENTO.AAPL").unwrap();
+            let packets = replay_recent(&market_data, "DB.EQUSM.AAPL").unwrap();
             assert_eq!(packets.len(), 1, "the one book");
-            let error = replay_recent(&market_data, "DATABENTO.NOPE").unwrap_err();
+            let error = replay_recent(&market_data, "DB.EQUSM.NOPE").unwrap_err();
             assert!(
                 format!("{error:#}").contains("no Databento market recorded under"),
                 "{error:#}"

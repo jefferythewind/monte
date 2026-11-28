@@ -44,7 +44,7 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "KRAKEN.DOGEUSD",
         "LIGHTER.WEETHUSDC",
         "HELLOTRADE.AAPLUSDCP",
-        "DATABENTO.AAPL",
+        "DB.EQUSM.AAPL",
         "KURU1.FOOUSDC",
         "KURU2.FOOUSDC",
         "CRYSTAL.FOOUSDC",

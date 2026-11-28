@@ -31,10 +31,10 @@ class CrystalMarketDataCatalogTests(unittest.TestCase):
 
 class DatabentoMarketDataCatalogTests(unittest.TestCase):
     def test_databento_events_market_directory(self) -> None:
-        segment = first_segment(FIXTURES / "databento" / "events" / "SPY")
-        result = classify_partition(("databento", "events", "SPY"), segment_path=segment)
+        segment = first_segment(FIXTURES / "db" / "equsm" / "events" / "SPY")
+        result = classify_partition(("db", "equsm", "events", "SPY"), segment_path=segment)
         self.assertIsNotNone(result)
         key, stream = result
-        self.assertEqual(key.instrument_id, "DATABENTO.SPY")
+        self.assertEqual(key.instrument_id, "DB.EQUSM.SPY")
         self.assertEqual(key.channel, "default")
         self.assertEqual(stream, "events")

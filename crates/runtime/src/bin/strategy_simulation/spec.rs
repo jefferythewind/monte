@@ -845,7 +845,7 @@ mod tests {
     /// Databento sends only the top of the book.
     #[test]
     fn rejects_a_simulator_on_a_venue_it_cannot_queue_on() {
-        for instrument in ["NEWVENUE.MONUSD", "DATABENTO.SPY"] {
+        for instrument in ["NEWVENUE.MONUSD", "DB.EQUSM.SPY"] {
             let message = simulation_error(instrument);
             assert!(
                 message.contains(&format!("cannot simulate {instrument}")),

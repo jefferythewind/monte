@@ -651,7 +651,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            "DATABENTO" => DatabentoHistoricalSource.load_packets(
+            algo_mm_venues::databento::VENUE => DatabentoHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

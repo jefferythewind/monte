@@ -359,7 +359,7 @@ mod tests {
         assert_eq!(split("PERPL.BTCAUSDP"), ("BTC".into(), "AUSD".into()));
         assert_eq!(split("BINANCE.ETHUSDTP"), ("ETH".into(), "USDT".into()));
         assert_eq!(split("COINBASE.BTCUSD"), ("BTC".into(), "USD".into()));
-        assert_eq!(split("DATABENTO.SPY"), ("SPY".into(), String::new()));
+        assert_eq!(split("DB.EQUSM.SPY"), ("SPY".into(), String::new()));
     }
 
     /// The client colours a line from `kind` and `side`, so both have to

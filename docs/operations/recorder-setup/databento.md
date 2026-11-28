@@ -14,13 +14,17 @@ The file lists raw symbols, trimmed and uppercase, and nothing else:
 { "instruments": [{ "raw_symbol": "SPY" }, { "raw_symbol": "QQQ" }] }
 ```
 
-- **`DATABENTO_DATASET`** names the dataset (default `EQUS.MINI`, which every
-  older segment was recorded from). It must be one of the US equity datasets
-  in `EQUITY_DATASETS` (`crates/venues/src/databento.rs`), whose sizes are
-  shares, so Databento instruments need no `instrument-metadata.json` entry.
-- **Instrument ID:** the raw symbol keeping only letters and digits, from the
-  naming rule in `crates/venues/src/databento.rs`. `BRK.B` is
-  `DATABENTO.BRKB`.
+- **`DATABENTO_DATASET`** names the dataset (default `EQUS.MINI`). It must be
+  one of the US equity datasets in `DATASETS` (`crates/venues/src/databento.rs`),
+  whose sizes are shares, so Databento instruments need no
+  `instrument-metadata.json` entry. One recorder records one dataset: to
+  record a second, add another `databento_recorder` unit with
+  `"extra_env": {"DATABENTO_DATASET": "<dataset>"}`.
+- **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
+  `crates/venues/src/databento.rs`. The namespace is the dataset's (`EQUSM`
+  for `EQUS.MINI`); the symbol is the raw symbol keeping only letters and
+  digits. `BRK.B` in `EQUS.MINI` is `DB.EQUSM.BRKB`, so one symbol recorded
+  from two datasets is two instruments.
 - **No lookup before recording.** Databento's only symbol lookup is its keyed
   historical API. Instead the live recorder exits with an error if the
   gateway reports it could not resolve a raw symbol, or has not sent a symbol
@@ -58,14 +62,18 @@ current BBO, then from the tick rule, so trade signals stay signed.
 
 ```text
 MARKET_DATA_ROOT/
-  databento/
-    events/
-      <raw_symbol>/
-        YYYY/
-          MM/
-            DD/
-              <segment_start_ns>.avro
-              <segment_start_ns>_<stop_ns>.avro
+  db/
+    <namespace, lowercase: equsm>/
+      events/
+        <raw_symbol>/
+          YYYY/
+            MM/
+              DD/
+                <segment_start_ns>.avro
+                <segment_start_ns>_<stop_ns>.avro
 ```
 
-The live bus source is `DATABENTO`.
+Each dataset's recorder locks only its own namespace directory, so two
+datasets record side by side. The live bus source is `DB`, and the symbol
+includes the namespace (`EQUSM.SPY`).
+

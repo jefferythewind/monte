@@ -121,12 +121,7 @@ mod tests {
 
     #[test]
     fn unconfirmed_and_non_trading_venues_have_no_default() {
-        for instrument in [
-            "DRAKE.BTCUSDP",
-            "DATABENTO.AAPL",
-            "NOWHERE.BTCUSD",
-            "BTCUSD",
-        ] {
+        for instrument in ["DRAKE.BTCUSDP", "DB.EQUSM.AAPL", "NOWHERE.BTCUSD", "BTCUSD"] {
             assert_eq!(fees(instrument), None, "{instrument}");
         }
     }

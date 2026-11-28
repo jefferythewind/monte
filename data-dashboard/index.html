@@ -568,7 +568,7 @@
       }
       // A link saved before a venue rename names it by its old name.
       if (filterState.exchange !== null) {
-        const renamed = { KURU: "KURU1" };
+        const renamed = { KURU: "KURU1", DATABENTO: "DB" };
         filterState.exchange = new Set([...filterState.exchange].map(name => renamed[name] || name));
       }
       // Keep existing shared product links useful after the filter rename.
@@ -584,7 +584,7 @@
     function filterOptions(key) {
       // Keep supported venues selectable even when the date range has no data.
       const supportedExchanges = [
-        "BINANCE", "BYBIT", "COINBASE", "CRYSTAL", "DATABENTO", "DRAKE", "HELLOTRADE",
+        "BINANCE", "BYBIT", "COINBASE", "CRYSTAL", "DB", "DRAKE", "HELLOTRADE",
         "HYPERLIQUID", "KRAKEN", "KURU1", "LIGHTER", "OKX", "PERPL",
       ];
       const counts = new Map(key === "exchange" ? supportedExchanges.map(name => [name, 0]) : []);

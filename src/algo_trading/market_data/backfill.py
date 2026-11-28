@@ -42,10 +42,12 @@ class ExchangeBackfillDefinition:
 
 
 EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
-    "databento": ExchangeBackfillDefinition(
-        exchange="databento",
+    # Databento's archive tree is `db/<dataset namespace>`; the binary picks
+    # the dataset from DATABENTO_DATASET (EQUS.MINI when unset).
+    "db": ExchangeBackfillDefinition(
+        exchange="db",
         binary="databento_backfill",
-        data_subdir="databento",
+        data_subdir="db",
         extra_env={},
         block_based=False,
         writer_finalizes_segments=True,

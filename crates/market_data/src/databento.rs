@@ -56,10 +56,10 @@ pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
 
     let config = Config::from_env()?;
-    // One writer per venue tree; a backfill uses its own staging root. Claimed
+    // One writer per dataset tree; a backfill uses its own staging root. Claimed
     // here rather than in `Config::from_env`, which the config watcher re-runs:
     // a second claim opens a second descriptor and conflicts with our own lock.
-    crate::archive_lock::claim(&config.data_dir)?;
+    crate::archive_lock::claim_category(&config.data_dir, &config.namespace_dir)?;
     let schema = Box::leak(Box::new(
         AvroSchema::parse_str(include_str!("../schemas/databento_market_event.avsc"))
             .context("failed to parse Databento Avro schema")?,
@@ -71,7 +71,7 @@ pub async fn run_backfill_from_env() -> Result<()> {
     dotenv().ok();
 
     let config = BackfillConfig::from_env()?;
-    crate::archive_lock::claim(&config.data_dir)?;
+    crate::archive_lock::claim_category(&config.data_dir, &config.namespace_dir)?;
     let schema = Box::leak(Box::new(
         AvroSchema::parse_str(include_str!("../schemas/databento_market_event.avsc"))
             .context("failed to parse Databento Avro schema")?,
@@ -102,7 +102,7 @@ impl App {
                         writer: new_background(
                             schema,
                             config.avro_codec.codec(),
-                            config.data_dir.clone(),
+                            config.data_dir.join(&config.namespace_dir),
                             market,
                             recording_start_ns,
                             config.segment_duration,
@@ -298,7 +298,7 @@ impl BackfillApp {
         let mut writer = RotatingAvroWriter::new(writer_spec(
             self.schema,
             self.config.avro_codec.codec(),
-            self.config.data_dir.clone(),
+            self.config.data_dir.join(&self.config.namespace_dir),
             market,
             self.config.write_start_ns,
             self.config.segment_duration,
@@ -510,7 +510,7 @@ impl MarketRuntime {
         updates: Vec<LiveMarketDataUpdate>,
     ) {
         let meta = LiveEnvelopeMeta::new(
-            "DATABENTO",
+            algo_mm_venues::databento::VENUE,
             self.config.symbol.clone(),
             sequence_number,
             &self.publisher_session_id,
@@ -666,11 +666,12 @@ enum DatabentoPayload {
     },
 }
 
-/// How a Databento market's archive files are opened.
+/// How a Databento market's archive files are opened. `dataset_root` is
+/// the dataset's tree, `{MARKET_DATA_ROOT}/db/equsm`.
 fn writer_spec(
     schema: &'static AvroSchema,
     codec: Codec,
-    data_dir: PathBuf,
+    dataset_root: PathBuf,
     market: &MarketConfig,
     recording_start_ns: i64,
     segment_duration: Option<Duration>,
@@ -678,11 +679,14 @@ fn writer_spec(
     RotatingWriterSpec {
         schema,
         codec,
-        dataset_dir: data_dir.join("events"),
+        dataset_dir: dataset_root.join("events"),
         market_dir: market.raw_symbol.clone(),
         metadata: vec![
             ("dataset_kind".to_string(), "events".to_string()),
-            ("exchange".to_string(), "databento".to_string()),
+            (
+                "exchange".to_string(),
+                algo_mm_venues::databento::ARCHIVE_DIR.to_string(),
+            ),
             ("raw_symbol".to_string(), market.raw_symbol.clone()),
             ("market_symbol".to_string(), market.symbol.clone()),
             (
@@ -701,7 +705,7 @@ fn writer_spec(
 fn new_background(
     schema: &'static AvroSchema,
     codec: Codec,
-    data_dir: PathBuf,
+    dataset_root: PathBuf,
     market: &MarketConfig,
     recording_start_ns: i64,
     segment_duration: Option<Duration>,
@@ -711,7 +715,7 @@ fn new_background(
         writer_spec(
             schema,
             codec,
-            data_dir,
+            dataset_root,
             market,
             recording_start_ns,
             segment_duration,

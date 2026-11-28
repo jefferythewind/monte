@@ -1341,7 +1341,7 @@ mod tests {
             "DRAKE",
             "CRYSTAL",
             "HELLOTRADE",
-            "DATABENTO",
+            "DB",
             "OTHER",
         ] {
             let instrument = InstrumentId::from(format!("{venue}.TEST").as_str());

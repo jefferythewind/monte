@@ -120,15 +120,23 @@ commit messages. Use these terms; do not introduce synonyms.
   then has an **owner key**, which owns the AccountCore root account holding its
   funds, and a separate **trading key** (`STRATEGY_PRIVATE_KEY`), which the
   owner grants `TRADE` and which only signs intents.
+- **Databento**: the market data vendor we record US equities from, venue
+  `DB`. It is not a venue we trade on. Each Databento dataset is its own
+  namespace (`EQUSM` for `EQUS.MINI`), so one share recorded from two
+  datasets is two instruments: `DB.EQUSM.ANT` and, say, `DB.XNASB.ANT`.
+  - Replaces: `DATABENTO` as the venue ID. Unlike `KURU`, the archive was
+    rewritten to the new names, so nothing persisted keeps the old one.
 - **Instrument**: one tradable book on one venue. Its **instrument ID** is
   `VENUE.SYMBOL`, for example `KURU2.MONUSDC`.
   - Replaces: market (as a synonym), pair, product.
 - **Symbol**: the canonical part of an instrument ID after the first dot, for
   example `MONUSDC`. Never the full instrument ID, and never the venue's own
-  spelling. A dot inside a symbol separates a namespace from the rest: today
-  only a Hyperliquid builder dex, as in `HYPERLIQUID.XYZ.TSLAUSDCP` (symbol
-  `XYZ.TSLAUSDCP`). Split an instrument ID on its first dot only: its last
-  dot-separated part alone (`TSLAUSDCP`) can name a different market.
+  spelling. A dot inside a symbol separates a **namespace** from the rest:
+  a Hyperliquid builder dex, as in `HYPERLIQUID.XYZ.TSLAUSDCP` (symbol
+  `XYZ.TSLAUSDCP`), or a Databento dataset, as in `DB.EQUSM.SPY`. Split an
+  instrument ID on its first dot only: its last dot-separated part alone
+  (`TSLAUSDCP`) can name a different market. Print the whole instrument ID.
+  - Replaces: sub-exchange, sub-venue.
 - **Native ID**: the venue's own identifier for an instrument: a contract
   address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id` (Coinbase),
   `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance and
