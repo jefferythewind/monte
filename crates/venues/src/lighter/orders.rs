@@ -61,6 +61,9 @@ const NON_INCREASING_NONCE: i64 = 21105;
 /// The venue's code for a signature that does not verify: our signing is
 /// wrong, which no retry fixes.
 const INVALID_SIGNATURE: i64 = 21120;
+/// A send over the account's rate limit, refused with HTTP 429. Lighter's own
+/// codes are five digits, so the status stands in for one.
+pub(crate) const RATE_LIMITED: i64 = 429;
 /// A trade's fee is a rate in millionths of its notional.
 const FEE_RATE_SCALE: f64 = 1_000_000.0;
 
@@ -708,12 +711,14 @@ fn refusal_reason(code: Option<i64>, message: &str) -> RejectReason {
         // Not the order's fault: the batch can go again under the right
         // nonce.
         Some(INVALID_NONCE | NON_INCREASING_NONCE) => RejectReason::NotSent(text),
+        // The strategy backs off the venue rather than stopping.
+        Some(RATE_LIMITED) => RejectReason::RateLimited(text),
         // The same order fails the same way every time, so these count as
         // local checks and stop a strategy that keeps sending them.
         Some(21702) => RejectReason::InvalidPrice(text),
         Some(21701 | 21706) => RejectReason::InvalidSize(text),
         Some(21727 | 21728 | 21704 | 21705 | 21743) => RejectReason::InvalidOrder(text),
-        // Margin, rate limits, and anything else.
+        // Margin, and anything else.
         _ => RejectReason::VenueError(text),
     }
 }

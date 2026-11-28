@@ -1,6 +1,6 @@
 //! Lighter's REST API for one account: reads, and sending signed batches.
 
-use super::super::orders::{OutgoingBatch, SendReply};
+use super::super::orders::{OutgoingBatch, RATE_LIMITED, SendReply};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -93,6 +93,16 @@ impl Rest {
             .and_then(Value::as_i64);
         Ok(match (status.is_success(), code, body) {
             (true, Some(200), Some(body)) => SendReply::Accepted(body),
+            // Whatever its body says.
+            (_, _, body) if status == reqwest::StatusCode::TOO_MANY_REQUESTS => {
+                SendReply::Refused {
+                    code: Some(RATE_LIMITED),
+                    message: body
+                        .as_ref()
+                        .and_then(|body| body["message"].as_str())
+                        .map_or_else(|| format!("{status}: {text}"), str::to_owned),
+                }
+            }
             // A refusal names its code in its body; a rate limit or a
             // refusal at the edge may carry none.
             (_, code, body) => SendReply::Refused {

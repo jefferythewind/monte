@@ -118,8 +118,9 @@ Comparison with other venues: [Live Venues](README.md).
   nonce. One batch is in flight at a time, so the nonces reach Lighter in
   order, and requests that arrive meanwhile wait for the next. A batch counts
   as one request against the account's REST budget. Nothing else paces
-  sends: one over the account's rate limit is rejected like any other
-  refusal, as on Hyperliquid and HelloTrade.
+  sends: one over the account's rate limit (HTTP 429) is rejected as
+  `rate_limited`, which backs the strategy off the venue rather than
+  stopping it.
 - **Speed bumps**: the whole batch waits for its slowest transaction, and a
   post-only order sent after a cancel waits for it. On Premium neither waits;
   on a Standard account a reprice lands 300 ms after it is sent.
@@ -209,8 +210,8 @@ Lighter refuses transactions from some jurisdictions, whatever the account.
 
 Not yet checked live, before trading:
 
-- a refusal's body and HTTP status, and that the hashes Lighter returns are
-  ours;
+- a refusal's body and HTTP status, a rate-limited send's HTTP 429, and
+  that the hashes Lighter returns are ours;
 - `account_all_trades` and `account_tx` payloads: the trade's client order
   indexes and fee rates, and `event_info`'s `ae`;
 - fills and the position, post-only crossing (`canceled-post-only`), an IOC
