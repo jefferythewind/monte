@@ -3,9 +3,10 @@ use crate::{
     GenericReplace, OrderEvent, OrderRequest, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_core::{
-    ActionLifecycleTimestamps, InternalOrderId, ResponseLifecycleTimestamps, Timestamp,
+    ActionLifecycleTimestamps, InstrumentId, InternalOrderId, ResponseLifecycleTimestamps,
+    Timestamp, venue_capabilities::venue_capabilities_for_instrument,
 };
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TimedOrderEvent {
@@ -75,6 +76,56 @@ pub trait ExecutionVenue {
             OrderRequest::Replace(request) => self.replace(request),
             OrderRequest::Cancel(request) => self.cancel(request),
         }
+    }
+
+    /// Cancel `cancels`, all on one instrument, with the venue's one request
+    /// that cancels everything the account rests there (see
+    /// [`algo_mm_core::venue_capabilities::VenueCapabilities::cancel_all`]). Each order still
+    /// ends with its own event. The default sends a cancel per order, for
+    /// venues without one; a venue that has one overrides this, and so does
+    /// every wrapper, to pass it on.
+    fn cancel_all(&mut self, cancels: Vec<CancelOrderRequest>) -> Result<(), BatchSendError> {
+        let requests: Vec<OrderRequest> = cancels.into_iter().map(OrderRequest::Cancel).collect();
+        self.send_batch(&requests)
+    }
+
+    /// Send a graceful shutdown's requests: one [`Self::cancel_all`] for each
+    /// instrument whose venue has a cancel-all, everything else through
+    /// [`Self::send_batch`].
+    fn send_shutdown_cancels(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        let mut by_instrument: BTreeMap<InstrumentId, Vec<CancelOrderRequest>> = BTreeMap::new();
+        let mut rest = Vec::new();
+        for request in requests {
+            match request {
+                OrderRequest::Cancel(cancel)
+                    if venue_capabilities_for_instrument(&cancel.instrument).cancel_all =>
+                {
+                    by_instrument
+                        .entry(cancel.instrument.clone())
+                        .or_default()
+                        .push(cancel.clone());
+                }
+                _ => rest.push(request.clone()),
+            }
+        }
+        let mut sent_internal_order_ids = Vec::new();
+        for cancels in by_instrument.into_values() {
+            let ids: Vec<InternalOrderId> = cancels
+                .iter()
+                .map(|cancel| cancel.internal_order_id.clone())
+                .collect();
+            if let Err(mut error) = self.cancel_all(cancels) {
+                sent_internal_order_ids.append(&mut error.sent_internal_order_ids);
+                error.sent_internal_order_ids = sent_internal_order_ids;
+                return Err(error);
+            }
+            sent_internal_order_ids.extend(ids);
+        }
+        self.send_batch(&rest).map_err(|mut error| {
+            sent_internal_order_ids.append(&mut error.sent_internal_order_ids);
+            error.sent_internal_order_ids = sent_internal_order_ids;
+            error
+        })
     }
 
     /// Send one strategy cycle's requests. Venues that can combine them, for

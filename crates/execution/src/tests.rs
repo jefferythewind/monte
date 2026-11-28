@@ -1995,3 +1995,81 @@ fn late_event_for_a_pruned_order_is_ignored() {
         );
     }
 }
+
+/// Records what reaches it as cancel-alls and what as a batch.
+#[derive(Default)]
+struct CancelAllVenue {
+    cancel_alls: Vec<Vec<InternalOrderId>>,
+    batched: Vec<InternalOrderId>,
+}
+
+impl ExecutionVenue for CancelAllVenue {
+    fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        self.batched.push(request.internal_order_id);
+        Ok(())
+    }
+
+    fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
+        self.batched.push(request.internal_order_id);
+        Ok(())
+    }
+
+    fn cancel_all(&mut self, cancels: Vec<CancelOrderRequest>) -> Result<(), BatchSendError> {
+        self.cancel_alls.push(
+            cancels
+                .into_iter()
+                .map(|cancel| cancel.internal_order_id)
+                .collect(),
+        );
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        Vec::new()
+    }
+}
+
+fn shutdown_cancel(id: &str, instrument: &str) -> OrderRequest {
+    OrderRequest::Cancel(CancelOrderRequest {
+        timestamp: 1,
+        internal_order_id: InternalOrderId::from(id),
+        venue_order_id: None,
+        actor_id: ActorId::from("Quoter:q"),
+        instrument: InstrumentId::from(instrument),
+        side: Side::Buy,
+    })
+}
+
+/// A shutdown's cancels go as one cancel-all per instrument whose venue has
+/// one, and as ordinary cancels elsewhere.
+#[test]
+fn shutdown_cancels_use_the_venue_cancel_all_where_it_has_one() {
+    let mut venue = CancelAllVenue::default();
+    venue
+        .send_shutdown_cancels(&[
+            shutdown_cancel("h1", "HELLOTRADE.BTCUSDCP"),
+            shutdown_cancel("k1", "KURU2.MONUSDC"),
+            shutdown_cancel("h2", "HELLOTRADE.BTCUSDCP"),
+            shutdown_cancel("e1", "HELLOTRADE.ETHUSDCP"),
+            shutdown_cancel("y1", "HYPERLIQUID.MONUSDCP"),
+        ])
+        .unwrap();
+    let ids = |names: &[&str]| -> Vec<InternalOrderId> {
+        names
+            .iter()
+            .map(|name| InternalOrderId::from(*name))
+            .collect()
+    };
+    assert_eq!(venue.cancel_alls, vec![ids(&["h1", "h2"]), ids(&["e1"])]);
+    assert_eq!(venue.batched, ids(&["k1", "y1"]));
+
+    // Without an override, a cancel-all is a cancel per order.
+    let mut venue = RecordingExecutionVenue::new();
+    venue
+        .send_shutdown_cancels(&[
+            shutdown_cancel("h1", "HELLOTRADE.BTCUSDCP"),
+            shutdown_cancel("h2", "HELLOTRADE.BTCUSDCP"),
+        ])
+        .unwrap();
+    assert_eq!(venue.requests().len(), 2);
+}

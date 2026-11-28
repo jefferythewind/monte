@@ -129,4 +129,9 @@ Execution reports drive order state:
   session if the connection is gone), then refuses further requests.
 - **No reconnect**: execution reports missed while disconnected would leave
   the position wrong.
+- **Graceful shutdown** cancels with one signed `cancelAll` for the
+  instrument rather than a `cancelOrder` per order; each order still ends on
+  its `Cancelled` report. An order whose placement is unanswered sends its own
+  cancel once acknowledged. An error reply to the `cancelAll` names no order,
+  so it is fatal, which cancels everything again.
 - **Dropping the venue with orders still open** also cancels them all.

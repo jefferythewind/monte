@@ -223,6 +223,11 @@ impl Session {
                     self.output.emit_all(command.rejected(now, reason));
                 }
             }
+            WorkerCommand::CancelAll(cancels) => {
+                for cancel in cancels {
+                    self.on_recovery_command(WorkerCommand::Cancel(cancel.clone()));
+                }
+            }
             WorkerCommand::Submit(_) | WorkerCommand::Replace(_) => {
                 self.output.emit_all(command.rejected(
                     now,

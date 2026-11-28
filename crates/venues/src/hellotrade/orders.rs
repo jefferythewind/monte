@@ -20,14 +20,14 @@
 //! account's position, so that after a lost connection the venue's order
 //! history and account can settle what the missed reports would have said.
 
+mod cancel;
 mod settle;
 
 use super::instrument::OrderUnits;
 use super::signing::{HelloTradeSigner, NonceClock, OrderFields};
 use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, FeeBps, FillLiquidity, OrderEvent, RejectReason,
-    SubmitOrderRequest,
+    ExecutionError, FeeBps, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -293,51 +293,6 @@ impl HelloTradeOrders {
         Ok(message)
     }
 
-    pub(crate) fn cancel(&mut self, request: &CancelOrderRequest, now: Timestamp) -> CancelAction {
-        let Some(&trader_order_id) = self.trader_order_ids.get(&request.internal_order_id) else {
-            return CancelAction::Refused(RejectReason::OrderNotLive(format!(
-                "HelloTrade order {} is not open",
-                request.internal_order_id
-            )));
-        };
-        let order = self
-            .orders
-            .get_mut(&trader_order_id)
-            .expect("indexed orders are open");
-        match order.cancel {
-            CancelState::None if order.placing => {
-                order.cancel = CancelState::Deferred;
-                CancelAction::Deferred
-            }
-            CancelState::None => match self.cancel_message(trader_order_id, now) {
-                Ok(message) => {
-                    self.orders
-                        .get_mut(&trader_order_id)
-                        .expect("indexed orders are open")
-                        .cancel = CancelState::Sent;
-                    CancelAction::Send(message)
-                }
-                Err(reason) => CancelAction::Refused(RejectReason::InvalidOrder(reason)),
-            },
-            // The cancel already sent decides the outcome.
-            CancelState::Deferred | CancelState::Sent => CancelAction::Deferred,
-        }
-    }
-
-    /// A signed `cancelAll` for this instrument.
-    pub(crate) fn cancel_all(&mut self, now: Timestamp) -> Result<Value, String> {
-        let signature = self.signer.simple(
-            self.nonces.next(now / 1_000_000),
-            now / 1_000_000_000 + SIMPLE_DEADLINE_SECS,
-        )?;
-        Ok(json!({
-            "type": "cancelAll",
-            "targetScope": "Instrument",
-            "instrument": self.units.native_id,
-            "signature": signature.to_json(),
-        }))
-    }
-
     /// The body of a signed REST `update_leverage` setting this instrument's
     /// cross-margin leverage. The body takes whole leverage (5 for 5x), not
     /// the hundredths HelloTrade's docs give: a body of 500 is refused as
@@ -388,6 +343,11 @@ impl HelloTradeOrders {
             Some("orderPlaced") => self.on_placed(message, now, &mut reaction)?,
             Some("error") => self.on_error(message, now, &mut reaction)?,
             Some("executionReport") => self.on_report(message, now, &mut reaction)?,
+            // A `cancelAll`'s reply; each order it cancelled has its own report.
+            Some("massCanceled") => eprintln!(
+                "HelloTrade cancelled {} resting orders",
+                message["numberOfOrders"]
+            ),
             // Acknowledged cancels end with their `Cancelled` report; session
             // replies are handled where the session is opened.
             _ => {}

@@ -64,6 +64,12 @@ pub struct VenueCapabilities {
     /// (HelloTrade), the adapter charges each fill configured fees, and only
     /// there may a live config set them.
     pub fills_report_fees: bool,
+    /// Whether the adapter can cancel every order the account rests on an
+    /// instrument with one request the venue applies to whatever rests there
+    /// when it arrives (HelloTrade's `cancelAll`). A graceful shutdown then
+    /// sends that instead of a cancel per order, so it also catches an order
+    /// the strategy does not know of. Each order still ends with its own event.
+    pub cancel_all: bool,
 }
 
 impl VenueCapabilities {
@@ -100,6 +106,7 @@ const NO_ADAPTER: VenueCapabilities = VenueCapabilities {
     modify_pipelining: ModifyPipelining::None,
     requires_post_only: false,
     fills_report_fees: true,
+    cancel_all: false,
 };
 
 /// The rules of `venue`, a venue ID as instrument IDs spell it (`KURU2`,
@@ -122,28 +129,36 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
         // new order would cross, the op still deletes the old order and rests
         // nothing (pinned by the adapter's
         // `an_in_place_post_only_that_would_cross_still_cancels_the_old_order`).
+        // Relay's `wallet.execute_cancel_all` is opt-in per deployment and
+        // answers only `BROADCAST`, so no cancel-all: cancels go as packed ops.
         "KURU2" => VenueCapabilities {
             client_order_ids: false,
             modify: ModifySupport::PostOnlyOnly,
             rejected_modify_keeps_parent: false,
             ..NO_ADAPTER
         },
-        // `replaceOrder` keeps the parent's cloid, assigned before sending.
+        // `replaceOrder` keeps the parent's cloid, assigned before sending. No
+        // cancel-all: `batchOrders` takes a cancel action per order.
         "CRYSTAL" => VenueCapabilities {
             requires_post_only: true,
             ..NO_ADAPTER
         },
         // `Change` names the exchange's order ID, which only the ack provides.
+        // No cancel-all: `execOrders` takes a `Cancel` per order.
         "PERPL" => VenueCapabilities {
             client_order_ids: false,
             requires_post_only: true,
             ..NO_ADAPTER
         },
-        // The trader order ID is assigned before sending; no modify.
+        // The trader order ID is assigned before sending; no modify. A signed
+        // `cancelAll` with `targetScope` `Instrument` cancels the instrument,
+        // and each order it removes gets its own `Cancelled` report (measured
+        // on mainnet by `live_deployment_reports_each_order_a_cancel_all_removes`).
         // Execution reports carry no fee.
         "HELLOTRADE" => VenueCapabilities {
             modify: ModifySupport::Unsupported,
             fills_report_fees: false,
+            cancel_all: true,
             ..NO_ADAPTER
         },
         // Orders are named by client order ID (cloid), assigned before
@@ -152,6 +167,8 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
         // unanswered modify created; one that overtakes the modify it names is
         // refused rather than misapplied. A post-only replacement that would
         // cross cancels the old order and rests nothing (measured on testnet).
+        // No cancel-all: `cancel` and `cancelByCloid` name each order, and
+        // `scheduleCancel` is a dead man's switch, not an immediate cancel.
         "HYPERLIQUID" => VenueCapabilities {
             rejected_modify_keeps_parent: false,
             modify_pipelining: ModifyPipelining::Unordered,
@@ -186,6 +203,7 @@ mod tests {
                 ModifyPipelining::None,
                 false,
                 true,
+                false,
             ),
             (
                 "KURU2",
@@ -195,6 +213,7 @@ mod tests {
                 ModifyPipelining::None,
                 false,
                 true,
+                false,
             ),
             (
                 "CRYSTAL",
@@ -204,6 +223,7 @@ mod tests {
                 ModifyPipelining::None,
                 true,
                 true,
+                false,
             ),
             (
                 "PERPL",
@@ -213,6 +233,7 @@ mod tests {
                 ModifyPipelining::None,
                 true,
                 true,
+                false,
             ),
             (
                 "HELLOTRADE",
@@ -222,6 +243,7 @@ mod tests {
                 ModifyPipelining::None,
                 false,
                 false,
+                true,
             ),
             (
                 "HYPERLIQUID",
@@ -231,6 +253,7 @@ mod tests {
                 ModifyPipelining::Unordered,
                 false,
                 true,
+                false,
             ),
             (
                 "BINANCE",
@@ -240,10 +263,19 @@ mod tests {
                 ModifyPipelining::None,
                 false,
                 true,
+                false,
             ),
         ];
-        for (venue, client_order_ids, modify, keeps_parent, pipelining, post_only, reports_fees) in
-            table
+        for (
+            venue,
+            client_order_ids,
+            modify,
+            keeps_parent,
+            pipelining,
+            post_only,
+            reports_fees,
+            cancel_all,
+        ) in table
         {
             assert_eq!(
                 venue_capabilities(venue),
@@ -254,6 +286,7 @@ mod tests {
                     modify_pipelining: pipelining,
                     requires_post_only: post_only,
                     fills_report_fees: reports_fees,
+                    cancel_all,
                 },
                 "{venue}"
             );

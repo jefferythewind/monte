@@ -192,7 +192,8 @@ impl Session {
         match end {
             SessionEnd::Disconnected(_) => unreachable!("recovered above"),
             SessionEnd::Shutdown => {
-                // Graceful shutdown cancels each order; this catches any left.
+                // Graceful shutdown sent a `cancelAll`; this catches any order
+                // still open when its grace ran out.
                 if self.orders.has_open_orders() {
                     let _ = self.cancel_all_on_socket().await;
                 }
@@ -268,6 +269,11 @@ impl Session {
             WorkerCommand::Replace(request) => {
                 self.on_command(WorkerCommand::Cancel(request.cancel.clone()));
                 self.on_command(WorkerCommand::Submit(request.submit.clone()));
+            }
+            WorkerCommand::CancelAll(requests) => {
+                let (message, rejected) = self.orders.cancel_all_of(requests, now);
+                self.outbox.extend(message);
+                self.output.emit_all(rejected);
             }
         }
     }

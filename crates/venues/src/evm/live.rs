@@ -173,13 +173,22 @@ impl<V: PolledVenue> Worker<V> {
     /// Time a request answered without a send, so the strategy writes its
     /// action record.
     fn answered_locally(&self, command: &WorkerCommand) {
-        self.output.time(
-            command.internal_order_id().clone(),
-            ActionLifecycleTimestamps::default(),
-        );
+        for internal_order_id in command.internal_order_ids() {
+            self.output.time(
+                internal_order_id.clone(),
+                ActionLifecycleTimestamps::default(),
+            );
+        }
     }
 
     fn handle(&mut self, command: WorkerCommand) {
+        // These venues have no cancel-all: cancel each order.
+        if let WorkerCommand::CancelAll(cancels) = command {
+            for cancel in cancels {
+                self.handle(WorkerCommand::Cancel(cancel));
+            }
+            return;
+        }
         if self.output.is_stopped() {
             self.answered_locally(&command);
             return;
@@ -199,6 +208,7 @@ impl<V: PolledVenue> Worker<V> {
             WorkerCommand::Submit(request) => self.venue.submit(request.clone()),
             WorkerCommand::Replace(request) => self.venue.replace(request.clone()),
             WorkerCommand::Cancel(request) => self.venue.cancel(request.clone()),
+            WorkerCommand::CancelAll(_) => unreachable!("split into cancels above"),
         };
         let Err(reason) = result else {
             return;

@@ -258,6 +258,12 @@ impl Session {
                     self.output.emit_all(command.rejected(now, reason));
                 }
             }
+            // No cancel-all: the cancels go out together, as one batch.
+            WorkerCommand::CancelAll(cancels) => {
+                for cancel in cancels {
+                    self.on_command(WorkerCommand::Cancel(cancel.clone()));
+                }
+            }
         }
     }
 

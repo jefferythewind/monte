@@ -140,6 +140,10 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
         self.inner.cancel(request)
     }
 
+    fn cancel_all(&mut self, cancels: Vec<CancelOrderRequest>) -> Result<(), BatchSendError> {
+        self.inner.cancel_all(cancels)
+    }
+
     fn poll(&mut self) -> Vec<OrderEvent> {
         self.inner.poll()
     }

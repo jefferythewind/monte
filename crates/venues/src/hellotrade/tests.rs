@@ -8,7 +8,8 @@ use super::orders::{CancelAction, HelloTradeOrders};
 use super::signing::{HelloTradeSigner, OrderFields};
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionVenue, FeeBps, FillLiquidity, OrderEvent, SubmitOrderRequest,
+    CancelOrderRequest, ExecutionVenue, FeeBps, FillLiquidity, OrderEvent, OrderRequest,
+    RejectReason, SubmitOrderRequest,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -264,7 +265,13 @@ fn submits_a_signed_post_only_limit_order() {
 
     let mut ioc = submit("o3", Side::Buy, 65000.0, 0.015);
     ioc.time_in_force = TimeInForce::Ioc;
-    assert!(orders.submit(&ioc, NOW).unwrap_err().message().contains("post-only"));
+    assert!(
+        orders
+            .submit(&ioc, NOW)
+            .unwrap_err()
+            .message()
+            .contains("post-only")
+    );
     ioc.post_only = false;
     let ioc = orders.submit(&ioc, NOW).unwrap();
     assert_eq!(ioc["timeInForce"], "IOC");
@@ -364,6 +371,67 @@ fn cancels_name_the_trader_order_id_and_end_on_the_report() {
         orders.cancel(&cancel("o1", Side::Buy), NOW),
         CancelAction::Refused(_)
     ));
+}
+
+/// A graceful shutdown's cancels go as one `cancelAll`; each order still ends
+/// on its own report. An order still placing waits to send its own cancel,
+/// and a cancel already sent stands.
+#[test]
+fn shutdown_cancels_go_as_one_cancel_all() {
+    let mut orders = orders();
+    let resting = placed(&mut orders, "o1");
+    events(&mut orders, report("Add", resting, json!({})));
+    let cancelling = placed(&mut orders, "o2");
+    events(&mut orders, report("Add", cancelling, json!({})));
+    assert!(matches!(
+        orders.cancel(&cancel("o2", Side::Buy), NOW),
+        CancelAction::Send(_)
+    ));
+    let placing = orders
+        .submit(&submit("o3", Side::Buy, 65000.5, 0.015), NOW)
+        .unwrap()["traderOrderId"]
+        .as_u64()
+        .unwrap();
+
+    let (message, rejected) = orders.cancel_all_of(
+        &[
+            cancel("o1", Side::Buy),
+            cancel("o2", Side::Buy),
+            cancel("o3", Side::Buy),
+            cancel("gone", Side::Buy),
+        ],
+        NOW,
+    );
+    let message = message.expect("cancelAll sent");
+    assert_eq!(message["type"], "cancelAll");
+    assert_eq!(message["targetScope"], "Instrument");
+    assert_eq!(message["instrument"], "BTC");
+    assert!(matches!(
+        rejected.as_slice(),
+        [OrderEvent::CancelRejected { internal_order_id, reason: RejectReason::OrderNotLive(_), .. }]
+            if internal_order_id.as_str() == "gone"
+    ));
+
+    // The reply names no order; each report ends its order as requested.
+    assert!(events(&mut orders, json!({"type": "massCanceled", "numberOfOrders": 2, "instrument": "BTC", "targetScope": "Instrument"})).is_empty());
+    for (id, name) in [(resting, "o1"), (cancelling, "o2")] {
+        assert!(matches!(
+            events(&mut orders, report("Cancelled", id, json!({"cancelReason": "User requested"}))).as_slice(),
+            [OrderEvent::CancelAccepted { internal_order_id, .. }] if internal_order_id.as_str() == name
+        ));
+    }
+    // The order still placing sends its own cancel once acknowledged.
+    let reaction = orders
+        .on_message(
+            &json!({"type": "orderPlaced", "traderOrderId": placing, "orderId": 9_002}),
+            NOW,
+        )
+        .unwrap();
+    assert!(matches!(reaction.send.as_slice(), [cancel] if cancel["traderOrderId"] == placing));
+
+    // Nothing left to cancel sends nothing.
+    let (message, rejected) = orders.cancel_all_of(&[cancel("o3", Side::Buy)], NOW);
+    assert!(message.is_none() && rejected.is_empty());
 }
 
 #[test]
@@ -1082,6 +1150,54 @@ fn the_live_venue_sends_a_burst_at_once_and_cancels_on_drop() {
     mock.expect("cancelAll");
 }
 
+/// A graceful shutdown's cancels reach the venue as one `cancelAll`, not a
+/// `cancelOrder` each, and the reports end each order as cancelled.
+#[test]
+fn shutdown_cancels_reach_the_live_venue_as_one_cancel_all() {
+    let mock = MockVenue::start();
+    let rest = RestMock::start();
+    let mut venue = spawn_live_venue(live_config(&mock.url, &rest), signer()).unwrap();
+    mock.expect("subscribeTrading");
+    let mut ids = Vec::new();
+    for name in ["o1", "o2"] {
+        venue
+            .submit(submit(name, Side::Buy, 65000.0, 0.01))
+            .unwrap();
+        let id = mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap();
+        mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}));
+        mock.send(report("Add", id, json!({})));
+        ids.push(id);
+    }
+    wait_for(&mut venue, |events| events.len() == 2);
+
+    venue
+        .send_shutdown_cancels(&[
+            OrderRequest::Cancel(cancel("o1", Side::Buy)),
+            OrderRequest::Cancel(cancel("o2", Side::Buy)),
+        ])
+        .unwrap();
+    let cancel_all = mock.expect("cancelAll");
+    assert_eq!(cancel_all["instrument"], "BTC");
+    assert!(
+        mock.try_expect("cancelOrder", Duration::from_millis(200))
+            .is_none()
+    );
+    for id in &ids {
+        mock.send(report(
+            "Cancelled",
+            *id,
+            json!({"cancelReason": "User requested"}),
+        ));
+    }
+    let events = wait_for(&mut venue, |events| events.len() == 2);
+    assert!(
+        events
+            .iter()
+            .all(|event| matches!(event, OrderEvent::CancelAccepted { .. })),
+        "{events:?}"
+    );
+}
+
 #[test]
 fn startup_fails_for_an_unlisted_instrument() {
     let mock = MockVenue::start();
@@ -1348,6 +1464,63 @@ fn apply_invite(api_url: &str, signer: &HelloTradeSigner, wallet: &str, code: &s
         response.status(),
         response.text().unwrap()
     );
+}
+
+/// Whether HelloTrade reports each order a `cancelAll` removes, which a
+/// graceful shutdown relies on to end each order. Against a live deployment
+/// with a funded test wallet (`HELLOTRADE_TEST_KEY`, with at least $10 of
+/// collateral and no resting BTC orders): two post-only BTC buys at $1,000
+/// and $1,001 that cannot fill, then the shutdown's cancels, which go as one
+/// `cancelAll`. Each order must come back `CancelAccepted`. Prints every
+/// event. Run with `HELLOTRADE_TEST_KEY=0x... cargo test -p algo-mm-venues
+/// hellotrade::tests::live_deployment_reports_each_order_a_cancel_all_removes
+/// -- --ignored --nocapture`.
+#[test]
+#[ignore = "trades on a live HelloTrade deployment"]
+fn live_deployment_reports_each_order_a_cancel_all_removes() {
+    let network = match std::env::var("HELLOTRADE_NETWORK").as_deref() {
+        Ok("testnet") => HelloTradeNetwork::Testnet,
+        _ => HelloTradeNetwork::Mainnet,
+    };
+    let mut config = live_config(network.trading_url(), &RestMock::start());
+    config.market_data_url = network.market_data_url().to_owned();
+    config.api_url = network.api_url().to_owned();
+    config.vault_domain = network.vault_domain();
+    config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
+    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+
+    for (name, price) in [("cancel-all-1", 1000.0), ("cancel-all-2", 1001.0)] {
+        venue.submit(submit(name, Side::Buy, price, 0.01)).unwrap();
+    }
+    let events = wait_long(&mut venue, |events| events.len() >= 2);
+    println!("after submits: {events:?}");
+    assert!(
+        events
+            .iter()
+            .all(|event| matches!(event, OrderEvent::Accepted { .. })),
+        "{events:?}"
+    );
+
+    venue
+        .send_shutdown_cancels(&[
+            OrderRequest::Cancel(cancel("cancel-all-1", Side::Buy)),
+            OrderRequest::Cancel(cancel("cancel-all-2", Side::Buy)),
+        ])
+        .unwrap();
+    let events = wait_long(&mut venue, |events| events.len() >= 2);
+    println!("after cancelAll: {events:?}");
+    let mut cancelled: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            OrderEvent::CancelAccepted {
+                internal_order_id, ..
+            } => Some(internal_order_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    cancelled.sort_unstable();
+    assert_eq!(cancelled, ["cancel-all-1", "cancel-all-2"], "{events:?}");
+    assert!(venue.check_health().is_ok());
 }
 
 /// Through the venue the runtime uses, against a live deployment with a

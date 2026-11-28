@@ -23,6 +23,16 @@ pub struct StrategyRunner<V, S> {
     pending_action_records: BTreeMap<InternalOrderId, ActionRecord>,
 }
 
+/// How a cycle's requests go to the venue.
+#[derive(Clone, Copy)]
+enum Send {
+    /// [`ExecutionVenue::send_batch`].
+    Batch,
+    /// [`ExecutionVenue::send_shutdown_cancels`]: a graceful shutdown's
+    /// cancels, as one cancel-all per instrument where the venue has one.
+    Shutdown,
+}
+
 #[derive(Debug)]
 pub enum StrategyRunnerError<SinkError> {
     Strategy(OrderManagerError),
@@ -265,7 +275,11 @@ where
         timestamp: Timestamp,
     ) -> Result<StrategyEngineCycle, StrategyRunnerError<S::Error>> {
         let cycle = self.engine.request_shutdown_cancels(timestamp)?;
-        self.handle_market_data_cycle_outputs(&cycle)?;
+        self.send_and_write_action_records(
+            &cycle.order_requests,
+            &cycle.action_records,
+            Send::Shutdown,
+        )?;
         Ok(cycle)
     }
 
@@ -432,6 +446,15 @@ where
         requests: &[OrderRequest],
         records: &[ActionRecord],
     ) -> Result<(), StrategyRunnerError<S::Error>> {
+        self.send_and_write_action_records(requests, records, Send::Batch)
+    }
+
+    fn send_and_write_action_records(
+        &mut self,
+        requests: &[OrderRequest],
+        records: &[ActionRecord],
+        send: Send,
+    ) -> Result<(), StrategyRunnerError<S::Error>> {
         let mut records = records.to_vec();
         if self.wall_clock_lifecycle_timestamps
             || self.current_action_lifecycle_timestamps != ActionLifecycleTimestamps::default()
@@ -458,7 +481,11 @@ where
                 }
             }
         }
-        if let Err(error) = self.venue.send_batch(requests) {
+        let sent = match send {
+            Send::Batch => self.venue.send_batch(requests),
+            Send::Shutdown => self.venue.send_shutdown_cancels(requests),
+        };
+        if let Err(error) = sent {
             for request in requests {
                 if !error
                     .sent_internal_order_ids

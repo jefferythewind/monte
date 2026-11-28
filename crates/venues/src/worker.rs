@@ -14,7 +14,7 @@ use algo_mm_core::{
     ActionLifecycleTimestamps, InternalOrderId, ResponseLifecycleTimestamps, Timestamp,
 };
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
+    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
     ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, live_wake,
 };
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
@@ -30,16 +30,23 @@ pub(crate) enum WorkerCommand {
     Submit(SubmitOrderRequest),
     Replace(ReplaceOrderRequest),
     Cancel(CancelOrderRequest),
+    /// A graceful shutdown's cancels for one instrument, for the venue's
+    /// cancel-all. A venue without one handles each as a [`Self::Cancel`].
+    CancelAll(Vec<CancelOrderRequest>),
 }
 
 impl WorkerCommand {
-    /// The order the strategy's action record for this request is keyed by:
-    /// for a replace, the new order.
-    pub(crate) fn internal_order_id(&self) -> &InternalOrderId {
+    /// The orders the strategy's action records for this request are keyed
+    /// by: for a replace, the new order.
+    pub(crate) fn internal_order_ids(&self) -> Vec<&InternalOrderId> {
         match self {
-            Self::Submit(request) => &request.internal_order_id,
-            Self::Replace(request) => &request.submit.internal_order_id,
-            Self::Cancel(request) => &request.internal_order_id,
+            Self::Submit(request) => vec![&request.internal_order_id],
+            Self::Replace(request) => vec![&request.submit.internal_order_id],
+            Self::Cancel(request) => vec![&request.internal_order_id],
+            Self::CancelAll(requests) => requests
+                .iter()
+                .map(|request| &request.internal_order_id)
+                .collect(),
         }
     }
 
@@ -64,6 +71,15 @@ impl WorkerCommand {
                 reason,
                 transaction_hash: None,
             }],
+            Self::CancelAll(requests) => requests
+                .iter()
+                .map(|request| OrderEvent::CancelRejected {
+                    timestamp,
+                    internal_order_id: request.internal_order_id.clone(),
+                    reason: reason.clone(),
+                    transaction_hash: None,
+                })
+                .collect(),
         }
     }
 }
@@ -265,6 +281,16 @@ impl ExecutionVenue for WorkerVenue {
         self.enqueue(WorkerCommand::Cancel(request))
     }
 
+    /// One command, so the worker can send the venue's cancel-all; a worker
+    /// whose venue has none sends each cancel.
+    fn cancel_all(&mut self, cancels: Vec<CancelOrderRequest>) -> Result<(), BatchSendError> {
+        if cancels.is_empty() {
+            return Ok(());
+        }
+        self.enqueue(WorkerCommand::CancelAll(cancels))
+            .map_err(BatchSendError::from)
+    }
+
     fn poll(&mut self) -> Vec<OrderEvent> {
         self.events.try_iter().map(|timed| timed.event).collect()
     }
@@ -337,7 +363,7 @@ mod tests {
                     rpc_submit_start_ts: Some(7),
                     ..ActionLifecycleTimestamps::default()
                 };
-                output.time(command.internal_order_id().clone(), timing);
+                output.time(command.internal_order_ids()[0].clone(), timing);
             }
         })
         .unwrap();
@@ -370,7 +396,7 @@ mod tests {
             while let Ok(command) = command_rx.recv() {
                 output.emit(OrderEvent::Rejected {
                     timestamp: 1,
-                    internal_order_id: command.internal_order_id().clone(),
+                    internal_order_id: command.internal_order_ids()[0].clone(),
                     reason: RejectReason::NotSent("test".to_owned()),
                     transaction_hash: None,
                 });
