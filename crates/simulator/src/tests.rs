@@ -2076,6 +2076,28 @@ fn a_level_change_priced_through_an_order_fills_it() {
     assert_eq!(ahead(&simulator, "bid"), Some(0.0));
 }
 
+/// With crossing book fills off, the ask that came to rest through our bid
+/// is taken as a post-only order the venue would have refused: ours rests on.
+#[test]
+fn a_level_change_through_an_order_fills_nothing_without_crossing_book_fills() {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        BYBIT,
+        OrderBookExchangeSimulatorConfig::new(0, 0).with_level_crossing_book_fills(false),
+    );
+    level_changes(
+        &mut simulator,
+        MS,
+        &[(Side::Buy, 100.0, 5.0), (Side::Sell, 101.0, 1.0)],
+    );
+    simulator
+        .submit_order(2 * MS, GenericOrder::new("bid", Side::Buy, 100.0, 2.0))
+        .unwrap();
+    simulator.advance_to(2 * MS);
+    simulator.poll_events();
+    level_changes(&mut simulator, 3 * MS, &[(Side::Sell, 99.9, 1.5)]);
+    assert!(filled_quantities(&simulator.poll_events()).is_empty());
+}
+
 /// A book whose own levels cross says nothing about which side is stale, so
 /// it fills nothing: the ask would have met the real bid ahead of ours first.
 #[test]

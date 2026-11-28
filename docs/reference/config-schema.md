@@ -232,6 +232,7 @@ Simulator timing fields:
 | `modify_latency_to_md_ms` | `cancel_latency_to_md_ms` | Delay for modify-style requests. |
 | `fill_delta_vs_md_ms` | `0` | Timestamp delta between the market-data event that caused a fill and when the fill response is visible to Strategy. Negative values use simulator lookahead and require submit, cancel, and modify latencies to be at least `-fill_delta_vs_md_ms`. |
 | `level_cancel_ahead_exponent` | `2` | Level venues only. The share of a level's canceled quantity taken from ahead of a simulated order is `(ahead / level) ^ exponent`. Must be positive and finite; `1` spreads cancels evenly through the queue. |
+| `level_crossing_book_fills` | `true` | Level venues only. Whether a book message showing the other side at or through a resting simulated order fills it. `false` takes that liquidity as post-only orders the venue would have refused, so the order rests on; run both to bracket a venue whose makers reprice onto the touch. |
 
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
 Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,

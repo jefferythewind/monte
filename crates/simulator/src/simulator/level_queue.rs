@@ -100,7 +100,67 @@ pub(crate) enum LevelQueuePosition {
         /// the drops counted as cancels lately, in case a trade turns out to
         /// explain them.
         recent_cancels: RecentCancels,
+        /// The latest rises of the level since the order joined: orders
+        /// that joined behind it.
+        joins_behind: JoinsBehind,
     },
+}
+
+/// How many of the latest joins behind an order of ours are remembered.
+const REMEMBERED_JOINS: usize = 8;
+/// How close a drop must come to a join behind us, as a share of the join,
+/// to be taken as that order leaving again. A level's change nets every
+/// order that moved since the last message, so a requote can come back a
+/// little off its size.
+const JOIN_MATCH_SHARE: f64 = 0.01;
+
+/// The sizes of the latest orders to join a level behind an order of ours.
+///
+/// A market maker requoting between two prices leaves a level and comes back
+/// again and again, each time at the back of the queue. Its first exit may
+/// have been from ahead of ours, but every later one is from behind, and a
+/// drop the size of a join behind us is taken as that order leaving again.
+/// Without it, each exit would take a share of the queue ahead of ours, and
+/// a few round trips would move ours to the front.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct JoinsBehind {
+    sizes: [f64; REMEMBERED_JOINS],
+    len: usize,
+}
+
+impl JoinsBehind {
+    fn push(&mut self, size: f64) {
+        if self.len == REMEMBERED_JOINS {
+            self.sizes.copy_within(1.., 0);
+            self.len -= 1;
+        }
+        self.sizes[self.len] = size;
+        self.len += 1;
+    }
+
+    fn remove(&mut self, index: usize) {
+        self.sizes.copy_within(index + 1..self.len, index);
+        self.len -= 1;
+    }
+
+    /// Takes the latest join whose size `canceled` matches, if any.
+    fn take_match(&mut self, canceled: f64) -> bool {
+        let found = (0..self.len).rev().find(|&index| {
+            (self.sizes[index] - canceled).abs() <= self.sizes[index] * JOIN_MATCH_SHARE
+        });
+        if let Some(index) = found {
+            self.remove(index);
+        }
+        found.is_some()
+    }
+
+    /// Forgets the oldest joins until they fit in the quantity `behind`: the
+    /// rest left, or were never all behind us.
+    fn fit(&mut self, behind: f64) {
+        while self.len > 0 && self.sizes[..self.len].iter().sum::<f64>() > behind + QTY_EPSILON {
+            self.remove(0);
+        }
+    }
 }
 
 /// Drops of a level counted as cancels within a venue's book lead, and how
@@ -134,6 +194,7 @@ impl LevelQueuePosition {
             ahead,
             level_quantity,
             recent_cancels: RecentCancels::default(),
+            joins_behind: JoinsBehind::default(),
         }
     }
 
@@ -190,11 +251,13 @@ impl LevelQueuePosition {
     }
 
     /// The level now shows `quantity`. A drop the trades since did not
-    /// explain was canceled, and `cancel_share_ahead` of it was ahead of us,
-    /// within what the queue allows: no more than was ahead, and at least
-    /// what was more than the quantity behind. A rise is orders joining
-    /// behind us. Where the book can lead its trades by `book_lead_ns`, the
-    /// cancel is kept for `on_shown_trade` for that long.
+    /// explain was canceled. One the size of an order that joined behind us
+    /// is that order leaving again, from behind. Otherwise
+    /// `cancel_share_ahead` of it was ahead of us, within what the queue
+    /// allows: no more than was ahead, and at least what was more than the
+    /// quantity behind. A rise is orders joining behind us. Where the book
+    /// can lead its trades by `book_lead_ns`, the cancel is kept for
+    /// `on_shown_trade` for that long.
     pub(super) fn on_level(
         &mut self,
         quantity: f64,
@@ -202,7 +265,7 @@ impl LevelQueuePosition {
         timestamp: Timestamp,
         book_lead_ns: Timestamp,
     ) {
-        let (ahead, level_quantity, mut recent_cancels) = match *self {
+        let (ahead, level_quantity, mut recent_cancels, mut joins_behind) = match *self {
             Self::OutOfView => {
                 *self = Self::joining(Some(quantity));
                 return;
@@ -211,20 +274,26 @@ impl LevelQueuePosition {
                 ahead,
                 level_quantity,
                 recent_cancels,
-            } => (ahead, level_quantity, recent_cancels),
+                joins_behind,
+            } => (ahead, level_quantity, recent_cancels, joins_behind),
         };
         let canceled = level_quantity - quantity;
         let mut next_ahead = ahead;
         if canceled > QTY_EPSILON {
-            let behind = (level_quantity - ahead).max(0.0);
-            let share = cancel_share_ahead(ahead / level_quantity, exponent);
-            let most = canceled.min(ahead);
-            // `canceled - behind` is `ahead - quantity`, which rounding can put
-            // a hair above `ahead`.
-            let least = (canceled - behind).clamp(0.0, most);
-            next_ahead -= (share * canceled).clamp(least, most);
+            if !joins_behind.take_match(canceled) {
+                let behind = (level_quantity - ahead).max(0.0);
+                let share = cancel_share_ahead(ahead / level_quantity, exponent);
+                let most = canceled.min(ahead);
+                // `canceled - behind` is `ahead - quantity`, which rounding can
+                // put a hair above `ahead`.
+                let least = (canceled - behind).clamp(0.0, most);
+                next_ahead -= (share * canceled).clamp(least, most);
+            }
+        } else if -canceled > QTY_EPSILON {
+            joins_behind.push(-canceled);
         }
         next_ahead = next_ahead.clamp(0.0, quantity);
+        joins_behind.fit(quantity - next_ahead);
         if book_lead_ns > 0 && canceled > QTY_EPSILON {
             if timestamp.saturating_sub(recent_cancels.at) > book_lead_ns {
                 recent_cancels = RecentCancels::default();
@@ -237,6 +306,7 @@ impl LevelQueuePosition {
             ahead: next_ahead,
             level_quantity: quantity,
             recent_cancels,
+            joins_behind,
         };
     }
 
@@ -708,7 +778,7 @@ mod tests {
     fn a_cancel_splits_by_the_share_ahead() {
         let mut position = LevelQueuePosition::joining(Some(100.0));
         position.on_level(150.0, EXPONENT, 0, 0);
-        assert_eq!(position, in_view(100.0, 150.0));
+        assert_eq!(position.ahead(), Some(100.0));
         // 100 of 150 ahead: (2/3)^2 = 4/9 of the 30 canceled was ahead.
         position.on_level(120.0, EXPONENT, 0, 0);
         let ahead = position.ahead().unwrap();
@@ -731,6 +801,42 @@ mod tests {
         assert_eq!(position, in_view(30.0, 90.0));
         position.on_level(90.0, EXPONENT, 0, 0);
         assert_eq!(position, in_view(30.0, 90.0));
+    }
+
+    /// A market maker requoting between two prices: its first exit was from
+    /// ahead of ours, but it comes back behind us, so each later exit of the
+    /// same size leaves the queue ahead as it was. The level's change nets
+    /// other orders too, so the size need only come within 1%.
+    #[test]
+    fn an_order_that_joined_behind_us_leaves_from_behind() {
+        let mut position = LevelQueuePosition::joining(Some(360_000.0));
+        position.on_level(114_000.0, EXPONENT, 0, 0);
+        assert_eq!(position.ahead(), Some(114_000.0));
+        for _ in 0..4 {
+            position.on_level(359_800.0, EXPONENT, 0, 0);
+            position.on_level(114_100.0, EXPONENT, 0, 0);
+            assert_eq!(position.ahead(), Some(114_000.0));
+        }
+        // A drop no join behind us explains still splits by the share ahead.
+        position.on_level(359_800.0, EXPONENT, 0, 0);
+        position.on_level(300_000.0, EXPONENT, 0, 0);
+        let ahead = position.ahead().unwrap();
+        assert!(ahead < 114_000.0 && ahead > 100_000.0, "{ahead}");
+    }
+
+    /// Joins are forgotten once the level holds less behind us than they
+    /// add up to: they cannot all still be there.
+    #[test]
+    fn joins_behind_fit_in_the_quantity_behind() {
+        let mut position = LevelQueuePosition::joining(Some(100.0));
+        position.on_level(150.0, EXPONENT, 0, 0);
+        position.on_level(180.0, EXPONENT, 0, 0);
+        // 80 behind, of joins of 50 and 30; then everything behind leaves.
+        position.on_level(100.0, 1e9, 0, 0);
+        assert_eq!(position.ahead(), Some(100.0));
+        // No join behind is left to take a drop of 30, so it is from ahead.
+        position.on_level(70.0, EXPONENT, 0, 0);
+        assert_eq!(position.ahead(), Some(70.0));
     }
 
     #[test]

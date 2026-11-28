@@ -51,9 +51,11 @@ impl OrderBookExchangeSimulator {
     /// fills nothing more. Each order fills from the level nearest its price
     /// first, leaving the levels further through it to orders of ours that
     /// they cross and the nearer ones do not. A book whose own levels cross
-    /// says nothing about which side is stale, so it fills nothing.
+    /// says nothing about which side is stale, so it fills nothing. With
+    /// `level_crossing_book_fills` off, nothing fills: the venue would have
+    /// refused the other side's order as post-only.
     fn fill_level_crosses(&mut self, timestamp: Timestamp) {
-        if self.level_book.crosses_itself() {
+        if !self.config.level_crossing_book_fills || self.level_book.crosses_itself() {
             return;
         }
         for side in [Side::Buy, Side::Sell] {

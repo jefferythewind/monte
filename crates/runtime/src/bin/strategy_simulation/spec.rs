@@ -404,6 +404,9 @@ pub(crate) struct SimulatorSpec {
     /// See `OrderBookExchangeSimulatorConfig::level_cancel_ahead_exponent`.
     #[serde(default)]
     pub(crate) level_cancel_ahead_exponent: Option<f64>,
+    /// See `OrderBookExchangeSimulatorConfig::level_crossing_book_fills`.
+    #[serde(default)]
+    pub(crate) level_crossing_book_fills: Option<bool>,
 }
 
 /// The CSVs a run writes: each one only when its path is given. The summary
