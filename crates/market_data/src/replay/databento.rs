@@ -2,7 +2,7 @@ use super::continuation::ReplayContinuation;
 use super::recorded_markets::market_dir_name;
 use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
-use crate::databento::DatabentoTradeSideInferer;
+use crate::databento::{DatabentoTradeSideInferer, carries_trade};
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
 use algo_mm_feed::{BookOrder, FeedBookLevel, TradeUpdate};
@@ -28,7 +28,7 @@ impl DatabentoHistoricalSource {
         mut continuation: Option<&mut ReplayContinuation>,
         #[cfg(feature = "profiling")] mut profile: Option<&mut HistoricalReplayProfile>,
     ) -> Result<Vec<MarketDataPacket>> {
-        let market_dir = self.market_dir_for_instrument(market_data_root, instrument)?;
+        let (market_dir, dataset) = self.market_dir_for_instrument(market_data_root, instrument)?;
         let start_ns_i64 = i64::try_from(start_ns).context("start_ts exceeds i64")?;
         let end_ns_i64 = i64::try_from(end_ns).context("end_ts exceeds i64")?;
         let mut raw_events = Vec::new();
@@ -44,6 +44,7 @@ impl DatabentoHistoricalSource {
         self.read_events(
             segments,
             &market_dir,
+            dataset,
             start_ns_i64,
             end_ns_i64,
             instrument.as_str(),
@@ -78,6 +79,7 @@ impl DatabentoHistoricalSource {
         &self,
         segments: &mut Segments,
         partition_root: &Path,
+        dataset: &databento::Dataset,
         start_ns: i64,
         end_ns: i64,
         dataset_name: &str,
@@ -90,19 +92,19 @@ impl DatabentoHistoricalSource {
         }
         segments.retain(&paths);
         for path in &paths {
-            read_events(segments.rows(path)?, start_ns, end_ns, events);
+            read_events(segments.rows(path)?, dataset, start_ns, end_ns, events);
         }
         Ok(())
     }
 
-    /// The market directory `instrument` is recorded in: under its
-    /// dataset's tree (`db/equsm/events` for `DB.EQUSM.SPY`), the one its
-    /// newest segment header names.
+    /// The market directory `instrument` is recorded in, and its dataset:
+    /// under the dataset's tree (`db/equsm/events` for `DB.EQUSM.SPY`), the
+    /// one its newest segment header names.
     fn market_dir_for_instrument(
         &self,
         market_data_root: &Path,
         instrument: &InstrumentId,
-    ) -> Result<PathBuf> {
+    ) -> Result<(PathBuf, &'static databento::Dataset)> {
         let dataset = databento::instrument_namespace(instrument.as_str())
             .and_then(databento::dataset_for_namespace)
             .ok_or_else(|| {
@@ -126,7 +128,7 @@ impl DatabentoHistoricalSource {
                 events.display()
             )
         })?;
-        Ok(events.join(dir))
+        Ok((events.join(dir), dataset))
     }
 }
 
@@ -196,11 +198,13 @@ enum DatabentoRawEventKind {
 #[serde(rename_all = "camelCase")]
 struct ArchivedRecord {
     ts_recv_ns: i64,
+    publisher_id: i32,
     payload: DatabentoRawEventKind,
 }
 
 fn read_events(
     records: &[ArchivedRecord],
+    dataset: &databento::Dataset,
     start_ns: i64,
     end_ns: i64,
     events: &mut Vec<DatabentoRawEvent>,
@@ -210,6 +214,14 @@ fn read_events(
         // rather than an exchange clock that can lag or jump.
         let timestamp_ns = record.ts_recv_ns;
         if timestamp_ns < start_ns || timestamp_ns >= end_ns {
+            continue;
+        }
+        // A trade from a publisher the instrument does not carry (a TRF
+        // print in Nasdaq Basic) is archived but is not its market data: it
+        // must not move the side inferer's last trade either.
+        if matches!(record.payload, DatabentoRawEventKind::Trade { .. })
+            && !carries_trade(dataset, record.publisher_id)
+        {
             continue;
         }
         events.push(DatabentoRawEvent {
@@ -258,7 +270,8 @@ mod tests {
         assert_eq!(
             source
                 .market_dir_for_instrument(&root, &InstrumentId::from("DB.EQUSM.BRKB"))
-                .unwrap(),
+                .unwrap()
+                .0,
             root.join("db/equsm/events/BRK.B")
         );
         for missing in ["DB.EQUSM.QQQ", "DB.NOPE.BRKB", "DB.BRKB"] {

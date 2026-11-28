@@ -9,11 +9,14 @@ trade prints. Set `DATABENTO_API_KEY` in the recorder environment.
 | Dataset | Namespace | Top of book | Trades |
 | --- | --- | --- | --- |
 | `EQUS.MINI` | `EQUSM` | `MBP-1`: a composite of the smaller venues licensed for it; not Nasdaq or NYSE | Its venues' prints, anonymized |
-| `XNAS.BASIC` | `XNASB` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq, PSX, and Texas, plus the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83), which can print well away from the book |
+| `XNAS.BASIC` | `XNASB` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq's own prints (publisher 81). The archive also holds PSX, Texas, and the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83, which can print well away from the book), but the instrument does not carry them, live or in replay |
 
 Both are recorded into the same Avro schema. `CMBP-1` has no sequence number
 or order counts, so those are recorded as absent and zero. Every row keeps its
-`publisherId`, so a reader can tell the TRF prints apart.
+`publisherId`. Which publishers' trades an instrument carries is
+`trade_publishers` on its dataset in `crates/venues/src/databento.rs`; a print
+it does not carry still takes a publisher sequence, published as an empty
+envelope, and never reaches trade-side inference.
 
 ## Recorded instruments
 

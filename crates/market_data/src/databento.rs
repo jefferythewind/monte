@@ -523,6 +523,14 @@ impl MarketRuntime {
                     .unwrap_or_default();
                 vec![LiveMarketDataUpdate::BookSnapshot { bids, asks }]
             }
+            // A trade from a publisher the instrument does not carry (a TRF
+            // print in Nasdaq Basic) is archived but not published as an
+            // update, nor shown to the side inferer: replay skips it too.
+            DatabentoPayload::Trade { .. }
+                if !carries_trade(self.config.dataset, event.publisher_id) =>
+            {
+                Vec::new()
+            }
             DatabentoPayload::Trade { side, price, size } => self
                 .side_inferer
                 .side_for_trade(*side, *price)
@@ -868,6 +876,15 @@ impl DatabentoTradeSideInferer {
             }
         })
     }
+}
+
+/// Whether a trade archived with `publisher_id` is the market data of an
+/// instrument recorded from `dataset`. Live publishing and replay both ask.
+pub(crate) fn carries_trade(
+    dataset: &algo_mm_venues::databento::Dataset,
+    publisher_id: i32,
+) -> bool {
+    u16::try_from(publisher_id).is_ok_and(|publisher_id| dataset.takes_trade(publisher_id))
 }
 
 fn side_from_dbn(side: DbnSide) -> Option<Side> {

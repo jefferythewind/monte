@@ -44,7 +44,23 @@ pub struct Dataset {
     pub name: &'static str,
     /// The instrument ID namespace, `EQUSM`: uppercase letters and digits.
     pub namespace: &'static str,
+    /// The publishers whose trades the instrument carries; empty for all.
+    /// Every trade is recorded either way, with its `publisherId`: this
+    /// only decides which reach the instrument's market data, live and in
+    /// replay alike.
+    pub trade_publishers: &'static [u16],
 }
+
+impl Dataset {
+    /// Whether a trade Databento attributes to `publisher_id` is the
+    /// instrument's.
+    pub fn takes_trade(&self, publisher_id: u16) -> bool {
+        self.trade_publishers.is_empty() || self.trade_publishers.contains(&publisher_id)
+    }
+}
+
+/// Nasdaq's publisher ID within `XNAS.BASIC` (`XNAS_BASIC_XNAS`).
+pub const XNAS_BASIC_NASDAQ: u16 = 81;
 
 /// Every dataset a recorder may record. Add one only after checking against
 /// Databento's catalogue that it is a US equity dataset, whose sizes are
@@ -53,11 +69,16 @@ pub const DATASETS: &[Dataset] = &[
     Dataset {
         name: "EQUS.MINI",
         namespace: "EQUSM",
+        trade_publishers: &[],
     },
-    // Nasdaq Basic: Nasdaq's own best bid and ask, as `cmbp-1`.
+    // Nasdaq Basic: Nasdaq's own best bid and ask, as `cmbp-1`. Its trades
+    // also come from Nasdaq PSX and Texas and the FINRA/Nasdaq TRFs, whose
+    // off-exchange prints can land far from the book; the instrument keeps
+    // Nasdaq's own (publisher 81), like its quotes.
     Dataset {
         name: "XNAS.BASIC",
         namespace: "XNASB",
+        trade_publishers: &[XNAS_BASIC_NASDAQ],
     },
 ];
 
@@ -226,6 +247,16 @@ mod tests {
             }
         );
         assert_eq!(definition.symbol(), "EQUSM.BRKB");
+    }
+
+    #[test]
+    fn nasdaq_basic_takes_only_nasdaqs_own_trades() {
+        let xnas_basic = dataset("XNAS.BASIC").unwrap();
+        assert!(xnas_basic.takes_trade(81));
+        for off_nasdaq in [82, 83, 88, 89] {
+            assert!(!xnas_basic.takes_trade(off_nasdaq), "{off_nasdaq}");
+        }
+        assert!(dataset("EQUS.MINI").unwrap().takes_trade(95));
     }
 
     #[test]

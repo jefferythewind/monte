@@ -2,6 +2,7 @@ use super::*;
 use crate::test_env::{
     replay_recent, segment_definition, segment_files, segment_rows, with_recorder_env,
 };
+use algo_mm_engine::{MarketDataUpdatePayload, PublicTradeUpdate};
 use algo_mm_venues::databento::MarketDefinition;
 use databento::dbn::{
     ErrorCode, ErrorMsg, Metadata, RecordRef, SymbolMappingMsg,
@@ -149,14 +150,15 @@ enum Book {
 
 /// A historical API answering a request for its book's schema with the book,
 /// a request for the other book schema with Databento's refusal, and every
-/// trades request with nothing. Returns its URL.
-async fn fake_historical(book: Book) -> String {
+/// trades request with `trades`. Returns its URL.
+async fn fake_historical(book: Book, trades: Vec<TradeMsg>) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
             let book = book.clone();
+            let trades = trades.clone();
             tokio::spawn(async move {
                 let mut buffer = Vec::new();
                 loop {
@@ -174,7 +176,7 @@ async fn fake_historical(book: Book) -> String {
                         (Book::Cmbp1(book), _, true) => {
                             Ok(dbn_body(DbnSchema::Cmbp1, std::slice::from_ref(book)))
                         }
-                        (_, false, false) => Ok(dbn_body::<TradeMsg>(DbnSchema::Trades, &[])),
+                        (_, false, false) => Ok(dbn_body(DbnSchema::Trades, &trades)),
                         _ => Err(br#"{"detail":{"case":"dataset_schema_not_supported"}}"#.to_vec()),
                     };
                     let (status, response) = match response {
@@ -236,7 +238,7 @@ fn a_backfill_carries_the_definition_and_replays_by_it() {
     book.levels[0].bid_sz = 300;
     book.levels[0].ask_px = 101_750_000_000;
     book.levels[0].ask_sz = 200;
-    let historical_url = runtime.block_on(fake_historical(Book::Mbp1(book)));
+    let historical_url = runtime.block_on(fake_historical(Book::Mbp1(book), Vec::new()));
     let start = (now - 120_000_000_000).to_string();
     let end = (now - 60_000_000_000).to_string();
     with_symbols(
@@ -276,7 +278,8 @@ fn a_backfill_carries_the_definition_and_replays_by_it() {
 
 /// Nasdaq Basic offers its top of book only as `cmbp-1`: a backfill asks for
 /// that, records it as every other dataset's book, and names the market in
-/// the dataset's namespace, beside the same symbol from EQUS.MINI.
+/// the dataset's namespace, beside the same symbol from EQUS.MINI. It
+/// archives every print, but replays only Nasdaq's own.
 #[test]
 fn a_nasdaq_basic_backfill_records_its_consolidated_book() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -297,7 +300,21 @@ fn a_nasdaq_basic_backfill_records_its_consolidated_book() {
     book.levels[0].ask_px = 87_530_000_000;
     book.levels[0].ask_sz = 100;
     book.levels[0].ask_pb = 81;
-    let historical_url = runtime.block_on(fake_historical(Book::Cmbp1(book)));
+    // A Nasdaq print, and a TRF print far from the book.
+    let trade = |publisher_id: u16, price: i64, offset: u64| {
+        let mut trade = TradeMsg::default();
+        trade.hd.ts_event = ts + offset;
+        trade.ts_recv = ts + offset;
+        trade.hd.instrument_id = 7;
+        trade.hd.publisher_id = publisher_id;
+        trade.action = b'T' as std::ffi::c_char;
+        trade.side = b'N' as std::ffi::c_char;
+        trade.price = price;
+        trade.size = 10;
+        trade
+    };
+    let trades = vec![trade(81, 87_520_000_000, 1), trade(82, 90_085_000_000, 2)];
+    let historical_url = runtime.block_on(fake_historical(Book::Cmbp1(book), trades));
     let start = (now - 120_000_000_000).to_string();
     let end = (now - 60_000_000_000).to_string();
     with_symbols(
@@ -322,10 +339,21 @@ fn a_nasdaq_basic_backfill_records_its_consolidated_book() {
             let definition: MarketDefinition = segment_definition(&files[0]);
             assert_eq!(definition.instrument, "DB.XNASB.ANT");
             assert_eq!(definition.dataset, "XNAS.BASIC");
-            assert_eq!(segment_rows(&files[0]), 1, "the one book");
+            assert_eq!(segment_rows(&files[0]), 3, "the book and both prints");
 
+            // The instrument carries Nasdaq's own print, not the TRF's.
             let packets = replay_recent(&market_data, "DB.XNASB.ANT").unwrap();
-            assert_eq!(packets.len(), 1, "the one book");
+            let trades: Vec<f64> = packets
+                .iter()
+                .flat_map(|packet| packet.updates())
+                .filter_map(|update| match &update.payload {
+                    MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(trade)) => {
+                        Some(trade.price)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(trades, vec![87.52]);
             let error = replay_recent(&market_data, "DB.EQUSM.ANT").unwrap_err();
             assert!(
                 format!("{error:#}").contains("no Databento market recorded under"),
@@ -354,4 +382,75 @@ fn equs_mini_sessions_wait_out_the_sunday_window() {
     ] {
         assert_eq!(closed_until(at(now)), expected, "{now}");
     }
+}
+
+/// Live, as in replay, a Nasdaq Basic instrument publishes only Nasdaq's own
+/// prints. A TRF print is still archived and still takes a publisher
+/// sequence, but publishes no update and leaves trade-side inference alone.
+#[test]
+fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
+    let root = std::env::temp_dir().join(format!("databento_live_trf_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let definition = algo_mm_venues::databento::define(&["ANT".to_owned()], "XNAS.BASIC")
+        .unwrap()
+        .remove(0);
+    let market = MarketConfig::new(definition).unwrap();
+    let schema = Box::leak(Box::new(
+        AvroSchema::parse_str(include_str!("../schemas/databento_market_event.avsc")).unwrap(),
+    ));
+    let mut runtime = MarketRuntime {
+        writer: new_background(schema, Codec::Null, root.clone(), &market, 0, None).unwrap(),
+        config: market,
+        publisher: BestEffortNatsPublisher::disabled(),
+        publisher_session_id: "test".to_owned(),
+        sequence_number: 0,
+        side_inferer: DatabentoTradeSideInferer::default(),
+    };
+    let trade = |publisher_id: i32, price: f64| DatabentoEvent {
+        ts_event_ns: 1,
+        ts_recv_ns: 1,
+        publisher_id,
+        instrument_id: 7,
+        raw_symbol: "ANT".to_owned(),
+        source_sequence: None,
+        payload: DatabentoPayload::Trade {
+            side: None,
+            price,
+            size: 10.0,
+        },
+    };
+    let book = DatabentoEvent {
+        payload: DatabentoPayload::Bbo {
+            action: "A".to_owned(),
+            side: None,
+            event_price: 87.50,
+            event_size: 100.0,
+            bid_price: 87.50,
+            bid_size: 100.0,
+            bid_count: 0,
+            ask_price: 87.54,
+            ask_size: 100.0,
+            ask_count: 0,
+        },
+        ..trade(93, 0.0)
+    };
+    assert_eq!(runtime.live_updates_for_event(&book).len(), 1);
+    // Inside the spread, a print is signed against the last one: 87.535
+    // after 87.53 is an uptick, a buy. Had the TRF print at 90.085 counted
+    // in between, it would be a downtick, a sell.
+    let side_of = |updates: &[LiveMarketDataUpdate]| match updates {
+        [LiveMarketDataUpdate::Trade { side, .. }] => Some(*side),
+        _ => None,
+    };
+    assert_eq!(
+        side_of(&runtime.live_updates_for_event(&trade(81, 87.53))),
+        Some(Side::Buy.into())
+    );
+    assert!(runtime.live_updates_for_event(&trade(82, 90.085)).is_empty());
+    assert_eq!(
+        side_of(&runtime.live_updates_for_event(&trade(81, 87.535))),
+        Some(Side::Buy.into())
+    );
+    runtime.writer.close().unwrap();
+    let _ = std::fs::remove_dir_all(&root);
 }

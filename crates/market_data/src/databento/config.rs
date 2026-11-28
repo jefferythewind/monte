@@ -91,6 +91,8 @@ fn recorded_raw_symbols() -> Result<Vec<String>> {
 #[derive(Clone, Debug)]
 pub(super) struct MarketConfig {
     pub(super) raw_symbol: String,
+    /// The dataset it is recorded from, which decides the trades it carries.
+    pub(super) dataset: &'static definitions::Dataset,
     pub(super) symbol: String,
     /// The market's definition, as each segment's `market_definition` header
     /// holds it.
@@ -98,9 +100,12 @@ pub(super) struct MarketConfig {
 }
 
 impl MarketConfig {
-    fn new(definition: MarketDefinition) -> Result<Self> {
+    pub(super) fn new(definition: MarketDefinition) -> Result<Self> {
+        let dataset = definitions::dataset(&definition.dataset)
+            .ok_or_else(|| anyhow!("unknown Databento dataset {}", definition.dataset))?;
         Ok(Self {
             raw_symbol: definition.raw_symbol.clone(),
+            dataset,
             symbol: definition.symbol().to_owned(),
             definition_json: serde_json::to_string(&definition)
                 .context("failed to encode a Databento market definition")?,

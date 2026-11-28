@@ -1461,9 +1461,10 @@ output_path.write_text("timestamp,value\\n1,2\\n")
         """ANT from Nasdaq Basic (`DB.XNASB.ANT`, Nasdaq's own best bid and
         ask, recorded from `cmbp-1`) and from EQUS.MINI (`DB.EQUSM.ANT`, a
         composite of smaller venues) over the same five seconds: two
-        instruments with their own books. Nasdaq's is usually the tighter,
-        and only Nasdaq Basic carries the FINRA/Nasdaq TRF's off-exchange
-        prints, so it has many more trades."""
+        instruments with their own books and prints. Nasdaq Basic's archive
+        also holds the FINRA/Nasdaq TRFs' off-exchange prints, some far from
+        the book (90.085 against a mid near 89.45 here); `DB.XNASB.ANT`
+        carries only Nasdaq's own, like its quotes."""
         cases = [
             ("DB.XNASB.ANT", "databento_xnasb_ant_bbo_2026-11-23_144500_144505"),
             ("DB.EQUSM.ANT", "databento_equsm_ant_bbo_2026-11-23_144500_144505"),
