@@ -223,7 +223,10 @@ fn a_definition_recorded_without_its_size_limits_still_reads() {
     definition.min_size = None;
     definition.max_size = None;
     let json = serde_json::to_string(&definition).unwrap();
-    assert!(!json.contains("min_size") && !json.contains("max_size"), "{json}");
+    assert!(
+        !json.contains("min_size") && !json.contains("max_size"),
+        "{json}"
+    );
     let read: MarketDefinition = serde_json::from_str(&json).unwrap();
     assert_eq!(read, definition);
 }

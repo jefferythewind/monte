@@ -61,7 +61,8 @@ where
     }
     let chain_id = chain_id().await?;
     let deployment = deployment_block(chain_id);
-    if deployment.is_some_and(|deployment| run_config.start.is_some_and(|start| start <= deployment))
+    if deployment
+        .is_some_and(|deployment| run_config.start.is_some_and(|start| start <= deployment))
     {
         return Ok(());
     }
@@ -270,7 +271,10 @@ mod tests {
         let error = check_on(10_143, &root, Some("82651158"), None)
             .unwrap_err()
             .to_string();
-        assert!(error.contains("no market deployment block is known for chain 10143"), "{error}");
+        assert!(
+            error.contains("no market deployment block is known for chain 10143"),
+            "{error}"
+        );
         assert!(!error.contains("113639000"), "{error}");
         assert!(check_on(10_143, &root, Some("82651158"), Some("true")).is_ok());
 

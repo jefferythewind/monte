@@ -215,7 +215,6 @@ fn percentile(sorted: &[i64], q: f64) -> f64 {
     sorted[((sorted.len() as f64 * q) as usize).min(sorted.len() - 1)] as f64 / 1_000.0
 }
 
-
 /// Print each latency's distribution, once the publisher thread has drained.
 pub(crate) fn report(sent: usize, latencies: &Latencies) {
     thread::sleep(std::time::Duration::from_millis(500));

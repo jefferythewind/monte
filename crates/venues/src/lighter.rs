@@ -18,7 +18,7 @@ pub const VENUE: &str = "LIGHTER";
 /// The production REST API.
 pub const DEFAULT_REST_URL: &str = "https://mainnet.zklighter.elliot.ai";
 /// Bumped when [`MarketDefinition`] changes shape.
-pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+pub const DEFINITION_SCHEMA_VERSION: u32 = 2;
 /// The token every perp margins and settles in.
 const PERP_QUOTE: &str = "USDC";
 
@@ -58,6 +58,14 @@ pub struct MarketDefinition {
     pub size_decimals: u32,
     /// Decimals of a price.
     pub price_decimals: u32,
+    /// The least base quantity an order may be, as a decimal string. Absent
+    /// from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_base_amount: Option<String>,
+    /// The least quote value an order may be, as a decimal string. Absent
+    /// from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_quote_amount: Option<String>,
 }
 
 impl MarketDefinition {
@@ -97,6 +105,12 @@ pub struct OrderBook {
     pub supported_price_decimals: u32,
     /// Base units per unit of size, as a decimal string.
     pub multiplier: String,
+    /// The least base quantity an order may be, as a decimal string.
+    #[serde(default)]
+    pub min_base_amount: Option<String>,
+    /// The least quote value an order may be, as a decimal string.
+    #[serde(default)]
+    pub min_quote_amount: Option<String>,
 }
 
 /// The definitions of `market_indexes`, in order, from the `orderBooks`
@@ -154,6 +168,8 @@ pub fn resolve(
                 quote: quote.to_owned(),
                 size_decimals: book.supported_size_decimals,
                 price_decimals: book.supported_price_decimals,
+                min_base_amount: book.min_base_amount.clone(),
+                min_quote_amount: book.min_quote_amount.clone(),
             })
         })
         .collect()
@@ -201,6 +217,7 @@ mod tests {
                 "symbol": symbol, "market_id": id, "market_type": kind,
                 "base_asset_id": 0, "quote_asset_id": 0, "status": "active",
                 "taker_fee": "0.0000", "maker_fee": "0.0000", "min_base_amount": "250.0",
+                "min_quote_amount": "10.000000",
                 "supported_size_decimals": size, "supported_price_decimals": price,
                 "supported_quote_decimals": 6, "multiplier": multiplier
             })
@@ -261,7 +278,7 @@ mod tests {
         assert_eq!(
             definition,
             MarketDefinition {
-                schema_version: 1,
+                schema_version: 2,
                 instrument: "LIGHTER.MONUSDCP".to_owned(),
                 market_index: 91,
                 kind: MarketKind::Perp,
@@ -270,6 +287,8 @@ mod tests {
                 quote: "USDC".to_owned(),
                 size_decimals: 1,
                 price_decimals: 5,
+                min_base_amount: Some("250.0".to_owned()),
+                min_quote_amount: Some("10.000000".to_owned()),
             }
         );
     }

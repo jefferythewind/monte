@@ -310,12 +310,19 @@ mod tests {
     /// definitions still parse, and write back the same JSON.
     #[test]
     fn a_definition_recorded_without_its_limits_still_reads() {
-        let mut definition =
-            block_on(fetch_definition(&recorded(), DEFAULT_ROUTER, MON_USDC_MARKET)).unwrap();
+        let mut definition = block_on(fetch_definition(
+            &recorded(),
+            DEFAULT_ROUTER,
+            MON_USDC_MARKET,
+        ))
+        .unwrap();
         definition.max_price = None;
         definition.min_size = None;
         let json = serde_json::to_string(&definition).unwrap();
-        assert!(!json.contains("max_price") && !json.contains("min_size"), "{json}");
+        assert!(
+            !json.contains("max_price") && !json.contains("min_size"),
+            "{json}"
+        );
         let read: MarketDefinition = serde_json::from_str(&json).unwrap();
         assert_eq!(read, definition);
     }

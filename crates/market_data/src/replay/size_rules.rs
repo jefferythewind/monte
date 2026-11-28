@@ -33,7 +33,9 @@ pub struct RecordedSizeRules {
 /// - Perpl: its lot size;
 /// - Kuru: its size grid, and its minimum order size;
 /// - Crystal: its minimum order value;
-/// - HelloTrade: its quantity step and minimum quantity.
+/// - HelloTrade: its quantity step and minimum quantity;
+/// - Lighter: its size decimals, and, from definition schema 2, its minimum
+///   quantity and minimum order value.
 ///
 /// A limit a venue's older segments were recorded without is absent.
 pub fn recorded_size_rules(
@@ -49,6 +51,8 @@ pub fn recorded_size_rules(
         "KURU1" | "KURU" => ("kuru/incremental", kuru_rules),
         "CRYSTAL" => ("crystal/incremental", crystal_rules),
         "HELLOTRADE" => ("hellotrade/events", hellotrade_rules),
+        "LIGHTER" if algo_mm_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
+        "LIGHTER" => ("lighter/spot/events", lighter_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
@@ -70,8 +74,7 @@ pub fn recorded_size_rules(
 /// `size_precision` raw units per base unit, and `min_quote_notional` quote
 /// atoms at `quote_decimals`.
 fn kuru2_rules(definition: &Value) -> Result<RecordedSizeRules> {
-    let size_precision = decimal(definition, "size_precision")?
-        .context("has no size_precision")?;
+    let size_precision = decimal(definition, "size_precision")?.context("has no size_precision")?;
     let min_notional = match decimal(definition, "min_quote_notional")? {
         Some(atoms) => {
             let decimals = definition["quote_decimals"]
@@ -144,16 +147,39 @@ fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
             .transpose()
     };
     let size_units = match number("quantity_increment")? {
-        Some(step) => Some(
-            units_per_step(step)
-                .with_context(|| format!("quantity_increment {step} is not one over a whole number"))?,
-        ),
+        Some(step) => Some(units_per_step(step).with_context(|| {
+            format!("quantity_increment {step} is not one over a whole number")
+        })?),
         None => None,
     };
     Ok(RecordedSizeRules {
         size_units,
         min_notional: None,
         min_quantity: number("min_quantity")?,
+    })
+}
+
+/// Whole steps of `10^-size_decimals`, `min_base_amount`, and
+/// `min_quote_amount`, the last two decimal text. A sidecar, written before
+/// Lighter definitions, carries none of them.
+fn lighter_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let number = |field: &str| -> Result<Option<f64>> {
+        definition[field]
+            .as_str()
+            .map(|text| {
+                text.parse::<f64>()
+                    .with_context(|| format!("{field} {text:?} is not a number"))
+            })
+            .transpose()
+    };
+    let size_units = match definition["size_decimals"].as_u64() {
+        Some(decimals) => Some(10f64.powi(i32::try_from(decimals)?)),
+        None => None,
+    };
+    Ok(RecordedSizeRules {
+        size_units,
+        min_notional: number("min_quote_amount")?,
+        min_quantity: number("min_base_amount")?,
     })
 }
 
@@ -286,12 +312,49 @@ mod tests {
         assert!(hellotrade_rules(&json!({"quantity_increment": "0.3"})).is_err());
     }
 
+    #[test]
+    fn a_lighter_definition_gives_its_size_grid_and_minimums() {
+        // MON: tenths of a MON, at least 250 MON and 10 USDC.
+        assert_eq!(
+            lighter_rules(&json!({
+                "size_decimals": 1,
+                "min_base_amount": "250.0",
+                "min_quote_amount": "10.000000",
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: Some(10.0),
+                min_notional: Some(10.0),
+                min_quantity: Some(250.0),
+            }
+        );
+        // Schema 1 carried no minimums; a sidecar carries nothing.
+        assert_eq!(
+            lighter_rules(&json!({"size_decimals": 5})).unwrap(),
+            RecordedSizeRules {
+                size_units: Some(1e5),
+                min_notional: None,
+                min_quantity: None,
+            }
+        );
+        assert_eq!(
+            lighter_rules(&json!({"market_index": 91})).unwrap(),
+            RecordedSizeRules::default()
+        );
+        assert!(lighter_rules(&json!({"min_base_amount": "x"})).is_err());
+    }
+
     /// Every checked-in recording of these venues reads, though it predates
     /// their limits.
     #[test]
     fn checked_in_kuru_crystal_and_hellotrade_recordings_read() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/market_data");
-        for instrument in ["KURU1.MONUSDC", "CRYSTAL.MONUSDC", "HELLOTRADE.BTCUSDCP"] {
+        for instrument in [
+            "KURU1.MONUSDC",
+            "CRYSTAL.MONUSDC",
+            "HELLOTRADE.BTCUSDCP",
+            "LIGHTER.MONUSDCP",
+        ] {
             let rules = recorded_size_rules(&root, instrument).unwrap();
             eprintln!("{instrument}: {rules:?}");
             assert!(rules.is_some(), "{instrument} has no recording");

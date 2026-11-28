@@ -385,7 +385,10 @@ mod tests {
         };
         let tree = frame(
             BARE_REVERT,
-            vec![frame(BARE_REVERT, vec![frame(BARE_REVERT, vec![frame(OUT_OF_GAS, vec![])])])],
+            vec![frame(
+                BARE_REVERT,
+                vec![frame(BARE_REVERT, vec![frame(OUT_OF_GAS, vec![])])],
+            )],
         );
         assert_eq!(describe_frame(&tree), BARE_REVERT);
         assert!(tree.ran_out_of_gas());

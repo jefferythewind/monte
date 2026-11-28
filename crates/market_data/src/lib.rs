@@ -26,12 +26,14 @@ pub mod instrument_metadata;
 pub mod kraken;
 pub mod kuru;
 pub mod kuru2;
+#[cfg(test)]
+mod latency_bench;
 mod level_events;
 pub mod lighter;
 pub mod live_consume;
 pub mod live_publish;
-pub mod nats_auth;
 pub mod monad_blocks;
+pub mod nats_auth;
 pub mod okx;
 mod onchain;
 pub mod perpl;
@@ -43,8 +45,6 @@ pub mod replay;
 mod rotating_writer;
 pub mod segment_compaction;
 mod stale_orders;
-#[cfg(test)]
-mod latency_bench;
 #[cfg(test)]
 mod test_env;
 mod thread_priority;
