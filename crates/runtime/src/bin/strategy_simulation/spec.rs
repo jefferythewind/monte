@@ -6,6 +6,7 @@ use algo_mm_market_data::replay::recorded_size_rules;
 use algo_mm_simulator::OrderBookExchangeSimulator;
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::fees::default_fee_bps;
+use algo_mm_venues::hyperliquid;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -147,7 +148,9 @@ impl SimulationSpec {
 
     /// The rules of every simulated instrument and every one the spec gives
     /// rules for, each field from the spec if it gives it, else from the
-    /// recording. An instrument with neither has none.
+    /// recording. A Hyperliquid main-dex perp's minimum, which its recording
+    /// does not carry, is the one live order entry applies. An instrument
+    /// with none of these has none.
     fn resolve_order_rules(&self) -> Result<BTreeMap<InstrumentId, OrderSizeRules>> {
         let instruments: BTreeSet<&InstrumentId> = self
             .simulators
@@ -173,6 +176,7 @@ impl SimulationSpec {
                     .get(instrument)
                     .copied()
                     .or(recorded.min_notional)
+                    .or_else(|| hyperliquid::min_order_notional(instrument.as_str()))
                     .unwrap_or(0.0),
                 min_quantity: recorded.min_quantity.unwrap_or(0.0),
             };
@@ -524,6 +528,42 @@ mod tests {
         assert_eq!(
             given[&InstrumentId::from("PERPL.MONAUSDP")].size_units,
             Some(10.0)
+        );
+    }
+
+    /// A Hyperliquid main-dex perp's recording carries no minimum, so it
+    /// takes the 10 USDC live order entry applies, unless the spec gives one.
+    #[test]
+    fn hyperliquid_perps_take_the_live_minimum() {
+        let dir = test_dir("hyperliquid-order-rules");
+        std::fs::write(dir.join("strategy.json"), minimal_strategy_json()).unwrap();
+        let spec = |rules: &str| {
+            let simulation_path = dir.join("simulation.json");
+            std::fs::write(
+                &simulation_path,
+                format!(
+                    r#"{{
+                      "strategy_path": "strategy.json",
+                      "market_data_root": "market_data",
+                      "instruments": ["HYPERLIQUID.BTCUSDCP"],
+                      "start_ns": 1,
+                      "end_ns": 2,
+                      "default_tick_size": 1,
+                      {rules}
+                      "simulators": [{{"instrument": "HYPERLIQUID.BTCUSDCP"}}],
+                      "output": {{"actions_csv": "actions.csv", "responses_csv": "responses.csv"}}
+                    }}"#
+                ),
+            )
+            .unwrap();
+            SimulationSpec::from_path(&simulation_path)
+                .unwrap()
+                .order_rules[&InstrumentId::from("HYPERLIQUID.BTCUSDCP")]
+        };
+        assert_eq!(spec("").min_notional, 10.0);
+        assert_eq!(
+            spec(r#""min_order_notionals": {"HYPERLIQUID.BTCUSDCP": 25},"#).min_notional,
+            25.0
         );
     }
 

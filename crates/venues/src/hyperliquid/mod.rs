@@ -44,6 +44,20 @@ pub const VENUE: &str = "HYPERLIQUID";
 /// The production info API.
 pub const DEFAULT_INFO_URL: &str = "https://api.hyperliquid.xyz/info";
 
+/// The least an order on a main-dex perp may be worth, in USDC: the same for
+/// every such perp, and refused before it reaches the book.
+pub const MIN_ORDER_NOTIONAL: f64 = 10.0;
+
+/// The least an order on `instrument` may be worth, in quote, when it is a
+/// main-dex perp: [`MIN_ORDER_NOTIONAL`]. `None` for any other instrument,
+/// including Hyperliquid spot pairs and builder-dex perps, whose minimums
+/// order entry has not confirmed.
+pub fn min_order_notional(instrument: &str) -> Option<f64> {
+    let instrument = algo_mm_core::canonical_id(instrument);
+    let symbol = instrument.strip_prefix(VENUE)?.strip_prefix('.')?;
+    (!symbol.contains('.') && algo_mm_core::is_perp_symbol(symbol)).then_some(MIN_ORDER_NOTIONAL)
+}
+
 /// A Hyperliquid deployment: mainnet is production.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HyperliquidNetwork {
@@ -314,6 +328,20 @@ async fn post_info<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_main_dex_perps_have_the_order_minimum() {
+        for (instrument, minimum) in [
+            ("HYPERLIQUID.BTCUSDCP", Some(10.0)),
+            ("HYPERLIQUID.MONUSDCP", Some(10.0)),
+            ("HYPERLIQUID.XYZ.TSLAUSDCP", None),
+            ("HYPERLIQUID.HYPEUSDC", None),
+            ("BINANCE.BTCUSDTP", None),
+            ("HYPERLIQUIDX.BTCUSDCP", None),
+        ] {
+            assert_eq!(min_order_notional(instrument), minimum, "{instrument}");
+        }
+    }
 
     /// Each market recorded before definitions were resolved, with the name
     /// (symbol) its segments carry: test data, from the retired

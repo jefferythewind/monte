@@ -32,18 +32,14 @@ pub fn perpl_order_rules(params: &PerplMarketParams) -> OrderSizeRules {
     }
 }
 
-/// The least an order on a Hyperliquid perp may be worth, in USDC, the same
-/// for every perp.
-const HYPERLIQUID_MIN_NOTIONAL: f64 = 10.0;
-
 /// Hyperliquid: an order must be worth at least 10 USDC, which the venue
 /// refuses as a local check would, so a reducing order under it is not sent
-/// at all. Its size grid (`10^-szDecimals`) is read at venue startup and not
+/// at all. Strategy simulation applies the same minimum. Its size grid (`10^-szDecimals`) is read at venue startup and not
 /// modelled yet; the venue refuses an off-grid size before sending it.
 pub fn hyperliquid_order_rules() -> OrderSizeRules {
     OrderSizeRules {
         size_units: None,
-        min_notional: HYPERLIQUID_MIN_NOTIONAL,
+        min_notional: algo_mm_venues::hyperliquid::MIN_ORDER_NOTIONAL,
         min_quantity: 0.0,
     }
 }
