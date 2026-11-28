@@ -380,6 +380,29 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
         })
     }
 
+    /// As [`Self::send_batch`]: cancels of orders already gone are answered
+    /// here, and the rest go on to the venue's own `cancel_all`.
+    fn cancel_all(&mut self, cancels: Vec<CancelOrderRequest>) -> Result<(), BatchSendError> {
+        let mut completed = Vec::new();
+        let cancels: Vec<CancelOrderRequest> = cancels
+            .into_iter()
+            .filter(|cancel| {
+                if self.suppress_absent_cancel(cancel) {
+                    completed.push(cancel.internal_order_id.clone());
+                    return false;
+                }
+                true
+            })
+            .collect();
+        if cancels.is_empty() {
+            return Ok(());
+        }
+        self.inner.cancel_all(cancels).map_err(|mut error| {
+            error.sent_internal_order_ids.extend(completed);
+            error
+        })
+    }
+
     fn poll(&mut self) -> Vec<OrderEvent> {
         self.poll_with_timing()
             .into_iter()

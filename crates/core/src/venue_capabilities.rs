@@ -69,6 +69,28 @@ pub struct VenueCapabilities {
     /// when it arrives (HelloTrade's `cancelAll`). A graceful shutdown then
     /// sends that instead of a cancel per order, so it also catches an order
     /// the strategy does not know of. Each order still ends with its own event.
+    ///
+    /// Setting this alone changes nothing a venue sends: without the steps
+    /// below, `ExecutionVenue::cancel_all` falls back to a cancel per order,
+    /// silently. To give a venue a cancel-all:
+    ///
+    /// - Send it from the adapter. A worker venue handles
+    ///   `WorkerCommand::CancelAll` in its session (and its recovery) by
+    ///   sending the native request instead of splitting it into cancels;
+    ///   any other venue overrides `ExecutionVenue::cancel_all`.
+    /// - Mark each order it covers as having a cancel requested in the
+    ///   venue's order state (HelloTrade's `cancel_all_of`), so its report
+    ///   ends it as `CancelAccepted`, not an unrequested `Expired`. An order
+    ///   whose placement is unanswered may need its own cancel, as there.
+    /// - End every order with its own event. Where the venue's reply only
+    ///   counts what it cancelled, the adapter must produce the per-order
+    ///   events itself. Pin the venue's behavior with a live test, as
+    ///   HelloTrade's `live_deployment_reports_each_order_a_cancel_all_removes`.
+    /// - Make every `ExecutionVenue` wrapper pass `cancel_all` on, as
+    ///   `GuardedExecutionVenue` and `KuruLiveSafetyVenue` do; one that does
+    ///   not falls back to a cancel per order.
+    /// - Scope it to the instrument. A venue whose only cancel-all spans the
+    ///   account would also take the account's orders on other instruments.
     pub cancel_all: bool,
 }
 

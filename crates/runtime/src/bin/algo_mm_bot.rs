@@ -4154,6 +4154,48 @@ mod tests {
         );
     }
 
+    /// A shutdown's cancel-all passes through, less the cancels of orders
+    /// already gone, which are answered here as for any cancel.
+    #[test]
+    fn kuru_live_safety_venue_passes_a_cancel_all_on_and_expires_absent_orders() {
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        venue
+            .inner
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 9,
+                internal_order_id: "client-1".into(),
+                venue_order_id: "443452".into(),
+                transaction_hash: Some("0xsubmit".to_owned()),
+            });
+        venue.poll();
+
+        let mut live = cancel_request("client-1", "443452");
+        live.instrument = "KURU2.TEST".into();
+        venue
+            .cancel_all(vec![live, cancel_request("client-2", "venue-2")])
+            .unwrap();
+
+        assert_eq!(venue.inner.client().cancels.len(), 1);
+        assert_eq!(
+            venue.inner.client().cancels[0].venue_order_id,
+            VenueOrderId::from("443452")
+        );
+        assert_eq!(
+            venue.poll(),
+            vec![OrderEvent::Expired {
+                timestamp: 10,
+                internal_order_id: "client-2".into(),
+                transaction_hash: None,
+            }]
+        );
+    }
+
     /// A packet whose trades fill two of our orders reaches the strategy one
     /// fill at a time, so it can cancel the second before that order's own
     /// fill arrives. The cancel of an order a trade took off the book is
