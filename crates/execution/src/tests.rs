@@ -1336,6 +1336,37 @@ fn last_fill_an_ulp_above_the_remainder_fills_the_order() {
     );
 }
 
+/// The other side of the same rounding: fills that add up to the order can
+/// leave an f64 remainder a few ulps above zero. A 4,000 order filled 2,817.2
+/// leaves 1,182.8000000000002, and the venue's last fill of 1,182.8 leaves
+/// 2.3e-13, which must fill the order rather than leave it resting, where
+/// its cancels are refused as not open.
+#[test]
+fn fills_that_add_up_to_the_order_fill_it_despite_rounding() {
+    let bid = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let mut manager = manager_with_live_bid_of(4000.0);
+    manager
+        .apply_order_event(bid_fill(140, &bid, "fill-1", 2817.2))
+        .unwrap();
+    assert!(manager.live_order(&bid).unwrap().remaining_quantity > 1182.8);
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-2", 1182.8))
+        .unwrap();
+    let order = manager.live_order(&bid).unwrap();
+    assert_eq!(order.status, OrderStatus::Filled);
+    assert_eq!(order.remaining_quantity, 0.0);
+
+    // A fill really short of what is left leaves the order resting.
+    let mut manager = manager_with_live_bid_of(4000.0);
+    manager
+        .apply_order_event(bid_fill(140, &bid, "fill-1", 2817.2))
+        .unwrap();
+    manager
+        .apply_order_event(bid_fill(150, &bid, "fill-2", 1182.7))
+        .unwrap();
+    assert_eq!(status(&manager, &bid), OrderStatus::Resting);
+}
+
 /// An order waiting in `PendingFill` (its cancel was refused because it left
 /// the book) can end with its remainder expired rather than filled: the venue
 /// matched part of it as it was placed and would not rest the rest.

@@ -108,8 +108,11 @@ pub(crate) fn apply_cancel_rejected(
 /// What is left is the order quantity less the f64 fills so far, so it can sit
 /// a few ulps below the venue's exact figure: 1000 less a 376.7138423393 fill
 /// leaves 623.2861576606999, and the venue then fills the last 623.2861576607.
-/// An absolute `f64::EPSILON` only covers that for quantities below about 1,
-/// so the slack scales with the order. A fill within it fills what is left.
+/// The same rounding can leave a few ulps above zero once fills add up to the
+/// order: 4000 less 2817.2 leaves 1182.8000000000002, and a last fill of
+/// 1182.8 leaves 2.3e-13. An absolute `f64::EPSILON` only covers either for
+/// quantities below about 1, so the slack scales with the order. A fill within
+/// it fills what is left, and a remainder within it is no remainder.
 fn fill_slack(order_quantity: f64) -> f64 {
     f64::EPSILON.max(order_quantity.abs() * 1e-12)
 }
@@ -174,7 +177,7 @@ pub(crate) fn apply_fill(
     order.filled_quantity += quantity;
     order.remaining_quantity = (order.remaining_quantity - quantity).max(0.0);
     order.fee_quote += fee_quote;
-    order.status = if order.remaining_quantity <= f64::EPSILON {
+    order.status = if order.remaining_quantity <= fill_slack(order.quantity) {
         order.remaining_quantity = 0.0;
         OrderStatus::Filled
     } else if was_pending_cancel {
