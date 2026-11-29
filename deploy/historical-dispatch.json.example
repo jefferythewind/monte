@@ -2,7 +2,7 @@
   "colo": "fal",
   "catalog_root": "/srv/algo-mm-catalog",
   "default_channel": "default",
-  "signal_sampling_command": "cargo run -q -p algo-mm-signal-sampling --bin signal_sampling --",
+  "signal_sampling_command": "cargo run --release -q -p algo-mm-signal-sampling --bin signal_sampling --",
   "ssh_args": ["-o", "BatchMode=yes"],
   "servers": [
     {

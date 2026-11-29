@@ -572,9 +572,12 @@ def _rust_command(
     args = args or []
     if binary_dir is not None:
         return tuple([str(binary_dir / binary), *args])
+    # Release, as the production recorders are, so backfilled segments come
+    # from the same build as live ones.
     command = [
         "cargo",
         "run",
+        "--release",
         "-q",
         "-p",
         package,

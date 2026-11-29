@@ -135,6 +135,7 @@ class MarketDataBackfillTests(unittest.TestCase):
                     (
                         "cargo",
                         "run",
+                        "--release",
                         "-q",
                         "-p",
                         "algo-mm-market-data-recorder",

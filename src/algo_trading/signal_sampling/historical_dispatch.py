@@ -19,7 +19,9 @@ JsonObject = dict[str, Any]
 NS_PER_SECOND = 1_000_000_000
 NS_PER_DAY = 86_400 * NS_PER_SECOND
 DEFAULT_CHANNEL = "default"
-DEFAULT_SIGNAL_SAMPLING_COMMAND = "cargo run -q -p algo-mm-signal-sampling --bin signal_sampling --"
+DEFAULT_SIGNAL_SAMPLING_COMMAND = (
+    "cargo run --release -q -p algo-mm-signal-sampling --bin signal_sampling --"
+)
 UTC = timezone.utc
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 RFC3339_RE = re.compile(
