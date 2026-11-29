@@ -21,7 +21,7 @@ from algo_trading.deployment.release_ship import (
 from algo_trading.deployment.services import DeploymentConfig
 
 SERVICES = {
-    "repo_path": "/srv/algo-mm",
+    "repo_path": "/srv/algo-mm", "colo": "fal",
     "user": "algo",
     "group": "algo",
     "market_data_root": "/data/market_data",

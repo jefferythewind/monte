@@ -47,6 +47,7 @@ class HourlySpreadTests(unittest.TestCase):
             fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_spread(
+                colo="fal",
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
@@ -140,6 +141,7 @@ class HourlySpreadTests(unittest.TestCase):
             fake_signal_sampling.chmod(0o755)
 
             result = compute_daily_hourly_spread(
+                colo="fal",
                 day=date(2026, 6, 21),
                 instruments=["COINBASE.MONUSD"],
                 market_data_root=root / "market_data",
@@ -160,6 +162,12 @@ class HourlySpreadTests(unittest.TestCase):
             [
                 "--remote-host",
                 "hetzner",
+                "--colo",
+                "fal",
+                "--market-data-root",
+                "/data/market_data/fal",
+                "--catalog-root",
+                "/data/algo-mm-catalog/fal",
                 "--date",
                 "2026-06-21",
                 "--instrument",
@@ -175,8 +183,9 @@ class HourlySpreadTests(unittest.TestCase):
         remote = command[-1]
         self.assertIn("cd /srv/algo-mm", remote)
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_spread.py", remote)
-        self.assertIn("--market-data-root /data/market_data", remote)
-        self.assertIn("--catalog-root /data/algo-mm-catalog", remote)
+        self.assertIn("--market-data-root /data/market_data/fal", remote)
+        self.assertIn("--catalog-root /data/algo-mm-catalog/fal", remote)
+        self.assertIn("--colo fal", remote)
         self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument PERPL.MONAUSDP", remote)
         self.assertIn("--format csv", remote)

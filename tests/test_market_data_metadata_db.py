@@ -55,6 +55,8 @@ class MarketDataMetadataDbTests(unittest.TestCase):
 
         self.assertIn('CREATE TABLE IF NOT EXISTS "analytics"."market_data_segments"', schema)
         self.assertIn('CREATE INDEX IF NOT EXISTS "market_data_segments_time_idx"', schema)
+        self.assertIn("colo TEXT NOT NULL", schema)
+        self.assertIn("(colo, exchange, instrument_id, stream, segment_start_ns, segment_end_ns)", schema)
 
     def test_write_manifest_segments_csv_writes_closed_segments(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -88,15 +90,15 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 catalog_root=catalog_root,
                 market_data_root=market_data_root,
                 output_path=csv_path,
-                data_prefix="market-data/v1",
+                colo="fal",
                 status="closed_local",
             )
 
             rows = csv_path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(count, 1)
             self.assertEqual(len(rows), 2)
-            self.assertIn("COINBASE,COINBASE.MONUSD,MONUSD,events", rows[1])
-            self.assertIn("market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro", rows[1])
+            self.assertIn("fal,COINBASE,COINBASE.MONUSD,MONUSD,events", rows[1])
+            self.assertIn("fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro", rows[1])
 
     def test_write_local_segments_csv_scans_closed_files(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -115,7 +117,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
             count = write_local_segments_csv(
                 market_data_root=market_data_root,
                 output_path=csv_path,
-                data_prefix="market-data/v1",
+                colo="fal",
                 status="upload_pending",
                 date="2026-06-20",
             )
@@ -123,7 +125,8 @@ class MarketDataMetadataDbTests(unittest.TestCase):
             rows = list(csv.DictReader(csv_path.open(encoding="utf-8")))
             self.assertEqual(count, 1)
             self.assertEqual(rows[0]["status"], "upload_pending")
-            self.assertEqual(rows[0]["object_key"], "market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro")
+            self.assertEqual(rows[0]["colo"], "fal")
+            self.assertEqual(rows[0]["object_key"], "fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro")
 
     def test_write_spool_segments_csv_reads_segment_events(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -154,7 +157,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 market_data_root=market_data_root,
                 spool_root=spool_root,
                 output_path=csv_path,
-                data_prefix="market-data/v1",
+                colo="fal",
             )
 
             rows = list(csv.DictReader(csv_path.open(encoding="utf-8")))
@@ -194,7 +197,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 catalog_root=catalog_root,
                 market_data_root=market_data_root,
                 output_path=csv_path,
-                data_prefix="market-data/v1",
+                colo="fal",
                 status="closed_local",
             )
 
@@ -230,7 +233,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 market_data_root=market_data_root,
                 spool_root=spool_root,
                 output_path=csv_path,
-                data_prefix="market-data/v1",
+                colo="fal",
             )
 
             rows = list(csv.DictReader(csv_path.read_text(encoding="utf-8").splitlines()))
@@ -241,7 +244,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
             )
             self.assertEqual(
                 rows[0]["object_key"],
-                "market-data/v1/crystal/incremental/0x39fae95717cfd4bda22317f1c124660a166b6bec/2026/10/11/100_200.avro",
+                "fal/market-data/v1/crystal/incremental/0x39fae95717cfd4bda22317f1c124660a166b6bec/2026/10/11/100_200.avro",
             )
 
     def test_upsert_manifest_segments_uses_libpq_env(self) -> None:
@@ -272,6 +275,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 catalog_root=catalog_root,
                 market_data_root=market_data_root,
                 database_url="postgresql://user:pass@example.com:5432/db?sslmode=require",
+                colo="fal",
                 runner=fake_runner,
             )
 
@@ -285,11 +289,13 @@ class MarketDataMetadataDbTests(unittest.TestCase):
         script = build_manifest_export_query_script(
             csv_path="/tmp/export.csv",
             table_name="analytics.market_data_segments",
+            colo="tok",
             date="2026-06-20",
         )
 
         self.assertIn('FROM "analytics"."market_data_segments"', script)
-        self.assertIn("date = '2026-06-20'", script)
+        # Each colo's manifests list only its own copy of a market.
+        self.assertIn("WHERE colo = 'tok' AND date = '2026-06-20'", script)
         self.assertIn("status IN ('uploaded', 'verified')", script)
         self.assertEqual(script.count("\n"), 1)
 
@@ -309,7 +315,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                         "venue_symbol": "MONUSD",
                         "stream": "events",
                         "local_path": str(market_data_root / "coinbase/events/MON-USD/2026/06/20/100_200.avro"),
-                        "object_key": "market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+                        "object_key": "fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
                         "segment_start_ns": "100",
                         "segment_end_ns": "200",
                         "date": "2026-06-20",
@@ -327,7 +333,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 csv_path=csv_path,
                 catalog_root=catalog_root,
                 market_data_root=market_data_root,
-                data_prefix="market-data/v1",
+                colo="fal",
             )
 
             self.assertEqual(summary.segment_rows, 1)

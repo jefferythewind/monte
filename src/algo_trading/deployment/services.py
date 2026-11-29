@@ -36,20 +36,23 @@ from . import segment_compaction
 from .segment_compaction import SegmentCompaction
 from .spool_ingest import generate_spool_ingest
 from algo_trading._config import optional_str as _optional_str
+from algo_trading.market_data import colo as colo_layout
+from algo_trading.market_data.colo import (
+    DEFAULT_CATALOG_BASE as DEFAULT_CATALOG_ROOT,
+    DEFAULT_MARKET_DATA_BASE as DEFAULT_MARKET_DATA_ROOT,
+    colo_root,
+    require_colo,
+)
 
 JsonObject = dict[str, Any]
 DEFAULT_USER = "algo"
 DEFAULT_GROUP = "algo"
 DEFAULT_ENV_FILE = "/etc/algo-mm/algo-mm.env"
-DEFAULT_MARKET_DATA_ROOT = "/data/market_data"
-DEFAULT_CATALOG_ROOT = "/data/algo-mm-catalog"
 DEFAULT_SEGMENT_SPOOL_ROOT = "/data/algo-mm-segment-spool"
 DEFAULT_DIAGNOSTIC_SPOOL_ROOT = "/data/algo-mm-diagnostic-spool"
 DEFAULT_SYNC_INTERVAL = "5min"
 DEFAULT_MANIFEST_EXPORT_ON_CALENDAR = "*-*-* 00:45:00 UTC"
 DEFAULT_AVRO_CODEC = "zstandard"
-DEFAULT_DATA_PREFIX = "market-data/v1"
-DEFAULT_CATALOG_PREFIX = "catalog/v1"
 DEFAULT_VIEWER_BIND = "127.0.0.1:8787"
 DEFAULT_VIEWER_NATS_URL = "nats://127.0.0.1:4222"
 DEFAULT_VIEWER_SUBJECTS = ("md.*.*.*",)
@@ -97,20 +100,26 @@ class ViewerService:
 
 @dataclass(frozen=True)
 class DeploymentConfig:
+    """One host's services config.
+
+    The config file's ``market_data_root`` and ``catalog_root`` are bases
+    (``market_data_base``, ``catalog_base``); the host records into and reads
+    its colo's trees under them (``market_data_root``, ``catalog_root``).
+    """
+
     repo_path: str
+    colo: str
     user: str = DEFAULT_USER
     group: str = DEFAULT_GROUP
     env_file: str = DEFAULT_ENV_FILE
-    market_data_root: str = DEFAULT_MARKET_DATA_ROOT
-    catalog_root: str = DEFAULT_CATALOG_ROOT
+    market_data_base: str = DEFAULT_MARKET_DATA_ROOT
+    catalog_base: str = DEFAULT_CATALOG_ROOT
     segment_spool_root: str = DEFAULT_SEGMENT_SPOOL_ROOT
     diagnostic_spool_root: str = DEFAULT_DIAGNOSTIC_SPOOL_ROOT
     recorded_instruments_dir: str = DEFAULT_RECORDED_INSTRUMENTS_DIR
     avro_codec: str = DEFAULT_AVRO_CODEC
     rclone_remote: str | None = None
     rclone_config_path: str | None = None
-    data_prefix: str = DEFAULT_DATA_PREFIX
-    catalog_prefix: str = DEFAULT_CATALOG_PREFIX
     sync_interval: str = DEFAULT_SYNC_INTERVAL
     manifest_export_on_calendar: str = DEFAULT_MANIFEST_EXPORT_ON_CALENDAR
     python_bin: str = "python3"
@@ -119,6 +128,22 @@ class DeploymentConfig:
     market_stats_job: MarketStatsJob = MarketStatsJob()
     viewer_service: ViewerService = ViewerService()
     segment_compaction: SegmentCompaction = SegmentCompaction()
+
+    @property
+    def market_data_root(self) -> str:
+        return str(colo_root(self.market_data_base, self.colo))
+
+    @property
+    def catalog_root(self) -> str:
+        return str(colo_root(self.catalog_base, self.colo))
+
+    @property
+    def data_prefix(self) -> str:
+        return colo_layout.data_prefix(self.colo)
+
+    @property
+    def catalog_prefix(self) -> str:
+        return colo_layout.catalog_prefix(self.colo)
 
     @classmethod
     def from_file(cls, path: str | Path) -> "DeploymentConfig":
@@ -134,13 +159,18 @@ class DeploymentConfig:
             raise ValueError("repo_path is required")
         if "capture_services" in data:
             raise ValueError("capture_services was renamed to recorders")
+        for key in ("data_prefix", "catalog_prefix"):
+            if key in data:
+                raise ValueError(f"{key} is derived from colo; remove it")
+        colo = require_colo(data.get("colo"))
         return cls(
             repo_path=repo_path,
+            colo=colo,
             user=str(data.get("user", DEFAULT_USER)),
             group=str(data.get("group", DEFAULT_GROUP)),
             env_file=str(data.get("env_file", DEFAULT_ENV_FILE)),
-            market_data_root=str(data.get("market_data_root", DEFAULT_MARKET_DATA_ROOT)),
-            catalog_root=str(data.get("catalog_root", DEFAULT_CATALOG_ROOT)),
+            market_data_base=str(data.get("market_data_root", DEFAULT_MARKET_DATA_ROOT)),
+            catalog_base=str(data.get("catalog_root", DEFAULT_CATALOG_ROOT)),
             diagnostic_spool_root=str(
                 data.get("diagnostic_spool_root", DEFAULT_DIAGNOSTIC_SPOOL_ROOT)
             ),
@@ -153,8 +183,6 @@ class DeploymentConfig:
             avro_codec=str(data.get("avro_codec", DEFAULT_AVRO_CODEC)),
             rclone_remote=_optional_str(data.get("rclone_remote")),
             rclone_config_path=_optional_str(data.get("rclone_config_path")),
-            data_prefix=str(data.get("data_prefix", DEFAULT_DATA_PREFIX)),
-            catalog_prefix=str(data.get("catalog_prefix", DEFAULT_CATALOG_PREFIX)),
             sync_interval=str(data.get("sync_interval", DEFAULT_SYNC_INTERVAL)),
             manifest_export_on_calendar=str(
                 data.get(
@@ -432,8 +460,7 @@ def catalog_upload_script(config: DeploymentConfig) -> str:
             f'if [ -n "${{{DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV}:-}}" ]; then',
             f"  {shlex.quote(config.python_bin)} scripts/market_data/sync.py upload-db \\",
             '    --remote "$REMOTE" \\',
-            f"    --data-prefix {shlex.quote(config.data_prefix)} \\",
-            f"    --catalog-prefix {shlex.quote(config.catalog_prefix)} \\",
+            f"    --colo {shlex.quote(config.colo)} \\",
             f"    --table-name {shlex.quote(DEFAULT_MARKET_DATA_SEGMENTS_TABLE)} \\",
             f"    --rclone-bin {shlex.quote(config.rclone_bin)} \\",
             "    --execute",
@@ -447,8 +474,7 @@ def catalog_upload_script(config: DeploymentConfig) -> str:
             '    --market-data-root "$MARKET_DATA_ROOT" \\',
             '    --catalog-root "$CATALOG_ROOT" \\',
             '    --remote "$REMOTE" \\',
-            f"    --data-prefix {shlex.quote(config.data_prefix)} \\",
-            f"    --catalog-prefix {shlex.quote(config.catalog_prefix)} \\",
+            f"    --colo {shlex.quote(config.colo)} \\",
             f"    --rclone-bin {shlex.quote(config.rclone_bin)} \\",
             "    --manifest-first \\",
             "    --execute",
@@ -504,14 +530,13 @@ def manifest_export_script(config: DeploymentConfig) -> str:
             '  --market-data-root "$MARKET_DATA_ROOT" \\',
             '  --catalog-root "$CATALOG_ROOT" \\',
             '  --date "$DATE" \\',
-            f"  --data-prefix {shlex.quote(config.data_prefix)} \\",
+            f"  --colo {shlex.quote(config.colo)} \\",
             f"  --table-name {shlex.quote(DEFAULT_MARKET_DATA_SEGMENTS_TABLE)}",
             "",
             f"{shlex.quote(config.python_bin)} scripts/market_data/sync.py upload-manifests \\",
             '  --catalog-root "$CATALOG_ROOT" \\',
             '  --remote "$REMOTE" \\',
-            f"  --data-prefix {shlex.quote(config.data_prefix)} \\",
-            f"  --catalog-prefix {shlex.quote(config.catalog_prefix)} \\",
+            f"  --colo {shlex.quote(config.colo)} \\",
             f"  --rclone-bin {shlex.quote(config.rclone_bin)} \\",
             "  --execute",
             "",

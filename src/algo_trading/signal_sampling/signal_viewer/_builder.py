@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import webbrowser
 
+from algo_trading.market_data.colo import DEFAULT_MARKET_DATA_BASE, colo_root
 from algo_trading.market_data.venue_names import canonical_instrument_id
 from algo_trading.signal_sampling.cloud_prefetch import Runner
 from algo_trading.signal_sampling.sampling import (
@@ -46,8 +47,7 @@ def build_signal_viewer(
     source_from_cloud: bool = False,
     remote: str | None = None,
     catalog_root: str | Path | None = None,
-    data_prefix: str | None = None,
-    catalog_prefix: str | None = None,
+    colo: str | None = None,
     channel: str = "default",
     refresh_manifest: bool = False,
     rclone_bin: str = "rclone",
@@ -94,6 +94,8 @@ def build_signal_viewer(
         end_ts=_viewer_timestamp(endtime),
     )
     env: dict[str, str | Path] = {}
+    if market_data_root is None and colo is not None:
+        market_data_root = colo_root(DEFAULT_MARKET_DATA_BASE, colo)
     if market_data_root is not None:
         env["MARKET_DATA_ROOT"] = market_data_root
     trace_env = _sampling_env(env)
@@ -113,8 +115,7 @@ def build_signal_viewer(
                 temp_root=root,
                 remote=remote,
                 catalog_root=catalog_root,
-                data_prefix=data_prefix,
-                catalog_prefix=catalog_prefix,
+                colo=colo,
                 channel=channel,
                 refresh_manifest=refresh_manifest,
                 rclone_bin=rclone_bin,

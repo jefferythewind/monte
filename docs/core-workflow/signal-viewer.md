@@ -98,7 +98,8 @@ Options:
 | `fills_csv` | Overlay a simulation's fills: a `fills.csv`, or a `responses.csv` with `fill` rows. Once `responses_csv` or `fills_csv` is given, only the files given are read, so a stale CSV beside `actions_csv` is never picked up. |
 | `source_from_cloud=True` | Fetch the required partitions from object storage first, using the same manifest and rclone-backed fetch path as the historical research tooling. |
 | `remote` | rclone remote, for example `hetzner:team-market-data`. Defaults to `MARKET_DATA_RCLONE_REMOTE`, else a temporary rclone S3 config built from `MARKET_DATA_S3_*`. |
-| `catalog_root` | Local cache for fetched partition manifests. Defaults to `MARKET_DATA_CATALOG_ROOT`, else a sibling `algo-mm-catalog` directory next to `MARKET_DATA_ROOT`. |
+| `colo` | Whose recordings to read: `fal` or `tok`. Required with `source_from_cloud`. Without `market_data_root`, reads `/data/market_data/{colo}`. |
+| `catalog_root` | Local cache for fetched partition manifests. Defaults to `MARKET_DATA_CATALOG_ROOT`, else the colo's tree beside the market data's: `/data/algo-mm-catalog/{colo}` for `/data/market_data/{colo}`. |
 | `open_browser=False` | Print the URL without opening a browser. |
 | `block=False` | Return a `SignalViewerServer` instead of blocking. |
 

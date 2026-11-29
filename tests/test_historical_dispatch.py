@@ -30,6 +30,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             self._write_manifest(root, "KURU", "MONUSDC", "default", "2026-06-03")
             config = DispatchConfig.from_dict(
                 {
+                    "colo": "fal",
                     "catalog_root": str(root),
                     "servers": [
                         {
@@ -93,7 +94,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                 parse_timestamp_ns("2026-06-01T23:00:00Z"),
             )
             self.assertIn("ssh", plan.shards[0].argv[0])
-            self.assertIn("--market-data-root /data/market_data", plan.shards[0].argv[-1])
+            self.assertIn("--market-data-root /data/market_data/fal", plan.shards[0].argv[-1])
             self.assertIn(
                 "--output-path /data/outputs/job-a/KURU1.MONUSDC.default.2026-06-01",
                 plan.shards[0].argv[-1],
@@ -114,6 +115,7 @@ class HistoricalDispatchTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             config = DispatchConfig.from_dict(
                 {
+                    "colo": "fal",
                     "catalog_root": tmp,
                     "servers": [
                         {
@@ -147,6 +149,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             root = Path(tmp)
             path = (
                 root
+                / "fal"
                 / "exchange=KURU"
                 / "instrument=MONUSDC"
                 / "channel=default"
@@ -156,6 +159,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             (path / "manifest.json").write_text("{}", encoding="utf-8")
             config = DispatchConfig.from_dict(
                 {
+                    "colo": "fal",
                     "catalog_root": str(root),
                     "servers": [
                         {
@@ -187,6 +191,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
+                        "colo": "fal",
                         "catalog_root": str(root),
                         "servers": [
                             {
@@ -243,7 +248,8 @@ class HistoricalDispatchTests(unittest.TestCase):
         channel: str,
         date: str,
     ) -> None:
-        path = root / exchange / instrument / channel / date
+        # The config's catalog_root is a base; fal's manifests are under it.
+        path = root / "fal" / exchange / instrument / channel / date
         path.mkdir(parents=True)
         (path / "manifest.json").write_text(
             json.dumps({"segments": []}),

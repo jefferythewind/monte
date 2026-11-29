@@ -26,11 +26,11 @@ test("builds a virtual-hosted Hetzner S3 config", () => {
   });
 
   assert.equal(config.endpointUrl, "https://algo-trading.fsn1.your-objectstorage.com");
-  assert.equal(config.catalogPrefix, "catalog/v1");
-  assert.equal(config.sourceLabel, "algo-trading.fsn1.your-objectstorage.com/catalog/v1");
+  assert.equal(config.catalogPrefix, "fal/catalog/v1");
+  assert.equal(config.sourceLabel, "algo-trading.fsn1.your-objectstorage.com/fal/catalog/v1");
   assert.equal(
-    s3Url(config, "", { "list-type": "2", prefix: "catalog/v1/" }).toString(),
-    "https://algo-trading.fsn1.your-objectstorage.com/?list-type=2&prefix=catalog%2Fv1%2F",
+    s3Url(config, "", { "list-type": "2", prefix: "fal/catalog/v1/" }).toString(),
+    "https://algo-trading.fsn1.your-objectstorage.com/?list-type=2&prefix=fal%2Fcatalog%2Fv1%2F",
   );
 });
 
@@ -148,6 +148,7 @@ test("scans closed catalog segments into coverage response", () => {
 test("scans database rows into coverage response", () => {
   const coverage = scanCatalogRows({
     sourceLabel: "market_data_segments metadata catalog",
+    colo: "tok",
     startNs: 50,
     endNs: 250,
     generatedAtNs: 300,
@@ -157,7 +158,7 @@ test("scans database rows into coverage response", () => {
         instrument_id: "COINBASE.MONUSD",
         venue_symbol: "MON-USD",
         stream: "events",
-        object_key: "market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+        object_key: "tok/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
         segment_start_ns: "100",
         segment_end_ns: "200",
         byte_size: "123",
@@ -179,6 +180,7 @@ test("loads coverage from database with bounded time predicate", async () => {
   const coverage = await loadCoverageFromDatabase({
     tableName: "\"market_data_segments\"",
     sourceLabel: "market_data_segments metadata catalog",
+    colo: "tok",
     startNs: 50,
     endNs: 250,
     query: async (queryText, params) => {
@@ -190,7 +192,7 @@ test("loads coverage from database with bounded time predicate", async () => {
           instrument_id: "COINBASE.MONUSD",
           venue_symbol: "MON-USD",
           stream: "events",
-          object_key: "market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+          object_key: "tok/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
           segment_start_ns: "100",
           segment_end_ns: "200",
           byte_size: "123",
@@ -201,11 +203,13 @@ test("loads coverage from database with bounded time predicate", async () => {
 
   assert.match(capturedQuery, /FROM "market_data_segments"/);
   assert.match(capturedQuery, /segment_start_ns < \$1/);
+  // Each colo's recordings are a separate copy; coverage shows only one.
+  assert.match(capturedQuery, /WHERE colo = \$3/);
   // A summary reads periods merged in the database, not every segment.
   assert.match(capturedQuery, /GROUP BY exchange, instrument_id, stream, period/);
   assert.doesNotMatch(capturedQuery, /object_key/);
   assert.match(capturedQuery, /LIMIT 100001$/);
-  assert.deepEqual(capturedParams, ["250", "50"]);
+  assert.deepEqual(capturedParams, ["250", "50", "tok"]);
   assert.equal(coverage.file_count, 1);
 });
 
@@ -239,7 +243,7 @@ const OPTION_ROWS = [
 test("refuses a summary with more periods than it loads, keeping the filter options", async () => {
   const queries = [];
   await assert.rejects(loadCoverageFromDatabase({
-    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, maxRows: 2,
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", colo: "fal", startNs: 50, endNs: 250, maxRows: 2,
     query: async (queryText) => {
       queries.push(queryText);
       return /DISTINCT exchange, venue_symbol/.test(queryText) ? OPTION_ROWS : [SEGMENT_ROW, SEGMENT_ROW, SEGMENT_ROW];
@@ -258,7 +262,7 @@ test("refuses a summary with more periods than it loads, keeping the filter opti
 test("leaves out filter options past the limit rather than reading them all", async () => {
   const many = Array.from({ length: 10_001 }, (_, index) => ({ exchange: "BINANCE", venue_symbol: `S${index}` }));
   const coverage = await loadCoverageFromDatabase({
-    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, exchanges: ["COINBASE"],
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", colo: "fal", startNs: 50, endNs: 250, exchanges: ["COINBASE"],
     query: async (queryText) => (/DISTINCT exchange, venue_symbol/.test(queryText) ? many : [SEGMENT_ROW]),
   });
   assert.equal(coverage.available_instruments, undefined);
@@ -267,7 +271,7 @@ test("leaves out filter options past the limit rather than reading them all", as
 
 test("lists every venue symbol of a merged period in the filter options", async () => {
   const coverage = await loadCoverageFromDatabase({
-    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250,
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", colo: "fal", startNs: 50, endNs: 250,
     query: async () => [{ ...SEGMENT_ROW, venue_symbol: "MON-USD", venue_symbols: ["MON-USD", "MONUSD"] }],
   });
   assert.deepEqual(coverage.available_instruments.map(option => option.raw_id).sort(), ["MON-USD", "MONUSD"]);
@@ -276,7 +280,7 @@ test("lists every venue symbol of a merged period in the filter options", async 
 test("counts a detailed request's segments before fetching any", async () => {
   const queries = [];
   await assert.rejects(loadCoverageFromDatabase({
-    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250,
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", colo: "fal", startNs: 50, endNs: 250,
     detail: true, maxRows: 2,
     query: async (queryText) => {
       queries.push(queryText);
@@ -293,7 +297,7 @@ test("counts a detailed request's segments before fetching any", async () => {
   assert.match(queries[0], /SELECT count\(\*\) AS count FROM \(SELECT 1 FROM "market_data_segments"[\s\S]*LIMIT 3\) bounded/);
 
   const loaded = await loadCoverageFromDatabase({
-    tableName: "\"market_data_segments\"", sourceLabel: "segments", startNs: 50, endNs: 250, detail: true,
+    tableName: "\"market_data_segments\"", sourceLabel: "segments", colo: "fal", startNs: 50, endNs: 250, detail: true,
     query: async (queryText) => (/count\(\*\)/.test(queryText) ? [{ count: "1" }] : [SEGMENT_ROW]),
   });
   assert.equal(loaded.exchanges[0].instruments[0].streams[0].segments[0].file, "k");

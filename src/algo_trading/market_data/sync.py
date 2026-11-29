@@ -31,10 +31,9 @@ from algo_trading.market_data.metadata_db import (
 from algo_trading._hashing import file_sha256
 from algo_trading._subprocess import run_checked as _run_checked
 from algo_trading._config import read_json as _read_json
+from algo_trading.market_data import colo as colo_layout
 
 JsonObject = dict[str, Any]
-DEFAULT_DATA_PREFIX = "market-data/v1"
-DEFAULT_CATALOG_PREFIX = "catalog/v1"
 DEFAULT_UPLOAD_STATUSES = ("closed_local", "upload_pending", "uploading")
 # Each status update is a round trip to a remote database and each copy is an
 # rclone process, so a database upload marks a batch at a time and copies in
@@ -45,9 +44,19 @@ DEFAULT_UPLOAD_CONCURRENCY = 16
 
 @dataclass(frozen=True)
 class ObjectStore:
+    """One colo's segments and manifests in object storage."""
+
     remote: str
-    data_prefix: str = DEFAULT_DATA_PREFIX
-    catalog_prefix: str = DEFAULT_CATALOG_PREFIX
+    data_prefix: str
+    catalog_prefix: str
+
+    @classmethod
+    def for_colo(cls, remote: str, colo: str) -> "ObjectStore":
+        return cls(
+            remote=remote,
+            data_prefix=colo_layout.data_prefix(colo),
+            catalog_prefix=colo_layout.catalog_prefix(colo),
+        )
 
     def data_path(self, relative_path: str) -> str:
         return self.remote_path(self.data_prefix, relative_path)
@@ -540,6 +549,7 @@ def execute_manifest_upload_plan(
 def query_database_upload_rows(
     *,
     database_url: str,
+    colo: str,
     table_name: str = DEFAULT_TABLE_NAME,
     statuses: tuple[str, ...] = DEFAULT_UPLOAD_STATUSES,
     limit: int | None = None,
@@ -556,6 +566,7 @@ def query_database_upload_rows(
             build_upload_candidate_query_script(
                 csv_path=csv_path,
                 table_name=table_name,
+                colo=colo,
                 statuses=statuses,
                 limit=limit,
             ),
@@ -569,16 +580,20 @@ def build_upload_candidate_query_script(
     *,
     csv_path: str | Path,
     table_name: str,
+    colo: str,
     statuses: tuple[str, ...] = DEFAULT_UPLOAD_STATUSES,
     limit: int | None = None,
 ) -> str:
+    """Select this colo's segments waiting for upload: only its own host has
+    their files."""
     table = quote_table_name(table_name)
     status_values = ", ".join(_sql_literal(status) for status in statuses)
     limit_clause = f" LIMIT {limit}" if limit is not None else ""
     query = (
         f"SELECT {', '.join(SEGMENT_COLUMNS)} "
         f"FROM {table} "
-        f"WHERE status IN ({status_values}) "
+        f"WHERE colo = {_sql_literal(colo_layout.require_colo(colo))} "
+        f"AND status IN ({status_values}) "
         f"ORDER BY updated_at, segment_start_ns, object_key{limit_clause}"
     )
     return f"\\copy ({query}) TO '{psql_copy_path(csv_path)}' WITH (FORMAT csv, HEADER true)\n"
@@ -762,11 +777,7 @@ def execute_fetch_plan(
 def main(argv: list[str] | None = None) -> int:
     parser = _arg_parser()
     args = parser.parse_args(argv)
-    store = ObjectStore(
-        remote=args.remote,
-        data_prefix=args.data_prefix,
-        catalog_prefix=args.catalog_prefix,
-    )
+    store = ObjectStore.for_colo(args.remote, args.colo)
     if args.command == "upload":
         upload_state_path = None
         upload_state = None
@@ -811,6 +822,7 @@ def main(argv: list[str] | None = None) -> int:
         database_url = require_database_url(parser, args.database_url_env)
         rows = query_database_upload_rows(
             database_url=database_url,
+            colo=args.colo,
             table_name=args.table_name,
             statuses=tuple(args.status),
             limit=args.max_segment_uploads,
@@ -973,8 +985,9 @@ def _arg_parser() -> argparse.ArgumentParser:
 
 def _add_common_storage_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--remote", required=True, help="rclone remote, e.g. hetzner:bucket")
-    parser.add_argument("--data-prefix", default=DEFAULT_DATA_PREFIX)
-    parser.add_argument("--catalog-prefix", default=DEFAULT_CATALOG_PREFIX)
+    parser.add_argument(
+        "--colo", required=True, help="the colo whose segments and manifests to read or write"
+    )
     parser.add_argument("--rclone-bin", default="rclone")
 
 

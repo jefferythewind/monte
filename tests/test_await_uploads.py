@@ -27,13 +27,14 @@ class AwaitUploadsTests(unittest.TestCase):
     def test_counts_the_days_segments_left_to_upload_without_the_url_in_argv(self) -> None:
         psql = FakePsql([3])
 
-        count = count_not_uploaded(database_url=URL, day=date(2026, 11, 22), runner=psql)
+        count = count_not_uploaded(database_url=URL, colo="tok", day=date(2026, 11, 22), runner=psql)
 
         self.assertEqual(count, 3)
         argv, env = psql.calls[0]
         query = argv[-1]
         self.assertIn('FROM "market_data_segments"', query)
-        self.assertIn("date = '2026-11-22'", query)
+        # A colo waits only for its own uploads.
+        self.assertIn("WHERE colo = 'tok' AND date = '2026-11-22'", query)
         self.assertIn("status IN ('closed_local', 'upload_pending', 'uploading')", query)
         self.assertNotIn("secret", " ".join(argv))
         self.assertEqual(env["PGPASSWORD"], "secret")
@@ -46,6 +47,7 @@ class AwaitUploadsTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             remaining = await_uploads(
                 database_url=URL,
+                colo="fal",
                 day=date(2026, 11, 22),
                 attempts=5,
                 interval_seconds=60,
@@ -63,6 +65,7 @@ class AwaitUploadsTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()):
             remaining = await_uploads(
                 database_url=URL,
+                colo="fal",
                 day=date(2026, 11, 22),
                 attempts=3,
                 interval_seconds=60,

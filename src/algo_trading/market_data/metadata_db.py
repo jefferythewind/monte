@@ -32,6 +32,7 @@ from algo_trading.market_data.catalog import (
     segment_from_path,
     write_manifest,
 )
+from algo_trading.market_data import colo as colo_layout
 from algo_trading.market_data.spool_retry import (
     acknowledge_event,
     preserve_missing_event,
@@ -41,6 +42,7 @@ from algo_trading.market_data.spool_retry import (
 DEFAULT_DATABASE_URL_ENV = "MARKET_DATA_SEGMENTS_DATABASE_URL"
 DEFAULT_TABLE_NAME = "market_data_segments"
 SEGMENT_COLUMNS = [
+    "colo",
     "exchange",
     "instrument_id",
     "venue_symbol",
@@ -88,6 +90,7 @@ class ManifestExportSummary:
 def build_schema_sql(*, table_name: str = DEFAULT_TABLE_NAME) -> str:
     table = quote_table_name(table_name)
     return f"""CREATE TABLE IF NOT EXISTS {table} (
+    colo TEXT NOT NULL,
     exchange TEXT NOT NULL,
     instrument_id TEXT NOT NULL,
     venue_symbol TEXT NOT NULL,
@@ -109,7 +112,7 @@ def build_schema_sql(*, table_name: str = DEFAULT_TABLE_NAME) -> str:
 );
 
 CREATE INDEX IF NOT EXISTS {index_name(table_name, "time")}
-    ON {table} (exchange, instrument_id, stream, segment_start_ns, segment_end_ns);
+    ON {table} (colo, exchange, instrument_id, stream, segment_start_ns, segment_end_ns);
 
 CREATE INDEX IF NOT EXISTS {index_name(table_name, "date_exchange")}
     ON {table} (date, exchange);
@@ -294,6 +297,7 @@ def build_upsert_script(
 {drop}{build_schema_sql(table_name=table_name)}
 
 CREATE TEMP TABLE market_data_segments_stage (
+    colo TEXT NOT NULL,
     exchange TEXT NOT NULL,
     instrument_id TEXT NOT NULL,
     venue_symbol TEXT NOT NULL,
@@ -354,7 +358,7 @@ def write_manifest_segments_csv(
     catalog_root: str | Path,
     market_data_root: str | Path,
     output_path: str | Path,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     status: str = "closed_local",
     codec: str | None = None,
 ) -> int:
@@ -369,7 +373,7 @@ def write_manifest_segments_csv(
         for row in iter_manifest_segment_rows(
             catalog_root=catalog_root,
             market_data_root=market_data_root,
-            data_prefix=data_prefix,
+            colo=colo,
             status=status,
             codec=codec,
         ):
@@ -382,7 +386,7 @@ def write_local_segments_csv(
     *,
     market_data_root: str | Path,
     output_path: str | Path,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     status: str = "upload_pending",
     codec: str | None = None,
     date: str | None = None,
@@ -396,7 +400,7 @@ def write_local_segments_csv(
         writer.writeheader()
         for row in iter_local_segment_rows(
             market_data_root=market_data_root,
-            data_prefix=data_prefix,
+            colo=colo,
             status=status,
             codec=codec,
             date=date,
@@ -409,7 +413,7 @@ def write_local_segments_csv(
 def iter_local_segment_rows(
     *,
     market_data_root: Path,
-    data_prefix: str,
+    colo: str,
     status: str,
     codec: str | None,
     date: str | None = None,
@@ -427,7 +431,7 @@ def iter_local_segment_rows(
         yield segment_row(
             market_data_root=market_data_root,
             segment=segment,
-            data_prefix=data_prefix,
+            colo=colo,
             status=status,
             codec=codec,
             closed_at=_file_mtime_iso(path),
@@ -439,7 +443,7 @@ def write_spool_segments_csv(
     market_data_root: str | Path,
     spool_root: str | Path,
     output_path: str | Path,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     status: str = "upload_pending",
     codec: str | None = None,
 ) -> SpoolIngestBatch:
@@ -473,7 +477,7 @@ def write_spool_segments_csv(
                 row = segment_row(
                     market_data_root=market_data_root,
                     segment=segment,
-                    data_prefix=data_prefix,
+                    colo=colo,
                     status=status,
                     codec=codec,
                     closed_at=str(payload.get("created_at") or _file_mtime_iso(path)),
@@ -501,19 +505,20 @@ def segment_row(
     *,
     market_data_root: Path,
     segment: Segment,
-    data_prefix: str,
+    colo: str,
     status: str,
     codec: str | None,
     closed_at: str,
 ) -> dict[str, object]:
     local_path = market_data_root / segment.path
     return {
+        "colo": colo_layout.require_colo(colo),
         "exchange": segment.partition.exchange,
         "instrument_id": segment.partition.instrument_id,
         "venue_symbol": segment.partition.instrument,
         "stream": segment.source_stream,
         "local_path": str(local_path),
-        "object_key": "/".join([data_prefix.strip("/"), segment.path]),
+        "object_key": "/".join([colo_layout.data_prefix(colo), segment.path]),
         "segment_start_ns": segment.start_ns,
         "segment_end_ns": segment.end_ns or "",
         "date": segment.partition.date,
@@ -531,7 +536,7 @@ def iter_manifest_segment_rows(
     *,
     catalog_root: Path,
     market_data_root: Path,
-    data_prefix: str,
+    colo: str,
     status: str,
     codec: str | None,
 ) -> Iterable[dict[str, object]]:
@@ -563,12 +568,13 @@ def iter_manifest_segment_rows(
             instrument_id = partition[0].instrument_id
             venue_symbol = partition[0].instrument
             yield {
+                "colo": colo_layout.require_colo(colo),
                 "exchange": exchange,
                 "instrument_id": instrument_id,
                 "venue_symbol": venue_symbol,
                 "stream": str(segment.get("source_stream") or "events"),
                 "local_path": str(local_path),
-                "object_key": "/".join([data_prefix.strip("/"), relative_path]),
+                "object_key": "/".join([colo_layout.data_prefix(colo), relative_path]),
                 "segment_start_ns": int(segment["start_ns"]),
                 "segment_end_ns": int(segment["end_ns"]),
                 "date": date,
@@ -588,7 +594,7 @@ def upsert_manifest_segments(
     market_data_root: str | Path,
     database_url: str,
     table_name: str = DEFAULT_TABLE_NAME,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     status: str = "closed_local",
     codec: str | None = None,
     psql_bin: str = "psql",
@@ -604,7 +610,7 @@ def upsert_manifest_segments(
             catalog_root=catalog_root,
             market_data_root=market_data_root,
             output_path=csv_path,
-            data_prefix=data_prefix,
+            colo=colo,
             status=status,
             codec=codec,
         )
@@ -627,7 +633,7 @@ def upsert_local_segments(
     market_data_root: str | Path,
     database_url: str,
     table_name: str = DEFAULT_TABLE_NAME,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     status: str = "upload_pending",
     codec: str | None = None,
     date: str | None = None,
@@ -643,7 +649,7 @@ def upsert_local_segments(
         row_count = write_local_segments_csv(
             market_data_root=market_data_root,
             output_path=csv_path,
-            data_prefix=data_prefix,
+            colo=colo,
             status=status,
             codec=codec,
             date=date,
@@ -666,7 +672,7 @@ def ingest_segment_spool(
     spool_root: str | Path,
     database_url: str,
     table_name: str = DEFAULT_TABLE_NAME,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     status: str = "upload_pending",
     codec: str | None = None,
     psql_bin: str = "psql",
@@ -681,7 +687,7 @@ def ingest_segment_spool(
             market_data_root=market_data_root,
             spool_root=spool_root,
             output_path=csv_path,
-            data_prefix=data_prefix,
+            colo=colo,
             status=status,
             codec=codec,
         )
@@ -734,6 +740,7 @@ def build_manifest_export_query_script(
     *,
     csv_path: str | Path,
     table_name: str,
+    colo: str,
     date: str,
     statuses: tuple[str, ...] = REMOTE_READY_STATUSES,
 ) -> str:
@@ -743,7 +750,8 @@ def build_manifest_export_query_script(
     query = (
         f"SELECT {columns} "
         f"FROM {table} "
-        f"WHERE date = {_sql_literal(date)} "
+        f"WHERE colo = {_sql_literal(colo_layout.require_colo(colo))} "
+        f"AND date = {_sql_literal(date)} "
         f"AND status IN ({status_values}) "
         "ORDER BY exchange, instrument_id, stream, segment_start_ns"
     )
@@ -757,7 +765,7 @@ def export_manifests_from_database(
     database_url: str,
     date: str,
     table_name: str = DEFAULT_TABLE_NAME,
-    data_prefix: str = "market-data/v1",
+    colo: str,
     statuses: tuple[str, ...] = REMOTE_READY_STATUSES,
     psql_bin: str = "psql",
     runner: Runner | None = None,
@@ -772,6 +780,7 @@ def export_manifests_from_database(
             build_manifest_export_query_script(
                 csv_path=csv_path,
                 table_name=table_name,
+                colo=colo,
                 date=date,
                 statuses=statuses,
             ),
@@ -782,7 +791,7 @@ def export_manifests_from_database(
             csv_path=csv_path,
             catalog_root=catalog_root,
             market_data_root=market_data_root,
-            data_prefix=data_prefix,
+            colo=colo,
         )
 
 
@@ -791,7 +800,7 @@ def write_manifests_from_segments_csv(
     csv_path: str | Path,
     catalog_root: str | Path,
     market_data_root: str | Path,
-    data_prefix: str = "market-data/v1",
+    colo: str,
 ) -> ManifestExportSummary:
     catalog_root = Path(catalog_root)
     market_data_root = Path(market_data_root)
@@ -808,7 +817,7 @@ def write_manifests_from_segments_csv(
                     path=_relative_path_from_row(
                         row,
                         market_data_root=market_data_root,
-                        data_prefix=data_prefix,
+                        colo=colo,
                     ),
                     start_ns=int(row["segment_start_ns"]),
                     end_ns=int(row["segment_end_ns"]),
@@ -858,10 +867,10 @@ def _relative_path_from_row(
     row: dict[str, str],
     *,
     market_data_root: Path,
-    data_prefix: str,
+    colo: str,
 ) -> str:
     object_key = row["object_key"].strip("/")
-    prefix = data_prefix.strip("/")
+    prefix = colo_layout.data_prefix(colo)
     if object_key == prefix:
         raise ValueError("segment object_key cannot equal the data prefix")
     if object_key.startswith(f"{prefix}/"):
@@ -900,7 +909,7 @@ def main(argv: list[str] | None = None) -> int:
             market_data_root=args.market_data_root,
             database_url=database_url,
             table_name=args.table_name,
-            data_prefix=args.data_prefix,
+            colo=args.colo,
             status=args.status,
             codec=args.codec,
             psql_bin=args.psql_bin,
@@ -924,7 +933,7 @@ def main(argv: list[str] | None = None) -> int:
             market_data_root=args.market_data_root,
             database_url=database_url,
             table_name=args.table_name,
-            data_prefix=args.data_prefix,
+            colo=args.colo,
             status=args.status,
             codec=args.codec,
             date=args.date,
@@ -968,7 +977,7 @@ def main(argv: list[str] | None = None) -> int:
             spool_root=args.spool_root,
             database_url=database_url,
             table_name=args.table_name,
-            data_prefix=args.data_prefix,
+            colo=args.colo,
             status=args.status,
             codec=args.codec,
             psql_bin=args.psql_bin,
@@ -996,7 +1005,7 @@ def main(argv: list[str] | None = None) -> int:
             database_url=database_url,
             date=args.date,
             table_name=args.table_name,
-            data_prefix=args.data_prefix,
+            colo=args.colo,
             statuses=tuple(args.status),
             psql_bin=args.psql_bin,
         )
@@ -1004,6 +1013,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     parser.error("a command is required")
     return 2
+
+
+def _add_colo_arg(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--colo", required=True, help="the colo whose segments these are (see colo.py)"
+    )
 
 
 def arg_parser() -> argparse.ArgumentParser:
@@ -1019,7 +1034,7 @@ def arg_parser() -> argparse.ArgumentParser:
     upsert.add_argument("--catalog-root", required=True)
     upsert.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
     upsert.add_argument("--table-name", default=DEFAULT_TABLE_NAME)
-    upsert.add_argument("--data-prefix", default="market-data/v1")
+    _add_colo_arg(upsert)
     upsert.add_argument("--status", default="closed_local")
     upsert.add_argument("--codec")
     upsert.add_argument("--psql-bin", default="psql")
@@ -1031,7 +1046,7 @@ def arg_parser() -> argparse.ArgumentParser:
     local.add_argument("--market-data-root", required=True)
     local.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
     local.add_argument("--table-name", default=DEFAULT_TABLE_NAME)
-    local.add_argument("--data-prefix", default="market-data/v1")
+    _add_colo_arg(local)
     local.add_argument("--status", default="upload_pending")
     local.add_argument("--codec")
     local.add_argument("--date", help="limit scan to YYYY-MM-DD")
@@ -1053,7 +1068,7 @@ def arg_parser() -> argparse.ArgumentParser:
     spool.add_argument("--spool-root", required=True)
     spool.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
     spool.add_argument("--table-name", default=DEFAULT_TABLE_NAME)
-    spool.add_argument("--data-prefix", default="market-data/v1")
+    _add_colo_arg(spool)
     spool.add_argument("--status", default="upload_pending")
     spool.add_argument("--codec")
     spool.add_argument("--psql-bin", default="psql")
@@ -1066,7 +1081,7 @@ def arg_parser() -> argparse.ArgumentParser:
     export.add_argument("--date", required=True)
     export.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
     export.add_argument("--table-name", default=DEFAULT_TABLE_NAME)
-    export.add_argument("--data-prefix", default="market-data/v1")
+    _add_colo_arg(export)
     export.add_argument(
         "--status",
         action="append",

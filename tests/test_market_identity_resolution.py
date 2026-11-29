@@ -74,7 +74,7 @@ class MarketIdentityResolutionTests(unittest.TestCase):
                 path.parent.mkdir(parents=True)
                 path.write_bytes(b'closed')
                 (spool / f'{index}.json').write_text(json.dumps({'local_path': str(path)}))
-            options = dict(market_data_root=root, spool_root=spool, output_path=root / 'out.csv')
+            options = dict(market_data_root=root, spool_root=spool, output_path=root / 'out.csv', colo='fal')
             with self.assertLogs('algo_trading.market_data.metadata_db', level='ERROR') as logs:
                 batch = write_spool_segments_csv(**options)
             self.assertEqual(batch.row_count, 0)

@@ -82,6 +82,7 @@ class HistoricalResearchTests(unittest.TestCase):
             commands: list[list[str]] = []
             client = HistoricalResearchClient(
                 HistoricalResearchConfig(
+                    colo="fal",
                     market_data_root=market_data_root,
                     catalog_root=catalog_root,
                     remote="hetzner:team-bucket",
@@ -133,7 +134,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 [action.kind for action in plans[1].actions], ["download_sidecar", "download_segment"]
             )
             self.assertEqual([command[1] for command in commands], ["copyto", "copy", "copyto"])
-            self.assertEqual(commands[1][-2], "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD")
+            self.assertEqual(commands[1][-2], "hetzner:team-bucket/fal/market-data/v1/coinbase/events/MON-USD")
             self.assertTrue((market_data_root / relative).exists())
             self.assertTrue((market_data_root / "coinbase/events/MON-USD/legacy-market.json").exists())
 
@@ -171,6 +172,7 @@ class HistoricalResearchTests(unittest.TestCase):
             )
             client = HistoricalResearchClient(
                 HistoricalResearchConfig(
+                    colo="fal",
                     market_data_root=root / "market_data",
                     catalog_root=root / "catalog",
                     signal_sampling_binary_path=binary,
@@ -204,8 +206,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     host="hetzner",
                     user="algo",
                     repo_path="/srv/algo-mm",
-                    market_data_root="/data/market_data",
-                    catalog_root="/data/algo-mm-catalog",
+                    colo="tok",
                     remote="hetzner:algo-trading",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
@@ -259,15 +260,16 @@ class HistoricalResearchTests(unittest.TestCase):
                 for command in ssh_commands
                 if "scripts/signal_sampling/historical_research.py prefetch" in command
             )
-            self.assertIn("--market-data-root /data/market_data", prefetch_run)
-            self.assertIn("--catalog-root /data/algo-mm-catalog", prefetch_run)
-            self.assertIn("--remote hetzner:algo-trading", prefetch_run)
+            # A tok job fetches tok's prefixes into tok's trees.
+            self.assertIn("--market-data-root /data/market_data/tok", prefetch_run)
+            self.assertIn("--catalog-root /data/algo-mm-catalog/tok", prefetch_run)
+            self.assertIn("--remote hetzner:algo-trading --colo tok", prefetch_run)
             self.assertIn("RCLONE_CONFIG=/etc/algo-mm/rclone.conf", prefetch_run)
             self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)
             remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
             self.assertNotIn("scripts/signal_sampling/historical_research.py prefetch", remote_run)
             self.assertIn(
-                "MARKET_DATA_ROOT=/data/market_data target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
+                "MARKET_DATA_ROOT=/data/market_data/tok target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
                 remote_run,
             )
 
@@ -290,8 +292,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     host="hetzner",
                     user="algo",
                     repo_path="/srv/algo-mm",
-                    market_data_root="/data/market_data",
-                    catalog_root="/data/algo-mm-catalog",
+                    colo="fal",
                     remote="hetzner:algo-trading",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
@@ -324,7 +325,7 @@ class HistoricalResearchTests(unittest.TestCase):
             )
             remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
             self.assertIn(
-                "MARKET_DATA_ROOT=/data/market_data target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
+                "MARKET_DATA_ROOT=/data/market_data/fal target/release/signal_sampling --spec /data/historical_outputs/coinbase_demo/spec.json",
                 remote_run,
             )
 
@@ -347,8 +348,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     host="hetzner",
                     user="algo",
                     repo_path="/srv/algo-mm",
-                    market_data_root="/data/market_data",
-                    catalog_root="/data/algo-mm-catalog",
+                    colo="fal",
                     remote_output_root="/data/historical_outputs",
                 )
             )
@@ -458,8 +458,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     host="hetzner",
                     user="algo",
                     repo_path="/srv/algo-mm",
-                    market_data_root="/data/market_data",
-                    catalog_root="/data/algo-mm-catalog",
+                    colo="fal",
                     remote="hetzner:algo-trading",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
@@ -565,7 +564,7 @@ class HistoricalResearchTests(unittest.TestCase):
             uploaded_strategy = uploaded_files["strategy.json"]
             self.assertNotIn("strategy", uploaded_spec)
             self.assertEqual(uploaded_strategy["actors"][0]["type"], "Quoter")
-            self.assertEqual(uploaded_spec["market_data_root"], "/data/market_data")
+            self.assertEqual(uploaded_spec["market_data_root"], "/data/market_data/fal")
             self.assertEqual(
                 uploaded_spec["strategy_path"],
                 (
@@ -604,7 +603,7 @@ class HistoricalResearchTests(unittest.TestCase):
                 if "strategy_simulation" in command
             )
             self.assertIn(
-                "MARKET_DATA_ROOT=/data/market_data "
+                "MARKET_DATA_ROOT=/data/market_data/fal "
                 "target/release/strategy_simulation "
                 "--config /data/historical_outputs/"
                 "simulation_KURU1.MONUSDC_1782018000000000000_1782018300000000000/"
@@ -668,8 +667,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     host="hetzner",
                     user="algo",
                     repo_path="/srv/algo-mm",
-                    market_data_root="/data/market_data",
-                    catalog_root="/data/algo-mm-catalog",
+                    colo="fal",
                     remote="hetzner:algo-trading",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
@@ -809,6 +807,45 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertIn("edge_1", remote_run)
             self.assertIn("edge_2", remote_run)
             self.assertIn("summary.json", remote_run)
+
+
+class ColoResearchConfigTests(unittest.TestCase):
+    def test_a_config_defaults_to_its_colos_trees_and_prefixes(self) -> None:
+        config = HistoricalResearchConfig(colo="tok", remote="hetzner:algo-trading")
+
+        self.assertEqual(config.market_data_root, Path("/data/market_data/tok"))
+        self.assertEqual(config.catalog_root, Path("/data/algo-mm-catalog/tok"))
+        self.assertEqual(config.object_store.data_prefix, "tok/market-data/v1")
+        self.assertEqual(config.object_store.catalog_prefix, "tok/catalog/v1")
+
+    def test_a_config_requires_a_known_colo(self) -> None:
+        with self.assertRaisesRegex(ValueError, "colo must be one of"):
+            HistoricalResearchConfig(colo="nyc")
+
+    def test_a_config_file_gives_bases_and_names_its_colo(self) -> None:
+        config = HistoricalResearchConfig.from_dict(
+            {"colo": "tok", "market_data_root": "/mnt/md", "catalog_root": "/mnt/cat"}
+        )
+        self.assertEqual(config.market_data_root, Path("/mnt/md/tok"))
+        self.assertEqual(config.catalog_root, Path("/mnt/cat/tok"))
+        with self.assertRaisesRegex(ValueError, "data_prefix is derived from colo"):
+            HistoricalResearchConfig.from_dict(
+                {"colo": "fal", "market_data_root": "/a", "catalog_root": "/b", "data_prefix": "x"}
+            )
+
+    def test_a_remote_config_reads_the_services_bases_for_the_chosen_colo(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "host.json").write_text(json.dumps({"host": "fal.example"}))
+            (root / "services.json").write_text(
+                json.dumps({"colo": "fal", "market_data_root": "/mnt/md", "rclone_remote": "h:b"})
+            )
+            config = RemoteHistoricalResearchConfig.from_deployment_files(
+                root / "host.json", root / "services.json", colo="tok"
+            )
+        self.assertEqual(config.colo, "tok")
+        self.assertEqual(str(config.market_data_root), "/mnt/md/tok")
+        self.assertEqual(str(config.catalog_root), "/data/algo-mm-catalog/tok")
 
 
 if __name__ == "__main__":

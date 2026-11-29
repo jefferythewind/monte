@@ -39,7 +39,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_build_host_deploy_plan_bootstraps_and_installs_services(self) -> None:
         services = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/algo-mm", "colo": "fal",
                 "user": "algo",
                 "group": "algo",
                 "market_data_root": "/data/market_data",
@@ -210,7 +210,7 @@ class DeploymentHostsTests(unittest.TestCase):
             plan = build_host_deploy_plan(
                 host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
                 services_config=DeploymentConfig.from_dict(
-                    {"repo_path": "/srv/algo-mm", "viewer_service": {"enabled": viewer_enabled}}
+                    {"repo_path": "/srv/algo-mm", "colo": "fal", "viewer_service": {"enabled": viewer_enabled}}
                 ),
                 services_config_path="production-services.json",
             )
@@ -237,7 +237,7 @@ class DeploymentHostsTests(unittest.TestCase):
         plan = build_host_deploy_plan(
             host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
             services_config=DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "recorders": recorders}
+                {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": recorders}
             ),
             services_config_path="production-services.json",
         )
@@ -265,7 +265,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
                 services_config=DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm",
+                        "repo_path": "/srv/algo-mm", "colo": "fal",
                         "segment_compaction": {"enabled": enabled},
                         "recorders": [
                             {
@@ -300,7 +300,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
                 services_config=DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm",
+                        "repo_path": "/srv/algo-mm", "colo": "fal",
                         "recorders": [
                             {
                                 "name": "kuru2",
@@ -540,7 +540,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_stats_only_host_does_not_check_recorder_names_it_never_installs(self) -> None:
         services = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/algo-mm", "colo": "fal",
                 "rclone_remote": "hetzner:team-bucket",
                 "market_stats_job": {"enabled": True},
                 "recorders": [
@@ -577,7 +577,7 @@ class DeploymentHostsTests(unittest.TestCase):
                     host_config=HostDeployConfig.from_dict({"host": "prod.example.com"}),
                     services_config=DeploymentConfig.from_dict(
                         {
-                            "repo_path": "/srv/algo-mm",
+                            "repo_path": "/srv/algo-mm", "colo": "fal",
                             "recorders": [
                                 {
                                     "name": name,
@@ -593,7 +593,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_research_host_builds_without_installing_services(self) -> None:
         services = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/algo-mm", "colo": "fal",
                 "recorders": [
                     {
                         "name": "coinbase",
@@ -644,7 +644,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def _stats_services(self, *, enabled: bool = True) -> DeploymentConfig:
         return DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/algo-mm", "colo": "fal",
                 "rclone_remote": "hetzner:team-bucket",
                 "rclone_config_path": "/etc/algo-mm/rclone.conf",
                 "market_stats_job": {"enabled": enabled, "database_upload": True},
@@ -770,7 +770,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertNotIn("systemctl", "\n".join(" ".join(a.argv) for a in plan.actions))
 
     def test_non_root_user_uses_sudo_and_custom_port(self) -> None:
-        services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})
+        services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
         host = HostDeployConfig.from_dict(
             {
                 "host": "host.example.com",
@@ -843,7 +843,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("usage: build-release.sh [--pull]", result.stderr)
 
     def test_execute_host_deploy_plan_runs_each_action(self) -> None:
-        services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm"})
+        services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
         host = HostDeployConfig.from_dict(
             {
                 "host": "203.0.113.10",
@@ -940,7 +940,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 encoding="utf-8",
             )
             services_path.write_text(
-                json.dumps({"repo_path": "/srv/algo-mm"}),
+                json.dumps({"repo_path": "/srv/algo-mm", "colo": "fal"}),
                 encoding="utf-8",
             )
 
@@ -961,6 +961,37 @@ class DeploymentHostsTests(unittest.TestCase):
                 [action["kind"] for action in payload["actions"][:4]],
                 ["ssh", "local", "local", "ssh"],
             )
+
+
+class EnvFileRootsCheckTests(unittest.TestCase):
+    """The installed env file overrides the units' roots, so install refuses
+    one still naming a root from before colos."""
+
+    def check(self, env_text: str | None) -> subprocess.CompletedProcess[str]:
+        from algo_trading.deployment.services import DeploymentConfig
+        from algo_trading.deployment.staging import env_file_roots_check
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / "algo-mm.env"
+            env_file.write_text(env_text or "", encoding="utf-8")
+            config = DeploymentConfig.from_dict(
+                {"repo_path": "/srv/algo-mm", "colo": "fal", "env_file": str(env_file)}
+            )
+            return subprocess.run(
+                ["bash", "-c", env_file_roots_check(config, "")],
+                capture_output=True,
+                text=True,
+            )
+
+    def test_accepts_an_env_file_without_roots_or_with_the_colo_trees(self) -> None:
+        self.assertEqual(self.check("OTHER=1\n").returncode, 0)
+        colo = "MARKET_DATA_ROOT=/data/market_data/fal\nALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal\n"
+        self.assertEqual(self.check(colo).returncode, 0)
+
+    def test_refuses_an_env_file_naming_a_root_before_colos(self) -> None:
+        result = self.check("MARKET_DATA_ROOT=/data/market_data\n")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("sets MARKET_DATA_ROOT to another root than /data/market_data/fal", result.stderr)
 
 
 if __name__ == "__main__":

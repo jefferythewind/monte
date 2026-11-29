@@ -41,7 +41,7 @@ class KuruImportIdentityTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, '', '')
             options = dict(market_data_root=data, spool_root=spool,
                            database_url='postgresql://user:pass@example/db',
-                           runner=runner)
+                           colo='fal', runner=runner)
             with self.assertLogs('algo_trading.market_data.metadata_db', level='ERROR') as logs:
                 result = ingest_segment_spool(**options)
             self.assertEqual(result.segment_rows, 1)
@@ -57,7 +57,7 @@ class KuruImportIdentityTests(unittest.TestCase):
             self.assertFalse((spool / '0.json').exists())
             self.assertEqual(rows[-1]['instrument_id'], 'KURU.MONUSDC')
             self.assertEqual(rows[-1]['venue_symbol'], 'MONUSDC')
-            self.assertEqual(rows[-1]['object_key'], 'market-data/v1/' + paths[0])
+            self.assertEqual(rows[-1]['object_key'], 'fal/market-data/v1/' + paths[0])
 
     def test_bulk_import_rejects_unknown_address(self):
         with TemporaryDirectory() as tmp:
@@ -66,7 +66,7 @@ class KuruImportIdentityTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_bytes(b'closed')
             with self.assertRaisesRegex(ValueError, 'unresolved KURU market directory kuru/snapshot/0xunknown'):
-                write_local_segments_csv(market_data_root=root, output_path=root / 'out.csv')
+                write_local_segments_csv(market_data_root=root, output_path=root / 'out.csv', colo='fal')
 
     def test_manifest_import_resolves_legacy_address_label(self):
         with TemporaryDirectory() as tmp:
@@ -81,7 +81,7 @@ class KuruImportIdentityTests(unittest.TestCase):
             # The segment is not local; its market directory's sidecar is.
             write_sidecar(root / 'kuru/incremental' / address, 'KURU.MONUSDC',
                           {'address': address, 'symbol': 'MON/USDC'})
-            write_manifest_segments_csv(catalog_root=root, market_data_root=root, output_path=root / 'out.csv')
+            write_manifest_segments_csv(catalog_root=root, market_data_root=root, output_path=root / 'out.csv', colo='fal')
             with (root / 'out.csv').open() as handle:
                 row = next(csv.DictReader(handle))
             self.assertEqual(row['instrument_id'], 'KURU.MONUSDC')

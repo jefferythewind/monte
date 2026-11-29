@@ -10,6 +10,9 @@
   must use `uploaded` or `verified` rows.
 - **The daily manifest export covers yesterday in UTC;** a repaired older date
   needs an explicit export.
+- **Every row names its colo.** Each colo records its own copy of a market,
+  so upload, manifest export, upload waits, and the Data Dashboard read one
+  colo's rows at a time and never mix two copies.
 - **Reconciliation is manual.** A replaced segment file must be fixed across
   the index and object storage by hand, and nothing alerts on drift yet.
 
@@ -18,6 +21,7 @@ Operation and repair: [Deployment](../operations/deployment.md).
 ## Contents
 
 - [Path](#path)
+- [Colos](#colos)
 - [Components](#components)
 - [Coverage Rules](#coverage-rules)
 - [Operational Cost](#operational-cost)
@@ -46,6 +50,30 @@ recorder finalizes segment
   `DATABASE_URL`, without waiting for manifest export.
 - The normal path does not scan the archive. Catalog scans remain for import
   and repair.
+
+## Colos
+
+A colo is a site that records market data: `fal` (Falkenstein) or `tok`
+(Tokyo), listed in `src/algo_trading/market_data/colo.py`. Each colo's
+recordings are a separate copy of every market it records, kept in its own
+trees:
+
+| Where | Segments | Manifests |
+| --- | --- | --- |
+| Object storage | `{colo}/market-data/v1/` | `{colo}/catalog/v1/` |
+| A host's disk | `/data/market_data/{colo}/` | `/data/algo-mm-catalog/{colo}/` |
+
+- A host's services config names its colo (`colo`); its
+  `market_data_root` and `catalog_root` are the bases the colo's trees are
+  under. Recorders write `MARKET_DATA_ROOT=/data/market_data/{colo}`.
+- The index's `colo` column says whose copy a row is. Upload selects only its
+  own colo's rows, since only that host has their files.
+- Research names the colo it replays (`HistoricalResearchConfig(colo=...)`,
+  `RemoteHistoricalResearchConfig.from_deployment_files(..., colo=...)`) and
+  fetches it into that colo's local tree. There is no default colo.
+- Hourly market stats read `fal` only.
+- `scripts/market_data/colo_migration.py` moved the archive from before
+  colos (`market-data/v1/` at the bucket root) into `fal`.
 
 ## Components
 

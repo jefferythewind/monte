@@ -49,6 +49,7 @@ class SegmentSpoolRetryTests(unittest.TestCase):
             market_data_root=self.market,
             spool_root=self.spool,
             database_url="postgresql://user:pass@example.com/db",
+            colo="fal",
             runner=runner or self.runner,
         )
 

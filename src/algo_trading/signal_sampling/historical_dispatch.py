@@ -11,6 +11,7 @@ import subprocess
 import sys
 from typing import Any
 
+from algo_trading.market_data.colo import colo_root, require_colo
 from algo_trading.market_data.venue_names import canonical_instrument_id, persisted_venue
 from algo_trading._config import optional_str as _optional_str
 
@@ -69,6 +70,13 @@ class HistoricalServer:
 
 @dataclass(frozen=True)
 class DispatchConfig:
+    """Servers that replay one colo's recordings.
+
+    The config file's ``catalog_root`` and each server's ``market_data_root``
+    are bases; ``colo`` picks the trees under them.
+    """
+
+    colo: str
     servers: tuple[HistoricalServer, ...]
     catalog_root: Path | None = None
     default_channel: str = DEFAULT_CHANNEL
@@ -86,14 +94,18 @@ class DispatchConfig:
             raise ValueError("dispatch config must be a JSON object")
 
         base_dir = base_dir or Path.cwd()
-        catalog_root = data.get("catalog_root")
+        colo = require_colo(data.get("colo"))
+        catalog_root = _optional_path(data.get("catalog_root"), base_dir=base_dir)
         servers = data.get("servers")
         if not isinstance(servers, list) or not servers:
             raise ValueError("dispatch config requires a non-empty servers list")
 
         return cls(
-            servers=tuple(_server_from_dict(item, base_dir=base_dir) for item in servers),
-            catalog_root=_optional_path(catalog_root, base_dir=base_dir),
+            colo=colo,
+            servers=tuple(
+                _server_from_dict(item, base_dir=base_dir, colo=colo) for item in servers
+            ),
+            catalog_root=colo_root(catalog_root, colo) if catalog_root is not None else None,
             default_channel=str(data.get("default_channel", DEFAULT_CHANNEL)),
             signal_sampling_command=str(
                 data.get("signal_sampling_command", DEFAULT_SIGNAL_SAMPLING_COMMAND)
@@ -447,7 +459,7 @@ def _arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _server_from_dict(data: JsonObject, *, base_dir: Path) -> HistoricalServer:
+def _server_from_dict(data: JsonObject, *, base_dir: Path, colo: str) -> HistoricalServer:
     if not isinstance(data, dict):
         raise ValueError("server entries must be JSON objects")
     name = data.get("name")
@@ -462,11 +474,15 @@ def _server_from_dict(data: JsonObject, *, base_dir: Path) -> HistoricalServer:
         host=_optional_str(data.get("host")),
         user=_optional_str(data.get("user")),
         repo_path=_optional_str(data.get("repo_path")),
-        market_data_root=_optional_str(data.get("market_data_root")),
+        market_data_root=_colo_tree(_optional_str(data.get("market_data_root")), colo),
         output_root=_optional_str(data.get("output_root")),
         signal_sampling_command=_optional_str(data.get("signal_sampling_command")),
         cached_partitions=cached,
     )
+
+
+def _colo_tree(base: str | None, colo: str) -> str | None:
+    return str(colo_root(base, colo)) if base is not None else None
 
 
 def _optional_path(value: Any, *, base_dir: Path) -> Path | None:

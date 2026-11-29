@@ -129,6 +129,7 @@ def main() -> int:
         RemoteHistoricalResearchConfig.from_deployment_files(
             REPO_ROOT / "deploy" / "production-host.json",
             REPO_ROOT / "deploy" / "production-services.json",
+            colo="fal",
         )
     )
     spec = build_combined_sampling_spec()

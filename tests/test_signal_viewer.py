@@ -1642,6 +1642,7 @@ class SignalViewerTests(unittest.TestCase):
                 market_data_root=market_data_root,
                 binary_path=[sys.executable, fake_signal_sampling],
                 source_from_cloud=True,
+                colo="tok",
                 remote="hetzner:team-bucket",
                 catalog_root=catalog_root,
                 fetch_runner=fake_fetch_runner,
@@ -1653,14 +1654,14 @@ class SignalViewerTests(unittest.TestCase):
                 self.assertEqual([call[1] for call in calls], ["copyto", "copy", "copyto"])
                 self.assertEqual(
                     calls[0][2],
-                    "hetzner:team-bucket/catalog/v1/COINBASE/MONUSD/default/2026-06-29/manifest.json",
+                    "hetzner:team-bucket/tok/catalog/v1/COINBASE/MONUSD/default/2026-06-29/manifest.json",
                 )
                 self.assertEqual(
-                    calls[1][-2], "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD"
+                    calls[1][-2], "hetzner:team-bucket/tok/market-data/v1/coinbase/events/MON-USD"
                 )
                 self.assertEqual(
                     calls[2][2],
-                    "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD/2026/06/29/1782694800000000000_1782694860000000000.avro",
+                    "hetzner:team-bucket/tok/market-data/v1/coinbase/events/MON-USD/2026/06/29/1782694800000000000_1782694860000000000.avro",
                 )
                 self.assertTrue(
                     (

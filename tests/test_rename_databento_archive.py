@@ -160,7 +160,7 @@ class RegisterAndCleanupTests(unittest.TestCase):
             count = rename.write_register_csvs(
                 market_data_root=root,
                 plan=plan,
-                data_prefix="market-data/v1",
+                colo="fal",
                 rows_csv=rows_csv,
                 old_keys_csv=keys_csv,
             )
@@ -170,30 +170,30 @@ class RegisterAndCleanupTests(unittest.TestCase):
             self.assertEqual(
                 [(row["exchange"], row["instrument_id"], row["status"], row["object_key"]) for row in rows],
                 [
-                    ("DB", "DB.EQUSM.ANT", "upload_pending", "market-data/v1/db/equsm/events/ANT/2026/11/20/100_200.avro"),
-                    ("DB", "DB.EQUSM.SPY", "upload_pending", "market-data/v1/db/equsm/events/SPY/2026/09/18/300_400.avro"),
+                    ("DB", "DB.EQUSM.ANT", "upload_pending", "fal/market-data/v1/db/equsm/events/ANT/2026/11/20/100_200.avro"),
+                    ("DB", "DB.EQUSM.SPY", "upload_pending", "fal/market-data/v1/db/equsm/events/SPY/2026/09/18/300_400.avro"),
                 ],
             )
             with keys_csv.open(encoding="utf-8") as handle:
                 self.assertEqual(
                     [row["object_key"] for row in csv.DictReader(handle)],
                     [
-                        "market-data/v1/databento/events/ANT/2026/11/20/100_200.avro",
-                        "market-data/v1/databento/events/SPY/2026/09/18/300_400.avro",
+                        "fal/market-data/v1/databento/events/ANT/2026/11/20/100_200.avro",
+                        "fal/market-data/v1/databento/events/SPY/2026/09/18/300_400.avro",
                     ],
                 )
             script = rename.build_register_script(
                 rows_csv=rows_csv,
                 old_keys_csv=keys_csv,
                 table_name="market_data_segments",
-                data_prefix="market-data/v1",
+                colo="fal",
             )
             self.assertEqual(script.count("BEGIN;"), 1)
             self.assertEqual(script.count("COMMIT;"), 1)
             self.assertIn("RAISE EXCEPTION", script)
             self.assertLess(script.index("RAISE EXCEPTION"), script.index("INSERT INTO"))
             self.assertLess(script.index("INSERT INTO"), script.index("DELETE FROM"))
-            self.assertIn("LIKE 'market-data/v1/databento/%'", script)
+            self.assertIn("LIKE 'fal/market-data/v1/databento/%'", script)
 
     def test_a_local_cleanup_checks_the_rewrite_then_deletes_the_old_tree(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -206,8 +206,7 @@ class RegisterAndCleanupTests(unittest.TestCase):
                 database_url=None,
                 remote=None,
                 table="market_data_segments",
-                data_prefix="market-data/v1",
-                catalog_prefix="catalog/v1",
+                colo="fal",
                 psql_bin="psql",
                 rclone_bin="rclone",
             )
@@ -251,8 +250,7 @@ class RegisterAndCleanupTests(unittest.TestCase):
                 database_url="postgresql://localhost/db",
                 remote="store:bucket",
                 table="market_data_segments",
-                data_prefix="market-data/v1",
-                catalog_prefix="catalog/v1",
+                colo="fal",
                 psql_bin="psql",
                 rclone_bin="rclone",
             )

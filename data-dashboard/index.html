@@ -827,6 +827,8 @@
         url.searchParams.set("end", els.end.value);
         window.history.replaceState(window.history.state, "", url);
         const params = new URLSearchParams({ start: windowRange.start, end: windowRange.end, summary: "1" });
+        // Which colo's recordings to show: ?colo=tok on the page; fal by default.
+        if (url.searchParams.get("colo")) params.set("colo", url.searchParams.get("colo"));
         if (refresh) params.set("refresh", "1");
         if (filterState.exchange !== null) {
           if (!filterState.exchange.size) params.append("exchange", "");

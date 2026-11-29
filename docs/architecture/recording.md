@@ -61,7 +61,9 @@ provides finality, windows, snapshots, resume, the spool, and the live stream.
 
 ## What Every Recorder Writes
 
-- **Segments** under `MARKET_DATA_ROOT`, one per instrument, stream, and
+- **Segments** under `MARKET_DATA_ROOT` (the host's colo tree,
+  `/data/market_data/{colo}`; see
+  [Colos](segment-index.md#colos)), one per instrument, stream, and
   window, as Avro:
   `<venue>/[<category>/]<stream>/<market directory>/YYYY/MM/DD/<start>_<end>.avro`.
   Stream directory names differ by venue (`events`; `incremental` and

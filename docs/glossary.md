@@ -78,7 +78,14 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Segment index**: the Postgres table `market_data_segments`, filled from the
   spool by `algo-mm-spool-ingest`.
   - Replaces: metadata catalog, Postgres index, segment database.
-- **Catalog**: the local manifest tree (`catalog.py`, `/data/algo-mm-catalog`).
+- **Colo**: a site that records market data, `fal` (Falkenstein) or `tok`
+  (Tokyo). Each colo's recordings are a separate copy, under its own trees:
+  `{colo}/market-data/v1/` and `{colo}/catalog/v1/` in object storage,
+  `/data/market_data/{colo}` and `/data/algo-mm-catalog/{colo}` on disk. Every
+  segment index row names its colo, and replay always names the colo it reads.
+  See [Colos](architecture/segment-index.md#colos).
+- **Catalog**: one colo's local manifest tree (`catalog.py`,
+  `/data/algo-mm-catalog/{colo}`).
   Not the segment index.
 - **Upload**: copying segments to object storage. The unit is currently
   `algo-mm-catalog-upload`; it uploads segments, not the catalog.

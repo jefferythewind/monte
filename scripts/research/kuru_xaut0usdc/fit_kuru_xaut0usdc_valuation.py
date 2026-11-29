@@ -400,6 +400,7 @@ def select_data_available_fit_window(
             RemoteHistoricalResearchConfig.from_deployment_files(
                 deploy_dir / "production-host.json",
                 deploy_dir / "production-services.json",
+                colo="fal",
             )
         )
         catalog_root = copy_remote_manifests_to_local_catalog(
@@ -453,6 +454,7 @@ def run_sampling(
         RemoteHistoricalResearchConfig.from_deployment_files(
             deploy_dir / "production-host.json",
             deploy_dir / "production-services.json",
+            colo="fal",
         )
     )
     print(f"remote_host={remote_sampling.config.ssh_target}")

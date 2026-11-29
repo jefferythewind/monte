@@ -232,11 +232,7 @@ def _refresh_remote_catalog_manifests(
     remote_config: Any,
     rel_paths: Sequence[str],
 ) -> None:
-    store = ObjectStore(
-        remote_config.remote,
-        data_prefix=remote_config.data_prefix,
-        catalog_prefix=remote_config.catalog_prefix,
-    )
+    store = ObjectStore.for_colo(remote_config.remote, remote_config.colo)
     commands = []
     for rel_path in rel_paths:
         partition = rel_path.removesuffix("/manifest.json")

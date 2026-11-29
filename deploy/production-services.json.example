@@ -1,6 +1,7 @@
 {
   "_comment": "Each recorder records only its instruments: the venue's own IDs, which the recorder resolves and names itself; see docs/architecture/market-definitions.md for every venue's entry shape. An entry may carry a \"comment\" naming its market for readers; recorders ignore it. There is no \"all\". These lists are what production records; choose your own.",
   "repo_path": "/srv/algo-mm",
+  "colo": "fal",
   "user": "algo",
   "group": "algo",
   "env_file": "/etc/algo-mm/algo-mm.env",
@@ -10,8 +11,6 @@
   "avro_codec": "zstandard",
   "rclone_remote": "hetzner:team-market-data",
   "rclone_config_path": "/etc/algo-mm/rclone.conf",
-  "data_prefix": "market-data/v1",
-  "catalog_prefix": "catalog/v1",
   "sync_interval": "5min",
   "manifest_export_on_calendar": "*-*-* 00:45:00 UTC",
   "market_stats_job": {

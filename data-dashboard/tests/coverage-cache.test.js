@@ -20,9 +20,9 @@ test('extending a filtered range fetches only the added day and preserves other 
   const calls = [];
   const fetch = async url => {
     calls.push(url.pathname + url.search);
-    if (url.search) return {ok:true,text:async()=>`<ListBucketResult>${keys.map(key=>`<Contents><Key>catalog/v1/${key}</Key></Contents>`).join('')}</ListBucketResult>`};
+    if (url.search) return {ok:true,text:async()=>`<ListBucketResult>${keys.map(key=>`<Contents><Key>fal/catalog/v1/${key}</Key></Contents>`).join('')}</ListBucketResult>`};
     const parts=url.pathname.split('/'); const day=parts.at(-2);
-    return {ok:true,text:async()=>JSON.stringify({exchange:parts[3],instrument:parts[4],segments:[{closed:true,start_ns:Date.parse(day)*1e6,end_ns:Date.parse(day)*1e6+1e9,path:'a',byte_size:10}]})};
+    return {ok:true,text:async()=>JSON.stringify({exchange:parts[4],instrument:parts[5],segments:[{closed:true,start_ns:Date.parse(day)*1e6,end_ns:Date.parse(day)*1e6+1e9,path:'a',byte_size:10}]})};
   };
   const ns=day=>Date.parse(day)*1e6;
   const first=await loadCoverageFromBucket(config,ns('2026-06-22'),ns('2026-06-23'),fetch,{exchanges:['KURU']});
@@ -42,9 +42,9 @@ test('extending a filtered range fetches only the added day and preserves other 
 
 test('database exchange filter is parameterized and options cover all exchanges', async () => {
   const calls=[];
-  const result=await loadCoverageFromDatabase({query:async(sql,params)=>{calls.push({sql,params});return calls.length===1?[]:[{exchange:'BINANCE',venue_symbol:'BTCUSDT'}];},tableName:'"segments"',sourceLabel:'test',startNs:1,endNs:2,exchanges:['KURU']});
-  assert.match(calls[0].sql,/ANY\(\$3::text\[\]\)/);
-  assert.deepEqual(calls[0].params,['2','1',['KURU']]);
+  const result=await loadCoverageFromDatabase({query:async(sql,params)=>{calls.push({sql,params});return calls.length===1?[]:[{exchange:'BINANCE',venue_symbol:'BTCUSDT'}];},tableName:'"segments"',sourceLabel:'test',colo:'fal',startNs:1,endNs:2,exchanges:['KURU']});
+  assert.match(calls[0].sql,/ANY\(\$4::text\[\]\)/);
+  assert.deepEqual(calls[0].params,['2','1','fal',['KURU']]);
   assert.equal(result.available_instruments[0].exchange,'BINANCE');
 });
 

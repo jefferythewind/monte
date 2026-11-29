@@ -222,6 +222,7 @@ def main() -> int:
             RemoteHistoricalResearchConfig.from_deployment_files(
                 deploy_dir / "production-host.json",
                 deploy_dir / "production-services.json",
+                colo="fal",
             )
         )
         result = client.run_simulation_batch(

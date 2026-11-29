@@ -292,9 +292,9 @@ service: the direct CLI does not take the service script's spool lock.
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py ingest-spool \
-  --market-data-root /data/market_data \
+  --market-data-root /data/market_data/fal \
   --spool-root /data/algo-mm-segment-spool \
-  --data-prefix market-data/v1 \
+  --colo fal \
   --table-name market_data_segments
 ```
 
@@ -302,8 +302,8 @@ Build local catalog manifests:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/catalog.py build \
-  --market-data-root /data/market_data \
-  --catalog-root /data/market_data-catalog \
+  --market-data-root /data/market_data/fal \
+  --catalog-root /data/algo-mm-catalog/fal \
   --closed-only
 ```
 
@@ -314,7 +314,7 @@ Upload pending segments listed in Postgres:
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-db \
   --remote hetzner:team-market-data \
-  --data-prefix market-data/v1 \
+  --colo fal \
   --table-name market_data_segments \
   --execute
 ```
@@ -323,15 +323,16 @@ Export uploaded rows for one UTC date as manifests, then upload them:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py export-manifests \
-  --market-data-root /data/market_data \
-  --catalog-root /data/market_data-catalog \
+  --market-data-root /data/market_data/fal \
+  --catalog-root /data/algo-mm-catalog/fal \
   --date 2026-06-20 \
-  --data-prefix market-data/v1 \
+  --colo fal \
   --table-name market_data_segments
 
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-manifests \
-  --catalog-root /data/market_data-catalog \
+  --catalog-root /data/algo-mm-catalog/fal \
   --remote hetzner:team-market-data \
+  --colo fal \
   --execute
 ```
 
@@ -339,9 +340,10 @@ Legacy manifest-driven upload:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py upload \
-  --market-data-root /data/market_data \
-  --catalog-root /data/market_data-catalog \
+  --market-data-root /data/market_data/fal \
+  --catalog-root /data/algo-mm-catalog/fal \
   --remote hetzner:team-market-data \
+  --colo fal \
   --execute
 ```
 
@@ -349,9 +351,10 @@ Fetch one catalog partition:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py fetch-partition \
-  --market-data-root /data/market_data \
-  --catalog-root /data/market_data-catalog \
+  --market-data-root /data/market_data/fal \
+  --catalog-root /data/algo-mm-catalog/fal \
   --remote hetzner:team-market-data \
+  --colo fal \
   --partition kuru/MONUSDC/default/2026-06-20 \
   --execute
 ```
@@ -364,7 +367,7 @@ Compute hourly market stats:
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
   --instrument KURU2.MONUSDC \
   --date 2026-11-10 \
-  --market-data-root /data/market_data \
+  --colo fal \
   --output target/market-stats/kuru2_monusdc_2026-11-10.csv \
   --format csv
 ```

@@ -13,6 +13,7 @@ import sys
 import time
 from typing import Callable
 
+from algo_trading.market_data.colo import require_colo
 from algo_trading.market_data.metadata_db import (
     DEFAULT_DATABASE_URL_ENV,
     DEFAULT_TABLE_NAME,
@@ -36,17 +37,19 @@ DEFAULT_INTERVAL_SECONDS = 300
 def count_not_uploaded(
     *,
     database_url: str,
+    colo: str,
     day: date,
     table_name: str = DEFAULT_TABLE_NAME,
     psql_bin: str = "psql",
     runner: PsqlRunner | None = None,
 ) -> int:
-    """How many of `day`'s segments are closed but not yet uploaded."""
+    """How many of `colo`'s segments for `day` are closed but not yet uploaded."""
     runner = runner or run_psql_checked
     statuses = ", ".join(sql_literal(status) for status in DEFAULT_UPLOAD_STATUSES)
     query = (
         f"SELECT count(*) FROM {quote_table_name(table_name)} "
-        f"WHERE date = {sql_literal(day.isoformat())} AND status IN ({statuses})"
+        f"WHERE colo = {sql_literal(require_colo(colo))} "
+        f"AND date = {sql_literal(day.isoformat())} AND status IN ({statuses})"
     )
     result = runner(
         [psql_bin, "-X", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-c", query],
@@ -58,6 +61,7 @@ def count_not_uploaded(
 def await_uploads(
     *,
     database_url: str,
+    colo: str,
     day: date,
     attempts: int = DEFAULT_ATTEMPTS,
     interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
@@ -74,6 +78,7 @@ def await_uploads(
     for attempt in range(1, attempts + 1):
         remaining = count_not_uploaded(
             database_url=database_url,
+            colo=colo,
             day=day,
             table_name=table_name,
             psql_bin=psql_bin,
@@ -96,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
         prog="await-uploads",
         description="Wait until none of a date's segments is left to upload.",
     )
+    parser.add_argument("--colo", required=True, help="the colo whose uploads to wait for")
     parser.add_argument("--date", required=True, type=date.fromisoformat)
     parser.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
     parser.add_argument("--table-name", default=DEFAULT_TABLE_NAME)
@@ -105,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     remaining = await_uploads(
         database_url=require_database_url(parser, args.database_url_env),
+        colo=args.colo,
         day=args.date,
         attempts=args.attempts,
         interval_seconds=args.interval_seconds,

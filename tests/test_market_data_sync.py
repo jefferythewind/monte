@@ -29,15 +29,15 @@ from algo_trading.market_data.sync import (
 
 class MarketDataSyncTests(unittest.TestCase):
     def test_object_store_supports_bucket_scoped_rclone_remote(self) -> None:
-        store = ObjectStore("market-data-s3:")
+        store = ObjectStore.for_colo("market-data-s3:", "fal")
 
         self.assertEqual(
             store.catalog_path("COINBASE/MONUSD/default/2026-06-30"),
-            "market-data-s3:catalog/v1/COINBASE/MONUSD/default/2026-06-30/manifest.json",
+            "market-data-s3:fal/catalog/v1/COINBASE/MONUSD/default/2026-06-30/manifest.json",
         )
         self.assertEqual(
             store.data_path("coinbase/events/MON-USD/2026/06/30/1_2.avro"),
-            "market-data-s3:market-data/v1/coinbase/events/MON-USD/2026/06/30/1_2.avro",
+            "market-data-s3:fal/market-data/v1/coinbase/events/MON-USD/2026/06/30/1_2.avro",
         )
 
     def test_upload_plan_filters_active_segments_and_rewrites_manifest(self) -> None:
@@ -65,14 +65,14 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
             )
 
             self.assertEqual(plan.skipped_active_segments, 1)
             self.assertEqual([action.kind for action in plan.actions], ["upload_segment", "upload_manifest"])
             self.assertEqual(
                 plan.actions[0].remote_path,
-                "hetzner:team-bucket/market-data/v1/kuru/incremental/addr/2026/06/20/100_200.avro",
+                "hetzner:team-bucket/fal/market-data/v1/kuru/incremental/addr/2026/06/20/100_200.avro",
             )
             payload = plan.manifest_payloads["KURU/MONUSDC/default/2026-06-20"]
             self.assertEqual(payload["segment_count"], 1)
@@ -97,7 +97,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 include_active=True,
             )
 
@@ -123,7 +123,7 @@ class MarketDataSyncTests(unittest.TestCase):
             first_plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 upload_state=state,
             )
             state.mark_uploaded(first_plan.actions[0], uploaded_at_ns=123)
@@ -132,7 +132,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 upload_state=UploadState.load(state_path),
             )
 
@@ -164,7 +164,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 manifest_first=True,
                 max_segment_uploads=1,
             )
@@ -191,7 +191,7 @@ class MarketDataSyncTests(unittest.TestCase):
                 build_upload_plan(
                     market_data_root=market_data_root,
                     catalog_root=catalog_root,
-                    store=ObjectStore("hetzner:team-bucket"),
+                    store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 ).actions[0],
                 uploaded_at_ns=123,
             )
@@ -204,7 +204,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 upload_state=state,
             )
 
@@ -229,7 +229,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 upload_state=state,
             )
             calls: list[list[str]] = []
@@ -274,7 +274,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_upload_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 upload_state=state,
             )
             calls = 0
@@ -308,24 +308,24 @@ class MarketDataSyncTests(unittest.TestCase):
                 rows=[
                     DatabaseSegmentRow(
                         local_path=str(good),
-                        object_key="market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+                        object_key="fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
                         byte_size=6,
                         sha256=hashlib.sha256(b"closed").hexdigest(),
                     ),
                     DatabaseSegmentRow(
                         local_path=str(wrong_size),
-                        object_key="market-data/v1/coinbase/events/MON-USD/2026/06/20/200_300.avro",
+                        object_key="fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/200_300.avro",
                         byte_size=99,
                         sha256="unused",
                     ),
                     DatabaseSegmentRow(
                         local_path=str(root / "missing.avro"),
-                        object_key="market-data/v1/coinbase/events/MON-USD/2026/06/20/300_400.avro",
+                        object_key="fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/300_400.avro",
                         byte_size=1,
                         sha256="unused",
                     ),
                 ],
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
             )
 
             self.assertEqual(len(plan.actions), 1)
@@ -333,7 +333,7 @@ class MarketDataSyncTests(unittest.TestCase):
             self.assertEqual(plan.skipped_missing_files, 1)
             self.assertEqual(
                 plan.actions[0].remote_path,
-                "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+                "hetzner:team-bucket/fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
             )
             self.assertEqual(
                 plan.actions[0].source_path,
@@ -347,12 +347,12 @@ class MarketDataSyncTests(unittest.TestCase):
             rows.append(
                 DatabaseSegmentRow(
                     local_path=str(local_path),
-                    object_key=f"market-data/v1/coinbase/events/MON-USD/2026/06/20/{index}.avro",
+                    object_key=f"fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/{index}.avro",
                     byte_size=6,
                     sha256=hashlib.sha256(b"closed").hexdigest(),
                 )
             )
-        return build_database_upload_plan(rows=rows, store=ObjectStore("hetzner:team-bucket"))
+        return build_database_upload_plan(rows=rows, store=ObjectStore.for_colo("hetzner:team-bucket", "fal"))
 
     def _status_updates(self, db_calls: list[list[str]]) -> list[tuple[str, int]]:
         """(status, row count) of each recorded status-update script."""
@@ -360,7 +360,7 @@ class MarketDataSyncTests(unittest.TestCase):
         for argv in db_calls:
             script = Path(argv[-1]).read_text(encoding="utf-8")
             status = script.split("SET status = '", 1)[1].split("'", 1)[0]
-            updates.append((status, script.count("market-data/v1/")))
+            updates.append((status, script.count("fal/market-data/v1/")))
         return updates
 
     def _recording_db_runner(self, db_calls: list[list[str]]):
@@ -441,22 +441,25 @@ class MarketDataSyncTests(unittest.TestCase):
         query = build_upload_candidate_query_script(
             csv_path="/tmp/segments.csv",
             table_name="analytics.market_data_segments",
+            colo="tok",
             statuses=("upload_pending",),
             limit=10,
         )
         update = build_status_update_script(
-            object_keys=["market-data/v1/a.avro", "market-data/v1/o'b.avro"],
+            object_keys=["fal/market-data/v1/a.avro", "fal/market-data/v1/o'b.avro"],
             status="uploaded",
             table_name="analytics.market_data_segments",
         )
 
         self.assertIn('FROM "analytics"."market_data_segments"', query)
         self.assertIn("status IN ('upload_pending')", query)
+        # Only this colo's host has the files of its pending segments.
+        self.assertIn("WHERE colo = 'tok' AND status", query)
         self.assertIn("LIMIT 10", query)
         self.assertEqual(query.count("\n"), 1)
         self.assertIn("uploaded_at = now()", update)
         self.assertIn(
-            "object_key IN ('market-data/v1/a.avro', 'market-data/v1/o''b.avro')",
+            "object_key IN ('fal/market-data/v1/a.avro', 'fal/market-data/v1/o''b.avro')",
             update,
         )
 
@@ -468,14 +471,14 @@ class MarketDataSyncTests(unittest.TestCase):
 
             plan = build_manifest_upload_plan(
                 catalog_root=root / "catalog",
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
             )
 
             self.assertEqual(len(plan.actions), 1)
             self.assertEqual(plan.actions[0].kind, "upload_manifest")
             self.assertEqual(
                 plan.actions[0].remote_path,
-                "hetzner:team-bucket/catalog/v1/COINBASE/MONUSD/default/2026-06-20/manifest.json",
+                "hetzner:team-bucket/fal/catalog/v1/COINBASE/MONUSD/default/2026-06-20/manifest.json",
             )
 
     def test_fetch_partition_plan_uses_local_manifest_and_missing_segments(self) -> None:
@@ -503,7 +506,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_fetch_partition_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 partition="COINBASE/MONUSD/default/2026-06-20",
             )
 
@@ -515,7 +518,7 @@ class MarketDataSyncTests(unittest.TestCase):
             )
             self.assertEqual(
                 plan.actions[0].remote_path,
-                "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD",
+                "hetzner:team-bucket/fal/market-data/v1/coinbase/events/MON-USD",
             )
             self.assertEqual(
                 plan.actions[0].local_path,
@@ -523,7 +526,7 @@ class MarketDataSyncTests(unittest.TestCase):
             )
             self.assertEqual(
                 plan.actions[1].remote_path,
-                f"hetzner:team-bucket/market-data/v1/{relative}",
+                f"hetzner:team-bucket/fal/market-data/v1/{relative}",
             )
 
             # A sidecar already here is not fetched again.
@@ -531,7 +534,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_fetch_partition_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 partition="COINBASE/MONUSD/default/2026-06-20",
             )
             self.assertEqual([action.kind for action in plan.actions], ["download_segment"])
@@ -540,7 +543,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_fetch_partition_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 partition="COINBASE/MONUSD/default/2026-06-20",
             )
             self.assertEqual(plan.actions, ())
@@ -550,7 +553,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_fetch_partition_plan(
                 market_data_root=Path(tmp) / "market_data",
                 catalog_root=Path(tmp) / "catalog",
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 partition="KURU/MONUSDC/default/2026-06-20",
             )
 
@@ -559,7 +562,7 @@ class MarketDataSyncTests(unittest.TestCase):
             self.assertEqual(plan.actions[0].kind, "download_manifest")
             self.assertEqual(
                 plan.actions[0].remote_path,
-                "hetzner:team-bucket/catalog/v1/KURU/MONUSDC/default/2026-06-20/manifest.json",
+                "hetzner:team-bucket/fal/catalog/v1/KURU/MONUSDC/default/2026-06-20/manifest.json",
             )
 
     def test_execute_fetch_plan_verifies_checksum(self) -> None:
@@ -586,7 +589,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_fetch_partition_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 partition="COINBASE/MONUSD/default/2026-06-20",
             )
 
@@ -612,7 +615,7 @@ class MarketDataSyncTests(unittest.TestCase):
                     "1",
                     "--include",
                     "/legacy-market.json",
-                    "hetzner:team-bucket/market-data/v1/coinbase/events/MON-USD",
+                    "hetzner:team-bucket/fal/market-data/v1/coinbase/events/MON-USD",
                     str(market_data_root / "coinbase/events/MON-USD"),
                 ],
             )
@@ -643,7 +646,7 @@ class MarketDataSyncTests(unittest.TestCase):
             plan = build_fetch_partition_plan(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
-                store=ObjectStore("hetzner:team-bucket"),
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
                 partition="COINBASE/MONUSD/default/2026-06-20",
             )
             calls: list[list[str]] = []
@@ -669,7 +672,7 @@ class MarketDataSyncTests(unittest.TestCase):
             self.assertIn("--no-traverse", calls[0])
             self.assertEqual(
                 calls[0][-2:],
-                ["hetzner:team-bucket/market-data/v1", str(market_data_root)],
+                ["hetzner:team-bucket/fal/market-data/v1", str(market_data_root)],
             )
             self.assertEqual(listed, relatives)
             for relative in relatives:
@@ -706,6 +709,8 @@ class MarketDataSyncTests(unittest.TestCase):
                         str(catalog_root),
                         "--remote",
                         "hetzner:team-bucket",
+                        "--colo",
+                        "tok",
                     ]
                 )
 
@@ -714,6 +719,8 @@ class MarketDataSyncTests(unittest.TestCase):
             self.assertEqual(payload["skipped_active_segments"], 0)
             self.assertEqual(payload["actions"][0]["kind"], "upload_segment")
             self.assertEqual(payload["actions"][1]["kind"], "upload_manifest")
+            self.assertTrue(payload["actions"][0]["remote_path"].startswith("hetzner:team-bucket/tok/market-data/v1/"))
+            self.assertTrue(payload["actions"][1]["remote_path"].startswith("hetzner:team-bucket/tok/catalog/v1/"))
 
     @staticmethod
     def _write_file(path: Path, body: bytes) -> Path:

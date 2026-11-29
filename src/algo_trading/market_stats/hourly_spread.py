@@ -12,6 +12,12 @@ import subprocess
 import tempfile
 from typing import Any, Sequence
 
+from algo_trading.market_data.colo import (
+    DEFAULT_CATALOG_BASE,
+    DEFAULT_MARKET_DATA_BASE,
+    colo_root,
+    sibling_catalog_root,
+)
 from algo_trading.signal_sampling import ClockSampler, SignalSamplingSpec
 from algo_trading.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
 from algo_trading.market_stats.hourly_volume import (
@@ -134,8 +140,7 @@ def compute_daily_hourly_spread(
     market_data_root: str | Path,
     catalog_root: str | Path | None = None,
     remote: str | None = None,
-    data_prefix: str = "market-data/v1",
-    catalog_prefix: str = "catalog/v1",
+    colo: str,
     signal_sampling_binary_path: str | Path | Sequence[str | Path] | None = None,
     fetch: bool = False,
     refresh_manifest: bool = False,
@@ -165,11 +170,10 @@ def compute_daily_hourly_spread(
     end_ns = start_ns + DAY_HOURS * HOUR_NS
     client = HistoricalResearchClient(
         HistoricalResearchConfig(
+            colo=colo,
             market_data_root=market_data_root,
-            catalog_root=catalog_root_path or market_data_root.parent / "algo-mm-catalog",
+            catalog_root=catalog_root_path or sibling_catalog_root(market_data_root, colo),
             remote=remote,
-            data_prefix=data_prefix,
-            catalog_prefix=catalog_prefix,
             signal_sampling_binary_path=signal_sampling_binary_path,
         )
     )
@@ -338,6 +342,8 @@ def render_csv(result: DailyHourlySpreadResult, *, spread_decimals: int | None) 
 
 def main(argv: list[str] | None = None) -> int:
     args = arg_parser().parse_args(argv)
+    args.market_data_root = args.market_data_root or default_market_data_root(args.colo)
+    args.catalog_root = args.catalog_root or default_catalog_root(args.colo)
     day = parse_date_arg(args.date)
     if args.remote_host:
         return run_remote(args, day)
@@ -348,8 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         market_data_root=args.market_data_root,
         catalog_root=args.catalog_root,
         remote=args.remote,
-        data_prefix=args.data_prefix,
-        catalog_prefix=args.catalog_prefix,
+        colo=args.colo,
         signal_sampling_binary_path=args.signal_sampling_binary,
         fetch=args.fetch,
         refresh_manifest=args.refresh_manifest,
@@ -403,17 +408,16 @@ def arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--market-data-root",
-        default=default_market_data_root(),
-        help="local market data root used by signal_sampling",
+        help="the colo's local market data tree; defaults to $MARKET_DATA_ROOT or /data/market_data/{colo}",
     )
     parser.add_argument(
         "--catalog-root",
-        default=default_catalog_root(),
-        help="catalog root used for instrument discovery and optional prefetch",
+        help="the colo's catalog tree, for instrument discovery and prefetch; defaults to $CATALOG_ROOT or /data/algo-mm-catalog/{colo}",
     )
     parser.add_argument("--remote", help="rclone remote, e.g. hetzner:algo-trading")
-    parser.add_argument("--data-prefix", default="market-data/v1")
-    parser.add_argument("--catalog-prefix", default="catalog/v1")
+    parser.add_argument(
+        "--colo", required=True, help="the colo whose recordings to replay (stats use fal)"
+    )
     parser.add_argument(
         "--signal-sampling-binary",
         help="optional signal_sampling binary path; defaults to the repo build path",
@@ -523,10 +527,7 @@ def remote_hourly_spread_command(args: argparse.Namespace, day: date) -> list[st
         remote_args.extend(["--instrument", instrument])
     if args.remote:
         remote_args.extend(["--remote", args.remote])
-    if args.data_prefix != "market-data/v1":
-        remote_args.extend(["--data-prefix", args.data_prefix])
-    if args.catalog_prefix != "catalog/v1":
-        remote_args.extend(["--catalog-prefix", args.catalog_prefix])
+    remote_args.extend(["--colo", args.colo])
     if args.fetch:
         remote_args.append("--fetch")
     if args.refresh_manifest:

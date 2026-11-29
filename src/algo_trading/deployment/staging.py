@@ -210,6 +210,33 @@ COMBINED_CATEGORY_RECORDER_UNITS = (
 )
 
 
+def env_file_roots_check(services_config: DeploymentConfig, become: str) -> str:
+    """Fail unless the installed env file's roots, if it sets them, are this
+    config's colo trees.
+
+    Units load the env file with `EnvironmentFile=`, whose settings override
+    the units' own `Environment=`, and the env file is installed only once. A
+    root left from before colos would keep every recorder writing outside its
+    colo tree, where nothing registers or uploads it.
+    """
+    env_file = shlex.quote(services_config.env_file)
+    checks = []
+    for key, root in (
+        ("MARKET_DATA_ROOT", services_config.market_data_root),
+        ("ALGO_MM_CATALOG_ROOT", services_config.catalog_root),
+    ):
+        expected = shlex.quote(f"{key}={root}")
+        message = shlex.quote(
+            f"{services_config.env_file} sets {key} to another root than {root}: "
+            "set it to that, since it overrides the units' own"
+        )
+        checks.append(
+            f"if {become}grep -q '^{key}=' {env_file} && ! {become}grep -qx {expected} {env_file}; "
+            f"then echo {message} >&2; exit 1; fi"
+        )
+    return "(" + "; ".join(checks) + ")"
+
+
 def install_services_commands(
     *,
     services_config: DeploymentConfig,
@@ -285,6 +312,7 @@ def install_services_commands(
             f"{become}install -m 0640 -o root -g {shlex.quote(services_config.group)} "
             f"{bundle_dir}/etc/algo-mm.env.example {shlex.quote(services_config.env_file)}"
         ),
+        env_file_roots_check(services_config, become),
         *(
             [
                 f"{become}install -d -m 0755 {instruments_dir}",

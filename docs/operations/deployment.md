@@ -17,6 +17,10 @@
 - **A research host sets `install_services: false`:** the same checkout at
   `/srv/algo-mm` and the same release build, with no NATS, services config,
   timers, or units. See [Research Host](#research-host).
+- **Every host's services config names its colo** (`fal` or `tok`). The
+  host records into `/data/market_data/{colo}` and uploads under
+  `{colo}/market-data/v1/`. See [Colos](../architecture/segment-index.md#colos)
+  and [Moving a host into its colo](#moving-a-host-into-its-colo).
 - **Only a restart changes the commit a service runs.** Each logs
   `git_commit=` at startup.
 
@@ -40,6 +44,7 @@ Accounts, file modes, and strategy units:
   - [Recorder diagnostics](#recorder-diagnostics)
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
+- [Moving a host into its colo](#moving-a-host-into-its-colo)
 - [Host Deployment](#host-deployment)
   - [What root installs](#what-root-installs)
   - [Pull and rebuild](#pull-and-rebuild)
@@ -52,8 +57,8 @@ What a single prod host needs to record, fit, and trade. Everything is driven
 by two git-ignored configs under `deploy/`:
 
 - `production-services.json`, copied from `production-services.json.example`:
-  paths, the recorders and the instruments each one records, and which
-  optional jobs to generate. See [Generate Services](#generate-services).
+  the host's colo, paths, the recorders and the instruments each one records,
+  and which optional jobs to generate. See [Generate Services](#generate-services).
 - `production-host.json`, copied from `production-host.json.example`: how to
   reach the host (SSH target, repo URL, Rust toolchain).
 
@@ -444,6 +449,51 @@ recorder's `instruments` and backfill the range it covers.
 - The daily catalog build (`catalog.py build`) logs each unresolved market
   directory once and skips its segments. Local scans (`upsert-local`) and
   manifest imports reject unresolved markets.
+
+## Moving a host into its colo
+
+Before colos, a host kept its data directly under `/data/market_data` and
+`/data/algo-mm-catalog`, and uploaded to `market-data/v1/` and `catalog/v1/`
+at the bucket root. `scripts/market_data/colo_migration.py` moves it into its
+colo's trees. Every step is a dry run until given `--apply`; read its output
+first. Commands run as `algo` from `/srv/algo-mm` with `PYTHONPATH=src`, the
+env file loaded (`MARKET_DATA_SEGMENTS_DATABASE_URL`, `RCLONE_CONFIG`).
+
+Ahead of the cutover, with everything still running on the old code:
+
+1. `colo_migration.py add-column --apply`: the index gains `colo`,
+   defaulting to `fal`, so the old code keeps inserting rows.
+2. `colo_migration.py copy-objects --remote hetzner:algo-trading --colo fal --apply`:
+   the bulk server-side copy. Try it on one small venue first by hand
+   (`rclone copy hetzner:algo-trading/market-data/v1/crystal hetzner:algo-trading/fal/market-data/v1/crystal`)
+   to confirm the copy stays server side.
+
+The cutover, which stops recording for a few minutes:
+
+1. Stop the recorders and the segment compactor. Let spool ingestion run
+   once more so every event is registered, then stop the timers:
+   `algo-mm-spool-ingest`, `algo-mm-catalog-upload`,
+   `algo-mm-manifest-export`, and the stats job.
+2. Run `copy-objects` again for the objects uploaded since the bulk copy.
+3. `colo_migration.py rewrite-index --colo fal --apply`.
+4. `colo_migration.py move-local --colo fal --root /data/market_data --spool /data/algo-mm-segment-spool --spool /data/algo-mm-compaction-spool --apply`,
+   then the same with `--root /data/algo-mm-catalog`.
+5. In `/etc/algo-mm/algo-mm.env`, set `MARKET_DATA_ROOT=/data/market_data/fal`
+   and `ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal`. Units load that
+   file with `EnvironmentFile=`, which overrides their own roots, and the
+   helper never rewrites it; install refuses until it matches.
+6. Add `"colo": "fal"` to `production-services.json`, remove
+   `data_prefix` and `catalog_prefix`, regenerate and install, and start
+   everything again. Live-only venues show a gap for the stopped minutes;
+   on-chain recorders re-fetch it.
+
+After every host runs the new code: `colo_migration.py drop-default --apply`,
+then, once the Data Dashboard and a research fetch read from `fal/`,
+`colo_migration.py delete-old-objects --remote hetzner:algo-trading --colo fal --apply`.
+
+A host recording a new colo (Tokyo) starts with `"colo": "tok"`; move its
+existing local tree with `move-local --colo tok` before starting it, then
+register what it already recorded with `metadata_db.py upsert-local --colo tok`.
 
 ## Host Deployment
 

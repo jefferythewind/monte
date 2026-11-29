@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from algo_trading.market_data.colo import sibling_catalog_root
 from algo_trading.signal_sampling.cloud_prefetch import (
     Runner,
     instruments_from_spec,
@@ -21,14 +22,15 @@ def _prefetch_viewer_market_data(
     temp_root: Path,
     remote: str | None,
     catalog_root: str | Path | None,
-    data_prefix: str | None,
-    catalog_prefix: str | None,
+    colo: str | None,
     channel: str,
     refresh_manifest: bool,
     rclone_bin: str,
     rclone_config_path: str | Path | None,
     runner: Runner | None,
 ) -> None:
+    if colo is None:
+        raise ValueError("source_from_cloud requires colo: whose recordings to fetch")
     market_data_root = env.get("MARKET_DATA_ROOT")
     if not market_data_root:
         raise ValueError(
@@ -37,13 +39,12 @@ def _prefetch_viewer_market_data(
     catalog_root = Path(
         catalog_root
         or env.get("MARKET_DATA_CATALOG_ROOT")
-        or Path(market_data_root).parent / "algo-mm-catalog"
+        or sibling_catalog_root(market_data_root, colo)
     )
     store, fetch_env, _ = object_store_from_env(
         env=env,
+        colo=colo,
         remote=remote,
-        data_prefix=data_prefix,
-        catalog_prefix=catalog_prefix,
         rclone_config_path=rclone_config_path,
         temp_root=temp_root,
     )

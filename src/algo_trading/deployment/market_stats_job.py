@@ -19,6 +19,8 @@ DEFAULT_MARKET_STATS_TABLE = "hourly_market_stats"
 DEFAULT_MARKET_STATS_CATALOG_ROOT = "/data/algo-mm-stats-catalog"
 DEFAULT_MARKET_DATA_SEGMENTS_DATABASE_URL_ENV = "MARKET_DATA_SEGMENTS_DATABASE_URL"
 DEFAULT_MARKET_DATA_SEGMENTS_TABLE = "market_data_segments"
+# Hourly stats describe each market once, from one colo's recordings.
+MARKET_STATS_COLO = "fal"
 # How long a fetching job waits for the day's uploads before failing.
 UPLOAD_WAIT_ATTEMPTS = 24
 UPLOAD_WAIT_SECONDS = 300
@@ -71,6 +73,8 @@ def market_stats_job_errors(config: DeploymentConfig) -> list[str]:
         errors.append("market_stats_job.sample_interval_ms must be positive")
     if job.fetch and not config.rclone_remote:
         errors.append("market_stats_job.fetch requires rclone_remote")
+    if config.colo != MARKET_STATS_COLO:
+        errors.append(f"market_stats_job runs only on colo {MARKET_STATS_COLO}")
     return errors
 
 
@@ -157,7 +161,7 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
             '    --market-data-root "$MARKET_DATA_ROOT" \\',
             '    --catalog-root "$STATS_CATALOG_ROOT" \\',
             '    --date "$DATE" \\',
-            f"    --data-prefix {shlex.quote(config.data_prefix)} \\",
+            f"    --colo {shlex.quote(config.colo)} \\",
             f"    --table-name {shlex.quote(DEFAULT_MARKET_DATA_SEGMENTS_TABLE)} \\",
             "    --status closed_local \\",
             "    --status upload_pending",
@@ -172,6 +176,7 @@ def hourly_market_stats_script(config: DeploymentConfig) -> str:
         "set +e",
         f"{shlex.quote(config.python_bin)} scripts/market_data/hourly_market_stats.py \\",
         '  --date "$DATE" \\',
+        f"  --colo {shlex.quote(config.colo)} \\",
         '  --market-data-root "$MARKET_DATA_ROOT" \\',
         f"  --catalog-root {discovery_root} \\",
         f"  --signal-sampling-binary {shlex.quote(job.signal_sampling_binary)} \\",
@@ -269,6 +274,7 @@ def _fetch_discovery_lines(config: DeploymentConfig) -> list[str]:
     psql = shlex.quote(job.psql_bin)
     return [
         f"{python} scripts/market_data/await_uploads.py \\",
+        f"  --colo {shlex.quote(config.colo)} \\",
         '  --date "$DATE" \\',
         f"  --table-name {table} \\",
         f"  --psql-bin {psql} \\",
@@ -278,7 +284,7 @@ def _fetch_discovery_lines(config: DeploymentConfig) -> list[str]:
         '  --market-data-root "$MARKET_DATA_ROOT" \\',
         '  --catalog-root "$CATALOG_ROOT" \\',
         '  --date "$DATE" \\',
-        f"  --data-prefix {shlex.quote(config.data_prefix)} \\",
+        f"  --colo {shlex.quote(config.colo)} \\",
         f"  --table-name {table} \\",
         f"  --psql-bin {psql}",
         "",

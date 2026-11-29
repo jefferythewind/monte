@@ -24,6 +24,12 @@ from algo_trading.signal_sampling.cloud_prefetch import (
     partitions_for_range,
     prefetch_market_data,
 )
+from algo_trading.market_data.colo import (
+    DEFAULT_CATALOG_BASE,
+    DEFAULT_MARKET_DATA_BASE,
+    colo_root,
+    require_colo,
+)
 from algo_trading.market_data.sync import (
     FetchPlan,
     ObjectStore,
@@ -43,15 +49,36 @@ from algo_trading._config import optional_str as _optional_str, read_json as _re
 JsonObject = dict[str, Any]
 
 
+def _resolve_colo_roots(config: Any) -> None:
+    """Default a frozen config's roots to its colo's trees under the default bases."""
+    require_colo(config.colo)
+    if config.market_data_root is None:
+        object.__setattr__(
+            config, "market_data_root", colo_root(DEFAULT_MARKET_DATA_BASE, config.colo)
+        )
+    if config.catalog_root is None:
+        object.__setattr__(config, "catalog_root", colo_root(DEFAULT_CATALOG_BASE, config.colo))
+
+
 @dataclass(frozen=True)
 class HistoricalResearchConfig:
-    market_data_root: str | Path
-    catalog_root: str | Path
+    """Where one colo's market data is read from and fetched to.
+
+    ``colo`` is required, so a job always says which colo's recordings it
+    replays. ``market_data_root`` and ``catalog_root`` are that colo's trees
+    on this machine, by default ``/data/market_data/{colo}`` and
+    ``/data/algo-mm-catalog/{colo}``.
+    """
+
+    colo: str
+    market_data_root: str | Path | None = None
+    catalog_root: str | Path | None = None
     remote: str | None = None
-    data_prefix: str = "market-data/v1"
-    catalog_prefix: str = "catalog/v1"
     signal_sampling_binary_path: str | Path | Sequence[str | Path] | None = None
     rclone_bin: str = "rclone"
+
+    def __post_init__(self) -> None:
+        _resolve_colo_roots(self)
 
     @classmethod
     def from_file(cls, path: str | Path) -> "HistoricalResearchConfig":
@@ -65,15 +92,22 @@ class HistoricalResearchConfig:
         *,
         base_dir: Path | None = None,
     ) -> "HistoricalResearchConfig":
+        """Read a config file, whose ``market_data_root`` and ``catalog_root``
+        are bases: the colo's trees are under them."""
         if not isinstance(data, dict):
             raise ValueError("historical research config must be a JSON object")
         base_dir = base_dir or Path.cwd()
+        for key in ("data_prefix", "catalog_prefix"):
+            if key in data:
+                raise ValueError(f"{key} is derived from colo; remove it")
+        colo = require_colo(data.get("colo"))
         return cls(
-            market_data_root=_required_path(data, "market_data_root", base_dir=base_dir),
-            catalog_root=_required_path(data, "catalog_root", base_dir=base_dir),
+            colo=colo,
+            market_data_root=colo_root(
+                _required_path(data, "market_data_root", base_dir=base_dir), colo
+            ),
+            catalog_root=colo_root(_required_path(data, "catalog_root", base_dir=base_dir), colo),
             remote=_optional_str(data.get("remote")),
-            data_prefix=str(data.get("data_prefix", "market-data/v1")),
-            catalog_prefix=str(data.get("catalog_prefix", "catalog/v1")),
             signal_sampling_binary_path=_optional_command(data.get("signal_sampling_binary_path")),
             rclone_bin=str(data.get("rclone_bin", "rclone")),
         )
@@ -82,11 +116,7 @@ class HistoricalResearchConfig:
     def object_store(self) -> ObjectStore:
         if self.remote is None:
             raise ValueError("remote is required for object-store fetches")
-        return ObjectStore(
-            remote=self.remote,
-            data_prefix=self.data_prefix,
-            catalog_prefix=self.catalog_prefix,
-        )
+        return ObjectStore.for_colo(self.remote, self.colo)
 
 
 class HistoricalResearchClient:
@@ -181,32 +211,45 @@ class HistoricalResearchClient:
 
 @dataclass(frozen=True)
 class RemoteHistoricalResearchConfig:
+    """A research host that fetches and replays one colo's market data.
+
+    ``market_data_root`` and ``catalog_root`` are the colo's trees on that
+    host, by default under ``/data/market_data`` and ``/data/algo-mm-catalog``.
+    """
+
     host: str
+    colo: str
     user: str | None = "root"
     ssh_port: int = 22
     ssh_args: tuple[str, ...] = ("-o", "BatchMode=yes")
     repo_path: str | Path = "/srv/algo-mm"
-    market_data_root: str | Path = "/data/market_data"
-    catalog_root: str | Path = "/data/algo-mm-catalog"
+    market_data_root: str | Path | None = None
+    catalog_root: str | Path | None = None
     remote: str = "hetzner:algo-trading"
-    data_prefix: str = "market-data/v1"
-    catalog_prefix: str = "catalog/v1"
     remote_rclone_config_path: str | Path = "/etc/algo-mm/rclone.conf"
     remote_output_root: str | Path = "/data/historical_outputs"
     signal_sampling_command: str = "target/release/signal_sampling"
     simulation_command: str = "target/release/strategy_simulation"
     python_bin: str = "python3"
 
+    def __post_init__(self) -> None:
+        _resolve_colo_roots(self)
+
     @classmethod
     def from_deployment_files(
         cls,
         host_config_path: str | Path,
         services_config_path: str | Path,
+        *,
+        colo: str,
     ) -> "RemoteHistoricalResearchConfig":
+        """The host in ``host_config_path``, replaying ``colo``'s recordings
+        under the services config's market data and catalog roots."""
         host_config = _read_json(Path(host_config_path))
         services_config = _read_json(Path(services_config_path))
         return cls(
             host=str(host_config["host"]),
+            colo=colo,
             user=_optional_str(host_config.get("ssh_user", "root")),
             ssh_port=int(host_config.get("ssh_port", 22)),
             ssh_args=tuple(
@@ -217,13 +260,13 @@ class RemoteHistoricalResearchConfig:
                 host_config.get("repo_path")
                 or services_config.get("repo_path", "/srv/algo-mm")
             ),
-            market_data_root=str(
-                services_config.get("market_data_root", "/data/market_data")
+            market_data_root=colo_root(
+                services_config.get("market_data_root", DEFAULT_MARKET_DATA_BASE), colo
             ),
-            catalog_root=str(services_config.get("catalog_root", "/data/algo-mm-catalog")),
+            catalog_root=colo_root(
+                services_config.get("catalog_root", DEFAULT_CATALOG_BASE), colo
+            ),
             remote=str(services_config.get("rclone_remote", "hetzner:algo-trading")),
-            data_prefix=str(services_config.get("data_prefix", "market-data/v1")),
-            catalog_prefix=str(services_config.get("catalog_prefix", "catalog/v1")),
             remote_rclone_config_path=str(
                 host_config.get("remote_rclone_config_path", "/etc/algo-mm/rclone.conf")
             ),
@@ -717,10 +760,8 @@ class RemoteHistoricalResearchClient:
             str(self.config.catalog_root),
             "--remote",
             self.config.remote,
-            "--data-prefix",
-            self.config.data_prefix,
-            "--catalog-prefix",
-            self.config.catalog_prefix,
+            "--colo",
+            self.config.colo,
             "--start",
             start,
             "--end",
@@ -796,11 +837,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "prefetch":
         client = HistoricalResearchClient(
             HistoricalResearchConfig(
+                colo=args.colo,
                 market_data_root=args.market_data_root,
                 catalog_root=args.catalog_root,
                 remote=args.remote,
-                data_prefix=args.data_prefix,
-                catalog_prefix=args.catalog_prefix,
                 rclone_bin=args.rclone_bin,
             )
         )
@@ -1197,8 +1237,7 @@ def _arg_parser() -> argparse.ArgumentParser:
     prefetch.add_argument("--market-data-root", required=True)
     prefetch.add_argument("--catalog-root", required=True)
     prefetch.add_argument("--remote", required=True, help="rclone remote, e.g. hetzner:bucket")
-    prefetch.add_argument("--data-prefix", default="market-data/v1")
-    prefetch.add_argument("--catalog-prefix", default="catalog/v1")
+    prefetch.add_argument("--colo", required=True, help="the colo whose recordings to fetch")
     prefetch.add_argument("--rclone-bin", default="rclone")
     prefetch.add_argument("--refresh-manifest", action="store_true")
     prefetch.add_argument("--execute", action="store_true")

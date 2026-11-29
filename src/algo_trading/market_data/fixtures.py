@@ -46,8 +46,7 @@ class FixtureRequest:
     skip_promote: bool = False
     catalog_root: Path | None = None
     remote: str | None = None
-    data_prefix: str = "market-data/v1"
-    catalog_prefix: str = "catalog/v1"
+    colo: str | None = None
     rclone_bin: str = "rclone"
     skip_catalog: bool = False
     skip_upload: bool = False
@@ -102,8 +101,7 @@ class FixtureRequest:
             skip_promote=self.skip_promote,
             catalog_root=self.catalog_root,
             remote=self.remote,
-            data_prefix=self.data_prefix,
-            catalog_prefix=self.catalog_prefix,
+            colo=self.colo,
             rclone_bin=self.rclone_bin,
             skip_catalog=self.skip_catalog,
             skip_upload=self.skip_upload,
@@ -187,8 +185,7 @@ def request_from_args(args: argparse.Namespace) -> FixtureRequest:
         skip_promote=args.skip_promote,
         catalog_root=Path(args.catalog_root) if args.catalog_root else None,
         remote=args.remote,
-        data_prefix=args.data_prefix,
-        catalog_prefix=args.catalog_prefix,
+        colo=args.colo,
         rclone_bin=args.rclone_bin,
         skip_catalog=args.skip_catalog,
         skip_upload=args.skip_upload,
@@ -264,8 +261,9 @@ def _add_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--rpc-timeout-secs", type=int, default=30)
     parser.add_argument("--catalog-root")
     parser.add_argument("--remote")
-    parser.add_argument("--data-prefix", default="market-data/v1")
-    parser.add_argument("--catalog-prefix", default="catalog/v1")
+    parser.add_argument(
+        "--colo", help="the colo whose tree --market-data-root is; required with --remote"
+    )
     parser.add_argument("--rclone-bin", default="rclone")
     parser.add_argument("--skip-catalog", action="store_true")
     parser.add_argument("--skip-upload", action="store_true")

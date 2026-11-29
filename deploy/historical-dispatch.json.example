@@ -1,4 +1,5 @@
 {
+  "colo": "fal",
   "catalog_root": "/srv/algo-mm-catalog",
   "default_channel": "default",
   "signal_sampling_command": "cargo run -q -p algo-mm-signal-sampling --bin signal_sampling --",

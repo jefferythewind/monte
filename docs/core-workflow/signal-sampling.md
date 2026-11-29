@@ -209,7 +209,7 @@ from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSam
 from algo_trading.signals import PriceForNotional
 
 instrument = "KURU2.MONUSDC"
-market_data_root = Path("/data/market_data")
+market_data_root = Path("/data/market_data/fal")  # the fal colo's recordings
 output_path = Path("/tmp/kuru2-depth.csv")
 
 bid = PriceForNotional(instrument, 10_000, metric="bid")

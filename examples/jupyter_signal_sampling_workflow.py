@@ -6,9 +6,10 @@ from algo_trading.signals import Midpoint
 
 
 client = HistoricalResearchClient(
+    # Which colo's recordings to replay; its trees are /data/market_data/fal
+    # and /data/algo-mm-catalog/fal unless given.
     HistoricalResearchConfig(
-        market_data_root="/data/market_data",
-        catalog_root="/data/algo-mm-catalog",
+        colo="fal",
         remote="hetzner:team-market-data",
     )
 )

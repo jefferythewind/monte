@@ -16,8 +16,6 @@ from algo_trading.signal_sampling.historical_dispatch import (
     utc_date,
 )
 from algo_trading.market_data.sync import (
-    DEFAULT_CATALOG_PREFIX,
-    DEFAULT_DATA_PREFIX,
     FetchPlan,
     ObjectStore,
     build_fetch_partition_plan,
@@ -154,19 +152,14 @@ def prefetch_market_data(
 def object_store_from_env(
     *,
     env: dict[str, str],
+    colo: str,
     remote: str | None = None,
-    data_prefix: str | None = None,
-    catalog_prefix: str | None = None,
     rclone_config_path: str | Path | None = None,
     temp_root: str | Path | None = None,
 ) -> tuple[ObjectStore, dict[str, str], TemporaryDirectory[str] | None]:
+    """``colo``'s object store, from ``remote`` or the environment's
+    rclone remote or S3 credentials."""
     fetch_env = dict(env)
-    data_prefix = data_prefix or env.get("MARKET_DATA_DATA_PREFIX") or DEFAULT_DATA_PREFIX
-    catalog_prefix = (
-        catalog_prefix
-        or env.get("MARKET_DATA_CATALOG_PREFIX")
-        or DEFAULT_CATALOG_PREFIX
-    )
     if rclone_config_path is not None:
         fetch_env["RCLONE_CONFIG"] = str(rclone_config_path)
 
@@ -177,7 +170,7 @@ def object_store_from_env(
     )
     if resolved_remote:
         return (
-            ObjectStore(resolved_remote, data_prefix, catalog_prefix),
+            ObjectStore.for_colo(resolved_remote, colo),
             fetch_env,
             None,
         )
@@ -221,7 +214,7 @@ def object_store_from_env(
         if _endpoint_includes_bucket(endpoint, bucket)
         else f"market-data-s3:{bucket}"
     )
-    return ObjectStore(remote_name, data_prefix, catalog_prefix), fetch_env, temp_dir
+    return ObjectStore.for_colo(remote_name, colo), fetch_env, temp_dir
 
 
 def runner_with_env(env: dict[str, str], *, error_label: str = "cloud fetch") -> Runner:

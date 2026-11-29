@@ -13,6 +13,8 @@ from unittest import mock
 
 from algo_trading.market_stats.hourly_market_stats import (
     DEFAULT_WARMUP_SECONDS,
+    default_catalog_root,
+    default_market_data_root,
     HOUR_NS,
     MIDPOINT_EXPRESSION,
     SPREAD_BPS_EXPRESSION,
@@ -104,6 +106,7 @@ def compute(root: Path, fake: Path, instruments: list[str], **kwargs):
         market_data_root=root / "market_data",
         catalog_root=root / "catalog",
         signal_sampling_binary_path=fake,
+        colo="fal",
         **kwargs,
     )
 
@@ -245,6 +248,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
             with contextlib.redirect_stderr(stderr):
                 rc = main(
                     [
+                        "--colo",
+                        "fal",
                         "--date",
                         "2026-06-21",
                         "--instrument",
@@ -281,6 +286,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
             with contextlib.redirect_stderr(stderr):
                 rc = main(
                     [
+                        "--colo",
+                        "fal",
                         "--date",
                         "2026-06-21",
                         "--instrument",
@@ -327,6 +334,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
             [
                 "--remote-host",
                 "hetzner",
+                "--colo",
+                "fal",
                 "--date",
                 "2026-06-21",
                 "--instrument",
@@ -335,6 +344,12 @@ class HourlyMarketStatsTests(unittest.TestCase):
                 "csv",
             ]
         )
+        # As main does: without --market-data-root, the colo's default trees.
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MARKET_DATA_ROOT", None)
+            os.environ.pop("CATALOG_ROOT", None)
+            args.market_data_root = default_market_data_root(args.colo)
+            args.catalog_root = default_catalog_root(args.colo)
 
         command = remote_hourly_market_stats_command(args, DAY)
 
@@ -342,8 +357,10 @@ class HourlyMarketStatsTests(unittest.TestCase):
         remote = command[-1]
         self.assertIn("cd /srv/algo-mm", remote)
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py", remote)
-        self.assertIn("--market-data-root /data/market_data", remote)
-        self.assertIn("--catalog-root /data/algo-mm-catalog", remote)
+        # Defaults to the colo's trees, and the remote run replays the same colo.
+        self.assertIn("--market-data-root /data/market_data/fal", remote)
+        self.assertIn("--catalog-root /data/algo-mm-catalog/fal", remote)
+        self.assertIn("--colo fal", remote)
         self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument KURU1.MONUSDC", remote)
         self.assertIn("--format csv", remote)
@@ -356,6 +373,8 @@ class HourlyMarketStatsTests(unittest.TestCase):
             [
                 "--remote-host",
                 "hetzner",
+                "--colo",
+                "fal",
                 "--date",
                 "2026-06-21",
                 "--keep-going",
@@ -393,6 +412,7 @@ class HourlyMarketStatsReplayTests(unittest.TestCase):
             instruments=["BINANCE.MONUSDTP"],
             market_data_root=ROOT / "tests/fixtures/market_data",
             signal_sampling_binary_path=binary,
+            colo="fal",
         )
 
     def test_the_hour_with_data_has_its_trades_spreads_and_packets(self) -> None:

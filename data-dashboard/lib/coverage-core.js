@@ -5,7 +5,11 @@ const { canonicalInstrumentId, canonicalVenue, storedVenues } = require("./venue
 const crypto = require("crypto");
 const { cachedCatalogValue, invalidateCatalogCache } = require("./coverage-cache");
 
-const DEFAULT_CATALOG_PREFIX = "catalog/v1";
+// Each colo records its own copy of a market, under its own prefixes and
+// with its own rows in the segment index; coverage shows one colo at a time.
+const COLOS = ["fal", "tok"];
+const DEFAULT_COLO = "fal";
+const CATALOG_PREFIX = "catalog/v1";
 const DEFAULT_REGION = "fsn1";
 const DEFAULT_SEGMENTS_TABLE = "market_data_segments";
 const DAY_NS = 86_400_000_000_000;
@@ -84,11 +88,14 @@ async function handleCoverageRequest(req, res) {
     ? requestUrl.searchParams.getAll("exchange").filter(Boolean).flatMap(value => storedVenues(value))
     : null;
   const summary = requestUrl.searchParams.get("summary") === "1";
+  const colo = requestUrl.searchParams.get("colo") || DEFAULT_COLO;
+  if (!COLOS.includes(colo)) throw badRequest(`colo must be one of ${COLOS.join(", ")}`);
   const dbConfig = buildSegmentDbConfigFromEnv(process.env);
   const coverage = await loadCoverageFromDatabase({
     query: await createNeonQuery(dbConfig.databaseUrl),
     tableName: dbConfig.tableName,
-    sourceLabel: dbConfig.sourceLabel,
+    sourceLabel: `${dbConfig.sourceLabel} (${colo})`,
+    colo,
     exchanges,
     startNs,
     endNs,
@@ -173,7 +180,8 @@ function buildSegmentDbConfigFromEnv(env) {
   };
 }
 
-function buildCatalogConfigFromEnv(env) {
+function buildCatalogConfigFromEnv(env, { colo = DEFAULT_COLO } = {}) {
+  if (!COLOS.includes(colo)) throw new Error(`colo must be one of ${COLOS.join(", ")}`);
   const endpoint = pickEnv(env, [
     "MARKET_DATA_S3_ENDPOINT",
     "HETZNER_S3_ENDPOINT",
@@ -212,9 +220,7 @@ function buildCatalogConfigFromEnv(env) {
   }
 
   const region = pickEnv(env, ["MARKET_DATA_S3_REGION", "HETZNER_S3_REGION", "S3_REGION", "AWS_REGION"]) || DEFAULT_REGION;
-  const catalogPrefix = cleanPrefix(
-    pickEnv(env, ["MARKET_DATA_CATALOG_PREFIX", "ALGO_MM_CATALOG_PREFIX"]) || DEFAULT_CATALOG_PREFIX,
-  );
+  const catalogPrefix = `${colo}/${CATALOG_PREFIX}`;
   const forcePathStyle = parseBoolean(
     pickEnv(env, ["MARKET_DATA_S3_FORCE_PATH_STYLE", "S3_FORCE_PATH_STYLE"]),
   );
@@ -244,10 +250,6 @@ function pickEnv(env, names) {
 function parseBoolean(value) {
   if (!value) return false;
   return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-}
-
-function cleanPrefix(prefix) {
-  return String(prefix || "").replace(/^\/+|\/+$/g, "");
 }
 
 function normalizeEndpoint(endpoint, bucket, forcePathStyle) {
@@ -328,23 +330,25 @@ async function createNeonQuery(databaseUrl) {
 // here do not grow with the range. `detail` loads every segment instead,
 // after counting them.
 async function loadCoverageFromDatabase({
-  query, tableName, sourceLabel, startNs, endNs, exchanges = null, detail = false,
+  query, tableName, sourceLabel, colo, startNs, endNs, exchanges = null, detail = false,
   maxRows = detail ? MAX_DETAIL_ROWS : MAX_PERIOD_ROWS,
 }) {
-  const where = `WHERE segment_start_ns < $1
+  if (!COLOS.includes(colo)) throw new Error(`colo must be one of ${COLOS.join(", ")}`);
+  const where = `WHERE colo = $3
+       AND segment_start_ns < $1
        AND segment_end_ns > $2
        AND status IN ${LOADED_STATUSES}
-       ${exchanges === null ? "" : "AND upper(exchange) = ANY($3::text[])"}`;
-  const params = [String(endNs), String(startNs), ...(exchanges === null ? [] : [exchanges])];
+       ${exchanges === null ? "" : "AND upper(exchange) = ANY($4::text[])"}`;
+  const params = [String(endNs), String(startNs), colo, ...(exchanges === null ? [] : [exchanges])];
   // Every market in the range, whatever the exchange filter, for the
   // filters; null when there are more than the list holds.
   const options = async () => {
     const rows = await query(
       `SELECT DISTINCT exchange, venue_symbol FROM ${tableName}
-       WHERE segment_start_ns < $1 AND segment_end_ns > $2 AND status IN ${LOADED_STATUSES}
+       WHERE colo = $3 AND segment_start_ns < $1 AND segment_end_ns > $2 AND status IN ${LOADED_STATUSES}
        ORDER BY exchange, venue_symbol
        LIMIT ${MAX_OPTION_ROWS + 1}`,
-      [String(endNs), String(startNs)],
+      [String(endNs), String(startNs), colo],
     );
     return rows.length > MAX_OPTION_ROWS ? null : availableInstruments(rows);
   };
@@ -904,6 +908,7 @@ function sendJson(res, status, payload, headers = {}) {
 }
 
 module.exports = {
+  COLOS,
   MAX_RANGE_DAYS,
   summarizeCoverage,
   buildCatalogConfigFromEnv,

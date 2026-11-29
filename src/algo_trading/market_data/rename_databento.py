@@ -45,6 +45,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from algo_trading.market_data import colo as colo_layout
 from algo_trading.market_data.catalog import segment_from_path
 from algo_trading.market_data.legacy_market import LEGACY_MARKET_FILE, read_sidecar
 from algo_trading.market_data.metadata_db import (
@@ -63,8 +64,6 @@ from algo_trading.market_data.psql import (
     run_psql_file,
 )
 from algo_trading.market_data.sync import (
-    DEFAULT_CATALOG_PREFIX,
-    DEFAULT_DATA_PREFIX,
     ObjectStore,
     build_manifest_upload_plan,
     execute_manifest_upload_plan,
@@ -378,13 +377,13 @@ def build_register_script(
     rows_csv: Path,
     old_keys_csv: Path,
     table_name: str,
-    data_prefix: str,
+    colo: str,
 ) -> str:
     """Upsert the rewritten segments' rows and delete the old paths' rows in
     one transaction, refusing if the index holds an old segment that the
     rewrite did not produce."""
     table = quote_table_name(table_name)
-    old_prefix = f"{data_prefix.strip('/')}/{OLD_DIR}/"
+    old_prefix = f"{colo_layout.data_prefix(colo)}/{OLD_DIR}/"
     upsert = build_upsert_script(csv_path=rows_csv, table_name=table_name)
     body = upsert.removeprefix("BEGIN;\n").rsplit("COMMIT;", 1)[0]
     return f"""BEGIN;
@@ -413,11 +412,11 @@ def write_register_csvs(
     *,
     market_data_root: Path,
     plan: RewritePlan,
-    data_prefix: str,
+    colo: str,
     rows_csv: Path,
     old_keys_csv: Path,
 ) -> int:
-    prefix = data_prefix.strip("/")
+    prefix = colo_layout.data_prefix(colo)
     with rows_csv.open("w", newline="", encoding="utf-8") as rows_handle, old_keys_csv.open(
         "w", newline="", encoding="utf-8"
     ) as keys_handle:
@@ -434,7 +433,7 @@ def write_register_csvs(
                 segment_row(
                     market_data_root=market_data_root,
                     segment=segment,
-                    data_prefix=data_prefix,
+                    colo=colo,
                     status="upload_pending",
                     codec=None,
                     closed_at=_mtime_iso(move.source),
@@ -453,9 +452,9 @@ def _mtime_iso(path: Path) -> str:
 # --- Step 3: cleanup --------------------------------------------------------
 
 
-def build_upload_check_script(*, csv_path: Path, table_name: str, data_prefix: str) -> str:
+def build_upload_check_script(*, csv_path: Path, table_name: str, colo: str) -> str:
     table = quote_table_name(table_name)
-    prefix = data_prefix.strip("/")
+    prefix = colo_layout.data_prefix(colo)
     ready = ", ".join(f"'{status}'" for status in REMOTE_READY_STATUSES)
     # psql reads a \copy to the end of its line, so the query is one line.
     query = (
@@ -477,13 +476,13 @@ def covered_dates(market_data_root: Path) -> list[str]:
 
 
 def _check_uploads(
-    *, database_url: str, table_name: str, data_prefix: str, runner: Runner, psql_bin: str
+    *, database_url: str, table_name: str, colo: str, runner: Runner, psql_bin: str
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="algo-mm-databento-rename-") as tmp:
         csv_path = Path(tmp) / "check.csv"
         script = Path(tmp) / "check.sql"
         script.write_text(
-            build_upload_check_script(csv_path=csv_path, table_name=table_name, data_prefix=data_prefix),
+            build_upload_check_script(csv_path=csv_path, table_name=table_name, colo=colo),
             encoding="utf-8",
         )
         run_psql_file(runner, psql_bin=psql_bin, script_path=script, env=psql_env(database_url))
@@ -532,7 +531,7 @@ def run_register(args: argparse.Namespace, runner: Runner = run_psql_checked) ->
         count = write_register_csvs(
             market_data_root=root,
             plan=plan,
-            data_prefix=args.data_prefix,
+            colo=args.colo,
             rows_csv=rows_csv,
             old_keys_csv=old_keys_csv,
         )
@@ -545,7 +544,7 @@ def run_register(args: argparse.Namespace, runner: Runner = run_psql_checked) ->
                 rows_csv=rows_csv,
                 old_keys_csv=old_keys_csv,
                 table_name=args.table,
-                data_prefix=args.data_prefix,
+                colo=args.colo,
             ),
             encoding="utf-8",
         )
@@ -568,28 +567,28 @@ def run_cleanup(
     remote = bool(args.database_url and args.remote)
     if bool(args.database_url) != bool(args.remote):
         raise RenameError("give both --database-url and --remote, or neither for a local copy")
-    store = ObjectStore(remote=args.remote, data_prefix=args.data_prefix, catalog_prefix=args.catalog_prefix) if remote else None
+    store = ObjectStore.for_colo(args.remote, args.colo) if remote else None
     if remote:
         _check_uploads(
             database_url=args.database_url,
             table_name=args.table,
-            data_prefix=args.data_prefix,
+            colo=args.colo,
             runner=runner,
             psql_bin=args.psql_bin,
         )
     old_tree = root / OLD_DIR
     if not args.apply:
         if store is not None:
-            print(f"would delete {store.remote_path(args.data_prefix, OLD_DIR)}")
-            print(f"would delete {store.remote_path(args.catalog_prefix, OLD_VENUE)}")
+            print(f"would delete {store.remote_path(store.data_prefix, OLD_DIR)}")
+            print(f"would delete {store.remote_path(store.catalog_prefix, OLD_VENUE)}")
             print(f"would export and upload manifests for {len(covered_dates(root))} dates")
         print(f"would delete {old_tree}")
         print("dry run: pass --apply to delete")
         return 0
     if store is not None:
         for path in (
-            store.remote_path(args.data_prefix, OLD_DIR),
-            store.remote_path(args.catalog_prefix, OLD_VENUE),
+            store.remote_path(store.data_prefix, OLD_DIR),
+            store.remote_path(store.catalog_prefix, OLD_VENUE),
         ):
             command_runner([args.rclone_bin, "purge", path])
             print(f"deleted {path}")
@@ -601,7 +600,7 @@ def run_cleanup(
                     database_url=args.database_url,
                     date=date,
                     table_name=args.table,
-                    data_prefix=args.data_prefix,
+                    colo=args.colo,
                     psql_bin=args.psql_bin,
                     runner=runner,
                 )
@@ -627,11 +626,10 @@ def arg_parser() -> argparse.ArgumentParser:
         if name in {"register", "cleanup"}:
             command.add_argument("--database-url", required=name == "register")
             command.add_argument("--table", default=DEFAULT_TABLE_NAME)
-            command.add_argument("--data-prefix", default=DEFAULT_DATA_PREFIX)
+            command.add_argument("--colo", required=True, help="the colo whose archive this is")
             command.add_argument("--psql-bin", default="psql")
         if name == "cleanup":
             command.add_argument("--remote", help="rclone remote, e.g. hetzner:bucket")
-            command.add_argument("--catalog-prefix", default=DEFAULT_CATALOG_PREFIX)
             command.add_argument("--rclone-bin", default="rclone")
     return parser
 
