@@ -21,6 +21,7 @@ from algo_trading.signal_sampling._spec import (
 from algo_trading.signal_sampling.lookaheads import Lookahead
 from algo_trading.signal_sampling.samplers import Sampler
 from algo_trading.signals import Signal
+from algo_trading._cargo import cargo_profile_args, cargo_profile_dir
 from algo_trading._hashing import canonical_json_digest, file_sha256
 
 SIGNAL_SAMPLING_ROOT_ENV = "SIGNAL_SAMPLING_ROOT"
@@ -338,14 +339,15 @@ class SignalSampling:
         binary_path: str | Path | Sequence[str | Path] | None = None,
         env: Mapping[str, str | Path] | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        sampling_env = _sampling_env(env)
         return subprocess.run(
-            _sampling_command(binary_path),
+            _sampling_command(binary_path, sampling_env),
             input=spec_json,
             text=True,
             capture_output=True,
             check=True,
             cwd=_repo_root(),
-            env=_sampling_env(env),
+            env=sampling_env,
         )
 
 
@@ -373,9 +375,10 @@ def sampling_book_fields_from_market_data_to_csv(
 
 def _sampling_command(
     binary_path: str | Path | Sequence[str | Path] | None,
+    env: Mapping[str, str] | None = None,
 ) -> list[str]:
     if binary_path is None:
-        return _default_sampling_command()
+        return _default_sampling_command(env)
     if isinstance(binary_path, Sequence) and not isinstance(binary_path, str | bytes | bytearray):
         return [str(part) for part in binary_path]
     return [str(binary_path)]
@@ -396,7 +399,7 @@ def _sampling_command_and_binary(
         }
         return command, {**fingerprint, "hash": canonical_json_digest(fingerprint)}
 
-    command = _sampling_command(binary_path)
+    command = _sampling_command(binary_path, env)
     return command, _binary_fingerprint(command)
 
 
@@ -405,6 +408,7 @@ def _build_default_sampling_binary(env: Mapping[str, str]) -> JsonObject:
         "cargo",
         "build",
         "--message-format=json",
+        *cargo_profile_args(env),
         "-p",
         "algo-mm-signal-sampling",
         "--bin",
@@ -455,14 +459,15 @@ def _default_sampling_binary_path(env: Mapping[str, str]) -> Path:
     if not target_dir.is_absolute():
         target_dir = _repo_root() / target_dir
     executable = "signal_sampling.exe" if os.name == "nt" else "signal_sampling"
-    return target_dir / "debug" / executable
+    return target_dir / cargo_profile_dir(env) / executable
 
 
-def _default_sampling_command() -> list[str]:
+def _default_sampling_command(env: Mapping[str, str] | None = None) -> list[str]:
     return [
         "cargo",
         "run",
         "-q",
+        *cargo_profile_args(env),
         "-p",
         "algo-mm-signal-sampling",
         "--bin",

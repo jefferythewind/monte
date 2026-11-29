@@ -15,6 +15,9 @@
   other's liquidity.
 - **Positions are per instrument,** so they appear in the action and response
   CSVs, not in `states.csv`.
+- **Set `ALGO_MM_CARGO_PROFILE=release` for simulations over real data.**
+  The wrapper otherwise runs a `dev` build, which gives identical results
+  5-7x slower.
 
 Concepts: [Strategies](../concepts/strategies/README.md),
 [Actors](../concepts/actors/README.md). Simulator rules:

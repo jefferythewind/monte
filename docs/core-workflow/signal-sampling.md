@@ -236,10 +236,15 @@ SignalSampling.run(
 print(f"wrote {output_path}")
 ```
 
+`SignalSampling.run` builds `signal_sampling` with the Cargo profile
+`ALGO_MM_CARGO_PROFILE` names: `dev` by default, for tests. Set it to
+`release` for a replay over real data: the output is identical and the run
+is 5-7x faster.
+
 To run a spec JSON directly:
 
 ```sh
-cargo run -p algo-mm-signal-sampling --bin signal_sampling -- \
+cargo run --release -p algo-mm-signal-sampling --bin signal_sampling -- \
   --spec /path/to/spec.json \
   --output-path /tmp/kuru2-depth.csv
 ```

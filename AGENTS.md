@@ -257,6 +257,14 @@
 - If a change causes any simulation test to become much worse, currently
   defined as new PnL <= -1000, especially point this out to the user.
 
+## Research Runs
+
+- Run signal sampling and strategy simulations over real market data with
+  `ALGO_MM_CARGO_PROFILE=release`, so the Python wrappers build and run
+  release binaries: identical output, 5-7x faster.
+- Leave it unset (`dev`) for tests, locally and in CI: `dev` compiles faster
+  and keeps overflow checks and `debug_assert!`s.
+
 ## Performance Optimization Workflow
 
 - When optimizing code performance, the user will usually name one or more

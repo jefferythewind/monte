@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, Collection, Mapping, Sequence
 
+from algo_trading._cargo import cargo_profile_args
 from algo_trading.market_data.venue_names import canonicalize_payload
 from .strategies import Strategy
 
@@ -466,6 +467,7 @@ def run_strategy_simulation_binary(
             cargo,
             "run",
             "-q",
+            *cargo_profile_args(run_env),
             "-p",
             "algo-mm-runtime",
             "--bin",
