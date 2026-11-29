@@ -7,8 +7,24 @@ const { cachedCatalogValue, invalidateCatalogCache } = require("./coverage-cache
 
 // Each colo records its own copy of a market, under its own prefixes and
 // with its own rows in the segment index; coverage shows one colo at a time.
-const COLOS = ["fal", "tok"];
+// An installation names its own colos; the name rule matches
+// `src/algo_trading/market_data/colo.py`.
+const COLO_NAME = /^[a-z][a-z0-9]{1,15}$/;
 const DEFAULT_COLO = "fal";
+
+function requireColo(colo) {
+  if (typeof colo !== "string" || !COLO_NAME.test(colo)) {
+    throw new Error(`colo must be 2 to 16 lowercase letters or digits, starting with a letter, such as 'fal', not ${JSON.stringify(colo)}`);
+  }
+  return colo;
+}
+
+// The colo coverage shows when the page names none: `DATA_DASHBOARD_COLO`,
+// else `fal`.
+function defaultColo(env) {
+  const value = typeof env.DATA_DASHBOARD_COLO === "string" ? env.DATA_DASHBOARD_COLO.trim() : "";
+  return requireColo(value || DEFAULT_COLO);
+}
 const CATALOG_PREFIX = "catalog/v1";
 const DEFAULT_REGION = "fsn1";
 const DEFAULT_SEGMENTS_TABLE = "market_data_segments";
@@ -88,8 +104,12 @@ async function handleCoverageRequest(req, res) {
     ? requestUrl.searchParams.getAll("exchange").filter(Boolean).flatMap(value => storedVenues(value))
     : null;
   const summary = requestUrl.searchParams.get("summary") === "1";
-  const colo = requestUrl.searchParams.get("colo") || DEFAULT_COLO;
-  if (!COLOS.includes(colo)) throw badRequest(`colo must be one of ${COLOS.join(", ")}`);
+  const colo = requestUrl.searchParams.get("colo") || defaultColo(process.env);
+  try {
+    requireColo(colo);
+  } catch (error) {
+    throw badRequest(error.message);
+  }
   const dbConfig = buildSegmentDbConfigFromEnv(process.env);
   const coverage = await loadCoverageFromDatabase({
     query: await createNeonQuery(dbConfig.databaseUrl),
@@ -180,8 +200,8 @@ function buildSegmentDbConfigFromEnv(env) {
   };
 }
 
-function buildCatalogConfigFromEnv(env, { colo = DEFAULT_COLO } = {}) {
-  if (!COLOS.includes(colo)) throw new Error(`colo must be one of ${COLOS.join(", ")}`);
+function buildCatalogConfigFromEnv(env, { colo = defaultColo(env) } = {}) {
+  requireColo(colo);
   const endpoint = pickEnv(env, [
     "MARKET_DATA_S3_ENDPOINT",
     "HETZNER_S3_ENDPOINT",
@@ -333,7 +353,7 @@ async function loadCoverageFromDatabase({
   query, tableName, sourceLabel, colo, startNs, endNs, exchanges = null, detail = false,
   maxRows = detail ? MAX_DETAIL_ROWS : MAX_PERIOD_ROWS,
 }) {
-  if (!COLOS.includes(colo)) throw new Error(`colo must be one of ${COLOS.join(", ")}`);
+  requireColo(colo);
   const where = `WHERE colo = $3
        AND segment_start_ns < $1
        AND segment_end_ns > $2
@@ -908,7 +928,8 @@ function sendJson(res, status, payload, headers = {}) {
 }
 
 module.exports = {
-  COLOS,
+  requireColo,
+  defaultColo,
   MAX_RANGE_DAYS,
   summarizeCoverage,
   buildCatalogConfigFromEnv,

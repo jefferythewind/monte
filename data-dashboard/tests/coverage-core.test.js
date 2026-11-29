@@ -5,6 +5,8 @@ const test = require("node:test");
 
 const {
   MAX_RANGE_DAYS,
+  defaultColo,
+  requireColo,
   buildCatalogConfigFromEnv,
   buildSegmentDbConfigFromEnv,
   coverageHandler,
@@ -15,6 +17,19 @@ const {
   scanCatalogRows,
   scanCatalogManifests,
 } = require("../lib/coverage-core");
+
+test("accepts any colo an installation names, and refuses other names", () => {
+  for (const colo of ["fal", "tok", "nyc", "fra2", "singapore"]) assert.equal(requireColo(colo), colo);
+  for (const colo of [undefined, "", "f", "NYC", "1ny", "ny-c", "fal/x", "a".repeat(17)]) {
+    assert.throws(() => requireColo(colo), /colo must be/);
+  }
+});
+
+test("shows DATA_DASHBOARD_COLO when the page names no colo, else fal", () => {
+  assert.equal(defaultColo({}), "fal");
+  assert.equal(defaultColo({ DATA_DASHBOARD_COLO: " nyc " }), "nyc");
+  assert.throws(() => defaultColo({ DATA_DASHBOARD_COLO: "NYC" }), /colo must be/);
+});
 
 test("builds a virtual-hosted Hetzner S3 config", () => {
   const config = buildCatalogConfigFromEnv({

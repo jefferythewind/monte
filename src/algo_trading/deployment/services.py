@@ -42,6 +42,7 @@ from algo_trading.market_data.colo import (
     DEFAULT_MARKET_DATA_BASE as DEFAULT_MARKET_DATA_ROOT,
     colo_root,
     require_colo,
+    require_listed_colo,
 )
 
 JsonObject = dict[str, Any]
@@ -275,6 +276,20 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
     written.append(readme_path)
 
     return written
+
+
+def colo_errors(config: DeploymentConfig, colos_path: str | Path) -> list[str]:
+    """The colos the config names that the colos file does not list."""
+    errors: list[str] = []
+    named = [("colo", config.colo)]
+    if config.market_stats_job.colo is not None:
+        named.append(("market_stats_job.colo", config.market_stats_job.colo))
+    for key, colo in named:
+        try:
+            require_listed_colo(colo, colos_path)
+        except ValueError as error:
+            errors.append(f"{key}: {error}")
+    return errors
 
 
 def validate_deployment(
@@ -694,6 +709,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate":
         config = DeploymentConfig.from_file(args.config)
         errors = validate_deployment(config, repo_root=args.repo_root)
+        colos_path = args.colos or Path(args.repo_root) / "deploy" / "colos.csv"
+        errors.extend(colo_errors(config, colos_path))
         print(json.dumps({"ok": not errors, "errors": errors}, indent=2))
         return 0 if not errors else 1
     parser.error("a command is required")
@@ -833,6 +850,10 @@ def _arg_parser() -> argparse.ArgumentParser:
     )
     validate.add_argument("--config", required=True, help="deployment config JSON")
     validate.add_argument("--repo-root", default=".", help="local repo root")
+    validate.add_argument(
+        "--colos",
+        help="the installation's colos file (default: deploy/colos.csv under --repo-root)",
+    )
     return parser
 
 

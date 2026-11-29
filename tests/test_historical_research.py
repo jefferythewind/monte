@@ -824,9 +824,9 @@ class ColoResearchConfigTests(unittest.TestCase):
         self.assertEqual(config.object_store.data_prefix, "tok/market-data/v1")
         self.assertEqual(config.object_store.catalog_prefix, "tok/catalog/v1")
 
-    def test_a_config_requires_a_known_colo(self) -> None:
-        with self.assertRaisesRegex(ValueError, "colo must be one of"):
-            HistoricalResearchConfig(colo="nyc")
+    def test_a_config_requires_a_valid_colo_name(self) -> None:
+        with self.assertRaisesRegex(ValueError, "colo must be"):
+            HistoricalResearchConfig(colo="NYC")
 
     def test_a_config_file_gives_bases_and_names_its_colo(self) -> None:
         config = HistoricalResearchConfig.from_dict(

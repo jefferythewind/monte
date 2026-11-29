@@ -51,10 +51,10 @@ class ColoMigrationSqlTests(unittest.TestCase):
         self.assertIn("RAISE EXCEPTION", sql)
         self.assertTrue(sql.startswith("BEGIN;") and sql.rstrip().endswith("COMMIT;"))
 
-    def test_rewrite_refuses_an_unknown_colo(self) -> None:
+    def test_rewrite_refuses_an_invalid_colo_name(self) -> None:
         with self.assertRaises(ValueError):
             build_rewrite_index_script(
-                table_name="market_data_segments", colo="nyc", old_market_data_root="/data/market_data"
+                table_name="market_data_segments", colo="NYC", old_market_data_root="/data/market_data"
             )
 
 

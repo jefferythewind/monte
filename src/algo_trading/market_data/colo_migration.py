@@ -54,6 +54,10 @@ from algo_trading.market_data.psql import (
 )
 from algo_trading.market_data.spool_retry import spool_event_paths
 
+# The colos that existed when the archive moved into colo trees; a local
+# move leaves their trees alone.
+MIGRATED_COLOS = ("fal", "tok")
+
 # Where segments and manifests were before colos.
 OLD_DATA_PREFIX = colo_layout.DATA_PREFIX
 OLD_CATALOG_PREFIX = colo_layout.CATALOG_PREFIX
@@ -189,7 +193,7 @@ def plan_local_move(root: Path, colo: str) -> list[tuple[Path, Path]]:
     target_root = colo_layout.colo_root(root, colo)
     moves = []
     for entry in sorted(root.iterdir()):
-        if entry.name in colo_layout.COLOS:
+        if entry.name == colo or entry.name in MIGRATED_COLOS:
             continue
         target = target_root / entry.name
         if target.exists():
@@ -354,7 +358,7 @@ def arg_parser() -> argparse.ArgumentParser:
         command.add_argument("--rclone-bin", default="rclone")
 
     def colo(command: argparse.ArgumentParser) -> None:
-        command.add_argument("--colo", required=True, choices=colo_layout.COLOS)
+        command.add_argument("--colo", required=True, type=colo_layout.require_colo)
 
     def apply(command: argparse.ArgumentParser) -> None:
         command.add_argument("--apply", action="store_true", help="act; without it, a dry run")

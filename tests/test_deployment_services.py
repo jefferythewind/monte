@@ -12,7 +12,9 @@ from unittest.mock import patch
 
 from algo_trading.deployment.market_stats_job import hourly_market_stats_script
 from algo_trading.deployment.recorded_instruments import NATIVE_ID_RECORDERS
+from algo_trading.market_data.colo import read_colos
 from algo_trading.deployment.services import (
+    colo_errors,
     CATEGORY_RECORDERS,
     DATABENTO_DATASETS,
     DeploymentConfig,
@@ -227,10 +229,17 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertTrue(any(path.endswith("algo-mm-recorder-okx.service") for path in payload["written"]))
             self.assertTrue((output_dir / "README.md").exists())
 
-    def test_config_requires_a_known_colo(self) -> None:
-        for data in ({"repo_path": "/srv/algo-mm"}, {"repo_path": "/srv/algo-mm", "colo": "nyc"}):
-            with self.subTest(data=data), self.assertRaisesRegex(ValueError, "colo must be one of"):
+    def test_config_requires_a_colo_name(self) -> None:
+        for colo in (None, "", "f", "NYC", "1ny", "ny-c", "fal/x", "a" * 17):
+            data = {"repo_path": "/srv/algo-mm"} | ({} if colo is None else {"colo": colo})
+            with self.subTest(colo=colo), self.assertRaisesRegex(ValueError, "colo must be"):
                 DeploymentConfig.from_dict(data)
+
+    def test_an_installation_names_its_own_colos(self) -> None:
+        for colo in ("nyc", "fra2", "singapore"):
+            with self.subTest(colo=colo):
+                config = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": colo})
+                self.assertEqual(config.colo, colo)
 
     def test_config_refuses_prefixes_now_derived_from_the_colo(self) -> None:
         for key in ("data_prefix", "catalog_prefix"):
@@ -281,13 +290,13 @@ class DeploymentServicesTests(unittest.TestCase):
             any("needs fetch to read another colo" in error for error in errors), errors
         )
 
-    def test_stats_job_refuses_an_unknown_colo(self) -> None:
+    def test_stats_job_refuses_an_invalid_colo_name(self) -> None:
         config = DeploymentConfig.from_dict(
             {
                 "repo_path": "/srv/algo-mm",
                 "colo": "fal",
                 "rclone_remote": "hetzner:bucket",
-                "market_stats_job": {"enabled": True, "fetch": True, "colo": "nyc"},
+                "market_stats_job": {"enabled": True, "fetch": True, "colo": "NYC"},
             }
         )
         errors = validate_deployment(config, repo_root=".")
@@ -1220,3 +1229,59 @@ class SegmentCompactionDeploymentTests(unittest.TestCase):
         )
         for expected in ("archive_zstd_level", "workers", "must differ"):
             self.assertTrue(any(expected in error for error in errors), (expected, errors))
+
+
+class ColosFileTests(unittest.TestCase):
+    def write(self, text: str) -> Path:
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "colos.csv"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_reads_each_colo_and_its_description(self) -> None:
+        path = self.write(
+            'colo_abbrev,description\nfal,"Falkenstein, Germany"\n\nnyc2,New York\n'
+        )
+        self.assertEqual(read_colos(path), {"fal": "Falkenstein, Germany", "nyc2": "New York"})
+
+    def test_the_checked_in_example_is_valid(self) -> None:
+        example = Path(__file__).resolve().parents[1] / "deploy" / "colos.csv.example"
+        self.assertEqual(list(read_colos(example)), ["fal", "tok"])
+
+    def test_refuses_a_malformed_file(self) -> None:
+        cases = {
+            "colo,description\nfal,Falkenstein\n": "must start with the header",
+            "colo_abbrev,description\n": "lists no colos",
+            "colo_abbrev,description\nfal\n": "expected colo_abbrev,description",
+            "colo_abbrev,description\nFAL,Falkenstein\n": "colo must be",
+            "colo_abbrev,description\nfal,A\nfal,B\n": "listed twice",
+        }
+        for text, message in cases.items():
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, message):
+                read_colos(self.write(text))
+
+    def test_a_missing_file_says_how_to_create_it(self) -> None:
+        with self.assertRaisesRegex(ValueError, "copy deploy/colos.csv.example"):
+            read_colos(Path("/nonexistent/colos.csv"))
+
+    def test_the_services_config_must_name_listed_colos(self) -> None:
+        path = self.write("colo_abbrev,description\nfal,Falkenstein\n")
+        listed = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
+        self.assertEqual(colo_errors(listed, path), [])
+
+        unlisted = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "tko"})
+        errors = colo_errors(unlisted, path)
+        self.assertEqual(len(errors), 1)
+        self.assertTrue(errors[0].startswith("colo: colo 'tko' is not in"), errors)
+
+        stats = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "colo": "fal",
+                "rclone_remote": "hetzner:bucket",
+                "market_stats_job": {"enabled": True, "fetch": True, "colo": "tok"},
+            }
+        )
+        self.assertTrue(colo_errors(stats, path)[0].startswith("market_stats_job.colo:"))
+

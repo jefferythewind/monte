@@ -12,7 +12,8 @@ from typing import Any, Callable
 from algo_trading.deployment import staging
 from algo_trading.deployment.market_stats_job import install_market_stats_job_commands
 from algo_trading.deployment.nats_server import nats_server_command
-from algo_trading.deployment.services import DeploymentConfig
+from algo_trading.deployment.services import DeploymentConfig, colo_errors
+from algo_trading.market_data.colo import COLOS_FILE
 from algo_trading.deployment.staging import Staging
 from algo_trading._subprocess import run_checked as _run_checked
 from algo_trading._config import optional_str as _optional_str
@@ -472,6 +473,9 @@ def main(argv: list[str] | None = None) -> int:
             + "; ".join(placeholders)
         )
     services_config = DeploymentConfig.from_file(args.services_config)
+    errors = colo_errors(services_config, args.colos)
+    if errors:
+        parser.error(f"{args.services_config}: " + "; ".join(errors))
     plan = build_host_deploy_plan(
         host_config=host_config,
         services_config=services_config,
@@ -766,6 +770,11 @@ def _arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host-config", required=True, help="host deployment JSON")
     parser.add_argument("--services-config", required=True, help="production services JSON")
     parser.add_argument("--execute", action="store_true", help="run the SSH/SCP plan")
+    parser.add_argument(
+        "--colos",
+        default=str(COLOS_FILE),
+        help="the installation's colos file (default: deploy/colos.csv)",
+    )
     parser.add_argument(
         "--allow-commit-mismatch",
         action="store_true",

@@ -35,6 +35,8 @@ def _as_service_user(command: str, user: str = "algo") -> str:
     return argv[6]
 
 
+EXAMPLE_COLOS = Path(__file__).resolve().parents[1] / "deploy" / "colos.csv.example"
+
 class DeploymentHostsTests(unittest.TestCase):
     def test_build_host_deploy_plan_bootstraps_and_installs_services(self) -> None:
         services = DeploymentConfig.from_dict(
@@ -527,6 +529,8 @@ class DeploymentHostsTests(unittest.TestCase):
                             "--host-config", str(host_path),
                             "--services-config",
                             str(REPO_ROOT / "deploy/production-services.json.example"),
+                            "--colos",
+                            str(EXAMPLE_COLOS),
                             *flag,
                         ]
                     )
@@ -952,6 +956,8 @@ class DeploymentHostsTests(unittest.TestCase):
                         str(host_path),
                         "--services-config",
                         str(services_path),
+                        "--colos",
+                        str(EXAMPLE_COLOS),
                     ]
                 )
 

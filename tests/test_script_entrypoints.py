@@ -17,6 +17,8 @@ class ScriptEntrypointTests(unittest.TestCase):
                 "deploy/production-services.json.example",
                 "--repo-root",
                 ".",
+                "--colos",
+                "deploy/colos.csv.example",
             ]
         )
 
