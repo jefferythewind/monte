@@ -6,30 +6,32 @@ Hyperliquid, and Lighter, with one code path from research to live.
 
 ## Venues
 
-| Venue | Chain | Type | Record | Simulated queue position | Live trading |
+| Venue | Market data | Order entry | Chain | Type | Data granularity |
 | --- | --- | --- | --- | --- | --- |
-| [Kuru (KURU2)](operations/live-venues/kuru2.md) | Monad | Spot | [✓](operations/recorder-setup/onchain.md) | Exact (order by order) | ✓ |
-| [Perpl](operations/live-venues/perpl.md) | Monad | Perpetual | [✓](operations/recorder-setup/onchain.md) | Exact (order by order) | ✓ |
-| [Crystal](operations/live-venues/crystal.md) | Monad | Spot | [✓](operations/recorder-setup/onchain.md) | Exact (order by order) | ✓ |
-| [HelloTrade](operations/live-venues/hellotrade.md) | Monad | Perpetual | [✓](operations/recorder-setup/hellotrade.md) | Estimated (levels) | ✓ |
-| [Hyperliquid](operations/live-venues/hyperliquid.md) | Hyperliquid | Perpetual | [✓](operations/recorder-setup/hyperliquid.md) | Estimated (levels) | ✓ |
-| [Lighter](operations/live-venues/lighter.md) | Lighter | Perpetual | [✓](operations/recorder-setup/lighter.md) | Estimated (levels) | ✓ |
-| [Binance](operations/recorder-setup/binance.md) | — | Spot, perpetual | [✓](operations/recorder-setup/binance.md) | Estimated (levels) | |
-| [Bybit](operations/recorder-setup/bybit.md) | — | Spot, perpetual | [✓](operations/recorder-setup/bybit.md) | Estimated (levels) | |
-| [OKX](operations/recorder-setup/okx.md) | — | Spot, perpetual | [✓](operations/recorder-setup/okx.md) | Estimated (levels) | |
-| [Coinbase](operations/recorder-setup/coinbase.md) | — | Spot | [✓](operations/recorder-setup/coinbase.md) | Estimated (levels) | |
-| [Kraken](operations/recorder-setup/kraken.md) | — | Spot | [✓](operations/recorder-setup/kraken.md) | Estimated (levels) | |
-| [Databento (US equities vendor)](operations/recorder-setup/databento.md) | — | Equities | [✓](operations/recorder-setup/databento.md) | | |
+| Kuru (KURU2) | [✓](operations/recorder-setup/onchain.md) | [✓](operations/live-venues/kuru2.md) | Monad | Spot | Order by order |
+| Perpl | [✓](operations/recorder-setup/onchain.md) | [✓](operations/live-venues/perpl.md) | Monad | Perpetual | Order by order |
+| Crystal | [✓](operations/recorder-setup/onchain.md) | [✓](operations/live-venues/crystal.md) | Monad | Spot | Order by order |
+| HelloTrade | [✓](operations/recorder-setup/hellotrade.md) | [✓](operations/live-venues/hellotrade.md) | Monad | Perpetual | Levels |
+| Hyperliquid | [✓](operations/recorder-setup/hyperliquid.md) | [✓](operations/live-venues/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
+| Lighter | [✓](operations/recorder-setup/lighter.md) | [✓](operations/live-venues/lighter.md) | Lighter | Perpetual | Levels |
+| Binance | [✓](operations/recorder-setup/binance.md) |  | Off-chain | Spot, perpetual | Levels |
+| Bybit | [✓](operations/recorder-setup/bybit.md) |  | Off-chain | Spot, perpetual | Levels |
+| OKX | [✓](operations/recorder-setup/okx.md) |  | Off-chain | Spot, perpetual | Levels |
+| Coinbase | [✓](operations/recorder-setup/coinbase.md) |  | Off-chain | Spot | Levels |
+| Kraken | [✓](operations/recorder-setup/kraken.md) |  | Off-chain | Spot | Levels |
+| Databento (US equities vendor) | [✓](operations/recorder-setup/databento.md) |  | Off-chain | Equities | Top of book |
 
-- **Simulated queue position is exact on order-by-order books.** Monad's
-  on-chain venues publish every order, so a simulated order queues behind the
-  real orders ahead of it at its price. Venues that publish only price levels
-  give an estimated queue position; see the
+- **Order-by-order data simulates more accurately.** An order-by-order venue
+  publishes every resting order, so a simulated order joins the queue behind
+  the real orders ahead of it at its price and fills only once they are used
+  up. A level venue publishes only each price's total quantity, so the
+  simulator has to estimate where a simulated order stands in that queue and
+  which trades reach it. Monad's on-chain venues are order by order. See the
   [Simulator Fill Model](concepts/simulator-fill-model/README.md).
 - **One strategy can trade several venues at once,** for example quoting
   Perpl around a valuation built on Hyperliquid and centralized exchange
   books. See [Several Venues](operations/live-strategies.md#several-venues).
-- **Venues without live trading are signal inputs.** Their recordings replay
+- **Venues without order entry are signal inputs.** Their recordings replay
   into signals, such as a valuation for a Monad market built on centralized
   exchange books.
 
