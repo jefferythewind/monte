@@ -219,8 +219,11 @@ one on chain and pays its gas. The host holds no wallet key.
   also reports a request that executed and failed on chain, such as a change
   of an order a fill took first, so a refused request's log can still
   arrive until its last block is loaded. One that only failed there is
-  expected; one that took effect stops the venue. The reasons: `CrossesBook` as a post-only
-  cross, size and price errors as local checks, `429` as rate limited.
+  expected; one that took effect stops the venue. The reasons: `CrossesBook`
+  as a post-only cross, size and price errors as local checks, `429` as rate
+  limited. A replace refused after its order left the book is rejected as
+  `replaced_order_gone`, whose text is fixed, so the venue logs the API's
+  reason (`Perpl replace request … refused after its order left the book`).
   Forwarding not allowed, a frozen account, or a wrong chain or account stops
   the venue, since every request would fail the same way, and so does the
   account's forwarding being turned off while it runs.

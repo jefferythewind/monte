@@ -185,6 +185,13 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
                         .into_iter()
                         .collect()
                 } else {
+                    // The rejection's own text is fixed, so this is the only
+                    // record of what the venue said.
+                    eprintln!(
+                        "Perpl replace request {} refused after its order left the book: {}",
+                        pending.desc_id,
+                        reason.message()
+                    );
                     vec![replacement.parent_gone(timestamp, None)]
                 }
             }
