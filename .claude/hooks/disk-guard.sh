@@ -41,8 +41,12 @@ json_string() {
 
 case "$mode" in
   pre)
-    printf '%s' "$input" | grep -Eq '(^|[^[:alnum:]_-])cargo[[:space:]]+(\+[[:alnum:].-]+[[:space:]]+)?(build|b|test|t|run|r|check|c|clippy|bench|doc|install|nextest)([^[:alnum:]_-]|$)' || exit 0
-    printf '%s' "$input" | grep -q 'DISK_GUARD_OK=1' && exit 0
+    # Match only tool_input.command, not the description or other payload
+    # fields. The pattern is a JSON string, escaped quotes included; no other
+    # field of a Bash PreToolUse payload is named "command".
+    cmd="$(printf '%s' "$input" | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -n1)"
+    printf '%s' "$cmd" | grep -Eq '(^|[^[:alnum:]_-])cargo[[:space:]]+(\+[[:alnum:].-]+[[:space:]]+)?(build|b|test|t|run|r|check|c|clippy|bench|doc|install|nextest)([^[:alnum:]_-]|$)' || exit 0
+    printf '%s' "$cmd" | grep -q 'DISK_GUARD_OK=1' && exit 0
     [ "$avail_gb" -lt "$block_gb" ] || exit 0
     reason="Disk guard: only ${avail_gb} GB free on the repo's disk (threshold ${block_gb} GB). A Rust build can add several GB at once and fill it. Free space first: reclaimable now: $(reclaimable). Delete what is not needed (e.g. rm -rf target/release target/debug/incremental, or cargo clean), then retry. If space cannot be freed and the build must run anyway, prefix the command with DISK_GUARD_OK=1."
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$(json_string "$reason")"
