@@ -135,9 +135,9 @@ count each fill twice.
 - **A reorg after reporting is not undone**: polling detects it and fails.
 - **A failed poll is retried**; 20 consecutive failures stop the order-entry worker with an execution error.
 - **Once unhealthy, the venue refuses every request**, including shutdown
-  cancels. Instead its worker sweeps the account at once, as startup does: it
-  reads the account's cloid orders, cancels them from the account's own
-  transactions, whose later nonces land them after anything already sent, and
-  confirms none is left (`Crystal swept its resting orders after its fatal
+  cancels. Instead its worker sweeps the account at once, as startup does:
+  once every transaction in flight has returned, it reads the account's cloid
+  orders, cancels them from the account's own transactions, and confirms none
+  is left (`Crystal swept its resting orders after its fatal
   error`). A sweep that fails is logged (`could not sweep its resting
   orders`); then check the account by hand.

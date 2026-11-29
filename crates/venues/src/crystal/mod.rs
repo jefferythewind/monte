@@ -60,9 +60,11 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
         Ok(
             Self::new(transport, params, router, owner, deposited_balances)?.with_fatal_sweep(
                 Box::new(move |venue| {
-                    // This account's own transactions: the cancels take later
-                    // nonces than any request still in flight, so they land
-                    // after it.
+                    // Let every request still in flight land first, so the
+                    // first read sees what it placed: an empty read ends the
+                    // sweep before it sends anything. After a fatal error the
+                    // worker sends nothing else, so nothing lands after it.
+                    venue.transport().await_sends();
                     cancel_resting(
                         &mut rpc::RestingCloids {
                             transport: venue.transport_mut(),

@@ -144,9 +144,10 @@ removal on the exchange and keeps this account's.
 - **Once unhealthy, the venue refuses every request**, including shutdown
   cancels. Instead it sweeps the account at once, as startup does: it reads
   what the account rests on the perpetual, cancels it, and confirms none is
-  left (`Perpl swept its resting orders after its fatal error`). In forwarded
-  mode it first waits, up to 30 s, until every request in flight is past its
-  last block, so none lands after the cancels. A sweep that fails is logged
+  left (`Perpl swept its resting orders after its fatal error`). It first
+  waits out requests in flight, so none lands after the read: in direct mode
+  until every transaction has returned, in forwarded mode up to 30 s until
+  every request is past its last block. A sweep that fails is logged
   (`could not sweep its resting orders`); then check the account by hand.
 
 ## Forwarded Order Entry

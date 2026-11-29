@@ -365,6 +365,13 @@ impl RpcTransport {
         Ok(self.rpc.eth_call(&self.contract, data)?)
     }
 
+    /// Block until every send this transport started has returned, so a
+    /// read of the account that follows sees what they placed. Bounded by
+    /// the longest a send can run.
+    pub(crate) fn await_sends(&self) {
+        self.sender.await_quiesced();
+    }
+
     /// Send each `(data, gas_limit)` call and poll until every one has a
     /// receipt, for startup work done before the venue reads events (see
     /// [`crate::resting_at_startup`]). Everything polled meanwhile is dropped:
