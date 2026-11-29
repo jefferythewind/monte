@@ -8,18 +8,18 @@ Hyperliquid, and Lighter, with one code path from research to live.
 
 | Venue | Chain | Type | Record | Simulated queue position | Live trading |
 | --- | --- | --- | --- | --- | --- |
-| [Kuru (KURU2)](operations/live-venues/kuru2.md) | Monad | Spot | ✓ | Exact (order by order) | ✓ |
-| [Perpl](operations/live-venues/perpl.md) | Monad | Perpetual | ✓ | Exact (order by order) | ✓ |
-| [Crystal](operations/live-venues/crystal.md) | Monad | Spot | ✓ | Exact (order by order) | ✓ |
-| [HelloTrade](operations/live-venues/hellotrade.md) | Monad | Perpetual | ✓ | Estimated (levels) | ✓ |
-| [Hyperliquid](operations/live-venues/hyperliquid.md) | Hyperliquid | Perpetual | ✓ | Estimated (levels) | ✓ |
-| [Lighter](operations/live-venues/lighter.md) | Lighter | Perpetual | ✓ | Estimated (levels) | ✓ |
-| Binance | — | Spot, perpetual | ✓ | Estimated (levels) | |
-| Bybit | — | Spot, perpetual | ✓ | Estimated (levels) | |
-| OKX | — | Spot, perpetual | ✓ | Estimated (levels) | |
-| Coinbase | — | Spot | ✓ | Estimated (levels) | |
-| Kraken | — | Spot | ✓ | Estimated (levels) | |
-| Databento (US equities vendor) | — | Equities | ✓ | | |
+| [Kuru (KURU2)](operations/live-venues/kuru2.md) | Monad | Spot | [✓](operations/recorder-setup/onchain.md) | Exact (order by order) | ✓ |
+| [Perpl](operations/live-venues/perpl.md) | Monad | Perpetual | [✓](operations/recorder-setup/onchain.md) | Exact (order by order) | ✓ |
+| [Crystal](operations/live-venues/crystal.md) | Monad | Spot | [✓](operations/recorder-setup/onchain.md) | Exact (order by order) | ✓ |
+| [HelloTrade](operations/live-venues/hellotrade.md) | Monad | Perpetual | [✓](operations/recorder-setup/hellotrade.md) | Estimated (levels) | ✓ |
+| [Hyperliquid](operations/live-venues/hyperliquid.md) | Hyperliquid | Perpetual | [✓](operations/recorder-setup/hyperliquid.md) | Estimated (levels) | ✓ |
+| [Lighter](operations/live-venues/lighter.md) | Lighter | Perpetual | [✓](operations/recorder-setup/lighter.md) | Estimated (levels) | ✓ |
+| [Binance](operations/recorder-setup/binance.md) | — | Spot, perpetual | [✓](operations/recorder-setup/binance.md) | Estimated (levels) | |
+| [Bybit](operations/recorder-setup/bybit.md) | — | Spot, perpetual | [✓](operations/recorder-setup/bybit.md) | Estimated (levels) | |
+| [OKX](operations/recorder-setup/okx.md) | — | Spot, perpetual | [✓](operations/recorder-setup/okx.md) | Estimated (levels) | |
+| [Coinbase](operations/recorder-setup/coinbase.md) | — | Spot | [✓](operations/recorder-setup/coinbase.md) | Estimated (levels) | |
+| [Kraken](operations/recorder-setup/kraken.md) | — | Spot | [✓](operations/recorder-setup/kraken.md) | Estimated (levels) | |
+| [Databento (US equities vendor)](operations/recorder-setup/databento.md) | — | Equities | [✓](operations/recorder-setup/databento.md) | | |
 
 - **Simulated queue position is exact on order-by-order books.** Monad's
   on-chain venues publish every order, so a simulated order queues behind the
