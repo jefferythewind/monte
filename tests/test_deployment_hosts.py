@@ -969,6 +969,8 @@ class EnvFileRootsCheckTests(unittest.TestCase):
 
     def check(self, env_text: str | None) -> subprocess.CompletedProcess[str]:
         from algo_trading.deployment.services import DeploymentConfig
+        # Joined as the install joins it: `((` there once read as arithmetic.
+        from algo_trading.deployment.hosts import _join_remote_commands
         from algo_trading.deployment.staging import env_file_roots_check
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -978,7 +980,7 @@ class EnvFileRootsCheckTests(unittest.TestCase):
                 {"repo_path": "/srv/algo-mm", "colo": "fal", "env_file": str(env_file)}
             )
             return subprocess.run(
-                ["bash", "-c", env_file_roots_check(config, "")],
+                ["bash", "-c", _join_remote_commands([env_file_roots_check(config, ""), "echo next"])],
                 capture_output=True,
                 text=True,
             )

@@ -234,7 +234,9 @@ def env_file_roots_check(services_config: DeploymentConfig, become: str) -> str:
             f"if {become}grep -q '^{key}=' {env_file} && ! {become}grep -qx {expected} {env_file}; "
             f"then echo {message} >&2; exit 1; fi"
         )
-    return "(" + "; ".join(checks) + ")"
+    # The install joins its commands as `(cmd) && (cmd)`. A check that opened
+    # with its own parenthesis would start `((`, which bash reads as arithmetic.
+    return "; ".join(checks)
 
 
 def install_services_commands(
