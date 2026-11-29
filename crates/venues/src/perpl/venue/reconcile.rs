@@ -8,6 +8,12 @@ pub(in crate::perpl) struct Context<'a> {
     pub(super) params: &'a PerplMarketParams,
     pub(super) exchange: &'a str,
     pub(super) account_id: u64,
+    /// Requests are forwarded: they land in the forwarder's transactions,
+    /// several of ours to one at times, and are found by `orderDescId`.
+    pub(super) forwarded: bool,
+    /// Requests startup sent before the venue tracked any: their logs are
+    /// ignored.
+    pub(super) startup_desc_ids: &'a std::collections::HashSet<u64>,
 }
 
 /// What this account's own request in the receipt did.
@@ -19,38 +25,61 @@ enum Outcome {
     Cancelled,
 }
 
+/// One of this account's requests in a receipt: the logs from its request
+/// log up to the next request or the batch's end.
+struct Scope {
+    pending: Pending,
+    /// For a replace, the parent and the new order that shares its order ID.
+    replacement: Option<Replacement>,
+    outcome: Outcome,
+    errors: Vec<&'static str>,
+    /// Other makers' fills against an IOC, until its taker fill.
+    takes: Vec<(u64, u128, u128)>,
+}
+
+fn replacement_of(pending: &Pending) -> Option<Replacement> {
+    match pending {
+        Pending {
+            id,
+            action: Action::Replace { parent },
+            ..
+        } => Some(Replacement {
+            parent: parent.clone(),
+            child: id.clone(),
+        }),
+        _ => None,
+    }
+}
+
 pub(super) fn apply(
     state: &mut State,
     cx: &Context<'_>,
     receipt: ChainReceipt,
 ) -> Result<Vec<OrderEvent>> {
-    let pending = state.pending.remove(&receipt.transaction_hash);
+    // A transaction this venue sent itself; forwarded requests are found by
+    // their request log instead.
+    let mut sent = if cx.forwarded {
+        None
+    } else {
+        state.pending.remove(&receipt.transaction_hash)
+    };
     let timestamp = receipt.timestamp;
     let tx = Some(receipt.transaction_hash.clone());
     let mut events = Vec::new();
-    // For a replace, the parent and the new order that shares its order ID.
-    let replacement = match &pending {
-        Some(Pending {
-            id,
-            action: Action::Replace { parent },
-            ..
-        }) => Some(Replacement {
-            parent: parent.clone(),
-            child: id.clone(),
-        }),
-        _ => None,
-    };
     if !receipt.success {
         let reverted = || RejectReason::Reverted("Perpl transaction reverted".to_owned());
-        match (&pending, &replacement) {
-            (_, Some(replacement)) if !state.orders[&replacement.parent].live => {
+        match sent
+            .as_ref()
+            .map(|pending| (pending, replacement_of(pending)))
+        {
+            Some((_, Some(replacement))) if !state.orders[&replacement.parent].live => {
                 events.push(replacement.parent_gone(timestamp, tx));
             }
-            (_, Some(replacement)) => {
+            Some((_, Some(replacement))) => {
                 events.extend(replacement.rejected(timestamp, reverted(), tx))
             }
-            (Some(pending), None) => events.push(rejected(pending, timestamp, tx, reverted())),
-            (None, None) => {}
+            Some((pending, None)) => events.push(rejected(pending, timestamp, tx, reverted())),
+            None => {}
         }
         return Ok(events);
     }
@@ -68,14 +97,9 @@ pub(super) fn apply(
         }
     }
 
-    // Inside this account's own request: the logs after its request log, up
-    // to the next request or the batch's end.
-    let mut in_request = false;
-    let mut request_seen = false;
-    let mut outcome = Outcome::None;
-    let mut errors: Vec<&'static str> = Vec::new();
-    // Other makers' fills against this account's IOC, until its taker fill.
-    let mut takes: Vec<(u64, u128, u128)> = Vec::new();
+    let mut scopes: Vec<Scope> = Vec::new();
+    // The scope of the request whose logs these are, if it is ours.
+    let mut current: Option<usize> = None;
     // Orders a removal named. They still take fills logged later in the
     // transaction, and leave the book at its end.
     let mut removed: Vec<InternalOrderId> = Vec::new();
@@ -90,21 +114,41 @@ pub(super) fn apply(
                 price,
                 lot,
             } => {
-                in_request = false;
+                current = None;
                 if account_id != cx.account_id {
                     continue;
                 }
-                let Some(pending) = &pending else {
-                    return Err(error(
-                        "Perpl request from this account in a transaction this venue did not send",
-                    ));
+                let pending = if cx.forwarded {
+                    if cx.startup_desc_ids.contains(&desc_id) {
+                        continue;
+                    }
+                    state
+                        .pending
+                        .remove(&forwarded_key(desc_id))
+                        .ok_or_else(|| {
+                            error(format!(
+                                "Perpl request {desc_id} from this account was not forwarded by \
+                                 this venue"
+                            ))
+                        })?
+                } else {
+                    match sent.take() {
+                        Some(pending) if pending.desc_id == desc_id => pending,
+                        None if scopes.is_empty() => {
+                            return Err(error(
+                                "Perpl request from this account in a transaction this venue did \
+                                 not send",
+                            ));
+                        }
+                        _ => {
+                            return Err(error("Perpl request log differs from the request sent"));
+                        }
+                    }
                 };
-                if request_seen || desc_id != pending.desc_id || perp_id != cx.params.perp_id {
+                if perp_id != cx.params.perp_id {
                     return Err(error("Perpl request log differs from the request sent"));
                 }
-                check_request(state, pending, order_id, order_type, price, lot)?;
-                request_seen = true;
-                in_request = true;
+                check_request(state, &pending, order_id, order_type, price, lot)?;
                 if let Action::Submit = pending.action {
                     let order = state.orders.get_mut(&pending.id).unwrap();
                     if order.ioc {
@@ -117,14 +161,22 @@ pub(super) fn apply(
                         });
                     }
                 }
+                scopes.push(Scope {
+                    replacement: replacement_of(&pending),
+                    pending,
+                    outcome: Outcome::None,
+                    errors: Vec::new(),
+                    takes: Vec::new(),
+                });
+                current = Some(scopes.len() - 1);
             }
-            PerplEvent::BatchCompleted => in_request = false,
-            PerplEvent::Placed { order_id, lot } if in_request => {
-                let pending = pending.as_ref().unwrap();
-                let order = &state.orders[&pending.id];
-                if !matches!(pending.action, Action::Submit)
+            PerplEvent::BatchCompleted => current = None,
+            PerplEvent::Placed { order_id, lot } if current.is_some() => {
+                let scope = &mut scopes[current.unwrap()];
+                let order = &state.orders[&scope.pending.id];
+                if !matches!(scope.pending.action, Action::Submit)
                     || order.ioc
-                    || outcome != Outcome::None
+                    || scope.outcome != Outcome::None
                     || lot != order.raw_lot
                 {
                     return Err(error("Perpl placement differs from the request"));
@@ -134,13 +186,13 @@ pub(super) fn apply(
                         "Perpl placed an order under a number this venue holds",
                     ));
                 }
-                let order = state.orders.get_mut(&pending.id).unwrap();
+                let order = state.orders.get_mut(&scope.pending.id).unwrap();
                 order.order_id = Some(order_id);
                 order.live = true;
-                outcome = Outcome::Placed;
+                scope.outcome = Outcome::Placed;
                 events.push(OrderEvent::Accepted {
                     timestamp,
-                    internal_order_id: pending.id.clone(),
+                    internal_order_id: scope.pending.id.clone(),
                     venue_order_id: VenueOrderId::from(order_id.to_string()),
                     transaction_hash: tx.clone(),
                 });
@@ -149,10 +201,12 @@ pub(super) fn apply(
                 order_id,
                 price,
                 lot,
-            } if in_request => {
-                let replacement = replacement
+            } if current.is_some() => {
+                let scope = &mut scopes[current.unwrap()];
+                let replacement = scope
+                    .replacement
                     .as_ref()
-                    .filter(|_| outcome == Outcome::None)
+                    .filter(|_| scope.outcome == Outcome::None)
                     .ok_or_else(|| error("unexpected Perpl order change"))?;
                 // The order number can only have moved to another of this
                 // account's orders if the parent left the book first, and then
@@ -168,26 +222,28 @@ pub(super) fn apply(
                 }
                 state.orders.get_mut(&replacement.parent).unwrap().live = false;
                 state.orders.get_mut(&replacement.child).unwrap().live = true;
-                outcome = Outcome::Changed;
-                events.extend(replacement.accepted(
+                let accepted = replacement.accepted(
                     timestamp,
                     VenueOrderId::from(order_id.to_string()),
                     tx.clone(),
-                ));
+                );
+                scope.outcome = Outcome::Changed;
+                events.extend(accepted);
             }
-            PerplEvent::Cancelled if in_request => {
-                let pending = pending.as_ref().unwrap();
-                if !matches!(pending.action, Action::Cancel) || outcome != Outcome::None {
+            PerplEvent::Cancelled if current.is_some() => {
+                let scope = &mut scopes[current.unwrap()];
+                if !matches!(scope.pending.action, Action::Cancel) || scope.outcome != Outcome::None
+                {
                     return Err(error("unexpected Perpl cancel"));
                 }
-                let order_id = state.orders[&pending.id]
+                let order_id = state.orders[&scope.pending.id]
                     .order_id
                     .ok_or_else(|| error("Perpl cancel of an order with no number"))?;
                 let gone = owner(state, order_id)?
                     .ok_or_else(|| error("Perpl cancelled an order this venue does not hold"))?;
                 state.orders.get_mut(&gone).unwrap().live = false;
-                outcome = Outcome::Cancelled;
-                if gone == pending.id {
+                scope.outcome = Outcome::Cancelled;
+                if gone == scope.pending.id {
                     events.push(OrderEvent::CancelAccepted {
                         timestamp,
                         internal_order_id: gone,
@@ -226,12 +282,14 @@ pub(super) fn apply(
                         },
                     )?);
                 }
-                if in_request {
-                    takes.push((index, price, lot));
+                if let Some(current) = current {
+                    scopes[current].takes.push((index, price, lot));
                 }
             }
-            PerplEvent::TakerFilled { lot, fee } if in_request => {
-                let pending = pending.as_ref().unwrap();
+            PerplEvent::TakerFilled { lot, fee } if current.is_some() => {
+                let scope = &mut scopes[current.unwrap()];
+                let pending = &scope.pending;
+                let takes = &mut scope.takes;
                 let order = &state.orders[&pending.id];
                 if !order.ioc
                     || takes.is_empty()
@@ -280,7 +338,9 @@ pub(super) fn apply(
                     removed.push(id);
                 }
             }
-            PerplEvent::RequestError { name } if in_request => errors.push(name),
+            PerplEvent::RequestError { name } if current.is_some() => {
+                scopes[current.unwrap()].errors.push(name);
+            }
             // Another account's request, or a log this venue does not track.
             _ => {}
         }
@@ -297,14 +357,39 @@ pub(super) fn apply(
         }
     }
 
-    let Some(pending) = pending else {
-        return Ok(events);
-    };
-    if !request_seen {
+    if sent.is_some() {
         return Err(error(
             "successful Perpl transaction has no request from this account",
         ));
     }
+    for scope in scopes {
+        finish(state, scope, timestamp, &tx, &mut events);
+    }
+    Ok(events)
+}
+
+/// The key a forwarded request is pending under: its request ID.
+pub(in crate::perpl) fn forwarded_key(desc_id: u64) -> String {
+    format!("rq:{desc_id}")
+}
+
+/// What a request that ran did to the order it named, once its logs have
+/// all been read.
+fn finish(
+    state: &mut State,
+    scope: Scope,
+    timestamp: u64,
+    tx: &Option<String>,
+    events: &mut Vec<OrderEvent>,
+) {
+    let Scope {
+        pending,
+        replacement,
+        outcome,
+        errors,
+        ..
+    } = scope;
+    let tx = tx.clone();
     let reason = request_failure(&errors);
     match &pending.action {
         Action::Submit => {
@@ -345,7 +430,6 @@ pub(super) fn apply(
         }
         Action::Cancel | Action::Replace { .. } => {}
     }
-    Ok(events)
 }
 
 /// The request log of this account's own transaction must say what was sent.
@@ -504,7 +588,7 @@ fn request_failure(errors: &[&str]) -> RejectReason {
     }
 }
 
-fn rejected(
+pub(super) fn rejected(
     pending: &Pending,
     timestamp: u64,
     transaction_hash: Option<String>,

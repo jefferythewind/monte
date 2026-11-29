@@ -187,6 +187,19 @@ pub(crate) fn others_topics() -> Vec<String> {
     topics
 }
 
+/// The topic-0 values of every order event this decodes. Forwarded requests
+/// land in the forwarder's transactions, which come back only through the
+/// log filter, so a venue whose orders are forwarded needs all of them: its
+/// own request, placement, change, cancel, and error logs, and the other
+/// accounts' requests and batch ends that bound them.
+pub(crate) fn all_topics() -> Vec<String> {
+    topics()
+        .by_topic
+        .iter()
+        .map(|(topic, _)| topic.clone())
+        .collect()
+}
+
 /// Decode `log` if it is one of the exchange's order events; other logs,
 /// including position and balance updates, are `None`.
 pub(crate) fn decode(log: &ChainLog, exchange: &str) -> Result<Option<PerplEvent>> {

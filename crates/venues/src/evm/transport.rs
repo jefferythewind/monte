@@ -104,6 +104,15 @@ pub trait ChainTransport {
     fn gas_spent(&self) -> GasSpent {
         GasSpent::default()
     }
+    /// The newest block number polling has seen.
+    fn head_block(&self) -> u64 {
+        0
+    }
+    /// The last block polling has loaded: every log up to it has been
+    /// returned.
+    fn loaded_through(&self) -> u64 {
+        0
+    }
 }
 
 /// Private keys are supplied explicitly; this type deliberately has no Debug.
@@ -185,7 +194,11 @@ pub struct RpcTransport {
     rpc: JsonRpc,
     config: RpcTransportConfig,
     fees: GasFees,
-    signer: EvmLocalSigner,
+    /// `None` for a transport that only watches an account (see
+    /// [`RpcTransport::connect_watching`]), which refuses to send.
+    signer: Option<EvmLocalSigner>,
+    /// The account whose transactions this transport sends or watches.
+    address: String,
     sender: SyncSender,
     sent_tx: mpsc::Sender<Sent>,
     sent_rx: mpsc::Receiver<Sent>,
@@ -237,15 +250,52 @@ impl RpcTransport {
         let signer = EvmLocalSigner::from_private_key_hex(&config.private_key_hex)
             .map_err(|_| error("invalid EVM signing key"))?;
         let topics = topics(&signer.address_hex())?;
-        let mut client = Self::unchecked(venue, chain_id, config, signer, contract, topics)?;
+        let mut client = Self::unchecked(venue, chain_id, config, Some(signer), contract, topics)?;
         if client.number("eth_chainId", json!([]))? != chain_id {
             return Err(error(format!("{venue} RPC is not chain {chain_id}")));
         }
         let next_nonce = next_nonce_none_pending(&client.rpc, &client.address(), venue)?;
         client.sender.start_nonces_at(next_nonce);
-        // Start after the startup head. Replaying older events could collide
-        // with order identifiers this run hands out, even though those old
-        // orders are now closed.
+        client.start_reading()?;
+        Ok(client)
+    }
+
+    /// A transport that holds no key: it reads the chain and polls the
+    /// contract's logs for account `address` exactly as [`Self::connect`]
+    /// does, and refuses every send. For a venue whose orders another party
+    /// submits on chain (Perpl's order forwarding).
+    pub(crate) fn connect_watching(
+        venue: &'static str,
+        chain_id: u64,
+        rpc_url: String,
+        fees: FeeCaps,
+        contract: String,
+        address: &str,
+        topics: impl FnOnce(&str) -> Result<LogTopics>,
+    ) -> Result<Self> {
+        parse_contract_address(&contract).map_err(|e| error(format!("{venue}: {e}")))?;
+        let address = format!("0x{}", hex::encode(parse_contract_address(address)?));
+        let topics = topics(&address)?;
+        let config = RpcTransportConfig {
+            rpc_url,
+            private_key_hex: String::new(),
+            fees,
+            pending_timeout: MAX_SEND_DURATION + Duration::from_secs(1),
+        };
+        let mut client = Self::unchecked(venue, chain_id, config, None, contract, topics)?;
+        client.address = address;
+        if client.number("eth_chainId", json!([]))? != chain_id {
+            return Err(error(format!("{venue} RPC is not chain {chain_id}")));
+        }
+        client.start_reading()?;
+        Ok(client)
+    }
+
+    /// Start reading events after the current head. Replaying older events
+    /// could collide with order identifiers this run hands out, even though
+    /// those old orders are now closed.
+    fn start_reading(&mut self) -> Result<()> {
+        let client = self;
         let block = client.number("eth_blockNumber", json!([]))?;
         let header = client.rpc(
             "eth_getBlockByNumber",
@@ -256,7 +306,7 @@ impl RpcTransport {
         client.next_block = block
             .checked_add(1)
             .ok_or_else(|| error("block overflow"))?;
-        Ok(client)
+        Ok(())
     }
 
     /// A transport with no startup checks run and no nonce sequence started.
@@ -264,10 +314,13 @@ impl RpcTransport {
         venue: &'static str,
         chain_id: u64,
         config: RpcTransportConfig,
-        signer: EvmLocalSigner,
+        signer: Option<EvmLocalSigner>,
         contract: String,
         topics: LogTopics,
     ) -> Result<Self> {
+        let address = signer
+            .as_ref()
+            .map_or_else(String::new, EvmLocalSigner::address_hex);
         let rpc = JsonRpc::new(config.rpc_url.clone(), Some(RPC_TIMEOUT))?;
         let sender = SyncSender::new(venue, &config.rpc_url, NonceSequence::default())?;
         let (sent_tx, sent_rx) = mpsc::channel();
@@ -278,6 +331,7 @@ impl RpcTransport {
             rpc,
             config,
             signer,
+            address,
             sender,
             sent_tx,
             sent_rx,
@@ -298,7 +352,7 @@ impl RpcTransport {
     }
 
     pub fn address(&self) -> String {
-        self.signer.address_hex()
+        self.address.clone()
     }
 
     /// For the venue's read-only startup checks.
@@ -679,6 +733,12 @@ impl ChainTransport for RpcTransport {
         if let Some(fault) = &self.fault {
             return Err(fault.clone());
         }
+        let Some(signer) = &self.signer else {
+            return Err(error(format!(
+                "{} transport only watches {}; it sends nothing",
+                self.venue, self.address
+            )));
+        };
         let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
         let to = parse_contract_address(&self.contract)?;
         // The sequence is local: a node's pending count can omit a transaction
@@ -697,7 +757,7 @@ impl ChainTransport for RpcTransport {
             value: 0,
             data,
         };
-        let raw = match self.signer.sign_eip1559(&transaction) {
+        let raw = match signer.sign_eip1559(&transaction) {
             Ok(raw) => raw,
             Err(_) => {
                 self.sender.release_nonce(nonce);
@@ -780,6 +840,14 @@ impl ChainTransport for RpcTransport {
 
     fn gas_spent(&self) -> GasSpent {
         self.gas_spent.clone()
+    }
+
+    fn head_block(&self) -> u64 {
+        self.head
+    }
+
+    fn loaded_through(&self) -> u64 {
+        self.next_block.saturating_sub(1)
     }
 }
 

@@ -28,7 +28,7 @@ fn client(url: String) -> RpcTransport {
         "Test",
         MONAD_CHAIN_ID,
         config,
-        signer,
+        Some(signer),
         CONTRACT.into(),
         topics,
     )
@@ -524,7 +524,12 @@ fn first_send_hash(data: Vec<u8>, gas_limit: u64) -> String {
         data,
     };
     SignedTransaction::new(
-        client.signer.sign_eip1559(&transaction).unwrap(),
+        client
+            .signer
+            .as_ref()
+            .unwrap()
+            .sign_eip1559(&transaction)
+            .unwrap(),
         0,
         gas_limit,
     )

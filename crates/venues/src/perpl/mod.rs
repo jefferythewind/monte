@@ -7,6 +7,7 @@
 mod abi;
 pub mod definition;
 mod events;
+pub mod forward;
 mod live;
 mod rpc;
 mod venue;
@@ -16,9 +17,13 @@ pub use live::{PerplLiveSettings, PerplLiveVenue, spawn_perpl_live_venue};
 pub use rpc::{PerplMinimumAmounts, PerplRpcConfig, PerplRpcTransport};
 pub use venue::PerplExecutionVenue;
 
+use crate::evm::fees::FeeCaps;
 use crate::evm::transport::{ChainReceipt, ChainTransport};
 use crate::resting_at_startup::cancel_resting_at_startup;
 use algo_mm_execution::{ExecutionError, RejectReason};
+use forward::startup::RestingForwardedOrders;
+use forward::{PerplApiConfig, WsForwarder};
+use std::collections::HashSet;
 
 /// The mainnet exchange, an upgradeable proxy.
 pub const DEFAULT_EXCHANGE: &str = "0x34B6552d57a35a1D042CcAe1951BD1C370112a6F";
@@ -59,6 +64,75 @@ impl PerplExecutionVenue<PerplRpcTransport> {
         )?;
         rpc::check_unlocked(&transport, &exchange)?;
         Self::new(transport, params, exchange, account_id, leverage_hdths)
+    }
+
+    /// Build a venue whose orders Perpl forwards (see [`forward`]): signs in
+    /// to the API, refuses an account that is not `account_address`'s or does
+    /// not allow forwarding, cancels the orders it already rests on this
+    /// perpetual through the API, and then watches the chain for what its
+    /// requests do. Holds no wallet key and sends no transaction.
+    pub fn from_forwarding(
+        api: PerplApiConfig,
+        rpc_url: String,
+        fees: FeeCaps,
+        exchange: String,
+        account_address: &str,
+        params: PerplMarketParams,
+        leverage_hdths: u128,
+        ttl_blocks: u64,
+    ) -> Result<Self> {
+        let (mut forwarder, snapshot) = WsForwarder::connect(&api).map_err(error)?;
+        let owner = account_address.to_ascii_lowercase();
+        if snapshot.address != owner {
+            return Err(error(format!(
+                "the Perpl API key is enrolled for {}, not venue.account_address {owner}",
+                snapshot.address
+            )));
+        }
+        if !snapshot.forwarding {
+            return Err(error(format!(
+                "Perpl account {} does not allow order forwarding; call \
+                 allowOrderForwarding(true) on the exchange from {owner} once",
+                snapshot.account_id
+            )));
+        }
+        let mut next_rq = forward::startup::first_request_id(snapshot.last_forwarded);
+        let first_rq = next_rq;
+        cancel_resting_at_startup(
+            &mut RestingForwardedOrders {
+                api: &api,
+                forwarder: &mut forwarder,
+                account: snapshot.account_id,
+                perp_id: params.perp_id,
+                leverage_hdths,
+                ttl_blocks,
+                next_rq: &mut next_rq,
+            },
+            "Perpl",
+        )?;
+        // Read the chain only after the startup cancels: their logs are not
+        // this venue's, and are ignored by request ID should a slow node show
+        // them later.
+        let (transport, account_id) =
+            rpc::connect_watching(rpc_url, fees, &exchange, &owner, &params)?;
+        if account_id != snapshot.account_id {
+            return Err(error(format!(
+                "Perpl's API names account {} for {owner}, the exchange {account_id}",
+                snapshot.account_id
+            )));
+        }
+        rpc::check_unlocked(&transport, &exchange)?;
+        let startup: HashSet<u64> = (first_rq..next_rq).collect();
+        let forwarding = venue::Forwarding::new(
+            Box::new(forwarder),
+            ttl_blocks,
+            snapshot.last_forwarded,
+            startup,
+        );
+        Ok(
+            Self::new(transport, params, exchange, account_id, leverage_hdths)?
+                .with_forwarding(forwarding, next_rq),
+        )
     }
 }
 

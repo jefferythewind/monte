@@ -5,7 +5,7 @@ use super::definition::{
     ChainPerpetual, EXCHANGE_INFO_COLLATERAL_DECIMALS, GET_EXCHANGE_INFO, GET_PERPETUAL_INFO,
     PAUSED, decode_perpetual_info,
 };
-use super::events::others_topics;
+use super::events::{all_topics, others_topics};
 use super::{PerplCall, PerplMarketParams, Result, error};
 use crate::evm::abi::{address_word, encode_call, function_selector, uint_word};
 use crate::evm::fees::FeeCaps;
@@ -203,6 +203,42 @@ pub(super) fn connect(
         exchange_address.clone(),
         |_| Ok(log_topics()),
     )?;
+    let account_id = check_market_and_account(&transport, &exchange_address, params)?;
+    Ok((transport, account_id))
+}
+
+/// A transport that watches `owner`'s account and sends nothing, for orders
+/// Perpl's forwarder submits, after the same checks as [`connect`]. Returns
+/// the transport and the account's ID.
+pub(super) fn connect_watching(
+    rpc_url: String,
+    fees: FeeCaps,
+    exchange_address: &str,
+    owner: &str,
+    params: &PerplMarketParams,
+) -> Result<(PerplRpcTransport, u64)> {
+    params.validate()?;
+    let transport = RpcTransport::connect_watching(
+        "Perpl",
+        MONAD_CHAIN_ID,
+        rpc_url,
+        fees,
+        exchange_address.to_owned(),
+        owner,
+        |_| Ok(forwarded_log_topics()),
+    )?;
+    let account_id = check_market_and_account(&transport, exchange_address, params)?;
+    Ok((transport, account_id))
+}
+
+/// Check the perpetual's units against `params` and the transport's
+/// account, returning the account's ID.
+fn check_market_and_account(
+    transport: &RpcTransport,
+    exchange_address: &str,
+    params: &PerplMarketParams,
+) -> Result<u64> {
+    let exchange_address = exchange_address.to_owned();
     let perpetual = read_perpetual(transport.json_rpc(), &exchange_address, params.perp_id)?;
     if perpetual.price_decimals != params.price_decimals
         || perpetual.lot_decimals != params.lot_decimals
@@ -229,7 +265,7 @@ pub(super) fn connect(
     if account.frozen {
         return Err(error(format!("Perpl account {} is frozen", account.id)));
     }
-    Ok((transport, account.id))
+    Ok(account.id)
 }
 
 /// Refuse an account whose collateral is still locked once its orders are
@@ -383,6 +419,12 @@ fn decode_order_locks(data: &[u8]) -> Result<Vec<(u64, u128)>> {
 /// out its own account's.
 fn log_topics() -> LogTopics {
     LogTopics(vec![others_topics()])
+}
+
+/// For a venue whose orders are forwarded: every order event, since its own
+/// requests arrive only through the filter (see [`all_topics`]).
+fn forwarded_log_topics() -> LogTopics {
+    LogTopics(vec![all_topics()])
 }
 
 #[cfg(test)]
@@ -556,6 +598,33 @@ mod tests {
         })
         .unwrap_err();
         assert!(error.message().contains("on perpetual 10"), "{error:?}");
+    }
+
+    /// A forwarded request lands in the forwarder's transaction, which comes
+    /// back only through the log filter: the filter must let through the
+    /// request and everything that says what it did.
+    #[test]
+    fn a_forwarded_venue_filters_for_every_order_event() {
+        use crate::evm::abi::event_topic_hex;
+        let LogTopics(filter) = forwarded_log_topics();
+        for signature in [
+            "OrderRequest(uint256,uint256,uint256,uint256,uint8,uint256,uint256,uint256,bool,bool,bool,uint256,uint256,uint256,uint256,uint256,uint256)",
+            "OrderRequestV2(uint256,uint256,uint256,uint256,uint8,uint256,uint256,uint256,bool,bool,bool,uint256,uint256,uint256,uint256,uint256,uint256,bytes)",
+            "OrderPlaced(uint256,uint256,uint256,int256,uint256)",
+            "OrderChanged(uint256,uint256,uint256,uint256,uint256,uint256)",
+            "OrderCancelled(uint256,int256,uint256)",
+            "OrderBatchCompleted(uint256)",
+            "OrderPostFailed(uint256)",
+        ] {
+            assert!(
+                filter[0].contains(&event_topic_hex(signature)),
+                "{signature}"
+            );
+        }
+        // A direct venue gets its own transactions whole, so it filters for
+        // others' fills and removals only.
+        let LogTopics(direct) = log_topics();
+        assert!(!direct[0].contains(&event_topic_hex("OrderBatchCompleted(uint256)")));
     }
 
     /// An order that filled or was cancelled between the lock read and its

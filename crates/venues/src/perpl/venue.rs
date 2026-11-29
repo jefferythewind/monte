@@ -1,3 +1,4 @@
+mod forwarding;
 mod reconcile;
 use super::{
     ChainReceipt, ChainTransport, PerplCall, PerplMarketParams, Result, error, invalid_order,
@@ -8,6 +9,7 @@ use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
     ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
 };
+pub(super) use forwarding::Forwarding;
 use reconcile::apply;
 use std::collections::{BTreeMap, HashMap};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -40,8 +42,14 @@ pub(super) enum Action {
 pub(super) struct Pending {
     id: InternalOrderId,
     action: Action,
-    /// The request's `orderDescId`, which its log echoes.
+    /// The request's `orderDescId`, which its log echoes: for a forwarded
+    /// request, its request ID (0 until it is sent).
     desc_id: u64,
+    call: PerplCall,
+    /// The last block a forwarded request may execute in.
+    last_block: Option<u64>,
+    /// A forwarded request already resent once under a new request ID.
+    retried: bool,
 }
 
 #[derive(Clone, Default)]
@@ -81,6 +89,9 @@ pub struct PerplExecutionVenue<T> {
     health: Option<ExecutionError>,
     /// Send times not yet taken, keyed by the order each action is for.
     timings: Vec<TimedActionLifecycle>,
+    /// Requests go through Perpl's order forwarding rather than this
+    /// account's own transactions.
+    forwarding: Option<Box<Forwarding>>,
 }
 
 impl<T: ChainTransport> PerplExecutionVenue<T> {
@@ -111,6 +122,7 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             next_desc_id,
             health: None,
             timings: Vec::new(),
+            forwarding: None,
         })
     }
     pub fn transport(&self) -> &T {
@@ -182,11 +194,16 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         if self.health.is_some() {
             return Ok(Vec::new());
         }
+        // Refusals before the chain, and the API's order IDs, first: a
+        // request the API refused never lands.
+        let mut events = self.apply_forward_reports();
+        if self.health.is_some() {
+            return Ok(events);
+        }
         let receipts = self.transport.poll()?;
         // Before the receipts are applied: applying one forgets which order
         // its transaction was for.
         self.collect_timings();
-        let mut events = Vec::new();
         for receipt in receipts {
             let mut staged = self.state.clone();
             match apply(&mut staged, &self.context(), receipt) {
@@ -199,6 +216,9 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
                     break;
                 }
             }
+        }
+        if self.health.is_none() {
+            events.extend(self.settle_forwarded());
         }
         Ok(events)
     }
@@ -220,6 +240,16 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
     }
 
     fn send(&mut self, id: InternalOrderId, action: Action, call: PerplCall) -> Result<()> {
+        if self.forwarding.is_some() {
+            return self.forward(Pending {
+                id,
+                action,
+                desc_id: 0,
+                call,
+                last_block: None,
+                retried: false,
+            });
+        }
         let desc_id = self.next_desc_id;
         let data = call.encode(self.params.perp_id, desc_id, self.leverage_hdths);
         // A send that fails (fetching the nonce, signing) leaves nothing on
@@ -234,6 +264,9 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             id,
             action,
             desc_id,
+            call,
+            last_block: None,
+            retried: false,
         };
         if self.state.pending.insert(hash, pending).is_some() {
             self.health = Some(error("duplicate Perpl transaction hash"));
@@ -381,6 +414,9 @@ impl<T: ChainTransport> ExecutionVenue for PerplExecutionVenue<T> {
         if self.health.is_none() {
             self.health = self.transport.fault();
         }
+        if self.health.is_none() {
+            self.health = self.forwarding.as_ref().and_then(|f| f.fault());
+        }
         self.health.clone().map_or(Ok(()), Err)
     }
 }
@@ -388,10 +424,17 @@ impl<T: ChainTransport> ExecutionVenue for PerplExecutionVenue<T> {
 /// What reconciling a receipt needs from the venue besides its state.
 impl<T> PerplExecutionVenue<T> {
     fn context(&self) -> reconcile::Context<'_> {
+        static NONE: std::sync::OnceLock<std::collections::HashSet<u64>> =
+            std::sync::OnceLock::new();
         reconcile::Context {
             params: &self.params,
             exchange: &self.exchange,
             account_id: self.account_id,
+            forwarded: self.forwarding.is_some(),
+            startup_desc_ids: self.forwarding.as_ref().map_or_else(
+                || NONE.get_or_init(Default::default),
+                |f| f.startup_desc_ids(),
+            ),
         }
     }
 }

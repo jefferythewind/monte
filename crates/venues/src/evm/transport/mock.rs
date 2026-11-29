@@ -16,6 +16,10 @@ pub(crate) struct Mock {
     /// One per send, its call start time the send's position.
     pub(crate) timings: Vec<(String, ActionLifecycleTimestamps)>,
     pub(crate) waker: Option<SendWaker>,
+    /// What [`ChainTransport::head_block`] and
+    /// [`ChainTransport::loaded_through`] report.
+    pub(crate) head: u64,
+    pub(crate) loaded: u64,
 }
 
 impl ChainTransport for Mock {
@@ -44,6 +48,12 @@ impl ChainTransport for Mock {
     }
     fn on_send_done(&mut self, waker: SendWaker) {
         self.waker = Some(waker);
+    }
+    fn head_block(&self) -> u64 {
+        self.head
+    }
+    fn loaded_through(&self) -> u64 {
+        self.loaded
     }
 }
 
