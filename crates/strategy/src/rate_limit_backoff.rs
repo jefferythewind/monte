@@ -139,8 +139,6 @@ impl VenueBackoff {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RateLimitBackoff {
     venues: BTreeMap<String, VenueBackoff>,
-    /// Set once the strategy has been stopped, so it is stopped only once.
-    stopped: bool,
     /// When an order event released something, so a cycle that evaluates
     /// every Actor runs right away: an order event's cycle evaluates only the
     /// order's Actor.
@@ -149,12 +147,16 @@ pub(crate) struct RateLimitBackoff {
 
 impl RateLimitBackoff {
     /// Count a rate-limit refusal among the applied order events. Returns why
-    /// the strategy stops, if this refusal comes after the last step.
+    /// the strategy stops, if this refusal comes after the last step and the
+    /// strategy is not `already_stopped`. That is read from the strategy's
+    /// mode rather than kept here, so a strategy an operator sets back to
+    /// `Normal` stops again.
     pub fn record_event(
         &mut self,
         event: &OrderEvent,
         order: &LiveOrder,
         now: Timestamp,
+        already_stopped: bool,
     ) -> Option<String> {
         let (kind, reason) = match event {
             OrderEvent::Rejected {
@@ -184,9 +186,8 @@ impl RateLimitBackoff {
         };
         match backoff.refuse(kind, now) {
             Refusal::AlreadyWaiting | Refusal::Wait => None,
-            Refusal::Stop if self.stopped => None,
+            Refusal::Stop if already_stopped => None,
             Refusal::Stop => {
-                self.stopped = true;
                 // An order event's cycle evaluates only that order's Actor;
                 // every Actor has to see `Stopped` mode and cancel now.
                 self.release_due_ns = Some(now);

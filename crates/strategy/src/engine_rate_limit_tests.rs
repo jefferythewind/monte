@@ -227,6 +227,29 @@ fn refusals_past_the_last_mute_stop_the_strategy() {
     );
 }
 
+/// An operator can set a strategy the backoff stopped back to `Normal`; if the
+/// venue then refuses through every mute again, the strategy stops again.
+#[test]
+fn a_strategy_set_back_to_normal_stops_again() {
+    let mut engine = engine();
+    let mut now = T0;
+    for _ in 0..2 {
+        for wait_s in [1, 2, 4, 8, 16] {
+            refuse_submit(&mut engine, Side::Sell, 101.0, now);
+            assert_ne!(engine.strategy.state.mode, StrategyMode::Stopped);
+            now += wait_s * SECOND;
+        }
+        refuse_submit(&mut engine, Side::Sell, 101.0, now);
+        assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+        engine
+            .strategy
+            .state
+            .set_mode(StrategyMode::Normal, "set by control command");
+        // Quiet for twice the last mute, so the venue's backoff starts over.
+        now += 2 * 16 * SECOND;
+    }
+}
+
 /// While submits are muted a modify cannot move the order, so the order is
 /// cancelled instead.
 #[test]

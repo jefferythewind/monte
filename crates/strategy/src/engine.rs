@@ -735,10 +735,13 @@ impl StrategyEngine {
                     _ => {}
                 }
             }
-            if let Some(stop_reason) =
-                self.rate_limit_backoff
-                    .record_event(applied_order_event, &order, timestamp)
-            {
+            let already_stopped = self.strategy.state.mode == StrategyMode::Stopped;
+            if let Some(stop_reason) = self.rate_limit_backoff.record_event(
+                applied_order_event,
+                &order,
+                timestamp,
+                already_stopped,
+            ) {
                 self.strategy
                     .state
                     .set_mode(StrategyMode::Stopped, stop_reason);
