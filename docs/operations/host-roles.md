@@ -25,6 +25,7 @@ together: [Live Deployment Design](../architecture/live-deployment-design.md).
 - [A Typical Setup](#a-typical-setup)
 - [Prod Hosts](#prod-hosts)
 - [Colos](#colos)
+  - [Adding a colo](#adding-a-colo)
 - [Research Hosts](#research-hosts)
 - [A Host That Does Both](#a-host-that-does-both)
 - [Build Profiles](#build-profiles)
@@ -103,6 +104,47 @@ that decides where its segments go: `/data/market_data/{colo}` on disk and
   `RemoteHistoricalResearchConfig.from_deployment_files(..., colo="fal")`.
   Fit and simulate on the colo the strategy will trade from, since its
   receive times are the ones the strategy will see.
+
+### Adding a colo
+
+Each colo's prod host uploads straight to object storage and registers its
+segments in the shared segment index, so a new colo needs no relay host
+and no copying between hosts: the bucket and the index are the central
+store, and research fetches every colo from there.
+
+1. **Name the colo.** Add its code to `COLOS` in
+   `src/algo_trading/market_data/colo.py`, then merge and deploy that
+   before any host uses the name: config validation, the migration tool,
+   and the Data Dashboard refuse a colo they do not know. The dashboard has
+   its own list (`COLOS` in `data-dashboard/lib/coverage-core.js`).
+2. **Set up the host** as any prod host
+   ([Set Up a Host](deployment.md#set-up-a-host)), with its own host config
+   and services config, not a copy of another colo's in place:
+   - `"colo"`: the new code.
+   - `recorders`: what this colo records. A venue recorded in two colos is
+     two independent copies, each with its own receive times.
+   - `market_stats_job`: leave it disabled. The stats table has no colo
+     column, so only one colo's job may load it.
+3. **Let it upload.** A host that records but never uploads leaves its
+   segments on its own disk, unregistered and invisible to research. It
+   needs what every uploading host has:
+   - `local_rclone_config_path` in the host config, so the helper installs
+     `/etc/algo-mm/rclone.conf`, and `rclone_remote` and
+     `rclone_config_path` in the services config.
+   - In `/etc/algo-mm/algo-mm.env`, `RCLONE_CONFIG` and
+     `MARKET_DATA_SEGMENTS_DATABASE_URL`, the index every colo shares. The
+     env file template sets the first, but the helper installs it only when
+     the file is missing: a host whose env file predates uploading needs
+     both added by hand.
+4. **Check it end to end.** After the first 15-minute window closes, the
+   index has rows with the new colo and keys under `{colo}/market-data/v1/`,
+   they reach `uploaded`, and the objects are in the bucket. The next
+   morning's manifest export writes `{colo}/catalog/v1/`, after which
+   `RemoteHistoricalResearchConfig.from_deployment_files(..., colo=...)`
+   can fetch it.
+
+A host that already recorded before it had a colo moves into its tree with
+[Moving a host into its colo](deployment.md#moving-a-host-into-its-colo).
 
 ## Research Hosts
 
