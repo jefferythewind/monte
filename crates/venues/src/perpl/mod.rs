@@ -19,11 +19,16 @@ pub use venue::PerplExecutionVenue;
 
 use crate::evm::fees::FeeCaps;
 use crate::evm::transport::{ChainReceipt, ChainTransport};
-use crate::resting_at_startup::cancel_resting_at_startup;
+use crate::resting_at_startup::{cancel_resting, cancel_resting_at_startup};
 use algo_mm_execution::{ExecutionError, RejectReason};
 use forward::startup::RestingForwardedOrders;
 use forward::{PerplApiConfig, WsForwarder};
 use std::collections::HashSet;
+
+/// How long a forwarded venue's sweep after a fatal error waits for its
+/// requests in flight to pass their last block: a request lives
+/// `order_ttl_blocks` (20) blocks, about 8 s.
+const FATAL_SWEEP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The mainnet exchange, an upgradeable proxy.
 pub const DEFAULT_EXCHANGE: &str = "0x34B6552d57a35a1D042CcAe1951BD1C370112a6F";
@@ -63,7 +68,26 @@ impl PerplExecutionVenue<PerplRpcTransport> {
             "Perpl",
         )?;
         rpc::check_unlocked(&transport, &exchange)?;
-        Self::new(transport, params, exchange, account_id, leverage_hdths)
+        let perp_id = params.perp_id;
+        Ok(
+            Self::new(transport, params, exchange, account_id, leverage_hdths)?.with_fatal_sweep(
+                Box::new(move |venue| {
+                    // This account's own transactions: the cancels take later
+                    // nonces than any request still in flight, so they land
+                    // after it.
+                    cancel_resting(
+                        &mut rpc::RestingPerplOrders {
+                            transport: venue.transport_mut(),
+                            perp_id,
+                            account_id,
+                            leverage_hdths,
+                        },
+                        "Perpl",
+                        "fatal error",
+                    )
+                }),
+            ),
+        )
     }
 
     /// Build a venue whose orders Perpl forwards (see [`forward`]): signs in
@@ -129,9 +153,30 @@ impl PerplExecutionVenue<PerplRpcTransport> {
             snapshot.last_forwarded,
             startup,
         );
+        let perp_id = params.perp_id;
         Ok(
             Self::new(transport, params, exchange, account_id, leverage_hdths)?
-                .with_forwarding(forwarding, next_rq),
+                .with_forwarding(forwarding, next_rq)
+                .with_fatal_sweep(Box::new(move |venue| {
+                    // The forwarder orders nothing between requests: wait
+                    // until none still in flight can land after the cancels.
+                    venue.wait_out_forwarded(FATAL_SWEEP_WAIT);
+                    let (next_rq, forwarder) =
+                        venue.next_rq_and_forwarder().expect("a forwarded venue");
+                    cancel_resting(
+                        &mut RestingForwardedOrders {
+                            api: &api,
+                            forwarder,
+                            account: account_id,
+                            perp_id,
+                            leverage_hdths,
+                            ttl_blocks,
+                            next_rq,
+                        },
+                        "Perpl",
+                        "fatal error",
+                    )
+                })),
         )
     }
 }

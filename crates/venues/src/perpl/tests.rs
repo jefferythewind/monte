@@ -930,3 +930,54 @@ fn the_live_venue_sends_on_its_worker_and_reports_receipts() {
         "{events:?}"
     );
 }
+
+/// A fatal error sweeps the account's resting orders once, on the worker:
+/// the strategy sends the venue nothing more, so nothing else would.
+#[test]
+fn a_fatal_error_sweeps_the_resting_orders_once() {
+    use crate::evm::transport::mock::Shared;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    let transport = Shared::default();
+    let sweeps = Arc::new(AtomicUsize::new(0));
+    let counted = sweeps.clone();
+    let venue = PerplExecutionVenue::new(
+        transport.clone(),
+        params(),
+        DEFAULT_EXCHANGE.into(),
+        ACCOUNT,
+        LEVERAGE,
+    )
+    .unwrap()
+    .with_fatal_sweep(Box::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(2)
+    }));
+    let mut live = spawn_perpl_live_venue(
+        venue,
+        PerplLiveSettings {
+            poll_interval: Duration::from_millis(5),
+            max_consecutive_poll_failures: 3,
+        },
+    )
+    .unwrap();
+    // A request from this account the venue never sent is fatal.
+    transport.0.lock().unwrap().receipts.push_back(receipt(
+        1,
+        vec![request_log(ACCOUNT, 77, 0, 0, PRICE, LOT, 0)],
+    ));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while live.check_health().is_ok() {
+        assert!(Instant::now() < deadline, "the venue stayed healthy");
+        live.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    while sweeps.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "no sweep");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(sweeps.load(Ordering::SeqCst), 1);
+}

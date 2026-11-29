@@ -142,8 +142,12 @@ removal on the exchange and keeps this account's.
   - A change that lands that way would move the later order, which the venue
     cannot report, so it stops the strategy.
 - **Once unhealthy, the venue refuses every request**, including shutdown
-  cancels, so a fatal error can leave orders resting. The next start cancels
-  them; check the account if the strategy stays down.
+  cancels. Instead it sweeps the account at once, as startup does: it reads
+  what the account rests on the perpetual, cancels it, and confirms none is
+  left (`Perpl swept its resting orders after its fatal error`). In forwarded
+  mode it first waits, up to 30 s, until every request in flight is past its
+  last block, so none lands after the cancels. A sweep that fails is logged
+  (`could not sweep its resting orders`); then check the account by hand.
 
 ## Forwarded Order Entry
 

@@ -58,4 +58,8 @@ impl<T: ChainTransport> PolledVenue for PerplExecutionVenue<T> {
     fn gas_spent(&self) -> GasSpent {
         self.transport().gas_spent()
     }
+
+    fn sweep_after_fatal(&mut self) -> Result<Option<usize>, ExecutionError> {
+        PerplExecutionVenue::sweep_after_fatal(self)
+    }
 }

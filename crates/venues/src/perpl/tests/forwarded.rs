@@ -602,3 +602,21 @@ fn a_failed_request_is_forgotten_once_its_last_block_is_loaded() {
     let error = venue.check_health().unwrap_err();
     assert!(error.message().contains("not forwarded"), "{error}");
 }
+
+/// A sweep after a fatal error waits out the requests still in flight, so
+/// none lands after its cancels; with none, it does not wait.
+#[test]
+fn the_fatal_sweep_waits_out_requests_in_flight() {
+    use std::time::{Duration, Instant};
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    let started = Instant::now();
+    venue.wait_out_forwarded(Duration::from_millis(200));
+    assert!(started.elapsed() < Duration::from_millis(100));
+
+    // The fake API's head never passes the request's last block.
+    venue.submit(submit(Side::Buy)).unwrap();
+    assert!(fake.last().last_block > HEAD);
+    let started = Instant::now();
+    venue.wait_out_forwarded(Duration::from_millis(200));
+    assert!(started.elapsed() >= Duration::from_millis(200));
+}

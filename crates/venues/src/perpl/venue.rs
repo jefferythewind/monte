@@ -97,7 +97,15 @@ pub struct PerplExecutionVenue<T> {
     /// Requests go through Perpl's order forwarding rather than this
     /// account's own transactions.
     forwarding: Option<Box<Forwarding>>,
+    /// Cancels whatever the account rests on the perpetual, once, after a
+    /// fatal error (see [`Self::sweep_after_fatal`]).
+    fatal_sweep: Option<FatalSweep<T>>,
 }
+
+/// How a venue cancels the account's resting orders after a fatal error:
+/// the startup cancels, through its own transactions or the forwarder.
+pub(super) type FatalSweep<T> =
+    Box<dyn FnOnce(&mut PerplExecutionVenue<T>) -> Result<usize> + Send>;
 
 impl<T: ChainTransport> PerplExecutionVenue<T> {
     /// `account_id` is the exchange account the transport's signer owns;
@@ -128,7 +136,27 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             health: None,
             timings: Vec::new(),
             forwarding: None,
+            fatal_sweep: None,
         })
+    }
+
+    /// Cancel the account's resting orders with `sweep` after a fatal error.
+    pub(super) fn with_fatal_sweep(mut self, sweep: FatalSweep<T>) -> Self {
+        self.fatal_sweep = Some(sweep);
+        self
+    }
+
+    /// After a fatal error, cancel whatever the account rests on the
+    /// perpetual and confirm none is left, as startup does. The venue's own
+    /// state cannot be trusted by then, so this reads the account rather than
+    /// cancelling the orders it knows of; that also takes a change or
+    /// placement that landed after the error. Runs once; `None` when the
+    /// venue has no sweep or has already run it.
+    pub fn sweep_after_fatal(&mut self) -> Result<Option<usize>> {
+        let Some(sweep) = self.fatal_sweep.take() else {
+            return Ok(None);
+        };
+        sweep(self).map(Some)
     }
     pub fn transport(&self) -> &T {
         &self.transport

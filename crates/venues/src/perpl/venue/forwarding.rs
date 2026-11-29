@@ -103,6 +103,37 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         self.forwarding.as_deref_mut()
     }
 
+    /// The next request ID, and the forwarder, for cancels sent outside the
+    /// venue's own tracking.
+    pub(in crate::perpl) fn next_rq_and_forwarder(
+        &mut self,
+    ) -> Option<(&mut u64, &mut dyn OrderForwarder)> {
+        let forwarding = self.forwarding.as_deref_mut()?;
+        Some((&mut self.next_desc_id, forwarding.forwarder.as_mut()))
+    }
+
+    /// Wait, up to `limit`, until the API's head is past the last block of
+    /// every request still in flight, so none can land after what follows.
+    pub(in crate::perpl) fn wait_out_forwarded(&self, limit: Duration) {
+        let Some(forwarding) = self.forwarding.as_ref() else {
+            return;
+        };
+        let Some(last) = self
+            .state
+            .pending
+            .values()
+            .chain(self.state.refused.values())
+            .filter_map(|pending| pending.last_block)
+            .max()
+        else {
+            return;
+        };
+        let deadline = Instant::now() + limit;
+        while forwarding.forwarder.head_block() <= last && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     /// Forward `pending` now, or hold it until the API reports the ID of the
     /// order it names.
     pub(super) fn forward(&mut self, pending: Pending) -> Result<()> {

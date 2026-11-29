@@ -74,6 +74,13 @@ pub trait PolledVenue: ExecutionVenue {
     fn read_off_thread(&mut self) -> Result<(), ExecutionError>;
     /// What the venue's sends have spent on gas so far.
     fn gas_spent(&self) -> GasSpent;
+    /// After a fatal error, cancel whatever the account still rests in the
+    /// market, as startup does, so nothing is left on the book while the
+    /// strategy stops. Returns how many cancels it sent; `None` for a venue
+    /// with no sweep, which leaves its orders to the next start.
+    fn sweep_after_fatal(&mut self) -> Result<Option<usize>, ExecutionError> {
+        Ok(None)
+    }
 }
 
 /// Start `venue` on a worker thread named `thread_name`; `name` labels its
@@ -164,6 +171,25 @@ impl<V: PolledVenue> Worker<V> {
         }
     }
 
+    /// Latch the venue unhealthy, then sweep the account's resting orders.
+    /// The strategy no longer sends this venue anything, so nothing else
+    /// would cancel them.
+    fn stop(&mut self, fatal: ExecutionError) {
+        self.output.stop(fatal);
+        match self.venue.sweep_after_fatal() {
+            Ok(None) => {}
+            Ok(Some(cancels)) => eprintln!(
+                "{} swept its resting orders after its fatal error ({cancels} cancels)",
+                self.name
+            ),
+            Err(error) => eprintln!(
+                "{} could not sweep its resting orders after its fatal error ({error}); \
+                 check the account by hand",
+                self.name
+            ),
+        }
+    }
+
     fn report_timings(&mut self) {
         for timed in self.venue.take_action_timings() {
             self.output.time(timed.internal_order_id, timed.timing);
@@ -209,7 +235,7 @@ impl<V: PolledVenue> Worker<V> {
             return;
         };
         if let Err(fatal) = self.venue.check_health() {
-            self.output.stop(fatal);
+            self.stop(fatal);
         } else {
             self.output
                 .emit_all(command.rejected(now_timestamp_ns(), reason.reject_reason()));
@@ -240,7 +266,7 @@ impl<V: PolledVenue> Worker<V> {
                     self.poll_failures
                 );
                 if self.poll_failures >= self.settings.max_consecutive_poll_failures {
-                    self.output.stop(ExecutionError::new(format!(
+                    self.stop(ExecutionError::new(format!(
                         "{} polling failed {} times in a row: {failure}",
                         self.name, self.poll_failures
                     )));
@@ -249,7 +275,7 @@ impl<V: PolledVenue> Worker<V> {
             }
         }
         if let Err(fatal) = self.venue.check_health() {
-            self.output.stop(fatal);
+            self.stop(fatal);
         }
     }
 }
