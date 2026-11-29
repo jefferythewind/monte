@@ -18,6 +18,7 @@ commit messages. Use these terms; do not introduce synonyms.
 - [Strategies And Actors](#strategies-and-actors)
 - [Strategy Status](#strategy-status)
 - [Orders](#orders)
+- [Hosts](#hosts)
 - [Tools And UIs](#tools-and-uis)
 - [Tests](#tests)
 - [Naming Conventions](#naming-conventions)
@@ -81,7 +82,7 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Colo**: a location an installation runs servers in, such as a data
   center or cloud region, named by a short abbreviation (ideally three
   letters, such as `fal` for Falkenstein or `tok` for Tokyo) listed in the
-  installation's `deploy/colos.csv`. Each colo's recordings are a separate
+  control repo's `deploy/colos.csv`. Each colo's recordings are a separate
   copy, under its own trees:
   `{colo}/market-data/v1/` and `{colo}/catalog/v1/` in object storage,
   `/data/market_data/{colo}` and `/data/algo-mm-catalog/{colo}` on disk. Every
@@ -162,8 +163,8 @@ commit messages. Use these terms; do not introduce synonyms.
   - Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
     when it holds the canonical symbol.
 - **Recorded instruments**: the instruments one recorder records on one host:
-  the `instruments` key of its entry in the host's git-ignored services
-  config (`deploy/hosts/<host>/production-services.json`), which reaches the recorder as a JSON file
+  the `instruments` key of its entry in the host's services config, in the
+  control repo (`deploy/hosts/<host>/production-services.json`), which reaches the recorder as a JSON file
   that `MARKET_DATA_RECORDED_INSTRUMENTS` points at. Native IDs, in each venue's
   own entry shape (Hyperliquid coins; Binance and Bybit categories and symbols;
   OKX instrument IDs; market addresses on Kuru and KURU2), never instrument IDs.
@@ -384,6 +385,22 @@ telemetry, and accepting control commands, but not trading.
   not withdraw. It is the strategy's `STRATEGY_PRIVATE_KEY`, and
   `account_address` names the account. Hyperliquid's own term.
   - Replaces: agent wallet.
+
+## Hosts
+
+- **Prod host**: a server that records market data and runs strategies, one
+  per colo.
+- **Research host**: a server that runs signal sampling and strategy
+  simulation jobs over the archive, and no services.
+- **Control host**: a machine you work from, such as your laptop or a
+  sandbox. With a clone of the control repo, it deploys the other hosts and
+  sends them research jobs. There can be several; each must be configured as
+  in `docs/operations/host-roles.md`.
+- **Control repo**: an installation's private configuration repo, separate
+  from `algo-trading`: its colos (`deploy/colos.csv`), each host's configs
+  (`deploy/hosts/<host>/`), and its prod strategies (`prod/`).
+  `ALGO_CONTROL_REPO` names a control host's clone; start one from
+  `control-repo-example/`.
 
 ## Tools And UIs
 

@@ -1,8 +1,10 @@
 # Host Roles
 
-- **There are two kinds of host:** prod hosts record market data and trade,
-  and research hosts run signal sampling and strategy simulation over the
-  archive. One host can do both.
+- **There are three kinds of host:** prod hosts record market data and
+  trade, research hosts run signal sampling and strategy simulation over the
+  archive, and control hosts are where you work from: they hold the
+  deployment configs, deploy the other hosts, and send them research jobs.
+  One server can be both a prod host and a research host.
 - **Record each colo on exactly one prod host.** A colo's recordings are a
   single copy under `{colo}/` in object storage, so two hosts recording the
   same markets in one colo would write over each other's segments.
@@ -11,7 +13,7 @@
 - **Everything production runs, and every research job sent to a host, is a
   release build** from `/srv/algo-mm/target/release`. Only tests, and Python
   wrappers left at their default, build `dev`.
-- **Research is driven from your own machine.** Python builds the spec and
+- **Research is driven from a control host.** Python builds the spec and
   sends it to a host, which fetches the archive and replays it with that
   host's release binaries. To replay code that is not deployed there, run in
   your own checkout with `ALGO_MM_CARGO_PROFILE=release`.
@@ -27,6 +29,7 @@ together: [Live Deployment Design](../architecture/live-deployment-design.md).
 - [Colos](#colos)
 - [Research Hosts](#research-hosts)
 - [A Host That Does Both](#a-host-that-does-both)
+- [Control Hosts](#control-hosts)
 - [Build Profiles](#build-profiles)
 - [Running Research](#running-research)
 - [Environment Variables](#environment-variables)
@@ -46,8 +49,8 @@ flowchart LR
     P1 --> DB[(Segment index)]
     P2 --> DB
     Store --> R[Research host]
-    Laptop[Your machine] -->|spec over SSH| R
-    R -->|sample table, simulation outputs| Laptop
+    Control[Control host] -->|spec over SSH| R
+    R -->|sample table, simulation outputs| Control
 ```
 
 - One prod host per colo records that colo's markets, runs the strategies
@@ -55,15 +58,16 @@ flowchart LR
 - One or more research hosts fetch segments from object storage and replay
   them. They run no services, so a heavy replay never competes with
   recording or trading.
-- Your machine builds specs and strategy configs, sends them to a research
-  host, and fits models on the outputs that come back.
+- A control host, such as your laptop or a sandbox, builds specs and
+  strategy configs, sends them to a research host, and fits models on the
+  outputs that come back. It also deploys the other hosts.
 - With few markets and light research, one prod host can also be the
   research host; see [A Host That Does Both](#a-host-that-does-both).
 
 ## Prod Hosts
 
-Set up with a host config and a services config in the host's folder,
-`deploy/hosts/<host>/`; see
+Set up with a host config and a services config in the host's folder in
+the control repo, `deploy/hosts/<host>/`; see
 [Set Up a Host](deployment.md#set-up-a-host).
 
 | Process | What it does | Runs as | Build |
@@ -87,8 +91,10 @@ Set up with a host config and a services config in the host's folder,
 
 ## Colos
 
-A colo is a site that records market data: `fal` (Falkenstein) or `tok`
-(Tokyo). Each prod host's services config names its colo (`"colo"`), and
+A colo is a location you run servers in, named in the control repo's
+`deploy/colos.csv`, such
+as `fal` (Falkenstein) or `tok` (Tokyo). Each prod host's services config
+names its colo (`"colo"`), and
 that decides where its segments go: `/data/market_data/{colo}` on disk and
 `{colo}/market-data/v1/` in object storage. Details:
 [Colos](../architecture/segment-index.md#colos).
@@ -140,6 +146,77 @@ fetch skips any segment already there with the expected hash.
   replaces the binaries production runs. Use your own checkout; see
   [Running Research](#running-research).
 
+## Control Hosts
+
+A control host is a machine you work from: your laptop, or a sandbox such as
+a cloud development VM. It runs no services and keeps no archive. From a
+checkout of this repo it:
+
+- deploys hosts with `scripts/deployment/hosts.py` and
+  `scripts/deployment/ship-release.py`, which plan over SSH from the
+  configs in its control repo;
+- sends research jobs to a research host (or a prod host) over SSH, and
+  fits models on the outputs that come back.
+
+### The control repo
+
+An installation's configuration lives in its control repo, a private git
+repo separate from this one: the colos (`deploy/colos.csv`), each host's
+configs (`deploy/hosts/<host>/`), and the prod strategies (`prod/`; see
+[Tracking Production Strategies](strategy-repo.md)). Start one from this
+repo's [`control-repo-example/`](../../control-repo-example/README.md),
+whose `AGENTS.md` has the rules for changing it.
+
+```text
+deploy/
+  colos.csv
+  rclone.conf                   git-ignored: each control host's own copy
+  hosts/prod-fal/production-host.json, production-services.json
+  hosts/research/research-host.json
+prod/
+  index.json
+  strategies/NNNNN_<name>/strategy.json, runtime.json, changelog.md
+```
+
+Everything there is committed except secrets (`rclone.conf`,
+`secrets.env`, keys), so every deploy and every strategy change has a
+commit.
+
+### Setting one up
+
+There can be several control hosts, such as one sandbox per person or per
+task. Each one works only if it is configured:
+
+| What | Why |
+| --- | --- |
+| A checkout of this repo, Python 3.10 or newer | Every helper and research script runs from it |
+| A clone of the control repo, and `ALGO_CONTROL_REPO` set to it | The helpers read `deploy/colos.csv` from it and refuse configs from anywhere else |
+| `deploy/rclone.conf` in that clone, if a host config names it | It is git-ignored, so each clone needs its own |
+| SSH access by key to each host it deploys or sends jobs to, as the host config's `ssh_user` | Every plan and every research job runs over SSH; research jobs use `BatchMode=yes` by default, so a password prompt fails them |
+| `ALGO_RESEARCH_TARGET_HOST_CONFIG` and `ALGO_RESEARCH_SERVICES_CONFIG`, to run the scripts under `scripts/research/` and `examples/` | They name the host to send jobs to; see below |
+
+The two research variables depend on where jobs run; a relative path is in
+the control repo. The services config gives only the data roots, bucket, and
+repo path, which every host shares, so a research host borrows a prod
+host's:
+
+| Jobs run on | `ALGO_RESEARCH_TARGET_HOST_CONFIG` | `ALGO_RESEARCH_SERVICES_CONFIG` |
+| --- | --- | --- |
+| A research host | `deploy/hosts/research/research-host.json` | A prod host's, such as `deploy/hosts/prod-fal/production-services.json` |
+| A prod host, or a host that does both | `deploy/hosts/prod-fal/production-host.json` | `deploy/hosts/prod-fal/production-services.json` |
+
+- **Deploy only committed, pushed configs, after pulling.** A deploy
+  installs the services config the control host's clone holds. The helpers
+  refuse to execute when a config they read differs from the clone's
+  commit, and the plan names that commit; they cannot tell that a commit is
+  unpushed, or that another clone has a newer one.
+- **Deploy a host from one control host at a time.** Nothing locks a host
+  against two plans, so two at once would interleave their steps on its
+  checkout and services.
+- **A control host needs no `/etc/algo-mm` or market data.** To replay
+  locally instead, fetch data into your own checkout; see
+  [In your own checkout](#in-your-own-checkout).
+
 ## Build Profiles
 
 | Job | Build | Where it comes from |
@@ -158,20 +235,29 @@ fetch skips any segment already there with the expected hash.
 
 ## Running Research
 
-### On a research host, from your machine
+### On a research host, from a control host
 
 The usual path. The host replays with whatever its `target/release` holds.
 
 1. Deploy the code you want to replay to the research host: merge it, then
    run `build-release.sh --pull` there as `algo`. A job replays the host's
    build, not your checkout.
-2. On your machine, keep the research host's git-ignored configs in its
-   folder, such as `deploy/hosts/research/`. Scripts under
-   `scripts/research/` and `examples/` read the folder `ALGO_DEPLOY_DIR`
-   names.
+2. A job reads the research host's host config, such as
+   `deploy/hosts/research/research-host.json` in the control repo, and a
+   services config for the data paths; the research host has none of its
+   own, so use a prod host's. Scripts under `scripts/research/` and
+   `examples/` read the two from `ALGO_RESEARCH_TARGET_HOST_CONFIG` and
+   `ALGO_RESEARCH_SERVICES_CONFIG`, relative to `ALGO_CONTROL_REPO`; see
+   [Control Hosts](#control-hosts):
+
+   ```sh
+   export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/research/research-host.json
+   export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/prod-fal/production-services.json
+   ```
 3. Build the spec in Python and send it:
 
    ```python
+   from algo_trading.deployment.research_files import research_deploy_files
    from algo_trading.signal_sampling.historical_research import (
        RemoteHistoricalResearchClient,
        RemoteHistoricalResearchConfig,
@@ -179,8 +265,7 @@ The usual path. The host replays with whatever its `target/release` holds.
 
    client = RemoteHistoricalResearchClient(
        RemoteHistoricalResearchConfig.from_deployment_files(
-           "deploy/hosts/research/research-host.json",
-           "deploy/hosts/hetzner/production-services.json",
+           *research_deploy_files(),
            colo="fal",
        )
    )
@@ -196,7 +281,7 @@ The usual path. The host replays with whatever its `target/release` holds.
 
 For code the host has not built: a branch, or a change you are trying.
 
-- On your machine with a local copy of the data, or on a research host in a
+- On a control host with a local copy of the data, or on a research host in a
   checkout of your own, never in `/srv/algo-mm`.
 - Set the variables in [Environment Variables](#environment-variables),
   including `ALGO_MM_CARGO_PROFILE=release`; the wrappers build and run that
@@ -211,7 +296,8 @@ For code the host has not built: a branch, or a change you are trying.
 
 A job sent with `RemoteHistoricalResearchClient` needs nothing set on the
 host: the client sets `MARKET_DATA_ROOT` and `RCLONE_CONFIG` in each command.
-In your own checkout:
+The `ALGO_CONTROL_REPO` and `ALGO_RESEARCH_*` variables are set on the
+control host that sends it. In your own checkout:
 
 | Variable | Set it to | Read by |
 | --- | --- | --- |
@@ -220,7 +306,9 @@ In your own checkout:
 | `RCLONE_CONFIG` | `/etc/algo-mm/rclone.conf` on a host, or your own copy | `historical_research.py prefetch`, rclone |
 | `PYTHONPATH` | `src` | Every Python entry point |
 | `SIGNAL_SAMPLING_ROOT` | A directory for outputs, if a spec has no `output_path` | `SignalSampling.run` |
-| `ALGO_DEPLOY_DIR` | A directory with the deploy configs, if not `deploy/` | Scripts under `scripts/research/` |
+| `ALGO_CONTROL_REPO` | Your clone of the control repo, such as `~/git/algo-control` | `hosts.py`, `ship-release.py`, `services.py validate`, research scripts |
+| `ALGO_RESEARCH_TARGET_HOST_CONFIG` | The host config of the host to run jobs on, such as `deploy/hosts/research/research-host.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
+| `ALGO_RESEARCH_SERVICES_CONFIG` | A services config, such as a prod host's `production-services.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
 
 - On a prod host, never point `ALGO_MM_CARGO_PROFILE=release` at
   `/srv/algo-mm`: a wrapper build there replaces production's binaries.

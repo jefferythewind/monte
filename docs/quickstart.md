@@ -13,7 +13,7 @@ markets.
 | Postgres | Managed database | Store the segment index and computed hourly market stats. |
 | Data Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
 | Signal sampling and strategy simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
-| Python research | Your local machine | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
+| Python research | A control host: your laptop or a sandbox | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
 | Strategy process | Prod | Load JSON, subscribe to live market data, and submit orders. |
 | LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
 
@@ -21,8 +21,9 @@ markets.
   the strategy process (`algo_mm_bot`), and LiveViewer are Rust binaries built
   from this repo on prod. Recorders run as systemd services; Binance, Bybit, and OKX get
   one per category (spot and perp).
-- The sample table can come back to your local machine without copying the
-  market-data archive.
+- The sample table can come back to the control host without copying the
+  market-data archive. A control host also deploys the other hosts; see
+  [Control Hosts](operations/host-roles.md#control-hosts).
 - Production uses the exported signal configuration; the Python fitting
   process does not need to stay running.
 - Python service helpers also run on prod, for indexing and scheduled stats.
@@ -139,22 +140,24 @@ the prediction target, and the reference instruments the signals read:
 > Set up persistent market-data recording on prod for KURU2.MONUSDC,
 > COINBASE.MONUSD, KRAKEN.USDCUSD, BYBIT.MONUSDT, OKX.MONUSDT,
 > BINANCE.MONUSDTP, and OKX.MONUSDTP. List each one under its recorder's
-> `instruments` in `deploy/hosts/prod/production-services.json`. Write recordings to
+> `instruments` in my control repo's `deploy/hosts/prod-fal/production-services.json`. Write recordings to
 > `/data/market_data`. Configure the segment spool and the Postgres ingestion
 > timer, including the segment index tables. Verify that finalized segments
 > appear on disk and that their time ranges appear in Postgres. Show me the
 > service names and how to read their logs.
 
-- First name the server's location as a colo: copy `deploy/colos.csv.example`
-  to `deploy/colos.csv` and give it a row, ideally a three-letter
+- First set up a control repo from
+  [`control-repo-example/`](../control-repo-example/README.md) and point
+  `ALGO_CONTROL_REPO` at it. Name the server's location as
+  a colo there: give it a row in `deploy/colos.csv`, ideally a three-letter
   abbreviation such as `fra`, then set that `colo` in the services config.
   See [Set Up a Host](operations/deployment.md#set-up-a-host).
-- Start from `deploy/production-services.json.example` and select the recorders
-  you need: `kuru2`, `coinbase`, `kraken`, `bybit-spot`, `okx-spot`,
-  `binance-perp`, and `okx-perp`. Each recorder's `instruments` lists the
-  instruments it records on this host; set them to the instruments above, since
-  the example's lists are only a starting set. The file is git-ignored, so your
-  choice never shows up as a repo diff. [Deployment](operations/deployment.md)
+- Start from the example's `deploy/hosts/prod-fal/production-services.json`
+  and select the recorders you need: `kuru2`, `coinbase`, `kraken`,
+  `bybit-spot`, `okx-spot`, `binance-perp`, and `okx-perp`. Each recorder's
+  `instruments` lists the instruments it records on this host; set them to the
+  instruments above, since the example's lists are only a starting set. The
+  file is in your control repo, so your choice never shows up as a diff here. [Deployment](operations/deployment.md)
   covers service generation and the separate ingestion and upload jobs.
 - KURU2 has no on-chain book to walk, so a first recording has to start at the
   markets' deployment (`START_BLOCK` 113639000, as in the example services

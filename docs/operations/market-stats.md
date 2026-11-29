@@ -40,7 +40,8 @@ Deploying the job: [Deployment](deployment.md). The page it feeds:
   segments.
 - `scripts/market_data/hourly_market_stats_db.py`: load the generated CSV into
   Postgres or Neon.
-- `market_stats_job` in `deploy/production-services.json.example`: configure
+- `market_stats_job` in a host's services config (example:
+  `control-repo-example/deploy/hosts/prod-fal/production-services.json`): configure
   the generated systemd job and timer.
 - `data-dashboard/stats.html`: dashboard view backed by the stats table.
 

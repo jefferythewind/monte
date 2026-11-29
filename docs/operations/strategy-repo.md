@@ -13,9 +13,13 @@ Two rules are not optional:
 
 ## Principles
 
-- **Keep prod strategies in a separate team repo.** Library, runtime, and test
+- **Keep prod strategies in the control repo.** Library, runtime, and test
   code belongs in `algo-trading`; a strategy's configs, research, and record
-  of what ran belong in the team repo.
+  of what ran belong in the installation's control repo, under `prod/`,
+  beside its deployment configs (see
+  [Control Hosts](host-roles.md#the-control-repo)).
+  This repo's [`control-repo-example/`](../../control-repo-example/README.md)
+  starts one with this layout.
 - **Give each strategy an id.** Use it as `--prod-strategy-id`, in the
   strategy's directory name, and in its `strategy_id`, which names its output
   directory.
@@ -39,7 +43,9 @@ One layout that follows these principles; an illustration, not a template.
 
 ```text
 README.md
+AGENTS.md
 .gitignore
+deploy/                  deployment configs; see Host Roles
 prod/
   index.json
   strategies/

@@ -25,7 +25,8 @@ flags.
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
 | `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
 | `RUST_LOG` | Rust binaries using logging | Optional log filtering. |
-| `ALGO_DEPLOY_DIR` | research/deployment helpers | Override deploy config discovery. |
+| `ALGO_CONTROL_REPO` | deployment helpers, research scripts | Your clone of the control repo, which holds the colos file and each host's configs; see [Control Hosts](../operations/host-roles.md#control-hosts). |
+| `ALGO_RESEARCH_TARGET_HOST_CONFIG`, `ALGO_RESEARCH_SERVICES_CONFIG` | research scripts and examples | The host config of the host to run jobs on and a services config, relative to the control repo; see [Host Roles](../operations/host-roles.md#on-a-research-host-from-a-control-host). |
 
 Cargo is fine while developing. For repeated work, build release binaries once
 and call `target/release/<binary>` directly:

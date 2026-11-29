@@ -54,10 +54,9 @@ recorder finalizes segment
 ## Colos
 
 A colo is a location an installation runs servers in, such as a data center
-or cloud region. Each installation names its own, one row each in the
-git-ignored `deploy/colos.csv` (`colo_abbrev,description`, copied from
-`deploy/colos.csv.example`, which lists `fal` for Falkenstein and `tok`
-for Tokyo). A name is 2 to 16 lowercase letters or digits, starting with a
+or cloud region. Each installation names its own, one row each in its
+control repo's `deploy/colos.csv` (`colo_abbrev,description`;
+`control-repo-example/` lists `fal` for Falkenstein and `tok` for Tokyo). A name is 2 to 16 lowercase letters or digits, starting with a
 letter, ideally three letters. Each colo's recordings are a separate copy of
 every market it records, kept in its own trees:
 
@@ -67,9 +66,9 @@ every market it records, kept in its own trees:
 | A host's disk | `/data/market_data/{colo}/` | `/data/algo-mm-catalog/{colo}/` |
 
 - A host's services config names its colo (`colo`), which the deployment
-  helper and `services.py validate` check against `deploy/colos.csv`. Hosts
-  check only the name's form, since the file stays on the machine that plans
-  the deployment. Its `market_data_root` and `catalog_root` are the bases
+  helper and `services.py validate` check against the control repo's
+  `deploy/colos.csv`. Hosts check only the name's form, since the file stays
+  on the control host. Its `market_data_root` and `catalog_root` are the bases
   the colo's trees are under. Recorders write `MARKET_DATA_ROOT=/data/market_data/{colo}`.
 - The index's `colo` column says whose copy a row is. Upload selects only its
   own colo's rows, since only that host has their files.
