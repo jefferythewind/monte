@@ -79,10 +79,15 @@ provides finality, windows, snapshots, resume, the spool, and the live stream.
   to object storage; see [Segment Index](segment-index.md). The variable is
   required so a misconfigured recorder fails at startup rather than recording
   into a tree nothing registers; `none` opts out, for tests and smoke runs.
-  If the spool refuses an on-chain recorder's event, the recorder renames
-  the published file to `<start>_<end>.avro.unspooled`, which nothing reads
-  as a segment, and stops. Its next start renames the file back and
-  announces it before resuming.
+  A segment under its finalized name has been announced, because restarts
+  find the segments left to announce by name. If the spool refuses an
+  event, the segment keeps a name the recorder's next start picks up:
+  - a rotating recorder keeps the open name `<start>.avro`, and startup
+    recovery finalizes and announces it;
+  - an on-chain recorder, whose files are written under their final name,
+    renames the file to `<start>_<end>.avro.unspooled`, which nothing reads
+    as a segment, and stops; its next start renames the file back and
+    announces it before resuming.
   With segment compaction on, the recorder's spool is the compaction spool:
   the compactor recompresses each segment to the archive zstd level, then
   forwards its event unchanged to the segment spool, so what is registered
