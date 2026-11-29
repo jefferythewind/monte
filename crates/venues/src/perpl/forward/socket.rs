@@ -102,6 +102,7 @@ impl WsForwarder {
                         shared: thread_shared,
                         reports: report_tx,
                         last_sn: None,
+                        awaiting_status: std::collections::VecDeque::new(),
                     };
                     let (socket, snapshot) = match session.sign_in().await {
                         Ok(signed_in) => signed_in,
@@ -168,6 +169,11 @@ struct Session {
     reports: std_mpsc::Sender<ForwardReport>,
     /// The heartbeat sequence; a gap means frames were lost.
     last_sn: Option<u64>,
+    /// The request IDs sent on this connection that have no command status
+    /// (`mt` 3) yet, oldest first. The API answers every `mt` 22 frame with
+    /// one status, in order, carrying neither the request ID nor a
+    /// correlation ID, so its place in this queue says which request it is.
+    awaiting_status: std::collections::VecDeque<u64>,
 }
 
 fn now_ms() -> u64 {
@@ -177,6 +183,40 @@ fn now_ms() -> u64 {
 }
 
 impl Session {
+    /// A command status (`mt` 3): the API's answer to the oldest request on
+    /// this connection without one. Code 0 only means it took the request;
+    /// its outcome comes as an order update. Any other code refused it
+    /// outright, with no order update to follow, so it is failed now rather
+    /// than left to wait out its last execution block. The status is nested:
+    /// `{"mt":3,"sn":..,"status":{"code":400,"error":"last exec block too high"}}`.
+    fn on_command_status(&mut self, message: &Value) {
+        let Some(rq) = self.awaiting_status.pop_front() else {
+            eprintln!("Perpl command status for no request: {message}");
+            return;
+        };
+        let status = &message["status"];
+        let code = status["code"]
+            .as_u64()
+            .or_else(|| message["code"].as_u64())
+            .unwrap_or(0);
+        if code == 0 {
+            return;
+        }
+        let error = status["error"].as_str().unwrap_or_default();
+        eprintln!("Perpl refused request {rq}: {code} {error}");
+        let reason = match code {
+            429 => super::RATE_LIMITED,
+            _ if error.contains("last exec block") => super::COMMAND_REFUSED_LAST_BLOCK,
+            _ => super::COMMAND_REFUSED,
+        };
+        self.report(ForwardReport::Order {
+            rq,
+            oid: 0,
+            status: super::status::FAILED,
+            reason,
+        });
+    }
+
     fn report(&self, report: ForwardReport) {
         let _ = self.reports.send(report);
         self.wake();
@@ -208,6 +248,8 @@ impl Session {
             .sign_in_frame(self.chain_id, now_ms(), &request_nonce()?);
         send_json(&mut socket, &frame).await?;
         self.last_sn = None;
+        // A new connection answers only the requests it is sent.
+        self.awaiting_status.clear();
         let deadline = Instant::now() + SIGN_IN_TIMEOUT;
         let mut snapshot = None;
         let mut heartbeat = false;
@@ -343,10 +385,9 @@ impl Session {
                     };
                     let message: Value = serde_json::from_str(&text)
                         .map_err(|error| format!("Perpl sent invalid JSON ({error}): {text}"))?;
-                    if message["mt"].as_u64() == Some(3) && message["code"].as_u64().is_some_and(|code| code != 0) {
-                        eprintln!("Perpl command status: {message}");
-                    }
-                    if let Some(rq) = rate_limited(&message) {
+                    if message["mt"].as_u64() == Some(3) {
+                        self.on_command_status(&message);
+                    } else if let Some(rq) = rate_limited(&message) {
                         self.report(ForwardReport::Order { rq, oid: 0, status: super::status::FAILED, reason: super::RATE_LIMITED });
                     }
                     self.on_message(&message)?;
@@ -358,6 +399,7 @@ impl Session {
                         // which, and its last block bounds the wait.
                         return Err(format!("send failed: {error}"));
                     }
+                    self.awaiting_status.push_back(order.rq);
                 }
                 _ = ping.tick() => {
                     if last_frame.elapsed() > SILENCE_LIMIT {

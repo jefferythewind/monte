@@ -411,6 +411,78 @@ fn signs_in_sends_requests_and_reports_updates() {
     assert!(forwarder.fault().is_none());
 }
 
+/// The API answers every request with a command status (`mt` 3) in order,
+/// with the error nested and no request ID. A refusal fails the request it
+/// answers at once, instead of leaving it to wait out its last block:
+/// measured on mainnet, a last execution block past the API's window is
+/// refused this way and never gets an order update.
+#[test]
+fn a_command_status_refusal_fails_the_request_it_answers() {
+    let fake = FakeApi::start(snapshot());
+    let (mut forwarder, _) = WsForwarder::connect(&api(&fake.url)).unwrap();
+    let order = |rq| {
+        ForwardedOrder::new(
+            &PerplCall::Place {
+                side: Side::Buy,
+                price: 5,
+                lot: 2,
+            },
+            rq,
+            1,
+            5548,
+            None,
+            1000,
+            630,
+        )
+    };
+    for rq in [42, 43, 44, 45] {
+        forwarder.send(order(rq)).unwrap();
+        assert_eq!(fake.next_received()["rq"], rq);
+    }
+    fake.send(json!({"mt": 3, "sid": 100, "sn": 1, "status": {"code": 0}}));
+    fake.send(json!({"mt": 3, "sid": 100, "sn": 2, "status": {"code": 400, "error": "last exec block too high"}}));
+    fake.send(json!({"mt": 3, "sid": 100, "sn": 3, "status": {"code": 429}}));
+    fake.send(
+        json!({"mt": 3, "sid": 100, "sn": 4, "status": {"code": 400, "error": "something else"}}),
+    );
+    let orders = |reports: &[ForwardReport]| -> Vec<ForwardReport> {
+        reports
+            .iter()
+            .filter(|report| matches!(report, ForwardReport::Order { .. }))
+            .cloned()
+            .collect()
+    };
+    let reports = wait_reports(&mut forwarder, |reports| orders(reports).len() >= 3);
+    assert_eq!(
+        orders(&reports),
+        vec![
+            ForwardReport::Order {
+                rq: 43,
+                oid: 0,
+                status: 7,
+                reason: super::COMMAND_REFUSED_LAST_BLOCK,
+            },
+            ForwardReport::Order {
+                rq: 44,
+                oid: 0,
+                status: 7,
+                reason: super::RATE_LIMITED,
+            },
+            ForwardReport::Order {
+                rq: 45,
+                oid: 0,
+                status: 7,
+                reason: super::COMMAND_REFUSED,
+            },
+        ]
+    );
+    assert!(matches!(
+        super::refusal(super::COMMAND_REFUSED_LAST_BLOCK).reason,
+        RejectReason::NotSent(_)
+    ));
+    assert!(forwarder.fault().is_none());
+}
+
 /// A lost connection signs in again; the open-orders snapshot after it
 /// restores the API's order IDs.
 #[test]

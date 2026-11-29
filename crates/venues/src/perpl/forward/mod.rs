@@ -99,6 +99,12 @@ pub(crate) const ORDER_DESC_ID_TOO_LOW: u16 = 32;
 pub(crate) const NOT_SENT_LOCALLY: u16 = u16::MAX;
 /// A refusal for a per-order `429` from the API.
 pub(crate) const RATE_LIMITED: u16 = u16::MAX - 1;
+/// A request the API refused outright in its command status (`mt` 3, code
+/// 400) for a last execution block outside the window its head allows.
+pub(crate) const COMMAND_REFUSED_LAST_BLOCK: u16 = u16::MAX - 2;
+/// A request the API refused outright in its command status for any other
+/// reason; the status names it in its `error`, which the socket logs.
+pub(crate) const COMMAND_REFUSED: u16 = u16::MAX - 3;
 
 /// One request as the API takes it (`OrderRequest`, `mt` 22).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -288,6 +294,8 @@ pub(crate) fn reason_name(reason: u16) -> &'static str {
     match reason {
         NOT_SENT_LOCALLY => "NotSent",
         RATE_LIMITED => "RateLimited",
+        COMMAND_REFUSED_LAST_BLOCK => "LastExecutionBlockOutOfWindow",
+        COMMAND_REFUSED => "CommandRefused",
         _ => REASON_NAMES
             .get(usize::from(reason))
             .copied()
@@ -318,7 +326,10 @@ pub(crate) fn refusal(reason: u16) -> Refusal {
         38 | 42 | 49 => refuse(RejectReason::InvalidSize(text)),
         21 | 33 | 45 => refuse(RejectReason::OrderNotLive(text)),
         15 => refuse(RejectReason::Reverted(text)),
-        14 | ORDER_DESC_ID_TOO_LOW | NOT_SENT_LOCALLY => refuse(RejectReason::NotSent(text)),
+        14 | ORDER_DESC_ID_TOO_LOW | NOT_SENT_LOCALLY | COMMAND_REFUSED_LAST_BLOCK => {
+            refuse(RejectReason::NotSent(text))
+        }
+        COMMAND_REFUSED => refuse(RejectReason::InvalidOrder(text)),
         RATE_LIMITED => refuse(RejectReason::RateLimited(text)),
         // Every later request fails the same way.
         2 | 12 | 34 | 50 | 51 => fatal(RejectReason::VenueError(text)),

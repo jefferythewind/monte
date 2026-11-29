@@ -124,7 +124,12 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         let forwarding = self.forwarding.as_mut().expect("forwarded venue");
         let rq = self.next_desc_id.max(forwarding.last_forwarded + 1);
         let oid = target(&pending).and_then(|target| forwarding.api_oids.get(target).copied());
-        let last_block = head.max(forwarding.forwarder.head_block()) + forwarding.ttl_blocks;
+        // The API checks the last execution block against its own head, which
+        // can trail our node's by a block or two: a window counted from our
+        // head is refused as "last exec block too high". Its heartbeats name
+        // its head; our node's is only for before the first heartbeat.
+        let api_head = forwarding.forwarder.head_block();
+        let last_block = if api_head > 0 { api_head } else { head } + forwarding.ttl_blocks;
         let order = ForwardedOrder::new(
             &pending.call,
             rq,
