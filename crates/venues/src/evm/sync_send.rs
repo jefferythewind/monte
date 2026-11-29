@@ -286,14 +286,14 @@ impl SyncSender {
         R: for<'de> Deserialize<'de>,
     {
         let _in_flight = InFlightGuard(self.in_flight.clone());
-        let rpc_submit_start_ts = now_timestamp_ns();
+        let send_start_ts = now_timestamp_ns();
         let result = self
             .rpc
             .nullable::<R>("eth_sendRawTransactionSync", json!([hex_data(&signed.raw)]));
         // The call returns with the receipt, so submit-done is also receipt time.
         let timing = ActionLifecycleTimestamps {
-            rpc_submit_start_ts: Some(rpc_submit_start_ts),
-            rpc_submit_done_ts: Some(now_timestamp_ns()),
+            send_start_ts: Some(send_start_ts),
+            send_done_ts: Some(now_timestamp_ns()),
             ..ActionLifecycleTimestamps::default()
         };
         let outcome = match result {
@@ -449,10 +449,7 @@ mod tests {
         let (outcome, timing) = outcome(&sender, 0);
 
         assert!(matches!(outcome, SendOutcome::Receipt(receipt) if receipt["status"] == "0x1"));
-        let (start, done) = (
-            timing.rpc_submit_start_ts.unwrap(),
-            timing.rpc_submit_done_ts.unwrap(),
-        );
+        let (start, done) = (timing.send_start_ts.unwrap(), timing.send_done_ts.unwrap());
         assert!(start <= done);
         server.join().unwrap();
     }

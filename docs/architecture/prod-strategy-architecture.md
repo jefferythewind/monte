@@ -252,7 +252,7 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
   send refused at the 256 ceiling, which means sends have stopped completing.
   Since sends are concurrent, transactions signed after the failed one can still
   land during shutdown.
-- `rpc_submit_done_ts` is the receipt time. What each venue records for its
+- `send_done_ts` is the receipt time. What each venue records for its
   sends and receipts:
   [Latency Timestamps](../core-workflow/post-trade-analysis.md#latency-timestamps).
 

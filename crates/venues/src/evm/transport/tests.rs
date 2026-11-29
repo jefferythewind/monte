@@ -120,7 +120,7 @@ fn a_sync_receipt_is_returned_once_polling_reaches_its_block() {
     let timings = client.send_timings();
     assert_eq!(timings.len(), 1);
     assert_eq!(timings[0].0, hash);
-    assert!(timings[0].1.rpc_submit_start_ts.is_some());
+    assert!(timings[0].1.send_start_ts.is_some());
     server.join().unwrap();
 }
 

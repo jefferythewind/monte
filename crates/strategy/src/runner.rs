@@ -590,11 +590,11 @@ fn merge_action_lifecycle_timestamps(
     if source.action_enqueue_ts.is_some() {
         target.action_enqueue_ts = source.action_enqueue_ts;
     }
-    if source.rpc_submit_start_ts.is_some() {
-        target.rpc_submit_start_ts = source.rpc_submit_start_ts;
+    if source.send_start_ts.is_some() {
+        target.send_start_ts = source.send_start_ts;
     }
-    if source.rpc_submit_done_ts.is_some() {
-        target.rpc_submit_done_ts = source.rpc_submit_done_ts;
+    if source.send_done_ts.is_some() {
+        target.send_done_ts = source.send_done_ts;
     }
     if source.receipt_poll_start_ts.is_some() {
         target.receipt_poll_start_ts = source.receipt_poll_start_ts;

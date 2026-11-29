@@ -236,7 +236,7 @@ fn every_request_is_timed_for_its_action_record() {
     let sent = timings(&mut venue);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].internal_order_id.as_str(), "test-order");
-    assert_eq!(sent[0].timing.rpc_submit_start_ts, Some(1));
+    assert_eq!(sent[0].timing.send_start_ts, Some(1));
 
     transport.0.lock().unwrap().fail_send = true;
     venue.replace(replace(0.021, 300.0)).unwrap();

@@ -351,6 +351,16 @@ telemetry, and accepting control commands, but not trading.
   (`algo_mm_core::venue_capabilities`) says which.
   - Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
     `ModifyRejected`.
+- **Send times**: when the venue client starts sending a request, after
+  signing (`send_start_ts`), and when that send returns (`send_done_ts`): the
+  reply over REST or RPC, the write on a websocket. **Answer observed**: when
+  the venue client has the venue's answer (`answer_observed_ts`). See
+  [Latency Timestamps](core-workflow/post-trade-analysis.md#latency-timestamps).
+  - Replaces: `rpc_submit_start_ts`, `rpc_submit_done_ts`, and
+    `receipt_observed_ts`, the CSV headers and JSONL fields in post-trade
+    files written before the rename. JSONL under the old names still reads.
+    A receipt is still a transaction receipt: `receipt_poll_start_ts` and
+    receipt polling keep the name.
 - **Fill**: an execution of one of our orders. **Trade**: a market trade print,
   ours or anyone's.
 - **Markout**: a fill marked to its instrument's PnL mark signal a fixed time

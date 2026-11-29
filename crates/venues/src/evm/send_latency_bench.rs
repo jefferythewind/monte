@@ -1,5 +1,5 @@
 //! Where an on-chain send's time goes between the strategy enqueueing an order
-//! (`action_enqueue_ts`) and its send starting (`rpc_submit_start_ts`), step by
+//! (`action_enqueue_ts`) and its send starting (`send_start_ts`), step by
 //! step. Ignored; run in release with
 //! `cargo test --release -p algo-mm-venues send_latency -- --ignored --nocapture`.
 //!
@@ -159,7 +159,7 @@ fn send_latency() {
             sender
                 .send::<Value>(signed, String::new(), move |outcome, timing| {
                     assert!(matches!(outcome, SendOutcome::Receipt(_)));
-                    let start = timing.rpc_submit_start_ts.unwrap();
+                    let start = timing.send_start_ts.unwrap();
                     timing_tx
                         .send([enqueued, received, handed_off, start])
                         .unwrap();

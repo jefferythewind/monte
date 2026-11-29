@@ -79,7 +79,7 @@ Comparison with other venues: [Live Venues](README.md).
   `eth_sendRawTransactionSync` call, as on Kuru (see
   [Sending](../../architecture/prod-strategy-architecture.md#sending) and
   [Nonces](../../architecture/prod-strategy-architecture.md#nonces)). So
-  `rpc_submit_start_ts` and `rpc_submit_done_ts` in `actions.csv` are the
+  `send_start_ts` and `send_done_ts` in `actions.csv` are the
   call's start and receipt times.
 - **No gas estimate**: a call that would revert, such as a post-only order
   that would cross, reverts on chain and comes back as a rejection.

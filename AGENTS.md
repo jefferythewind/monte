@@ -203,7 +203,7 @@
   to start on an order in another market.
 - Record send times. The strategy holds each action record until the
   worker times its request (`WorkerOutput::time`), so time every request:
-  `rpc_submit_start_ts` and `rpc_submit_done_ts` around the send, after
+  `send_start_ts` and `send_done_ts` around the send, after
   signing, and default timing for one nothing is sent for (refused, already
   covered, or dropped in recovery or after a fatal), or its record is never
   written. `UntimedRequests` keeps that account for a worker that queues

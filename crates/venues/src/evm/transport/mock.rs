@@ -31,7 +31,7 @@ impl ChainTransport for Mock {
         self.gas_limits.push(gas_limit);
         let hash = format!("0x{:064x}", self.sent.len());
         let timing = ActionLifecycleTimestamps {
-            rpc_submit_start_ts: Some(self.sent.len() as u64),
+            send_start_ts: Some(self.sent.len() as u64),
             ..ActionLifecycleTimestamps::default()
         };
         self.timings.push((hash.clone(), timing));

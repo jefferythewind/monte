@@ -189,8 +189,8 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
         runner.venue.timings.push(TimedActionLifecycle::new(
             id.into(),
             ActionLifecycleTimestamps {
-                rpc_submit_start_ts: Some(10),
-                rpc_submit_done_ts: Some(20),
+                send_start_ts: Some(10),
+                send_done_ts: Some(20),
                 ..Default::default()
             },
         ));
@@ -206,7 +206,7 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
             panic!("expected action")
         };
         assert_eq!(record.internal_order_id.as_ref().unwrap().as_str(), id);
-        assert_eq!(record.lifecycle_timestamps.rpc_submit_done_ts, Some(20));
+        assert_eq!(record.lifecycle_timestamps.send_done_ts, Some(20));
     }
 }
 
@@ -257,7 +257,7 @@ fn a_submit_and_its_cancel_both_wait_for_timing() {
         runner.venue.timings.push(TimedActionLifecycle::new(
             "a".into(),
             ActionLifecycleTimestamps {
-                rpc_submit_start_ts: Some(start),
+                send_start_ts: Some(start),
                 ..Default::default()
             },
         ));
@@ -274,7 +274,7 @@ fn a_submit_and_its_cancel_both_wait_for_timing() {
             };
             (
                 record.action_type,
-                record.lifecycle_timestamps.rpc_submit_start_ts,
+                record.lifecycle_timestamps.send_start_ts,
             )
         })
         .collect();

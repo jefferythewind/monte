@@ -20,8 +20,8 @@ pub(crate) const ACTIONS_CSV_HEADER: &[&str] = &[
     "packet_receive_ts",
     "decision_ts",
     "action_enqueue_ts",
-    "rpc_submit_start_ts",
-    "rpc_submit_done_ts",
+    "send_start_ts",
+    "send_done_ts",
     "receipt_poll_start_ts",
     "strategy_id",
     "prod_strategy_id",
@@ -49,7 +49,7 @@ pub(crate) const ACTIONS_CSV_HEADER: &[&str] = &[
 
 pub(crate) const RESPONSES_CSV_HEADER: &[&str] = &[
     "timestamp",
-    "receipt_observed_ts",
+    "answer_observed_ts",
     "chain_block_ts",
     "response_apply_ts",
     "latest_market_data_source_ts_seen",
@@ -609,8 +609,8 @@ fn write_action_lifecycle_timestamps(
     row.field_option_display(timestamps.packet_receive_ts)?;
     row.field_option_display(timestamps.decision_ts)?;
     row.field_option_display(timestamps.action_enqueue_ts)?;
-    row.field_option_display(timestamps.rpc_submit_start_ts)?;
-    row.field_option_display(timestamps.rpc_submit_done_ts)?;
+    row.field_option_display(timestamps.send_start_ts)?;
+    row.field_option_display(timestamps.send_done_ts)?;
     row.field_option_display(timestamps.receipt_poll_start_ts)
 }
 
@@ -618,7 +618,7 @@ fn write_response_lifecycle_timestamps(
     row: &mut CsvRow<'_, impl Write>,
     timestamps: ResponseLifecycleTimestamps,
 ) -> io::Result<()> {
-    row.field_option_display(timestamps.receipt_observed_ts)?;
+    row.field_option_display(timestamps.answer_observed_ts)?;
     row.field_option_display(timestamps.chain_block_ts)?;
     row.field_option_display(timestamps.response_apply_ts)?;
     row.field_option_display(timestamps.latest_market_data_source_ts_seen)?;
@@ -1034,7 +1034,7 @@ mod tests {
         assert!(actions.contains("timestamp,source_event_ts,feed_receive_ts,packet_publish_ts"));
         assert!(actions.contains("100,,,,,,,,,,Strategy:s,42,Quoter:q,Quoter,normal,submit"));
         assert!(
-            responses.contains("timestamp,receipt_observed_ts,chain_block_ts,response_apply_ts")
+            responses.contains("timestamp,answer_observed_ts,chain_block_ts,response_apply_ts")
         );
         assert!(
             responses
@@ -1128,8 +1128,8 @@ mod tests {
                 packet_receive_ts: Some(4),
                 decision_ts: Some(5),
                 action_enqueue_ts: Some(6),
-                rpc_submit_start_ts: Some(7),
-                rpc_submit_done_ts: Some(8),
+                send_start_ts: Some(7),
+                send_done_ts: Some(8),
                 receipt_poll_start_ts: Some(9),
             },
             strategy_id: StrategyId::from("Strategy:s"),
@@ -1173,7 +1173,7 @@ mod tests {
                 transaction_hash: Some("0xsubmit".to_owned()),
                 bbo: None,
                 timing: ResponseLifecycleTimestamps {
-                    receipt_observed_ts: Some(10),
+                    answer_observed_ts: Some(10),
                     chain_block_ts: Some(11),
                     response_apply_ts: Some(12),
                     latest_market_data_source_ts_seen: Some(13),

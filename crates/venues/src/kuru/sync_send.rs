@@ -106,12 +106,12 @@ impl KuruSendOutcomes {
                         .send(TimedActionLifecycle::new(internal_order_id, action_timing));
                 }
                 let (submit_start, submit_done) = (
-                    action_timing.rpc_submit_start_ts.unwrap_or_default(),
-                    action_timing.rpc_submit_done_ts.unwrap_or_default(),
+                    action_timing.send_start_ts.unwrap_or_default(),
+                    action_timing.send_done_ts.unwrap_or_default(),
                 );
                 let receipt = receipt.into_kuru_receipt(submit_start, submit_done, None);
                 let timing = ResponseLifecycleTimestamps {
-                    receipt_observed_ts: Some(submit_done),
+                    answer_observed_ts: Some(submit_done),
                     ..ResponseLifecycleTimestamps::default()
                 };
                 let events = revert::annotate_reverted_events(
@@ -301,7 +301,7 @@ mod tests {
         // The receipt has no book log, so the order was already gone; how
         // receipts map to events is `v2`'s, tested there.
         assert!(matches!(event.event, KuruOrderEvent::CancelRejected { .. }));
-        assert!(event.timing.receipt_observed_ts.is_some());
+        assert!(event.timing.answer_observed_ts.is_some());
         assert_eq!(event.timing.chain_block_ts, None);
         assert_eq!(client.poll_action_lifecycle_timestamps().len(), 1);
         assert_eq!(client.gas_spent().wei(), u128::from(cancel_gas()) * 100);

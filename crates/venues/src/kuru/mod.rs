@@ -1097,7 +1097,7 @@ fn run_kuru_receipt_worker(
                             .gas_spent
                             .charge(pending.gas_limit, receipt.effective_gas_price.as_deref());
                         let timing = ResponseLifecycleTimestamps {
-                            receipt_observed_ts: Some(receipt.timestamp),
+                            answer_observed_ts: Some(receipt.timestamp),
                             chain_block_ts: receipt.chain_block_ts,
                             ..ResponseLifecycleTimestamps::default()
                         };
@@ -1523,7 +1523,7 @@ impl KuruRpcReceiptClient {
         let Some(receipt) = receipt else {
             return Ok(None);
         };
-        let receipt_observed_ts = now_timestamp_ns();
+        let answer_observed_ts = now_timestamp_ns();
         // The events wait on this, so read the block time from the logs where
         // the node puts it there: a block lookup is a second round trip.
         let chain_block_ts = match receipt.log_block_timestamp_ns()? {
@@ -1532,7 +1532,7 @@ impl KuruRpcReceiptClient {
         };
         Ok(Some(receipt.into_kuru_receipt(
             receipt_poll_start_ts,
-            receipt_observed_ts,
+            answer_observed_ts,
             chain_block_ts,
         )))
     }
@@ -1589,12 +1589,12 @@ impl KuruRpcTransactionReceipt {
     fn into_kuru_receipt(
         self,
         receipt_poll_start_ts: Timestamp,
-        receipt_observed_ts: Timestamp,
+        answer_observed_ts: Timestamp,
         chain_block_ts: Option<Timestamp>,
     ) -> KuruTransactionReceipt {
         KuruTransactionReceipt {
             tx_hash: self.transaction_hash,
-            timestamp: receipt_observed_ts,
+            timestamp: answer_observed_ts,
             receipt_poll_start_ts,
             chain_block_ts,
             success: self.status == "0x1",

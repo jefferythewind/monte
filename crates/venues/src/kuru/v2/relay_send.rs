@@ -341,11 +341,11 @@ fn run_worker(
             ));
             continue;
         };
-        let rpc_submit_start_ts = now_timestamp_ns();
+        let send_start_ts = now_timestamp_ns();
         let result = relay.submit(intent, *client_order_id);
         let action_timing = ActionLifecycleTimestamps {
-            rpc_submit_start_ts: Some(rpc_submit_start_ts),
-            rpc_submit_done_ts: Some(now_timestamp_ns()),
+            send_start_ts: Some(send_start_ts),
+            send_done_ts: Some(now_timestamp_ns()),
             ..ActionLifecycleTimestamps::default()
         };
         let internal_order_id = &request.request.internal_order_id;

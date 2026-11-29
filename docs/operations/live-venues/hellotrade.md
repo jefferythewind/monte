@@ -109,7 +109,7 @@ Comparison with other venues: [Live Venues](README.md).
   `replaceOrder` keeps the old order's IDs, which the order manager's separate
   old and new orders cannot follow.
 - **Send times**: each action record carries when its message was written to
-  the socket (`rpc_submit_start_ts`, `rpc_submit_done_ts`; see
+  the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
   A cancel waiting for its order's placement reply is timed when it goes.
 - **Nothing paces requests locally.** HelloTrade allows 20 requests per

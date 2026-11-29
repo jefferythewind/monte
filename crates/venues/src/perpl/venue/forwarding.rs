@@ -152,8 +152,8 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         self.timings.push(TimedActionLifecycle::new(
             pending.id.clone(),
             ActionLifecycleTimestamps {
-                rpc_submit_start_ts: Some(started),
-                rpc_submit_done_ts: Some(done),
+                send_start_ts: Some(started),
+                send_done_ts: Some(done),
                 ..ActionLifecycleTimestamps::default()
             },
         ));

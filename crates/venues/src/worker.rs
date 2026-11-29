@@ -7,7 +7,7 @@
 //! they arrive, when each request went out, and, at most once, a fatal error
 //! that latches the venue unhealthy. Every report wakes the live loop
 //! (`live_wake`), so it is taken without waiting for market data, and each
-//! event carries when the worker had it as its `receipt_observed_ts`.
+//! event carries when the worker had it as its `answer_observed_ts`.
 //!
 //! The strategy holds each action record until the worker times its request,
 //! so the record carries the send times. A worker must therefore time every
@@ -147,7 +147,7 @@ impl WorkerOutput {
 
     fn send_event(&self, event: OrderEvent, observed: Timestamp) {
         let timing = ResponseLifecycleTimestamps {
-            receipt_observed_ts: Some(observed),
+            answer_observed_ts: Some(observed),
             ..ResponseLifecycleTimestamps::default()
         };
         let _ = self.events.send(TimedOrderEvent { event, timing });
@@ -226,8 +226,8 @@ impl UntimedRequests {
             output.time(
                 internal_order_id.clone(),
                 ActionLifecycleTimestamps {
-                    rpc_submit_start_ts: Some(started),
-                    rpc_submit_done_ts: done,
+                    send_start_ts: Some(started),
+                    send_done_ts: done,
                     ..ActionLifecycleTimestamps::default()
                 },
             );
@@ -427,7 +427,7 @@ pub(crate) fn wait_for_timings(
         .iter()
         .map(|timed| {
             let timing = &timed.timing;
-            let sent = match (timing.rpc_submit_start_ts, timing.rpc_submit_done_ts) {
+            let sent = match (timing.send_start_ts, timing.send_done_ts) {
                 (Some(start), Some(done)) => {
                     assert!(start <= done, "{timing:?}");
                     true
@@ -468,7 +468,7 @@ mod tests {
         let venue = WorkerVenue::spawn("Test", "test-venue", commands, move |output| {
             while let Ok(command) = command_rx.recv() {
                 let timing = ActionLifecycleTimestamps {
-                    rpc_submit_start_ts: Some(7),
+                    send_start_ts: Some(7),
                     ..ActionLifecycleTimestamps::default()
                 };
                 output.time(command.internal_order_ids()[0].clone(), timing);
@@ -491,7 +491,7 @@ mod tests {
 
         assert_eq!(timings.len(), 1);
         assert_eq!(timings[0].internal_order_id.as_str(), "a");
-        assert_eq!(timings[0].timing.rpc_submit_start_ts, Some(7));
+        assert_eq!(timings[0].timing.send_start_ts, Some(7));
     }
 
     /// Each event carries when the worker had it, through the timed poll the
@@ -521,7 +521,7 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "no event");
             thread::sleep(std::time::Duration::from_millis(2));
         };
-        let observed = events[0].timing.receipt_observed_ts.expect("observed");
+        let observed = events[0].timing.answer_observed_ts.expect("observed");
         assert!(observed >= before && observed <= now_timestamp_ns());
     }
 }

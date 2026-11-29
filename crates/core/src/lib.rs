@@ -132,14 +132,22 @@ pub struct ActionLifecycleTimestamps {
     pub packet_receive_ts: Option<Timestamp>,
     pub decision_ts: Option<Timestamp>,
     pub action_enqueue_ts: Option<Timestamp>,
-    pub rpc_submit_start_ts: Option<Timestamp>,
-    pub rpc_submit_done_ts: Option<Timestamp>,
+    /// The send to the venue starts, after signing. Post-trade files written
+    /// before the rename call it `rpc_submit_start_ts`.
+    #[serde(alias = "rpc_submit_start_ts")]
+    pub send_start_ts: Option<Timestamp>,
+    /// The send returns: the venue's reply over REST or RPC, the write on a
+    /// websocket. Formerly `rpc_submit_done_ts`.
+    #[serde(alias = "rpc_submit_done_ts")]
+    pub send_done_ts: Option<Timestamp>,
     pub receipt_poll_start_ts: Option<Timestamp>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResponseLifecycleTimestamps {
-    pub receipt_observed_ts: Option<Timestamp>,
+    /// The venue's answer is seen. Formerly `receipt_observed_ts`.
+    #[serde(alias = "receipt_observed_ts")]
+    pub answer_observed_ts: Option<Timestamp>,
     pub chain_block_ts: Option<Timestamp>,
     pub response_apply_ts: Option<Timestamp>,
     pub latest_market_data_source_ts_seen: Option<Timestamp>,
@@ -324,5 +332,26 @@ mod canonical_id_tests {
             assert_eq!(InstrumentId::from(id).as_str(), id);
         }
         assert_eq!(SignalId::from("KURU.MONUSDC").as_str(), "KURU.MONUSDC");
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_timestamp_tests {
+    use super::*;
+
+    /// Post-trade JSONL written before the send and answer times were renamed
+    /// still reads, under the new names.
+    #[test]
+    fn records_written_under_the_old_names_still_read() {
+        let action: ActionLifecycleTimestamps =
+            serde_json::from_str(r#"{"rpc_submit_start_ts": 7, "rpc_submit_done_ts": 9}"#)
+                .unwrap();
+        assert_eq!(action.send_start_ts, Some(7));
+        assert_eq!(action.send_done_ts, Some(9));
+        let response: ResponseLifecycleTimestamps =
+            serde_json::from_str(r#"{"receipt_observed_ts": 11}"#).unwrap();
+        assert_eq!(response.answer_observed_ts, Some(11));
+        let written = serde_json::to_string(&action).unwrap();
+        assert!(written.contains("\"send_start_ts\":7"), "{written}");
     }
 }

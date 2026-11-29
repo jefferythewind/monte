@@ -125,10 +125,10 @@ epoch, and live and shadow-live runs fill them; simulation leaves them empty.
 | 4 | Strategy reads the envelope; also the strategy's time for everything the packet sets off | `packet_receive_ts` | Strategy |
 | 5 | Strategy decides; shared by every action of one cycle | `decision_ts` | Strategy |
 | 6 | Just before the strategy hands the orders to the venue client | `action_enqueue_ts` | Strategy |
-| 7 | The send to the venue starts | `rpc_submit_start_ts` | Venue sender |
-| 8 | The send returns | `rpc_submit_done_ts` | Venue sender |
+| 7 | The send to the venue starts | `send_start_ts` | Venue sender |
+| 8 | The send returns | `send_done_ts` | Venue sender |
 | 9 | Receipt polling starts | `receipt_poll_start_ts` | Venue receipt poller |
-| 10 | The venue's answer is observed | `receipt_observed_ts` in `responses.csv` | Venue client or worker |
+| 10 | The venue's answer is observed | `answer_observed_ts` in `responses.csv` | Venue client or worker |
 | 11 | Block holding the answer (whole seconds) | `chain_block_ts` in `responses.csv` | Chain |
 | 12 | Strategy applies the answer | `response_apply_ts` in `responses.csv` | Strategy |
 
@@ -149,7 +149,7 @@ Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
 
 **What each venue sets** (#7 to #11; the rest are the same everywhere):
 
-| Venue | Send (#7, #8) | Receipt (#9, #10, #11) |
+| Venue | Send (#7, #8) | Answer (#9, #10, #11) |
 | --- | --- | --- |
 | KURU2 through Relay | Relay call start and its answer, which carries the transaction hash | Every order is polled: all three |
 | KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8; a send that returns no receipt falls back to polling, which sets all three |
