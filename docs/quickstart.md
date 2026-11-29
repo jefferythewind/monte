@@ -78,13 +78,13 @@ Open the local checkout in your AI coding tool and confirm its terminal can use
 the same SSH connection; access from your own terminal alone is not enough.
 
 > Run `ssh prod 'hostname'` to verify access. Read `AGENTS.md` and the deployment
-> docs, starting with the minimal deployment. Set up this repository at
+> docs, starting with "Set Up a Host". Set up this repository at
 > `/srv/algo-mm` on prod. Install the required Rust toolchain and build
 > dependencies there. Use the repo's host deployment helpers where possible.
 
-[Minimal Deployment](operations/deployment.md#minimal-deployment) lists the
-two configs that drive the setup, which services a host needs, and which of
-them the host helper installs.
+[Set Up a Host](operations/deployment.md#set-up-a-host) walks through the
+two configs that drive the setup and the helper that installs a host's
+services.
 
 ## 4. Create a Postgres database
 

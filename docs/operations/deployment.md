@@ -1,43 +1,31 @@
 # Deployment
 
-- **Two git-ignored configs drive a host:** `deploy/production-services.json`
-  and `deploy/production-host.json`. `scripts/deployment/hosts.py` prints the
-  plan, and `--execute` runs it.
-- **The minimum to record is the env file, the recorders, and spool
-  ingestion.** NATS is needed only for trading and LiveViewer.
-- **Every recorder lists exactly what it records,** as the venue's native IDs;
-  there is no "all". Changing a list takes a regenerate, plus a restart of
-  that unit except on recorders that pick up the file's changes.
-- **The upload and manifest-export timers are always enabled** and fail
-  without a real `rclone_remote`. Disable them on a host without object
-  storage.
-- **Re-running the helper is safe:** it installs the env file only if
-  missing, and never restarts a running NATS server or overwrites an edited
-  NATS config.
-- **A research host sets `install_services: false`:** the same checkout at
-  `/srv/algo-mm` and the same release build, with no NATS, services config,
-  timers, or units. See [Research Host](#research-host).
-- **Every host's services config names its colo** (`fal` or `tok`). The
-  host records into `/data/market_data/{colo}` and uploads under
-  `{colo}/market-data/v1/`. See [Colos](../architecture/segment-index.md#colos)
-  and [Moving a host into its colo](#moving-a-host-into-its-colo).
-- **Only a restart changes the commit a service runs.** Each logs
-  `git_commit=` at startup.
+How to set up a host that records market data and runs strategies, then how
+to keep it up to date. Two git-ignored configs under `deploy/` drive
+everything, and `scripts/deployment/hosts.py` turns them into a plan it
+prints, or runs with `--execute`.
 
-Which hosts to run, what runs on each, and how research reaches them:
-[Host Roles](host-roles.md). How the pieces fit together:
-[Live Deployment Design](../architecture/live-deployment-design.md).
-Accounts, file modes, and strategy units:
-[Users And Permissions](users-and-permissions.md).
+- Which hosts to run, what runs on each, and how research reaches them:
+  [Host Roles](host-roles.md).
+- How the pieces fit together:
+  [Live Deployment Design](../architecture/live-deployment-design.md).
+- Accounts, file modes, and strategy units:
+  [Users And Permissions](users-and-permissions.md).
 
 ## Contents
 
-- [Minimal Deployment](#minimal-deployment)
+- [Set Up a Host](#set-up-a-host)
   - [Research Host](#research-host)
-- [Generate Services](#generate-services)
+- [Update a Host](#update-a-host)
+  - [Pull and rebuild](#pull-and-rebuild)
+  - [Build on another host](#build-on-another-host)
+  - [Running commit](#running-commit)
+  - [Moving a host into its colo](#moving-a-host-into-its-colo)
+- [Reference](#reference)
+  - [Services config](#services-config)
   - [Recorded instruments](#recorded-instruments)
-- [Shadow Live](#shadow-live)
-- [Generated Bundle](#generated-bundle)
+  - [What the helper installs](#what-the-helper-installs)
+  - [What root installs](#what-root-installs)
   - [LiveViewer](#liveviewer)
   - [CPU weights](#cpu-weights)
   - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
@@ -45,62 +33,124 @@ Accounts, file modes, and strategy units:
   - [Recorder diagnostics](#recorder-diagnostics)
   - [Missing segment files](#missing-segment-files)
   - [Unresolved markets](#unresolved-markets)
-- [Moving a host into its colo](#moving-a-host-into-its-colo)
-- [Host Deployment](#host-deployment)
-  - [What root installs](#what-root-installs)
-  - [Pull and rebuild](#pull-and-rebuild)
-  - [Build on another host](#build-on-another-host)
-  - [Running commit](#running-commit)
 
-## Minimal Deployment
+## Set Up a Host
 
-What a single prod host needs to record, fit, and trade. Everything is driven
-by two git-ignored configs under `deploy/`:
+Run every command from a local checkout of this repo, on the machine you
+deploy from.
 
-- `production-services.json`, copied from `production-services.json.example`:
-  the host's colo, paths, the recorders and the instruments each one records,
-  and which optional jobs to generate. See [Generate Services](#generate-services).
-- `production-host.json`, copied from `production-host.json.example`: how to
-  reach the host (SSH target, repo URL, Rust toolchain).
+1. **Provision the server.** The helper targets Debian or Ubuntu. Size CPU,
+   memory, and disk for the instruments you will record, and mount the data
+   volume at `/data` so `/data/market_data` is on the intended disk. Make
+   sure you can SSH in as root, or as a user with `sudo` (set `become` in
+   the host config).
 
-`scripts/deployment/hosts.py` prints the plan for a host; `--execute` runs it.
-It installs build packages, Rust, and NATS, checks out and builds the repo,
-generates the services bundle on the machine running it, installs the env file
-only if it does not exist yet, and enables the timers and recorder units. See
-[What root installs](#what-root-installs) for how files reach the host:
+2. **Write the host config.** Copy `deploy/production-host.json.example` to
+   the git-ignored `deploy/production-host.json` and set:
+   - `host`, `ssh_user`, `ssh_port`: how to reach the server.
+   - `repo_url` and `branch`: what the host checks out. For a public
+     checkout, use the HTTPS URL and remove `git_ssh_command`. A private
+     repository needs a deploy key; see step 5.
+   - `local_rclone_config_path`: your real `rclone.conf`, relative to
+     `deploy/`, if the host uploads to object storage. Remove the key
+     otherwise.
+   - Leave `bootstrap`, `build_release`, and `enable_recorders` at `true`
+     for a first install.
 
-```sh
-PYTHONPATH=src python3 scripts/deployment/hosts.py \
-  --host-config deploy/production-host.json \
-  --services-config deploy/production-services.json
-```
+   The helper refuses a host config that still has an example's
+   documentation address, `your-org` repo URL, or `.example` rclone config.
 
-| Piece | Needed for | Installed by the helper |
-| --- | --- | --- |
-| `/etc/algo-mm/algo-mm.env` | Everything | A template, if missing; fill in its values |
-| Recorders (`algo-mm-recorder-<name>.service`) | Recording | Yes, one per entry under `recorders` |
-| `algo-mm-spool-ingest.timer` | Coverage in the segment index and on the Data Dashboard | Yes; set `MARKET_DATA_SEGMENTS_DATABASE_URL`, or each run skips |
-| NATS server on `127.0.0.1:4222` | The live stream: strategy processes and LiveViewer | Yes, Ubuntu's `nats-server` package |
-| Strategy process (`algo_mm_bot`) | Trading | No; see [Running Live Strategies](live-strategies.md) |
-| `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage copies and historical fetch | Always enabled; they fail without a real `rclone_remote` |
-| `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled`, and the host config's `market_stats_job` is unset or true; see [Market Stats](market-stats.md#deployment) |
-| `algo-mm-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
+3. **Write the services config.** Copy
+   `deploy/production-services.json.example` to the git-ignored
+   `deploy/production-services.json` and set:
+   - `colo`: `fal` or `tok`. The host records into
+     `/data/market_data/{colo}` and uploads under `{colo}/market-data/v1/`;
+     see [Colos](../architecture/segment-index.md#colos).
+   - `recorders`: one entry per recorder unit, each listing exactly the
+     instruments it records, as the venue's native IDs; see
+     [Recorded instruments](#recorded-instruments). Record every instrument
+     a strategy trades or its signals read.
+   - `rclone_remote`: your bucket, as `REMOTE:BUCKET_OR_PATH`, if the host
+     uploads to object storage.
+   - Optional jobs: `viewer_service` ([LiveViewer](#liveviewer)),
+     `market_stats_job` ([Market Stats](market-stats.md#deployment)), and
+     `segment_compaction` ([Segment compaction](#segment-compaction)).
 
-- The minimum to record is the env file, the recorders, and spool ingestion.
-  The Data Dashboard shows locally finalized segments, so coverage does not
-  wait for uploads.
-- Recording does not need NATS: recorders publish the live stream best-effort,
-  logging failed connects, and keep writing segments without it. Trading and
-  LiveViewer do.
-- The helper writes `/etc/nats-server.conf` (`127.0.0.1:4222`, an 8 MB
-  `max_payload` instead of the 1 MB default, and a monitoring endpoint on
-  `127.0.0.1:8222`) only while the file is still the package's stock config,
-  and a `GOMAXPROCS=2` drop-in only where there is none. A re-run never
-  restarts a running NATS server, and a config you have edited is left
-  alone. Why each setting is there: [NATS Server](nats-server.md).
-- Without object storage, research replays on this host. Disable the upload
-  and manifest-export timers rather than leave them failing:
-  `systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer`.
+   Then validate it:
+
+   ```sh
+   PYTHONPATH=src python3 scripts/deployment/services.py validate \
+     --config deploy/production-services.json \
+     --repo-root .
+   ```
+
+4. **Review the plan.** Without `--execute`, the helper only prints what it
+   would run:
+
+   ```sh
+   PYTHONPATH=src python3 scripts/deployment/hosts.py \
+     --host-config deploy/production-host.json \
+     --services-config deploy/production-services.json
+   ```
+
+5. **Run it.** Add `--execute` to the same command. The helper installs
+   build packages, Rust, and NATS, creates the `algo` service user, checks
+   out and builds the repo as that user, generates the services bundle on
+   your machine, installs it, and enables the timers and recorder units; see
+   [What the helper installs](#what-the-helper-installs). It stops before
+   generating if the host's checkout is not at your checkout's `HEAD`
+   (`--allow-commit-mismatch` skips that check).
+   - **A private repository** needs the deploy key in the service user's
+     home, `~algo/.ssh/algo-trading-deploy`, with `github.com` in
+     `~algo/.ssh/known_hosts`. The first run creates that home and then
+     fails at the clone; install the key by hand and run it again.
+   - **Re-running is safe.** It installs the env file only if it is
+     missing, never restarts a running NATS server, and never overwrites an
+     edited NATS config.
+
+6. **Fill in the env file.** The first run installs a template at
+   `/etc/algo-mm/algo-mm.env`, readable by the `algo` group, and never
+   overwrites it afterwards. Set:
+   - `MARKET_DATA_SEGMENTS_DATABASE_URL`: the Postgres segment index.
+     Without it, spool ingestion skips every run, so nothing reaches the
+     segment index or the Data Dashboard.
+   - `RPC_URL` and `RPC_WEBSOCKET_URL`, optional: your Monad RPC. The
+     on-chain recorders default to `https://rpc.monad.xyz` and
+     `wss://rpc.monad.xyz`; set your own for higher rate limits.
+   - `MARKET_STATS_DATABASE_URL`, when `market_stats_job.database_upload` is
+     true, and `DATABENTO_API_KEY` for Databento recorders.
+   - Venue API credentials a recorder needs.
+
+   Then restart the recorders so they read it:
+
+   ```sh
+   sudo systemctl restart 'algo-mm-recorder-*'
+   ```
+
+7. **Without object storage, disable the upload timers.** They are always
+   enabled, and fail without a real `rclone_remote`. Research then replays
+   on this host.
+
+   ```sh
+   sudo systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer
+   ```
+
+8. **Check it is recording.** Each recorder logs its commit at startup, and
+   writes segments under `/data/market_data/{colo}`. Spool ingestion
+   registers each finalized segment within a few minutes of its 15-minute
+   window closing, and the Data Dashboard shows it.
+
+   ```sh
+   systemctl list-units 'algo-mm-recorder-*'
+   journalctl -u algo-mm-recorder-<name> -o cat --no-pager | grep git_commit= | tail -1
+   journalctl -u algo-mm-spool-ingest.service -n 50 --no-pager
+   ```
+
+9. **Run strategies in shadow mode first,** on this host, beside NATS and the
+   recorders. See
+   [Running Live Strategies](live-strategies.md#shadow-mode). Recording
+   needs no NATS (recorders publish the live stream best effort and keep
+   writing segments without it), but strategies and LiveViewer do.
 
 ### Research Host
 
@@ -128,7 +178,7 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
   --services-config deploy/production-services.json
 ```
 
-Rebuild it like a prod host, with `build-release.sh --pull` as `algo`.
+Rebuild it like a prod host; see [Pull and rebuild](#pull-and-rebuild).
 
 - A research host can also run the hourly market stats job, fetching each day
   from object storage, with `"market_stats_job": true` in its host config.
@@ -136,21 +186,171 @@ Rebuild it like a prod host, with `build-release.sh --pull` as `algo`.
   unit, timer, and env file, and nothing else. See
   [Market Stats](market-stats.md#deployment).
 
-## Generate Services
+## Update a Host
 
-Service scaffolding is generated from a JSON config. Copy
-`deploy/production-services.json.example` to the git-ignored
-`deploy/production-services.json`, edit it, then validate and generate:
+- **Only a restart changes the commit a service runs.** A rebuild replaces
+  the binaries; each service logs `git_commit=` when it starts.
+- **Changing what a recorder records** takes editing its `instruments`,
+  re-running the helper with `--execute`, and restarting that unit, except on
+  the recorders that pick up their file's changes (Hyperliquid, Binance,
+  Bybit, OKX, Coinbase, Kraken, and Lighter).
+- **Changing the services config** (new recorders, optional jobs) takes
+  re-running the helper with `--execute` too.
+
+### Pull and rebuild
+
+The service user (`user` in the services config, `algo` in production) owns
+the checkout and its `target/`, and does every pull and build. Whoever SSHes
+in, root included, runs them through `sudo -u algo -H`:
 
 ```sh
-PYTHONPATH=src python3 scripts/deployment/services.py validate \
-  --config deploy/production-services.json \
-  --repo-root .
+sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
+```
 
+- `--pull` fast-forwards the checkout first; without it the script only
+  builds. Services run straight from `target/release`, and the build replaces
+  each binary under a new inode, so a running service keeps its old binary
+  until it is restarted.
+- The script refuses to run as root. A pull or build as root leaves files the
+  service user cannot replace, such as fingerprint directories under
+  `target/release/.fingerprint`, and every later build as that user fails on
+  them.
+- The service user needs only its own home: the Rust toolchain in
+  `~/.cargo` and `~/.rustup`, and the deploy key in
+  `~/.ssh/algo-trading-deploy` (the `git_ssh_command` in the host config
+  resolves `~` there), with `github.com` in `~/.ssh/known_hosts`. So an
+  operator account needs no root to rebuild, only `sudo -u algo`.
+- The helper's bootstrap creates that home if it is missing, installs the
+  toolchain there, and hands the checkout back to the service user with
+  `chown -R`. That also repairs a checkout an earlier root build left mixed.
+  The deploy key and `known_hosts` entry are installed by hand.
+
+### Build on another host
+
+A release build takes every core and several GB of memory for minutes, and
+the recorders and strategies on the host feel that as latency. Where there is
+another host with the same layout, usually a [research host](#research-host),
+build there and install the binaries without building on the hosts that run
+services. With a single host, keep rebuilding in place as above.
+
+```sh
+PYTHONPATH=src python3 scripts/deployment/ship-release.py \
+  --build-host-config deploy/research-host.json \
+  --host-config deploy/production-host.json \
+  --services-config deploy/production-services.json
+```
+
+It prints the plan; add `--execute` to run it. Repeat `--host-config` to
+install on several hosts from one build.
+
+- The build host runs `build-release.sh --pull --stage`, which builds as
+  usual, then copies the binaries it built and their commit into a bundle.
+  It refuses a checkout with uncommitted changes, including untracked files
+  under `crates/`, which cargo can build. Research jobs running there
+  meanwhile slow down.
+- The bundle goes through the machine running the plan, so the hosts need no
+  SSH access to each other.
+- Each target host checks with `ldd` that every binary links against its
+  libraries, since a binary built against a newer glibc fails only when its
+  service next starts. Then it fast-forwards its checkout to the bundle's
+  commit, so scripts and configs match the binaries, and renames each binary
+  into `target/release`. The commit must already be on the target's
+  configured `branch` at origin, and its checkout on that branch, so a build
+  host left on another branch cannot move it. A check that fails, or a
+  checkout ahead of or diverged from that commit, leaves the host unchanged.
+- Nothing is restarted. As after a rebuild in place, a running service keeps
+  its old binary until it restarts, and then logs the bundle's commit.
+- Set `"build_release": false` in a target's host config so the deployment
+  helper does not build there either. A later in-place build on that host
+  still works; cargo rebuilds what it has no record of building.
+
+### Running commit
+
+The recorders, `algo_mm_bot`, and LiveViewer are stamped at build time with
+their commit. At startup each logs
+`<binary> git_commit=<12-char hash> exe=<path>`, where `exe` is the
+executable it started from.
+
+- The hash has a `-dirty` suffix when `crates/` or the workspace manifests
+  had uncommitted changes, and is `unknown` outside a git checkout.
+- `algo_mm_bot` also posts the line to the strategy log, so the viewer shows
+  it.
+- Rebuilding does not change what a running service reports; only a restart
+  does.
+
+```sh
+journalctl -u algo-mm-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
+```
+
+### Moving a host into its colo
+
+Before colos, a host kept its data directly under `/data/market_data` and
+`/data/algo-mm-catalog`, and uploaded to `market-data/v1/` and `catalog/v1/`
+at the bucket root. `scripts/market_data/colo_migration.py` moves it into its
+colo's trees. Every step is a dry run until given `--apply`; read its output
+first. Commands run as `algo` from `/srv/algo-mm` with `PYTHONPATH=src`, the
+env file loaded (`MARKET_DATA_SEGMENTS_DATABASE_URL`, `RCLONE_CONFIG`).
+
+Ahead of the cutover, with everything still running on the old code:
+
+1. `colo_migration.py add-column --apply`: the index gains `colo`,
+   defaulting to `fal`, so the old code keeps inserting rows.
+2. `colo_migration.py copy-objects --remote hetzner:algo-trading --colo fal --apply`:
+   the bulk server-side copy. Try it on one small venue first by hand
+   (`rclone copy hetzner:algo-trading/market-data/v1/crystal hetzner:algo-trading/fal/market-data/v1/crystal`)
+   to confirm the copy stays server side.
+
+The cutover, which stops recording for a few minutes:
+
+1. Stop the recorders and the segment compactor. Let spool ingestion run
+   once more so every event is registered, then stop the timers:
+   `algo-mm-spool-ingest`, `algo-mm-catalog-upload`,
+   `algo-mm-manifest-export`, and the stats job.
+2. Run `copy-objects` again for the objects uploaded since the bulk copy.
+3. `colo_migration.py rewrite-index --colo fal --apply`.
+4. `colo_migration.py move-local --colo fal --root /data/market_data --spool /data/algo-mm-segment-spool --spool /data/algo-mm-compaction-spool --apply`,
+   then the same with `--root /data/algo-mm-catalog`.
+5. In `/etc/algo-mm/algo-mm.env`, set `MARKET_DATA_ROOT=/data/market_data/fal`
+   and `ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal`. Units load that
+   file with `EnvironmentFile=`, which overrides their own roots, and the
+   helper never rewrites it; install refuses until it matches.
+6. Add `"colo": "fal"` to `production-services.json`, remove
+   `data_prefix` and `catalog_prefix`, regenerate and install, and start
+   everything again. Live-only venues show a gap for the stopped minutes;
+   on-chain recorders re-fetch it.
+
+After every host runs the new code: `colo_migration.py drop-default --apply`,
+then, once the Data Dashboard and a research fetch read from `fal/`,
+`colo_migration.py delete-old-objects --remote hetzner:algo-trading --colo fal --apply`.
+
+A host recording a new colo (Tokyo) starts with `"colo": "tok"`; move its
+existing local tree with `move-local --colo tok` before starting it, then
+register what it already recorded with `metadata_db.py upsert-local --colo tok`.
+
+## Reference
+
+### Services config
+
+`services.py` validates the services config and generates the bundle the
+helper installs. To see what it generates without a host:
+
+```sh
 PYTHONPATH=src python3 scripts/deployment/services.py generate \
   --config deploy/production-services.json \
   --output-dir "$(mktemp -d)"
 ```
+
+The generated bundle can include:
+
+- recorders.
+- an independent spool ingestion timer (one minute after each completed run).
+- the catalog/upload timer.
+- the daily manifest export timer.
+- the hourly market stats timer; see
+  [Market Stats](market-stats.md#deployment).
+- the LiveViewer service.
+- an environment-file template.
+- install instructions.
 
 ### Recorded instruments
 
@@ -221,25 +421,55 @@ Each recorder entry lists the instruments that unit records under
   pick up their file's changes (Hyperliquid, Binance, Bybit, OKX, Coinbase,
   Kraken, and Lighter), a restart of that unit.
 
-The generated bundle can include:
+### What the helper installs
 
-- recorders.
-- an independent spool ingestion timer (one minute after each completed run).
-- the catalog/upload timer.
-- the daily manifest export timer.
-- the hourly market stats timer; see
-  [Market Stats](market-stats.md#deployment).
-- the LiveViewer service.
-- an environment-file template.
-- install instructions.
+| Piece | Needed for | Installed by the helper |
+| --- | --- | --- |
+| `/etc/algo-mm/algo-mm.env` | Everything | A template, if missing; fill in its values |
+| Recorders (`algo-mm-recorder-<name>.service`) | Recording | Yes, one per entry under `recorders` |
+| `algo-mm-spool-ingest.timer` | Coverage in the segment index and on the Data Dashboard | Yes; set `MARKET_DATA_SEGMENTS_DATABASE_URL`, or each run skips |
+| NATS server on `127.0.0.1:4222` | The live stream: strategy processes and LiveViewer | Yes, Ubuntu's `nats-server` package |
+| Strategy process (`algo_mm_bot`) | Trading | No; see [Running Live Strategies](live-strategies.md) |
+| `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage copies and historical fetch | Always enabled; they fail without a real `rclone_remote` |
+| `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled`, and the host config's `market_stats_job` is unset or true; see [Market Stats](market-stats.md#deployment) |
+| `algo-mm-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
 
-## Shadow Live
+- The minimum to record is the env file, the recorders, and spool ingestion.
+  The Data Dashboard shows locally finalized segments, so coverage does not
+  wait for uploads.
+- The helper writes `/etc/nats-server.conf` (`127.0.0.1:4222`, an 8 MB
+  `max_payload` instead of the 1 MB default, and a monitoring endpoint on
+  `127.0.0.1:8222`) only while the file is still the package's stock config,
+  and a `GOMAXPROCS=2` drop-in only where there is none. A re-run never
+  restarts a running NATS server, and a config you have edited is left
+  alone. Why each setting is there: [NATS Server](nats-server.md).
 
-Before enabling real execution, run strategy configs in shadow mode on the
-same host as NATS and the recorders. See
-[Running Live Strategies](live-strategies.md#shadow-mode).
+### What root installs
 
-## Generated Bundle
+The service user owns the checkout and its processes parse network data, so
+root never runs code from the checkout or installs from a path the service
+user can write. The helper (`src/algo_trading/deployment/staging.py`):
+
+- Generates the services bundle on the machine running the plan, with that
+  checkout's `scripts/deployment/services.py` and the same services config it
+  uploads, into `algo-mm-bundle-<random>` under its temporary directory. The
+  units it writes must match the binaries the host builds, so right after the
+  checkout the plan stops unless the host checkout is at this checkout's
+  `HEAD`. `--allow-commit-mismatch` skips that check.
+- Creates a staging directory on the host with `mkdir -m 0700` under a random
+  name, `/tmp/algo-mm-deploy-<random>`, and uploads the services config, the
+  rclone config, and the bundle into it. Each config is removed as soon as it
+  is installed, whether or not the install succeeds.
+- Before installing the bundle, root takes the directory (`chown -R
+  root:root`), installs each unit, script, and recorded instruments file by
+  its exact name, never by glob, and then removes the directory. A recorder
+  name that is not a plain unit name stops the plan before anything runs.
+- `ship-release.py` uploads its release bundle the same way, and the service
+  user reads it on stdin, since it cannot open the directory.
+
+A run that fails partway still removes both staging directories, best
+effort, after the step that failed. Only a run that is killed outright, or
+loses its SSH connection, can leave one behind.
 
 ### LiveViewer
 
@@ -449,165 +679,3 @@ recorder's `instruments` and backfill the range it covers.
 - The daily catalog build (`catalog.py build`) logs each unresolved market
   directory once and skips its segments. Local scans (`upsert-local`) and
   manifest imports reject unresolved markets.
-
-## Moving a host into its colo
-
-Before colos, a host kept its data directly under `/data/market_data` and
-`/data/algo-mm-catalog`, and uploaded to `market-data/v1/` and `catalog/v1/`
-at the bucket root. `scripts/market_data/colo_migration.py` moves it into its
-colo's trees. Every step is a dry run until given `--apply`; read its output
-first. Commands run as `algo` from `/srv/algo-mm` with `PYTHONPATH=src`, the
-env file loaded (`MARKET_DATA_SEGMENTS_DATABASE_URL`, `RCLONE_CONFIG`).
-
-Ahead of the cutover, with everything still running on the old code:
-
-1. `colo_migration.py add-column --apply`: the index gains `colo`,
-   defaulting to `fal`, so the old code keeps inserting rows.
-2. `colo_migration.py copy-objects --remote hetzner:algo-trading --colo fal --apply`:
-   the bulk server-side copy. Try it on one small venue first by hand
-   (`rclone copy hetzner:algo-trading/market-data/v1/crystal hetzner:algo-trading/fal/market-data/v1/crystal`)
-   to confirm the copy stays server side.
-
-The cutover, which stops recording for a few minutes:
-
-1. Stop the recorders and the segment compactor. Let spool ingestion run
-   once more so every event is registered, then stop the timers:
-   `algo-mm-spool-ingest`, `algo-mm-catalog-upload`,
-   `algo-mm-manifest-export`, and the stats job.
-2. Run `copy-objects` again for the objects uploaded since the bulk copy.
-3. `colo_migration.py rewrite-index --colo fal --apply`.
-4. `colo_migration.py move-local --colo fal --root /data/market_data --spool /data/algo-mm-segment-spool --spool /data/algo-mm-compaction-spool --apply`,
-   then the same with `--root /data/algo-mm-catalog`.
-5. In `/etc/algo-mm/algo-mm.env`, set `MARKET_DATA_ROOT=/data/market_data/fal`
-   and `ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal`. Units load that
-   file with `EnvironmentFile=`, which overrides their own roots, and the
-   helper never rewrites it; install refuses until it matches.
-6. Add `"colo": "fal"` to `production-services.json`, remove
-   `data_prefix` and `catalog_prefix`, regenerate and install, and start
-   everything again. Live-only venues show a gap for the stopped minutes;
-   on-chain recorders re-fetch it.
-
-After every host runs the new code: `colo_migration.py drop-default --apply`,
-then, once the Data Dashboard and a research fetch read from `fal/`,
-`colo_migration.py delete-old-objects --remote hetzner:algo-trading --colo fal --apply`.
-
-A host recording a new colo (Tokyo) starts with `"colo": "tok"`; move its
-existing local tree with `move-local --colo tok` before starting it, then
-register what it already recorded with `metadata_db.py upsert-local --colo tok`.
-
-## Host Deployment
-
-For host bootstrapping and installation, see the deployment host helpers in
-`src/algo_trading/deployment/hosts.py`.
-
-### What root installs
-
-The service user owns the checkout and its processes parse network data, so
-root never runs code from the checkout or installs from a path the service
-user can write. The helper (`src/algo_trading/deployment/staging.py`):
-
-- Generates the services bundle on the machine running the plan, with that
-  checkout's `scripts/deployment/services.py` and the same services config it
-  uploads, into `algo-mm-bundle-<random>` under its temporary directory. The
-  units it writes must match the binaries the host builds, so right after the
-  checkout the plan stops unless the host checkout is at this checkout's
-  `HEAD`. `--allow-commit-mismatch` skips that check.
-- Creates a staging directory on the host with `mkdir -m 0700` under a random
-  name, `/tmp/algo-mm-deploy-<random>`, and uploads the services config, the
-  rclone config, and the bundle into it. Each config is removed as soon as it
-  is installed, whether or not the install succeeds.
-- Before installing the bundle, root takes the directory (`chown -R
-  root:root`), installs each unit, script, and recorded instruments file by
-  its exact name, never by glob, and then removes the directory. A recorder
-  name that is not a plain unit name stops the plan before anything runs.
-- `ship-release.py` uploads its release bundle the same way, and the service
-  user reads it on stdin, since it cannot open the directory.
-
-A run that fails partway still removes both staging directories, best
-effort, after the step that failed. Only a run that is killed outright, or
-loses its SSH connection, can leave one behind.
-
-### Pull and rebuild
-
-The service user (`user` in the services config, `algo` in production) owns
-the checkout and its `target/`, and does every pull and build. Whoever SSHes
-in, root included, runs them through `sudo -u algo -H`:
-
-```sh
-sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
-```
-
-- `--pull` fast-forwards the checkout first; without it the script only
-  builds. Services run straight from `target/release`, and the build replaces
-  each binary under a new inode, so a running service keeps its old binary
-  until it is restarted.
-- The script refuses to run as root. A pull or build as root leaves files the
-  service user cannot replace, such as fingerprint directories under
-  `target/release/.fingerprint`, and every later build as that user fails on
-  them.
-- The service user needs only its own home: the Rust toolchain in
-  `~/.cargo` and `~/.rustup`, and the deploy key in
-  `~/.ssh/algo-trading-deploy` (the `git_ssh_command` in the host config
-  resolves `~` there), with `github.com` in `~/.ssh/known_hosts`. So an
-  operator account needs no root to rebuild, only `sudo -u algo`.
-- The helper's bootstrap creates that home if it is missing, installs the
-  toolchain there, and hands the checkout back to the service user with
-  `chown -R`. That also repairs a checkout an earlier root build left mixed.
-  The deploy key and `known_hosts` entry are installed by hand.
-
-### Build on another host
-
-A release build takes every core and several GB of memory for minutes, and
-the recorders and strategies on the host feel that as latency. Where there is
-another host with the same layout, usually a [research host](#research-host),
-build there and install the binaries without building on the hosts that run
-services. With a single host, keep rebuilding in place as above.
-
-```sh
-PYTHONPATH=src python3 scripts/deployment/ship-release.py \
-  --build-host-config deploy/research-host.json \
-  --host-config deploy/production-host.json \
-  --services-config deploy/production-services.json
-```
-
-It prints the plan; add `--execute` to run it. Repeat `--host-config` to
-install on several hosts from one build.
-
-- The build host runs `build-release.sh --pull --stage`, which builds as
-  usual, then copies the binaries it built and their commit into a bundle.
-  It refuses a checkout with uncommitted changes, including untracked files
-  under `crates/`, which cargo can build. Research jobs running there
-  meanwhile slow down.
-- The bundle goes through the machine running the plan, so the hosts need no
-  SSH access to each other.
-- Each target host checks with `ldd` that every binary links against its
-  libraries, since a binary built against a newer glibc fails only when its
-  service next starts. Then it fast-forwards its checkout to the bundle's
-  commit, so scripts and configs match the binaries, and renames each binary
-  into `target/release`. The commit must already be on the target's
-  configured `branch` at origin, and its checkout on that branch, so a build
-  host left on another branch cannot move it. A check that fails, or a
-  checkout ahead of or diverged from that commit, leaves the host unchanged.
-- Nothing is restarted. As after a rebuild in place, a running service keeps
-  its old binary until it restarts, and then logs the bundle's commit.
-- Set `"build_release": false` in a target's host config so the deployment
-  helper does not build there either. A later in-place build on that host
-  still works; cargo rebuilds what it has no record of building.
-
-### Running commit
-
-The recorders, `algo_mm_bot`, and LiveViewer are stamped at build time with
-their commit. At startup each logs
-`<binary> git_commit=<12-char hash> exe=<path>`, where `exe` is the
-executable it started from.
-
-- The hash has a `-dirty` suffix when `crates/` or the workspace manifests
-  had uncommitted changes, and is `unknown` outside a git checkout.
-- `algo_mm_bot` also posts the line to the strategy log, so the viewer shows
-  it.
-- Rebuilding does not change what a running service reports; only a restart
-  does.
-
-```sh
-journalctl -u algo-mm-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
-```
