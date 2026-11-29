@@ -1,6 +1,33 @@
 # Algo Trading
 
-This repo contains tools for building algorithmic trading strategies.
+Record market data, research signals, simulate, and trade market-making
+strategies on Monad's venues (Kuru (KURU2), Perpl, Crystal, HelloTrade),
+Hyperliquid, and Lighter, with one code path from research to live.
+
+## Venues
+
+| Venue | Chain | Type | Record | Simulated queue position | Live trading |
+| --- | --- | --- | --- | --- | --- |
+| [Kuru (KURU2)](operations/live-venues/kuru2.md) | Monad | Spot | ✓ | Exact (order by order) | ✓ |
+| [Perpl](operations/live-venues/perpl.md) | Monad | Perpetual | ✓ | Exact (order by order) | ✓ |
+| [Crystal](operations/live-venues/crystal.md) | Monad | Spot | ✓ | Exact (order by order) | ✓ |
+| [HelloTrade](operations/live-venues/hellotrade.md) | Monad | Perpetual | ✓ | Estimated (levels) | ✓ |
+| [Hyperliquid](operations/live-venues/hyperliquid.md) | Hyperliquid | Perpetual | ✓ | Estimated (levels) | ✓ |
+| [Lighter](operations/live-venues/lighter.md) | Lighter | Perpetual | ✓ | Estimated (levels) | ✓ |
+
+- **Simulated queue position is exact on order-by-order books.** Monad's
+  on-chain venues publish every order, so a simulated order queues behind the
+  real orders ahead of it at its price. Venues that publish only price levels
+  give an estimated queue position; see the
+  [Simulator Fill Model](concepts/simulator-fill-model/README.md).
+- **One strategy can trade several venues at once,** for example quoting
+  Perpl around a valuation built on Hyperliquid and centralized exchange
+  books. See [Several Venues](operations/live-strategies.md#several-venues).
+- **Signals can read other markets.** Binance, Bybit, and OKX (spot and
+  perpetuals), Coinbase and Kraken (spot), and US equities through Databento
+  are recorded and replayed as signal inputs, but not traded.
+
+## How It Works
 
 Signals and production infrastructure are written in Rust. Research workflows
 are driven from Python, which builds configs, launches Rust binaries, and reads

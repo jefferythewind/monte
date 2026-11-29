@@ -115,6 +115,10 @@ commit messages. Use these terms; do not introduce synonyms.
   runs. **KURU2** is the second-generation protocol that replaced it on the
   same markets. Kuru's archived segments still replay, so its parsers, venue
   adapter, and fixtures stay; write new code against KURU2.
+  - Exception: introductory prose for readers outside the repo, such as the
+    top of `docs/README.md`, may write **Kuru (KURU2)**, since Kuru is the
+    name the venue is known by. Everywhere else, KURU2 means the current
+    protocol and Kuru the retired one.
   - Replaces: `KURU` as the venue ID. Everything persisted before the rename
     keeps `KURU` (segment headers, sidecars, OCF metadata, archive and catalog
     paths, segment index and stats rows, old configs). Readers accept it and
