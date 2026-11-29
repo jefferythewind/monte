@@ -88,6 +88,8 @@ In the order you set it up: a host, then recording, then live trading. How
 each piece works underneath is in the internals sections below.
 
 - **Set up a host**
+  - [Host Roles](operations/host-roles.md): prod and research hosts, colos,
+    which build each job runs, and how to send research to a host.
   - [Deployment](operations/deployment.md): the services config, what a
     minimal host needs, and the host helper.
     - [NATS Server](operations/nats-server.md): production's settings,

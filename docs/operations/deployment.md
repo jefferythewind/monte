@@ -24,7 +24,8 @@
 - **Only a restart changes the commit a service runs.** Each logs
   `git_commit=` at startup.
 
-How the pieces fit together:
+Which hosts to run, what runs on each, and how research reaches them:
+[Host Roles](host-roles.md). How the pieces fit together:
 [Live Deployment Design](../architecture/live-deployment-design.md).
 Accounts, file modes, and strategy units:
 [Users And Permissions](users-and-permissions.md).

@@ -223,7 +223,8 @@ and fetch examples.
 
 - One host can run recording, strategies, and research, but they then compete
   for CPU, memory, disk, and network. Move research to separate historical
-  hosts when it disrupts recording or execution.
+  hosts when it disrupts recording or execution. See
+  [Host Roles](../operations/host-roles.md).
 - The host installer targets Debian/Ubuntu. The service generator writes
   systemd units and helper scripts.
 - The checked-in deployment files are templates; they do not prove which
