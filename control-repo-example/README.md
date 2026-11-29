@@ -2,7 +2,8 @@
 
 The private configuration of one algo-trading installation: its colos, each
 host's deployment configs, and its prod strategies. Rules for changing it are
-in [AGENTS.md](AGENTS.md).
+in [AGENTS.md](AGENTS.md); how strategies are version-controlled is in
+[prod/README.md](prod/README.md).
 
 This folder is algo-trading's example of one. Its configs use placeholder
 values (documentation addresses, a `your-org` repo URL, and

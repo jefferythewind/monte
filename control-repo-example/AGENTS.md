@@ -109,7 +109,8 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 
 ## Strategies
 
-Follow algo-trading's `docs/operations/strategy-repo.md`. In short:
+`prod/README.md` has the layout, the registry entry and changelog formats, and
+the workflow. In short:
 
 - **One id per strategy, never reused.** The five-digit id is the folder's
   `NNNNN`, the `--prod-strategy-id`, and part of `runtime.json`'s
@@ -118,12 +119,12 @@ Follow algo-trading's `docs/operations/strategy-repo.md`. In short:
 - **`strategy.json` and `runtime.json` are byte-for-byte the host's copies.**
   Commit every change that is deployed, and copy back any change made on the
   host during an incident as a new version.
-- **Every deployed version gets a `changelog.md` entry**: what changed as
-  `old -> new`, why with evidence, whether it was validated in strategy
-  simulation, how it was deployed, the `sha256sum` of `strategy.json`, and the
-  algo-trading commit the process ran.
+- **Every deployed version gets a `changelog.md` entry** in the format
+  `prod/README.md` gives.
 - **Update `prod/index.json` in the same commit** as any change that adds,
   retires, renames, or materially changes a strategy.
+- **Run strategy simulation before merging a change**, and record the result
+  or why it was skipped.
 - `runtime.json` must not embed the strategy or set `strategy_path`.
 - Do not commit market data, sample tables, or post-trade records; commit
   hashes or summaries.
@@ -150,8 +151,8 @@ export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/prod-fal/production-services.j
 
 ## Commit Messages
 
-- Conventional Commits, scoped to the host or strategy:
-  `feat(prod-fal): record SOL on OKX`, `fix(00007): narrow edge to 6 bps`,
-  `chore(colos): add nyc`.
+- Start with what the change is about, then a dash: `strategy 7 - narrow
+  edge to 6 bps`, `prod-fal - record SOL on OKX`, `colos - add nyc`. PR
+  titles follow the same form.
 - Say in the body what a deploy of the change does: which recorders restart,
   which instruments start or stop recording, which strategy restarts.
