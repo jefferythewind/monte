@@ -16,14 +16,14 @@ changes the recorder.
 | --- | --- | --- | --- |
 | [Kuru (KURU2)](kuru2.md) | Monad | Order by order | [Yes](../order-entry/kuru2.md) |
 | [Perpl](perpl.md) | Monad | Order by order | [Yes](../order-entry/perpl.md) |
-| [Crystal](crystal.md) | Monad | Order by order | [Yes](../order-entry/crystal.md) |
 | [HelloTrade](hellotrade.md) | Monad | Levels | [Yes](../order-entry/hellotrade.md) |
+| [Crystal](crystal.md) | Monad | Order by order | [Yes](../order-entry/crystal.md) |
 | [Hyperliquid](hyperliquid.md) | Hyperliquid | Levels | [Yes](../order-entry/hyperliquid.md) |
 | [Lighter](lighter.md) | Lighter | Levels | [Yes](../order-entry/lighter.md) |
 | [Binance](binance.md) | Off-chain | Levels | No |
 | [Bybit](bybit.md) | Off-chain | Levels | No |
-| [OKX](okx.md) | Off-chain | Levels | No |
 | [Coinbase](coinbase.md) | Off-chain | Levels | No |
 | [Kraken](kraken.md) | Off-chain | Levels | No |
+| [OKX](okx.md) | Off-chain | Levels | No |
 | [Databento](databento.md) (US equities vendor) | Off-chain | Top of book | No |
 | [Kuru](kuru.md) (retired; archived data only) | Monad | Order by order | No |
