@@ -506,3 +506,99 @@ fn a_request_the_socket_cannot_take_is_rejected_as_not_sent() {
         "{error:?}"
     );
 }
+
+/// Fail the change of the resting order the way the API reports a change of
+/// an order a fill took first; returns the change's request.
+fn refused_change(venue: &mut PerplExecutionVenue<Mock>, fake: &FakeForwarder) -> ForwardedOrder {
+    venue.replace(replace()).unwrap();
+    let change = fake.last();
+    fake.report(ForwardReport::Order {
+        rq: change.rq,
+        oid: 0,
+        status: 7,
+        reason: 21,
+    });
+    change
+}
+
+/// The API reports a request failed that ran on chain and failed there, a
+/// change of an order a fill took first. Its rejection goes out at once, and
+/// its request log, arriving later with only the failure, is expected.
+#[test]
+fn a_change_the_api_failed_can_still_land_failed_on_chain() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded(&mut venue, &fake);
+    venue.transport_mut().receipts.push_back(receipt(
+        7,
+        vec![maker_fill_log(ACCOUNT, ORDER_ID, PRICE, LOT, 10, 0)],
+    ));
+    let change = refused_change(&mut venue, &fake);
+    let events = venue.poll();
+    assert!(
+        matches!(
+            &events[..],
+            [
+                OrderEvent::Filled { .. },
+                OrderEvent::Rejected { internal_order_id, reason: RejectReason::ReplacedOrderGone, .. }
+            ] if internal_order_id.as_str() == CHILD
+        ),
+        "{events:?}"
+    );
+
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        2,
+        vec![
+            request_log(ACCOUNT, change.rq, ORDER_ID, 6, CHILD_PRICE, CHILD_LOT, 0),
+            error_log("OrderDoesNotExist(uint256,uint256)", &[u(10), u(30)], 1),
+            batch_completed_log(2),
+        ],
+    ));
+    assert!(venue.poll().is_empty());
+    assert!(venue.check_health().is_ok());
+}
+
+/// A request the API reported failed that then took effect on chain leaves
+/// the strategy wrong about the book: stop.
+#[test]
+fn a_change_the_api_failed_that_lands_anyway_stops_the_venue() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded(&mut venue, &fake);
+    let change = refused_change(&mut venue, &fake);
+    let events = venue.poll();
+    assert!(
+        events.iter().any(|event| matches!(event, OrderEvent::Rejected { internal_order_id, .. } if internal_order_id.as_str() == CHILD)),
+        "{events:?}"
+    );
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        2,
+        vec![
+            request_log(ACCOUNT, change.rq, ORDER_ID, 6, CHILD_PRICE, CHILD_LOT, 0),
+            changed_log(ORDER_ID, CHILD_PRICE, CHILD_LOT, 1),
+        ],
+    ));
+    venue.poll();
+    let error = venue.check_health().unwrap_err();
+    assert!(error.message().contains("took effect"), "{error}");
+}
+
+/// Once polling has loaded a failed request's last block, its log can no
+/// longer arrive; one that does is a request this venue did not forward.
+#[test]
+fn a_failed_request_is_forgotten_once_its_last_block_is_loaded() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded(&mut venue, &fake);
+    let change = refused_change(&mut venue, &fake);
+    venue.poll();
+    venue.transport_mut().loaded = change.last_block;
+    assert!(venue.poll().is_empty());
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        2,
+        vec![
+            request_log(ACCOUNT, change.rq, ORDER_ID, 6, CHILD_PRICE, CHILD_LOT, 0),
+            error_log("OrderDoesNotExist(uint256,uint256)", &[u(10), u(30)], 1),
+        ],
+    ));
+    venue.poll();
+    let error = venue.check_health().unwrap_err();
+    assert!(error.message().contains("not forwarded"), "{error}");
+}

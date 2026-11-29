@@ -214,8 +214,12 @@ one on chain and pays its gas. The host holds no wallet key.
 - **Each request may execute until `order_ttl_blocks` past the head.** Once
   polling has loaded that block with nothing from the request on chain or
   from the API, it is rejected as not sent.
-- **Refusals before the chain** (`st` 7) come from the API's order updates
-  and are rejected with a specific reason: `CrossesBook` as a post-only
+- **Refusals** (`st` 7) come from the API's order updates and are rejected
+  at once with a specific reason. Most come before the chain, but the API
+  also reports a request that executed and failed on chain, such as a change
+  of an order a fill took first, so a refused request's log can still
+  arrive until its last block is loaded. One that only failed there is
+  expected; one that took effect stops the venue. The reasons: `CrossesBook` as a post-only
   cross, size and price errors as local checks, `429` as rate limited.
   Forwarding not allowed, a frozen account, or a wrong chain or account stops
   the venue, since every request would fail the same way, and so does the

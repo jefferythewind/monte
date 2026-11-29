@@ -4,7 +4,9 @@
 //!
 //! The API adds three things to settle:
 //!
-//! - a refusal before the chain rejects its request;
+//! - a refusal rejects its request. Most come before the chain, but the API
+//!   also reports a request that executed and failed on chain, so a refused
+//!   request's log may still arrive, and may only show it failed;
 //! - a cancel or change must name the API's ID for its order, which the API
 //!   reports after the order lands; one requested before then waits for it;
 //! - a request neither refused nor seen on chain once polling has loaded its
@@ -252,6 +254,9 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
                         )));
                     }
                     events.extend(self.refused(&pending, refusal.reason));
+                    // A failure the chain reports too: its request log may
+                    // still arrive.
+                    self.state.refused.insert(rq, pending);
                 }
                 ForwardReport::Order { rq, oid, .. } if oid != 0 => {
                     let forwarding = self.forwarding.as_mut().expect("forwarded venue");
@@ -316,6 +321,10 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             }
         }
         let loaded = self.transport.loaded_through();
+        // A refused request can no longer show up once its last block is in.
+        self.state
+            .refused
+            .retain(|_, pending| pending.last_block.is_some_and(|last| last > loaded));
         let expired: Vec<String> = self
             .state
             .pending

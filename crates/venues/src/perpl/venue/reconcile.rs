@@ -31,6 +31,9 @@ struct Scope {
     pending: Pending,
     /// For a replace, the parent and the new order that shares its order ID.
     replacement: Option<Replacement>,
+    /// A forwarded request the API reported failed, already rejected: it may
+    /// only have failed on chain too.
+    refused: bool,
     outcome: Outcome,
     errors: Vec<&'static str>,
     /// Other makers' fills against an IOC, until its taker fill.
@@ -118,19 +121,23 @@ pub(super) fn apply(
                 if account_id != cx.account_id {
                     continue;
                 }
+                let mut refused = false;
                 let pending = if cx.forwarded {
                     if cx.startup_desc_ids.contains(&desc_id) {
                         continue;
                     }
-                    state
-                        .pending
-                        .remove(&forwarded_key(desc_id))
-                        .ok_or_else(|| {
-                            error(format!(
-                                "Perpl request {desc_id} from this account was not forwarded by \
-                                 this venue"
-                            ))
-                        })?
+                    match state.pending.remove(&forwarded_key(desc_id)) {
+                        Some(pending) => pending,
+                        None => {
+                            refused = true;
+                            state.refused.remove(&desc_id).ok_or_else(|| {
+                                error(format!(
+                                    "Perpl request {desc_id} from this account was not forwarded \
+                                     by this venue"
+                                ))
+                            })?
+                        }
+                    }
                 } else {
                     match sent.take() {
                         Some(pending) if pending.desc_id == desc_id => pending,
@@ -149,7 +156,7 @@ pub(super) fn apply(
                     return Err(error("Perpl request log differs from the request sent"));
                 }
                 check_request(state, &pending, order_id, order_type, price, lot)?;
-                if let Action::Submit = pending.action {
+                if !refused && let Action::Submit = pending.action {
                     let order = state.orders.get_mut(&pending.id).unwrap();
                     if order.ioc {
                         order.live = true;
@@ -163,6 +170,7 @@ pub(super) fn apply(
                 }
                 scopes.push(Scope {
                     replacement: replacement_of(&pending),
+                    refused,
                     pending,
                     outcome: Outcome::None,
                     errors: Vec::new(),
@@ -173,6 +181,7 @@ pub(super) fn apply(
             PerplEvent::BatchCompleted => current = None,
             PerplEvent::Placed { order_id, lot } if current.is_some() => {
                 let scope = &mut scopes[current.unwrap()];
+                took_effect_though_refused(scope)?;
                 let order = &state.orders[&scope.pending.id];
                 if !matches!(scope.pending.action, Action::Submit)
                     || order.ioc
@@ -203,6 +212,7 @@ pub(super) fn apply(
                 lot,
             } if current.is_some() => {
                 let scope = &mut scopes[current.unwrap()];
+                took_effect_though_refused(scope)?;
                 let replacement = scope
                     .replacement
                     .as_ref()
@@ -232,6 +242,7 @@ pub(super) fn apply(
             }
             PerplEvent::Cancelled if current.is_some() => {
                 let scope = &mut scopes[current.unwrap()];
+                took_effect_though_refused(scope)?;
                 if !matches!(scope.pending.action, Action::Cancel) || scope.outcome != Outcome::None
                 {
                     return Err(error("unexpected Perpl cancel"));
@@ -288,6 +299,7 @@ pub(super) fn apply(
             }
             PerplEvent::TakerFilled { lot, fee } if current.is_some() => {
                 let scope = &mut scopes[current.unwrap()];
+                took_effect_though_refused(scope)?;
                 let pending = &scope.pending;
                 let takes = &mut scope.takes;
                 let order = &state.orders[&pending.id];
@@ -368,6 +380,19 @@ pub(super) fn apply(
     Ok(events)
 }
 
+/// A request the API reported failed must only have failed on chain too:
+/// its rejection has gone out, so one that took effect leaves the strategy
+/// wrong about the book.
+fn took_effect_though_refused(scope: &Scope) -> Result<()> {
+    if scope.refused {
+        return Err(error(format!(
+            "Perpl request {} took effect on chain after the API reported it failed",
+            scope.pending.desc_id
+        )));
+    }
+    Ok(())
+}
+
 /// The key a forwarded request is pending under: its request ID.
 pub(in crate::perpl) fn forwarded_key(desc_id: u64) -> String {
     format!("rq:{desc_id}")
@@ -387,8 +412,14 @@ fn finish(
         replacement,
         outcome,
         errors,
+        refused,
         ..
     } = scope;
+    // Its rejection went out when the API reported it failed, and it changed
+    // nothing on chain either.
+    if refused {
+        return;
+    }
     let tx = tx.clone();
     let reason = request_failure(&errors);
     match &pending.action {

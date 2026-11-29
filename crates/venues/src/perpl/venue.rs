@@ -56,6 +56,11 @@ pub(super) struct Pending {
 pub(super) struct State {
     orders: BTreeMap<InternalOrderId, Order>,
     pending: HashMap<String, Pending>,
+    /// Forwarded requests the API reported failed, already rejected, by
+    /// request ID, until polling loads their last block. The API also reports
+    /// a request that executed on chain and failed there, such as a change of
+    /// an order a fill took first, so its request log can still arrive.
+    refused: HashMap<u64, Pending>,
 }
 
 /// Perpl order entry for one perpetual on one account.
