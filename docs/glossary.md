@@ -78,8 +78,11 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Segment index**: the Postgres table `market_data_segments`, filled from the
   spool by `algo-mm-spool-ingest`.
   - Replaces: metadata catalog, Postgres index, segment database.
-- **Colo**: a site that records market data, `fal` (Falkenstein) or `tok`
-  (Tokyo). Each colo's recordings are a separate copy, under its own trees:
+- **Colo**: a location an installation runs servers in, such as a data
+  center or cloud region, named by a short abbreviation (ideally three
+  letters, such as `fal` for Falkenstein or `tok` for Tokyo) listed in the
+  installation's `deploy/colos.csv`. Each colo's recordings are a separate
+  copy, under its own trees:
   `{colo}/market-data/v1/` and `{colo}/catalog/v1/` in object storage,
   `/data/market_data/{colo}` and `/data/algo-mm-catalog/{colo}` on disk. Every
   segment index row names its colo, and replay always names the colo it reads.
@@ -159,8 +162,8 @@ commit messages. Use these terms; do not introduce synonyms.
   - Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
     when it holds the canonical symbol.
 - **Recorded instruments**: the instruments one recorder records on one host:
-  the `instruments` key of its entry in the git-ignored
-  `deploy/production-services.json`, which reaches the recorder as a JSON file
+  the `instruments` key of its entry in the host's git-ignored services
+  config (`deploy/hosts/<host>/production-services.json`), which reaches the recorder as a JSON file
   that `MARKET_DATA_RECORDED_INSTRUMENTS` points at. Native IDs, in each venue's
   own entry shape (Hyperliquid coins; Binance and Bybit categories and symbols;
   OKX instrument IDs; market addresses on Kuru and KURU2), never instrument IDs.

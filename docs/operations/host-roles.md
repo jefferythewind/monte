@@ -62,7 +62,8 @@ flowchart LR
 
 ## Prod Hosts
 
-Set up with `deploy/production-host.json` and the services config; see
+Set up with a host config and a services config in the host's folder,
+`deploy/hosts/<host>/`; see
 [Set Up a Host](deployment.md#set-up-a-host).
 
 | Process | What it does | Runs as | Build |
@@ -106,7 +107,8 @@ that decides where its segments go: `/data/market_data/{colo}` on disk and
 
 ## Research Hosts
 
-Set up with `deploy/research-host.json` (`install_services: false`); see
+Set up with a `research-host.json` in the host's folder
+(`install_services: false`); see
 [Research Host](deployment.md#research-host).
 
 - The same checkout at `/srv/algo-mm`, built with the same
@@ -163,9 +165,10 @@ The usual path. The host replays with whatever its `target/release` holds.
 1. Deploy the code you want to replay to the research host: merge it, then
    run `build-release.sh --pull` there as `algo`. A job replays the host's
    build, not your checkout.
-2. On your machine, put the git-ignored `production-host.json` (or
-   `research-host.json`) and `production-services.json` under `deploy/`.
-   Scripts under `scripts/research/` also look in `ALGO_DEPLOY_DIR`.
+2. On your machine, keep the research host's git-ignored configs in its
+   folder, such as `deploy/hosts/research/`. Scripts under
+   `scripts/research/` and `examples/` read the folder `ALGO_DEPLOY_DIR`
+   names.
 3. Build the spec in Python and send it:
 
    ```python
@@ -176,8 +179,8 @@ The usual path. The host replays with whatever its `target/release` holds.
 
    client = RemoteHistoricalResearchClient(
        RemoteHistoricalResearchConfig.from_deployment_files(
-           "deploy/research-host.json",
-           "deploy/production-services.json",
+           "deploy/hosts/research/research-host.json",
+           "deploy/hosts/hetzner/production-services.json",
            colo="fal",
        )
    )

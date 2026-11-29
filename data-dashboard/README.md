@@ -31,6 +31,8 @@ DATABASE_URL=postgresql://...
 # Optional table overrides:
 MARKET_DATA_SEGMENTS_TABLE=market_data_segments
 MARKET_STATS_TABLE=hourly_market_stats
+# Optional: the colo coverage shows when the page has no ?colo= (default fal).
+DATA_DASHBOARD_COLO=fal
 ```
 
 The dashboard does not require S3 credentials, `MARKET_DATA_COVERAGE_SOURCE`,

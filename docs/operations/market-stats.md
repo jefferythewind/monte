@@ -179,7 +179,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
 
 ## Deployment
 
-Configure `market_stats_job` in `deploy/production-services.json`, then
+Configure `market_stats_job` in the host's services config, then
 [generate the services](deployment.md#services-config):
 
 ```json
@@ -234,9 +234,9 @@ Which host runs it:
   replays take most of a host's CPUs for an hour and up to 17 GB of memory,
   which slows the strategies' loops on a shared host.
 - **A host runs the job where it installs services, unless its host config
-  sets `market_stats_job`.** Set `"market_stats_job": false` in
-  `deploy/production-host.json` and `"market_stats_job": true` in
-  `deploy/research-host.json`, then run the
+  sets `market_stats_job`.** Set `"market_stats_job": false` in the recording
+  host's `production-host.json` and `"market_stats_job": true` in the
+  research host's `research-host.json`, then run the
   [host helper](deployment.md#research-host) for each. On the recording
   host, the helper stops and removes the installed timer, unit, and script.
 - **On a host with `install_services: false`, the job fetches each day from

@@ -5,6 +5,7 @@ deploy/research-host.json
 deploy/production-services.json
 deploy/rclone.conf
 deploy/colos.csv
+deploy/hosts/
 .venv/
 .venv311/
 node_modules/

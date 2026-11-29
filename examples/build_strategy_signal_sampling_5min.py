@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 import time
@@ -124,11 +125,16 @@ def build_combined_sampling_spec() -> SignalSamplingSpec:
     )
 
 
+# The host's deployment configs: ALGO_DEPLOY_DIR, such as deploy/hosts/<host>,
+# else deploy/.
+DEPLOY_DIR = Path(os.environ.get("ALGO_DEPLOY_DIR", REPO_ROOT / "deploy"))
+
+
 def main() -> int:
     remote_sampling = RemoteHistoricalResearchClient(
         RemoteHistoricalResearchConfig.from_deployment_files(
-            REPO_ROOT / "deploy" / "production-host.json",
-            REPO_ROOT / "deploy" / "production-services.json",
+            DEPLOY_DIR / "production-host.json",
+            DEPLOY_DIR / "production-services.json",
             colo="fal",
         )
     )

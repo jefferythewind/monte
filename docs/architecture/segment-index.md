@@ -53,19 +53,24 @@ recorder finalizes segment
 
 ## Colos
 
-A colo is a site that records market data: `fal` (Falkenstein) or `tok`
-(Tokyo), listed in `src/algo_trading/market_data/colo.py`. Each colo's
-recordings are a separate copy of every market it records, kept in its own
-trees:
+A colo is a location an installation runs servers in, such as a data center
+or cloud region. Each installation names its own, one row each in the
+git-ignored `deploy/colos.csv` (`colo_abbrev,description`, copied from
+`deploy/colos.csv.example`, which lists `fal` for Falkenstein and `tok`
+for Tokyo). A name is 2 to 16 lowercase letters or digits, starting with a
+letter, ideally three letters. Each colo's recordings are a separate copy of
+every market it records, kept in its own trees:
 
 | Where | Segments | Manifests |
 | --- | --- | --- |
 | Object storage | `{colo}/market-data/v1/` | `{colo}/catalog/v1/` |
 | A host's disk | `/data/market_data/{colo}/` | `/data/algo-mm-catalog/{colo}/` |
 
-- A host's services config names its colo (`colo`); its
-  `market_data_root` and `catalog_root` are the bases the colo's trees are
-  under. Recorders write `MARKET_DATA_ROOT=/data/market_data/{colo}`.
+- A host's services config names its colo (`colo`), which the deployment
+  helper and `services.py validate` check against `deploy/colos.csv`. Hosts
+  check only the name's form, since the file stays on the machine that plans
+  the deployment. Its `market_data_root` and `catalog_root` are the bases
+  the colo's trees are under. Recorders write `MARKET_DATA_ROOT=/data/market_data/{colo}`.
 - The index's `colo` column says whose copy a row is. Upload selects only its
   own colo's rows, since only that host has their files.
 - Research names the colo it replays (`HistoricalResearchConfig(colo=...)`,
@@ -74,6 +79,8 @@ trees:
 - Hourly market stats read `market_stats_job.colo`, by default the host's
   colo; a job that replays local files can read only the host's own. The
   stats table has no colo column, so only one colo's job loads it.
+- The Data Dashboard shows the colo the page's `?colo=` names, else
+  `DATA_DASHBOARD_COLO`, else `fal`.
 - `scripts/market_data/colo_migration.py` moved the archive from before
   colos (`market-data/v1/` at the bucket root) into `fal`.
 

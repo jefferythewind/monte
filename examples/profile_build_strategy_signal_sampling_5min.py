@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -52,11 +53,16 @@ def run_phase(name: str, argv: list[str]) -> tuple[subprocess.CompletedProcess[s
     return result, timing
 
 
+# The host's deployment configs: ALGO_DEPLOY_DIR, such as deploy/hosts/<host>,
+# else deploy/.
+DEPLOY_DIR = Path(os.environ.get("ALGO_DEPLOY_DIR", REPO_ROOT / "deploy"))
+
+
 def main() -> int:
     remote_sampling = RemoteHistoricalResearchClient(
         RemoteHistoricalResearchConfig.from_deployment_files(
-            REPO_ROOT / "deploy" / "production-host.json",
-            REPO_ROOT / "deploy" / "production-services.json",
+            DEPLOY_DIR / "production-host.json",
+            DEPLOY_DIR / "production-services.json",
             colo="fal",
         )
     )
