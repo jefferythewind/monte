@@ -1,7 +1,6 @@
 # Coinbase Market Data
 
-- **Recorded as a signal input only.** We record Coinbase spot products for
-  signals and simulation; there is no Coinbase order entry.
+- **We record Coinbase spot products.**
 - **Level book, incremental, whole book.** `level2` sends one venue snapshot
   of the whole book on subscribe, then level changes. The venue guarantees
   delivery of book updates, but sends no later image: a consumer that joins

@@ -1,7 +1,6 @@
 # Kraken Market Data
 
-- **Recorded as a signal input only.** We record Kraken spot pairs over
-  websocket v2 for signals and simulation; there is no Kraken order entry.
+- **We record Kraken spot pairs** over websocket v2.
 - **Level book, checksummed.** `book` at depth 1000 sends one venue snapshot,
   then level changes, one or two levels a message. Kraken numbers no book
   message; each carries a CRC32 of the top ten levels a side, which is the

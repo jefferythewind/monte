@@ -1,7 +1,6 @@
 # Bybit Market Data
 
-- **Recorded as a signal input only.** We record Bybit spot and linear
-  perpetuals for signals and simulation; there is no Bybit order entry.
+- **We record Bybit spot and linear perpetuals.**
 - **Level book, merged from four depths.** Bybit sends its book at depths 1,
   50, 200, and 1000, each on its own cadence. The recorder subscribes to all
   four and merges them into one book, so the top of the book changes every 10

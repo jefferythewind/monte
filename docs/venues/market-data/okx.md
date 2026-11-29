@@ -1,7 +1,6 @@
 # OKX Market Data
 
-- **Recorded as a signal input only.** We record OKX spot and perpetual swaps
-  for signals and simulation; there is no OKX order entry.
+- **We record OKX spot and perpetual swaps.**
 - **Level book, incremental.** The `books` channel sends one venue snapshot
   of 400 levels a side on subscribe, then level changes about every 100 ms.
   There is no later image: a consumer that joins between recorder restarts

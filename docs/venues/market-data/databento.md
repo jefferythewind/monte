@@ -1,8 +1,7 @@
 # Databento Market Data
 
-- **Recorded as a signal input only.** Databento is the market data vendor
-  we record US equities from, venue ID `DB`. It is not a venue we trade:
-  there is no order entry.
+- **Databento is the market data vendor we record US equities from,** venue
+  ID `DB`.
 - **Top of book and trades.** Each dataset's recorder subscribes to the
   dataset's top of book (`MBP-1` or `CMBP-1`) and `Trades` for public trade
   prints. Every book message is a full image of the best bid and ask; there

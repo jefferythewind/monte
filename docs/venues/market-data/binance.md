@@ -1,7 +1,6 @@
 # Binance Market Data
 
-- **Recorded as a signal input only.** We record Binance spot and USD-M
-  perpetuals for signals and simulation; there is no Binance order entry.
+- **We record Binance spot and USD-M perpetuals.**
 - **Level book, diff stream.** Each market records `<symbol>@depth@100ms`,
   the levels that changed in the last 100 ms, joined to a REST depth snapshot
   by update id, and `<symbol>@trade`, one message per fill.
