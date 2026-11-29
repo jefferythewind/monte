@@ -356,7 +356,7 @@ def arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--remote", help="rclone remote, e.g. hetzner:algo-trading")
     parser.add_argument(
-        "--colo", required=True, help="the colo whose recordings to replay (stats use fal)"
+        "--colo", required=True, help="the colo whose recordings to replay"
     )
     parser.add_argument(
         "--signal-sampling-binary",

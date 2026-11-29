@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from algo_trading.deployment.market_stats_job import hourly_market_stats_script
 from algo_trading.deployment.recorded_instruments import NATIVE_ID_RECORDERS
 from algo_trading.deployment.services import (
     CATEGORY_RECORDERS,
@@ -247,13 +248,50 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertEqual(config.data_prefix, "tok/market-data/v1")
         self.assertEqual(config.catalog_prefix, "tok/catalog/v1")
 
-    def test_stats_job_runs_only_on_the_fal_colo(self) -> None:
+    def test_stats_job_reads_the_hosts_colo_unless_it_names_one(self) -> None:
+        def script(**job: object) -> str:
+            config = DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm",
+                    "colo": "tok",
+                    "rclone_remote": "hetzner:bucket",
+                    "market_stats_job": {"enabled": True, **job},
+                }
+            )
+            self.assertEqual(validate_deployment(config, repo_root="."), [])
+            return hourly_market_stats_script(config)
+
+        self.assertIn("--colo tok", script())
+        self.assertNotIn("--colo fal", script())
+        # A fetching job may read another colo than the host records.
+        fetching = script(fetch=True, colo="fal")
+        self.assertIn("--colo fal", fetching)
+        self.assertNotIn("--colo tok", fetching)
+
+    def test_stats_job_replaying_local_files_reads_only_the_hosts_colo(self) -> None:
         config = DeploymentConfig.from_dict(
-            {"repo_path": "/srv/algo-mm", "colo": "tok", "market_stats_job": {"enabled": True}}
+            {
+                "repo_path": "/srv/algo-mm",
+                "colo": "tok",
+                "market_stats_job": {"enabled": True, "colo": "fal"},
+            }
         )
-        self.assertIn(
-            "market_stats_job runs only on colo fal", validate_deployment(config, repo_root=".")
+        errors = validate_deployment(config, repo_root=".")
+        self.assertTrue(
+            any("needs fetch to read another colo" in error for error in errors), errors
         )
+
+    def test_stats_job_refuses_an_unknown_colo(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/algo-mm",
+                "colo": "fal",
+                "rclone_remote": "hetzner:bucket",
+                "market_stats_job": {"enabled": True, "fetch": True, "colo": "nyc"},
+            }
+        )
+        errors = validate_deployment(config, repo_root=".")
+        self.assertTrue(any(error.startswith("market_stats_job.colo:") for error in errors), errors)
 
     def test_validate_deployment_accepts_checked_in_writer_configs(self) -> None:
         config = DeploymentConfig.from_file("deploy/production-services.json.example")

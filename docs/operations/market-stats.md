@@ -219,6 +219,15 @@ Instrument selection:
 - Discovery does not backfill historical rows. Run the stats command for the
   needed UTC dates and load its output.
 
+Which colo it reads:
+
+- `market_stats_job.colo` picks whose recordings the stats describe; it
+  defaults to the host's `colo`. Without `fetch` the job replays the host's
+  own files, so it can read only the host's colo; with `fetch` it can read
+  any colo from object storage.
+- The stats table has no colo column. Run the job for one colo only, or two
+  colos' rows overwrite each other.
+
 Which host runs it:
 
 - **Run the job on the research host, not on the host that trades.** A day's

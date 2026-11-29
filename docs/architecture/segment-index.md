@@ -71,7 +71,9 @@ trees:
 - Research names the colo it replays (`HistoricalResearchConfig(colo=...)`,
   `RemoteHistoricalResearchConfig.from_deployment_files(..., colo=...)`) and
   fetches it into that colo's local tree. There is no default colo.
-- Hourly market stats read `fal` only.
+- Hourly market stats read `market_stats_job.colo`, by default the host's
+  colo; a job that replays local files can read only the host's own. The
+  stats table has no colo column, so only one colo's job loads it.
 - `scripts/market_data/colo_migration.py` moved the archive from before
   colos (`market-data/v1/` at the bucket root) into `fal`.
 
