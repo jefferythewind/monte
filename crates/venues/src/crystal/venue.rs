@@ -59,7 +59,15 @@ pub struct CrystalExecutionVenue<T> {
     health: Option<ExecutionError>,
     /// Send times not yet taken, keyed by the order each action is for.
     timings: Vec<TimedActionLifecycle>,
+    /// Cancels whatever the account rests in the market, once, after a fatal
+    /// error (see [`Self::sweep_after_fatal`]).
+    fatal_sweep: Option<FatalSweep<T>>,
 }
+
+/// How a venue cancels the account's resting orders after a fatal error:
+/// the startup cancels, through the account's own transactions.
+pub(super) type FatalSweep<T> =
+    Box<dyn FnOnce(&mut CrystalExecutionVenue<T>) -> Result<usize> + Send>;
 
 impl<T: ChainTransport> CrystalExecutionVenue<T> {
     pub fn new(
@@ -84,7 +92,26 @@ impl<T: ChainTransport> CrystalExecutionVenue<T> {
             },
             health: None,
             timings: Vec::new(),
+            fatal_sweep: None,
         })
+    }
+
+    /// Cancel the account's resting orders with `sweep` after a fatal error.
+    pub(super) fn with_fatal_sweep(mut self, sweep: FatalSweep<T>) -> Self {
+        self.fatal_sweep = Some(sweep);
+        self
+    }
+
+    /// After a fatal error, cancel whatever the account rests in the market
+    /// and confirm none is left, as startup does. The venue's own state cannot
+    /// be trusted by then, so this reads the account rather than cancelling
+    /// the orders it knows of. Runs once; `None` when the venue has no sweep
+    /// or has already run it.
+    pub fn sweep_after_fatal(&mut self) -> Result<Option<usize>> {
+        let Some(sweep) = self.fatal_sweep.take() else {
+            return Ok(None);
+        };
+        sweep(self).map(Some)
     }
     pub fn transport(&self) -> &T {
         &self.transport

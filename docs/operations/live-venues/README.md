@@ -34,6 +34,7 @@ steps: shadow mode, secrets, wallets, and pre-trade checks.
 | Position at startup | Config | Config | Account | Account | Account | Account |
 | `post_only` required | No | Yes | Yes | No | No | No |
 | Shutdown cancels | A cancel per order (packed) | A cancel per order | A cancel per order | One `cancelAll` for the instrument | A cancel per order (one batch) | One `CancelAllOrders` for the market |
+| Resting orders after a fatal error | Relay: cancelled by the shutdown sweep, after this run's last intent expires; direct: left resting until the next start | Cancelled by the worker from the account's own transactions | Cancelled by the worker; forwarded mode first waits, up to 30 s, for requests in flight to expire | `cancelAll` on the socket, else on a new session | Cancelled by the worker: `cancel-all` on the socket, then the account's open orders over REST | `CancelAllOrders` by the worker |
 | Shutdown grace | 5 s | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (30) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) | `shutdown_grace_secs` (10) |
 
 Every venue takes optional `max_order_quantity` and

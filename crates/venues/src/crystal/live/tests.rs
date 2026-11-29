@@ -246,3 +246,39 @@ fn every_request_is_timed_for_its_action_record() {
     assert_eq!(refused[0].internal_order_id.as_str(), "test-order-2");
     assert_eq!(refused[0].timing, ActionLifecycleTimestamps::default());
 }
+
+/// A fatal error sweeps the account's resting orders once, on the worker:
+/// the strategy sends the venue nothing more, so nothing else would.
+#[test]
+fn a_fatal_error_sweeps_the_resting_orders_once() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let transport = Shared::default();
+    let sweeps = Arc::new(AtomicUsize::new(0));
+    let counted = sweeps.clone();
+    let venue = CrystalExecutionVenue::new(
+        transport.clone(),
+        params(),
+        DEFAULT_ROUTER.into(),
+        OWNER.into(),
+        false,
+    )
+    .unwrap()
+    .with_fatal_sweep(Box::new(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok(2)
+    }));
+    let mut venue = spawn_crystal_live_venue(venue, fast()).unwrap();
+    transport.0.lock().unwrap().fail_poll = true;
+    wait_for(&mut venue, |_, venue| venue.check_health().is_err());
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while sweeps.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "no sweep");
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Later polls and requests do not sweep again.
+    assert!(venue.submit(submit(Side::Buy)).is_err());
+    thread::sleep(Duration::from_millis(50));
+    assert_eq!(sweeps.load(Ordering::SeqCst), 1);
+}

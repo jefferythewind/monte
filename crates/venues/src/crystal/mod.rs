@@ -17,7 +17,7 @@ pub use venue::CrystalExecutionVenue;
 use crate::evm::transport::ChainLog;
 pub use crate::evm::transport::MONAD_CHAIN_ID;
 use crate::evm::transport::{ChainReceipt, ChainTransport};
-use crate::resting_at_startup::cancel_resting_at_startup;
+use crate::resting_at_startup::{cancel_resting, cancel_resting_at_startup};
 use algo_mm_execution::{ExecutionError, RejectReason};
 
 pub const DEFAULT_ROUTER: &str = "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD";
@@ -56,7 +56,25 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
             "Crystal",
         )?;
         let owner = transport.address();
-        Self::new(transport, params, router, owner, deposited_balances)
+        let market = params.market_address.clone();
+        Ok(
+            Self::new(transport, params, router, owner, deposited_balances)?.with_fatal_sweep(
+                Box::new(move |venue| {
+                    // This account's own transactions: the cancels take later
+                    // nonces than any request still in flight, so they land
+                    // after it.
+                    cancel_resting(
+                        &mut rpc::RestingCloids {
+                            transport: venue.transport_mut(),
+                            market: &market,
+                            deposited_balances,
+                        },
+                        "Crystal",
+                        "fatal error",
+                    )
+                }),
+            ),
+        )
     }
 }
 
