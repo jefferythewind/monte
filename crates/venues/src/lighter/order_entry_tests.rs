@@ -1717,6 +1717,75 @@ fn a_refused_send_rejects_and_the_next_reuses_the_nonce() {
     assert_eq!(api.expect_send().txs()[0].1["Nonce"], 40);
 }
 
+/// Every request is timed, so the strategy writes its action record: those
+/// a batch carries when it goes out, with the send's start and answer, and
+/// those nothing is sent for as soon as that is known. An order's requests
+/// are timed in the order they went out.
+#[test]
+fn every_request_is_timed_sent_or_not() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    assert!(venue.defers_action_records_until_timing());
+    socket.expect_subscription("account_tx");
+    api.hold_sends();
+    venue
+        .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
+        .unwrap();
+    api.expect_send();
+    // While o1's send is out: o2 and its cancel wait for the next batch, a
+    // second cancel of o2 adds nothing, and two requests are refused.
+    venue
+        .submit(submit("o2", Side::Buy, 0.0097, 2500.0))
+        .unwrap();
+    venue.cancel(cancel("o2")).unwrap();
+    venue.cancel(cancel("o2")).unwrap();
+    venue
+        .submit(submit("off-tick", Side::Buy, 0.009705, 2500.0))
+        .unwrap();
+    venue.cancel(cancel("unknown")).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    api.release_sends();
+    assert_eq!(api.expect_send().txs().len(), 2);
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut timings = Vec::new();
+    while timings.len() < 6 {
+        assert!(
+            Instant::now() < deadline,
+            "timed out; timings so far: {timings:?}"
+        );
+        timings.extend(venue.poll_action_lifecycle_timestamps());
+        thread::sleep(Duration::from_millis(2));
+    }
+    let sent: Vec<(&str, bool)> = timings
+        .iter()
+        .map(|timed| {
+            let timing = &timed.timing;
+            let sent = match (timing.rpc_submit_start_ts, timing.rpc_submit_done_ts) {
+                (Some(start), Some(done)) => {
+                    assert!(start <= done, "{timing:?}");
+                    true
+                }
+                (None, None) => false,
+                _ => panic!("half a send: {timing:?}"),
+            };
+            (timed.internal_order_id.as_str(), sent)
+        })
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("o1", true),
+            ("o2", true),
+            ("o2", true),
+            ("o2", false),
+            ("off-tick", false),
+            ("unknown", false),
+        ]
+    );
+}
+
 /// Whether Lighter reports each order a market's `CancelAllOrders` removes,
 /// which a graceful shutdown relies on to end each order. Against mainnet
 /// with a funded test account (`LIGHTER_TEST_ACCOUNT`, its API key's private

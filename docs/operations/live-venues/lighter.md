@@ -121,6 +121,14 @@ Comparison with other venues: [Live Venues](README.md).
   sends: one over the account's rate limit (HTTP 429) is rejected as
   `rate_limited`, which backs the strategy off the venue rather than
   stopping it.
+- **Send times**: each action record carries its batch's send start, once
+  signed, and the API server's reply (`rpc_submit_start_ts`,
+  `rpc_submit_done_ts`; see
+  [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)),
+  so the strategy writes it once the batch is answered. A strategy sharing
+  Lighter with another venue needs one whose records wait for send times
+  too, as Crystal's, KURU2's, and Perpl's do; Hyperliquid's and HelloTrade's
+  do not.
 - **Speed bumps**: the whole batch waits for its slowest transaction, and a
   post-only order sent after a cancel waits for it. On Premium neither waits;
   on a Standard account a reprice lands 300 ms after it is sent.

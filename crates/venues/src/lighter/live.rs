@@ -47,7 +47,7 @@ use crate::live_session::{
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
-use algo_mm_core::InstrumentId;
+use algo_mm_core::{ActionLifecycleTimestamps, InstrumentId, InternalOrderId, Timestamp};
 use algo_mm_execution::{ExecutionError, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 pub(crate) use rest::Rest;
@@ -119,6 +119,7 @@ pub(crate) fn spawn_live_venue_with(
             start(runtime, config, signer, limits, command_rx, output).map(Session::run)
         },
     )
+    .map(WorkerVenue::deferring_action_records)
 }
 
 /// The market's units, after checking that `config` names it as the venue
@@ -221,6 +222,7 @@ fn start(
         commands,
         output,
         auth,
+        untimed: Vec::new(),
         last_frame: Instant::now(),
         opened: Instant::now(),
     })
@@ -260,6 +262,10 @@ struct Session {
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
     auth: AuthCache,
+    /// Requests taken but not yet timed, one entry each, oldest first. The
+    /// strategy holds each action record until its request is timed: when
+    /// its batch goes out, or as soon as nothing will be sent for it.
+    untimed: Vec<InternalOrderId>,
     last_frame: Instant,
     /// When the current connection was opened.
     opened: Instant,
@@ -286,9 +292,15 @@ impl Session {
             SessionEnd::Fatal { error, .. } => {
                 eprintln!("Lighter venue stopping: {error}");
                 self.output.stop(error);
+                for internal_order_id in std::mem::take(&mut self.untimed) {
+                    self.output
+                        .time(internal_order_id, ActionLifecycleTimestamps::default());
+                }
                 self.cancel_everything().await;
                 // Requests already queued are dropped; the venue refuses more.
-                while self.commands.recv().await.is_some() {}
+                while let Some(command) = self.commands.recv().await {
+                    self.answered_locally(&command);
+                }
             }
         }
     }
@@ -299,6 +311,7 @@ impl Session {
             if let Err(end) = self.flush().await {
                 return end;
             }
+            self.time_unsent();
             tokio::select! {
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame) {
@@ -338,6 +351,8 @@ impl Session {
 
     fn on_command(&mut self, command: WorkerCommand) {
         let now = now_timestamp_ns();
+        self.untimed
+            .extend(command.internal_order_ids().into_iter().cloned());
         match &command {
             WorkerCommand::Submit(request) => {
                 if let Err(reason) = self.orders.submit(request, now) {
@@ -438,10 +453,12 @@ impl Session {
     /// Send `batch`, which the order state tracks, and apply its reply. A
     /// send whose outcome is unknown is recovered as a lost connection.
     async fn send_tracked(&mut self, batch: &OutgoingBatch) -> Result<(), SessionEnd> {
-        let reply = self
-            .rest
-            .send(batch)
-            .await
+        // Signing is done: the send time is the request's alone.
+        let started = now_timestamp_ns();
+        let reply = self.rest.send(batch).await;
+        let done = reply.is_ok().then(now_timestamp_ns);
+        self.time_sent(&batch.requests, started, done);
+        let reply = reply
             .map_err(|error| disconnected(format!("Lighter send outcome unknown: {error}")))?;
         let events = self
             .orders
@@ -452,6 +469,56 @@ impl Session {
             })?;
         self.output.emit_all(events);
         Ok(())
+    }
+
+    /// Time the requests `batch` carried: sent at `started`, answered at
+    /// `done`, which is `None` when no answer came.
+    fn time_sent(
+        &mut self,
+        requests: &[InternalOrderId],
+        started: Timestamp,
+        done: Option<Timestamp>,
+    ) {
+        for internal_order_id in requests {
+            if let Some(at) = self.untimed.iter().position(|id| id == internal_order_id) {
+                self.untimed.remove(at);
+            }
+            self.output.time(
+                internal_order_id.clone(),
+                ActionLifecycleTimestamps {
+                    rpc_submit_start_ts: Some(started),
+                    rpc_submit_done_ts: done,
+                    ..ActionLifecycleTimestamps::default()
+                },
+            );
+        }
+    }
+
+    /// Time every request nothing will be sent for: refused, already
+    /// covered by a cancel sent, or settled before its batch.
+    fn time_unsent(&mut self) {
+        if self.untimed.is_empty() {
+            return;
+        }
+        let orders = &self.orders;
+        let (queued, unsent): (Vec<_>, Vec<_>) = std::mem::take(&mut self.untimed)
+            .into_iter()
+            .partition(|internal_order_id| orders.is_queued(internal_order_id));
+        self.untimed = queued;
+        for internal_order_id in unsent {
+            self.output
+                .time(internal_order_id, ActionLifecycleTimestamps::default());
+        }
+    }
+
+    /// Time `command`'s requests, answered without a send.
+    fn answered_locally(&self, command: &WorkerCommand) {
+        for internal_order_id in command.internal_order_ids() {
+            self.output.time(
+                internal_order_id.clone(),
+                ActionLifecycleTimestamps::default(),
+            );
+        }
     }
 
     /// Replace the connection with a freshly subscribed one, so the private

@@ -156,6 +156,7 @@ Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
 | Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | #10 only: when the venue worker had the answer (the send's return, or the log poll that found a fill) |
 | HelloTrade | None | #10 only: when the venue worker had the answer (an API reply or execution report) |
 | Hyperliquid | None | #10 only: when the venue worker had the answer (a post reply, order update, or fill) |
+| Lighter | The batch's `sendTx` or `sendTxBatch` start, once signed, and the API server's reply; a request waiting behind the batch in flight starts with the next | #10 only: when the venue worker had the answer (an order update, trade, or transaction outcome) |
 
 Where a venue sets none of #7 to #11, the trip to the venue and back shows
 only as #6 to #12.

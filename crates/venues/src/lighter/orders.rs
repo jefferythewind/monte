@@ -128,6 +128,10 @@ enum Carried {
 #[derive(Clone, Debug)]
 pub(crate) struct OutgoingBatch {
     pub(crate) txs: Vec<SignedTx>,
+    /// The strategy's requests it carries, by order, in the order it sends
+    /// them: a placement or cancel each, and every request a cancel-all
+    /// covers. Empty for a batch the strategy did not ask for.
+    pub(crate) requests: Vec<InternalOrderId>,
 }
 
 impl OutgoingBatch {
@@ -418,6 +422,14 @@ impl LighterOrders {
         !self.queued_places.is_empty() || !self.queued_cancels.is_empty() || self.queued_cancel_all
     }
 
+    /// Whether a request for `internal_order_id` still waits to be sent: its
+    /// placement, or a cancel of it.
+    pub(crate) fn is_queued(&self, internal_order_id: &InternalOrderId) -> bool {
+        self.indexes.get(internal_order_id).is_some_and(|index| {
+            self.queued_places.contains(index) || self.orders[index].cancel == CancelState::Queued
+        })
+    }
+
     /// Sign what is queued into one batch, up to [`MAX_BATCH`]: cancels of
     /// orders already sent, then placements, then cancels of the orders
     /// placed in this batch, which must follow them. An error is fatal: the
@@ -503,7 +515,10 @@ impl LighterOrders {
             )?);
         }
         self.next_nonce = Some(first_nonce + txs.len() as i64);
-        Ok(OutgoingBatch { txs })
+        Ok(OutgoingBatch {
+            txs,
+            requests: Vec::new(),
+        })
     }
 
     fn sign_batch(
@@ -517,6 +532,7 @@ impl LighterOrders {
         let now_ms = (now / 1_000_000) as i64;
         let mut txs = Vec::with_capacity(carried.len());
         let mut entries = Vec::with_capacity(carried.len());
+        let mut requests = Vec::new();
         for (offset, entry) in carried.into_iter().enumerate() {
             let tx = self.tx_for(entry, now_ms);
             let signed = tx.sign(
@@ -529,16 +545,20 @@ impl LighterOrders {
                 Carried::Cancel(index) => {
                     if let Some(order) = self.orders.get_mut(&index) {
                         order.cancel = CancelState::Sent;
+                        requests.push(order.internal_order_id.clone());
                     }
                 }
                 Carried::CancelAll => {
                     for order in self.orders.values_mut() {
                         if order.in_cancel_all && order.cancel == CancelState::Queued {
                             order.cancel = CancelState::Sent;
+                            requests.push(order.internal_order_id.clone());
                         }
                     }
                 }
-                Carried::Place(_) => {}
+                Carried::Place(index) => {
+                    requests.push(self.orders[&index].internal_order_id.clone());
+                }
             }
             entries.push((signed.hash.clone(), entry));
             txs.push(signed);
@@ -548,7 +568,7 @@ impl LighterOrders {
             first_nonce,
             entries,
         });
-        Ok(OutgoingBatch { txs })
+        Ok(OutgoingBatch { txs, requests })
     }
 
     fn tx_for(&self, entry: Carried, now_ms: i64) -> Tx {
