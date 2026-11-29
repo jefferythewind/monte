@@ -8,16 +8,15 @@ Read [Recording](../../architecture/recording.md) first for the recorder model.
 | Page | Covers |
 | --- | --- |
 | This page | Quantity conversion, the replay contract, and which clock replay runs on |
-| [Public Websocket Feeds](public-feeds.md) | Hyperliquid, Coinbase, and Kraken segments and their normalization |
+| [Public Websocket Feeds](public-feeds.md) | The segment layout Hyperliquid, Coinbase, and Kraken share |
 | [On-chain Recording Engine](onchain-engine.md) | The shared on-chain loop: blocks, windows, snapshots, resume, live stream |
-| [Perpl](perpl.md), [Crystal](crystal.md), [KURU2](kuru2.md) | Each on-chain venue's events, segments, seeding, and settings |
-| [Kuru](kuru.md) | The retired Kuru venue's segment format, which still replays |
 
-- **Operating recorders** (environment, supervision, repair) is in
-  [Recorder Setup](../../operations/recorder-setup/README.md), which also covers the
-  venues with no page here: Binance, Bybit, Lighter, OKX, HelloTrade, and
-  Databento.
-- **Binance's fields** are listed in [Binance Streams](../binance-streams.md).
+- **Each venue's** events, segments, normalization, seeding, and settings are
+  in the Recording and Development section of its
+  [market data page](../../venues/market-data/README.md), including the
+  retired Kuru's segment format, which still replays.
+- **Operating recorders** (shared environment, supervision, repair) is in
+  [Recorder Setup](../../operations/recorder-setup/README.md).
 
 ## Contents
 

@@ -426,7 +426,7 @@ impl CategoryApp {
     /// Report a field Binance has started sending that the recorder does not
     /// know, once per stream and name. Every field it does know is archived
     /// (`schemas/binance_market_event.avsc`) or listed as dropped in
-    /// `docs/reference/binance-streams.md`, so a new one is worth a look.
+    /// `docs/venues/market-data/binance.md`, so a new one is worth a look.
     fn warn_unknown_fields(&mut self, stream: &str, data: &RawValue, known: &[&str]) {
         for name in unknown_fields(data, known) {
             if self
@@ -943,7 +943,7 @@ struct WsTrade {
     buyer_is_maker: bool,
     /// USD-M only: `MARKET` for an order-book trade. `NA` trades carry a zero
     /// price and size; insurance fund and ADL trades are not order-book trades
-    /// either. See `docs/reference/binance-streams.md`.
+    /// either. See `docs/venues/market-data/binance.md`.
     #[serde(rename = "X", default)]
     trade_type: Option<String>,
     /// Spot only: Binance documents it as "Ignore".

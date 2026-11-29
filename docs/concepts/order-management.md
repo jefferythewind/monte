@@ -211,7 +211,7 @@ requote stacks another order.
 | Crystal | One `replaceOrder` transaction. The new order keeps the parent's cloid and takes it over when the replace executes: fills before then are the parent's, fills after are the new order's. |
 | Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
 | KURU2 | Post-only Quoter only: one `replaceBySlotPacked` transaction that cancels the parent and rests the new order in its slot. If the parent already left the book, its cancel is answered as already filled (it waits in `PendingFill` for its fill) and the new order still rests. If the new order would cross, the parent is still cancelled and nothing rests. Not post-only: rejected at startup, since the cancel and submit would go out as separate transactions. |
-| Hyperliquid | One `batchModify` by cloid; the new order takes its own cloid and a new `oid`. A post-only new order that would cross is refused after the old order is cancelled. See [Hyperliquid Live](../operations/live-venues/hyperliquid.md#orders). |
+| Hyperliquid | One `batchModify` by cloid; the new order takes its own cloid and a new `oid`. A post-only new order that would cross is refused after the old order is cancelled. See [Hyperliquid Live](../venues/order-entry/hyperliquid.md#orders). |
 | Kuru, HelloTrade | No native modify: rejected by strategy validation, live and in simulation. |
 | Shadow | Local cancel and submit acknowledgements. |
 

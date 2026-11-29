@@ -21,7 +21,7 @@
 - **Every ack, fill, and reject is written to a per-run strategy log file,**
   the durable copy of what LiveViewer shows.
 
-Per-venue setup: [Live Venues](live-venues/README.md). How the live process
+Per-venue setup: [Order Entry](../venues/order-entry/README.md). How the live process
 works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
 
 ## Contents
@@ -131,7 +131,7 @@ creates no fills.
 Every venue runs on one live loop (live stream, control and status, post-trade
 records, reject policies, graceful shutdown); see
 [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
-[Live Venues](live-venues/README.md) covers only what differs.
+[Order Entry](../venues/order-entry/README.md) covers only what differs.
 
 ### Strategy Directory
 
@@ -196,7 +196,7 @@ the same on every venue:
   wallet's strategy is live, refuses to start and names the holder.
 - KURU2 trades an AccountCore account that keys other than the signer can be
   granted, so it also locks the account. Through Kuru Relay, a strategy's key
-  and its funds are separate; see [Kuru2 Live](live-venues/kuru2.md).
+  and its funds are separate; see [Kuru2 Live](../venues/order-entry/kuru2.md).
 - A strategy trading several venues has one wallet per venue; see
   [Several Venues](#several-venues).
 
@@ -271,7 +271,7 @@ the Perpl account.
 
 2. Against the venue: loads secrets, opens the run's
    [output files](#output-files), takes the wallet lock, and runs the
-   venue's startup checks (see [Live Venues](live-venues/README.md)), without sending an order or
+   venue's startup checks (see [Order Entry](../venues/order-entry/README.md)), without sending an order or
    connecting to NATS.
 
    ```sh
@@ -400,7 +400,7 @@ On-chain feeds (KURU2, Crystal, Perpl) follow finalized blocks unless
 ## Venues
 
 Each venue differs in order entry, funding, startup checks, modify support,
-and how fills arrive. See [Live Venues](live-venues/README.md) for the comparison
+and how fills arrive. See [Order Entry](../venues/order-entry/README.md) for the comparison
 table and each venue's setup.
 
 ## Busy Polling And CPU Pinning

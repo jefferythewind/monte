@@ -79,7 +79,7 @@ Details the table has no room for:
     `ADL` trades that do carry a price. Recordings from before 2026-10-26
     hold no trade type, so only the first rule applies to them.
 
-  [Binance Streams](../reference/binance-streams.md) lists every Binance field
+  [Binance Market Data](../venues/market-data/binance.md) lists every Binance field
   and what the recorder does with it.
 - On Binance, Bybit, HelloTrade, Kraken, Lighter, and OKX, a trade often
   reaches replay in the same packet as, or just before, the book update it

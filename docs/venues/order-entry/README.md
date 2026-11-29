@@ -1,22 +1,26 @@
-# Live Venues
+# Order Entry
 
-Per-venue setup for running a strategy live. Read
-[Running Live Strategies](../live-strategies.md) first for the venue-neutral
-steps: shadow mode, secrets, wallets, and pre-trade checks.
+How each venue's order entry behaves: how orders reach the venue, what it
+accepts, where fills come from, and what happens at startup, shutdown, and on
+failure. Each page ends with Implementation Notes for whoever changes the
+adapter.
 
+- Venue-neutral steps for going live (shadow mode, secrets, wallets, pre-trade
+  checks): [Running Live Strategies](../../operations/live-strategies.md).
 - How the live process sends orders and handles order events:
   [Prod Strategy Architecture](../../architecture/prod-strategy-architecture.md).
-- Each venue page follows the same order: config, funding and account, startup
-  checks, orders, fills, failures.
+- Each page follows the same order: orders, fills and fees, position and
+  margin, startup and shutdown, failures and recovery, configuration, then
+  implementation notes.
 
-| Venue | Page |
-| --- | --- |
-| KURU2 | [Kuru2 Live](kuru2.md) |
-| Crystal | [Crystal Live](crystal.md) |
-| Perpl | [Perpl Live](perpl.md) |
-| HelloTrade | [HelloTrade Live](hellotrade.md) |
-| Hyperliquid | [Hyperliquid Live](hyperliquid.md) |
-| Lighter | [Lighter Live](lighter.md) |
+| Venue | Chain | Type |
+| --- | --- | --- |
+| [Kuru (KURU2)](kuru2.md) | Monad | Spot |
+| [Perpl](perpl.md) | Monad | Perpetual |
+| [Crystal](crystal.md) | Monad | Spot |
+| [HelloTrade](hellotrade.md) | Monad | Perpetual |
+| [Hyperliquid](hyperliquid.md) | Hyperliquid | Perpetual |
+| [Lighter](lighter.md) | Lighter | Perpetual |
 
 ## Comparison
 
@@ -39,4 +43,4 @@ steps: shadow mode, secrets, wallets, and pre-trade checks.
 
 Every venue takes optional `max_order_quantity` and
 `max_order_quote_notional` order caps in `venue`. A strategy can trade several
-venues at once; see [Several Venues](../live-strategies.md#several-venues).
+venues at once; see [Several Venues](../../operations/live-strategies.md#several-venues).

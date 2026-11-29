@@ -110,7 +110,7 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   `account_id`, required for `relay`; rejects unknown fields. With `direct`, also the gas
   its own transactions pay: `gas` (`packed_base`, `packed_per_op`, `ioc`
   limits) and `max_fee_per_gas_gwei` / `max_priority_fee_per_gas_gwei`; see
-  [Gas](../operations/live-venues/kuru2.md#gas).
+  [Gas](../venues/order-entry/kuru2.md#gas).
 - `Perpl`: `instrument` (its market ID comes from
   `crates/market_data/config/perpl-market-ids.json`), `tick_size`,
   `leverage`, and limits, plus `order_entry` (`direct`, the default, or
@@ -118,11 +118,11 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   `account_address` and takes optional `api_key_env` (default
   `PERPL_API_KEY`), `api_secret_env` (default `PERPL_API_SECRET`), and
   `network` (`mainnet` or `testnet`); see
-  [Perpl Live](../operations/live-venues/perpl.md#forwarded-order-entry).
+  [Perpl Live](../venues/order-entry/perpl.md#forwarded-order-entry).
 - `Crystal`, `HelloTrade`: their own fields.
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
   `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see
-  [Lighter Live](../operations/live-venues/lighter.md).
+  [Lighter Live](../venues/order-entry/lighter.md).
 - `Kuru2` and `Crystal` also take `target_base_quantity`, the base balance
   the account holds when flat. Required to trade live: the run starts at the
   account's base balance minus it. See

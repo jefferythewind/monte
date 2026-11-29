@@ -20,7 +20,7 @@
   transactions; the nonce, key, and Relay rules do not apply.
 
 Running a strategy (onboarding, config, env vars):
-[Kuru2 Live](../operations/live-venues/kuru2.md).
+[Kuru2 Live](../venues/order-entry/kuru2.md).
 
 ## Contents
 

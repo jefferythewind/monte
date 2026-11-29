@@ -74,7 +74,7 @@ cargo run --release -p algo-mm-market-data-recorder --bin crystal_recorder
 
 Segments are stored under `crystal/incremental/<market_address>/YYYY/MM/DD/`
 and `crystal/snapshot/<market_address>/YYYY/MM/DD/`; see the
-[Crystal recorder spec](../../reference/market-data-spec/crystal.md).
+[Crystal recorder spec](../../venues/market-data/crystal.md).
 
 ## Replay and limits
 

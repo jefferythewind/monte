@@ -194,12 +194,12 @@ Each recorder entry lists the instruments that unit records under
 
   `validate` checks only the shape of these entries; the recorder refuses to
   start on a coin the venue does not list. See
-  [Hyperliquid](recorder-setup/hyperliquid.md).
+  [Hyperliquid](../venues/market-data/hyperliquid.md).
 - Binance, Bybit, and OKX list their own IDs the same way: Binance
   `{"category": "spot" | "perp", "symbol": "BTCUSDT"}`, Bybit
   `{"category": "spot" | "linear", "symbol": "BTCUSDT"}`, and OKX
   `{"inst_id": "BTC-USDT-SWAP"}`. See
-  [Recorder Setup](recorder-setup/binance.md).
+  [Recorder Setup](../venues/market-data/binance.md).
 - Coinbase, Kraken, Lighter, Databento, and HelloTrade do the same with their
   own native IDs: `{"product_id": "MON-USD"}`, `{"pair": "BTC/USD"}`,
   `{"market_index": 91}`, `{"raw_symbol": "SPY"}` (Databento, within

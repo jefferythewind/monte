@@ -1,12 +1,17 @@
 # On-chain Venue Recording
 
-Recording KURU2, Crystal, and Perpl. Shared settings are in
-[Live Recording Setup](README.md); these recorders run on the shared
-[on-chain recording engine](../../reference/market-data-spec/onchain-engine.md),
-not the rotating writer.
+What the KURU2, Crystal, and Perpl recorders share. Each venue's recorded
+instruments key, naming rule, and environment are on its page:
+[KURU2](../../venues/market-data/kuru2.md#recording-and-development),
+[Crystal](../../venues/market-data/crystal.md#recording-and-development),
+[Perpl](../../venues/market-data/perpl.md#recording-and-development). The
+retired Kuru's `kuru_recorder` no longer follows the chain but still runs
+backfills; see [Kuru](../../venues/market-data/kuru.md).
 
-None reads a checked-in config, nor does the retired Kuru's `kuru_recorder`,
-which still runs backfills.
+Shared settings are in [Live Recording Setup](README.md); these recorders run
+on the shared
+[on-chain recording engine](../../reference/market-data-spec/onchain-engine.md),
+not the rotating writer. None reads a checked-in config.
 
 ## Recorded instruments
 
@@ -17,37 +22,16 @@ Each file lists the venue's native IDs, and nothing else:
 {"instruments": [{"market_id": 10}, {"market_id": 31}]}
 ```
 
-| Venue | Key | Names |
-| --- | --- | --- |
-| Kuru, KURU2 | `market_address` | The OrderBook, or the OrderBook proxy |
-| Crystal | `market_address` | The Crystal market |
-| Perpl | `market_id` | The exchange's `perpId` |
-
 - **Lookup:** at startup the recorder reads each market's views on chain. It
   refuses a market the venue does not list, or two the naming rule gives one
   name.
 - **As of which block:** a bounded backfill reads them as of `START_BLOCK`,
   or `END_BLOCK` for a market deployed inside the range; following the chain,
   at the latest block.
-- **File changes:** Kuru also re-reads the views whenever the file
-  changes.
+- **Instrument IDs** come from each venue's naming rule in `crates/venues`,
+  never from the host.
 
-## Instrument IDs
-
-From each venue's naming rule in `crates/venues`, never from the host:
-
-- **Kuru, KURU2, and Crystal:** base token symbol, quote token symbol
-  (`XAUt0`/`USDC` is `XAUT0USDC`). Kuru's and KURU2's zero base token, and the
-  token Crystal's router names in `weth()`, are the native token, `MON`.
-- **Perpl:** base, collateral, `P`, without a relisting's version: `SOL_v2`
-  is `SOLAUSDP`.
-  - A paused perpetual is skipped with a warning, so an asset's retired
-    listing never takes its live one's name, and one paused market never
-    stops the others recording.
-  - A market paused at startup is recorded from the next restart or edit of
-    the file.
-
-## Market definition and units
+## Market definition
 
 - **Every segment of every stream** carries the market's definition as JSON
   under `market_definition`: the native ID, kind, base and quote, and the
@@ -55,14 +39,9 @@ From each venue's naming rule in `crates/venues`, never from the host:
   registers.
 - **Older segments** name their market, and the units replay needs, through
   their market directory's sidecar.
-- **Kuru, KURU2, Crystal, and Perpl** quantities are in base units, so they
-  need no `instrument-metadata.json` entry.
 
-## Environment
+## Follow vs backfill
 
-- **Contract addresses** are protocol constants with environment overrides:
-  `CRYSTAL_ROUTER_ADDRESS` and `PERPL_INSTANCE_ADDRESS`.
-- **Crystal's book walk** defaults to 100 ticks and 100 levels
-  (`CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`).
-- **Follow vs backfill** (`START_BLOCK`, `END_BLOCK`): see the
-  [supervision checklist](README.md#supervision-checklist).
+`START_BLOCK` and `END_BLOCK` choose between following the chain and a
+bounded backfill: see the
+[supervision checklist](README.md#supervision-checklist).

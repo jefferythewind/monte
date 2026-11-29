@@ -185,18 +185,18 @@ directory's sidecar, `legacy-market.json`; see
 
 | Venue | Binary | Recorded instruments list |
 | --- | --- | --- |
-| [Binance](binance.md) | `binance_recorder` | categories and symbols |
-| [Bybit](bybit.md) | `bybit_recorder` | categories and symbols |
-| [Coinbase](coinbase.md) | `coinbase_recorder` | product IDs |
-| [Crystal](onchain.md) | `crystal_recorder` | market addresses |
-| [Databento](databento.md) | `databento_recorder` | raw symbols |
-| [HelloTrade](hellotrade.md) | `hellotrade_recorder` | symbols |
-| [Hyperliquid](hyperliquid.md) | `hyperliquid_recorder` | coins |
-| [Kraken](kraken.md) | `kraken_recorder` | pairs |
-| [KURU2](onchain.md) | `kuru2_recorder` | market addresses |
-| [Lighter](lighter.md) | `lighter_recorder` | market indexes |
-| [OKX](okx.md) | `okx_recorder` | instrument IDs |
-| [Perpl](onchain.md) | `perpl_recorder` | market IDs |
+| [Binance](../../venues/market-data/binance.md) | `binance_recorder` | categories and symbols |
+| [Bybit](../../venues/market-data/bybit.md) | `bybit_recorder` | categories and symbols |
+| [Coinbase](../../venues/market-data/coinbase.md) | `coinbase_recorder` | product IDs |
+| [Crystal](../../venues/market-data/crystal.md) | `crystal_recorder` | market addresses |
+| [Databento](../../venues/market-data/databento.md) | `databento_recorder` | raw symbols |
+| [HelloTrade](../../venues/market-data/hellotrade.md) | `hellotrade_recorder` | symbols |
+| [Hyperliquid](../../venues/market-data/hyperliquid.md) | `hyperliquid_recorder` | coins |
+| [Kraken](../../venues/market-data/kraken.md) | `kraken_recorder` | pairs |
+| [KURU2](../../venues/market-data/kuru2.md) | `kuru2_recorder` | market addresses |
+| [Lighter](../../venues/market-data/lighter.md) | `lighter_recorder` | market indexes |
+| [OKX](../../venues/market-data/okx.md) | `okx_recorder` | instrument IDs |
+| [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | market IDs |
 
 ## Build And Smoke Test
 

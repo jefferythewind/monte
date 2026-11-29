@@ -231,7 +231,7 @@ components keep the Kuru names (`KuruAsyncExecutionClient` and the like).
 Crystal and Perpl send and allocate nonces the same way,
 through the shared `evm::sync_send`, but sign on their order-entry thread
 (`evm::transport` and `evm::live`). For how each venue differs, see
-[Live Venues](../operations/live-venues/README.md).
+[Order Entry](../venues/order-entry/README.md).
 
 ### Sending
 
@@ -275,7 +275,7 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
 - When a cycle replaces orders on one side, that side's cancels and post-only
   limit orders go out as one `replaceBySlotPacked`: a replaced order's new
   order takes its slot in the same op (see
-  [Kuru2 Live](../operations/live-venues/kuru2.md#orders)).
+  [Kuru2 Live](../venues/order-entry/kuru2.md#orders)).
 - A leg that cannot apply does not revert the call: a cancel of an order
   already off the book is rejected with `order already filled`, and a
   post-only order that would cross with `post-only order would cross`.
@@ -290,7 +290,7 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
 - Each call carries a fixed gas limit: a packed call sizes its own from its
   number of orders, and an IOC has its own. Through Kuru Relay, Relay pays.
   Per-venue values are in the
-  [venue table](../operations/live-venues/README.md#comparison).
+  [venue table](../venues/order-entry/README.md#comparison).
 - There is no per-action gas estimate: this avoids an RPC round trip per order
   and gives a predictable bound for submission.
 - The strategy config selects post-only behavior and the price-change mode;
