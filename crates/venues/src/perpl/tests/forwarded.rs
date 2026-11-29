@@ -206,6 +206,34 @@ fn a_rate_limited_request_rejects_as_rate_limited() {
     );
 }
 
+/// A chain poll that fails leaves the API's reports queued: the refusal
+/// still reaches the strategy on the next poll that succeeds.
+#[test]
+fn a_refusal_survives_a_failed_chain_poll() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    venue.submit(submit(Side::Buy)).unwrap();
+    fake.report(ForwardReport::Order {
+        rq: fake.last().rq,
+        oid: 0,
+        status: 7,
+        reason: 13,
+    });
+    venue.transport_mut().fail_poll = true;
+    assert!(venue.try_poll().is_err());
+    venue.transport_mut().fail_poll = false;
+    let events = venue.try_poll().unwrap();
+    assert!(
+        matches!(
+            &events[..],
+            [OrderEvent::Rejected {
+                reason: RejectReason::PostOnlyWouldCross(_),
+                ..
+            }]
+        ),
+        "{events:?}"
+    );
+}
+
 /// Forwarding not allowed, an account frozen: every later request would
 /// fail the same way.
 #[test]

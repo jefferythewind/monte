@@ -194,16 +194,14 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         if self.health.is_some() {
             return Ok(Vec::new());
         }
-        // Refusals before the chain, and the API's order IDs, first: a
-        // request the API refused never lands.
-        let mut events = self.apply_forward_reports();
-        if self.health.is_some() {
-            return Ok(events);
-        }
+        // The chain first: a failed poll returns before the API's reports are
+        // taken, so they stay queued for the next poll rather than being
+        // settled with their events dropped.
         let receipts = self.transport.poll()?;
         // Before the receipts are applied: applying one forgets which order
         // its transaction was for.
         self.collect_timings();
+        let mut events = Vec::new();
         for receipt in receipts {
             let mut staged = self.state.clone();
             match apply(&mut staged, &self.context(), receipt) {
@@ -216,6 +214,12 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
                     break;
                 }
             }
+        }
+        // Then refusals before the chain and the API's order IDs, which
+        // settling waiting cancels and changes needs. A request the chain
+        // already settled ignores its refusal.
+        if self.health.is_none() {
+            events.extend(self.apply_forward_reports());
         }
         if self.health.is_none() {
             events.extend(self.settle_forwarded());
