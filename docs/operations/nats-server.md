@@ -57,7 +57,7 @@ max_payload: 8MB
 http: 127.0.0.1:8222
 ```
 
-- The [deployment helper](deployment.md#minimal-deployment) writes this
+- The [deployment helper](deployment.md#what-the-helper-installs) writes this
   file only while it is still the package's stock config. On a host whose
   config was edited, add the `http` line by hand and restart.
 - Keep `host` and the monitoring address on `127.0.0.1`. Nothing off the host

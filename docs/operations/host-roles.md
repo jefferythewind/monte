@@ -63,7 +63,7 @@ flowchart LR
 ## Prod Hosts
 
 Set up with `deploy/production-host.json` and the services config; see
-[Minimal Deployment](deployment.md#minimal-deployment).
+[Set Up a Host](deployment.md#set-up-a-host).
 
 | Process | What it does | Runs as | Build |
 | --- | --- | --- | --- |

@@ -180,7 +180,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
 ## Deployment
 
 Configure `market_stats_job` in `deploy/production-services.json`, then
-[generate the services](deployment.md#generate-services):
+[generate the services](deployment.md#services-config):
 
 ```json
 {
