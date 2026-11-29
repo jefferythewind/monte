@@ -1,13 +1,16 @@
 /* Strategy table filters. Null selects all; an empty Set selects none. */
 window.StrategyFilters = class StrategyFilters {
-  static keys = ["telemetry", "state", "instrument"];
-  static labels = { telemetry: "Telemetry", state: "State", instrument: "Instrument" };
+  static keys = ["instrument"];
+  static labels = { instrument: "Instrument" };
   constructor(root, onChange) {
     this.root = root;
     this.onChange = onChange;
     this.items = [];
     this.readUrl();
     root.innerHTML = `<div class="market-filters" aria-label="Strategy filters">
+      <div class="strategy-view-switch" role="group" aria-label="Show strategies">
+        ${["all", "online", "running"].map(view => `<label><input type="radio" name="strategy-view" value="${view}"><span>${view[0].toUpperCase() + view.slice(1)}</span></label>`).join("")}
+      </div>
       ${window.StrategyFilters.keys.map(key => `<div class="market-filter" data-filter="${key}">
         <div class="filter-trigger"><button type="button" data-toggle aria-expanded="false" aria-controls="strategy-${key}-menu"></button><button type="button" data-clear aria-label="Clear ${key}" hidden>×</button></div>
         <div class="filter-menu" id="strategy-${key}-menu" hidden>
@@ -20,6 +23,11 @@ window.StrategyFilters = class StrategyFilters {
     </div>`;
     root.addEventListener("click", event => this.click(event));
     root.addEventListener("change", event => {
+      if (event.target.name === "strategy-view") {
+        this.view = event.target.value;
+        this.changed();
+        return;
+      }
       const input = event.target.closest("input[data-value]");
       if (!input) return;
       const key = input.closest("[data-filter]").dataset.filter;
@@ -47,6 +55,8 @@ window.StrategyFilters = class StrategyFilters {
 
   readUrl() {
     const params = new URLSearchParams(window.location.search);
+    const view = params.get("strats");
+    this.view = ["all", "online", "running"].includes(view) ? view : "online";
     this.selected = Object.fromEntries(window.StrategyFilters.keys.map(key =>
       [key, params.has(key) ? new Set(params.getAll(key).filter(Boolean)) : null]));
   }
@@ -60,6 +70,8 @@ window.StrategyFilters = class StrategyFilters {
   }
 
   matches(item, except = null) {
+    if (this.view === "online" && !item.telemetry.includes("Online")) return false;
+    if (this.view === "running" && item.state.includes("Stopped")) return false;
     return window.StrategyFilters.keys.every(key => key === except
       || this.selected[key] === null || item[key].some(value => this.selected[key].has(value)));
   }
@@ -73,6 +85,7 @@ window.StrategyFilters = class StrategyFilters {
 
   click(event) {
     if (event.target.closest("[data-reset]")) {
+      this.view = "online";
       for (const key of window.StrategyFilters.keys) this.selected[key] = null;
       this.close();
       this.changed();
@@ -104,6 +117,11 @@ window.StrategyFilters = class StrategyFilters {
 
   changed() {
     const url = new URL(window.location.href);
+    url.searchParams.delete("telemetry");
+    url.searchParams.delete("state");
+    url.searchParams.delete("strategy_view");
+    url.searchParams.delete("strats");
+    if (this.view !== "online") url.searchParams.set("strats", this.view);
     for (const key of window.StrategyFilters.keys) {
       url.searchParams.delete(key);
       if (this.selected[key] !== null) {
@@ -153,6 +171,9 @@ window.StrategyFilters = class StrategyFilters {
   }
 
   render() {
+    for (const radio of this.root.querySelectorAll('input[name="strategy-view"]')) {
+      radio.checked = radio.value === this.view;
+    }
     for (const filter of this.root.querySelectorAll("[data-filter]")) {
       const key = filter.dataset.filter;
       const selected = this.selected[key];
