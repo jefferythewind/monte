@@ -8,7 +8,7 @@
 //! files leave no gap, and follow mode checkpoints the book. A restart resumes
 //! from that checkpoint and re-fetches the open window, so no row is written
 //! twice or lost.
-use super::files::{published_through, window_on_disk};
+use super::files::{announce_unspooled, published_through, window_on_disk};
 use super::live::LiveSink;
 use super::source::LogSource;
 use super::window_writer::{ClosedWindowFile, WindowWriter, write_window};
@@ -127,6 +127,7 @@ impl<V: OnchainVenue> Engine<V> {
         start: u64,
     ) -> Result<Self> {
         ensure!(start > 0, "START_BLOCK must be positive");
+        Self::announce_unspooled(&venue, settings)?;
         let published_through = Self::published_frontier(&venue, settings)?;
         for end in published_through.values() {
             Self::ensure_window_aligned(&venue, settings, *end)?;
@@ -234,6 +235,27 @@ impl<V: OnchainVenue> Engine<V> {
     }
 
     /// An empty window holding a buffer for every market configured now.
+    /// Restore and announce the window files an earlier run published but
+    /// could not announce, so they count as published below.
+    fn announce_unspooled(venue: &V, settings: &EngineSettings<'_>) -> Result<()> {
+        let datasets = venue.datasets();
+        let root = settings.root.join(datasets.root_dir);
+        for market in venue.markets() {
+            for dataset in [datasets.incremental, datasets.snapshot] {
+                let dir = root.join(dataset.name).join(&market.dir);
+                let restored = announce_unspooled(&dir, settings.spool)?;
+                if restored > 0 {
+                    eprintln!(
+                        "{}: announced {restored} {} files an earlier run could not",
+                        dir.display(),
+                        dataset.name
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The end of the newest window already written for each market and
     /// dataset that has one. Each series resumes publishing at its own end.
     fn published_frontier(

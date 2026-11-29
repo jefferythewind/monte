@@ -724,6 +724,75 @@ async fn a_restart_writes_a_window_that_some_markets_never_published() {
     let _ = fs::remove_dir_all(&expected_root);
 }
 
+/// The spool refused the last file a run published, market `b`'s window 2
+/// snapshot, so that run set it aside as not yet announced and stopped. The
+/// restart must announce that file, not rebuild its window, and end with the
+/// archive an uninterrupted run writes.
+#[tokio::test]
+async fn a_restart_announces_a_window_the_spool_refused() {
+    let last = 1_000 + 3 * WINDOW_BLOCKS - 1;
+    let after = last + WINDOW_BLOCKS;
+    let expected_root = temp_root("unspooled_expected");
+    run_two_markets(two_markets(), &expected_root, false, after).await;
+
+    let root = temp_root("unspooled");
+    run_two_markets(two_markets(), &root, false, last).await;
+    let refused = fs::read_dir(root.join("fake/snapshot/b"))
+        .unwrap()
+        .flat_map(|entry| walk(entry.unwrap().path()))
+        .find(|path| path.file_name().unwrap() == window_name(2).as_str())
+        .unwrap();
+    let mut unspooled = refused.file_name().unwrap().to_os_string();
+    unspooled.push(".unspooled");
+    fs::rename(&refused, refused.with_file_name(unspooled)).unwrap();
+
+    let spool = root.join("spool");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = EngineSettings {
+        spool: Some(&spool),
+        ..settings(&root, true)
+    };
+    let mut engine = Engine::open(two_markets(), &source, &settings, 1_000)
+        .await
+        .unwrap();
+    engine
+        .record_to(&source, &settings, &mut RecordingSink::default(), after + 7)
+        .await
+        .unwrap();
+    engine.finish(&source, &settings).await.unwrap();
+
+    for dataset in ["incremental", "snapshot"] {
+        for market in ["a", "b"] {
+            assert_eq!(
+                market_files(&root, dataset, market),
+                market_files(&expected_root, dataset, market),
+                "{market} {dataset}"
+            );
+            assert_eq!(
+                market_rows(&root, dataset, market),
+                market_rows(&expected_root, dataset, market),
+                "{market} {dataset}"
+            );
+        }
+    }
+    let announced: Vec<String> = fs::read_dir(&spool)
+        .unwrap()
+        .map(|entry| {
+            let event: serde_json::Value =
+                serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
+            event["local_path"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    let refused = refused.to_string_lossy().into_owned();
+    assert_eq!(
+        announced.iter().filter(|path| **path == refused).count(),
+        1,
+        "{announced:#?}"
+    );
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&expected_root);
+}
+
 /// A market recovered ahead of the resume point is held back, so its rows for
 /// the held blocks are never built. That is right only when they are on disk
 /// already; an archive missing them, as one edited by hand can be, is refused

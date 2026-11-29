@@ -1,6 +1,7 @@
 //! Immutable window files.
 use crate::avro_files::{
-    DAY_NS, dated_partition_dir, floor_to_utc_day_start, write_segment_spool_event,
+    DAY_NS, dated_partition_dir, floor_to_utc_day_start, parse_avro_file_name,
+    write_segment_spool_event,
 };
 use anyhow::{Context, Result, ensure};
 use apache_avro::{Codec, Reader, Schema, Writer, types::Value as AvroValue};
@@ -61,11 +62,18 @@ impl WindowFile<'_> {
     }
 }
 
+/// Appended to a window file's name while its spool event is still owed. A
+/// file under its own name has been announced; anything that reads the tree
+/// by `.avro` (replay, `published_through`, the catalog) skips one that has
+/// not, until [`announce_unspooled`] restores and announces it.
+const UNSPOOLED_SUFFIX: &str = ".unspooled";
+
 /// Publish `file` complete and immutable, then announce it to `spool`.
 ///
 /// A file that already exists (a restart republishing the same window) is kept
 /// only if it holds exactly the same rows; anything else stops recording rather
-/// than silently dropping or replacing data.
+/// than silently dropping or replacing data. If the spool refuses the event,
+/// the file is set aside under [`UNSPOOLED_SUFFIX`] and the error returned.
 pub(crate) fn publish(
     file: &WindowFile<'_>,
     codec: Codec,
@@ -87,9 +95,87 @@ pub(crate) fn publish(
         write_new(&path, file, codec)?;
     }
     if let Some(spool) = spool {
-        write_segment_spool_event(spool, &path, file.start_ns, file.end_ns)?;
+        announce(spool, &path, file.start_ns, file.end_ns)?;
     }
     Ok(path)
+}
+
+/// Announce the published window file at `path`, or set it aside as not yet
+/// announced.
+fn announce(spool: &Path, path: &Path, start_ns: i64, end_ns: i64) -> Result<()> {
+    let Err(error) = write_segment_spool_event(spool, path, start_ns, end_ns) else {
+        return Ok(());
+    };
+    let unspooled = unspooled_path(path);
+    Err(match fs::rename(path, &unspooled) {
+        Ok(()) => error.context(format!(
+            "set {} aside as {} until it is announced",
+            path.display(),
+            unspooled.display()
+        )),
+        Err(rename) => error.context(format!(
+            "and {} could not be set aside as {} ({rename}): register it by hand",
+            path.display(),
+            unspooled.display()
+        )),
+    })
+}
+
+fn unspooled_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(UNSPOOLED_SUFFIX);
+    path.with_file_name(name)
+}
+
+/// Restore every window file under `market_dir` that an earlier run set
+/// aside because the spool refused it, and announce it to `spool` (`None`:
+/// restore only). Returns how many were restored. Run before reading how far
+/// publishing got: the run that wrote them stopped there, so a restart would
+/// otherwise rebuild those windows rather than announce the files it has.
+pub(crate) fn announce_unspooled(market_dir: &Path, spool: Option<&Path>) -> Result<usize> {
+    let mut restored = 0;
+    let mut dirs = vec![market_dir.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries {
+            let unspooled = entry?.path();
+            if unspooled.is_dir() {
+                dirs.push(unspooled);
+                continue;
+            }
+            let Some(name) = unspooled
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| name.strip_suffix(UNSPOOLED_SUFFIX))
+            else {
+                continue;
+            };
+            let path = unspooled.with_file_name(name);
+            let window = parse_avro_file_name(&path)
+                .and_then(|window| Some((window.start_ns, window.stop_ns?)))
+                .with_context(|| format!("{} is not a window file", unspooled.display()))?;
+            ensure!(
+                !path.exists(),
+                "both {} and {} exist: keep the one that is right and register it by hand",
+                path.display(),
+                unspooled.display()
+            );
+            fs::rename(&unspooled, &path).with_context(|| {
+                format!(
+                    "failed to restore {} -> {}",
+                    unspooled.display(),
+                    path.display()
+                )
+            })?;
+            if let Some(spool) = spool {
+                announce(spool, &path, window.0, window.1)?;
+            }
+            restored += 1;
+        }
+    }
+    Ok(restored)
 }
 
 fn read_all(source: &mut impl std::io::Read, path: &Path) -> Result<Vec<AvroValue>> {
@@ -221,6 +307,47 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    /// A window the spool refused is set aside under a name nothing reads as
+    /// published, and the next run restores and announces it.
+    #[test]
+    fn a_window_the_spool_refuses_is_set_aside_until_announced() {
+        let root = std::env::temp_dir().join(format!("onchain_unspooled_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let market_dir = root.join("incremental").join("m");
+        let rows = [row(1)];
+        let file = WindowFile {
+            market_dir: market_dir.clone(),
+            start_ns: 1_699_999_200_000_000_000,
+            end_ns: 1_700_000_100_000_000_000,
+            schema: &ROW,
+            rows: &rows,
+            metadata: &[],
+        };
+        // A regular file where the spool directory should be.
+        fs::create_dir_all(&root).unwrap();
+        let broken_spool = root.join("broken-spool");
+        fs::write(&broken_spool, b"").unwrap();
+
+        let error = publish(&file, Codec::Null, Some(&broken_spool)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("until it is announced"),
+            "{error:#}"
+        );
+        let path = file.path();
+        assert!(!path.exists());
+        assert!(unspooled_path(&path).exists());
+        assert_eq!(published_through(&market_dir).unwrap(), None);
+
+        let spool = root.join("spool");
+        assert_eq!(announce_unspooled(&market_dir, Some(&spool)).unwrap(), 1);
+        assert!(path.exists());
+        assert!(!unspooled_path(&path).exists());
+        assert_eq!(fs::read_dir(&spool).unwrap().count(), 1);
+        assert_eq!(published_through(&market_dir).unwrap(), Some(file.end_ns));
+        assert_eq!(announce_unspooled(&market_dir, Some(&spool)).unwrap(), 0);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn republishing_keeps_identical_files_and_refuses_different_ones() {
         let root = std::env::temp_dir().join(format!("onchain_files_{}", std::process::id()));
@@ -286,6 +413,9 @@ pub(crate) fn published_through(market_dir: &Path) -> Result<Option<i64>> {
             let path = entry?.path();
             if path.is_dir() {
                 dirs.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|extension| extension != "avro") {
                 continue;
             }
             let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
