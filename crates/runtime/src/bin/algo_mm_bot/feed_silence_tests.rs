@@ -578,3 +578,70 @@ fn a_per_run_limit_overrides_the_default() {
     assert_eq!(run.stale_changes, Vec::new());
     assert_eq!(run.stale_cancels(), Vec::<u64>::new());
 }
+
+/// The reference feed goes silent and the hold cancels every quote, but one
+/// quote fills before its cancel lands. The fill must not requote: no Actor
+/// runs while a feed that was valid is held invalid, even though no market
+/// data cycle has run since the hold to notice it.
+#[test]
+fn a_fill_racing_a_silence_hold_does_not_requote() {
+    let down_ns = MON_START_NS + 5 * 60 * SECOND;
+    let (arrivals, last_heard_ns) = cut(
+        mon_stream(),
+        "COINBASE.MONUSD",
+        down_ns,
+        down_ns + 2 * 60 * SECOND,
+    );
+    let held_ns = last_heard_ns + 30 * SECOND + 1;
+    let mut runtime = mon_runtime("");
+    let before: Vec<_> = arrivals
+        .into_iter()
+        .filter(|arrival| arrival.at_ns < held_ns)
+        .collect();
+    deliver(&mut runtime, before, held_ns - 1);
+    assert!(runtime.open_order_count() > 0, "quoting up to the hold");
+
+    let cycles = runtime.on_timed_event(held_ns).unwrap();
+    assert!(
+        cycles
+            .iter()
+            .flat_map(|cycle| &cycle.action_records)
+            .any(|record| record.trigger_type == ActionTriggerType::StaleFeed),
+        "the hold cancels"
+    );
+    let order = runtime
+        .runner
+        .engine
+        .order_manager
+        .orders()
+        .values()
+        .find(|order| order.is_open())
+        .cloned()
+        .expect("a quote whose cancel has not landed");
+    let cycle = runtime
+        .runner
+        .on_order_event(OrderEvent::Filled {
+            timestamp: held_ns + 1,
+            internal_order_id: order.internal_order_id.clone(),
+            fill_id: "racing-fill".to_owned(),
+            liquidity: algo_mm_execution::FillLiquidity::Passive,
+            side: order.side,
+            price: order.price,
+            quantity: order.remaining_quantity,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        })
+        .unwrap();
+
+    let submits: Vec<_> = cycle
+        .order_requests
+        .iter()
+        .filter(|request| !matches!(request, OrderRequest::Cancel(_)))
+        .collect();
+    assert_eq!(
+        submits,
+        Vec::<&OrderRequest>::new(),
+        "nothing is quoted while held"
+    );
+}

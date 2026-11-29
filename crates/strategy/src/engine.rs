@@ -556,11 +556,16 @@ impl StrategyEngine {
     /// Cancel every open order and leave the mode alone, for a live feed held
     /// invalid by `trigger`: the strategy stays in its mode and requotes once
     /// the feed is valid again. See docs/architecture/feed-validity.md.
+    ///
+    /// The hold also counts as the feed going invalid for order events, which
+    /// otherwise learn it only from the next market data cycle: a silent feed
+    /// brings none, and a fill racing these cancels would wake the Actors.
     pub fn cancel_all_for_invalid_feed(
         &mut self,
         timestamp: Timestamp,
         trigger: ActionTriggerType,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
+        self.feed_invalid_since_seen_valid = self.feeds_seen_valid;
         self.cancel_all_open_orders(timestamp, trigger)
     }
 
