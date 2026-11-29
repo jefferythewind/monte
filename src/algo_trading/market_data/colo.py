@@ -24,10 +24,10 @@ from pathlib import Path
 # letters and digits.
 COLO_NAME = re.compile(r"[a-z][a-z0-9]{1,15}")
 
-# The installation's colos, one row each: `colo_abbrev,description`. The file
-# is git-ignored, copied from `deploy/colos.csv.example`, and read where a
-# deployment is planned; hosts check only the name.
-COLOS_FILE = Path(__file__).resolve().parents[3] / "deploy" / "colos.csv"
+# The installation's colos file has one row per colo: `colo_abbrev,description`.
+# It is `deploy/colos.csv` in the control repo (see
+# `algo_trading.deployment.control_repo`; `control-repo-example/deploy/colos.csv`
+# shows the format), read where a deployment is planned; hosts check only the name.
 COLOS_HEADER = ["colo_abbrev", "description"]
 
 # Where a host keeps market data and manifests by default; each colo's tree
@@ -49,13 +49,13 @@ def require_colo(value: object) -> str:
     return value
 
 
-def read_colos(path: str | Path = COLOS_FILE) -> dict[str, str]:
+def read_colos(path: str | Path) -> dict[str, str]:
     """The colos ``path`` lists, abbreviation to description."""
     path = Path(path)
     if not path.exists():
         raise ValueError(
-            f"{path} is missing: copy deploy/colos.csv.example to deploy/colos.csv "
-            "and list a colo for each location you run servers in"
+            f"{path} is missing: list a colo for each location you run servers in, "
+            "in the format of algo-trading's control-repo-example/deploy/colos.csv"
         )
     with path.open(newline="", encoding="utf-8") as handle:
         rows = list(csv.reader(handle))
@@ -80,7 +80,7 @@ def read_colos(path: str | Path = COLOS_FILE) -> dict[str, str]:
     return colos
 
 
-def require_listed_colo(colo: object, path: str | Path = COLOS_FILE) -> str:
+def require_listed_colo(colo: object, path: str | Path) -> str:
     """Return ``colo`` if ``path`` lists it, else raise ``ValueError``."""
     colos = read_colos(path)
     if colo not in colos:

@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -303,7 +304,7 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertTrue(any(error.startswith("market_stats_job.colo:") for error in errors), errors)
 
     def test_validate_deployment_accepts_checked_in_writer_configs(self) -> None:
-        config = DeploymentConfig.from_file("deploy/production-services.json.example")
+        config = DeploymentConfig.from_file("control-repo-example/deploy/hosts/prod-fal/production-services.json")
 
         errors = validate_deployment(config, repo_root=".")
 
@@ -1246,8 +1247,20 @@ class ColosFileTests(unittest.TestCase):
         self.assertEqual(read_colos(path), {"fal": "Falkenstein, Germany", "nyc2": "New York"})
 
     def test_the_checked_in_example_is_valid(self) -> None:
-        example = Path(__file__).resolve().parents[1] / "deploy" / "colos.csv.example"
+        example = Path(__file__).resolve().parents[1] / "control-repo-example" / "deploy" / "colos.csv"
         self.assertEqual(list(read_colos(example)), ["fal", "tok"])
+
+    def test_every_services_config_in_the_example_control_repo_validates(self) -> None:
+        example = Path(__file__).resolve().parents[1] / "control-repo-example"
+        configs = sorted(example.glob("deploy/hosts/*/production-services.json"))
+        self.assertTrue(configs)
+        for path in configs:
+            with self.subTest(path=path.parent.name), patch.dict(
+                os.environ, {"ALGO_CONTROL_REPO": str(example)}
+            ), contextlib.redirect_stdout(io.StringIO()) as stdout:
+                # The colos file comes from ALGO_CONTROL_REPO.
+                rc = main(["validate", "--config", str(path), "--repo-root", "."])
+                self.assertEqual(rc, 0, stdout.getvalue())
 
     def test_refuses_a_malformed_file(self) -> None:
         cases = {
@@ -1262,7 +1275,7 @@ class ColosFileTests(unittest.TestCase):
                 read_colos(self.write(text))
 
     def test_a_missing_file_says_how_to_create_it(self) -> None:
-        with self.assertRaisesRegex(ValueError, "copy deploy/colos.csv.example"):
+        with self.assertRaisesRegex(ValueError, "is missing: list a colo"):
             read_colos(Path("/nonexistent/colos.csv"))
 
     def test_the_services_config_must_name_listed_colos(self) -> None:

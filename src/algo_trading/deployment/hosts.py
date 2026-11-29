@@ -12,8 +12,8 @@ from typing import Any, Callable
 from algo_trading.deployment import staging
 from algo_trading.deployment.market_stats_job import install_market_stats_job_commands
 from algo_trading.deployment.nats_server import nats_server_command
+from algo_trading.deployment import control_repo
 from algo_trading.deployment.services import DeploymentConfig, colo_errors
-from algo_trading.market_data.colo import COLOS_FILE
 from algo_trading.deployment.staging import Staging
 from algo_trading._subprocess import run_checked as _run_checked
 from algo_trading._config import optional_str as _optional_str
@@ -423,7 +423,7 @@ _DOCUMENTATION_NETWORKS = tuple(
 
 
 def host_config_placeholders(host_config: HostDeployConfig) -> list[str]:
-    """Return each value still copied from a `deploy/*-host.json.example`.
+    """Return each value still copied from a host config in `control-repo-example/`.
 
     A run with them fails partway through (the checkout) or, worse, succeeds
     with placeholder rclone credentials that only break later jobs.
@@ -472,8 +472,17 @@ def main(argv: list[str] | None = None) -> int:
             f"{args.host_config} still has example values; set "
             + "; ".join(placeholders)
         )
+    try:
+        colos = args.colos or control_repo.colos_file()
+        control = control_repo.check_deploy_configs(
+            [args.host_config, args.services_config],
+            also_read=[colos],
+            execute=args.execute,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     services_config = DeploymentConfig.from_file(args.services_config)
-    errors = colo_errors(services_config, args.colos)
+    errors = colo_errors(services_config, colos)
     if errors:
         parser.error(f"{args.services_config}: " + "; ".join(errors))
     plan = build_host_deploy_plan(
@@ -484,9 +493,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.execute:
         results = execute_host_deploy_plan(plan)
-        print(json.dumps({"completed_actions": len(results)}, indent=2))
+        print(
+            json.dumps(
+                {"completed_actions": len(results), "control_repo_commit": control.commit},
+                indent=2,
+            )
+        )
         return 0
-    print(json.dumps(plan.to_dict(), indent=2))
+    print(json.dumps({**plan.to_dict(), "control_repo": control.to_dict()}, indent=2))
     return 0
 
 
@@ -767,13 +781,20 @@ def _arg_parser() -> argparse.ArgumentParser:
         prog="deployment-hosts",
         description="Plan or execute host bootstrap/install steps for algo-mm services.",
     )
-    parser.add_argument("--host-config", required=True, help="host deployment JSON")
-    parser.add_argument("--services-config", required=True, help="production services JSON")
-    parser.add_argument("--execute", action="store_true", help="run the SSH/SCP plan")
+    parser.add_argument(
+        "--host-config", required=True, help="host deployment JSON, in the control repo"
+    )
+    parser.add_argument(
+        "--services-config", required=True, help="production services JSON, in the control repo"
+    )
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="run the SSH/SCP plan; the configs must be committed in the control repo",
+    )
     parser.add_argument(
         "--colos",
-        default=str(COLOS_FILE),
-        help="the installation's colos file (default: deploy/colos.csv)",
+        help="the installation's colos file (default: deploy/colos.csv in $ALGO_CONTROL_REPO)",
     )
     parser.add_argument(
         "--allow-commit-mismatch",

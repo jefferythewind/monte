@@ -23,6 +23,7 @@ from pathlib import Path
 import shlex
 from typing import Sequence
 
+from algo_trading.deployment import control_repo
 from algo_trading.deployment.hosts import (
     HostDeployAction,
     HostDeployConfig,
@@ -228,13 +229,19 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         help="host deployment JSON of a host to install on; repeat for several",
     )
-    parser.add_argument("--services-config", required=True, help="production services JSON")
+    parser.add_argument(
+        "--services-config", required=True, help="production services JSON, in the control repo"
+    )
     parser.add_argument(
         "--local-bundle",
         default=DEFAULT_LOCAL_BUNDLE,
         help=f"where the bundle is kept between hosts (default {DEFAULT_LOCAL_BUNDLE})",
     )
-    parser.add_argument("--execute", action="store_true", help="run the SSH/SCP plan")
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="run the SSH/SCP plan; the configs must be committed in the control repo",
+    )
     args = parser.parse_args(argv)
 
     paths = [args.build_host_config, *args.host_config]
@@ -243,6 +250,12 @@ def main(argv: list[str] | None = None) -> int:
         placeholders = host_config_placeholders(config)
         if placeholders:
             parser.error(f"{path} still has example values; set " + "; ".join(placeholders))
+    try:
+        control = control_repo.check_deploy_configs(
+            [*paths, args.services_config], execute=args.execute
+        )
+    except ValueError as error:
+        parser.error(str(error))
     plan = build_release_ship_plan(
         build_host=configs[0],
         target_hosts=configs[1:],
@@ -251,9 +264,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.execute:
         results = execute_host_deploy_plan(plan)
-        print(json.dumps({"completed_actions": len(results)}, indent=2))
+        print(
+            json.dumps(
+                {"completed_actions": len(results), "control_repo_commit": control.commit},
+                indent=2,
+            )
+        )
         return 0
-    print(json.dumps(plan.to_dict(), indent=2))
+    print(json.dumps({**plan.to_dict(), "control_repo": control.to_dict()}, indent=2))
     return 0
 
 

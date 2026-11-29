@@ -16,6 +16,7 @@ from strategy_recipe import (  # noqa: E402
     TARGET_INSTRUMENT,
     build_strategy,
 )
+from algo_trading.deployment.research_files import research_deploy_files  # noqa: E402
 from algo_trading.signal_sampling.historical_research import (  # noqa: E402
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
@@ -45,26 +46,6 @@ def parse_timestamp_ns(raw: str) -> int:
     else:
         timestamp = timestamp.astimezone(timezone.utc)
     return int(timestamp.timestamp() * NS_PER_SECOND)
-
-
-def find_deploy_dir(repo_root: Path) -> Path:
-    candidates = []
-    if os.environ.get("ALGO_DEPLOY_DIR"):
-        candidates.append(Path(os.environ["ALGO_DEPLOY_DIR"]))
-    candidates.extend(
-        [
-            repo_root / "deploy",
-            repo_root.parent / "algo-trading" / "deploy",
-        ]
-    )
-    for candidate in candidates:
-        if (
-            (candidate / "production-host.json").exists()
-            and (candidate / "production-services.json").exists()
-        ):
-            return candidate
-    checked = ", ".join(str(candidate) for candidate in candidates)
-    raise FileNotFoundError(f"Could not find production deploy files; checked: {checked}")
 
 
 def build_batch(args: argparse.Namespace) -> StrategySimulationBatch:
@@ -217,11 +198,9 @@ def main() -> int:
         return 0
 
     if args.remote:
-        deploy_dir = find_deploy_dir(REPO_ROOT)
         client = RemoteHistoricalResearchClient(
             RemoteHistoricalResearchConfig.from_deployment_files(
-                deploy_dir / "production-host.json",
-                deploy_dir / "production-services.json",
+                *research_deploy_files(),
                 colo="fal",
             )
         )

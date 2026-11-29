@@ -11,6 +11,7 @@ import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from algo_trading.deployment.hosts import HostDeployConfig
 from algo_trading.deployment.release_ship import (
@@ -170,7 +171,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
             )
 
     def test_main_prints_plan_and_refuses_example_configs(self) -> None:
-        with TemporaryDirectory() as tmp:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
             root = Path(tmp)
             (root / "services.json").write_text(json.dumps(SERVICES))
             (root / "build.json").write_text(json.dumps({"host": "build.example"}))
@@ -186,6 +187,16 @@ class ReleaseShipPlanTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
                 main([*common, "--host-config", str(root / "example.json")])
             self.assertIn("documentation address", err.getvalue())
+
+            # Executing needs the configs committed in the control repo.
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                main([*common, "--host-config", str(root / "prod.json"), "--execute"])
+            self.assertIn("is not a git repository with a commit", err.getvalue())
+
+            with TemporaryDirectory() as other, patch.dict(os.environ, {"ALGO_CONTROL_REPO": other}):
+                with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+                    main([*common, "--host-config", str(root / "prod.json")])
+                self.assertIn("is not in the control repo", err.getvalue())
 
 
 @unittest.skipUnless(shutil.which("ldd"), "needs ldd")

@@ -36,6 +36,7 @@ from . import segment_compaction
 from .segment_compaction import SegmentCompaction
 from .spool_ingest import generate_spool_ingest
 from algo_trading._config import optional_str as _optional_str
+from algo_trading.deployment import control_repo
 from algo_trading.market_data import colo as colo_layout
 from algo_trading.market_data.colo import (
     DEFAULT_CATALOG_BASE as DEFAULT_CATALOG_ROOT,
@@ -709,8 +710,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "validate":
         config = DeploymentConfig.from_file(args.config)
         errors = validate_deployment(config, repo_root=args.repo_root)
-        colos_path = args.colos or Path(args.repo_root) / "deploy" / "colos.csv"
-        errors.extend(colo_errors(config, colos_path))
+        try:
+            colos_path = args.colos or control_repo.colos_file()
+        except ValueError as error:
+            errors.append(f"colos: {error}")
+        else:
+            errors.extend(colo_errors(config, colos_path))
         print(json.dumps({"ok": not errors, "errors": errors}, indent=2))
         return 0 if not errors else 1
     parser.error("a command is required")
@@ -852,7 +857,7 @@ def _arg_parser() -> argparse.ArgumentParser:
     validate.add_argument("--repo-root", default=".", help="local repo root")
     validate.add_argument(
         "--colos",
-        help="the installation's colos file (default: deploy/colos.csv under --repo-root)",
+        help="the installation's colos file (default: deploy/colos.csv in $ALGO_CONTROL_REPO)",
     )
     return parser
 

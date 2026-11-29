@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import sys
 import time
@@ -19,6 +18,7 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+from algo_trading.deployment.research_files import research_deploy_files
 from algo_trading.signal_sampling import BookSampler, SignalSamplingSpec, TimeLookahead, TradeSampler
 from algo_trading.signal_sampling.historical_research import RemoteHistoricalResearchClient, RemoteHistoricalResearchConfig
 from algo_trading.signals import Constant, EMA, Expression, Midpoint, PriceForSize, TradeAttrImpulse
@@ -125,16 +125,10 @@ def build_combined_sampling_spec() -> SignalSamplingSpec:
     )
 
 
-# The host's deployment configs: ALGO_DEPLOY_DIR, such as deploy/hosts/<host>,
-# else deploy/.
-DEPLOY_DIR = Path(os.environ.get("ALGO_DEPLOY_DIR", REPO_ROOT / "deploy"))
-
-
 def main() -> int:
     remote_sampling = RemoteHistoricalResearchClient(
         RemoteHistoricalResearchConfig.from_deployment_files(
-            DEPLOY_DIR / "production-host.json",
-            DEPLOY_DIR / "production-services.json",
+            *research_deploy_files(),
             colo="fal",
         )
     )

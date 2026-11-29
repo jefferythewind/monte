@@ -1,0 +1,19 @@
+# Secrets: never commit these. Each control host keeps its own copy.
+rclone.conf
+secrets.env
+.env
+.env.*
+*.key
+*.pem
+
+# Research and trade outputs: too large; commit hashes or summaries.
+*.avro
+*.parquet
+post_trade/
+
+# Local tooling
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+.DS_Store

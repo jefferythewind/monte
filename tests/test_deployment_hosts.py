@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from algo_trading.deployment.hosts import (
     HostDeployConfig,
@@ -35,7 +36,34 @@ def _as_service_user(command: str, user: str = "algo") -> str:
     return argv[6]
 
 
-EXAMPLE_COLOS = Path(__file__).resolve().parents[1] / "deploy" / "colos.csv.example"
+EXAMPLE = Path(__file__).resolve().parents[1] / "control-repo-example"
+EXAMPLE_COLOS = EXAMPLE / "deploy" / "colos.csv"
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def _control_repo(root: Path, *, host: dict | None = None) -> tuple[Path, Path]:
+    """Write a control repo's colos file and one host's configs under ``root``;
+    return the host config and services config paths."""
+    (root / "deploy").mkdir()
+    (root / "deploy" / "colos.csv").write_text(EXAMPLE_COLOS.read_text(), encoding="utf-8")
+    folder = root / "deploy" / "hosts" / "prod"
+    folder.mkdir(parents=True)
+    host_path = folder / "production-host.json"
+    services_path = folder / "production-services.json"
+    host_path.write_text(
+        json.dumps(host or {"host": "host.example.com", "bootstrap": False, "build_release": False}),
+        encoding="utf-8",
+    )
+    services_path.write_text(
+        json.dumps({"repo_path": "/srv/algo-mm", "colo": "fal"}), encoding="utf-8"
+    )
+    return host_path, services_path
+
 
 class DeploymentHostsTests(unittest.TestCase):
     def test_build_host_deploy_plan_bootstraps_and_installs_services(self) -> None:
@@ -351,9 +379,9 @@ class DeploymentHostsTests(unittest.TestCase):
                 }
             ),
             services_config=DeploymentConfig.from_file(
-                REPO_ROOT / "deploy/production-services.json.example"
+                REPO_ROOT / "control-repo-example/deploy/hosts/prod-fal/production-services.json"
             ),
-            services_config_path=str(REPO_ROOT / "deploy/production-services.json.example"),
+            services_config_path=str(REPO_ROOT / "control-repo-example/deploy/hosts/prod-fal/production-services.json"),
             **kwargs,
         )
 
@@ -517,9 +545,8 @@ class DeploymentHostsTests(unittest.TestCase):
         )
 
     def test_cli_can_allow_a_commit_mismatch(self) -> None:
-        with TemporaryDirectory() as tmp:
-            host_path = Path(tmp) / "host.json"
-            host_path.write_text(json.dumps({"host": "host.example.com"}), encoding="utf-8")
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+            host_path, services_path = _control_repo(Path(tmp), host={"host": "host.example.com"})
             descriptions = {}
             for flag in ((), ("--allow-commit-mismatch",)):
                 stdout = io.StringIO()
@@ -527,10 +554,9 @@ class DeploymentHostsTests(unittest.TestCase):
                     main(
                         [
                             "--host-config", str(host_path),
-                            "--services-config",
-                            str(REPO_ROOT / "deploy/production-services.json.example"),
-                            "--colos",
-                            str(EXAMPLE_COLOS),
+                            "--services-config", str(services_path),
+                            # An explicit colos file may be outside the control repo.
+                            "--colos", str(EXAMPLE_COLOS),
                             *flag,
                         ]
                     )
@@ -758,9 +784,9 @@ class DeploymentHostsTests(unittest.TestCase):
         )
 
     def test_research_host_example_installs_no_services(self) -> None:
-        host = HostDeployConfig.from_file(REPO_ROOT / "deploy/research-host.json.example")
+        host = HostDeployConfig.from_file(REPO_ROOT / "control-repo-example/deploy/hosts/research/research-host.json")
         services = DeploymentConfig.from_file(
-            REPO_ROOT / "deploy/production-services.json.example"
+            REPO_ROOT / "control-repo-example/deploy/hosts/prod-fal/production-services.json"
         )
 
         plan = build_host_deploy_plan(
@@ -899,16 +925,23 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(local.argv[:2], ("rm", "-rf"))
 
     def test_cli_refuses_host_configs_with_example_values(self) -> None:
-        for example in ("production-host.json.example", "research-host.json.example"):
-            with self.subTest(example=example):
+        host_configs = sorted(EXAMPLE.glob("deploy/hosts/*/*-host.json"))
+        self.assertEqual(
+            [path.relative_to(EXAMPLE).as_posix() for path in host_configs],
+            ["deploy/hosts/prod-fal/production-host.json", "deploy/hosts/research/research-host.json"],
+        )
+        for host_config in host_configs:
+            with self.subTest(host_config=host_config.name), patch.dict(
+                os.environ, {"ALGO_CONTROL_REPO": str(EXAMPLE)}
+            ):
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
                     main(
                         [
                             "--host-config",
-                            str(REPO_ROOT / "deploy" / example),
+                            str(host_config),
                             "--services-config",
-                            str(REPO_ROOT / "deploy/production-services.json.example"),
+                            str(EXAMPLE / "deploy/hosts/prod-fal/production-services.json"),
                         ]
                     )
                 message = stderr.getvalue()
@@ -929,37 +962,15 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(host_config_placeholders(host), [])
 
     def test_cli_plan_outputs_actions(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            host_path = root / "host.json"
-            services_path = root / "services.json"
-            host_path.write_text(
-                json.dumps(
-                    {
-                        "host": "host.example.com",
-                        "bootstrap": False,
-                        "build_release": False,
-                    }
-                ),
-                encoding="utf-8",
-            )
-            services_path.write_text(
-                json.dumps({"repo_path": "/srv/algo-mm", "colo": "fal"}),
-                encoding="utf-8",
-            )
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+            host_path, services_path = _control_repo(Path(tmp))
+            _git(Path(tmp), "init", "-q")
+            _git(Path(tmp), "add", ".")
+            _git(Path(tmp), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "configs")
 
             stdout = io.StringIO()
             with contextlib.redirect_stdout(stdout):
-                rc = main(
-                    [
-                        "--host-config",
-                        str(host_path),
-                        "--services-config",
-                        str(services_path),
-                        "--colos",
-                        str(EXAMPLE_COLOS),
-                    ]
-                )
+                rc = main(["--host-config", str(host_path), "--services-config", str(services_path)])
 
             self.assertEqual(rc, 0)
             payload = json.loads(stdout.getvalue())
@@ -967,6 +978,49 @@ class DeploymentHostsTests(unittest.TestCase):
                 [action["kind"] for action in payload["actions"][:4]],
                 ["ssh", "local", "local", "ssh"],
             )
+            # The plan names the control repo commit its configs come from.
+            self.assertEqual(payload["control_repo"]["commit"], _git(Path(tmp), "rev-parse", "HEAD").strip())
+            self.assertEqual(payload["control_repo"]["uncommitted"], [])
+
+    def _cli_error(self, argv: list[str]) -> str:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
+            main(argv)
+        return stderr.getvalue()
+
+    def test_cli_needs_the_control_repo(self) -> None:
+        with TemporaryDirectory() as tmp:
+            host_path, services_path = _control_repo(Path(tmp))
+            argv = ["--host-config", str(host_path), "--services-config", str(services_path)]
+            with patch.dict(os.environ, {"ALGO_CONTROL_REPO": ""}):
+                self.assertIn("ALGO_CONTROL_REPO is not set", self._cli_error(argv))
+            # Configs from anywhere else are refused, even with a colos file given.
+            with TemporaryDirectory() as other, patch.dict(os.environ, {"ALGO_CONTROL_REPO": other}):
+                message = self._cli_error([*argv, "--colos", str(EXAMPLE_COLOS)])
+                self.assertIn("is not in the control repo", message)
+
+    def test_cli_executes_only_committed_configs(self) -> None:
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+            root = Path(tmp)
+            host_path, services_path = _control_repo(root)
+            argv = ["--host-config", str(host_path), "--services-config", str(services_path), "--execute"]
+            self.assertIn("is not a git repository with a commit", self._cli_error(argv))
+
+            _git(root, "init", "-q")
+            _git(root, "add", "deploy/colos.csv", str(host_path))
+            _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "configs")
+            # The services config was never added, so the plan is refused.
+            message = self._cli_error(argv)
+            self.assertIn("commit the control repo's changes before deploying", message)
+            self.assertIn("production-services.json", message)
+
+            # A dry run still prints the plan, and what is uncommitted.
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                self.assertEqual(main(argv[:-1]), 0)
+            uncommitted = json.loads(stdout.getvalue())["control_repo"]["uncommitted"]
+            self.assertEqual(len(uncommitted), 1)
+            self.assertIn("production-services.json", uncommitted[0])
 
 
 class EnvFileRootsCheckTests(unittest.TestCase):
