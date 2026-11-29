@@ -212,7 +212,20 @@ fn finalize_to(path: &Path, start_ns: i64, stop_ns: i64) -> Result<Option<PathBu
             finalized_path.display()
         )
     })?;
-    write_finalized_segment_event(&finalized_path, start_ns, stop_ns)?;
+    // Recovery finds the segments left to finish by name, so a file named
+    // for its stop must have been announced. If the spool refuses the event,
+    // the file goes back to its open name, for recovery to finish once the
+    // spool works.
+    if let Err(error) = write_finalized_segment_event(&finalized_path, start_ns, stop_ns) {
+        if let Err(undo) = fs::rename(&finalized_path, path) {
+            return Err(error.context(format!(
+                "and {} could not be renamed back to {} ({undo}): register it by hand",
+                finalized_path.display(),
+                path.display()
+            )));
+        }
+        return Err(error);
+    }
     Ok(Some(finalized_path))
 }
 
@@ -1049,6 +1062,35 @@ mod tests {
             Some(&b"100".to_vec())
         );
         assert!(!dir.join("100.avro.recovering").exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Startup recovery finds a segment to finish by its name alone, so a
+    /// segment named for its stop must have been announced. If the spool
+    /// cannot take the event, the file keeps its open name, and once the
+    /// spool works, recovery finalizes and announces it.
+    #[test]
+    fn a_segment_the_spool_refuses_keeps_its_open_name() {
+        let dir = unique_temp_dir("finalize-spool-refused");
+        let path = left_open_file(&dir, 100, &[&[110, 120, 130]]);
+        // A regular file where the spool directory should be.
+        let broken_spool = dir.join("spool");
+        fs::write(&broken_spool, b"").expect("write");
+
+        with_spool(Some(broken_spool.to_str().unwrap()), || {
+            assert!(finalize_avro_file_at(&path, 100, 130).is_err());
+        });
+        assert!(path.exists(), "still named for its start");
+        assert!(!dir.join("100_130.avro").exists());
+
+        let spool = dir.join("spool-fixed");
+        with_spool(Some(spool.to_str().unwrap()), || {
+            let finalized = recover_unfinalized_avro_file(&path, 100, Codec::Null)
+                .expect("recover")
+                .expect("finalized");
+            assert_eq!(finalized, dir.join("100_130.avro"));
+        });
+        assert_eq!(fs::read_dir(&spool).expect("spool").count(), 1, "announced");
         fs::remove_dir_all(dir).ok();
     }
 
