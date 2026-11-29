@@ -1,8 +1,7 @@
 # Algo Trading
 
-Record market data, research signals, simulate, and trade market-making
-strategies on Monad's venues (Kuru (KURU2), Perpl, Crystal, HelloTrade),
-Hyperliquid, and Lighter, with one code path from research to live.
+Record market data, research signals, simulate, and run algorithmic trading
+strategies, with one code path for both research and live trading.
 
 ## Venues
 
@@ -10,30 +9,16 @@ Hyperliquid, and Lighter, with one code path from research to live.
 | --- | --- | --- | --- | --- | --- |
 | Kuru (KURU2) | [✓](venues/market-data/kuru2.md) | [✓](venues/order-entry/kuru2.md) | Monad | Spot | Order by order |
 | Perpl | [✓](venues/market-data/perpl.md) | [✓](venues/order-entry/perpl.md) | Monad | Perpetual | Order by order |
-| Crystal | [✓](venues/market-data/crystal.md) | [✓](venues/order-entry/crystal.md) | Monad | Spot | Order by order |
 | HelloTrade | [✓](venues/market-data/hellotrade.md) | [✓](venues/order-entry/hellotrade.md) | Monad | Perpetual | Levels |
+| Crystal | [✓](venues/market-data/crystal.md) | [✓](venues/order-entry/crystal.md) | Monad | Spot | Order by order |
 | Hyperliquid | [✓](venues/market-data/hyperliquid.md) | [✓](venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
 | Lighter | [✓](venues/market-data/lighter.md) | [✓](venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | Binance | [✓](venues/market-data/binance.md) |  | Off-chain | Spot, perpetual | Levels |
 | Bybit | [✓](venues/market-data/bybit.md) |  | Off-chain | Spot, perpetual | Levels |
-| OKX | [✓](venues/market-data/okx.md) |  | Off-chain | Spot, perpetual | Levels |
 | Coinbase | [✓](venues/market-data/coinbase.md) |  | Off-chain | Spot | Levels |
 | Kraken | [✓](venues/market-data/kraken.md) |  | Off-chain | Spot | Levels |
+| OKX | [✓](venues/market-data/okx.md) |  | Off-chain | Spot, perpetual | Levels |
 | Databento (US equities vendor) | [✓](venues/market-data/databento.md) |  | Off-chain | Equities | Top of book |
-
-- **Order-by-order data simulates more accurately.** An order-by-order venue
-  publishes every resting order, so a simulated order joins the queue behind
-  the real orders ahead of it at its price and fills only once they are used
-  up. A level venue publishes only each price's total quantity, so the
-  simulator has to estimate where a simulated order stands in that queue and
-  which trades reach it. Monad's on-chain venues are order by order. See the
-  [Simulator Fill Model](concepts/simulator-fill-model/README.md).
-- **One strategy can trade several venues at once,** for example quoting
-  Perpl around a valuation built on Hyperliquid and centralized exchange
-  books. See [Several Venues](operations/live-strategies.md#several-venues).
-- **Venues without order entry are signal inputs.** Their recordings replay
-  into signals, such as a valuation for a Monad market built on centralized
-  exchange books.
 
 ## How It Works
 
