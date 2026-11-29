@@ -6,16 +6,15 @@
   HelloTrade, Hyperliquid, Kraken, Lighter, OKX). A stopped recorder there
   leaves a gap only an independent recording can fill.
 - **On-chain backfills run by block; Databento by timestamp.**
-  `backfill.py` covers Databento, Kuru, Perpl, and Drake; KURU2 and Crystal
+  `backfill.py` covers Databento, Kuru, and Perpl; KURU2 and Crystal
   run their recorder with `END_BLOCK`.
 - **Every run needs `MARKET_DATA_RECORDED_INSTRUMENTS`,** listing markets by
   native ID. There is no "all", and no recorder reads a market config.
 - **Stage, verify, then promote.** Write to an isolated staging root, finalize
   and inspect, then promote into `MARKET_DATA_ROOT`; run `backfill.py plan`
   before `run`.
-- **A bounded on-chain run needs a starting book.** Drake seeds from the
-  newest archived snapshot and falls back to a depth-limited chain walk;
-  Perpl and Crystal walk the chain at `START_BLOCK - 1`.
+- **A bounded on-chain run needs a starting book.** Perpl and Crystal walk
+  the chain at `START_BLOCK - 1`.
 
 Read [Recording](../../architecture/recording.md) first. Fixtures:
 [Fixture Data](fixtures.md). Perpl repairs: [Perpl](perpl.md). Crystal:
@@ -28,14 +27,13 @@ Read [Recording](../../architecture/recording.md) first. Fixtures:
 - [Common Flow](#common-flow)
 - [Venue Summary](#venue-summary)
 - [Databento](#databento)
-- [Drake](#drake)
 - [References](#references)
 
 ## Entry Points
 
 | Task | Entry point |
 | --- | --- |
-| Backfill Databento, Kuru, Perpl, or Drake | `scripts/market_data/backfill.py` |
+| Backfill Databento, Kuru, or Perpl | `scripts/market_data/backfill.py` |
 | Backfill or record Crystal | `crystal_recorder`; see [Crystal](crystal.md) |
 | Generate checked-in fixtures | `scripts/market_data/fixture.py` |
 | Refresh the catalog | `scripts/market_data/catalog.py` |
@@ -55,7 +53,7 @@ markets to record, by native ID. There is no "all".
 | Venue | Entry shape |
 | --- | --- |
 | Databento | `{"instruments": [{"raw_symbol": "SPY"}]}` |
-| Perpl, Drake | `{"instruments": [{"market_id": 10}]}` |
+| Perpl | `{"instruments": [{"market_id": 10}]}` |
 | Kuru, KURU2, Crystal | `{"instruments": [{"market_address": "0x..."}]}` |
 
 - **No recorder reads a market config**, so `backfill.py` takes none.
@@ -82,7 +80,6 @@ command to inspect paths before `run`.
 | --- | --- | --- | --- | --- |
 | Databento | `backfill.py --exchange db` | Timestamps | None (level data) | None |
 | Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [the market data spec](../../reference/market-data-spec/kuru.md) | None |
-| Drake | `backfill.py --exchange drake` | Blocks | Newest archived book snapshot; chain walk fallback | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | [Closing orders; V1/V2 and expiry](perpl.md#repairing-recorded-history) |
 | Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
 
@@ -119,17 +116,6 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --market-data-root /data/market_data \
   --segment-seconds 900
 ```
-
-## Drake
-
-- **Archive first:** each book is recovered from the newest book snapshot at
-  or before the requested start, which holds every resting order.
-- **Chain walk fallback:** only a market the archive has nothing for falls
-  back to a historical `eth_call` at `START_BLOCK - 1` using
-  `getTopNBuyOrders` and `getTopNSellOrders`.
-- **The walk is depth-limited**, which is why it is the fallback: the top 200
-  price levels per side by default. Set `DRAKE_SNAPSHOT_DEPTH` to change it,
-  or to `0` to skip the walk and start from an empty book.
 
 ## References
 

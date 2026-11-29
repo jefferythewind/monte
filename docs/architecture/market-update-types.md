@@ -50,14 +50,13 @@ MarketDataUpdatePayload
     BookUpdate
     MultiLevelBookUpdate
   Order
-    Add: Kuru, Drake, or generic OrderBookUpdate (Crystal and KURU2 use generic)
-    Change: Drake or generic OrderBookUpdate (Crystal and KURU2 use generic)
-    Cancel: Kuru, Drake, or generic OrderBookUpdate (Crystal and KURU2 use generic)
+    Add: Kuru or generic OrderBookUpdate (Crystal and KURU2 use generic)
+    Change: generic OrderBookUpdate (Crystal and KURU2 use generic)
+    Cancel: Kuru or generic OrderBookUpdate (Crystal and KURU2 use generic)
   TradeOrder
     Kuru
     Kuru2
     Perpl
-    Drake
     Crystal
   PublicTrade
     TradeUpdate
@@ -91,7 +90,7 @@ multi-level source update produces one callback, not one per level.
 - HelloTrade and unknown-side Databento records need direction inference; see
   [Live recording setup](../operations/recorder-setup/README.md).
 - A `TradeOrderUpdate` carries both a book change and a trade. Kuru, KURU2,
-  Perpl, Drake, and Crystal use typed variants, so consumers can read the
+  Perpl, and Crystal use typed variants, so consumers can read the
   shared book or trade view without duplicating the event.
 
 ## Source fields
@@ -115,7 +114,6 @@ multi-level source update produces one callback, not one per level.
 | Kuru trade | Apply a combined order and trade update. |
 | Perpl placement, change, cancellation, or expiry | Apply an order-level mutation with source metadata. |
 | Perpl maker fill | Apply a combined order and trade update. |
-| Drake order events | Apply typed order mutations and combined fills. |
 | Crystal `OrdersUpdated` entry | Apply an order place, cancel, or decrease. |
 | Crystal `Fill` | Apply a combined order and trade update. |
 | KURU2 live or non-live book record | Apply an order place or removal. |
@@ -162,7 +160,7 @@ book snapshots and statistics do not change.
 
 ### From orders and trades, on order-by-order venues
 
-On Kuru, KURU2, Perpl, Drake, and Crystal, a trade or a resting order proves
+On Kuru, KURU2, Perpl, and Crystal, a trade or a resting order proves
 no order crossing its price is still on the book, since the venue would have
 matched it. Every consumer's feed removes those orders as it applies the
 update (`Feed::remove_stale_orders`, called from `MarketDataEngine`), so

@@ -33,8 +33,8 @@ commit messages. Use these terms; do not introduce synonyms.
     and `-perp` for those three) listed under `recorders` in the deployment
     config.
   - Replaces: listener, capture writer, capture service, market data writer,
-    feed writer, `*_market_data_writer`, and, for Kuru, Perpl, and Drake,
-    `kuru_historical_market_data_writer`, `perpl_backfill`, `drake_backfill`
+    feed writer, `*_market_data_writer`, and, for Kuru and Perpl,
+    `kuru_historical_market_data_writer` and `perpl_backfill`
     (production runs these as recorders), the `market_data_archive` crate, the
     `capture_services` deployment key, and `algo-mm-capture-<venue>` units.
     Retire "capture" entirely; it also named the research tool now called
@@ -146,7 +146,7 @@ commit messages. Use these terms; do not introduce synonyms.
   (`TSLAUSDCP`) can name a different market. Print the whole instrument ID.
   - Replaces: sub-exchange, sub-venue.
 - **Native ID**: the venue's own identifier for an instrument: a contract
-  address (Kuru, Crystal), `market_id` (Perpl, Drake), `product_id` (Coinbase),
+  address (Kuru, Crystal), `market_id` (Perpl), `product_id` (Coinbase),
   `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance and
   Bybit need two fields, `category` and the venue's own `symbol` (`{"category":
   "perp", "symbol": "BTCUSDT"}`), since each lists one symbol in spot and

@@ -464,8 +464,8 @@ mod tests {
     use algo_mm_core::InstrumentId;
     use algo_mm_engine::BookSnapshot;
     use algo_mm_engine::{
-        DrakeTradeOrderUpdate, Kuru2TradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate,
-        MarketDataUpdatePayload, PerplSourceEventType, SourceEventType, TradeOrderUpdate,
+        Kuru2TradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate, MarketDataUpdatePayload,
+        PerplSourceEventType, SourceEventType, TradeOrderUpdate,
     };
     use algo_mm_feed::{
         BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
@@ -635,8 +635,7 @@ mod tests {
     /// recorders published for each.
     fn legacy_typed_cases() -> Vec<(&'static str, &'static str, MarketDataUpdate)> {
         use algo_mm_engine::{
-            DrakeAddOrderUpdate, DrakeCancelOrderUpdate, DrakeChangeOrderUpdate,
-            DrakeSourceEventType, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
+            KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
             PerplMakerOrderFilledUpdate,
         };
         vec![
@@ -753,79 +752,6 @@ mod tests {
                         filled_lot_raw: "250000".into(),
                         filled_lot: 2.5,
                         remaining_lot: Some(1.5),
-                    },
-                ),
-            ),
-            (
-                "drake",
-                "BTCAUSDP",
-                MarketDataUpdate::drake_add_order(
-                    "DRAKE.BTCAUSDP",
-                    DrakeAddOrderUpdate {
-                        order_book_update: order(Side::Buy, 81250.0, "55", 4.0),
-                        order_id: 55,
-                        portfolio: Some("0xportfolio".into()),
-                        side: Side::Buy,
-                        price_raw: "8125000".into(),
-                        price: 81250.0,
-                        size_raw: "400".into(),
-                        size: 4.0,
-                    },
-                ),
-            ),
-            (
-                "drake",
-                "BTCAUSDP",
-                MarketDataUpdate::drake_change_order(
-                    "DRAKE.BTCAUSDP",
-                    DrakeChangeOrderUpdate {
-                        order_book_update: order(Side::Buy, 81251.0, "55", 3.0),
-                        order_id: 55,
-                        portfolio: Some("0xportfolio".into()),
-                        side: Side::Buy,
-                        price_raw: "8125100".into(),
-                        price: 81251.0,
-                        size_raw: "300".into(),
-                        size: 3.0,
-                    },
-                ),
-            ),
-            (
-                "drake",
-                "BTCAUSDP",
-                MarketDataUpdate::drake_cancel_order(
-                    "DRAKE.BTCAUSDP",
-                    DrakeSourceEventType::OrderRejectedAndRemoved,
-                    DrakeCancelOrderUpdate {
-                        order_book_update: order(Side::Buy, 81251.0, "55", 0.0),
-                        order_id: 55,
-                        portfolio: Some("0xportfolio".into()),
-                        side: Side::Buy,
-                        price_raw: "8125100".into(),
-                        price: 81251.0,
-                        size_raw: "300".into(),
-                        size: 3.0,
-                    },
-                ),
-            ),
-            (
-                "drake",
-                "BTCAUSDP",
-                MarketDataUpdate::drake_maker_order_matched(
-                    "DRAKE.BTCAUSDP",
-                    DrakeTradeOrderUpdate {
-                        order_book_update: order(Side::Sell, 81260.0, "56", 1.5),
-                        trade_update: trade(Side::Buy, 81260.0, 2.5),
-                        order_id: 56,
-                        portfolio: Some("0xportfolio".into()),
-                        maker_side: Side::Sell,
-                        taker_side: Side::Buy,
-                        price_raw: "8126000".into(),
-                        price: 81260.0,
-                        filled_size_raw: "250".into(),
-                        filled_size: 2.5,
-                        remaining_size_raw: Some("150".into()),
-                        remaining_size: Some(1.5),
                     },
                 ),
             ),

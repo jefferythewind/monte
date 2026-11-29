@@ -58,7 +58,7 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         );
         assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
     }
-    for instrument in ["OKX.NEWUSDTP", "DRAKE.FOOAUSDP"] {
+    for instrument in ["OKX.NEWUSDTP"] {
         assert_eq!(
             quantity_units(instrument).unwrap(),
             QuantityUnits::Contracts,
@@ -112,7 +112,7 @@ fn a_recorder_refuses_a_contract_value_the_catalog_lacks_or_contradicts() {
             .contains(r#"add "OKX.DOGEUSDTP": {"quantity_multiplier": 1000}"#),
         "{error}"
     );
-    assert!(catalog.check_listed("DRAKE.FOOAUSDP").is_err());
+    assert!(catalog.check_listed("OKX.FOOUSDTP").is_err());
 }
 
 #[test]
@@ -157,7 +157,6 @@ fn the_checked_in_catalog_lists_only_what_needs_an_entry() {
         ("OKX.HYPEUSDTP", 0.1),
         ("OKX.MONUSDTP", 10.0),
         ("OKX.SOLUSDTP", 1.0),
-        ("DRAKE.BTCAUSDP", 1.0),
         ("OKX.MONUSDT", 1.0),
         ("BINANCE.XAUTUSDTP", 1.0),
         ("PERPL.BTCAUSDP", 1.0),
@@ -168,23 +167,6 @@ fn the_checked_in_catalog_lists_only_what_needs_an_entry() {
             multiplier,
             "{instrument}"
         );
-    }
-}
-
-/// Every market Drake can resolve has the entry its recorder requires, so a
-/// market added to `ASSETS` fails here until its entry is added too.
-#[test]
-fn every_drake_market_has_an_entry() {
-    let catalog =
-        InstrumentMetadataCatalog::from_json(include_str!("../../config/instrument-metadata.json"))
-            .unwrap();
-    for (_, asset) in algo_mm_venues::drake::ASSETS {
-        let instrument = format!(
-            "{}.{asset}{}P",
-            algo_mm_venues::drake::VENUE,
-            algo_mm_venues::drake::COLLATERAL
-        );
-        catalog.check_listed(&instrument).unwrap();
     }
 }
 

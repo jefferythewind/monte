@@ -10,8 +10,7 @@ it, so the choice is always explicit and local to the host.
 Every recorder resolves its own market definitions, so each lists the
 venue's native IDs and names the market itself: Hyperliquid takes
 ``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, Kuru, KURU2, and
-Crystal ``{"market_address": "0x..."}``, Perpl and Drake ``{"market_id":
-10}``, and Binance and Bybit, whose symbols repeat across spot and
+Crystal ``{"market_address": "0x..."}``, Perpl ``{"market_id": 10}``, and Binance and Bybit, whose symbols repeat across spot and
 perpetuals, ``{"category": "spot", "symbol": "BTCUSDT"}``. An instrument ID
 is never an entry, and a recorder not in ``NATIVE_ID_RECORDERS`` lists
 nothing until its entry shape is added there.
@@ -44,7 +43,6 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "kuru2_recorder": {"market_address": str},
     "crystal_recorder": {"market_address": str},
     "perpl_recorder": {"market_id": int},
-    "drake_recorder": {"market_id": int},
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a

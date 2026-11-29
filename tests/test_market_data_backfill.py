@@ -113,7 +113,7 @@ class MarketDataBackfillTests(unittest.TestCase):
             self.assertEqual(plan.writer_env["SEGMENT_SECONDS"], "900")
 
     def test_onchain_plans_run_their_recorder_without_a_config(self) -> None:
-        for exchange in ["perpl", "drake"]:
+        for exchange in ["perpl"]:
             with self.subTest(exchange=exchange), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 request = BackfillRequest(

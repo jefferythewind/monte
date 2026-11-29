@@ -379,7 +379,7 @@ counts it as the starting position.
 
 ## Proposed Blocks
 
-On-chain feeds (KURU2, Crystal, Perpl, Drake) follow finalized blocks unless
+On-chain feeds (KURU2, Crystal, Perpl) follow finalized blocks unless
 `runtime.json` says otherwise:
 
 ```json

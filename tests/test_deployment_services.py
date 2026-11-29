@@ -484,7 +484,6 @@ class DeploymentServicesTests(unittest.TestCase):
             ("kuru2_recorder", {"market_address": "0xc9de"}, {"market_id": 1}),
             ("crystal_recorder", {"market_address": "0x39fa"}, {"market_address": ""}),
             ("perpl_recorder", {"market_id": 10}, {"market_id": "10"}),
-            ("drake_recorder", {"market_id": 4}, {"market_id": True}),
         ):
             recorder = {"name": "chain", "binary": binary}
             for instruments in (["CHAIN.MONUSDC"], [bad], [good, good], [{**good, "symbol": "X"}]):

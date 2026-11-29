@@ -2,12 +2,10 @@ use crate::live_publish::market_data_subject;
 use crate::nats_auth;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{
-    BookSnapshot, ChangeOrderUpdate, DrakeAddOrderUpdate, DrakeCancelOrderUpdate,
-    DrakeChangeOrderUpdate, DrakeSourceEventType, DrakeTradeOrderUpdate, GenericSourceEventType,
-    Kuru2TradeOrderUpdate, KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
-    KuruTradeOrderUpdate, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload,
-    MarketUpdateHeader, OrderUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType,
-    SourceEventType, SourceExchange,
+    BookSnapshot, ChangeOrderUpdate, GenericSourceEventType, Kuru2TradeOrderUpdate,
+    KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType, KuruTradeOrderUpdate,
+    MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload, MarketUpdateHeader, OrderUpdate,
+    PerplMakerOrderFilledUpdate, PerplSourceEventType, SourceEventType, SourceExchange,
 };
 use algo_mm_feed::{
     BlockchainAttrs, BookUpdate, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
@@ -992,82 +990,6 @@ fn parse_normalized_update(
                 },
             )])
         }
-        "drakeaddorder" => {
-            let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
-            Ok(vec![MarketDataUpdate::drake_add_order(
-                instrument,
-                DrakeAddOrderUpdate {
-                    order_book_update,
-                    order_id: required_u64(value, &["order_id", "orderId"])?,
-                    portfolio: string_field(value, &["portfolio"]),
-                    side: side_from_value(value, &["side"])?,
-                    price_raw: required_string(value, &["price_raw", "priceRaw"])?,
-                    price: required_f64(value, &["price"])?,
-                    size_raw: required_string(value, &["size_raw", "sizeRaw"])?,
-                    size: required_f64(value, &["size"])?,
-                },
-            )])
-        }
-        "drakechangeorder" => {
-            let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
-            Ok(vec![MarketDataUpdate::drake_change_order(
-                instrument,
-                DrakeChangeOrderUpdate {
-                    order_book_update,
-                    order_id: required_u64(value, &["order_id", "orderId"])?,
-                    portfolio: string_field(value, &["portfolio"]),
-                    side: side_from_value(value, &["side"])?,
-                    price_raw: required_string(value, &["price_raw", "priceRaw"])?,
-                    price: required_f64(value, &["price"])?,
-                    size_raw: required_string(value, &["size_raw", "sizeRaw"])?,
-                    size: required_f64(value, &["size"])?,
-                },
-            )])
-        }
-        "drakecancelorder" => {
-            let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
-            let source_event_type = drake_source_event_type_from_value(value)?;
-            Ok(vec![MarketDataUpdate::drake_cancel_order(
-                instrument,
-                source_event_type,
-                DrakeCancelOrderUpdate {
-                    order_book_update,
-                    order_id: required_u64(value, &["order_id", "orderId"])?,
-                    portfolio: string_field(value, &["portfolio"]),
-                    side: side_from_value(value, &["side"])?,
-                    price_raw: required_string(value, &["price_raw", "priceRaw"])?,
-                    price: required_f64(value, &["price"])?,
-                    size_raw: required_string(value, &["size_raw", "sizeRaw"])?,
-                    size: required_f64(value, &["size"])?,
-                },
-            )])
-        }
-        "drakemakerordermatched" => {
-            let order_book_update = order_book_update_from_value(value, timestamp_ns)?;
-            let taker_side = side_from_value(value, &["taker_side", "takerSide"])?;
-            let price = required_f64(value, &["price"])?;
-            let filled_size = required_f64(value, &["filled_size", "filledSize"])?;
-            Ok(vec![MarketDataUpdate::drake_maker_order_matched(
-                instrument,
-                DrakeTradeOrderUpdate {
-                    order_book_update,
-                    trade_update: TradeUpdate::new(timestamp_ns, taker_side, price, filled_size),
-                    order_id: required_u64(value, &["order_id", "orderId"])?,
-                    portfolio: string_field(value, &["portfolio"]),
-                    maker_side: side_from_value(value, &["maker_side", "makerSide"])?,
-                    taker_side,
-                    price_raw: required_string(value, &["price_raw", "priceRaw"])?,
-                    price,
-                    filled_size_raw: required_string(value, &["filled_size_raw", "filledSizeRaw"])?,
-                    filled_size,
-                    remaining_size_raw: string_field(
-                        value,
-                        &["remaining_size_raw", "remainingSizeRaw"],
-                    ),
-                    remaining_size: optional_f64(value, &["remaining_size", "remainingSize"])?,
-                },
-            )])
-        }
         "trade" => {
             let update = TradeUpdate::new(
                 timestamp_ns,
@@ -1322,20 +1244,6 @@ fn perpl_source_event_type_from_value(value: &JsonValue) -> Result<PerplSourceEv
         "unabletocancelorder" => Ok(PerplSourceEventType::UnableToCancelOrder),
         "makerordersettlementfailed" => Ok(PerplSourceEventType::MakerOrderSettlementFailed),
         other => bail!("unsupported Perpl source event type {other}"),
-    }
-}
-
-fn drake_source_event_type_from_value(value: &JsonValue) -> Result<DrakeSourceEventType> {
-    let raw = required_string(value, &["source_event_type", "sourceEventType"])?;
-    match normalized_token(&raw).as_str() {
-        "orderbooksnapshot" => Ok(DrakeSourceEventType::OrderBookSnapshot),
-        "limitordercreated" => Ok(DrakeSourceEventType::LimitOrderCreated),
-        "limitordermodified" => Ok(DrakeSourceEventType::LimitOrderModified),
-        "ordercancelled" | "ordercanceled" => Ok(DrakeSourceEventType::OrderCancelled),
-        "orderrejectedandremoved" => Ok(DrakeSourceEventType::OrderRejectedAndRemoved),
-        "orderstatechanged" => Ok(DrakeSourceEventType::OrderStateChanged),
-        "makerordermatched" => Ok(DrakeSourceEventType::MakerOrderMatched),
-        other => bail!("unsupported Drake source event type {other}"),
     }
 }
 

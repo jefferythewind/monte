@@ -153,7 +153,7 @@ Update types:
   sent by the level venues (Binance, Bybit, Coinbase, Databento, Hyperliquid,
   Kraken, Lighter, OKX).
 - `Status` is telemetry and does not become an Engine update.
-- The consumer also accepts the typed Kuru, KURU2, Perpl, and Drake updates
+- The consumer also accepts the typed Kuru, KURU2, and Perpl updates
   and `OrderBookDelta`s that recorders sent before, until every recorder has
   been redeployed.
 - The parser accepts snake-case spellings such as `book_delta`.

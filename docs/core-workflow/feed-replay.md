@@ -128,8 +128,8 @@ book instrument=KURU2.MONUSDC top_10:
 - Aggregate venues usually show price and total only. Order-book venues can
   also show `orders=[order_id:quantity, ...]`.
 - Venue-specific fields:
-  - Kuru and Drake order updates, and Kuru, KURU2, Perpl, Drake, and Crystal
-    trades, print fields such as owner, maker, account id, or portfolio, and
+  - Kuru order updates, and Kuru, KURU2, Perpl, and Crystal trades, print
+    fields such as owner, maker, or account id, and
     raw prices and sizes.
   - KURU2 trades also print `trade_id` and `maker_fee_quote`.
   - Level updates with on-chain attributes print `block_number`,

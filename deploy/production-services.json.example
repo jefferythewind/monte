@@ -251,33 +251,6 @@
       }
     },
     {
-      "name": "drake",
-      "binary": "drake_recorder",
-      "instruments": [
-        {
-          "market_id": 1,
-          "comment": "DRAKE.BTCAUSDP"
-        },
-        {
-          "market_id": 2,
-          "comment": "DRAKE.ETHAUSDP"
-        },
-        {
-          "market_id": 3,
-          "comment": "DRAKE.SOLAUSDP"
-        },
-        {
-          "market_id": 4,
-          "comment": "DRAKE.MONAUSDP"
-        }
-      ],
-      "extra_env": {
-        "FOLLOW": "true",
-        "SEGMENT_SECONDS": "900",
-        "AVRO_ZSTD_LEVEL": "9"
-      }
-    },
-    {
       "name": "hellotrade",
       "binary": "hellotrade_recorder",
       "instruments": [

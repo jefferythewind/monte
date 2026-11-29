@@ -28,10 +28,7 @@ current values, and how to check and change them.
     markets that would size otherwise.
   - `CONTRACT_SIZED_VENUES`: instruments that can size in contracts, each of
     which needs an entry. OKX swaps (the OKX naming rule ends a swap's
-    symbol, and only a swap's, with `P`; OKX spot sizes in the base), and
-    every Drake market (Drake decodes sizes by a fixed scale its chain does
-    not confirm, so the entry is the reviewed statement that the decoded
-    size is in the asset).
+    symbol, and only a swap's, with `P`; OKX spot sizes in the base).
 - A contract-sized instrument without an entry fails in replay and in live
   consumption alike: a strategy reading it off the live stream drops every
   envelope as unparseable, and the feed never becomes valid. Replay reads
@@ -39,8 +36,7 @@ current values, and how to check and change them.
   always scale alike.
 - Recorders refuse to start rather than publish what consumers cannot scale:
   the OKX recorder on a swap whose contract value (`ctVal`, in its
-  definition) has no entry or differs from it, and the Drake recorder on a
-  market with no entry. The error says which entry to add or fix.
+  definition) has no entry or differs from it. The error says which entry to add or fix.
 - Nonpositive multipliers fail explicitly.
 - One value applies to all history. A contract change would need an
   effective-dated schema and a book-state conversion at the boundary; neither
@@ -49,7 +45,7 @@ current values, and how to check and change them.
   underlying units. Apply it after integer/decimal decoding, not to the wire
   integer. Prices are unchanged, so quote notional is
   `decoded_quantity * quantity_multiplier * price`.
-- Wire encodings (Perpl's `size_decimals`, Drake's `size_scale`, and others)
+- Wire encodings (Perpl's `size_decimals` and others)
   stay in their venues' market definitions; this factor does not replace
   them.
 
@@ -68,9 +64,6 @@ current values, and how to check and change them.
 | SOL | 1 |
 | XAU | 0.001 |
 
-- Drake's four markets (BTC, ETH, SOL, MON) use 1: the recorder's decoded
-  size is in the asset.
-
 These are linear-contract conversions. An inverse contract needs its
 price-dependent conversion, not a constant base multiplier.
 
@@ -86,8 +79,6 @@ PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchan
 - Omit `--exchanges` to check every entry.
 - OKX: the swap the naming rule names, its `ctVal`, linear `ctType`, and
   `ctMult` of 1.
-- Drake publishes no API stating its size units, so its entries report
-  `FIXED`.
 - `OK`: the API agrees with the catalog.
 - `FIXED`: a fixed unit convention was used without an API check.
   `--require-api` rejects these.

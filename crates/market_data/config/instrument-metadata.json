@@ -1,18 +1,6 @@
 {
   "schema_version": 1,
   "instruments": {
-    "DRAKE.BTCAUSDP": {
-      "quantity_multiplier": 1
-    },
-    "DRAKE.ETHAUSDP": {
-      "quantity_multiplier": 1
-    },
-    "DRAKE.MONAUSDP": {
-      "quantity_multiplier": 1
-    },
-    "DRAKE.SOLAUSDP": {
-      "quantity_multiplier": 1
-    },
     "OKX.BTCUSDTP": {
       "quantity_multiplier": 0.01
     },

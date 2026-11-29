@@ -703,7 +703,6 @@ def main(argv: list[str] | None = None) -> int:
 _RENAMED_RECORDER_BINARIES = {
     "kuru_historical_market_data_writer": "kuru_recorder",
     "perpl_backfill": "perpl_recorder",
-    "drake_backfill": "drake_recorder",
 }
 
 

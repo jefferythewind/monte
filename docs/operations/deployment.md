@@ -174,11 +174,9 @@ Each recorder entry lists the instruments that unit records under
   exactly what it records. Each recorder resolves its markets on the venue
   and names them by the checked-in rule; see
   [Market definitions](../architecture/market-definitions.md).
-- Kuru, KURU2, and Crystal list `{"market_address": "0x..."}`, and Perpl and
-  Drake `{"market_id": 10}`; see
-  [On-chain venues](recorder-setup/onchain.md).
-  A new Drake market still needs a commit, since the chain does not name its
-  asset. Since these IDs say nothing to a reader, give each entry a
+- Kuru, KURU2, and Crystal list `{"market_address": "0x..."}`, and Perpl
+  `{"market_id": 10}`; see [On-chain venues](recorder-setup/onchain.md).
+  Since these IDs say nothing to a reader, give each entry a
   `"comment"` naming its market, as the example config does; recorders ignore
   it.
 - Recorder entries take no `config_env` or `config_path`: no recorder reads a
@@ -221,7 +219,7 @@ Each recorder entry lists the instruments that unit records under
   shared environment file, which would override every unit's.
 - Changing the list takes a regenerate and, except for the recorders that
   pick up their file's changes (Hyperliquid, Binance, Bybit, OKX, Coinbase,
-  Kraken, Lighter, and Drake), a restart of that unit.
+  Kraken, and Lighter), a restart of that unit.
 
 The generated bundle can include:
 

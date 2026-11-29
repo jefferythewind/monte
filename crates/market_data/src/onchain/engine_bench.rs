@@ -418,7 +418,7 @@ async fn round_trips(expiry_every: Option<u64>) -> (usize, usize) {
 async fn engine_block_round_trips() {
     for (label, expiry_every) in [
         ("expiries (perpl-like)", Some(EXPIRY_EVERY)),
-        ("no expiries (kuru/drake/crystal)", None),
+        ("no expiries (kuru/crystal)", None),
     ] {
         let (logs, headers) = round_trips(expiry_every).await;
         println!(

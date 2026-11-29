@@ -74,7 +74,7 @@ are segmented and read. For what a strategy sees in replay and live, see
   in research.
 - **Why not exchange time:** exchange clocks lag, round to the millisecond,
   and occasionally jump. Ordering by them gives an order no live system saw.
-- **On-chain venues** (Crystal, Kuru, KURU2, Perpl, Drake): a following
+- **On-chain venues** (Crystal, Kuru, KURU2, Perpl): a following
   recorder stamps each block when it receives it, strictly increasing per run,
   and archives that on every row of the block as `receivedTimestampNs`. Live
   publishes the block with the same time. A block arrives about 2 s after its
@@ -94,7 +94,7 @@ are segmented and read. For what a strategy sees in replay and live, see
 | Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX | `receivedTimestampNs` | `timestampNs`, the exchange's event time |
 | Databento | `tsRecvNs` | `tsEventNs` |
 | HelloTrade | `timestampNs` | `sourceTimestampNs` |
-| Crystal, Kuru, KURU2, Perpl, Drake | `receivedTimestampNs` where not null, else `timestampNs`, the block time | `timestampNs` |
+| Crystal, Kuru, KURU2, Perpl | `receivedTimestampNs` where not null, else `timestampNs`, the block time | `timestampNs` |
 | On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
 
 Two things the field names do not say:

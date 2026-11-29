@@ -65,12 +65,6 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
         data_subdir="perpl",
         extra_env={},
     ),
-    "drake": ExchangeBackfillDefinition(
-        exchange="drake",
-        binary="drake_recorder",
-        data_subdir="drake",
-        extra_env={},
-    ),
 }
 
 

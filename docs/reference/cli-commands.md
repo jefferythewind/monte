@@ -221,7 +221,7 @@ See also [Data Backfill](../operations/data-backfill/README.md).
 
 ### Backfill and recorders
 
-Plan a bounded Databento, Kuru, Perpl, or Drake backfill (change `plan` to
+Plan a bounded Databento, Kuru, or Perpl backfill (change `plan` to
 `run` to execute; add `--skip-upload` and `--skip-catalog` for local-only
 work). Kuru is retired and nothing records it now; the example below is kept
 because it reproduces the checked-in Kuru fixtures:
@@ -245,19 +245,6 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py run \
   --end 2026-09-18T14:31:00Z \
   --market-data-root /data/market_data \
   --segment-seconds 900
-```
-
-Run the Drake recorder directly. `MARKET_DATA_ROOT`,
-`MARKET_DATA_SEGMENT_SPOOL`, and `MARKET_DATA_RECORDED_INSTRUMENTS` are
-required; a spool of `none` records without announcing segments, and the
-recorded instruments file lists the market IDs to record:
-
-```sh
-echo '{"instruments": [{"market_id": 4}]}' > /tmp/drake-instruments.json
-MARKET_DATA_ROOT=/data/market_data \
-MARKET_DATA_SEGMENT_SPOOL=none \
-MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/drake-instruments.json \
-cargo run -q -p algo-mm-market-data-recorder --bin drake_recorder
 ```
 
 Create an on-chain fixture window with replay warmup (change `plan` to `run` to

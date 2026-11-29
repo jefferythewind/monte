@@ -797,18 +797,10 @@ impl MarketDataEngine {
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Kuru(update))) => {
                 self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
             }
-            MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Drake(update))) => {
-                self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
-            }
             MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::BookUpdate(
                 update,
             ))) => {
                 self.apply_order_book_update(instrument, update, evidence, out);
-            }
-            MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::Drake(
-                update,
-            ))) => {
-                self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::BookUpdate(
                 update,
@@ -816,11 +808,6 @@ impl MarketDataEngine {
                 self.apply_order_book_update(instrument, update, evidence, out);
             }
             MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Kuru(
-                update,
-            ))) => {
-                self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
-            }
-            MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Drake(
                 update,
             ))) => {
                 self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
@@ -839,10 +826,6 @@ impl MarketDataEngine {
                 self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, out);
             }
             MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update)) => {
-                self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
-                self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, out);
-            }
-            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
                 self.apply_order_book_update(instrument, update.order_book_update, evidence, out);
                 self.apply_trade_update(instrument, update.trade_update, NO_EVIDENCE, out);
             }

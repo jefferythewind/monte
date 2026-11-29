@@ -175,7 +175,7 @@ Fills are driven by market data:
 - Trades through a simulated limit price fill eligible simulated orders.
 - Trades at the order's price fill it once its queue attachment is no longer
   ahead of it.
-- Order-by-order venues (Kuru, KURU2, Perpl, Drake, Crystal): the simulated
+- Order-by-order venues (Kuru, KURU2, Perpl, Crystal): the simulated
   order queues behind the venue's named orders.
 - Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken,
   Lighter, OKX) send levels, as images of every level or as changes to the

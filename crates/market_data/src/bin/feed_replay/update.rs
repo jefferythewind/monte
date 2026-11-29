@@ -7,8 +7,8 @@ use crate::{
 };
 use algo_mm_core::Side;
 use algo_mm_engine::{
-    AddOrderUpdate, BookSnapshot, CancelOrderUpdate, ChangeOrderUpdate, MarketDataUpdate,
-    MarketDataUpdatePayload, OrderUpdate, TradeOrderUpdate,
+    AddOrderUpdate, BookSnapshot, CancelOrderUpdate, MarketDataUpdate, MarketDataUpdatePayload,
+    OrderUpdate, TradeOrderUpdate,
 };
 use algo_mm_feed::FeedBookLevel;
 
@@ -101,34 +101,10 @@ fn append_source_leaf_fields(fields: &mut Vec<(&'static str, String)>, update: &
             fields.push(("flipped_price_raw", update.flipped_price_raw.to_string()));
             fields.push(("flipped_price", format_quantity(update.flipped_price)));
         }
-        MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Drake(update))) => {
-            append_drake_order_fields(
-                fields,
-                update.portfolio.as_deref(),
-                &update.price_raw,
-                &update.size_raw,
-            );
-        }
-        MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::Drake(update))) => {
-            append_drake_order_fields(
-                fields,
-                update.portfolio.as_deref(),
-                &update.price_raw,
-                &update.size_raw,
-            );
-        }
         MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Kuru(update))) => {
             fields.push(("owner", update.owner.clone()));
             fields.push(("price_raw", update.price_raw.to_string()));
             fields.push(("size_raw", update.size_raw.clone()));
-        }
-        MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Drake(update))) => {
-            append_drake_order_fields(
-                fields,
-                update.portfolio.as_deref(),
-                &update.price_raw,
-                &update.size_raw,
-            );
         }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
             fields.push(("maker", update.maker.clone()));
@@ -162,18 +138,6 @@ fn append_source_leaf_fields(fields: &mut Vec<(&'static str, String)>, update: &
             fields.push(("filled_lot_raw", update.filled_lot_raw.clone()));
             fields.push(("remaining_lot", optional_quantity(update.remaining_lot)));
         }
-        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
-            fields.push(("portfolio", optional_display(update.portfolio.as_deref())));
-            fields.push(("maker_side", side_label(update.maker_side).to_owned()));
-            fields.push(("taker_side", side_label(update.taker_side).to_owned()));
-            fields.push(("price_raw", update.price_raw.clone()));
-            fields.push(("filled_size_raw", update.filled_size_raw.clone()));
-            fields.push((
-                "remaining_size_raw",
-                optional_display(update.remaining_size_raw.as_deref()),
-            ));
-            fields.push(("remaining_size", optional_quantity(update.remaining_size)));
-        }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(update)) => {
             fields.push(("maker", update.maker.clone()));
             fields.push(("maker_side", side_label(update.maker_side).to_owned()));
@@ -186,17 +150,6 @@ fn append_source_leaf_fields(fields: &mut Vec<(&'static str, String)>, update: &
         }
         _ => {}
     }
-}
-
-fn append_drake_order_fields(
-    fields: &mut Vec<(&'static str, String)>,
-    portfolio: Option<&str>,
-    price_raw: &str,
-    size_raw: &str,
-) {
-    fields.push(("portfolio", optional_display(portfolio)));
-    fields.push(("price_raw", price_raw.to_string()));
-    fields.push(("size_raw", size_raw.to_string()));
 }
 
 fn append_book_snapshot_fields(fields: &mut Vec<(&'static str, String)>, snapshot: &BookSnapshot) {

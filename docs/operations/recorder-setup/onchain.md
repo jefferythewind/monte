@@ -1,6 +1,6 @@
 # On-chain Venue Recording
 
-Recording KURU2, Crystal, Perpl, and Drake. Shared settings are in
+Recording KURU2, Crystal, and Perpl. Shared settings are in
 [Live Recording Setup](README.md); these recorders run on the shared
 [on-chain recording engine](../../reference/market-data-spec/onchain-engine.md),
 not the rotating writer.
@@ -22,7 +22,6 @@ Each file lists the venue's native IDs, and nothing else:
 | Kuru, KURU2 | `market_address` | The OrderBook, or the OrderBook proxy |
 | Crystal | `market_address` | The Crystal market |
 | Perpl | `market_id` | The exchange's `perpId` |
-| Drake | `market_id` | The exchange's `instId` |
 
 - **Lookup:** at startup the recorder reads each market's views on chain. It
   refuses a market the venue does not list, or two the naming rule gives one
@@ -30,7 +29,7 @@ Each file lists the venue's native IDs, and nothing else:
 - **As of which block:** a bounded backfill reads them as of `START_BLOCK`,
   or `END_BLOCK` for a market deployed inside the range; following the chain,
   at the latest block.
-- **File changes:** Kuru and Drake also re-read the views whenever the file
+- **File changes:** Kuru also re-reads the views whenever the file
   changes.
 
 ## Instrument IDs
@@ -47,11 +46,6 @@ From each venue's naming rule in `crates/venues`, never from the host:
     stops the others recording.
   - A market paused at startup is recorded from the next restart or edit of
     the file.
-- **Drake:** `<ASSET>AUSDP`. The chain names no asset, so each market ID's
-  asset is listed in `ASSETS` in `crates/venues/src/drake.rs`.
-  - A new Drake market needs a line there and an `instrument-metadata.json`
-    entry, or the recorder refuses to start.
-  - The base token's symbol must contain the asset.
 
 ## Market definition and units
 
@@ -67,9 +61,7 @@ From each venue's naming rule in `crates/venues`, never from the host:
 ## Environment
 
 - **Contract addresses** are protocol constants with environment overrides:
-  `CRYSTAL_ROUTER_ADDRESS`, `PERPL_INSTANCE_ADDRESS`,
-  `DRAKE_TRADING_ADDRESS`, `DRAKE_COMMON_HELPER_ADDRESS`, and
-  `DRAKE_PLATFORM_MANAGER_ADDRESS`.
+  `CRYSTAL_ROUTER_ADDRESS` and `PERPL_INSTANCE_ADDRESS`.
 - **Crystal's book walk** defaults to 100 ticks and 100 levels
   (`CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`).
 - **Follow vs backfill** (`START_BLOCK`, `END_BLOCK`): see the

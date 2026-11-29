@@ -33,12 +33,4 @@ def okx(client: Client, symbol: str) -> Observation:
     return Observation(number(row['ctVal']), f"API ctVal of {row['instId']} in underlying units")
 
 
-def drake(client: Client, symbol: str) -> Observation:
-    # Drake publishes no API or verified ABI stating its order size units: the
-    # recorder decodes sizes by a fixed scale (SIZE_SCALE in
-    # crates/venues/src/drake.rs), and the entry is the reviewed statement
-    # that the decoded size is in the asset. Report that explicitly.
-    return Observation(ONE, 'FIXED: Drake decoded-asset convention; no contract-size API to check')
-
-
-FETCHERS = {'OKX': okx, 'DRAKE': drake}
+FETCHERS = {'OKX': okx}

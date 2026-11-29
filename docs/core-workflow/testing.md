@@ -72,7 +72,7 @@ The glossary separates two things that share `tests/fixtures/`:
   `tests/fixtures/market_data/<venue>/`, raw venue messages
   (`tests/fixtures/kraken/messages*.jsonl`,
   `tests/fixtures/hellotrade/messages.jsonl`), and fake RPC servers
-  (`tests/perpl_rpc_fixture.py`, `tests/drake_rpc_fixture.py`).
+  (`tests/perpl_rpc_fixture.py`).
 
 Never edit a fixture by hand; regenerate it and review the diff. Never
 regenerate a fixture to make a test pass without explaining every change.
@@ -147,14 +147,14 @@ one subdirectory per strategy instead.
 | --- | --- |
 | `every_update_round_trips_through_the_live_envelope` (`crates/market_data/src/live_publish.rs`) | Every `MarketDataUpdate` variant survives the live stream unchanged. A new field or variant needs a case with every optional field set. |
 | `markets_recorded_before_the_rule_keep_their_names` (each resolver in `crates/venues`) | The instrument names already recorded for each venue. |
-| Venue parser tests in `crates/market_data` | Parsing of checked-in raw messages and archives (Kraken, HelloTrade, Crystal, Perpl, Drake). |
+| Venue parser tests in `crates/market_data` | Parsing of checked-in raw messages and archives (Kraken, HelloTrade, Crystal, Perpl). |
 | `crates/market_data/tests/simple_strategy_replay.rs` | A small replay that drives orders from a valuation, end to end in Rust. |
 
 Feed replay has unit tests only, no fixtures.
 
 ## Making Test Data
 
-On-chain test data (Kuru, Perpl, Drake) comes from
+On-chain test data (Kuru, Perpl) comes from
 `scripts/market_data/fixture.py`, which writes the seed book snapshot from the
 minute before the window and the events through 60 seconds after it, as
 `SEGMENT_SECONDS=900` segments. Run it with `plan` first, then `run`; the full

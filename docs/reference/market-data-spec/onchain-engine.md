@@ -2,7 +2,7 @@
 
 The one recording loop every on-chain venue shares
 ([src/onchain/engine.rs](../../../crates/market_data/src/onchain/engine.rs)):
-Crystal, Kuru, KURU2, Perpl, and Drake. Read the [spec overview](README.md)
+Crystal, Kuru, KURU2, and Perpl. Read the [spec overview](README.md)
 first for clocks and file naming; each venue's own behavior is on its page.
 
 Each venue implements `OnchainVenue`: log filters, applying a block's logs to
@@ -40,8 +40,7 @@ market-list poll.
 ## Markets
 
 A venue may change its market list at runtime through `poll_markets`, for
-example from a watcher on its recorded instruments file. Drake does (and Kuru
-did), so markets can be added or removed without a restart.
+example from a watcher on its recorded instruments file. Kuru does, so markets can be added or removed without a restart.
 
 - **The engine asks between blocks**, never inside one.
 - **Buffers are keyed by the market's archive directory**, not by position, so
@@ -123,7 +122,6 @@ How each venue seeds:
 | Kuru, KURU2 | The archive only. KURU2's first run must therefore start at market deployment. |
 | Crystal | Always walks the chain: each market at its own newest snapshot block, or every market at the block before `START_BLOCK` for a backfill. |
 | Perpl | Walks the chain by default, falling back to the archive. Also keeps expired-order metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries. |
-| Drake | Walks the chain only for a backfill whose archive is empty. |
 
 ## Finalized Block Tracking
 

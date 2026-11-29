@@ -17,7 +17,6 @@ pub mod config_refresh;
 pub mod crystal;
 pub mod databento;
 pub mod diagnostics;
-pub mod drake;
 mod evm_abi;
 pub mod evm_rpc;
 pub mod hellotrade;

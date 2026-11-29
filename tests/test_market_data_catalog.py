@@ -84,25 +84,14 @@ class MarketDataCatalogTests(unittest.TestCase):
                 / "500_550.avro",
                 b"lighter",
             )
-            self._write_avro(
-                market_data_root
-                / "drake"
-                / "order_events"
-                / "4"
-                / "2026"
-                / "07"
-                / "15"
-                / "600_650.avro",
-                b"drake",
-            )
 
             summary = build_catalog(
                 market_data_root=market_data_root,
                 catalog_root=catalog_root,
             )
 
-            self.assertEqual(summary.scanned_files, 6)
-            self.assertEqual(summary.cataloged_segments, 6)
+            self.assertEqual(summary.scanned_files, 5)
+            self.assertEqual(summary.cataloged_segments, 5)
             self.assertEqual(summary.skipped_files, 0)
             kuru_manifest_path = catalog_root / "KURU" / "MONUSDC" / "default" / "2026-05-26" / "manifest.json"
             self.assertTrue(kuru_manifest_path.exists())
@@ -156,18 +145,6 @@ class MarketDataCatalogTests(unittest.TestCase):
                     / "manifest.json"
                 ).exists()
             )
-            drake_manifest = json.loads(
-                (
-                    catalog_root
-                    / "DRAKE"
-                    / "MONAUSDP"
-                    / "default"
-                    / "2026-07-15"
-                    / "manifest.json"
-                ).read_text(encoding="utf-8")
-            )
-            self.assertEqual(drake_manifest["instrument_id"], "DRAKE.MONAUSDP")
-            self.assertEqual(drake_manifest["segments"][0]["source_stream"], "order_events")
 
     def test_closed_only_skips_active_files(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -400,7 +377,6 @@ class MarketDataCatalogTests(unittest.TestCase):
             ("kuru2", "incremental", "0x1111111111111111111111111111111111111111", "KURU2", "FOOUSDC"),
             ("crystal", "snapshot", "0x2222222222222222222222222222222222222222", "CRYSTAL", "FOOUSDC"),
             ("perpl", "order_events", "120", "PERPL", "ARBAUSDP"),
-            ("drake", "orderbook_snapshots", "9", "DRAKE", "FOOAUSDP"),
         ]
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -497,7 +473,6 @@ class MarketDataCatalogTests(unittest.TestCase):
             "coinbase/events/MON-USD": "COINBASE.MONUSD",
             "okx/swap/events/MON-USDT-SWAP": "OKX.MONUSDTP",
             "lighter/perp/events/MON": "LIGHTER.MONUSDCP",
-            "drake/order_events/4": "DRAKE.MONAUSDP",
         }.items():
             _write_sidecar(market_data_root / market_dir, instrument)
 

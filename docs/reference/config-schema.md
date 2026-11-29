@@ -222,7 +222,7 @@ Top-level simulation fields:
 | `tick_sizes` | no | Instrument-specific tick-size overrides. |
 | `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment`). |
 | `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
-| `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default (Drake) must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
+| `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
 | `output` | yes for single-case specs | Output paths for single-case specs. |
@@ -240,7 +240,7 @@ Simulator timing fields:
 | `fill_delta_vs_md_ms` | `0` | Timestamp delta between the market-data event that caused a fill and when the fill response is visible to Strategy. Negative values use simulator lookahead and require submit, cancel, and modify latencies to be at least `-fill_delta_vs_md_ms`. |
 | `level_cancel_ahead_exponent` | `2` | Level venues only. The share of a level's canceled quantity taken from ahead of a simulated order is `(ahead / level) ^ exponent`. Must be positive and finite; `1` spreads cancels evenly through the queue. |
 
-`instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl, Drake,
+`instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl,
 Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,
 Kraken, Lighter, OKX; see
 [Level Venues](../concepts/simulator-fill-model/level-venues.md)); strategy

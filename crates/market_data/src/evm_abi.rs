@@ -1,4 +1,4 @@
-//! Hex and ABI-word decoding the EVM log venues (Drake, Kuru, Perpl) share.
+//! Hex and ABI-word decoding the EVM log venues (Kuru, Perpl) share.
 //! The hex and word parsing is `algo_mm_venues::evm`, the same code order
 //! entry uses; what remains here is recording-only.
 //!

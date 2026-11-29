@@ -37,7 +37,7 @@ open: [Finalizer And Repair](repair.md).
 | Venues | Missed data |
 | --- | --- |
 | Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken, Lighter, OKX (live-only) | Stopped recording leaves a gap. Only an independent recording can fill it. |
-| Crystal, KURU2, Perpl, Drake (on-chain) | Backfilled from chain RPC; storage contracts are in the [market data spec](../../reference/market-data-spec/README.md). |
+| Crystal, KURU2, Perpl (on-chain) | Backfilled from chain RPC; storage contracts are in the [market data spec](../../reference/market-data-spec/README.md). |
 | Databento | Backfilled from its historical API. |
 
 - **Kuru** is retired and no longer recorded. Its contract stays in the
@@ -190,7 +190,6 @@ directory's sidecar, `legacy-market.json`; see
 | [Coinbase](coinbase.md) | `coinbase_recorder` | product IDs |
 | [Crystal](onchain.md) | `crystal_recorder` | market addresses |
 | [Databento](databento.md) | `databento_recorder` | raw symbols |
-| [Drake](onchain.md) | `drake_recorder` | market IDs |
 | [HelloTrade](hellotrade.md) | `hellotrade_recorder` | symbols |
 | [Hyperliquid](hyperliquid.md) | `hyperliquid_recorder` | coins |
 | [Kraken](kraken.md) | `kraken_recorder` | pairs |

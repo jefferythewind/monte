@@ -104,8 +104,10 @@ class MetadataCheckTests(unittest.TestCase):
 
     def test_fixed_checks_are_visible_and_can_be_rejected(self):
         expected = Decimal(1)
-        self.assertEqual(checker.check_entry('DRAKE.BTCAUSDP', expected, Client(), sources.drake).status, 'FIXED')
-        self.assertEqual(checker.check_entry('DRAKE.BTCAUSDP', expected, Client(), sources.drake, True).status, 'ERROR')
+        def fixed(*args):
+            return Observation(expected, 'FIXED: no contract-size API to check')
+        self.assertEqual(checker.check_entry('X.BTCUSDP', expected, Client(), fixed).status, 'FIXED')
+        self.assertEqual(checker.check_entry('X.BTCUSDP', expected, Client(), fixed, True).status, 'ERROR')
 
     def test_cli_is_read_only_and_errors_on_changes(self):
         before = checker.CATALOG.read_bytes()

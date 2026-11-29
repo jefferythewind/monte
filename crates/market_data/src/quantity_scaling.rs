@@ -61,18 +61,6 @@ pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
             scale_order(&mut update.order_book_update, multiplier);
             update.size *= multiplier;
         }
-        MarketDataUpdatePayload::Order(OrderUpdate::Add(AddOrderUpdate::Drake(update))) => {
-            scale_order(&mut update.order_book_update, multiplier);
-            update.size *= multiplier;
-        }
-        MarketDataUpdatePayload::Order(OrderUpdate::Change(ChangeOrderUpdate::Drake(update))) => {
-            scale_order(&mut update.order_book_update, multiplier);
-            update.size *= multiplier;
-        }
-        MarketDataUpdatePayload::Order(OrderUpdate::Cancel(CancelOrderUpdate::Drake(update))) => {
-            scale_order(&mut update.order_book_update, multiplier);
-            update.size *= multiplier;
-        }
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru(update)) => {
             scale_order(&mut update.order_book_update, multiplier);
             update.trade_update.size *= multiplier;
@@ -93,14 +81,6 @@ pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
             update.trade_update.size *= multiplier;
             update.filled_lot *= multiplier;
             if let Some(size) = &mut update.remaining_lot {
-                *size *= multiplier;
-            }
-        }
-        MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Drake(update)) => {
-            scale_order(&mut update.order_book_update, multiplier);
-            update.trade_update.size *= multiplier;
-            update.filled_size *= multiplier;
-            if let Some(size) = &mut update.remaining_size {
                 *size *= multiplier;
             }
         }

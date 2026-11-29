@@ -20,8 +20,8 @@ const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
 }
 
 /// `instrument`'s default fees, or `None` where there is no fee to default
-/// to: a venue whose fees are not confirmed (Drake), one that is not a
-/// trading venue (Databento), or one this does not know.
+/// to: a venue that is not a trading venue (Databento), or one this does not
+/// know.
 pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
     let instrument = algo_mm_core::canonical_id(instrument);
     let (venue, symbol) = instrument.split_once('.')?;
@@ -122,8 +122,8 @@ mod tests {
     }
 
     #[test]
-    fn unconfirmed_and_non_trading_venues_have_no_default() {
-        for instrument in ["DRAKE.BTCUSDP", "DB.EQUSM.AAPL", "NOWHERE.BTCUSD", "BTCUSD"] {
+    fn non_trading_and_unknown_venues_have_no_default() {
+        for instrument in ["DB.EQUSM.AAPL", "NOWHERE.BTCUSD", "BTCUSD"] {
             assert_eq!(fees(instrument), None, "{instrument}");
         }
     }

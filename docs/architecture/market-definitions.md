@@ -13,7 +13,7 @@
   the only place those facts live. Readers check the header, then the sidecar,
   never a config. Do not add a sidecar by hand.
 - **Quantities scale by `instrument-metadata.json` alone,** never by the
-  definition. OKX swaps and Drake markets need an entry there; without one,
+  definition. OKX swaps need an entry there; without one,
   replay and live consumption fail and their recorders refuse to start.
 
 The reference implementation is Hyperliquid. Adding a venue:
@@ -120,7 +120,6 @@ Venues that resolve their own markets, and the entry each lists:
 | KURU2 | `{"market_address": "0x..."}` |
 | Crystal | `{"market_address": "0x..."}` |
 | Perpl | `{"market_id": 31}` |
-| Drake | `{"market_id": 4}` |
 
 Any entry may also carry a `comment` string naming its market for whoever
 reads the file, as in `{"market_address": "0xc9dE…", "comment": "KURU2.MONUSDC"}`.
@@ -130,14 +129,12 @@ market the recorder resolves, so keep it in step with the ID beside it.
 Every venue resolves its own markets: no recorder reads a checked-in config,
 and the deployment config refuses an instrument ID as an entry.
 
-The on-chain venues (Kuru, KURU2, Crystal, Perpl, Drake) resolve from contract
+The on-chain venues (Kuru, KURU2, Crystal, Perpl) resolve from contract
 views. Their resolvers share `evm::market_definition` in `crates/venues`
 (view calls, tokens, name parts), the shared engine writes the header from
 `MarketKey::definition`, and `onchain::resolve` decides the block: the latest
 when following the chain, `START_BLOCK` for a bounded backfill, or
-`END_BLOCK` for a market deployed inside the range. Drake is the one venue
-whose chain state does not name a market's asset, so the asset per market ID
-is kept in `ASSETS` in `crates/venues/src/drake.rs`.
+`END_BLOCK` for a market deployed inside the range.
 
 ## Older segments: sidecars
 
@@ -180,7 +177,7 @@ A sidecar is JSON, schema version 1, with exactly these fields:
 | `venue` | The archive's top-level directory for the venue (`perpl`). |
 | `instrument` | The full instrument ID the market's segments are named by. |
 | `market` | The market's entry in the retired config, verbatim. For a market directory no config named whose segments carry only the `market_symbol` header some recorders wrote before definitions, `{"market_symbol": ...}`. |
-| `venue_config` | The retired config's venue-level keys, verbatim (Crystal's `router_address`, Perpl's `instance_address`, Drake's `contracts`); `{}` for most venues. |
+| `venue_config` | The retired config's venue-level keys, verbatim (Crystal's `router_address`, Perpl's `instance_address`); `{}` for most venues. |
 
 It is not a full market definition: the old configs never held tick sizes and
 the like, so a sidecar holds only what they did. Replay reads the units it
@@ -209,10 +206,9 @@ one of two lists in `instrument_metadata.rs`, and a venue in neither is an
 error:
 
 - `BASE_UNIT_VENUES`: quantities are always base units, so instruments need
-  no entry. Every venue but OKX and Drake; each resolver refuses its
+  no entry. Every venue but OKX; each resolver refuses its
   contract-sized kinds of market.
-- `CONTRACT_SIZED_VENUES`: OKX swaps and Drake markets, each of which needs an
-  entry; a missing one is an error in replay and live consumption. Their
+- `CONTRACT_SIZED_VENUES`: OKX swaps, each of which needs an entry; a missing one is an error in replay and live consumption. Their
   recorders refuse to start without it: OKX also when a swap's contract value
   differs from its entry. `instrument_metadata_check` checks the entries
   against the venues.

@@ -39,7 +39,6 @@ impl QueueModel {
             SourceExchange::Kuru
             | SourceExchange::Kuru2
             | SourceExchange::Perpl
-            | SourceExchange::Drake
             | SourceExchange::Crystal => Some(Self::OrderByOrder),
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
