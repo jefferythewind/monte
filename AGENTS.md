@@ -201,6 +201,15 @@
   `resting_at_startup`, and read the starting position from the account
   (perps) or from `target_base_quantity` (spot) in `venue_position`. Refuse
   to start on an order in another market.
+- Record send times. The strategy holds each action record until the
+  worker times its request (`WorkerOutput::time`), so time every request:
+  `rpc_submit_start_ts` and `rpc_submit_done_ts` around the send, after
+  signing, and default timing for one nothing is sent for (refused, already
+  covered, or dropped in recovery or after a fatal), or its record is never
+  written. `UntimedRequests` keeps that account for a worker that queues
+  requests; test it as `every_request_is_timed_sent_or_not` does, and add
+  the venue to the table in `docs/core-workflow/post-trade-analysis.md`
+  ("What each venue sets").
 - Map every venue refusal to a specific `RejectReason`. Local checks
   (tick, size, minimum value) must be classified as such, so a strategy
   repeating them stops quickly. `VenueError` is for refusals nothing else

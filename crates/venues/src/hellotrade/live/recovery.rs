@@ -169,7 +169,7 @@ impl Session {
         // What is still queued never went out: those placements never
         // reached the venue, and the cancel-all covers those cancels.
         let now = now_timestamp_ns();
-        for message in std::mem::take(&mut self.outbox) {
+        for (message, _) in std::mem::take(&mut self.outbox) {
             if message["type"] == "placeOrder" {
                 let id = message["traderOrderId"]
                     .as_u64()
@@ -305,7 +305,12 @@ impl Session {
                         .map_err(Interrupt::Lost)?;
                 }
                 command = self.commands.recv() => match command {
-                    Some(command) => self.on_recovery_command(command),
+                    Some(command) => {
+                        // Nothing is sent for it: the cancel-all covers a
+                        // cancel, and a placement is refused.
+                        self.output.answered_locally(&command);
+                        self.on_recovery_command(command);
+                    }
                     None => return Err(Interrupt::Shutdown),
                 },
             }

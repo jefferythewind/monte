@@ -81,7 +81,8 @@ struct Order {
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Reaction {
     pub events: Vec<OrderEvent>,
-    pub send: Vec<Value>,
+    /// Each with the order it is for.
+    pub send: Vec<(InternalOrderId, Value)>,
 }
 
 /// What to do with a cancel request.
@@ -133,6 +134,15 @@ impl HelloTradeOrders {
             next_trader_order_id: first,
             position: 0,
         }
+    }
+
+    /// Whether a cancel of `internal_order_id` waits for its placement's
+    /// acknowledgment before it is sent.
+    pub(crate) fn cancel_waits(&self, internal_order_id: &InternalOrderId) -> bool {
+        self.trader_order_ids
+            .get(internal_order_id)
+            .and_then(|id| self.orders.get(id))
+            .is_some_and(|order| matches!(order.cancel, CancelState::Deferred))
     }
 
     pub(crate) fn has_open_orders(&self) -> bool {
@@ -391,11 +401,14 @@ impl HelloTradeOrders {
         }
         match self.cancel_message(trader_order_id, now) {
             Ok(cancel) => {
-                reaction.send.push(cancel);
-                self.orders
+                let order = self
+                    .orders
                     .get_mut(&trader_order_id)
-                    .expect("order is open")
-                    .cancel = CancelState::Sent;
+                    .expect("order is open");
+                order.cancel = CancelState::Sent;
+                reaction
+                    .send
+                    .push((order.internal_order_id.clone(), cancel));
             }
             Err(reason) => {
                 let order = self

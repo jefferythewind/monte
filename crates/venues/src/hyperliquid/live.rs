@@ -36,7 +36,9 @@ use crate::live_session::{
     spawn_session, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
-use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
+use crate::worker::{
+    COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
+};
 use algo_mm_core::InstrumentId;
 use algo_mm_execution::ExecutionError;
 use futures_util::StreamExt;
@@ -159,6 +161,7 @@ fn start(
         socket,
         commands,
         output,
+        untimed: UntimedRequests::default(),
         last_frame: Instant::now(),
     })
 }
@@ -171,6 +174,9 @@ struct Session {
     socket: Socket,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
+    /// Requests taken but not yet timed: timed when their post goes out, or
+    /// as soon as nothing will be sent for them.
+    untimed: UntimedRequests,
     last_frame: Instant,
 }
 
@@ -195,9 +201,12 @@ impl Session {
             SessionEnd::Fatal { error, connected } => {
                 eprintln!("Hyperliquid venue stopping: {error}");
                 self.output.stop(error);
+                self.untimed.drain(&self.output);
                 self.cancel_everything(connected).await;
                 // Requests already queued are dropped; the venue refuses more.
-                while self.commands.recv().await.is_some() {}
+                while let Some(command) = self.commands.recv().await {
+                    self.output.answered_locally(&command);
+                }
             }
         }
     }
@@ -208,6 +217,10 @@ impl Session {
             if let Err(end) = self.flush().await {
                 return end;
             }
+            let orders = &self.orders;
+            self.untimed.settle(&self.output, |internal_order_id| {
+                orders.is_queued(internal_order_id)
+            });
             tokio::select! {
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame).await {
@@ -241,6 +254,11 @@ impl Session {
     }
 
     fn on_command(&mut self, command: WorkerCommand) {
+        self.untimed.take(&command);
+        self.apply(command);
+    }
+
+    fn apply(&mut self, command: WorkerCommand) {
         let now = now_timestamp_ns();
         match &command {
             WorkerCommand::Submit(request) => {
@@ -261,7 +279,7 @@ impl Session {
             // No cancel-all: the cancels go out together, as one batch.
             WorkerCommand::CancelAll(cancels) => {
                 for cancel in cancels {
-                    self.on_command(WorkerCommand::Cancel(cancel.clone()));
+                    self.apply(WorkerCommand::Cancel(cancel.clone()));
                 }
             }
         }
@@ -306,7 +324,14 @@ impl Session {
                 connected: true,
             })?;
         for post in posts {
-            if let Err(error) = send_text(&mut self.socket, &post).await {
+            // Signing is done: the time is the write's alone. The reply is
+            // the venue's answer, timed as each event is.
+            let started = now_timestamp_ns();
+            let sent = send_text(&mut self.socket, &post.text).await;
+            let done = sent.is_ok().then(now_timestamp_ns);
+            self.untimed
+                .sent(&self.output, &post.requests, started, done);
+            if let Err(error) = sent {
                 return Err(disconnected(format!("Hyperliquid send failed: {error}")));
             }
         }

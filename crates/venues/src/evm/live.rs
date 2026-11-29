@@ -23,7 +23,7 @@ use crate::worker::{
     COMMAND_CAPACITY, CommandQueue, QueueError, WorkerCommand, WorkerOutput, WorkerVenue,
     now_timestamp_ns,
 };
-use algo_mm_core::{ActionLifecycleTimestamps, InternalOrderId};
+use algo_mm_core::InternalOrderId;
 use algo_mm_execution::{ExecutionError, ExecutionVenue, OrderEvent, TimedActionLifecycle};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Weak};
@@ -110,7 +110,7 @@ where
         }
         .run(input_rx)
     })
-    .map(|worker| worker.deferring_action_records().with_gas_spent(gas_spent))
+    .map(|worker| worker.with_gas_spent(gas_spent))
 }
 
 enum Input {
@@ -173,12 +173,7 @@ impl<V: PolledVenue> Worker<V> {
     /// Time a request answered without a send, so the strategy writes its
     /// action record.
     fn answered_locally(&self, command: &WorkerCommand) {
-        for internal_order_id in command.internal_order_ids() {
-            self.output.time(
-                internal_order_id.clone(),
-                ActionLifecycleTimestamps::default(),
-            );
-        }
+        self.output.answered_locally(command);
     }
 
     fn handle(&mut self, command: WorkerCommand) {

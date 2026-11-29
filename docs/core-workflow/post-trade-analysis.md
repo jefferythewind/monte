@@ -154,12 +154,13 @@ Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
 | KURU2 through Relay | Relay call start and its answer, which carries the transaction hash | Every order is polled: all three |
 | KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8; a send that returns no receipt falls back to polling, which sets all three |
 | Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | #10 only: when the venue worker had the answer (the send's return, or the log poll that found a fill) |
-| HelloTrade | None | #10 only: when the venue worker had the answer (an API reply or execution report) |
-| Hyperliquid | None | #10 only: when the venue worker had the answer (a post reply, order update, or fill) |
+| HelloTrade | The message's write to the websocket, once signed; a cancel waiting for its order's placement reply starts once that comes | #10 only: when the venue worker had the answer (an API reply or execution report) |
+| Hyperliquid | The post's write to the websocket, once signed; a replace is timed under its new order | #10 only: when the venue worker had the answer (a post reply, order update, or fill) |
 | Lighter | The batch's `sendTx` or `sendTxBatch` start, once signed, and the API server's reply; a request waiting behind the batch in flight starts with the next | #10 only: when the venue worker had the answer (an order update, trade, or transaction outcome) |
 
-Where a venue sets none of #7 to #11, the trip to the venue and back shows
-only as #6 to #12.
+On a websocket venue #8 is when the write returned, not the venue's answer:
+the answer is #10. A request nothing was sent for, such as one refused
+locally, has no #7 or #8.
 
 **#10 to #12** is the wait for the strategy to take the answer. Venue threads
 wake the live loop as they queue an answer (see

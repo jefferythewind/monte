@@ -4,7 +4,7 @@
 
 use super::{
     Batch, CancelState, Cloid, HyperliquidOrders, MAX_POSTS_IN_FLIGHT, MODIFY_PLACEMENT_FAILED,
-    MODIFY_TARGET_GONE, cloid_text, text,
+    MODIFY_TARGET_GONE, Post, cloid_text, text,
 };
 use crate::hyperliquid::wire::Wire;
 use algo_mm_core::{OrderType, TimeInForce, Timestamp};
@@ -49,7 +49,7 @@ impl HyperliquidOrders {
 
     /// The queued modifies as one signed post, or `None` when there are none
     /// or too many posts are in flight.
-    pub(super) fn modify_post(&mut self, now: Timestamp) -> Result<Option<String>, String> {
+    pub(super) fn modify_post(&mut self, now: Timestamp) -> Result<Option<Post>, String> {
         let modifies: Vec<(Cloid, Cloid)> = std::mem::take(&mut self.queued_modifies)
             .into_iter()
             .filter(|(_, child)| self.orders.contains_key(child))

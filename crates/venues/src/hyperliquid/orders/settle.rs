@@ -61,7 +61,7 @@ impl HyperliquidOrders {
         }
         let action = self.cancel_action(&cloids);
         let id = self.next_post_id;
-        Ok(Some((id, self.post(action, None, now)?)))
+        Ok(Some((id, self.post(action, None, now)?.text)))
     }
 
     /// Every open order, oldest first.

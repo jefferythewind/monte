@@ -71,7 +71,7 @@ fn posts(orders: &mut HyperliquidOrders) -> Vec<Value> {
         .take_posts(NOW)
         .unwrap()
         .iter()
-        .map(|post| serde_json::from_str(post).unwrap())
+        .map(|post| serde_json::from_str(&post.text).unwrap())
         .collect()
 }
 
@@ -440,7 +440,7 @@ fn orders_take_text(orders: &mut HyperliquidOrders, id: &str) -> String {
     orders
         .submit(&submit(id, Side::Buy, 60_000.0, 0.001), NOW)
         .unwrap();
-    orders.take_posts(NOW).unwrap().remove(0)
+    orders.take_posts(NOW).unwrap().remove(0).text
 }
 
 #[test]
@@ -1748,6 +1748,54 @@ fn a_burst_of_submits_goes_out_at_once_in_batches() {
     drop(venue);
     let cancel_all = socket.expect("cancelByCloid");
     assert_eq!(action(&cancel_all)["cancels"].as_array().unwrap().len(), 10);
+}
+
+/// Every request is timed, so the strategy writes its action record: those a
+/// post carries when it is written to the socket, a modify under its new
+/// order, and those nothing is sent for as soon as that is known.
+#[test]
+fn every_request_is_timed_sent_or_not() {
+    use crate::worker::wait_for_timings;
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    assert!(venue.defers_action_records_until_timing());
+    socket.expect("userFills");
+    venue
+        .submit(submit("r1", Side::Buy, 60_000.0, 0.001))
+        .unwrap();
+    socket.expect("order");
+    assert_eq!(wait_for_timings(&mut venue, 1), [("r1".to_owned(), true)]);
+    venue
+        .replace(ReplaceOrderRequest {
+            cancel: cancel("r1", Side::Buy),
+            submit: submit("r2", Side::Buy, 60_001.0, 0.001),
+        })
+        .unwrap();
+    socket.expect("batchModify");
+    assert_eq!(wait_for_timings(&mut venue, 1), [("r2".to_owned(), true)]);
+
+    // o1's placement and cancel each go out; its second cancel adds nothing,
+    // and two requests are refused.
+    venue
+        .submit(submit("o1", Side::Buy, 60_000.0, 0.001))
+        .unwrap();
+    venue.cancel(cancel("o1", Side::Buy)).unwrap();
+    venue.cancel(cancel("o1", Side::Buy)).unwrap();
+    venue
+        .submit(submit("off-grid", Side::Buy, 60_000.5, 0.001))
+        .unwrap();
+    venue.cancel(cancel("unknown", Side::Buy)).unwrap();
+    assert_eq!(
+        wait_for_timings(&mut venue, 5),
+        [
+            ("o1".to_owned(), true),
+            ("o1".to_owned(), true),
+            ("o1".to_owned(), false),
+            ("off-grid".to_owned(), false),
+            ("unknown".to_owned(), false),
+        ]
+    );
 }
 
 #[test]

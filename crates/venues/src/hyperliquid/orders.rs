@@ -155,6 +155,14 @@ impl Batch {
     }
 }
 
+/// A signed websocket post, and the strategy's requests it carries, by
+/// order, in the order it sends them: for a modify, the new order.
+#[derive(Debug)]
+pub(crate) struct Post {
+    pub(crate) text: String,
+    pub(crate) requests: Vec<InternalOrderId>,
+}
+
 /// What to do with a cancel request.
 #[derive(Debug, PartialEq)]
 pub(crate) enum CancelAction {
@@ -341,6 +349,16 @@ impl HyperliquidOrders {
     }
 
     /// Whether a flush has anything to send.
+    /// Whether a request for `internal_order_id` still waits to be posted:
+    /// its placement, a modify carrying it, or a cancel of it.
+    pub(crate) fn is_queued(&self, internal_order_id: &InternalOrderId) -> bool {
+        self.cloids.get(internal_order_id).is_some_and(|cloid| {
+            self.queued_places.contains(cloid)
+                || self.queued_modifies.iter().any(|(_, child)| child == cloid)
+                || self.orders[cloid].cancel == CancelState::Queued
+        })
+    }
+
     pub(crate) fn has_queued(&self) -> bool {
         !self.queued_places.is_empty()
             || !self.queued_cancels.is_empty()
@@ -352,7 +370,7 @@ impl HyperliquidOrders {
     /// just sent, so no cancel goes out before its order. Requests past the
     /// in-flight limit wait for replies. An error is fatal: the signer refused
     /// to sign.
-    pub(crate) fn take_posts(&mut self, now: Timestamp) -> Result<Vec<String>, String> {
+    pub(crate) fn take_posts(&mut self, now: Timestamp) -> Result<Vec<Post>, String> {
         let mut posts = Vec::new();
         let (ready, held): (Vec<Cloid>, Vec<Cloid>) = std::mem::take(&mut self.queued_cancels)
             .into_iter()
@@ -407,11 +425,7 @@ impl HyperliquidOrders {
 
     /// `cancels` as one signed post, or `None` when there are none; past the
     /// in-flight limit they stay queued.
-    fn cancel_post(
-        &mut self,
-        cancels: Vec<Cloid>,
-        now: Timestamp,
-    ) -> Result<Option<String>, String> {
+    fn cancel_post(&mut self, cancels: Vec<Cloid>, now: Timestamp) -> Result<Option<Post>, String> {
         if cancels.is_empty() {
             return Ok(None);
         }
@@ -466,19 +480,28 @@ impl HyperliquidOrders {
 
     /// Sign `action` as a websocket post, remembering what it carried if its
     /// reply is to be read here.
-    fn post(
-        &mut self,
-        action: Wire,
-        batch: Option<Batch>,
-        now: Timestamp,
-    ) -> Result<String, String> {
+    fn post(&mut self, action: Wire, batch: Option<Batch>, now: Timestamp) -> Result<Post, String> {
         let signed = self.signer.sign(action, now / 1_000_000)?;
         let id = self.next_post_id;
         self.next_post_id += 1;
+        let requests = batch.as_ref().map_or_else(Vec::new, |batch| {
+            let cloids: Vec<Cloid> = match batch {
+                Batch::Place(cloids) | Batch::Cancel(cloids) => cloids.clone(),
+                Batch::Modify(pairs) => pairs.iter().map(|(_, child)| *child).collect(),
+            };
+            cloids
+                .iter()
+                .filter_map(|cloid| self.orders.get(cloid))
+                .map(|order| order.internal_order_id.clone())
+                .collect()
+        });
         if let Some(batch) = batch {
             self.in_flight.insert(id, batch);
         }
-        Ok(post_message(id, signed.payload()))
+        Ok(Post {
+            text: post_message(id, signed.payload()),
+            requests,
+        })
     }
 
     /// The body of a POST to `/exchange` carrying `action`, signed now.

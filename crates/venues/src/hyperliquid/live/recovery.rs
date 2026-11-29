@@ -208,7 +208,12 @@ impl Session {
                         .map_err(Interrupt::Lost)?;
                 }
                 command = self.commands.recv() => match command {
-                    Some(command) => self.on_recovery_command(command),
+                    Some(command) => {
+                        // Nothing is sent for it: the cancel-all covers a
+                        // cancel, and a placement is refused.
+                        self.output.answered_locally(&command);
+                        self.on_recovery_command(command);
+                    }
                     None => return Err(Interrupt::Shutdown),
                 },
             }

@@ -198,7 +198,7 @@ impl Session {
                     Some(command) => {
                         // Nothing is sent for it: the cancel-all covers a
                         // cancel, and a placement is refused.
-                        self.answered_locally(&command);
+                        self.output.answered_locally(&command);
                         self.on_recovery_command(command);
                     }
                     None => return Err(Interrupt::Shutdown),

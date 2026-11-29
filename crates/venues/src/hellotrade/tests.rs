@@ -427,7 +427,9 @@ fn shutdown_cancels_go_as_one_cancel_all() {
             NOW,
         )
         .unwrap();
-    assert!(matches!(reaction.send.as_slice(), [cancel] if cancel["traderOrderId"] == placing));
+    assert!(
+        matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["traderOrderId"] == placing)
+    );
 
     // Nothing left to cancel sends nothing.
     let (message, rejected) = orders.cancel_all_of(&[cancel("o3", Side::Buy)], NOW);
@@ -451,7 +453,7 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
             NOW,
         )
         .unwrap();
-    assert!(matches!(reaction.send.as_slice(), [cancel] if cancel["type"] == "cancelOrder"));
+    assert!(matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["type"] == "cancelOrder"));
 
     // A report shows the placement was processed, even if its reply is late.
     orders
@@ -469,7 +471,7 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
         reaction.events.as_slice(),
         [OrderEvent::Accepted { .. }]
     ));
-    assert!(matches!(reaction.send.as_slice(), [cancel] if cancel["traderOrderId"] == late));
+    assert!(matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["traderOrderId"] == late));
 
     // A placement that fails takes its waiting cancel with it.
     orders
@@ -973,6 +975,64 @@ fn the_live_venue_trades_and_replaces() {
     venue.replace(replace).unwrap();
     assert_eq!(mock.expect("cancelOrder")["traderOrderId"], id);
     assert!(mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap() > id);
+}
+
+/// Every request is timed, so the strategy writes its action record: those a
+/// message carries when it is written to the socket, a cancel waiting for its
+/// placement's reply once it goes, a replace under its new order, and those
+/// nothing is sent for as soon as that is known.
+#[test]
+fn every_request_is_timed_sent_or_not() {
+    use crate::worker::wait_for_timings;
+    let mock = MockVenue::start();
+    let rest = RestMock::start();
+    let mut venue = spawn_live_venue(live_config(&mock.url, &rest), signer()).unwrap();
+    assert!(venue.defers_action_records_until_timing());
+    mock.expect("subscribeTrading");
+    venue
+        .submit(submit("o1", Side::Buy, 65000.5, 0.015))
+        .unwrap();
+    let id = mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap();
+    assert_eq!(wait_for_timings(&mut venue, 1), [("o1".to_owned(), true)]);
+
+    // Both cancels wait for o1's placement reply; two requests are refused.
+    venue.cancel(cancel("o1", Side::Buy)).unwrap();
+    venue.cancel(cancel("o1", Side::Buy)).unwrap();
+    venue
+        .submit(submit("off-grid", Side::Buy, 65000.123456789, 0.015))
+        .unwrap();
+    venue.cancel(cancel("unknown", Side::Buy)).unwrap();
+    assert_eq!(
+        wait_for_timings(&mut venue, 2),
+        [
+            ("off-grid".to_owned(), false),
+            ("unknown".to_owned(), false)
+        ]
+    );
+    // The reply sends the first cancel; the second adds nothing.
+    mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_001}));
+    mock.send(report("Add", id, json!({})));
+    mock.expect("cancelOrder");
+    assert_eq!(
+        wait_for_timings(&mut venue, 2),
+        [("o1".to_owned(), true), ("o1".to_owned(), false)]
+    );
+
+    venue
+        .submit(submit("o3", Side::Buy, 65000.5, 0.015))
+        .unwrap();
+    let id = mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap();
+    mock.send(json!({"type": "orderPlaced", "traderOrderId": id, "orderId": 9_002}));
+    mock.send(report("Add", id, json!({})));
+    assert_eq!(wait_for_timings(&mut venue, 1), [("o3".to_owned(), true)]);
+    venue
+        .replace(algo_mm_execution::ReplaceOrderRequest {
+            cancel: cancel("o3", Side::Buy),
+            submit: submit("o4", Side::Buy, 65001.0, 0.01),
+        })
+        .unwrap();
+    mock.expect("placeOrder");
+    assert_eq!(wait_for_timings(&mut venue, 1), [("o4".to_owned(), true)]);
 }
 
 /// A dropped connection is recovered: the venue reconnects, cancels

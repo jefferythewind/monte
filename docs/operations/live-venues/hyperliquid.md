@@ -116,6 +116,10 @@ Comparison with other venues: [Live Venues](README.md).
 - **Batching**: requests that queue together go out as one action per kind,
   one cancel action and one order action per time in force, each with one
   signature. The address budget still counts every order in it.
+- **Send times**: each action record carries when its post was written to
+  the socket (`rpc_submit_start_ts`, `rpc_submit_done_ts`; see
+  [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
+  The post's reply is the venue's answer, `receipt_observed_ts`.
 - **Modify**: a replace is one `batchModify` entry. It names the old order
   by cloid and gives the new order its own cloid, so the venue cancels the
   one and rests the other under a new `oid`: the order manager's parent and

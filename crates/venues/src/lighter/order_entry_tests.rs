@@ -1748,40 +1748,16 @@ fn every_request_is_timed_sent_or_not() {
     api.release_sends();
     assert_eq!(api.expect_send().txs().len(), 2);
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut timings = Vec::new();
-    while timings.len() < 6 {
-        assert!(
-            Instant::now() < deadline,
-            "timed out; timings so far: {timings:?}"
-        );
-        timings.extend(venue.poll_action_lifecycle_timestamps());
-        thread::sleep(Duration::from_millis(2));
-    }
-    let sent: Vec<(&str, bool)> = timings
-        .iter()
-        .map(|timed| {
-            let timing = &timed.timing;
-            let sent = match (timing.rpc_submit_start_ts, timing.rpc_submit_done_ts) {
-                (Some(start), Some(done)) => {
-                    assert!(start <= done, "{timing:?}");
-                    true
-                }
-                (None, None) => false,
-                _ => panic!("half a send: {timing:?}"),
-            };
-            (timed.internal_order_id.as_str(), sent)
-        })
-        .collect();
+    let sent = crate::worker::wait_for_timings(&mut venue, 6);
     assert_eq!(
         sent,
         [
-            ("o1", true),
-            ("o2", true),
-            ("o2", true),
-            ("o2", false),
-            ("off-tick", false),
-            ("unknown", false),
+            ("o1".to_owned(), true),
+            ("o2".to_owned(), true),
+            ("o2".to_owned(), true),
+            ("o2".to_owned(), false),
+            ("off-tick".to_owned(), false),
+            ("unknown".to_owned(), false),
         ]
     );
 }

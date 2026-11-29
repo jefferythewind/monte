@@ -31,8 +31,10 @@ use crate::live_session::{
     within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
-use crate::worker::{COMMAND_CAPACITY, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns};
-use algo_mm_core::InstrumentId;
+use crate::worker::{
+    COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
+};
+use algo_mm_core::{InstrumentId, InternalOrderId};
 use algo_mm_execution::{ExecutionError, FeeBps};
 use futures_util::{SinkExt, StreamExt};
 use recovery::Rest;
@@ -163,6 +165,7 @@ async fn start(
         commands,
         output,
         outbox: VecDeque::new(),
+        untimed: UntimedRequests::default(),
         last_frame: Instant::now(),
     })
 }
@@ -175,8 +178,12 @@ struct Session {
     socket: Socket,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
-    /// Requests to send, oldest first.
-    outbox: VecDeque<Value>,
+    /// Requests to send, oldest first, each with the strategy's requests it
+    /// carries.
+    outbox: VecDeque<(Value, Vec<InternalOrderId>)>,
+    /// Requests taken but not yet timed: timed when their message goes out,
+    /// or as soon as nothing will be sent for them.
+    untimed: UntimedRequests,
     last_frame: Instant,
 }
 
@@ -215,8 +222,11 @@ impl Session {
                         );
                     }
                 }
+                self.untimed.drain(&self.output);
                 // Requests already queued are dropped; the venue refuses more.
-                while self.commands.recv().await.is_some() {}
+                while let Some(command) = self.commands.recv().await {
+                    self.output.answered_locally(&command);
+                }
             }
         }
     }
@@ -227,6 +237,10 @@ impl Session {
             if let Err(end) = self.flush().await {
                 return end;
             }
+            let orders = &self.orders;
+            self.untimed.settle(&self.output, |internal_order_id| {
+                orders.cancel_waits(internal_order_id)
+            });
             tokio::select! {
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame).await {
@@ -253,26 +267,41 @@ impl Session {
     }
 
     fn on_command(&mut self, command: WorkerCommand) {
+        self.untimed.take(&command);
+        self.apply(command);
+    }
+
+    fn apply(&mut self, command: WorkerCommand) {
         let now = now_timestamp_ns();
         match &command {
             WorkerCommand::Submit(request) => match self.orders.submit(request, now) {
-                Ok(message) => self.outbox.push_back(message),
+                Ok(message) => self
+                    .outbox
+                    .push_back((message, vec![request.internal_order_id.clone()])),
                 Err(reason) => self.output.emit_all(command.rejected(now, reason)),
             },
             WorkerCommand::Cancel(request) => match self.orders.cancel(request, now) {
-                CancelAction::Send(message) => self.outbox.push_back(message),
+                CancelAction::Send(message) => self
+                    .outbox
+                    .push_back((message, vec![request.internal_order_id.clone()])),
                 CancelAction::Deferred => {}
                 CancelAction::Refused(reason) => {
                     self.output.emit_all(command.rejected(now, reason));
                 }
             },
             WorkerCommand::Replace(request) => {
-                self.on_command(WorkerCommand::Cancel(request.cancel.clone()));
-                self.on_command(WorkerCommand::Submit(request.submit.clone()));
+                self.apply(WorkerCommand::Cancel(request.cancel.clone()));
+                self.apply(WorkerCommand::Submit(request.submit.clone()));
             }
             WorkerCommand::CancelAll(requests) => {
                 let (message, rejected) = self.orders.cancel_all_of(requests, now);
-                self.outbox.extend(message);
+                if let Some(message) = message {
+                    let covered = requests
+                        .iter()
+                        .map(|request| request.internal_order_id.clone())
+                        .collect();
+                    self.outbox.push_back((message, covered));
+                }
                 self.output.emit_all(rejected);
             }
         }
@@ -301,13 +330,24 @@ impl Session {
                 connected: true,
             })?;
         self.output.emit_all(reaction.events);
-        self.outbox.extend(reaction.send);
+        self.outbox.extend(
+            reaction
+                .send
+                .into_iter()
+                .map(|(internal_order_id, message)| (message, vec![internal_order_id])),
+        );
         Ok(())
     }
 
     async fn flush(&mut self) -> Result<(), SessionEnd> {
-        while let Some(message) = self.outbox.pop_front() {
-            if let Err(error) = send_json(&mut self.socket, &message).await {
+        while let Some((message, requests)) = self.outbox.pop_front() {
+            // Signing is done: the time is the write's alone. The venue's
+            // reply is its answer, timed as each event is.
+            let started = now_timestamp_ns();
+            let sent = send_json(&mut self.socket, &message).await;
+            let done = sent.is_ok().then(now_timestamp_ns);
+            self.untimed.sent(&self.output, &requests, started, done);
+            if let Err(error) = sent {
                 return Err(disconnected(format!("HelloTrade send failed: {error}")));
             }
         }

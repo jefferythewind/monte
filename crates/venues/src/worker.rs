@@ -8,6 +8,12 @@
 //! that latches the venue unhealthy. Every report wakes the live loop
 //! (`live_wake`), so it is taken without waiting for market data, and each
 //! event carries when the worker had it as its `receipt_observed_ts`.
+//!
+//! The strategy holds each action record until the worker times its request,
+//! so the record carries the send times. A worker must therefore time every
+//! request, including one nothing is sent for, or its record is never
+//! written; [`UntimedRequests`] keeps that account for a worker that queues
+//! requests before sending them.
 
 use crate::evm::gas_spent::GasSpent;
 use algo_mm_core::{
@@ -147,9 +153,9 @@ impl WorkerOutput {
         let _ = self.events.send(TimedOrderEvent { event, timing });
     }
 
-    /// Report when the request for `internal_order_id` went out. A venue that
-    /// defers action records must time every request, including one answered
-    /// without a send (with default timing), or its record is never written.
+    /// Report when the request for `internal_order_id` went out. Every
+    /// request must be timed, one answered without a send with default
+    /// timing, or its action record is never written.
     pub(crate) fn time(
         &self,
         internal_order_id: InternalOrderId,
@@ -160,6 +166,16 @@ impl WorkerOutput {
             .send(TimedActionLifecycle::new(internal_order_id, timing));
         // A deferred action record is written when its timing is taken.
         live_wake::wake();
+    }
+
+    /// Time `command`'s requests, answered without a send.
+    pub(crate) fn answered_locally(&self, command: &WorkerCommand) {
+        for internal_order_id in command.internal_order_ids() {
+            self.time(
+                internal_order_id.clone(),
+                ActionLifecycleTimestamps::default(),
+            );
+        }
     }
 
     /// Report `fatal` and stop acting on requests. Only the first is reported.
@@ -177,6 +193,74 @@ impl WorkerOutput {
     }
 }
 
+/// The requests a worker has taken but not timed, one entry each, oldest
+/// first: those it has queued to send. Each is timed when it goes out, or
+/// with default timing as soon as nothing will be sent for it.
+#[derive(Default)]
+pub(crate) struct UntimedRequests {
+    untimed: Vec<InternalOrderId>,
+}
+
+impl UntimedRequests {
+    /// Account for `command`'s requests, taken from the strategy.
+    pub(crate) fn take(&mut self, command: &WorkerCommand) {
+        self.untimed
+            .extend(command.internal_order_ids().into_iter().cloned());
+    }
+
+    /// Time the requests a send carried, oldest first: it started at
+    /// `started` and returned at `done`, `None` when it failed. An ID not
+    /// taken, such as a replace's cancel of its old order, is skipped.
+    pub(crate) fn sent<'a>(
+        &mut self,
+        output: &WorkerOutput,
+        requests: impl IntoIterator<Item = &'a InternalOrderId>,
+        started: Timestamp,
+        done: Option<Timestamp>,
+    ) {
+        for internal_order_id in requests {
+            let Some(at) = self.untimed.iter().position(|id| id == internal_order_id) else {
+                continue;
+            };
+            self.untimed.remove(at);
+            output.time(
+                internal_order_id.clone(),
+                ActionLifecycleTimestamps {
+                    rpc_submit_start_ts: Some(started),
+                    rpc_submit_done_ts: done,
+                    ..ActionLifecycleTimestamps::default()
+                },
+            );
+        }
+    }
+
+    /// Time with default timing every request `is_queued` says nothing will
+    /// be sent for: refused, already covered by a request sent, or settled
+    /// before it went out.
+    pub(crate) fn settle(
+        &mut self,
+        output: &WorkerOutput,
+        is_queued: impl Fn(&InternalOrderId) -> bool,
+    ) {
+        if self.untimed.is_empty() {
+            return;
+        }
+        let (queued, unsent): (Vec<_>, Vec<_>) = std::mem::take(&mut self.untimed)
+            .into_iter()
+            .partition(|internal_order_id| is_queued(internal_order_id));
+        self.untimed = queued;
+        for internal_order_id in unsent {
+            output.time(internal_order_id, ActionLifecycleTimestamps::default());
+        }
+    }
+
+    /// Time every request still untimed with default timing: the worker is
+    /// stopping and will send none of them.
+    pub(crate) fn drain(&mut self, output: &WorkerOutput) {
+        self.settle(output, |_| false);
+    }
+}
+
 /// A venue whose client runs on its own thread. See the module docs.
 pub struct WorkerVenue {
     name: &'static str,
@@ -184,9 +268,6 @@ pub struct WorkerVenue {
     commands: Option<Box<dyn CommandQueue>>,
     events: Receiver<TimedOrderEvent>,
     timings: Receiver<TimedActionLifecycle>,
-    /// Whether the strategy holds each action record until its request is
-    /// timed. Only a worker that times every request may set it.
-    defers_action_records: bool,
     fatal: Receiver<ExecutionError>,
     health: Option<ExecutionError>,
     /// What the worker's sends have spent on gas; zero on a venue without gas.
@@ -221,19 +302,11 @@ impl WorkerVenue {
             commands: Some(Box::new(commands)),
             events,
             timings,
-            defers_action_records: false,
             fatal,
             health: None,
             gas_spent: GasSpent::default(),
             worker: Some(worker),
         })
-    }
-
-    /// Hold each action record until the worker times its request, so the
-    /// record carries the send times. The worker must then time every request.
-    pub(crate) fn deferring_action_records(mut self) -> Self {
-        self.defers_action_records = true;
-        self
     }
 
     /// Report `gas_spent`, which the worker's sends add to.
@@ -300,7 +373,7 @@ impl ExecutionVenue for WorkerVenue {
     }
 
     fn defers_action_records_until_timing(&self) -> bool {
-        self.defers_action_records
+        true
     }
 
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
@@ -332,6 +405,41 @@ pub(crate) fn now_timestamp_ns() -> Timestamp {
         .min(u128::from(u64::MAX)) as u64
 }
 
+/// Wait for `count` action timings from `venue`, and say for each whose it
+/// is and whether it was sent: with a start and a later answer, or with
+/// neither. Half a send fails the test.
+#[cfg(test)]
+pub(crate) fn wait_for_timings(
+    venue: &mut impl ExecutionVenue,
+    count: usize,
+) -> Vec<(String, bool)> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut timings = Vec::new();
+    while timings.len() < count {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out; timings so far: {timings:?}"
+        );
+        timings.extend(venue.poll_action_lifecycle_timestamps());
+        thread::sleep(std::time::Duration::from_millis(2));
+    }
+    timings
+        .iter()
+        .map(|timed| {
+            let timing = &timed.timing;
+            let sent = match (timing.rpc_submit_start_ts, timing.rpc_submit_done_ts) {
+                (Some(start), Some(done)) => {
+                    assert!(start <= done, "{timing:?}");
+                    true
+                }
+                (None, None) => false,
+                _ => panic!("half a send: {timing:?}"),
+            };
+            (timed.internal_order_id.as_str().to_owned(), sent)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,7 +461,7 @@ mod tests {
     }
 
     /// The worker times each request it handles; the strategy side reports
-    /// those timings and, when asked to, holds action records for them.
+    /// those timings and holds action records for them.
     #[test]
     fn timings_from_the_worker_reach_the_strategy() {
         let (commands, command_rx) = mpsc::sync_channel(COMMAND_CAPACITY);
@@ -367,8 +475,7 @@ mod tests {
             }
         })
         .unwrap();
-        assert!(!venue.defers_action_records_until_timing());
-        let mut venue = venue.deferring_action_records();
+        let mut venue = venue;
         assert!(venue.defers_action_records_until_timing());
 
         venue.submit(submit("a")).unwrap();
