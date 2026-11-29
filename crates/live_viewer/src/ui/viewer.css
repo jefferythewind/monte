@@ -1066,3 +1066,9 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 
 .markets-panel > summary { margin: -12px; }
 .markets-panel[open] > summary { margin-bottom: 12px; }
+
+.strategy-filters { padding: 8px 0; }
+.strategy-filters .filter-trigger { max-width: min(360px, calc(100vw - 32px)); }
+.strategy-filters [data-toggle] { white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere; }
+.strategy-filters .filter-menu { width: 340px; z-index: 10; }
+.strategy-filters .filter-option label > span:first-of-type { overflow-wrap: anywhere; }

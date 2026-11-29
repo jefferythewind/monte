@@ -91,6 +91,8 @@ const els = {
 };
 
 const marketFilters = new window.MarketFilters(els.available);
+const strategyFilters = new window.StrategyFilters(document.getElementById("strategy-filters"),
+  () => renderStrategyPanel({ force: true }));
 
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
@@ -119,6 +121,12 @@ function updateStrategiesTooltip() {
 }
 updateStrategiesTooltip();
 const marketsPanel = document.getElementById("markets-panel");
+for (const panel of [els.strategiesPanel, marketsPanel]) {
+  panel.querySelector("summary").addEventListener("mousedown", event => {
+    // Repeated toggles should not select words or paragraphs; dragging still can.
+    if (event.button === 0 && event.detail > 1) event.preventDefault();
+  });
+}
 marketsPanel.addEventListener("toggle", () => {
   marketsPanel.querySelector("summary").title = marketsPanel.open
     ? "Collapse ladders" : "Expand ladders";
@@ -549,20 +557,28 @@ function render() {
 }
 
 function renderStrategyPanel({ force = false } = {}) {
+  const filterItems = Array.from(strategies.values(), strategy => ({
+    strategy,
+    telemetry: [strategyTelemetryStatus(strategy).label],
+    state: [strategy.mode === "ReducePosition" ? "Reduce" : strategy.mode || "Unknown"],
+    instrument: strategyInstruments(strategy),
+  }));
+  strategyFilters.update(filterItems.map(({ strategy, ...item }) => item));
   if (!force && strategyPanelHasActiveControl()) {
     strategyPanelRenderDeferred = true;
     return;
   }
   strategyPanelRenderDeferred = false;
   const items = sortRows(
-    Array.from(strategies.values()).sort((a, b) => a.strategy_id.localeCompare(b.strategy_id)),
+    filterItems.filter(item => strategyFilters.matches(item)).map(item => item.strategy)
+      .sort((a, b) => a.strategy_id.localeCompare(b.strategy_id)),
     STRATEGY_SORT_VALUES,
     strategySort,
   );
   renderStrategySortHeaders();
   els.strategyPanel.innerHTML = items.length > 0
     ? items.map(renderStrategyRow).join("")
-    : `<tr class="empty-row"><td colspan="${STRATEGY_GRID_COLUMNS}">No strategy has published status yet</td></tr>`;
+    : `<tr class="empty-row"><td colspan="${STRATEGY_GRID_COLUMNS}">${strategies.size ? "No strategies match these filters" : "No strategy has published status yet"}</td></tr>`;
 }
 
 function strategyPanelHasActiveControl() {
