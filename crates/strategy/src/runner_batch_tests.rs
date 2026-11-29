@@ -6,7 +6,8 @@ use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
 };
 use algo_mm_post_trade::{
-    BboRecord, DecisionContextRecord, InMemoryPostTradeSink, PostTradeRecord, RecordStrategyMode,
+    ActionType, BboRecord, DecisionContextRecord, InMemoryPostTradeSink, PostTradeRecord,
+    RecordStrategyMode,
 };
 use algo_mm_signals::SignalRegistry;
 
@@ -14,6 +15,8 @@ use algo_mm_signals::SignalRegistry;
 struct PartialVenue {
     timings: Vec<TimedActionLifecycle>,
     unhealthy: bool,
+    /// Take every batch whole instead of failing its sell side.
+    accepts: bool,
 }
 
 impl ExecutionVenue for PartialVenue {
@@ -39,6 +42,9 @@ impl ExecutionVenue for PartialVenue {
         Ok(())
     }
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        if self.accepts {
+            return Ok(());
+        }
         // The buy-side transaction is queued; the sell-side transaction fails.
         Err(BatchSendError {
             error: ExecutionError::new("sell queue full"),
@@ -103,6 +109,30 @@ fn engine() -> StrategyEngine {
     .unwrap()
 }
 
+/// The record a Quoter on `KURU1.MONUSDC` writes for `request`.
+fn action_record(request: &OrderRequest) -> ActionRecord {
+    ActionRecord::from_order_request(
+        request,
+        DecisionContextRecord {
+            strategy_id: "Strategy:runner".into(),
+            prod_strategy_id: 0,
+            actor_type: "Quoter".into(),
+            strategy_mode: RecordStrategyMode::Normal,
+            position_instr: 0.0,
+            fair_value_signal_id: "Midpoint:fair".into(),
+            fair_value: 100.0,
+            fair_value_is_valid: true,
+            bbo: BboRecord {
+                best_bid_price: None,
+                best_bid_quantity: None,
+                best_ask_price: None,
+                best_ask_quantity: None,
+            },
+            top_level_signals: Vec::new(),
+        },
+    )
+}
+
 #[test]
 fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
     let mut runner = StrategyRunner::new(
@@ -138,31 +168,7 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
     }
     // Successful IDs are not a prefix of the input.
     requests.swap(1, 2);
-    let records: Vec<_> = requests
-        .iter()
-        .map(|request| {
-            ActionRecord::from_order_request(
-                request,
-                DecisionContextRecord {
-                    strategy_id: "Strategy:runner".into(),
-                    prod_strategy_id: 0,
-                    actor_type: "Quoter".into(),
-                    strategy_mode: RecordStrategyMode::Normal,
-                    position_instr: 0.0,
-                    fair_value_signal_id: "Midpoint:fair".into(),
-                    fair_value: 100.0,
-                    fair_value_is_valid: true,
-                    bbo: BboRecord {
-                        best_bid_price: None,
-                        best_bid_quantity: None,
-                        best_ask_price: None,
-                        best_ask_quantity: None,
-                    },
-                    top_level_signals: Vec::new(),
-                },
-            )
-        })
-        .collect();
+    let records: Vec<_> = requests.iter().map(action_record).collect();
     let error = runner
         .send_requests_and_write_action_records(&requests, &records)
         .unwrap_err();
@@ -202,6 +208,83 @@ fn partial_batch_failure_preserves_both_legs_until_timing_arrives() {
         assert_eq!(record.internal_order_id.as_ref().unwrap().as_str(), id);
         assert_eq!(record.lifecycle_timestamps.rpc_submit_done_ts, Some(20));
     }
+}
+
+/// A cancel can wait for its timing beside the submit of the same order, as
+/// when the order goes out behind a batch in flight and the strategy cancels
+/// it before then. Each keeps its own record, and the venue's timings, which
+/// come in the order it sent them, go to the submit first.
+#[test]
+fn a_submit_and_its_cancel_both_wait_for_timing() {
+    let mut runner = StrategyRunner::new(
+        engine(),
+        PartialVenue {
+            accepts: true,
+            ..PartialVenue::default()
+        },
+        InMemoryPostTradeSink::new(),
+    );
+    let submit = OrderRequest::Submit(SubmitOrderRequest {
+        timestamp: 1,
+        internal_order_id: "a".into(),
+        actor_id: "Quoter:runner".into(),
+        instrument: "KURU1.MONUSDC".into(),
+        side: Side::Buy,
+        price: 100.0,
+        quantity: 1.0,
+        order_type: OrderType::Limit,
+        time_in_force: TimeInForce::Gtc,
+        post_only: true,
+    });
+    let cancel = OrderRequest::Cancel(CancelOrderRequest {
+        timestamp: 2,
+        internal_order_id: "a".into(),
+        venue_order_id: None,
+        actor_id: "Quoter:runner".into(),
+        instrument: "KURU1.MONUSDC".into(),
+        side: Side::Buy,
+    });
+    for request in [&submit, &cancel] {
+        runner
+            .send_requests_and_write_action_records(
+                std::slice::from_ref(request),
+                &[action_record(request)],
+            )
+            .unwrap();
+    }
+    assert!(runner.post_trade_sink.records().is_empty());
+    for start in [10, 30] {
+        runner.venue.timings.push(TimedActionLifecycle::new(
+            "a".into(),
+            ActionLifecycleTimestamps {
+                rpc_submit_start_ts: Some(start),
+                ..Default::default()
+            },
+        ));
+    }
+    runner.poll_venue().unwrap();
+    assert!(runner.pending_action_records.is_empty());
+    let written: Vec<_> = runner
+        .post_trade_sink
+        .records()
+        .iter()
+        .map(|record| {
+            let PostTradeRecord::Action(record) = record else {
+                panic!("expected action")
+            };
+            (
+                record.action_type,
+                record.lifecycle_timestamps.rpc_submit_start_ts,
+            )
+        })
+        .collect();
+    assert_eq!(
+        written,
+        [
+            (ActionType::Submit, Some(10)),
+            (ActionType::Cancel, Some(30))
+        ]
+    );
 }
 
 /// Counts how often the runner reads the venue's action timings.

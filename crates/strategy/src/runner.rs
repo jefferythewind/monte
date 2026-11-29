@@ -10,7 +10,7 @@ use algo_mm_execution::{
 use algo_mm_feed::{BookUpdate, TradeUpdate};
 use algo_mm_post_trade::{ActionRecord, ActionTriggerType, PostTradeSink};
 use algo_mm_signals::{SignalNotification, SignalSnapshot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 pub struct StrategyRunner<V, S> {
     pub engine: StrategyEngine,
@@ -20,7 +20,10 @@ pub struct StrategyRunner<V, S> {
     current_action_lifecycle_timestamps: ActionLifecycleTimestamps,
     latest_market_data_source_ts_seen: Option<Timestamp>,
     latest_market_data_receive_ts_seen: Option<Timestamp>,
-    pending_action_records: BTreeMap<InternalOrderId, ActionRecord>,
+    /// Action records waiting for their venue timing, oldest first per order:
+    /// a cancel can wait beside the submit of the same order, and the venue
+    /// times an order's requests in the order it sends them.
+    pending_action_records: BTreeMap<InternalOrderId, VecDeque<ActionRecord>>,
 }
 
 /// How a cycle's requests go to the venue.
@@ -476,7 +479,9 @@ where
                 if defer_action_records {
                     if let Some(internal_order_id) = record.internal_order_id.clone() {
                         self.pending_action_records
-                            .insert(internal_order_id, record.clone());
+                            .entry(internal_order_id)
+                            .or_default()
+                            .push_back(record.clone());
                     }
                 }
             }
@@ -491,8 +496,18 @@ where
                     .sent_internal_order_ids
                     .contains(request.internal_order_id())
                 {
-                    self.pending_action_records
-                        .remove(request.internal_order_id());
+                    // Only this request's record: an earlier one for the
+                    // same order may still wait for its timing.
+                    if let Some(queue) = self
+                        .pending_action_records
+                        .get_mut(request.internal_order_id())
+                    {
+                        queue.pop_back();
+                        if queue.is_empty() {
+                            self.pending_action_records
+                                .remove(request.internal_order_id());
+                        }
+                    }
                 }
             }
             return Err(error.error.into());
@@ -508,12 +523,17 @@ where
     fn write_ready_deferred_action_records(&mut self) -> Result<(), StrategyRunnerError<S::Error>> {
         let mut ready_records = Vec::new();
         for timed_action in self.venue.poll_action_lifecycle_timestamps() {
-            let Some(mut record) = self
+            let Some(queue) = self
                 .pending_action_records
-                .remove(&timed_action.internal_order_id)
+                .get_mut(&timed_action.internal_order_id)
             else {
                 continue;
             };
+            let mut record = queue.pop_front().expect("queues are never empty");
+            if queue.is_empty() {
+                self.pending_action_records
+                    .remove(&timed_action.internal_order_id);
+            }
             merge_action_lifecycle_timestamps(
                 &mut record.lifecycle_timestamps,
                 timed_action.timing,
