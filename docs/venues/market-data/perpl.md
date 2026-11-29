@@ -232,8 +232,8 @@ block and log position that updated it.
 
 | Variable | Effect |
 | --- | --- |
-| `RPC_URL` / `HTTP_RPC_URL` | HTTP JSON-RPC endpoint override. |
-| `RPC_WEBSOCKET_URL` / `WS_RPC_URL` | Websocket endpoint override for live wakeups. |
+| `RPC_URL` / `HTTP_RPC_URL` | HTTP JSON-RPC endpoint; defaults to `https://rpc.monad.xyz`. |
+| `RPC_WEBSOCKET_URL` / `WS_RPC_URL` | Websocket endpoint for live wakeups; defaults to `wss://rpc.monad.xyz`. |
 | `CONFIRMATIONS` | Ignored, and logged as ignored; the recorder follows finalized blocks. |
 | `START_BLOCK` | First block for a bounded backfill, required with `END_BLOCK`. Live, only the fallback when nothing is archived. |
 | `END_BLOCK` | Final block for a bounded backfill. Omitted, the recorder runs live. |

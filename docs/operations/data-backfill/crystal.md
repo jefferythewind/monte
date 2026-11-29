@@ -63,8 +63,8 @@ cargo run --release -p algo-mm-market-data-recorder --bin crystal_recorder
 
 ### Follow mode
 
-- **Setup:** omit `END_BLOCK` and set `RPC_WEBSOCKET_URL` (or
-  `CRYSTAL_RPC_WS_URL`).
+- **Setup:** omit `END_BLOCK`. The block websocket is `RPC_WEBSOCKET_URL`
+  (or `CRYSTAL_RPC_WS_URL`), `wss://rpc.monad.xyz` by default.
 - **Latency:** each block is recorded as soon as it is finalized, about
   0.65 s after proposal.
 - **Live stream:** `md.crystal.<symbol>.default`, for example

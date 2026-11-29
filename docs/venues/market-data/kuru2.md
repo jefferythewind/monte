@@ -237,5 +237,5 @@ data/
 | Variable | Effect |
 | --- | --- |
 | `KURU2_RPC_HTTP_URL` / `RPC_URL` | HTTP JSON-RPC endpoint; defaults to `https://rpc.monad.xyz`. |
-| `KURU2_RPC_WS_URL` / `RPC_WEBSOCKET_URL` | Websocket endpoint for `monadNewHeads`. |
+| `KURU2_RPC_WS_URL` / `RPC_WEBSOCKET_URL` | Websocket endpoint for `monadNewHeads`; defaults to `wss://rpc.monad.xyz`. |
 | `CLICKHOUSE_URL` | Optional log source for bounded backfills; empty opts out. |

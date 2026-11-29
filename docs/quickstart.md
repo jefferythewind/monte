@@ -118,9 +118,10 @@ MARKET_STATS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require
 MARKET_DATA_ROOT=/data/market_data
 SIGNAL_SAMPLING_ROOT=/data/samples
 
-# Required for the on-chain markets in this example:
-RPC_URL=https://your-monad-rpc-endpoint
-RPC_WEBSOCKET_URL=wss://your-monad-websocket-endpoint
+# Monad RPC for the on-chain markets. Monad's public endpoints work; set
+# your own for higher rate limits or archive history:
+RPC_URL=https://rpc.monad.xyz
+RPC_WEBSOCKET_URL=wss://rpc.monad.xyz
 ```
 
 - Use local output paths when Python writes files on your own machine.

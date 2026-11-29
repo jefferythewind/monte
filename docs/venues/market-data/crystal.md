@@ -188,5 +188,5 @@ data/
 | --- | --- |
 | `CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS` | How far the book walk reads, in ticks from the best price and in levels per side. Both default to 100. |
 | `CRYSTAL_RPC_HTTP_URL` / `RPC_URL` | HTTP JSON-RPC endpoint. Backfills need an archive endpoint that serves historical state for the seed walk. |
-| `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL` | Websocket endpoint for `monadNewHeads`. |
+| `CRYSTAL_RPC_WS_URL` / `RPC_WEBSOCKET_URL` | Websocket endpoint for `monadNewHeads`; defaults to `wss://rpc.monad.xyz`. |
 | `CLICKHOUSE_URL` | Optional log source for bounded backfills; empty opts out. |
