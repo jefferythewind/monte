@@ -96,7 +96,8 @@ must not contain `strategy` or `strategy_path`.
 | `max_feed_silence_seconds` | no | Instrument-to-seconds map: how long a feed may go without an envelope before the live runtime marks it stale, for feeds that should not use the default of 30 s (90 s for an on-chain feed). Each instrument must be one of the strategy's feeds, and each limit positive. See [Silent Feeds](../architecture/feed-validity.md#silent-feeds). |
 
 Every venue type also takes `private_key_env`, the environment variable its
-signing key is read from (default `STRATEGY_PRIVATE_KEY`). Venues may share a
+signing key is read from (default `STRATEGY_PRIVATE_KEY`), except a Perpl
+venue with `order_entry` `forwarded`, which holds no key. Venues may share a
 key only where their nonces cannot collide: at most one venue per key sends
 its own transactions (Perpl, Crystal, `Kuru2` with `order_entry` `direct`),
 at most one signs Kuru Relay intents (`Kuru2` through Relay), and a
@@ -114,8 +115,12 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   [Gas](../operations/live-venues/kuru2.md#gas).
 - `Perpl`: `instrument` (its market ID comes from
   `crates/market_data/config/perpl-market-ids.json`), `tick_size`,
-  `leverage`, and limits; see
-  [Perpl Live](../operations/live-venues/perpl.md).
+  `leverage`, and limits, plus `order_entry` (`direct`, the default, or
+  `forwarded`: Perpl's API submits orders and pays gas). `forwarded` requires
+  `account_address` and takes optional `api_key_env` (default
+  `PERPL_API_KEY`), `api_secret_env` (default `PERPL_API_SECRET`), and
+  `network` (`mainnet` or `testnet`); see
+  [Perpl Live](../operations/live-venues/perpl.md#forwarded-order-entry).
 - `Crystal`, `HelloTrade`: their own fields.
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
   `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see

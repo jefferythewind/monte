@@ -347,6 +347,12 @@ impl VenueConfig {
             .unwrap_or(DEFAULT_PRIVATE_KEY_ENV)
     }
 
+    /// Whether the venue signs with a wallet key at all: a Perpl venue whose
+    /// orders are forwarded holds none.
+    pub fn signs_with_key(&self) -> bool {
+        !matches!(self, Self::Perpl(config) if config.forwarded())
+    }
+
     /// How the venue uses its signing key; see [`KeyUse`].
     pub fn key_use(&self) -> KeyUse {
         match self {
@@ -686,9 +692,76 @@ pub struct PerplVenueConfig {
     pub max_order_quote_notional: Option<f64>,
     /// The environment variable holding this venue's signing key; defaults
     /// to `STRATEGY_PRIVATE_KEY`. Required, and distinct, on every venue of a
-    /// strategy that trades several.
+    /// strategy that trades several. Not used with `order_entry` `forwarded`.
     #[serde(default)]
     pub private_key_env: Option<String>,
+    /// How orders reach the exchange: `direct` (the default) sends each as
+    /// this wallet's own transaction, paying gas; `forwarded` sends them to
+    /// Perpl's trading API, whose forwarder submits them and pays the gas.
+    #[serde(default)]
+    pub order_entry: Option<PerplOrderEntry>,
+    /// `forwarded` only, and required there: the wallet that owns the
+    /// account. Startup checks that the API key was enrolled for it.
+    #[serde(default)]
+    pub account_address: Option<String>,
+    /// `forwarded` only: the environment variable holding the API key's
+    /// token (`X-API-Key`); defaults to `PERPL_API_KEY`.
+    #[serde(default)]
+    pub api_key_env: Option<String>,
+    /// `forwarded` only: the environment variable holding the API key's
+    /// Ed25519 secret, hex; defaults to `PERPL_API_SECRET`.
+    #[serde(default)]
+    pub api_secret_env: Option<String>,
+    /// `forwarded` only: which deployment of Perpl's API; defaults to
+    /// mainnet.
+    #[serde(default)]
+    pub network: Option<PerplNetworkConfig>,
+}
+
+/// How a Perpl venue's orders reach the exchange.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PerplOrderEntry {
+    /// This wallet's own transactions.
+    #[default]
+    Direct,
+    /// Perpl's order forwarding: the exchange submits and pays the gas.
+    Forwarded,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PerplNetworkConfig {
+    #[default]
+    Mainnet,
+    Testnet,
+}
+
+/// The environment variables a forwarded Perpl venue reads its API key from
+/// when its config names none.
+pub const DEFAULT_PERPL_API_KEY_ENV: &str = "PERPL_API_KEY";
+pub const DEFAULT_PERPL_API_SECRET_ENV: &str = "PERPL_API_SECRET";
+
+impl PerplVenueConfig {
+    pub fn order_entry(&self) -> PerplOrderEntry {
+        self.order_entry.unwrap_or_default()
+    }
+
+    pub fn forwarded(&self) -> bool {
+        self.order_entry() == PerplOrderEntry::Forwarded
+    }
+
+    pub fn api_key_env(&self) -> &str {
+        self.api_key_env
+            .as_deref()
+            .unwrap_or(DEFAULT_PERPL_API_KEY_ENV)
+    }
+
+    pub fn api_secret_env(&self) -> &str {
+        self.api_secret_env
+            .as_deref()
+            .unwrap_or(DEFAULT_PERPL_API_SECRET_ENV)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]

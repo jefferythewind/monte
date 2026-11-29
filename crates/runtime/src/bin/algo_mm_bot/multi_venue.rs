@@ -505,7 +505,7 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
         return Ok(());
     }
     let mut by_address: BTreeMap<String, Vec<&VenueConfig>> = BTreeMap::new();
-    for venue in &config.venues {
+    for venue in config.venues.iter().filter(|venue| venue.signs_with_key()) {
         let address = strategy_key::from_env_named(venue.private_key_env())
             .and_then(|key| strategy_key::address(&key))
             .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;

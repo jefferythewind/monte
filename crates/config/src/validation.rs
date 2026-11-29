@@ -1028,6 +1028,9 @@ fn validate_separate_signing_keys(
 ) {
     let mut by_key: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (index, venue) in venues.iter().enumerate() {
+        if !venue.signs_with_key() {
+            continue;
+        }
         by_key
             .entry(venue.private_key_env())
             .or_default()
@@ -1322,6 +1325,57 @@ fn validate_perpl_venue(venue: &PerplVenueConfig, errors: &mut Vec<ValidationErr
         venue.max_order_quote_notional,
         errors,
     );
+    if venue.forwarded() {
+        match venue.account_address.as_deref() {
+            None => errors.push(ValidationError::new(
+                "venue.account_address",
+                "required with order_entry forwarded: the wallet that owns the Perpl account",
+            )),
+            Some(address) if !is_address(address) => errors.push(ValidationError::new(
+                "venue.account_address",
+                "must be a 0x-prefixed 20-byte address",
+            )),
+            Some(_) => {}
+        }
+        if venue.private_key_env.is_some() {
+            errors.push(ValidationError::new(
+                "venue.private_key_env",
+                "not used with order_entry forwarded, which signs no transaction; the API key \
+                 comes from api_key_env and api_secret_env",
+            ));
+        }
+        for (name, field) in [
+            (venue.api_key_env.as_deref(), "venue.api_key_env"),
+            (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
+        ] {
+            if name.is_some_and(|name| !is_env_name(name)) {
+                errors.push(ValidationError::new(
+                    field,
+                    "must name an environment variable: letters, digits, and underscores",
+                ));
+            }
+        }
+    } else {
+        for (set, field) in [
+            (venue.account_address.is_some(), "venue.account_address"),
+            (venue.api_key_env.is_some(), "venue.api_key_env"),
+            (venue.api_secret_env.is_some(), "venue.api_secret_env"),
+            (venue.network.is_some(), "venue.network"),
+        ] {
+            if set {
+                errors.push(ValidationError::new(
+                    field,
+                    "only used with order_entry forwarded",
+                ));
+            }
+        }
+    }
+}
+
+fn is_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 const KURU2_PARAMS: [&str; 7] = [

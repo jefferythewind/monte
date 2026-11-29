@@ -1440,6 +1440,90 @@ fn perpl_leverage_is_whole_hundredths() {
     assert!(RuntimeConfig::from_json(&perpl_runtime_json(&venue)).is_ok());
 }
 
+/// `order_entry` `forwarded`: the account's wallet, and the API key's
+/// environment variables, which default.
+#[test]
+fn parses_a_forwarded_perpl_venue() {
+    let venue = format!(
+        "{PERPL_VENUE},\n    \"order_entry\": \"forwarded\",\n    \"account_address\": \"0xE5693Fe61566eabf7acce860847eb04f03443600\""
+    );
+    let config = RuntimeConfig::from_json(&perpl_runtime_json(&venue)).unwrap();
+    let perpl = config.venues[0].as_perpl().unwrap();
+    assert!(perpl.forwarded());
+    assert_eq!(perpl.api_key_env(), "PERPL_API_KEY");
+    assert_eq!(perpl.api_secret_env(), "PERPL_API_SECRET");
+    assert_eq!(perpl.network, None);
+    // It signs nothing, so it holds no wallet key.
+    assert!(!config.venues[0].signs_with_key());
+
+    let venue = format!(
+        "{PERPL_VENUE},\n    \"order_entry\": \"forwarded\",\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\",\n    \"api_key_env\": \"P_KEY\",\n    \"api_secret_env\": \"P_SECRET\",\n    \"network\": \"testnet\""
+    );
+    let config = RuntimeConfig::from_json(&perpl_runtime_json(&venue)).unwrap();
+    let perpl = config.venues[0].as_perpl().unwrap();
+    assert_eq!(
+        (perpl.api_key_env(), perpl.api_secret_env()),
+        ("P_KEY", "P_SECRET")
+    );
+    assert_eq!(perpl.network, Some(PerplNetworkConfig::Testnet));
+
+    // The default stays direct, with a wallet key.
+    let config = RuntimeConfig::from_json(&perpl_runtime_json(PERPL_VENUE)).unwrap();
+    assert_eq!(
+        config.venues[0].as_perpl().unwrap().order_entry(),
+        PerplOrderEntry::Direct
+    );
+    assert!(config.venues[0].signs_with_key());
+}
+
+#[test]
+fn a_forwarded_perpl_venue_needs_its_account_and_no_wallet_key() {
+    let forwarded = format!("{PERPL_VENUE},\n    \"order_entry\": \"forwarded\"");
+    for (venue, expected) in [
+        (
+            forwarded.clone(),
+            "venue.account_address: required with order_entry forwarded",
+        ),
+        (
+            format!("{forwarded},\n    \"account_address\": \"0x12\""),
+            "venue.account_address: must be a 0x-prefixed 20-byte address",
+        ),
+        (
+            format!(
+                "{forwarded},\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\",\n    \"private_key_env\": \"PERPL_KEY\""
+            ),
+            "venue.private_key_env: not used with order_entry forwarded",
+        ),
+        (
+            format!(
+                "{forwarded},\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\",\n    \"api_key_env\": \"1BAD\""
+            ),
+            "venue.api_key_env: must name an environment variable",
+        ),
+        (
+            format!(
+                "{PERPL_VENUE},\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\""
+            ),
+            "venue.account_address: only used with order_entry forwarded",
+        ),
+        (
+            format!("{PERPL_VENUE},\n    \"network\": \"testnet\""),
+            "venue.network: only used with order_entry forwarded",
+        ),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&perpl_runtime_json(&venue)),
+            expected,
+        );
+    }
+    assert!(
+        RuntimeConfig::from_json(&perpl_runtime_json(&format!(
+            "{PERPL_VENUE},\n    \"order_entry\": \"sponsored\""
+        )))
+        .is_err()
+    );
+}
+
 /// The valid runtime JSON trading HelloTrade instead of Kuru, with `venue` as
 /// the body of the venue object.
 fn hellotrade_runtime_json(venue: &str) -> String {

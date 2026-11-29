@@ -57,6 +57,17 @@ pub fn venue_starting_positions(
 /// Lighter the configured account index, once its API key is in the
 /// environment.
 pub(crate) fn account_address(config: &VenueConfig) -> Result<String, String> {
+    if let VenueConfig::Perpl(venue) = config
+        && venue.forwarded()
+    {
+        return venue
+            .account_address
+            .clone()
+            .map(|address| address.to_ascii_lowercase())
+            .ok_or_else(|| {
+                "venue.account_address is required with order_entry forwarded".to_owned()
+            });
+    }
     if let VenueConfig::Lighter(venue) = config {
         strategy_key::from_env_named(config.private_key_env())?;
         return crate::lighter::lighter_account(venue);

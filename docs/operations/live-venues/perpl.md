@@ -15,6 +15,11 @@
   paused market, a missing or frozen account, pending transactions, or an
   order on another perpetual. A manual transaction from the wallet stops the
   run.
+- **Two ways to send orders**, chosen in `runtime.json` alone, so switching
+  needs only a config edit and a restart: `order_entry` `direct` (the
+  default) sends each order as the wallet's own transaction and pays gas;
+  `forwarded` sends it to Perpl's trading API, whose forwarder submits it and
+  pays the gas. See [Forwarded Order Entry](#forwarded-order-entry).
 
 Venue-neutral steps: [Running Live Strategies](../live-strategies.md).
 Comparison with other venues: [Live Venues](README.md).
@@ -27,6 +32,7 @@ Comparison with other venues: [Live Venues](README.md).
 - [Orders](#orders)
 - [Fills](#fills)
 - [Failures](#failures)
+- [Forwarded Order Entry](#forwarded-order-entry)
 - [Tests](#tests)
 
 ## Config
@@ -138,6 +144,109 @@ removal on the exchange and keeps this account's.
 - **Once unhealthy, the venue refuses every request**, including shutdown
   cancels, so a fatal error can leave orders resting. The next start cancels
   them; check the account if the strategy stays down.
+
+## Forwarded Order Entry
+
+With `"order_entry": "forwarded"`, orders go to Perpl's trading API instead
+of the wallet's own transactions. The exchange's administrator submits each
+one on chain and pays its gas. The host holds no wallet key.
+
+### Setup
+
+1. **Create a trade-scoped API key** for the account's wallet at
+   <https://app.perpl.xyz/apikeys>, with the wallet connected. The page gives
+   an `X-API-Key` token and an Ed25519 private key; neither can be shown
+   again. Perpl's programmatic enrollment needs an origin Perpl has
+   whitelisted, so use the page. A key can never withdraw or transfer funds.
+2. **Allow forwarding once**, from the owner wallet:
+   `allowOrderForwarding(true)` on the exchange (one transaction; it emits
+   `OrderForwardingUpdated(accountId, true)`). The app's One-Click Trading
+   setting does the same.
+3. **Put the key in the `--secrets-env` file**: `PERPL_API_KEY` (the token)
+   and `PERPL_API_SECRET` (the Ed25519 secret, hex), or the names the venue's
+   `api_key_env` and `api_secret_env` give. `RPC_URL` is still needed: the
+   venue reads the chain. No `STRATEGY_PRIVATE_KEY`.
+4. Perpl refuses the trading API from some regions, including the US.
+
+```json
+{
+  "venue": {
+    "type": "Perpl",
+    "instrument": "PERPL.BTCAUSDP",
+    "tick_size": 0.1,
+    "leverage": 10,
+    "order_entry": "forwarded",
+    "account_address": "0x…owner wallet…"
+  }
+}
+```
+
+- **`account_address`** is required: the wallet that owns the account.
+  Startup refuses a key enrolled for any other wallet, and position and
+  balance reads use it.
+- **Optional**: `api_key_env`, `api_secret_env`, and `network` (`mainnet`,
+  the default, or `testnet`). `private_key_env` is refused, and the
+  forwarded-only fields are refused with `direct`.
+- **The wallet lock** claims `account_address`, so a direct and a forwarded
+  strategy cannot trade one account.
+
+### Startup
+
+- Signs in to the trading socket, and refuses an account that does not
+  allow forwarding (with the call to make), or a key for another wallet.
+- Cancels the account's open orders on the perpetual through the API (an
+  order on another perpetual stops startup), then checks on chain, as
+  `direct` does, that no collateral stays locked.
+- Reads the market's `order_ttl_blocks` (20 when written) from the API's
+  public context.
+
+### Orders
+
+- **Sending goes through the API; what happened comes from the chain.** A
+  forwarded request's log carries our request ID as its `orderDescId`, so
+  the venue reads acceptances, changes, cancels, and fills from the
+  exchange's logs exactly as for its own transactions. The forwarder may put
+  several of our requests in one transaction.
+- **Request IDs** are per account and strictly increasing: the first is the
+  time in milliseconds, or above the account's last forwarded ID if that is
+  higher. A request refused as `OrderDescIdTooLow` (another client used the
+  account) is sent once more under a new ID.
+- **Each request may execute until `order_ttl_blocks` past the head.** Once
+  polling has loaded that block with nothing from the request on chain or
+  from the API, it is rejected as not sent.
+- **Refusals before the chain** (`st` 7) come from the API's order updates
+  and are rejected with a specific reason: `CrossesBook` as a post-only
+  cross, size and price errors as local checks, `429` as rate limited.
+  Forwarding not allowed, a frozen account, or a wrong chain or account stops
+  the venue, since every request would fail the same way, and so does the
+  account's forwarding being turned off while it runs.
+- **Cancels and changes name the API's order ID**, which the API reports
+  about a block after the order lands and which is not the exchange's order
+  number. One requested before then waits for it, up to 10 s; a change gives
+  the order a new API ID. A cancel carries size 0 (the API refuses one
+  carrying the order's size).
+- **Capabilities are the same as `direct`**, since both are read from the
+  chain: cancels name the order, a change is one in-place request, and a
+  refused change leaves the old order resting.
+- **A lost socket reconnects** (within a minute, or the venue stops). Nothing
+  in flight is lost: the chain says what landed, the last block bounds what
+  did not, and the open-orders snapshot after sign-in restores the API's
+  order IDs.
+
+### Timing
+
+Measured on mainnet from Tokyo (2026-11-28, 23 orders): a forwarded order
+showed in a proposed block about 0.9 s after it was sent (p50), the API
+reported it about one block later (1.2 s), and the block was final at about
+1.4 s.
+
+### Checked live
+
+The request signing, the socket, and the request and refusal shapes were
+exercised on mainnet with scripts before this was built: placements,
+changes, size-0 cancels, a two-order REST batch, five orders landing in one
+block in send order, and request IDs found as `orderDescId` on chain. The
+adapter itself has not yet traded live.
 
 ## Tests
 

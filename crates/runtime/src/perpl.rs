@@ -9,12 +9,15 @@
 use crate::RuntimeBuildError;
 use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{PerplVenueConfig, VenueConfig};
+use algo_mm_config::{PerplNetworkConfig, PerplVenueConfig, VenueConfig};
 use algo_mm_strategy::OrderSizeRules;
+use algo_mm_venues::evm::fees::{self, FeeCaps};
+use algo_mm_venues::perpl::forward::{self, PerplApiConfig};
 use algo_mm_venues::perpl::{
     DEFAULT_EXCHANGE, PerplExecutionVenue, PerplLiveSettings, PerplMarketParams,
     PerplMinimumAmounts, PerplRpcConfig, spawn_perpl_live_venue,
 };
+use algo_mm_venues::strategy_key;
 use std::time::Duration;
 
 pub fn perpl_venue_config(venue: &VenueConfig) -> Result<&PerplVenueConfig, RuntimeBuildError> {
@@ -60,6 +63,16 @@ pub fn build_perpl_live_venue(
         .exchange_address
         .clone()
         .unwrap_or_else(|| DEFAULT_EXCHANGE.to_owned());
+    if venue.forwarded() {
+        return build_forwarded(
+            venue,
+            instrument,
+            tick_size,
+            leverage_hdths,
+            perp_id,
+            exchange_address,
+        );
+    }
     let secrets = OnchainSecrets::claim("Perpl", venue_config.private_key_env())?;
 
     let params = PerplMarketParams::fetch(&secrets.rpc_url, &exchange_address, perp_id, instrument)
@@ -89,6 +102,81 @@ pub fn build_perpl_live_venue(
         ),
         order_rules,
     ))
+}
+
+/// Start a venue whose orders Perpl forwards (`order_entry` `forwarded`):
+/// no wallet key, just `RPC_URL` to read the chain and the API key from the
+/// environment. Claims the account's wallet, so no other strategy trades it.
+fn build_forwarded(
+    venue: &PerplVenueConfig,
+    instrument: algo_mm_core::InstrumentId,
+    tick_size: f64,
+    leverage_hdths: u128,
+    perp_id: u64,
+    exchange_address: String,
+) -> Result<(WorkerLiveExecutionVenue, OrderSizeRules), RuntimeBuildError> {
+    let account_address = venue
+        .account_address
+        .clone()
+        .ok_or(RuntimeBuildError::MissingField("venue.account_address"))?;
+    let secret_error = |error: String| RuntimeBuildError::Venue(format!("Perpl: {error}"));
+    let rpc_url = fees::rpc_url_from_env("Perpl").map_err(|e| secret_error(e.to_string()))?;
+    let fee_caps = FeeCaps::from_env("Perpl").map_err(|e| secret_error(e.to_string()))?;
+    let api = perpl_api_config(venue).map_err(secret_error)?;
+    crate::wallet_lock::claim(&account_address)?;
+    let params = PerplMarketParams::fetch(&rpc_url, &exchange_address, perp_id, instrument)
+        .map_err(venue_error)?;
+    check_tick_size(&params, tick_size)?;
+    let order_rules = crate::order_rules::perpl_order_rules(&params);
+    warn_of_minimum_amounts(
+        PerplMinimumAmounts::fetch(&rpc_url, &params, &exchange_address).map_err(venue_error)?,
+    );
+    let ttl_blocks = forward::order_ttl_blocks(&api.api_url, perp_id).map_err(venue_error)?;
+    let execution = PerplExecutionVenue::from_forwarding(
+        api,
+        rpc_url,
+        fee_caps,
+        exchange_address,
+        &account_address,
+        params,
+        leverage_hdths,
+        ttl_blocks,
+    )
+    .map_err(venue_error)?;
+    eprintln!("Perpl: orders forwarded through Perpl's API for {account_address}");
+    let live =
+        spawn_perpl_live_venue(execution, PerplLiveSettings::default()).map_err(venue_error)?;
+    Ok((
+        guard(
+            live,
+            venue.max_order_quantity,
+            venue.max_order_quote_notional,
+        ),
+        order_rules,
+    ))
+}
+
+/// Where and as whom a forwarded venue reaches Perpl's API.
+fn perpl_api_config(venue: &PerplVenueConfig) -> Result<PerplApiConfig, String> {
+    let (api_url, ws_url, chain_id) = match venue.network.unwrap_or_default() {
+        PerplNetworkConfig::Mainnet => (
+            forward::MAINNET_API_URL,
+            forward::MAINNET_WS_URL,
+            forward::MAINNET_CHAIN_ID,
+        ),
+        PerplNetworkConfig::Testnet => (
+            forward::TESTNET_API_URL,
+            forward::TESTNET_WS_URL,
+            forward::TESTNET_CHAIN_ID,
+        ),
+    };
+    Ok(PerplApiConfig {
+        api_url: api_url.to_owned(),
+        ws_url: ws_url.to_owned(),
+        chain_id,
+        api_key: strategy_key::from_env_named(venue.api_key_env())?,
+        api_secret_hex: strategy_key::from_env_named(venue.api_secret_env())?,
+    })
 }
 
 /// The strategy sizes no order by Perpl's minimum amounts, which differ for
