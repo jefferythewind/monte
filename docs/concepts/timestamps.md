@@ -33,6 +33,9 @@ Comparing with ordering against clock events:
 - [Rows Without A Receive Time](#rows-without-a-receive-time)
 - [Where Block Time Still Applies](#where-block-time-still-applies)
 - [Where This Lives In Code](#where-this-lives-in-code)
+- [Latency Timestamps](../core-workflow/post-trade-analysis.md#latency-timestamps):
+  what each recorded timestamp means, from a venue's update to an order and
+  back (another page)
 
 ## Live
 
