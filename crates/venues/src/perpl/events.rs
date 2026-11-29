@@ -40,7 +40,7 @@ const REMOVALS: [&str; 8] = [
 
 /// Why a request did nothing (or, for an IOC, why it stopped), logged in place
 /// of its effect because order entry sends with `revertOnFail` false.
-const REQUEST_ERRORS: [&str; 28] = [
+const REQUEST_ERRORS: [&str; 29] = [
     "AccountFrozen(uint8)",
     "AmountExceedsAvailableBalance(uint256,uint256,uint256)",
     "CancelExistingInvalidCloseOrders(uint256,uint8,uint8)",
@@ -59,6 +59,9 @@ const REQUEST_ERRORS: [&str; 28] = [
     "LotOutOfRange(uint256,uint256)",
     "MaxMatchesReached()",
     "MaximumAccountOrders(uint256,uint256)",
+    // A request ID at or below the account's last: another client used the
+    // account, or the forwarder put one of our requests on chain again.
+    "OrderDescIdTooLow(uint256)",
     "OrderDoesNotExist(uint256,uint256)",
     "OrderExtensionRejected(uint256,uint256)",
     "OrderPostFailed(uint256)",

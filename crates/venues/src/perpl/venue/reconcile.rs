@@ -40,6 +40,43 @@ struct Scope {
     takes: Vec<(u64, u128, u128)>,
 }
 
+/// A forwarded request from this account that the venue is not waiting on.
+/// Someone else trading the account stops the venue, but Perpl's forwarder
+/// has put one of our requests on chain a second time: the exchange refuses
+/// the copy as `OrderDescIdTooLow` and it changes nothing. So the request
+/// passes only if that refusal is all its logs hold.
+struct Unrecognized {
+    desc_id: u64,
+    refused_as_replay: bool,
+}
+
+/// The name of the request error the exchange logs for a request ID at or
+/// below the account's last.
+const DESC_ID_TOO_LOW: &str = "OrderDescIdTooLow";
+
+fn not_forwarded(desc_id: u64) -> ExecutionError {
+    error(format!(
+        "Perpl request {desc_id} from this account was not forwarded by this venue"
+    ))
+}
+
+/// Pass a request the venue is not waiting on only if the exchange refused it
+/// as a replay; anything else is someone else trading the account.
+fn settle_unrecognized(unrecognized: &mut Option<Unrecognized>) -> Result<()> {
+    let Some(request) = unrecognized.take() else {
+        return Ok(());
+    };
+    if !request.refused_as_replay {
+        return Err(not_forwarded(request.desc_id));
+    }
+    eprintln!(
+        "Perpl request {} from this account landed on chain again; the exchange refused the \
+         copy ({DESC_ID_TOO_LOW}), so it changed nothing",
+        request.desc_id
+    );
+    Ok(())
+}
+
 fn replacement_of(pending: &Pending) -> Option<Replacement> {
     match pending {
         Pending {
@@ -106,7 +143,26 @@ pub(super) fn apply(
     // Orders a removal named. They still take fills logged later in the
     // transaction, and leave the book at its end.
     let mut removed: Vec<InternalOrderId> = Vec::new();
+    // A request from this account the venue is not waiting on, until the
+    // next request or the batch's end shows what it did.
+    let mut unrecognized: Option<Unrecognized> = None;
     for (index, event) in decoded {
+        if let Some(request) = &mut unrecognized {
+            match &event {
+                PerplEvent::Request { .. } | PerplEvent::BatchCompleted => {}
+                PerplEvent::RequestError {
+                    name: DESC_ID_TOO_LOW,
+                } => request.refused_as_replay = true,
+                // Anything it did, or any other reason it failed.
+                _ => return Err(not_forwarded(request.desc_id)),
+            }
+        }
+        if matches!(
+            event,
+            PerplEvent::Request { .. } | PerplEvent::BatchCompleted
+        ) {
+            settle_unrecognized(&mut unrecognized)?;
+        }
         match event {
             PerplEvent::Request {
                 perp_id,
@@ -128,15 +184,19 @@ pub(super) fn apply(
                     }
                     match state.pending.remove(&forwarded_key(desc_id)) {
                         Some(pending) => pending,
-                        None => {
-                            refused = true;
-                            state.refused.remove(&desc_id).ok_or_else(|| {
-                                error(format!(
-                                    "Perpl request {desc_id} from this account was not forwarded \
-                                     by this venue"
-                                ))
-                            })?
-                        }
+                        None => match state.refused.remove(&desc_id) {
+                            Some(pending) => {
+                                refused = true;
+                                pending
+                            }
+                            None => {
+                                unrecognized = Some(Unrecognized {
+                                    desc_id,
+                                    refused_as_replay: false,
+                                });
+                                continue;
+                            }
+                        },
                     }
                 } else {
                     match sent.take() {
@@ -357,6 +417,7 @@ pub(super) fn apply(
             _ => {}
         }
     }
+    settle_unrecognized(&mut unrecognized)?;
     for id in removed {
         let order = state.orders.get_mut(&id).unwrap();
         if order.live {

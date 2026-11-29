@@ -194,6 +194,14 @@ removal on the exchange and keeps this account's. This holds in both modes.
   - Forwarding not allowed, a frozen account, or a wrong chain or account
     stops the venue, since every request would fail the same way, and so does
     the account's forwarding being turned off while it runs.
+- **A forwarded request from the account that the venue is not waiting on
+  stops it**, since someone else is trading the account. Startup's own
+  cancels are ignored. So is a copy the exchange refused: the forwarder has
+  put one of our requests on chain a second time, in another transaction
+  (seen 2026-11-29), and the exchange refuses the copy as
+  `OrderDescIdTooLow`. A request whose only outcome is that refusal changed
+  nothing, so the venue logs it and carries on; one that did anything else
+  still stops it.
 - **A lost forwarded socket reconnects** (within a minute, or the venue
   stops). Nothing in flight is lost: the chain says what landed, the last
   block bounds what did not, and the open-orders snapshot after sign-in

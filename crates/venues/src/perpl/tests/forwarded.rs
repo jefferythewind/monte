@@ -496,6 +496,97 @@ fn a_request_this_venue_did_not_forward_stops_it_but_startup_cancels_do_not() {
     assert!(error.message().contains("not forwarded"), "{error}");
 }
 
+/// Land the change of the resting order; returns the change's request.
+fn landed_change(venue: &mut PerplExecutionVenue<Mock>, fake: &FakeForwarder) -> ForwardedOrder {
+    venue.replace(replace()).unwrap();
+    let change = fake.last();
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        2,
+        vec![
+            request_log(ACCOUNT, change.rq, ORDER_ID, 6, CHILD_PRICE, CHILD_LOT, 0),
+            changed_log(ORDER_ID, CHILD_PRICE, CHILD_LOT, 1),
+            batch_completed_log(2),
+        ],
+    ));
+    fake.report(ForwardReport::Order {
+        rq: change.rq,
+        oid: API_OID + 7,
+        status: 2,
+        reason: 31,
+    });
+    let events = venue.poll();
+    assert!(
+        events.iter().any(|event| matches!(event, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == CHILD)),
+        "{events:?}"
+    );
+    change
+}
+
+fn desc_id_too_low_log(last: u64, index: u64) -> ChainLog {
+    error_log("OrderDescIdTooLow(uint256)", &[u(u128::from(last))], index)
+}
+
+/// Perpl's forwarder can put one of our requests on chain a second time,
+/// in another transaction. The exchange refuses the copy as
+/// `OrderDescIdTooLow`, so it changed nothing: the venue carries on, and
+/// reads the next request in the same transaction as usual.
+#[test]
+fn a_request_the_exchange_refused_as_a_replay_is_ignored() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded(&mut venue, &fake);
+    let change = landed_change(&mut venue, &fake);
+    venue.cancel(cancel(CHILD)).unwrap();
+    let cancel_rq = fake.last().rq;
+    assert_ne!(cancel_rq, change.rq);
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        3,
+        vec![
+            request_log(ACCOUNT, change.rq, ORDER_ID, 6, CHILD_PRICE, CHILD_LOT, 0),
+            desc_id_too_low_log(change.rq, 1),
+            request_log(ACCOUNT, cancel_rq, ORDER_ID, 4, 0, 0, 2),
+            cancelled_log(3),
+            batch_completed_log(4),
+        ],
+    ));
+    let events = venue.poll();
+    assert!(venue.check_health().is_ok(), "{:?}", venue.check_health());
+    assert!(
+        matches!(&events[..], [OrderEvent::CancelAccepted { internal_order_id, .. }] if internal_order_id.as_str() == CHILD),
+        "{events:?}"
+    );
+}
+
+/// Only the exchange's refusal shows a copy changed nothing. A request the
+/// venue is not waiting on stops it if it took effect, even refused as well,
+/// or if it failed for another reason.
+#[test]
+fn a_request_this_venue_is_not_waiting_on_passes_only_as_a_refused_replay() {
+    for logs in [
+        vec![
+            desc_id_too_low_log(FIRST_RQ, 1),
+            placed_log(ORDER_ID + 1, LOT, 2),
+        ],
+        vec![error_log(
+            "OrderDoesNotExist(uint256,uint256)",
+            &[u(10), u(30)],
+            1,
+        )],
+        vec![batch_completed_log(1)],
+    ] {
+        let (mut venue, fake) = forwarded_venue(HashSet::new());
+        let rq = accept_forwarded(&mut venue, &fake);
+        let mut logs = logs;
+        logs.insert(0, request_log(ACCOUNT, rq, 0, 0, PRICE, LOT, 0));
+        venue
+            .transport_mut()
+            .receipts
+            .push_back(forwarder_receipt(2, logs));
+        venue.poll();
+        let error = venue.check_health().unwrap_err();
+        assert!(error.message().contains("not forwarded"), "{error}");
+    }
+}
+
 #[test]
 fn a_request_the_socket_cannot_take_is_rejected_as_not_sent() {
     let (mut venue, fake) = forwarded_venue(HashSet::new());
