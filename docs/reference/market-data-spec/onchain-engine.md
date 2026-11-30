@@ -2,7 +2,7 @@
 
 The one recording loop every on-chain venue shares
 ([src/onchain/engine.rs](../../../crates/market_data/src/onchain/engine.rs)):
-Crystal, Kuru, KURU2, and Perpl. Read the [spec overview](README.md)
+Crystal, Kuru, KURU2, Perpl, UNIV3, and UNIV4. Read the [spec overview](README.md)
 first for clocks and file naming; each venue's own behavior is on its page.
 
 Each venue implements `OnchainVenue`: log filters, applying a block's logs to
@@ -121,6 +121,8 @@ How each venue seeds:
 | --- | --- |
 | Kuru, KURU2 | The archive only. KURU2's first run must therefore start at market deployment. |
 | Crystal | Always walks the chain: each market at its own newest snapshot block, or every market at the block before `START_BLOCK` for a backfill. |
+| UNIV3 | Always reads each pool's state from its storage: at its own newest snapshot block, at the block before `START_BLOCK` for a backfill, or at the finalized head with nothing archived. |
+| UNIV4 | Always reads each pool's state from the pool manager's storage: at its own newest snapshot block, at the block before `START_BLOCK` for a backfill, or at the finalized head with nothing archived. |
 | Perpl | Walks the chain by default, falling back to the archive. Also keeps expired-order metadata (`perpl/checkpoint/expired_orders.json`), which no snapshot carries. |
 
 ## Finalized Block Tracking

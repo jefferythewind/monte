@@ -40,7 +40,7 @@ corrections below.
 
 | | Coalesced level books | Order-by-order books |
 | --- | --- | --- |
-| Venues | Binance, Bybit, Coinbase, Databento, HelloTrade, Hyperliquid, Kraken, Lighter, OKX | Crystal, KURU2, Perpl, and Kuru (retired; archived data only) |
+| Venues | Binance, Bybit, Coinbase, Databento, HelloTrade, Hyperliquid, Kraken, Lighter, OKX; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, and Kuru (retired; archived data only) |
 | Book | Aggregate price levels, sent on a cadence | Rebuilt from each order's create, change, cancel, and fill, from finalized blocks |
 | Trades | A separate stream, so a trade can arrive before the book update it causes | Carried with the order change they cause |
 | Cadence | Fixed throttle, such as 100 ms | Block time |
@@ -130,6 +130,7 @@ dispatching the trade callback:
 | Off | Coinbase, Hyperliquid | The leading-trade pattern is less consistent |
 | Off | Databento | Resolves to `SourceExchange::Other`, which applies no trade to its book |
 | Not needed | Crystal, KURU2, Perpl, Kuru | Order updates already carry the book change |
+| Not needed | UNIV3, UNIV4 | Each swap's level changes follow its trade in the same packet |
 
 The timing evidence is in
 [Handling Leading Trades](../analysis/leading-trades.md).

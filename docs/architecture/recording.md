@@ -49,6 +49,7 @@ one service unit (one per category for Binance, Bybit, and OKX).
 | Websocket, level-based | HelloTrade | Its own archive writer | No |
 | Market-data API | Databento | `RotatingAvroWriter`; `databento_backfill` for history | Yes, through the historical API |
 | On-chain, order-by-order | Crystal, KURU2, Perpl | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
+| On-chain, levels drawn from a pool | UNIV3, UNIV4 | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
 
 Whether a venue can re-fetch the past is the main difference between the
 kinds: it decides how restarts work, whether a gap is permanent, and whether

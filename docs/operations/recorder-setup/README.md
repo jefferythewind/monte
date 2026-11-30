@@ -37,7 +37,7 @@ open: [Finalizer And Repair](repair.md).
 | Venues | Missed data |
 | --- | --- |
 | Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken, Lighter, OKX (live-only) | Stopped recording leaves a gap. Only an independent recording can fill it. |
-| Crystal, KURU2, Perpl (on-chain) | Backfilled from chain RPC; storage contracts are in the [market data spec](../../reference/market-data-spec/README.md). |
+| Crystal, KURU2, Perpl, UNIV3, UNIV4 (on-chain) | Backfilled from chain RPC; storage contracts are in the [market data spec](../../reference/market-data-spec/README.md). |
 | Databento | Backfilled from its historical API. |
 
 - **Kuru** is retired and no longer recorded. Its contract stays in the
@@ -197,6 +197,8 @@ directory's sidecar, `legacy-market.json`; see
 | [Lighter](../../venues/market-data/lighter.md) | `lighter_recorder` | market indexes |
 | [OKX](../../venues/market-data/okx.md) | `okx_recorder` | instrument IDs |
 | [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | market IDs |
+| [UNIV3](../../venues/market-data/univ3.md) | `univ3_recorder` | chain IDs and pool addresses |
+| [UNIV4](../../venues/market-data/univ4.md) | `univ4_recorder` | chain IDs and pool IDs |
 
 ## Build And Smoke Test
 

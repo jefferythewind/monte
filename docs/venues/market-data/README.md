@@ -20,6 +20,8 @@ changes the recorder.
 | [Crystal](crystal.md) | Monad | Order by order | [Yes](../order-entry/crystal.md) |
 | [Hyperliquid](hyperliquid.md) | Hyperliquid | Levels | [Yes](../order-entry/hyperliquid.md) |
 | [Lighter](lighter.md) | Lighter | Levels | [Yes](../order-entry/lighter.md) |
+| [Uniswap v3 (UNIV3)](univ3.md) | Monad | Levels, drawn from each pool | No |
+| [Uniswap v4 (UNIV4)](univ4.md) | Monad | Levels, drawn from each pool | No |
 | [Binance](binance.md) | Off-chain | Levels | No |
 | [Bybit](bybit.md) | Off-chain | Levels | No |
 | [Coinbase](coinbase.md) | Off-chain | Levels | No |
