@@ -501,8 +501,10 @@ impl MarketRuntime {
         let live_updates = self.live_updates_for_event(&event);
         // Publish first: the live stream should not wait on the archive row.
         self.publish_live_event(&event, sequence_number, source_sequence, live_updates);
-        let value = event.to_avro(sequence_number);
-        self.writer.append(timestamp_ns, value)
+        // The writer thread builds the row: this thread reads the next
+        // message once it returns.
+        self.writer
+            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
     }
 
     fn live_updates_for_event(&mut self, event: &DatabentoEvent) -> Vec<LiveMarketDataUpdate> {

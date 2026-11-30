@@ -389,26 +389,26 @@ impl MarketRuntime {
     fn append_event(&mut self, event: HyperliquidEvent) -> Result<()> {
         let sequence_number = self.sequence_number;
         self.sequence_number += 1;
-        // Publish first: building and queueing the archive row takes about as
-        // long as everything before it, and the live stream should not wait
-        // on it.
-        self.publish_live_event(event.clone(), sequence_number);
+        // Publish first: the live stream should not wait on the archive.
+        self.publish_live_event(&event, sequence_number);
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
-        let value = event.to_avro(sequence_number);
-        self.writer.append(timestamp_ns, value)
+        // The writer thread builds the row: this thread reads the next
+        // message once it returns.
+        self.writer
+            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
     }
 
-    fn publish_live_event(&self, event: HyperliquidEvent, sequence_number: i64) {
+    fn publish_live_event(&self, event: &HyperliquidEvent, sequence_number: i64) {
         let fields = LiveEnvelopeFields::new(
             sequence_number,
             event.timestamp_ns,
             event.received_timestamp_ns,
         );
-        let updates = match event.payload {
+        let updates = match &event.payload {
             HyperliquidPayload::L2Book { bids, asks } => vec![LiveMarketDataUpdate::BookSnapshot {
-                bids: bids.into_iter().map(HyperliquidLevel::live).collect(),
-                asks: asks.into_iter().map(HyperliquidLevel::live).collect(),
+                bids: bids.iter().map(HyperliquidLevel::live).collect(),
+                asks: asks.iter().map(HyperliquidLevel::live).collect(),
             }],
             HyperliquidPayload::Bbo { .. } => vec![LiveMarketDataUpdate::Status {
                 message: "bbo".to_string(),
@@ -421,9 +421,9 @@ impl MarketRuntime {
                 ..
             } => vec![LiveMarketDataUpdate::Trade {
                 side: side.live_side(),
-                price,
-                quantity: size,
-                trade_id: Some(trade_id),
+                price: *price,
+                quantity: *size,
+                trade_id: Some(trade_id.clone()),
             }],
         };
         self.publisher.publish(&self.live_header, fields, &updates);
@@ -623,7 +623,7 @@ impl HyperliquidLevel {
         })
     }
 
-    fn live(self) -> LiveBookLevel {
+    fn live(&self) -> LiveBookLevel {
         LiveBookLevel::new(self.price, self.size)
             .with_order_count(u32::try_from(self.num_orders).ok())
     }

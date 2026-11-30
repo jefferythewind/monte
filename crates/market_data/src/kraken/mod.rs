@@ -471,8 +471,11 @@ impl MarketRuntime {
         // Publish first: the live stream should not wait on the archive row.
         self.publisher.publish(&self.live_header, fields, &updates);
         // Files segment on receive time, the clock a live strategy ran on.
-        self.writer
-            .append(received_timestamp_ns, event.to_avro(sequence_number))
+        // The writer thread builds the row: this thread reads the next
+        // message once it returns.
+        self.writer.append_with(received_timestamp_ns, move || {
+            event.to_avro(sequence_number)
+        })
     }
 }
 

@@ -422,17 +422,17 @@ impl MarketRuntime {
     fn append_event(&mut self, event: CoinbaseEvent) -> Result<()> {
         let sequence_number = self.sequence_number;
         self.sequence_number += 1;
-        // Publish first: building and queueing the archive row takes about as
-        // long as everything before it, and the live stream should not wait
-        // on it.
-        self.publish_live_event(event.clone(), sequence_number);
+        // Publish first: the live stream should not wait on the archive.
+        self.publish_live_event(&event, sequence_number);
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
-        let value = event.to_avro(sequence_number);
-        self.writer.append(timestamp_ns, value)
+        // The writer thread builds the row: this thread reads the next
+        // message once it returns.
+        self.writer
+            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
     }
 
-    fn publish_live_event(&self, event: CoinbaseEvent, sequence_number: i64) {
+    fn publish_live_event(&self, event: &CoinbaseEvent, sequence_number: i64) {
         let fields = LiveEnvelopeFields::new(
             sequence_number,
             event.timestamp_ns,
