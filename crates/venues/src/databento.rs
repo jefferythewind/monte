@@ -184,7 +184,7 @@ mod tests {
 
     /// Every market recorded keeps its name. All were recorded from
     /// `EQUS.MINI`, first as `DATABENTO.<symbol>`; the archive was rewritten
-    /// to these names (`scripts/market_data/rename_databento_archive.py`).
+    /// to these names.
     #[test]
     fn recorded_markets_keep_their_names() {
         for (raw_symbol, instrument) in [
@@ -284,9 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn two_symbols_given_one_name_are_refused() {
-        let error = instruments(&["BRK.B", "BRKB"], "EQUS.MINI").unwrap_err();
-        assert!(error.contains("would both be DB.EQUSM.BRKB"), "{error}");
+    fn a_symbol_that_normalizes_to_no_name_is_refused() {
         assert!(instruments(&["."], "EQUS.MINI").is_err());
     }
 

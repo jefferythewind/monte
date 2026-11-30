@@ -53,7 +53,7 @@
 - **Renamed:** Databento markets were first recorded as
   `DATABENTO.<symbol>`, all from `EQUS.MINI`. Unlike Kuru's rename, the
   archive was rewritten to the new names, so nothing persisted keeps the old
-  one; see [Renamed archive](#renamed-archive).
+  one.
 
 ## Book and Trades
 
@@ -186,29 +186,3 @@ Running it through `backfill.py`, its other settings, and the stage,
 verify, promote flow are in
 [Data Backfill](../../operations/data-backfill/README.md#databento).
 
-### Renamed archive
-
-Databento markets were first recorded as `DATABENTO.<symbol>` under
-`databento/events/`, all from `EQUS.MINI`.
-`scripts/market_data/rename_databento_archive.py` rewrites such an archive
-to the names above; each step is a dry run without `--apply`:
-
-1. Stop the Databento recorder, so no segment is open.
-2. `rewrite --market-data-root <root>` writes each segment to its new path
-   with a new header (only the header changes: the data blocks are copied
-   byte for byte and checked). Segments recorded before definitions gain one
-   from their sidecar.
-3. `register --market-data-root <root> --database-url <url>` indexes the new
-   segments as `upload_pending` and deletes the old rows, in one transaction.
-   It refuses if the index holds an old segment the rewrite did not produce.
-4. Start the recorder on this build; let the upload timer upload the new
-   segments.
-5. `cleanup --market-data-root <root> --database-url <url> --remote <remote>`
-   waits until every new segment is uploaded, then deletes the old objects
-   and catalog manifests, exports and uploads the manifests of every date the
-   archive covers, and deletes the old local tree.
-
-A research host with its own copy runs `rewrite`, then `cleanup` without
-`--database-url` and `--remote`, which checks the rewrite and deletes only
-the old local tree. The rewrite is deterministic, so its files match the
-uploaded ones byte for byte.
