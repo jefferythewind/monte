@@ -431,12 +431,12 @@ fn post_only_price_crosses_book(ctx: &ActorContext, side: Side, price: f64) -> b
     }
 }
 
-fn desired_resting_order(
-    ctx: &ActorContext,
+fn desired_resting_order<'c>(
+    ctx: &'c ActorContext<'_>,
     side: Side,
     desired_price: f64,
     desired_quantity: f64,
-) -> Option<&RestingOrder> {
+) -> Option<&'c RestingOrder> {
     ctx.resting_orders.iter().find(|order| {
         order.side == side
             && same_quote(order, desired_price, desired_quantity)

@@ -242,7 +242,10 @@ impl Quoter {
     }
 }
 
-pub(super) fn side_orders(ctx: &ActorContext, side: Side) -> impl Iterator<Item = &RestingOrder> {
+pub(super) fn side_orders<'c>(
+    ctx: &'c ActorContext<'_>,
+    side: Side,
+) -> impl Iterator<Item = &'c RestingOrder> {
     ctx.resting_orders
         .iter()
         .filter(move |order| order.side == side)

@@ -9,6 +9,7 @@ pub use quoter::{Quoter, QuoterPriceChangeMode};
 
 use algo_mm_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
 use algo_mm_signals::SignalSnapshot;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActorOrderStatus {
@@ -99,8 +100,12 @@ pub struct InFlightIoc {
     pub sell_limit: Option<f64>,
 }
 
+/// What an Actor sees on one cycle. It borrows the book and the resting
+/// orders from the strategy rather than copying them: the strategy builds a
+/// context for every Actor on most replayed packets, and copying them cost an
+/// allocation and a reference count per order every time. Tests own theirs.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ActorContext {
+pub struct ActorContext<'a> {
     pub instrument_position: f64,
     pub global_position: Option<f64>,
     pub mode: StrategyMode,
@@ -110,12 +115,12 @@ pub struct ActorContext {
     pub bid_fair_value: Option<SignalSnapshot>,
     /// The Quoter's `ask_valuation`, if it has one; see `bid_fair_value`.
     pub ask_fair_value: Option<SignalSnapshot>,
-    pub book: BookEvent,
+    pub book: Cow<'a, BookEvent>,
     pub tick_size: f64,
     /// The venue's size rules, which a reducing order is sized by.
     pub order_rules: OrderSizeRules,
     pub can_cancel_pending_submit: bool,
-    pub resting_orders: Vec<RestingOrder>,
+    pub resting_orders: Cow<'a, [RestingOrder]>,
     /// IOC orders are never resting, so `resting_orders` leaves them out.
     pub in_flight_ioc: InFlightIoc,
     /// The venue refused a request over its rate limit and new orders on it
@@ -124,7 +129,7 @@ pub struct ActorContext {
     pub submits_muted: bool,
 }
 
-impl ActorContext {
+impl ActorContext<'_> {
     pub fn fair_value_number(&self) -> Option<f64> {
         if !self.fair_value.is_valid {
             return None;
@@ -517,7 +522,7 @@ mod tests {
             true,
         );
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
 
         assert!(quoter.on_signal_update(&context).is_empty());
     }
@@ -536,7 +541,7 @@ mod tests {
             true,
             vec![resting_order(Side::Buy, 99.97, 1000.0)],
         );
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
 
         assert_eq!(
             quoter.on_signal_update(&context),
@@ -674,7 +679,7 @@ mod tests {
         assert_eq!(quoter.on_signal_update(&context), vec![cancel_order(&buy)]);
 
         context.global_position = Some(-100.0);
-        context.resting_orders = resting;
+        context.resting_orders = Cow::Owned(resting);
         assert_eq!(quoter.on_signal_update(&context), vec![cancel_order(&sell)]);
     }
 
@@ -846,11 +851,11 @@ mod tests {
     #[test]
     fn aggressor_reducing_sends_no_ioc_worth_less_than_the_minimum() {
         let mut context = ctx(-0.05, StrategyMode::ReducePosition, true, vec![]);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(99.98, 600.0)],
-        );
+        ));
         context.order_rules = OrderSizeRules {
             size_units: Some(100.0),
             min_notional: 10.0,
@@ -1770,11 +1775,11 @@ mod tests {
     fn aggressor_submits_iocs_when_book_crosses_required_edge() {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(99.98, 600.0)],
-        );
+        ));
 
         let intents = aggressor.on_signal_update(&context);
 
@@ -1807,11 +1812,11 @@ mod tests {
     fn aggressor_fires_again_only_at_levels_past_its_in_flight_iocs() {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.03, 700.0), BookLevel::new(100.02, 700.0)],
             vec![BookLevel::new(99.97, 600.0), BookLevel::new(99.98, 600.0)],
-        );
+        ));
 
         // In flight at 99.97 and 100.03: the 99.98 ask and the 100.02 bid are
         // still out of their reach, so each side fires.
@@ -1849,11 +1854,11 @@ mod tests {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.fair_value.value = SignalValue::Number(100.0037);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.05, 700.0)],
             vec![BookLevel::new(99.95, 600.0)],
-        );
+        ));
 
         let prices: Vec<(Side, f64)> = aggressor
             .on_signal_update(&context)
@@ -1882,11 +1887,11 @@ mod tests {
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.tick_size = 0.0001;
         context.fair_value.value = SignalValue::Number(1680.7498);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(1681.0, 700.0)],
             vec![BookLevel::new(1682.0, 600.0)],
-        );
+        ));
 
         assert_eq!(
             aggressor.on_signal_update(&context),
@@ -1910,11 +1915,11 @@ mod tests {
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.tick_size = 0.0001;
         context.fair_value.value = SignalValue::Number(1680.749726);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(1681.0, 700.0)],
             vec![BookLevel::new(1682.0, 600.0)],
-        );
+        ));
 
         assert_eq!(
             aggressor.on_signal_update(&context),
@@ -1936,11 +1941,11 @@ mod tests {
         let aggressor = sample_aggressor();
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
         context.fair_value.value = SignalValue::Number(100.001);
-        context.book = BookEvent::new(
+        context.book = Cow::Owned(BookEvent::new(
             "KURU1.MONUSDC",
             vec![BookLevel::new(100.012, 700.0)],
             vec![BookLevel::new(99.9915, 600.0)],
-        );
+        ));
 
         assert!(aggressor.on_signal_update(&context).is_empty());
     }
@@ -1949,7 +1954,7 @@ mod tests {
     fn aggressor_skips_position_increasing_side_at_iterations_max() {
         let aggressor = sample_aggressor();
         let mut context = ctx(100_000.0, StrategyMode::Normal, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
 
         assert_eq!(
             aggressor.on_signal_update(&context),
@@ -1990,7 +1995,7 @@ mod tests {
             .with_global_skew(IterationLimits::aggressor(0.1), 0.0, 0.0),
         );
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
         context.global_position = Some(100.0);
 
         assert_eq!(
@@ -2021,7 +2026,7 @@ mod tests {
     fn aggressor_counts_in_flight_iocs_toward_iterations_max() {
         let aggressor = sample_aggressor();
         let mut context = ctx(99_500.0, StrategyMode::Normal, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
 
         // 99,500 of a 100,000 limit: one more buy is allowed.
         assert_eq!(
@@ -2055,7 +2060,7 @@ mod tests {
             0.25,
         ));
         let mut context = ctx(99_500.0, StrategyMode::Normal, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
 
         // 99,500 filled plus 600 in flight is under 102,000: buying goes on.
         context.in_flight_ioc.buy = 600.0;
@@ -2098,7 +2103,7 @@ mod tests {
             )
         };
         let mut context = ctx(0.0, StrategyMode::Normal, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
         // Global 50 of a 100 limit (0.1 iterations of 1,000).
         context.global_position = Some(50.0);
         context.in_flight_ioc.buy = 40.0;
@@ -2128,7 +2133,7 @@ mod tests {
     fn aggressor_reduce_only_size_leaves_out_in_flight_iocs() {
         let aggressor = sample_aggressor();
         let mut context = ctx(500.0, StrategyMode::ReducePosition, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
         context.in_flight_ioc = InFlightIoc {
             buy: 0.0,
             sell: 300.0,
@@ -2154,7 +2159,7 @@ mod tests {
     fn aggressor_respects_reduce_only_and_invalid_fair_value() {
         let aggressor = sample_aggressor();
         let mut context = ctx(500.0, StrategyMode::ReducePosition, true, vec![]);
-        context.book = crossed_book();
+        context.book = Cow::Owned(crossed_book());
 
         assert_eq!(
             aggressor.on_signal_update(&context),
@@ -2300,7 +2305,7 @@ mod tests {
         mode: StrategyMode,
         fair_value_valid: bool,
         resting_orders: Vec<RestingOrder>,
-    ) -> ActorContext {
+    ) -> ActorContext<'static> {
         ActorContext {
             instrument_position,
             global_position: None,
@@ -2311,15 +2316,15 @@ mod tests {
             },
             bid_fair_value: None,
             ask_fair_value: None,
-            book: BookEvent::new(
+            book: Cow::Owned(BookEvent::new(
                 "KURU1.MONUSDC",
                 vec![BookLevel::new(99.0, 1000.0)],
                 vec![BookLevel::new(101.0, 1000.0)],
-            ),
+            )),
             tick_size: 0.01,
             order_rules: OrderSizeRules::default(),
             can_cancel_pending_submit: true,
-            resting_orders,
+            resting_orders: Cow::Owned(resting_orders),
             in_flight_ioc: InFlightIoc::default(),
             submits_muted: false,
         }

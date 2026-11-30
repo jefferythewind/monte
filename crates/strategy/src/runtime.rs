@@ -14,6 +14,7 @@ use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId}
 use algo_mm_execution::{CancelOrderIdentifier, OrderManager};
 use algo_mm_signals::{SignalNotification, SignalSnapshot};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct ActorSlot {
@@ -647,11 +648,11 @@ impl StrategyRuntime {
                 fair_value,
                 bid_fair_value: side_fair_value(&slot.bid_valuation),
                 ask_fair_value: side_fair_value(&slot.ask_valuation),
-                book: book.clone(),
+                book: Cow::Borrowed(book),
                 tick_size: slot.tick_size,
                 order_rules: slot.order_rules,
                 can_cancel_pending_submit: slot.can_cancel_pending_submit,
-                resting_orders: slot.resting_orders.clone(),
+                resting_orders: Cow::Borrowed(&slot.resting_orders),
                 in_flight_ioc: slot.in_flight_ioc,
                 submits_muted: self
                     .submit_muted_venues
