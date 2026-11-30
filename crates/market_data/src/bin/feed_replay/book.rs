@@ -51,12 +51,12 @@ pub(crate) fn feed_book_level_to_string(level_idx: usize, level: &FeedBookLevel)
 /// A level venue's levels hold one unnamed order standing for the whole
 /// level, so there are no orders to list.
 fn is_level_granularity(level: &FeedBookLevel) -> bool {
-    level.orders.iter().all(|order| order.order_id.is_none())
+    level.orders().iter().all(|order| order.order_id.is_none())
 }
 
 fn order_details(level: &FeedBookLevel) -> String {
     level
-        .orders
+        .orders()
         .iter()
         .map(|order| match &order.order_id {
             Some(order_id) => format!("{}:{}", order_id, format_quantity(order.quantity)),

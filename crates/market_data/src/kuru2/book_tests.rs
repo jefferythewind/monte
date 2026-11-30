@@ -313,7 +313,7 @@ fn a_snapshot_round_trips_orders_in_queue_order_and_bands() {
         .iter()
         .map(|level| {
             level
-                .orders
+                .orders()
                 .iter()
                 .map(|order| order.order_id.as_ref().unwrap().to_string())
                 .collect()

@@ -33,9 +33,7 @@ pub(crate) fn scale_update(update: &mut MarketDataUpdate, multiplier: f64) {
     match &mut update.payload {
         MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot)) => {
             for level in snapshot.bids.iter_mut().chain(&mut snapshot.asks) {
-                for order in &mut level.orders {
-                    order.quantity *= multiplier;
-                }
+                level.scale_quantities(multiplier);
             }
         }
         MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(update)) => {

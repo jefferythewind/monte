@@ -985,7 +985,7 @@ fn market_data_engine_processes_snapshot_packets() {
             .unwrap()
             .buy_book()
             .levels()[0]
-            .orders,
+            .orders(),
         vec![BookOrder::new("bid-1", 4.0), BookOrder::new("bid-2", 6.0)]
     );
 }

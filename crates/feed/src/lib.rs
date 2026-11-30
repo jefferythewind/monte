@@ -65,31 +65,43 @@ impl BookOrder {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// One price on one side of a book: its quantity, and the orders resting
+/// there where the venue names them.
+///
+/// An aggregate venue's level is a price and a quantity, which a book holds
+/// as just that: such a level is made, changed, and dropped many times a
+/// second at a deep book's edge, and giving it an order list cost an
+/// allocation and a free each time, and a pointer to follow for every read of
+/// its quantity. A level whose venue names its orders keeps them, and its
+/// quantity is their sum. Either way it formats, compares, and serializes as
+/// it always has, an aggregate level as one unnamed order for the whole level.
+#[derive(Clone, PartialEq)]
 pub struct FeedBookLevel {
     pub price: f64,
-    pub orders: BookOrders,
+    /// The level's quantity: its own, for an aggregate level; else the sum
+    /// of `orders`, kept in step by every change to them.
+    quantity: f64,
+    /// `None` for an aggregate level: one unnamed order for the whole level.
+    orders: Option<BookOrders>,
     /// How many orders rest at this level, as an aggregate venue that counts
     /// them reports it. `None` where the venue does not, and once the feed
     /// changes the level's quantity itself, since a trade or level update
     /// does not say how many orders it took.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_count: Option<u32>,
 }
 
 impl FeedBookLevel {
     pub fn new(price: f64, orders: impl Into<Vec<BookOrder>>) -> Self {
-        Self {
-            price,
-            orders: BookOrders::from(orders.into()),
-            order_count: None,
-        }
+        let mut level = Self::aggregate(price, 0.0);
+        level.set_orders(BookOrders::from(orders.into()));
+        level
     }
 
     pub fn aggregate(price: f64, quantity: f64) -> Self {
         Self {
             price,
-            orders: BookOrders::from([BookOrder::aggregate(quantity)]),
+            quantity,
+            orders: None,
             order_count: None,
         }
     }
@@ -100,11 +112,109 @@ impl FeedBookLevel {
     }
 
     pub fn quantity(&self) -> f64 {
-        self.orders.iter().map(|order| order.quantity).sum()
+        self.quantity
+    }
+
+    /// The orders the venue names at this level, in queue order. An
+    /// aggregate level names none.
+    pub fn orders(&self) -> &[BookOrder] {
+        self.orders.as_deref().unwrap_or(&[])
+    }
+
+    /// Multiply the level's quantity, and every order's, by `multiplier`.
+    pub fn scale_quantities(&mut self, multiplier: f64) {
+        match self.orders {
+            None => self.quantity *= multiplier,
+            Some(_) => self.edit_orders(|orders| {
+                for order in orders.iter_mut() {
+                    order.quantity *= multiplier;
+                }
+            }),
+        }
+    }
+
+    /// The level's orders as it has always listed them: an aggregate level's
+    /// is one unnamed order for the whole level.
+    fn listed_orders(&self) -> BookOrders {
+        match &self.orders {
+            Some(orders) => orders.clone(),
+            None => BookOrders::from([BookOrder::aggregate(self.quantity)]),
+        }
+    }
+
+    /// Change the level's orders through `edit`, keeping its quantity their
+    /// sum. An aggregate level is edited as its one unnamed order.
+    fn edit_orders<R>(&mut self, edit: impl FnOnce(&mut BookOrders) -> R) -> R {
+        let mut orders = match self.orders.take() {
+            Some(orders) => orders,
+            None => BookOrders::from([BookOrder::aggregate(self.quantity)]),
+        };
+        let result = edit(&mut orders);
+        self.set_orders(orders);
+        result
+    }
+
+    /// Hold `orders`, as an aggregate level when they are one unnamed order.
+    fn set_orders(&mut self, orders: BookOrders) {
+        self.quantity = orders.iter().map(|order| order.quantity).sum();
+        self.orders = match &*orders {
+            [order] if order.order_id.is_none() && order.queue_sequence.is_none() => None,
+            _ => Some(orders),
+        };
+    }
+
+    /// Make this the aggregate level `FeedBookLevel::aggregate` would build
+    /// at its price.
+    fn set_aggregate_quantity(&mut self, quantity: f64) {
+        self.quantity = quantity;
+        self.orders = None;
+        self.order_count = None;
     }
 
     fn aggregate_level(&self) -> AggregateBookLevel {
         AggregateBookLevel::new(self.price, self.quantity())
+    }
+}
+
+impl fmt::Debug for FeedBookLevel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FeedBookLevel")
+            .field("price", &self.price)
+            .field("orders", &self.listed_orders())
+            .field("order_count", &self.order_count)
+            .finish()
+    }
+}
+
+/// A level as the live stream and archives carry it: its price, its orders
+/// (one unnamed order for an aggregate level), and the order count a venue
+/// reports.
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "FeedBookLevel")]
+struct WireLevel {
+    price: f64,
+    orders: BookOrders,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    order_count: Option<u32>,
+}
+
+impl Serialize for FeedBookLevel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WireLevel {
+            price: self.price,
+            orders: self.listed_orders(),
+            order_count: self.order_count,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for FeedBookLevel {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = WireLevel::deserialize(deserializer)?;
+        let mut level = Self::aggregate(wire.price, 0.0);
+        level.set_orders(wire.orders);
+        Ok(level.with_order_count(wire.order_count))
     }
 }
 
@@ -745,14 +855,15 @@ impl Feed {
                 Side::Sell => self.sell_book.levels.levels_mut(),
             };
             if let Some(level) = levels.iter_mut().find(|l| l.price == book_update.price) {
-                if let Some(order) = level
-                    .orders
-                    .iter_mut()
-                    .find(|o| o.order_id.as_ref() == Some(&update.order_id))
-                {
-                    order.queue_sequence = Some(sequence);
-                }
-                sort_orders(&mut level.orders);
+                level.edit_orders(|orders| {
+                    if let Some(order) = orders
+                        .iter_mut()
+                        .find(|o| o.order_id.as_ref() == Some(&update.order_id))
+                    {
+                        order.queue_sequence = Some(sequence);
+                    }
+                    sort_orders(orders);
+                });
             }
         }
     }
@@ -1016,7 +1127,7 @@ impl StaleOrderRemoval {
             // what is really a level.
             let identified = levels
                 .iter()
-                .flat_map(|level| &level.orders)
+                .flat_map(|level| level.orders())
                 .filter(|order| order.order_id.is_some())
                 .count();
             let (count, noun) = match identified {
@@ -1325,7 +1436,8 @@ fn merge_duplicate_prices(levels: &mut Vec<FeedBookLevel>) {
         if earlier.price != later.price {
             return false;
         }
-        earlier.orders.append(&mut later.orders);
+        let mut later_orders = later.listed_orders();
+        earlier.edit_orders(|orders| orders.append(&mut later_orders));
         earlier.order_count = earlier
             .order_count
             .zip(later.order_count)
@@ -1371,7 +1483,7 @@ fn set_found_level_quantity(
         Ok(index) if quantity <= 0.0 => levels.remove(index).map_or(0.0, |level| level.quantity()),
         Ok(index) => {
             let before = levels[index].quantity();
-            set_aggregate_quantity(&mut levels[index], quantity);
+            levels[index].set_aggregate_quantity(quantity);
             before
         }
         Err(_) if quantity <= 0.0 => 0.0,
@@ -1379,23 +1491,6 @@ fn set_found_level_quantity(
             levels.insert(index, FeedBookLevel::aggregate(price, quantity));
             0.0
         }
-    }
-}
-
-/// Make `level` the aggregate level `FeedBookLevel::aggregate` would build at
-/// its price. A level that already is one has its quantity set where it is,
-/// which skips allocating a new order list for the most common level update.
-fn set_aggregate_quantity(level: &mut FeedBookLevel, quantity: f64) {
-    level.order_count = None;
-    // Checked before writing: writing through `BookOrders` copies a list a
-    // feed clone still shares, which the other arm would then discard.
-    let aggregate = matches!(
-        &*level.orders,
-        [order] if order.order_id.is_none() && order.queue_sequence.is_none()
-    );
-    match aggregate {
-        true => level.orders[0].quantity = quantity,
-        false => *level = FeedBookLevel::aggregate(level.price, quantity),
     }
 }
 
@@ -1422,26 +1517,22 @@ fn set_order_quantity(
 
     let remove_level = {
         let level = &mut levels[level_index];
-        level.orders.retain(|order| order.order_id.is_some());
         level.order_count = None;
-        if quantity <= 0.0 {
-            level
-                .orders
-                .retain(|order| order.order_id.as_ref() != Some(order_id));
-        } else if let Some(order) = level
-            .orders
-            .iter_mut()
-            .find(|order| order.order_id.as_ref() == Some(order_id))
-        {
-            order.quantity = quantity;
-        } else {
-            level
-                .orders
-                .push(BookOrder::new(order_id.clone(), quantity));
-        }
-
-        sort_orders(&mut level.orders);
-        level.orders.is_empty()
+        level.edit_orders(|orders| {
+            orders.retain(|order| order.order_id.is_some());
+            if quantity <= 0.0 {
+                orders.retain(|order| order.order_id.as_ref() != Some(order_id));
+            } else if let Some(order) = orders
+                .iter_mut()
+                .find(|order| order.order_id.as_ref() == Some(order_id))
+            {
+                order.quantity = quantity;
+            } else {
+                orders.push(BookOrder::new(order_id.clone(), quantity));
+            }
+            sort_orders(orders);
+            orders.is_empty()
+        })
     };
     if remove_level {
         levels.remove(level_index);
@@ -1455,6 +1546,69 @@ mod tests {
     /// A book arriving whole, which is what a snapshot carries, is brought
     /// down to the cap at once rather than waiting for its next change. The
     /// snapshot path rebuilds a feed, so it has to carry the setting over.
+    #[test]
+    fn an_aggregate_level_reads_formats_and_serializes_as_one_unnamed_order() {
+        let compact = FeedBookLevel::aggregate(100.0, 2.5);
+        // Built the way every level was before: one unnamed order.
+        let listed = FeedBookLevel::new(100.0, vec![BookOrder::aggregate(2.5)]);
+        assert_eq!(compact, listed);
+        assert_eq!(compact.quantity(), 2.5);
+        assert!(compact.orders().is_empty());
+        let wire = serde_json::to_string(&compact).unwrap();
+        assert_eq!(
+            wire,
+            r#"{"price":100.0,"orders":[{"order_id":null,"quantity":2.5,"queue_sequence":null}]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<FeedBookLevel>(&wire).unwrap(),
+            compact
+        );
+        assert_eq!(
+            format!("{compact:?}"),
+            "FeedBookLevel { price: 100.0, orders: [BookOrder { order_id: None, quantity: 2.5, \
+             queue_sequence: None }], order_count: None }"
+        );
+        let counted = compact.clone().with_order_count(Some(3));
+        assert_eq!(
+            serde_json::to_string(&counted).unwrap(),
+            r#"{"price":100.0,"orders":[{"order_id":null,"quantity":2.5,"queue_sequence":null}],"order_count":3}"#
+        );
+    }
+
+    #[test]
+    fn named_orders_keep_their_list_and_their_sum() {
+        let level = FeedBookLevel::new(
+            100.0,
+            vec![BookOrder::new("a", 1.0), BookOrder::new("b", 2.0)],
+        );
+        assert_eq!(level.quantity(), 3.0);
+        assert_eq!(level.orders().len(), 2);
+        let mut scaled = level.clone();
+        scaled.scale_quantities(10.0);
+        assert_eq!(scaled.quantity(), 30.0);
+        assert_eq!(scaled.orders()[1].quantity, 20.0);
+        let mut aggregate = FeedBookLevel::aggregate(100.0, 2.0);
+        aggregate.scale_quantities(10.0);
+        assert_eq!(aggregate, FeedBookLevel::aggregate(100.0, 20.0));
+    }
+
+    #[test]
+    fn two_aggregate_levels_at_one_price_merge_into_two_unnamed_orders() {
+        let book = BuyBook::new(vec![
+            FeedBookLevel::aggregate(100.0, 1.0),
+            FeedBookLevel::aggregate(100.0, 2.0),
+        ]);
+        let level = &book.levels()[0];
+        assert_eq!(level.quantity(), 3.0);
+        assert_eq!(
+            *level,
+            FeedBookLevel::new(
+                100.0,
+                vec![BookOrder::aggregate(1.0), BookOrder::aggregate(2.0)]
+            )
+        );
+    }
+
     #[test]
     fn setting_a_cap_trims_a_book_already_held() {
         let bids: Vec<FeedBookLevel> = (0..60)
@@ -1809,7 +1963,7 @@ mod tests {
             OrderBookUpdate::new(BookUpdate::new(2, Side::Buy, 100.0, 2.0, 5.0), "2", 3.0)
         );
         assert_eq!(
-            feed.buy_book().levels()[0].orders,
+            feed.buy_book().levels()[0].orders(),
             vec![BookOrder::new("1", 2.0), BookOrder::new("2", 3.0)]
         );
 
@@ -1819,7 +1973,7 @@ mod tests {
             0.0,
         ));
         assert_eq!(
-            feed.buy_book().levels()[0].orders,
+            feed.buy_book().levels()[0].orders(),
             vec![BookOrder::new("2", 3.0)]
         );
         assert_eq!(feed.buy_book().quantity_at(100.0), 3.0);
@@ -1830,7 +1984,7 @@ mod tests {
         );
         assert_eq!(feed.buy_book().quantity_at(100.0), 0.0);
         assert_eq!(
-            feed.buy_book().levels()[0].orders,
+            feed.buy_book().levels()[0].orders(),
             vec![BookOrder::new("2", 3.0)]
         );
         assert_eq!(feed.buy_book().levels()[0].price, 101.0);

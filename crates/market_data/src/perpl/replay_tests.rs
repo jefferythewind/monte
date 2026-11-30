@@ -376,7 +376,7 @@ fn snapshot_and_deltas_keep_venue_queue_order() {
         feed.buy_book()
             .best()
             .unwrap()
-            .orders
+            .orders()
             .iter()
             .map(|order| order.order_id.as_ref().unwrap().to_string())
             .collect::<Vec<_>>()

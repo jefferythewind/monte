@@ -1081,7 +1081,7 @@ mod tests {
                 .levels()
                 .iter()
                 .flat_map(|level| {
-                    level.orders.iter().map(|order| {
+                    level.orders().iter().map(|order| {
                         (
                             order.order_id.as_ref().unwrap().to_string(),
                             (order.quantity * 1e5).round() / 1e5,

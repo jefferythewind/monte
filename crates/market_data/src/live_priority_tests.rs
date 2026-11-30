@@ -45,7 +45,7 @@ fn perpl_snapshot_and_priority_survive_live_transport() {
             feed.apply_order_book_update(u);
         }
     }
-    let orders = &feed.buy_book().best().unwrap().orders;
+    let orders = feed.buy_book().best().unwrap().orders();
     assert_eq!(
         orders
             .iter()

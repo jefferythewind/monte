@@ -659,7 +659,7 @@ impl OrderBookExchangeSimulator {
     fn insert_snapshot_levels(&mut self, side: Side, levels: &[FeedBookLevel]) {
         for level in levels {
             let key = LevelKey::new(side, level.price);
-            for order in &level.orders {
+            for order in level.orders() {
                 self.insert_snapshot_order(key, order);
             }
         }
