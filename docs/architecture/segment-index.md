@@ -80,8 +80,8 @@ every market it records, kept in its own trees:
   stats table has no colo column, so only one colo's job loads it.
 - The Data Dashboard shows the colo the page's `?colo=` names, else
   `DATA_DASHBOARD_COLO`, else `fal`.
-- `scripts/market_data/colo_migration.py` moved the archive from before
-  colos (`market-data/v1/` at the bucket root) into `fal`.
+- The archive from before colos (`market-data/v1/` at the bucket root) was
+  moved into `fal`.
 
 ## Components
 

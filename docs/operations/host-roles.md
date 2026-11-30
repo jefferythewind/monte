@@ -150,9 +150,6 @@ store, and research fetches every colo from there.
    `RemoteHistoricalResearchConfig.from_deployment_files(..., colo=...)`
    can fetch it.
 
-A host that already recorded before it had a colo moves into its tree with
-[Moving a host into its colo](deployment.md#moving-a-host-into-its-colo).
-
 ## Research Hosts
 
 Set up with a `research-host.json` in the host's folder

@@ -21,7 +21,6 @@ turns a host's configs into a plan it prints, or runs with `--execute`.
   - [Pull and rebuild](#pull-and-rebuild)
   - [Build on another host](#build-on-another-host)
   - [Running commit](#running-commit)
-  - [Moving a host into its colo](#moving-a-host-into-its-colo)
 - [Reference](#reference)
   - [Services config](#services-config)
   - [Recorded instruments](#recorded-instruments)
@@ -329,51 +328,6 @@ executable it started from.
 ```sh
 journalctl -u algo-mm-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
 ```
-
-### Moving a host into its colo
-
-Before colos, a host kept its data directly under `/data/market_data` and
-`/data/algo-mm-catalog`, and uploaded to `market-data/v1/` and `catalog/v1/`
-at the bucket root. `scripts/market_data/colo_migration.py` moves it into its
-colo's trees. Every step is a dry run until given `--apply`; read its output
-first. Commands run as `algo` from `/srv/algo-mm` with `PYTHONPATH=src`, the
-env file loaded (`MARKET_DATA_SEGMENTS_DATABASE_URL`, `RCLONE_CONFIG`).
-
-Ahead of the cutover, with everything still running on the old code:
-
-1. `colo_migration.py add-column --apply`: the index gains `colo`,
-   defaulting to `fal`, so the old code keeps inserting rows.
-2. `colo_migration.py copy-objects --remote hetzner:algo-trading --colo fal --apply`:
-   the bulk server-side copy. Try it on one small venue first by hand
-   (`rclone copy hetzner:algo-trading/market-data/v1/crystal hetzner:algo-trading/fal/market-data/v1/crystal`)
-   to confirm the copy stays server side.
-
-The cutover, which stops recording for a few minutes:
-
-1. Stop the recorders and the segment compactor. Let spool ingestion run
-   once more so every event is registered, then stop the timers:
-   `algo-mm-spool-ingest`, `algo-mm-catalog-upload`,
-   `algo-mm-manifest-export`, and the stats job.
-2. Run `copy-objects` again for the objects uploaded since the bulk copy.
-3. `colo_migration.py rewrite-index --colo fal --apply`.
-4. `colo_migration.py move-local --colo fal --root /data/market_data --spool /data/algo-mm-segment-spool --spool /data/algo-mm-compaction-spool --apply`,
-   then the same with `--root /data/algo-mm-catalog`.
-5. In `/etc/algo-mm/algo-mm.env`, set `MARKET_DATA_ROOT=/data/market_data/fal`
-   and `ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal`. Units load that
-   file with `EnvironmentFile=`, which overrides their own roots, and the
-   helper never rewrites it; install refuses until it matches.
-6. Add `"colo": "fal"` to `production-services.json`, remove
-   `data_prefix` and `catalog_prefix`, regenerate and install, and start
-   everything again. Live-only venues show a gap for the stopped minutes;
-   on-chain recorders re-fetch it.
-
-After every host runs the new code: `colo_migration.py drop-default --apply`,
-then, once the Data Dashboard and a research fetch read from `fal/`,
-`colo_migration.py delete-old-objects --remote hetzner:algo-trading --colo fal --apply`.
-
-A host recording a new colo (Tokyo) starts with `"colo": "tok"`; move its
-existing local tree with `move-local --colo tok` before starting it, then
-register what it already recorded with `metadata_db.py upsert-local --colo tok`.
 
 ## Reference
 
