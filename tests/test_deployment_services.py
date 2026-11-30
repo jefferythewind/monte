@@ -1366,7 +1366,9 @@ class CpuIsolationTests(unittest.TestCase):
             "CPU 7 is given to more than one",
         )
         expect(errors_for({"cpu_count": 8, "isolated_cpus": [7]}, 6), "CPU 6 is not in")
-        expect(errors_for({"cpu_count": 8, "isolated_cpus": [6, 7]}, 7), "CPU 6 has no busy")
+        # An isolated core may have no owner: a spinning thread's SMT
+        # sibling is kept idle that way.
+        self.assertEqual(errors_for({"cpu_count": 8, "isolated_cpus": [6, 7]}, 7), [])
         expect(errors_for({"cpu_count": 8, "isolated_cpus": [8]}, 8), "not below cpu_count 8")
         expect(errors_for({"cpu_count": 1, "isolated_cpus": [0]}, 0), "no shared CPU")
         expect(errors_for(None, 7), "need cpu_isolation.isolated_cpus")

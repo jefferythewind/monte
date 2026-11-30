@@ -184,11 +184,8 @@ def errors(config: "DeploymentConfig") -> list[str]:
     for cpu, names in sorted(by_cpu.items()):
         if len(names) > 1:
             found.append(f"CPU {cpu} is given to more than one: {', '.join(names)}")
-    for cpu in sorted(isolated - set(by_cpu)):
-        found.append(
-            f"cpu_isolation: CPU {cpu} has no busy-polling recorder or strategy, "
-            "so it would sit idle; remove it from isolated_cpus"
-        )
+    # An isolated core with no owner sits idle, which is what a spinning
+    # thread's SMT sibling should do.
     return found
 
 
