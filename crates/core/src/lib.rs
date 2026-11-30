@@ -56,15 +56,74 @@ fn keep_id(value: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Borrowed(value)
 }
 
+/// A new allocation for every id: for kinds with no bound on how many a
+/// process makes, such as order ids.
+fn allocated_id(value: &str) -> Arc<str> {
+    Arc::from(value)
+}
+
+/// The one allocation every equal id of a bounded kind shares, so comparing
+/// two of them usually stops at their pointers. Each distinct value is kept
+/// for the life of the process, which is why only kinds a process makes a
+/// handful of (instruments, feeds, signals) are interned.
+fn interned_id(value: &str) -> Arc<str> {
+    use std::collections::HashSet;
+    use std::sync::{OnceLock, RwLock};
+    static IDS: OnceLock<RwLock<HashSet<Arc<str>>>> = OnceLock::new();
+    let ids = IDS.get_or_init(Default::default);
+    if let Some(id) = ids.read().unwrap().get(value) {
+        return Arc::clone(id);
+    }
+    let mut ids = ids.write().unwrap();
+    if let Some(id) = ids.get(value) {
+        return Arc::clone(id);
+    }
+    let id: Arc<str> = Arc::from(value);
+    ids.insert(Arc::clone(&id));
+    id
+}
+
 macro_rules! id_type {
-    ($name:ident) => {
-        id_type!($name, keep_id);
+    ($name:ident, $store:path) => {
+        id_type!($name, keep_id, $store);
     };
-    ($name:ident, $normalize:path) => {
+    ($name:ident, $normalize:path, $store:path) => {
         /// Shared, so cloning one copies a pointer: books and signal
-        /// snapshots clone ids on every update.
-        #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        /// snapshots clone ids on every update. Equality and order are the
+        /// string's; two ids on one allocation are equal without reading it.
+        #[derive(Clone, Debug)]
         pub struct $name(Arc<str>);
+
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+            }
+        }
+
+        impl Eq for $name {}
+
+        impl PartialOrd for $name {
+            fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+
+        impl Ord for $name {
+            fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+                if Arc::ptr_eq(&self.0, &other.0) {
+                    return std::cmp::Ordering::Equal;
+                }
+                self.0.cmp(&other.0)
+            }
+        }
+
+        /// The string's hash, as equality is the string's: an id on its own
+        /// allocation must hash as an interned one does.
+        impl std::hash::Hash for $name {
+            fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+                self.0.hash(state)
+            }
+        }
 
         impl $name {
             pub fn new(value: impl Into<String>) -> Self {
@@ -78,16 +137,13 @@ macro_rules! id_type {
 
         impl From<String> for $name {
             fn from(value: String) -> Self {
-                match $normalize(&value) {
-                    std::borrow::Cow::Borrowed(_) => Self(Arc::from(value)),
-                    std::borrow::Cow::Owned(renamed) => Self(Arc::from(renamed)),
-                }
+                Self::from(value.as_str())
             }
         }
 
         impl From<&str> for $name {
             fn from(value: &str) -> Self {
-                Self(Arc::from($normalize(value).as_ref()))
+                Self($store($normalize(value).as_ref()))
             }
         }
 
@@ -111,15 +167,15 @@ macro_rules! id_type {
     };
 }
 
-id_type!(ExchangeId);
-id_type!(InstrumentId, canonical_id);
-id_type!(FeedId, canonical_id);
-id_type!(SignalId);
-id_type!(ActorId);
-id_type!(StrategyId);
-id_type!(OrderId);
-id_type!(InternalOrderId);
-id_type!(VenueOrderId);
+id_type!(ExchangeId, interned_id);
+id_type!(InstrumentId, canonical_id, interned_id);
+id_type!(FeedId, canonical_id, interned_id);
+id_type!(SignalId, interned_id);
+id_type!(ActorId, interned_id);
+id_type!(StrategyId, interned_id);
+id_type!(OrderId, allocated_id);
+id_type!(InternalOrderId, allocated_id);
+id_type!(VenueOrderId, allocated_id);
 
 /// Event timestamp in nanoseconds since the Unix epoch.
 pub type Timestamp = u64;
@@ -353,5 +409,54 @@ mod lifecycle_timestamp_tests {
         assert_eq!(response.answer_observed_ts, Some(11));
         let written = serde_json::to_string(&action).unwrap();
         assert!(written.contains("\"send_start_ts\":7"), "{written}");
+    }
+}
+
+#[cfg(test)]
+mod id_tests {
+    use super::*;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    fn hash_of(id: &impl Hash) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        id.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    #[test]
+    fn equal_instrument_ids_share_one_allocation_however_they_are_made() {
+        let parsed: InstrumentId = serde_json::from_str("\"PERPL.BTCAUSDP\"").unwrap();
+        let from_string = InstrumentId::from(String::from("PERPL.BTCAUSDP"));
+        let from_str = InstrumentId::from("PERPL.BTCAUSDP");
+        assert!(Arc::ptr_eq(&parsed.0, &from_string.0));
+        assert!(Arc::ptr_eq(&parsed.0, &from_str.0));
+        // A renamed venue's old name lands on the current name's allocation.
+        assert!(Arc::ptr_eq(
+            &InstrumentId::from("KURU.MONUSDC").0,
+            &InstrumentId::from("KURU1.MONUSDC").0
+        ));
+    }
+
+    #[test]
+    fn order_ids_are_not_kept_for_the_life_of_the_process() {
+        let first = OrderId::from("order-1");
+        let second = OrderId::from("order-1");
+        assert!(!Arc::ptr_eq(&first.0, &second.0));
+        assert_eq!(first, second);
+        assert_eq!(first.cmp(&second), std::cmp::Ordering::Equal);
+        assert_eq!(hash_of(&first), hash_of(&second));
+    }
+
+    #[test]
+    fn ids_compare_and_hash_as_their_strings() {
+        let btc = InstrumentId::from("BINANCE.BTCUSDTP");
+        let eth = InstrumentId::from("BINANCE.ETHUSDTP");
+        assert!(btc < eth);
+        assert_ne!(btc, eth);
+        assert_eq!(hash_of(&btc), hash_of(&"BINANCE.BTCUSDTP".to_owned().as_str()));
+        let mut sorted = vec![eth.clone(), btc.clone()];
+        sorted.sort();
+        assert_eq!(sorted, [btc, eth]);
     }
 }
