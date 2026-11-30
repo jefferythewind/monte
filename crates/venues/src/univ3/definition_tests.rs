@@ -1,0 +1,147 @@
+use super::*;
+use crate::clmm::MONAD_CHAIN_ID;
+use crate::evm::abi::Word;
+use crate::evm::hex::parse_address;
+use crate::evm::market_definition::testing::RecordedViews;
+use crate::univ3::MONAD_FACTORY;
+
+/// WMON/USDC 0.3% on Uniswap v3, Monad mainnet.
+const MON_USDC_POOL: &str = "0x659bd0bc4167ba25c62e05656f78043e7ed4a9da";
+const WMON: &str = "0x3bd359c1119da7da1d913d1c4d2b7c461115433a";
+const USDC: &str = "0x754704bc059f8c67012fed69bc8a327a5aafb603";
+/// PancakeSwap's v3 factory, a fork with its own pools.
+const OTHER_FACTORY: &str = "0x0bfbcf9fa4f9c56b0f40a671ad40e0805a091865";
+
+fn word(address: &str) -> String {
+    format!("0x{:0>64}", address.trim_start_matches("0x"))
+}
+
+const USDC_SYMBOL: &str = "0x\
+    0000000000000000000000000000000000000000000000000000000000000020\
+    0000000000000000000000000000000000000000000000000000000000000004\
+    5553444300000000000000000000000000000000000000000000000000000000";
+const WMON_SYMBOL: &str = "0x\
+    0000000000000000000000000000000000000000000000000000000000000020\
+    0000000000000000000000000000000000000000000000000000000000000004\
+    574d4f4e00000000000000000000000000000000000000000000000000000000";
+const SIX: &str = "0x0000000000000000000000000000000000000000000000000000000000000006";
+const EIGHTEEN: &str = "0x0000000000000000000000000000000000000000000000000000000000000012";
+const FEE: &str = "0x0000000000000000000000000000000000000000000000000000000000000bb8";
+const SPACING: &str = "0x000000000000000000000000000000000000000000000000000000000000003c";
+
+/// The pool's views as mainnet answers them, deployed by `deployer`, and the
+/// factory listing `listed` for its tokens and fee.
+fn recorded(deployer: &str, listed: &str) -> RecordedViews {
+    let none: &[Word] = &[];
+    let get_pool = [
+        address_word(&parse_address(WMON).unwrap()),
+        address_word(&parse_address(USDC).unwrap()),
+        uint_word(3000),
+    ];
+    let deployer = word(deployer);
+    let wmon = word(WMON);
+    let usdc = word(USDC);
+    let listed = word(listed);
+    RecordedViews::new(&[
+        (MON_USDC_POOL, "factory()", none, deployer.as_str()),
+        (MON_USDC_POOL, "token0()", none, wmon.as_str()),
+        (MON_USDC_POOL, "token1()", none, usdc.as_str()),
+        (MON_USDC_POOL, "fee()", none, FEE),
+        (MON_USDC_POOL, "tickSpacing()", none, SPACING),
+        (
+            MONAD_FACTORY,
+            "getPool(address,address,uint24)",
+            &get_pool,
+            listed.as_str(),
+        ),
+        (WMON, "symbol()", none, WMON_SYMBOL),
+        (WMON, "decimals()", none, EIGHTEEN),
+        (USDC, "symbol()", none, USDC_SYMBOL),
+        (USDC, "decimals()", none, SIX),
+    ])
+}
+
+fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+/// Every pool recorded so far keeps its name. WMON/USDC 0.3% was the first.
+#[test]
+fn recorded_pools_keep_their_names() {
+    let definition = block_on(fetch_definition(
+        &recorded(MONAD_FACTORY, MON_USDC_POOL),
+        MONAD_CHAIN_ID,
+        MONAD_FACTORY,
+        MON_USDC_POOL,
+    ))
+    .unwrap();
+    assert_eq!(definition.instrument, "UNIV3.143.MONUSDC_3000");
+    assert_eq!(definition.symbol(), "143.MONUSDC_3000");
+    assert_eq!(definition.pool_address, MON_USDC_POOL);
+    assert_eq!(definition.factory, MONAD_FACTORY);
+    assert_eq!(
+        (definition.base.as_str(), definition.quote.as_str()),
+        ("MON", "USDC")
+    );
+    assert_eq!(
+        (
+            definition.base_token.as_str(),
+            definition.quote_token.as_str()
+        ),
+        (WMON, USDC)
+    );
+    assert_eq!(
+        (definition.base_decimals, definition.quote_decimals),
+        (18, 6)
+    );
+    assert_eq!((definition.fee, definition.tick_spacing), (3000, 60));
+    assert_eq!(definition.chain_id, 143);
+    let json = serde_json::to_string(&definition).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MarketDefinition>(&json).unwrap(),
+        definition
+    );
+}
+
+/// A fork's pool reports its own factory, and is refused.
+#[test]
+fn a_pool_from_another_factory_is_refused() {
+    let error = block_on(fetch_definition(
+        &recorded(OTHER_FACTORY, MON_USDC_POOL),
+        MONAD_CHAIN_ID,
+        MONAD_FACTORY,
+        MON_USDC_POOL,
+    ))
+    .unwrap_err();
+    assert!(error.contains("not Uniswap's factory"), "{error}");
+}
+
+/// A contract claiming Uniswap's factory that the factory does not list is
+/// no pool of it.
+#[test]
+fn a_pool_the_factory_does_not_list_is_refused() {
+    let error = block_on(fetch_definition(
+        &recorded(MONAD_FACTORY, "0x1111111111111111111111111111111111111111"),
+        MONAD_CHAIN_ID,
+        MONAD_FACTORY,
+        MON_USDC_POOL,
+    ))
+    .unwrap_err();
+    assert!(error.contains("lists"), "{error}");
+}
+
+#[test]
+fn an_address_that_is_no_pool_is_refused() {
+    let error = block_on(fetch_definition(
+        &RecordedViews::new(&[]),
+        MONAD_CHAIN_ID,
+        MONAD_FACTORY,
+        MON_USDC_POOL,
+    ))
+    .unwrap_err();
+    assert!(error.contains("not a UNIV3 pool"), "{error}");
+}

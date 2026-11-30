@@ -1,0 +1,198 @@
+//! Uniswap v3 market definitions: what a pool trades, read from the pool and
+//! its tokens, and the instrument ID every installation gives it.
+//!
+//! A host names a pool by its address. The pool reports its factory, tokens,
+//! fee, and tick spacing; the factory must be Uniswap's and must list the
+//! pool under those tokens and that fee, so a fork's pool listed by mistake
+//! is refused rather than recorded as Uniswap's.
+//!
+//! The naming rule is `crate::clmm`'s, shared with Uniswap v4:
+//! `UNIV3.<chain ID>.<BASE><QUOTE>_<fee>`, so the WMON/USDC pool charging
+//! 0.3% on Monad is `UNIV3.143.MONUSDC_3000`.
+
+use crate::clmm::pair_name;
+use crate::evm::abi::{address_word, uint_word};
+use crate::evm::hex::{address_hex, parse_contract_address};
+use crate::evm::market_definition::{
+    MarketKind, Token, ViewCall, fetch_token, view, word_address, word_u128,
+};
+use serde::{Deserialize, Serialize};
+
+/// The instrument ID prefix.
+pub const VENUE: &str = "UNIV3";
+/// Bumped when [`MarketDefinition`] changes shape.
+pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+
+/// Everything needed to read one pool's recording, as it was when the pool
+/// was resolved. Recorders write it into each segment's header.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketDefinition {
+    pub schema_version: u32,
+    /// `UNIV3.<symbol>`.
+    pub instrument: String,
+    /// The chain's EIP-155 ID: `143` for Monad.
+    pub chain_id: u64,
+    /// The factory that deployed the pool, lowercase hex.
+    pub factory: String,
+    /// The pool, lowercase hex.
+    pub pool_address: String,
+    pub kind: MarketKind,
+    /// `token0`'s symbol, or `MON` for WMON.
+    pub base: String,
+    pub base_token: String,
+    /// `token1`'s symbol.
+    pub quote: String,
+    pub quote_token: String,
+    pub base_decimals: u32,
+    pub quote_decimals: u32,
+    /// The pool's fee, in pips.
+    pub fee: u32,
+    /// Liquidity can start or end only on ticks that are multiples of this.
+    pub tick_spacing: i32,
+}
+
+impl MarketDefinition {
+    /// The part of the instrument ID after the dot.
+    pub fn symbol(&self) -> &str {
+        crate::market_rest::instrument_symbol(&self.instrument)
+    }
+}
+
+/// What a pool reports about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainPool {
+    pub factory: String,
+    pub token0: Token,
+    pub token1: Token,
+    pub fee: u32,
+    pub tick_spacing: i32,
+}
+
+/// The definition of the pool at `pool_address` on chain `chain_id`, which
+/// `factory` lists under what `chain` reports.
+pub fn resolve(
+    chain_id: u64,
+    factory: &str,
+    pool_address: &str,
+    chain: &ChainPool,
+) -> Result<MarketDefinition, String> {
+    let pool = address_hex(
+        &parse_contract_address(pool_address)
+            .map_err(|error| format!("UNIV3 pool address {pool_address:?}: {error}"))?,
+    );
+    if !chain.factory.eq_ignore_ascii_case(factory) {
+        return Err(format!(
+            "UNIV3 pool {pool} was deployed by {}, not Uniswap's factory {factory}",
+            chain.factory
+        ));
+    }
+    if chain.tick_spacing <= 0 || chain.fee >= 1_000_000 {
+        return Err(format!(
+            "UNIV3 pool {pool} has fee {} and tick spacing {}",
+            chain.fee, chain.tick_spacing
+        ));
+    }
+    let name = pair_name(
+        VENUE,
+        chain_id,
+        &pool,
+        &chain.token0,
+        &chain.token1,
+        chain.fee,
+    )?;
+    Ok(MarketDefinition {
+        schema_version: DEFINITION_SCHEMA_VERSION,
+        instrument: name.instrument,
+        chain_id,
+        factory: factory.to_ascii_lowercase(),
+        pool_address: pool,
+        kind: MarketKind::Spot,
+        base: name.base,
+        base_token: chain.token0.address.clone(),
+        quote: name.quote,
+        quote_token: chain.token1.address.clone(),
+        base_decimals: chain.token0.decimals,
+        quote_decimals: chain.token1.decimals,
+        fee: chain.fee,
+        tick_spacing: chain.tick_spacing,
+    })
+}
+
+/// Read what the pool at `pool_address` reports, and check `factory` lists
+/// it: `getPool(token0, token1, fee)` must name this pool. An address that
+/// is no pool answers with nothing, which is refused.
+pub async fn fetch_chain_pool(
+    call: &impl ViewCall,
+    factory: &str,
+    pool_address: &str,
+) -> Result<ChainPool, String> {
+    let pool = parse_contract_address(pool_address)
+        .map_err(|error| format!("UNIV3 pool address {pool_address:?}: {error}"))?;
+    let to = address_hex(&pool);
+    let address = |signature: &'static str| {
+        let to = to.clone();
+        async move {
+            word_address(&view(call, &to, signature, &[]).await?, 0, signature)
+                .map_err(|_| format!("{to} is not a UNIV3 pool: {signature} answers nothing"))
+        }
+    };
+    let deployer = address("factory()").await?;
+    let token0 = address("token0()").await?;
+    let token1 = address("token1()").await?;
+    let fee = word_u128(&view(call, &to, "fee()", &[]).await?, 0, "fee()")?;
+    let spacing = view(call, &to, "tickSpacing()", &[]).await?;
+    let tick_spacing = spacing
+        .get(28..32)
+        .filter(|_| spacing.len() == 32)
+        .map(|bytes| i32::from_be_bytes(bytes.try_into().unwrap()))
+        .ok_or_else(|| format!("tickSpacing() on {to} is not an int24"))?;
+    let fee = u32::try_from(fee).map_err(|_| format!("fee() on {to} is {fee}"))?;
+    let listed = word_address(
+        &view(
+            call,
+            factory,
+            "getPool(address,address,uint24)",
+            &[
+                address_word(&token0),
+                address_word(&token1),
+                uint_word(u128::from(fee)),
+            ],
+        )
+        .await?,
+        0,
+        "getPool",
+    )?;
+    if listed != pool && address_hex(&deployer).eq_ignore_ascii_case(factory) {
+        return Err(format!(
+            "UNIV3 factory {factory} lists {} for this pool's tokens and fee, not {to}",
+            address_hex(&listed)
+        ));
+    }
+    Ok(ChainPool {
+        factory: address_hex(&deployer),
+        token0: fetch_token(call, token0).await?,
+        token1: fetch_token(call, token1).await?,
+        fee,
+        tick_spacing,
+    })
+}
+
+/// Look the pool at `pool_address` on chain `chain_id` up and resolve it.
+pub async fn fetch_definition(
+    call: &impl ViewCall,
+    chain_id: u64,
+    factory: &str,
+    pool_address: &str,
+) -> Result<MarketDefinition, String> {
+    resolve(
+        chain_id,
+        factory,
+        pool_address,
+        &fetch_chain_pool(call, factory, pool_address).await?,
+    )
+}
+
+#[cfg(test)]
+#[path = "definition_tests.rs"]
+mod tests;

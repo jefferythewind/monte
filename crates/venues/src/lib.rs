@@ -1,5 +1,6 @@
 pub mod binance;
 pub mod bybit;
+pub mod clmm;
 pub mod coinbase;
 pub mod crystal;
 pub mod databento;
@@ -18,6 +19,8 @@ pub mod perpl;
 mod resting_at_startup;
 pub mod strategy_key;
 mod units;
+pub mod univ3;
+pub mod univ4;
 pub mod wallet_balances;
 mod worker;
 
