@@ -9,10 +9,12 @@ use std::ops::{Bound, RangeBounds};
 use std::sync::Arc;
 
 mod book_orders;
+mod curve;
 mod level_batch;
 mod side_levels;
 mod stale_orders;
 pub use book_orders::BookOrders;
+pub use curve::{BookCurves, CurveRange, CurveTable, LevelCurve};
 pub use stale_orders::{OrderKeyedBook, remove_orders_crossed_by};
 
 use level_batch::ListedOrder;
@@ -227,13 +229,22 @@ impl From<AggregateBookLevel> for FeedBookLevel {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuyBook {
     levels: SideLevels,
+    /// The curve range of each level drawn from an AMM pool; empty for every
+    /// other venue's book.
+    curves: CurveTable,
 }
 
 impl BuyBook {
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
         Self {
             levels: SideLevels::new(sorted_levels(levels.into(), Side::Buy)),
+            curves: CurveTable::default(),
         }
+    }
+
+    /// The curve range of each level drawn from an AMM pool, by level price.
+    pub fn curves(&self) -> &CurveTable {
+        &self.curves
     }
 
     /// The side's levels, best first.
@@ -249,8 +260,22 @@ impl BuyBook {
         quantity_at(self.levels.levels(), Side::Buy, price)
     }
 
+    /// Set the level at `price` to `quantity`, as an ordinary level: any
+    /// curve range it had no longer describes it.
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
+        self.set_level(price, quantity, None)
+    }
+
+    /// Set the level at `price` to `quantity`, covering `curve` when it is
+    /// drawn from an AMM pool.
+    pub fn set_level(
+        &mut self,
+        price: f64,
+        quantity: f64,
+        curve: Option<CurveRange>,
+    ) -> (f64, f64) {
         let before = set_level_quantity(self.levels.levels_mut(), Side::Buy, price, quantity);
+        self.curves.set(price, quantity, curve);
         (before, quantity.max(0.0))
     }
 
@@ -289,13 +314,22 @@ impl BuyBook {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SellBook {
     levels: SideLevels,
+    /// The curve range of each level drawn from an AMM pool; empty for every
+    /// other venue's book.
+    curves: CurveTable,
 }
 
 impl SellBook {
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
         Self {
             levels: SideLevels::new(sorted_levels(levels.into(), Side::Sell)),
+            curves: CurveTable::default(),
         }
+    }
+
+    /// The curve range of each level drawn from an AMM pool, by level price.
+    pub fn curves(&self) -> &CurveTable {
+        &self.curves
     }
 
     /// The side's levels, best first.
@@ -311,8 +345,22 @@ impl SellBook {
         quantity_at(self.levels.levels(), Side::Sell, price)
     }
 
+    /// Set the level at `price` to `quantity`, as an ordinary level: any
+    /// curve range it had no longer describes it.
     pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
+        self.set_level(price, quantity, None)
+    }
+
+    /// Set the level at `price` to `quantity`, covering `curve` when it is
+    /// drawn from an AMM pool.
+    pub fn set_level(
+        &mut self,
+        price: f64,
+        quantity: f64,
+        curve: Option<CurveRange>,
+    ) -> (f64, f64) {
         let before = set_level_quantity(self.levels.levels_mut(), Side::Sell, price, quantity);
+        self.curves.set(price, quantity, curve);
         (before, quantity.max(0.0))
     }
 
@@ -490,6 +538,16 @@ impl Feed {
         }
     }
 
+    /// Give each side the curve ranges a book snapshot lists for its
+    /// levels, for a book drawn from an AMM pool.
+    pub fn with_curves(mut self, curves: Option<&BookCurves>) -> Self {
+        if let Some(curves) = curves {
+            self.buy_book.curves = CurveTable::from_levels(&curves.bids);
+            self.sell_book.curves = CurveTable::from_levels(&curves.asks);
+        }
+        self
+    }
+
     pub fn with_subscriptions(mut self, subscriptions: FeedSubscriptions) -> Self {
         self.subscriptions = subscriptions;
         self
@@ -578,6 +636,7 @@ impl Feed {
             qty_after,
             level: None,
             blockchain_attrs: None,
+            curve: None,
         }
     }
 
@@ -615,11 +674,11 @@ impl Feed {
         match update.side {
             Side::Buy => {
                 self.buy_book
-                    .set_level_quantity(update.price, update.qty_after);
+                    .set_level(update.price, update.qty_after, update.curve);
             }
             Side::Sell => {
                 self.sell_book
-                    .set_level_quantity(update.price, update.qty_after);
+                    .set_level(update.price, update.qty_after, update.curve);
             }
         }
     }
@@ -655,10 +714,16 @@ impl Feed {
         }
         for side in [Side::Buy, Side::Sell] {
             let changes = update.updates.iter().filter(|change| change.side == side);
-            let levels = match side {
-                Side::Buy => &mut self.buy_book.levels,
-                Side::Sell => &mut self.sell_book.levels,
+            let (levels, curves) = match side {
+                Side::Buy => (&mut self.buy_book.levels, &mut self.buy_book.curves),
+                Side::Sell => (&mut self.sell_book.levels, &mut self.sell_book.curves),
             };
+            // Ranges ride beside the levels. An unordered side already set
+            // each change's range as it applied it; setting it again changes
+            // nothing.
+            for change in changes.clone() {
+                curves.set(change.price, change.qty_after, change.curve);
+            }
             match listed[level_batch::side_index(side)] {
                 // Reaching for the levels drops the side's aggregate, so a
                 // side the batch leaves alone is not reached for.
@@ -1186,6 +1251,11 @@ pub struct BookUpdate {
     /// update paired with a full snapshot).
     pub level: Option<usize>,
     pub blockchain_attrs: Option<BlockchainAttrs>,
+    /// The curve range the level covers after the update, for a level drawn
+    /// from an AMM pool; see [`CurveRange`]. Absent for every other venue,
+    /// and in envelopes from before it existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<CurveRange>,
 }
 
 impl BookUpdate {
@@ -1204,7 +1274,13 @@ impl BookUpdate {
             qty_after,
             level: None,
             blockchain_attrs: None,
+            curve: None,
         }
+    }
+
+    pub fn with_curve(mut self, curve: Option<CurveRange>) -> Self {
+        self.curve = curve;
+        self
     }
 
     pub fn with_level(mut self, level: usize) -> Self {
