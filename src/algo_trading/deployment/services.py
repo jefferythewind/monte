@@ -32,7 +32,8 @@ from .cpu_weights import (
     cpu_weight_line,
     write_cpu_weight_dropins,
 )
-from . import segment_compaction
+from . import cpu_isolation, segment_compaction
+from .cpu_isolation import CpuIsolation
 from .segment_compaction import SegmentCompaction
 from .spool_ingest import generate_spool_ingest
 from algo_trading._config import optional_str as _optional_str
@@ -68,6 +69,8 @@ class RecorderService:
     # Recorded instruments: instrument IDs, or native-ID objects for a
     # recorder that resolves its own markets. Never empty once parsed.
     instruments: tuple[Any, ...] = ()
+    # The isolated core its feed thread busy polls on: see `cpu_isolation`.
+    busy_poll_cpu: int | None = None
 
     @property
     def unit_name(self) -> str:
@@ -130,6 +133,7 @@ class DeploymentConfig:
     market_stats_job: MarketStatsJob = MarketStatsJob()
     viewer_service: ViewerService = ViewerService()
     segment_compaction: SegmentCompaction = SegmentCompaction()
+    cpu_isolation: CpuIsolation = CpuIsolation()
 
     @property
     def market_data_root(self) -> str:
@@ -200,6 +204,7 @@ class DeploymentConfig:
             ),
             market_stats_job=market_stats_job_from_dict(data.get("market_stats_job")),
             segment_compaction=SegmentCompaction.from_dict(data.get("segment_compaction")),
+            cpu_isolation=CpuIsolation.from_dict(data.get("cpu_isolation")),
             viewer_service=_viewer_service_from_dict(data.get("viewer_service")),
         )
 
@@ -261,6 +266,7 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
     )
 
     written.extend(write_cpu_weight_dropins(systemd_dir))
+    written.extend(cpu_isolation.write_dropins(config, systemd_dir))
     written.extend(segment_compaction.write_compactor_unit(config, systemd_dir))
 
     if config.viewer_service.enabled:
@@ -309,6 +315,7 @@ def validate_deployment(
         errors.append("rclone_config_path must be absolute when set")
     errors.extend(market_stats_job_errors(config))
     errors.extend(segment_compaction.errors(config))
+    errors.extend(cpu_isolation.errors(config))
 
     if config.viewer_service.enabled:
         viewer = config.viewer_service
@@ -389,6 +396,7 @@ def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
     )
     for key, value in sorted((service.extra_env or {}).items()):
         lines.append(f"Environment={key}={value}")
+    lines.extend(cpu_isolation.recorder_lines(config, service))
     lines.extend(
         [
             f"ExecStart={config.repo_path}/target/release/{service.binary}",
@@ -792,6 +800,7 @@ def _recorder_service_from_dict(data: JsonObject) -> RecorderService:
         binary=binary,
         extra_env={str(key): str(value) for key, value in (extra_env or {}).items()},
         instruments=parse_instruments(name, binary, data.get("instruments")),
+        busy_poll_cpu=cpu_isolation.parse_busy_poll_cpu(name, data.get("busy_poll_cpu")),
     )
 
 

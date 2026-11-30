@@ -259,6 +259,54 @@ class DeploymentHostsTests(unittest.TestCase):
         )
         self.assertNotIn("algo-mm-segment-compactor", install_command(False))
 
+    def test_install_checks_the_host_cpus_then_isolates_them_before_reloading(self) -> None:
+        def install_command(isolation) -> str:
+            recorder = {
+                "name": "binance-perp",
+                "binary": "binance_recorder",
+                "extra_env": {"BINANCE_CATEGORY": "perp"},
+                "instruments": [{"category": "perp", "symbol": "BTCUSDT"}],
+            }
+            data = {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [recorder]}
+            if isolation is not None:
+                recorder["busy_poll_cpu"] = 7
+                data["cpu_isolation"] = isolation
+            plan = build_host_deploy_plan(
+                host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
+                services_config=DeploymentConfig.from_dict(data),
+                services_config_path="production-services.json",
+            )
+            return next(
+                action.argv[-1]
+                for action in plan.actions
+                if action.description == "install systemd services"
+            )
+
+        install = install_command(
+            {
+                "cpu_count": 8,
+                "isolated_cpus": [6, 7],
+                "strategies": {"algo-mm-strategy-example-00001.service": 6},
+            }
+        )
+        check = '[ "$(nproc --all)" = 8 ]'
+        self.assertIn(check, install)
+        self.assertLess(install.index(check), install.index("install -d -m 0755 /opt/algo-mm/bin"))
+        for directory in (
+            "system.slice.d",
+            "user.slice.d",
+            "init.scope.d",
+            "algo-mm-strategy-example-00001.service.d",
+        ):
+            target = f"/etc/systemd/system/{directory}/cpu-isolation.conf"
+            self.assertIn(target, install)
+            self.assertLess(install.index(target), install.index("systemctl daemon-reload"))
+        # Without isolation the slice drop-ins still go out, empty, and
+        # nothing checks the CPUs.
+        install = install_command(None)
+        self.assertNotIn("nproc", install)
+        self.assertIn("/etc/systemd/system/system.slice.d/cpu-isolation.conf", install)
+
     def test_install_puts_recorded_instruments_files_where_units_read_them(self) -> None:
         def install_command(instruments: object) -> str:
             plan = build_host_deploy_plan(

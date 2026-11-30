@@ -1247,6 +1247,179 @@ class SegmentCompactionDeploymentTests(unittest.TestCase):
             self.assertTrue(any(expected in error for error in errors), (expected, errors))
 
 
+
+class CpuIsolationTests(unittest.TestCase):
+    REPO_ROOT = Path(__file__).resolve().parents[1]
+    BINANCE = {
+        "name": "binance-perp",
+        "binary": "binance_recorder",
+        "extra_env": {"BINANCE_CATEGORY": "perp"},
+        "instruments": [{"category": "perp", "symbol": "BTCUSDT"}],
+    }
+    OKX = {
+        "name": "okx-perp",
+        "binary": "okx_recorder",
+        "extra_env": {"OKX_CATEGORY": "perp"},
+        "instruments": [{"inst_id": "BTC-USDT-SWAP"}],
+    }
+
+    def config(self, isolation=None, recorders=None) -> DeploymentConfig:
+        data = {
+            "repo_path": "/srv/algo-mm",
+            "colo": "fal",
+            "recorders": recorders if recorders is not None else [self.BINANCE, self.OKX],
+        }
+        if isolation is not None:
+            data["cpu_isolation"] = isolation
+        return DeploymentConfig.from_dict(data)
+
+    def dropins(self, config: DeploymentConfig) -> dict[str, str]:
+        with TemporaryDirectory() as tmp:
+            generate_deployment(config, tmp)
+            systemd = Path(tmp) / "systemd"
+            return {
+                path.parent.name: path.read_text(encoding="utf-8")
+                for path in systemd.glob("*/cpu-isolation.conf")
+            }
+
+    def errors(self, config: DeploymentConfig) -> list[str]:
+        return validate_deployment(config, repo_root=self.REPO_ROOT)
+
+    def test_without_isolation_nothing_is_limited(self) -> None:
+        config = self.config()
+        unit = recorder_unit(config, config.recorders[0])
+        for absent in ("Slice=", "AllowedCPUs", "MARKET_DATA_BUSY_POLL", "MARKET_DATA_PIN_CPU"):
+            self.assertNotIn(absent, unit)
+        # Written empty, which lifts a limit an earlier deploy set.
+        self.assertEqual(
+            self.dropins(config),
+            {
+                "system.slice.d": "[Slice]\nAllowedCPUs=\n",
+                "user.slice.d": "[Slice]\nAllowedCPUs=\n",
+                "init.scope.d": "[Scope]\nAllowedCPUs=\n",
+            },
+        )
+        self.assertEqual(self.errors(config), [])
+
+    def test_a_busy_polling_recorder_gets_its_core_and_everything_else_the_rest(self) -> None:
+        binance = dict(self.BINANCE, busy_poll_cpu=7)
+        config = self.config({"cpu_count": 8, "isolated_cpus": [7]}, [binance, self.OKX])
+        self.assertEqual(self.errors(config), [])
+        unit = recorder_unit(config, config.recorders[0])
+        for line in (
+            "Environment=MARKET_DATA_BUSY_POLL=1",
+            "Environment=MARKET_DATA_PIN_CPU=7",
+            # Out of system.slice, which may not use CPU 7.
+            "Slice=algo-mm-isolated.slice",
+            "AllowedCPUs=0-7",
+        ):
+            self.assertIn(f"\n{line}\n", unit)
+        self.assertLess(unit.index("AllowedCPUs"), unit.index("ExecStart="))
+        # The other recorder stays in system.slice, on the shared CPUs.
+        self.assertNotIn("Slice=", recorder_unit(config, config.recorders[1]))
+        dropins = self.dropins(config)
+        self.assertEqual(dropins["system.slice.d"], "[Slice]\nAllowedCPUs=0-6\n")
+        self.assertEqual(dropins["user.slice.d"], "[Slice]\nAllowedCPUs=0-6\n")
+        self.assertEqual(dropins["init.scope.d"], "[Scope]\nAllowedCPUs=0-6\n")
+
+    def test_a_busy_polling_strategy_gets_a_drop_in_for_its_core(self) -> None:
+        binance = dict(self.BINANCE, busy_poll_cpu=7)
+        config = self.config(
+            {
+                "cpu_count": 8,
+                "isolated_cpus": [6, 7],
+                "strategies": {"algo-mm-strategy-example-00001.service": 6},
+            },
+            [binance],
+        )
+        self.assertEqual(self.errors(config), [])
+        self.assertIn("\nAllowedCPUs=0-5,7\n", recorder_unit(config, config.recorders[0]))
+        dropins = self.dropins(config)
+        self.assertEqual(dropins["system.slice.d"], "[Slice]\nAllowedCPUs=0-5\n")
+        self.assertEqual(
+            dropins["algo-mm-strategy-example-00001.service.d"],
+            "[Service]\nSlice=algo-mm-isolated.slice\nAllowedCPUs=0-6\n",
+        )
+
+    def test_each_isolated_core_has_exactly_one_owner(self) -> None:
+        def errors_for(isolation, binance_cpu=None, okx_cpu=None) -> list[str]:
+            binance = dict(self.BINANCE, busy_poll_cpu=binance_cpu)
+            okx = dict(self.OKX, busy_poll_cpu=okx_cpu)
+            return self.errors(self.config(isolation, [binance, okx]))
+
+        def expect(errors: list[str], fragment: str) -> None:
+            self.assertTrue(any(fragment in error for error in errors), (fragment, errors))
+
+        expect(
+            errors_for({"cpu_count": 8, "isolated_cpus": [7]}, 7, 7),
+            "CPU 7 is given to more than one: recorder binance-perp, recorder okx-perp",
+        )
+        expect(
+            errors_for(
+                {
+                    "cpu_count": 8,
+                    "isolated_cpus": [7],
+                    "strategies": {"algo-mm-strategy-example-00001.service": 7},
+                },
+                7,
+            ),
+            "CPU 7 is given to more than one",
+        )
+        expect(errors_for({"cpu_count": 8, "isolated_cpus": [7]}, 6), "CPU 6 is not in")
+        expect(errors_for({"cpu_count": 8, "isolated_cpus": [6, 7]}, 7), "CPU 6 has no busy")
+        expect(errors_for({"cpu_count": 8, "isolated_cpus": [8]}, 8), "not below cpu_count 8")
+        expect(errors_for({"cpu_count": 1, "isolated_cpus": [0]}, 0), "no shared CPU")
+        expect(errors_for(None, 7), "need cpu_isolation.isolated_cpus")
+        expect(
+            errors_for(
+                {
+                    "cpu_count": 8,
+                    "isolated_cpus": [7],
+                    "strategies": {"strategy-9.service": 7},
+                }
+            ),
+            "is not a strategy unit",
+        )
+
+    def test_only_recorders_that_can_busy_poll_take_a_core_and_none_sets_it_by_hand(self) -> None:
+        kuru2 = {
+            "name": "kuru2",
+            "binary": "kuru2_recorder",
+            "busy_poll_cpu": 7,
+            "instruments": [{"market_address": "0x" + "11" * 20}],
+        }
+        errors = self.errors(self.config({"cpu_count": 8, "isolated_cpus": [7]}, [kuru2]))
+        self.assertTrue(any("kuru2_recorder cannot busy poll" in e for e in errors), errors)
+        by_hand = dict(
+            self.BINANCE,
+            extra_env={"BINANCE_CATEGORY": "perp", "MARKET_DATA_PIN_CPU": "7"},
+        )
+        errors = self.errors(self.config(None, [by_hand]))
+        self.assertTrue(any("sets MARKET_DATA_PIN_CPU" in e for e in errors), errors)
+
+    def test_malformed_settings_are_refused_when_read(self) -> None:
+        for bad in ("7", True, -1):
+            with self.assertRaisesRegex(ValueError, "busy_poll_cpu"):
+                self.config(None, [dict(self.BINANCE, busy_poll_cpu=bad)])
+        for isolation, fragment in (
+            ([7], "must be an object"),
+            ({"cpu_count": 8, "isolated_cpus": [7], "pin": 1}, "unknown keys"),
+            ({"isolated_cpus": [7]}, "cpu_count"),
+            ({"cpu_count": 8, "isolated_cpus": "7"}, "isolated_cpus"),
+            ({"cpu_count": 8, "isolated_cpus": [7], "strategies": ["x"]}, "strategies"),
+        ):
+            with self.assertRaisesRegex(ValueError, fragment):
+                self.config(isolation)
+
+    def test_cpu_lists_are_written_as_ranges(self) -> None:
+        from algo_trading.deployment.cpu_isolation import cpu_list
+
+        self.assertEqual(cpu_list([0, 1, 2, 3, 4, 5, 7]), "0-5,7")
+        self.assertEqual(cpu_list([3]), "3")
+        self.assertEqual(cpu_list([5, 1, 2, 9, 10]), "1-2,5,9-10")
+        self.assertEqual(cpu_list([]), "")
+
+
 class ColosFileTests(unittest.TestCase):
     def write(self, text: str) -> Path:
         directory = TemporaryDirectory()

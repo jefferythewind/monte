@@ -26,7 +26,7 @@ import sys
 import tempfile
 from tempfile import TemporaryDirectory
 
-from . import recorded_instruments, segment_compaction
+from . import cpu_isolation, recorded_instruments, segment_compaction
 from .cpu_weights import DROPIN_FILE_NAME, DROPINS
 from .market_stats_job import (
     MARKET_STATS_TIMER,
@@ -191,6 +191,9 @@ def bundle_files(config: DeploymentConfig, market_stats_job_mode: str) -> Bundle
     )
     for unit in units:
         _check_name(unit, _UNIT_NAME, "systemd unit")
+    # A busy-polling strategy's unit name reaches the install as a path.
+    for unit, _ in config.cpu_isolation.strategies:
+        _check_name(unit, cpu_isolation.STRATEGY_UNIT, "strategy unit")
     for name in instruments:
         _check_name(name, _INSTRUMENTS_NAME, "recorded instruments file")
     return BundleFiles(units=tuple(units), recorded_instruments=tuple(instruments))
@@ -257,7 +260,9 @@ def install_services_commands(
         f"{bundle_dir}/etc/recorded-instruments/{shlex.quote(name)}"
         for name in bundle.recorded_instruments
     )
+    cpu_check = cpu_isolation.host_check_command(services_config)
     return [
+        *([cpu_check] if cpu_check else []),
         f"{become}install -d -m 0755 /opt/algo-mm/bin /etc/algo-mm /etc/systemd/system",
         f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh",
         f"{become}install -m 0755 {bundle_dir}/bin/algo-mm-catalog-upload.sh /opt/algo-mm/bin/algo-mm-catalog-upload.sh",
@@ -291,6 +296,8 @@ def install_services_commands(
             f"/etc/systemd/system/{directory}/{DROPIN_FILE_NAME}"
             for directory, _, _ in DROPINS
         ),
+        # Which CPUs the slices and any busy-polling strategies run on.
+        *cpu_isolation.install_commands(services_config, become, bundle_dir),
         f"{become}systemctl daemon-reload",
         f"{become}systemctl enable --now algo-mm-spool-ingest.timer",
         f"{become}systemctl enable --now algo-mm-catalog-upload.timer",

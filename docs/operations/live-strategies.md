@@ -409,14 +409,17 @@ Off by default. Both modes take two flags that trade a core for latency:
   while the feed is quiet.
 - `--pin-cpu N`: pins the loop's thread to CPU `N` once startup is done.
   Threads started before it (the venue's sender and receipt threads, control,
-  status, post-trade) keep their CPUs, so they do not compete with the loop.
+  status, post-trade) keep the unit's CPUs, which include `N`, so they can
+  still run there; threads the loop starts later inherit the pin.
 - Use them together. Busy polling without a pin lets the scheduler move the
   spinning thread; a pin without busy polling still sleeps between packets.
 - The core should belong to the loop alone. A pin keeps the loop on its core
-  but not other processes off it; for that, keep the rest of the host off the
-  core, for example with `isolcpus=N` on the kernel command line, or with
-  `systemctl set-property system.slice AllowedCPUs=...` (and the same for
-  `user.slice` and `init.scope`) to exclude it without a reboot.
+  but not other processes off it. List the unit under
+  `cpu_isolation.strategies` in the services config, which moves it to a
+  slice of its own and keeps the rest of the host off the core (see
+  [CPU isolation](deployment.md#cpu-isolation)). Do not exclude the core
+  from `system.slice` alone: strategy units are under `system.slice`, so
+  the loop could then no longer pin to it.
 - Every strategy unit already runs at a high CPU weight, which puts it ahead
   of recorders and builds when the host runs short of CPU but does not keep
   them off its core; see

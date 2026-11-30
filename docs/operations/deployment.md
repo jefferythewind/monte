@@ -546,6 +546,54 @@ free. There are two tiers: the market-data path, then everything else.
   cat /sys/fs/cgroup/user.slice/cpu.weight
   ```
 
+### CPU isolation
+
+A busy-polling thread, a recorder's feed thread or a strategy's live loop,
+spins on its core all the time, and gains nothing if anything else runs
+there. `cpu_isolation` names the cores kept for them, one thread to a core:
+
+```json
+"cpu_isolation": {
+  "cpu_count": 8,
+  "isolated_cpus": [6, 7],
+  "strategies": {"algo-mm-strategy-<id>.service": 6}
+},
+"recorders": [
+  {"name": "binance-perp", "binary": "binance_recorder", "busy_poll_cpu": 7, ...}
+]
+```
+
+- **A recorder takes a core with `busy_poll_cpu`.** Its unit gets
+  `MARKET_DATA_BUSY_POLL=1` and `MARKET_DATA_PIN_CPU`, so `extra_env` may not
+  set them. Only the websocket recorders can busy poll; see
+  [Busy Polling And CPU Pinning](recorder-setup/README.md#busy-polling-and-cpu-pinning).
+- **A strategy takes one under `strategies`.** Its unit is written by hand,
+  so it gets a drop-in, and its `ExecStart` still needs
+  `--busy-poll --pin-cpu N` (see
+  [live strategies](live-strategies.md#busy-polling-and-cpu-pinning)).
+  Restart the strategy to apply it.
+- **Everything else runs on the shared cores.** Drop-ins limit
+  `system.slice`, `user.slice` and `init.scope` to them: every other unit,
+  SSH session and build, and PID 1.
+- **Each owner runs in `algo-mm-isolated.slice`**, beside `system.slice`, on
+  the shared cores and its own. It cannot stay in `system.slice`: a unit
+  inherits its slice's CPUs, and the kernel refuses to pin a thread to a CPU
+  its unit may not use (`EINVAL`).
+- **The config is checked before deploying:** each isolated core has
+  exactly one owner, every owner's core is isolated, at least one core is
+  left shared, and the install stops unless the host has `cpu_count` CPUs.
+- Without `cpu_isolation` the slice drop-ins are written empty, which lifts
+  an earlier limit. Removing a strategy from `strategies` leaves its drop-in
+  on the host: delete
+  `/etc/systemd/system/<unit>.d/cpu-isolation.conf` and restart it.
+- Check a unit's CPUs, and a thread's:
+
+  ```sh
+  cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
+  cat /sys/fs/cgroup/algo-mm-isolated.slice/algo-mm-recorder-binance-perp.service/cpuset.cpus.effective
+  grep Cpus_allowed_list /proc/<pid>/task/*/status
+  ```
+
 ### Segment ingestion and uploads
 
 - `algo-mm-spool-ingest.timer` registers finalized segments in the segment

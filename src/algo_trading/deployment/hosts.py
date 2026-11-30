@@ -14,6 +14,7 @@ from algo_trading.deployment import staging
 from algo_trading.deployment.market_stats_job import install_market_stats_job_commands
 from algo_trading.deployment.nats_server import nats_server_command
 from algo_trading.deployment import control_repo
+from algo_trading.deployment import cpu_isolation
 from algo_trading.deployment.services import DeploymentConfig, colo_errors
 from algo_trading.deployment.staging import Staging
 from algo_trading._subprocess import run_checked as _run_checked
@@ -495,7 +496,9 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as error:
         parser.error(str(error))
     services_config = DeploymentConfig.from_file(args.services_config)
-    errors = colo_errors(services_config, colos)
+    # CPU isolation too: a mistake there (two spinning threads on one core,
+    # or a core the host lacks) costs the latency it was meant to save.
+    errors = colo_errors(services_config, colos) + cpu_isolation.errors(services_config)
     if errors:
         parser.error(f"{args.services_config}: " + "; ".join(errors))
     plan = build_host_deploy_plan(
