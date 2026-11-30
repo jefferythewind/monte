@@ -126,9 +126,10 @@ liquidity active over it is constant. Each level is keyed by its tick:
 - **The tick the price is in splits at the price**: a bid for the part below
   and an ask for the part above.
 
-![LiveViewer ladder of the MON/USDC 0.05% pool: levels one basis point apart,
-the best bid and ask 11 bp apart, and smaller quantities at the touch, where
-the price splits its tick](images/univ4-monusdc-book.png)
+<img src="images/univ4-monusdc-book.png" width="311" alt="LiveViewer ladder
+of the MON/USDC 0.05% pool: levels one basis point apart, the best bid and ask
+11 bp apart, and smaller quantities at the touch, where the price splits its
+tick">
 
 The MON/USDC 0.05% pool (`UNIV4.143.MONUSDC_500`) in LiveViewer: one level per
 basis point, 11 bp between the best bid and ask, and the tick the price is in
