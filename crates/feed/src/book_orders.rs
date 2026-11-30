@@ -12,11 +12,14 @@ use std::sync::Arc;
 /// when the copy changes them. It formats, serializes and compares like a
 /// `Vec`.
 ///
-/// A shared slice rather than a shared `Vec`, so a level is still one
-/// allocation: replay holds millions of snapshot levels. Changing a slice's
-/// length rebuilds it, which is cheap for the few orders a level holds.
+/// A shared `Vec` rather than a shared slice, so the pointer is one word and
+/// a book level is 32 bytes rather than 40: a level venue's deep side moves
+/// its levels on every insert and removal, and smaller levels move less
+/// memory. An aggregate level holds no orders at all, so only a level whose
+/// venue names its orders pays the `Vec`'s second allocation, and in return
+/// adding or dropping an order edits it in place rather than rebuilding it.
 #[derive(Clone, Default, PartialEq)]
-pub struct BookOrders(Arc<[BookOrder]>);
+pub struct BookOrders(Arc<Vec<BookOrder>>);
 
 impl BookOrders {
     /// Appends one order, rebuilding the shared slice. Building a level from
@@ -46,9 +49,7 @@ impl BookOrders {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Vec<BookOrder>)) {
-        let mut orders = self.0.to_vec();
-        change(&mut orders);
-        self.0 = orders.into();
+        change(Arc::make_mut(&mut self.0));
     }
 }
 
@@ -62,13 +63,13 @@ impl Deref for BookOrders {
 
 impl DerefMut for BookOrders {
     fn deref_mut(&mut self) -> &mut [BookOrder] {
-        Arc::make_mut(&mut self.0)
+        Arc::make_mut(&mut self.0).as_mut_slice()
     }
 }
 
 impl From<Vec<BookOrder>> for BookOrders {
     fn from(orders: Vec<BookOrder>) -> Self {
-        Self(orders.into())
+        Self(Arc::new(orders))
     }
 }
 
@@ -76,7 +77,7 @@ impl From<Vec<BookOrder>> for BookOrders {
 /// slice: a snapshot of tens of thousands of levels builds one per level.
 impl<const N: usize> From<[BookOrder; N]> for BookOrders {
     fn from(orders: [BookOrder; N]) -> Self {
-        Self(Arc::from(orders))
+        Self(Arc::new(Vec::from(orders)))
     }
 }
 
