@@ -1354,31 +1354,34 @@ fn set_level_quantity(
     quantity: f64,
 ) -> f64 {
     let found = level_search(levels, side, price);
-    set_found_level_quantity(levels, found, price, quantity)
+    let before = match found {
+        Ok(index) => levels[index].quantity(),
+        Err(_) => 0.0,
+    };
+    set_found_level_quantity(levels, found, price, quantity);
+    before
 }
 
-/// `set_level_quantity` once `price` has been searched for: `found` is
-/// `level_search`'s answer.
+/// Set the aggregate quantity at `price` once it has been searched for:
+/// `found` is `level_search`'s answer. It does not return what rested there
+/// before, as `set_level_quantity` does: a level batch never reads it, and
+/// summing a level's orders for every change in every batch was one of the
+/// larger costs of applying a level venue's book.
 fn set_found_level_quantity(
     levels: &mut VecDeque<FeedBookLevel>,
     found: Result<usize, usize>,
     price: f64,
     quantity: f64,
-) -> f64 {
+) {
     match found {
         // A price keeps its slot when only its quantity changes, so no change
         // has to re-sort the side.
-        Ok(index) if quantity <= 0.0 => levels.remove(index).map_or(0.0, |level| level.quantity()),
-        Ok(index) => {
-            let before = levels[index].quantity();
-            set_aggregate_quantity(&mut levels[index], quantity);
-            before
+        Ok(index) if quantity <= 0.0 => {
+            levels.remove(index);
         }
-        Err(_) if quantity <= 0.0 => 0.0,
-        Err(index) => {
-            levels.insert(index, FeedBookLevel::aggregate(price, quantity));
-            0.0
-        }
+        Ok(index) => set_aggregate_quantity(&mut levels[index], quantity),
+        Err(_) if quantity <= 0.0 => {}
+        Err(index) => levels.insert(index, FeedBookLevel::aggregate(price, quantity)),
     }
 }
 

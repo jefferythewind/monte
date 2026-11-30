@@ -12,11 +12,33 @@ use std::sync::Arc;
 /// when the copy changes them. It formats, serializes and compares like a
 /// `Vec`.
 ///
-/// A shared slice rather than a shared `Vec`, so a level is still one
-/// allocation: replay holds millions of snapshot levels. Changing a slice's
-/// length rebuilds it, which is cheap for the few orders a level holds.
-#[derive(Clone, Default, PartialEq)]
-pub struct BookOrders(Arc<[BookOrder]>);
+/// A level of one order, which is every level of an aggregate venue's book,
+/// holds it inline: such a level is made, changed, and dropped many times a
+/// second at a deep book's edge, and a shared slice cost an allocation, a
+/// free, and an atomic reference count each time. More orders share a slice
+/// rather than a `Vec`, so such a level is still one allocation: replay holds
+/// millions of snapshot levels. Changing a slice's length rebuilds it, which
+/// is cheap for the few orders a level holds.
+#[derive(Clone)]
+pub struct BookOrders(Repr);
+
+#[derive(Clone)]
+enum Repr {
+    One(BookOrder),
+    Many(Arc<[BookOrder]>),
+}
+
+impl Default for BookOrders {
+    fn default() -> Self {
+        Self(Repr::Many(Arc::default()))
+    }
+}
+
+impl PartialEq for BookOrders {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
 
 impl BookOrders {
     /// Appends one order, rebuilding the shared slice. Building a level from
@@ -30,7 +52,7 @@ impl BookOrders {
     /// Keeps the orders `keep` accepts. `keep` is called twice per order
     /// when it rejects one, so it must not have side effects.
     pub fn retain(&mut self, mut keep: impl FnMut(&BookOrder) -> bool) {
-        if self.0.iter().all(&mut keep) {
+        if self.iter().all(&mut keep) {
             return;
         }
         self.edit(|orders| orders.retain(|order| keep(order)));
@@ -46,9 +68,9 @@ impl BookOrders {
     }
 
     fn edit(&mut self, change: impl FnOnce(&mut Vec<BookOrder>)) {
-        let mut orders = self.0.to_vec();
+        let mut orders = self.to_vec();
         change(&mut orders);
-        self.0 = orders.into();
+        *self = orders.into();
     }
 }
 
@@ -56,33 +78,47 @@ impl Deref for BookOrders {
     type Target = [BookOrder];
 
     fn deref(&self) -> &[BookOrder] {
-        &self.0
+        match &self.0 {
+            Repr::One(order) => std::slice::from_ref(order),
+            Repr::Many(orders) => orders,
+        }
     }
 }
 
 impl DerefMut for BookOrders {
     fn deref_mut(&mut self) -> &mut [BookOrder] {
-        Arc::make_mut(&mut self.0)
+        match &mut self.0 {
+            Repr::One(order) => std::slice::from_mut(order),
+            Repr::Many(orders) => Arc::make_mut(orders),
+        }
     }
 }
 
 impl From<Vec<BookOrder>> for BookOrders {
-    fn from(orders: Vec<BookOrder>) -> Self {
-        Self(orders.into())
+    fn from(mut orders: Vec<BookOrder>) -> Self {
+        match orders.len() {
+            1 => Self(Repr::One(orders.pop().expect("one order"))),
+            _ => Self(Repr::Many(orders.into())),
+        }
     }
 }
 
-/// One allocation, where a `Vec` is built and then copied into the shared
-/// slice: a snapshot of tens of thousands of levels builds one per level.
+/// One allocation at most, where a `Vec` is built and then copied into the
+/// shared slice: a snapshot of tens of thousands of levels builds one per
+/// level.
 impl<const N: usize> From<[BookOrder; N]> for BookOrders {
     fn from(orders: [BookOrder; N]) -> Self {
-        Self(Arc::from(orders))
+        if N == 1 {
+            let order = orders.into_iter().next().expect("one order");
+            return Self(Repr::One(order));
+        }
+        Self(Repr::Many(Arc::from(orders)))
     }
 }
 
 impl PartialEq<Vec<BookOrder>> for BookOrders {
     fn eq(&self, other: &Vec<BookOrder>) -> bool {
-        *self.0 == **other
+        **self == **other
     }
 }
 
@@ -91,7 +127,7 @@ impl<'a> IntoIterator for &'a BookOrders {
     type IntoIter = std::slice::Iter<'a, BookOrder>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.iter()
+        self.iter()
     }
 }
 
@@ -100,19 +136,19 @@ impl<'a> IntoIterator for &'a mut BookOrders {
     type IntoIter = std::slice::IterMut<'a, BookOrder>;
 
     fn into_iter(self) -> Self::IntoIter {
-        Arc::make_mut(&mut self.0).iter_mut()
+        self.iter_mut()
     }
 }
 
 impl fmt::Debug for BookOrders {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
+        (**self).fmt(f)
     }
 }
 
 impl Serialize for BookOrders {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        (**self).serialize(serializer)
     }
 }
 
@@ -133,6 +169,34 @@ mod tests {
             .into()
     }
 
+    fn shares_orders(left: &BookOrders, right: &BookOrders) -> bool {
+        match (&left.0, &right.0) {
+            (Repr::Many(left), Repr::Many(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn a_level_of_one_order_holds_it_inline_and_changes_it_in_place() {
+        let mut one = BookOrders::from([BookOrder::aggregate(1.0)]);
+        assert!(matches!(one.0, Repr::One(_)));
+        let copy = one.clone();
+        one[0].quantity = 2.0;
+        assert_eq!(copy[0].quantity, 1.0);
+        assert_eq!(one[0].quantity, 2.0);
+        // Growing past one order moves to a shared slice, and back again.
+        one.push(BookOrder::aggregate(3.0));
+        assert!(matches!(one.0, Repr::Many(_)));
+        one.retain(|order| order.quantity == 3.0);
+        assert!(matches!(one.0, Repr::One(_)));
+        assert_eq!(one, vec![BookOrder::aggregate(3.0)]);
+        assert!(matches!(
+            BookOrders::from(vec![BookOrder::aggregate(1.0)]).0,
+            Repr::One(_)
+        ));
+        assert!(BookOrders::default().is_empty());
+    }
+
     fn ids(orders: &BookOrders) -> Vec<&str> {
         orders
             .iter()
@@ -144,11 +208,11 @@ mod tests {
     fn a_copy_shares_its_orders_until_one_side_changes_them() {
         let mut changed = orders(&["a", "b"]);
         let copy = changed.clone();
-        assert!(Arc::ptr_eq(&changed.0, &copy.0));
+        assert!(shares_orders(&changed, &copy));
 
         changed[0].quantity = 2.0;
 
-        assert!(!Arc::ptr_eq(&changed.0, &copy.0));
+        assert!(!shares_orders(&changed, &copy));
         assert_eq!(copy[0].quantity, 1.0);
         assert_eq!(changed[0].quantity, 2.0);
     }
@@ -175,7 +239,7 @@ mod tests {
 
         kept.retain(|_| true);
 
-        assert!(Arc::ptr_eq(&kept.0, &copy.0));
+        assert!(shares_orders(&kept, &copy));
     }
 
     #[test]
