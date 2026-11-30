@@ -189,6 +189,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "dotenvy",
+ "ryu",
  "serde",
  "serde_json",
  "tikv-jemallocator",
