@@ -6,7 +6,7 @@ use serde_json::{Value as JsonValue, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub type NewHeadsWebSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
@@ -298,7 +298,7 @@ impl EvmRpcClient {
             .ws_url
             .as_ref()
             .ok_or_else(|| anyhow!("websocket RPC URL is not configured"))?;
-        let (mut ws, _) = connect_async(ws_url.clone())
+        let (mut ws, _) = crate::recorder_common::connect_websocket(ws_url.clone())
             .await
             .context("failed to connect websocket")?;
 

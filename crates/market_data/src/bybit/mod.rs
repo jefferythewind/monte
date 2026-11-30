@@ -19,9 +19,9 @@ use crate::live_publish::{
 };
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
-    IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, normalize_symbol,
-    now_timestamp_ns, optional_long_value, optional_value, parse_decimal_f64, raw_bool, raw_field,
-    raw_str, timestamp_ms_to_ns,
+    IMAGE_TICK, ShutdownSignal, WsStr, connect_websocket, json_scalar_to_string, next_image_ns,
+    normalize_symbol, now_timestamp_ns, optional_long_value, optional_value, parse_decimal_f64,
+    raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
@@ -36,10 +36,7 @@ use serde::Deserialize;
 use serde_json::{Value as JsonValue, json, value::RawValue};
 use std::{collections::HashMap, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
-use tokio_tungstenite::{
-    connect_async,
-    tungstenite::{Error as WsError, Message},
-};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 /// The venue as error messages name it.
 const VENUE: &str = "Bybit";
@@ -137,7 +134,7 @@ impl CategoryApp {
 
     async fn run_loop(&mut self) -> Result<()> {
         let mut shutdown = ShutdownSignal::new()?;
-        let (mut ws, _) = connect_async(&self.ws_url)
+        let (mut ws, _) = connect_websocket(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
 

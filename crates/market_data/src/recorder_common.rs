@@ -11,7 +11,14 @@ use chrono::Utc;
 use serde::de::{self, Deserialize, Deserializer, SeqAccess, Visitor};
 use serde_json::{Value as JsonValue, value::RawValue};
 use std::{borrow::Cow, collections::HashSet, env, fmt, path::PathBuf, time::Duration};
-use tokio::signal::unix::{Signal, SignalKind, signal};
+use tokio::{
+    net::TcpStream,
+    signal::unix::{Signal, SignalKind, signal},
+};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Error as WsError, client::IntoClientRequest, protocol::WebSocketConfig},
+};
 
 /// SIGINT or SIGTERM, the ways a recorder is asked to stop: systemd stops
 /// recorder units with SIGINT. Without a handler either one kills the process
@@ -37,6 +44,31 @@ impl ShutdownSignal {
             _ = self.terminate.recv() => {}
         }
     }
+}
+
+/// Room tungstenite zeroes before each socket read. Its default, 128 KiB,
+/// is zeroed in full on every read, even though a read rarely returns more
+/// than one 16 KiB TLS record; on a busy feed that `memset` was half of the
+/// instructions of the thread that reads the venue and publishes. A frame
+/// larger than this still arrives whole: it takes more reads.
+const WEBSOCKET_READ_BUFFER_BYTES: usize = 16 * 1024;
+
+/// Connect a recorder's websocket. Every recorder connects through this, so
+/// each gets [`WEBSOCKET_READ_BUFFER_BYTES`].
+pub(crate) async fn connect_websocket<R>(
+    request: R,
+) -> std::result::Result<
+    (
+        WebSocketStream<MaybeTlsStream<TcpStream>>,
+        tokio_tungstenite::tungstenite::handshake::client::Response,
+    ),
+    WsError,
+>
+where
+    R: IntoClientRequest + Unpin,
+{
+    let config = WebSocketConfig::default().read_buffer_size(WEBSOCKET_READ_BUFFER_BYTES);
+    connect_async_with_config(request, Some(config), false).await
 }
 
 /// One market in an on-chain venue's market-data config.

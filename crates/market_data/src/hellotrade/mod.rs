@@ -32,7 +32,7 @@ use std::{
     path::PathBuf,
 };
 use tokio::time::{Duration, Instant};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 
 struct MarketRuntime {
     instrument: String,
@@ -433,8 +433,11 @@ async fn run_live(
     markets: &[RecordedMarket],
     recording: &mut Recording,
 ) -> Result<()> {
-    let (mut ws, _) =
-        tokio::time::timeout(Duration::from_secs(15), connect_async(&config.ws_url)).await??;
+    let (mut ws, _) = tokio::time::timeout(
+        Duration::from_secs(15),
+        crate::recorder_common::connect_websocket(&config.ws_url),
+    )
+    .await??;
     let symbols = markets
         .iter()
         .map(|m| m.raw_symbol.as_str())
