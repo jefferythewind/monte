@@ -89,7 +89,9 @@ With `"order_entry": "forwarded"`:
   account) is sent once more under a new ID.
 - **Each request may execute until `order_ttl_blocks` past the head.** Once
   polling has loaded that block with nothing from the request on chain or
-  from the API, it is rejected as not sent.
+  from the API, it is rejected as not sent. The head is the API's, which
+  normally trails the chain by about two blocks but has fallen 20 behind
+  (seen 2026-11-30), so a request can be sent with a window already closed.
 - **Cancels and changes name the API's order ID**, which the API reports
   about a block after the order lands and which is not the exchange's order
   number. One requested before then waits for it, up to 10 s; a change gives
@@ -204,9 +206,12 @@ removal on the exchange and keeps this account's. This holds in both modes.
   cancels are ignored. So is a copy the exchange refused: the forwarder has
   put one of our requests on chain a second time, in another transaction
   (seen 2026-11-29), and the exchange refuses the copy as
-  `OrderDescIdTooLow`. A request whose only outcome is that refusal changed
-  nothing, so the venue logs it and carries on; one that did anything else
-  still stops it.
+  `OrderDescIdTooLow`. So is a request the venue already rejected as past
+  its last block that the forwarder put on chain anyway (seen 2026-11-30,
+  two blocks late): the exchange refuses it as `ExceedsLastExecutionBlock`.
+  A request whose only outcome is one of these refusals changed nothing, so
+  the venue logs it and carries on; one that did anything else still stops
+  it.
 - **A lost forwarded socket reconnects** (within a minute, or the venue
   stops). Nothing in flight is lost: the chain says what landed, the last
   block bounds what did not, and the open-orders snapshot after sign-in

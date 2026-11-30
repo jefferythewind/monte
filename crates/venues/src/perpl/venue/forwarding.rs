@@ -375,6 +375,7 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             if let Some(forwarding) = self.forwarding.as_mut() {
                 forwarding.created_by.remove(&pending.desc_id);
             }
+            self.state.expired.insert(pending.desc_id);
             events.extend(self.refused(
                 &pending,
                 RejectReason::NotSent(format!(

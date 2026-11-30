@@ -42,17 +42,29 @@ struct Scope {
 
 /// A forwarded request from this account that the venue is not waiting on.
 /// Someone else trading the account stops the venue, but Perpl's forwarder
-/// has put one of our requests on chain a second time: the exchange refuses
-/// the copy as `OrderDescIdTooLow` and it changes nothing. So the request
-/// passes only if that refusal is all its logs hold.
+/// puts our own requests on chain when the venue no longer waits on them:
+///
+/// - a second time, in another transaction: the exchange refuses the copy as
+///   `OrderDescIdTooLow`;
+/// - after their last block, once the venue has rejected them as not sent:
+///   the exchange refuses them as `ExceedsLastExecutionBlock`.
+///
+/// Either refusal changes nothing, so the request passes only if one of them
+/// is all its logs hold, and the second only for a request the venue expired.
 struct Unrecognized {
     desc_id: u64,
-    refused_as_replay: bool,
+    /// The venue rejected this request as past its last block.
+    expired: bool,
+    /// The refusal that shows it changed nothing, once logged.
+    refused_as: Option<&'static str>,
 }
 
 /// The name of the request error the exchange logs for a request ID at or
 /// below the account's last.
 const DESC_ID_TOO_LOW: &str = "OrderDescIdTooLow";
+/// The name of the request error the exchange logs for a request executed
+/// after its last execution block.
+const EXCEEDS_LAST_BLOCK: &str = "ExceedsLastExecutionBlock";
 
 fn not_forwarded(desc_id: u64) -> ExecutionError {
     error(format!(
@@ -61,19 +73,25 @@ fn not_forwarded(desc_id: u64) -> ExecutionError {
 }
 
 /// Pass a request the venue is not waiting on only if the exchange refused it
-/// as a replay; anything else is someone else trading the account.
+/// as a replay, or as past the last block of a request the venue expired;
+/// anything else is someone else trading the account.
 fn settle_unrecognized(unrecognized: &mut Option<Unrecognized>) -> Result<()> {
     let Some(request) = unrecognized.take() else {
         return Ok(());
     };
-    if !request.refused_as_replay {
-        return Err(not_forwarded(request.desc_id));
+    match request.refused_as {
+        Some(DESC_ID_TOO_LOW) => eprintln!(
+            "Perpl request {} from this account landed on chain again; the exchange refused \
+             the copy ({DESC_ID_TOO_LOW}), so it changed nothing",
+            request.desc_id
+        ),
+        Some(EXCEEDS_LAST_BLOCK) => eprintln!(
+            "Perpl request {} from this account landed on chain after its last block; the \
+             exchange refused it ({EXCEEDS_LAST_BLOCK}), so it changed nothing",
+            request.desc_id
+        ),
+        _ => return Err(not_forwarded(request.desc_id)),
     }
-    eprintln!(
-        "Perpl request {} from this account landed on chain again; the exchange refused the \
-         copy ({DESC_ID_TOO_LOW}), so it changed nothing",
-        request.desc_id
-    );
     Ok(())
 }
 
@@ -151,8 +169,13 @@ pub(super) fn apply(
             match &event {
                 PerplEvent::Request { .. } | PerplEvent::BatchCompleted => {}
                 PerplEvent::RequestError {
-                    name: DESC_ID_TOO_LOW,
-                } => request.refused_as_replay = true,
+                    name: name @ DESC_ID_TOO_LOW,
+                } if request.refused_as.is_none() => request.refused_as = Some(name),
+                PerplEvent::RequestError {
+                    name: name @ EXCEEDS_LAST_BLOCK,
+                } if request.expired && request.refused_as.is_none() => {
+                    request.refused_as = Some(name)
+                }
                 // Anything it did, or any other reason it failed.
                 _ => return Err(not_forwarded(request.desc_id)),
             }
@@ -192,7 +215,8 @@ pub(super) fn apply(
                             None => {
                                 unrecognized = Some(Unrecognized {
                                     desc_id,
-                                    refused_as_replay: false,
+                                    expired: state.expired.contains(&desc_id),
+                                    refused_as: None,
                                 });
                                 continue;
                             }

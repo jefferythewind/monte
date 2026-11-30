@@ -11,7 +11,7 @@ use algo_mm_execution::{
 };
 pub(super) use forwarding::Forwarding;
 use reconcile::apply;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
@@ -61,6 +61,12 @@ pub(super) struct State {
     /// a request that executed on chain and failed there, such as a change of
     /// an order a fill took first, so its request log can still arrive.
     refused: HashMap<u64, Pending>,
+    /// Forwarded requests rejected as not sent once polling loaded their last
+    /// block, by request ID. The forwarder can still put one on chain after
+    /// that block; the exchange then refuses it as `ExceedsLastExecutionBlock`
+    /// and it changes nothing. Only requests that expire are kept, so the set
+    /// stays small.
+    expired: HashSet<u64>,
 }
 
 /// Perpl order entry for one perpetual on one account.

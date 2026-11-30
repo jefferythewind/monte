@@ -587,6 +587,108 @@ fn a_request_this_venue_is_not_waiting_on_passes_only_as_a_refused_replay() {
     }
 }
 
+fn exceeds_last_block_log(last: u64, index: u64) -> ChainLog {
+    error_log(
+        "ExceedsLastExecutionBlock(uint256)",
+        &[u(u128::from(last))],
+        index,
+    )
+}
+
+/// Forward a post-only buy and let polling load its last block, so the venue
+/// rejects it as not sent; returns the request.
+fn expired_request(venue: &mut PerplExecutionVenue<Mock>, fake: &FakeForwarder) -> ForwardedOrder {
+    venue.submit(submit(Side::Buy)).unwrap();
+    let request = fake.last();
+    venue.transport_mut().loaded = request.last_block;
+    let events = venue.poll();
+    assert!(
+        matches!(
+            &events[..],
+            [OrderEvent::Rejected {
+                reason: RejectReason::NotSent(_),
+                ..
+            }]
+        ),
+        "{events:?}"
+    );
+    request
+}
+
+/// Perpl's API can trail the chain, so the forwarder can put a request on
+/// chain after its last block, once the venue has rejected it as not sent
+/// (seen 2026-11-30, two blocks late). The exchange refuses it as
+/// `ExceedsLastExecutionBlock`, so it changed nothing: the venue carries on.
+#[test]
+fn a_request_landing_after_the_venue_expired_it_is_ignored() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    let first = expired_request(&mut venue, &fake);
+    venue
+        .submit(SubmitOrderRequest {
+            internal_order_id: InternalOrderId::from("next-order"),
+            ..submit(Side::Buy)
+        })
+        .unwrap();
+    let second = fake.last();
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        1,
+        vec![
+            request_log(ACCOUNT, first.rq, 0, 0, PRICE, LOT, 0),
+            exceeds_last_block_log(first.last_block, 1),
+            request_log(ACCOUNT, second.rq, 0, 0, PRICE, LOT, 2),
+            placed_log(ORDER_ID, LOT, 3),
+            batch_completed_log(4),
+        ],
+    ));
+    let events = venue.poll();
+    assert!(venue.check_health().is_ok(), "{:?}", venue.check_health());
+    assert!(
+        matches!(&events[..], [OrderEvent::Accepted { venue_order_id, .. }] if venue_order_id.as_str() == "30"),
+        "{events:?}"
+    );
+}
+
+/// The late refusal passes only for a request the venue expired, and only
+/// if it is all the request's logs hold.
+#[test]
+fn a_late_refusal_passes_only_for_a_request_the_venue_expired() {
+    // A request the venue never expired: it landed and was settled.
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    let rq = accept_forwarded(&mut venue, &fake);
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        2,
+        vec![
+            request_log(ACCOUNT, rq, 0, 0, PRICE, LOT, 0),
+            exceeds_last_block_log(HEAD + TTL, 1),
+        ],
+    ));
+    venue.poll();
+    let error = venue.check_health().unwrap_err();
+    assert!(error.message().contains("not forwarded"), "{error}");
+
+    // An expired request that took effect, or failed for another reason.
+    for outcome in [
+        vec![placed_log(ORDER_ID, LOT, 1)],
+        vec![error_log(
+            "OrderDoesNotExist(uint256,uint256)",
+            &[u(10), u(30)],
+            1,
+        )],
+    ] {
+        let (mut venue, fake) = forwarded_venue(HashSet::new());
+        let request = expired_request(&mut venue, &fake);
+        let mut logs = vec![request_log(ACCOUNT, request.rq, 0, 0, PRICE, LOT, 0)];
+        logs.extend(outcome);
+        venue
+            .transport_mut()
+            .receipts
+            .push_back(forwarder_receipt(1, logs));
+        venue.poll();
+        let error = venue.check_health().unwrap_err();
+        assert!(error.message().contains("not forwarded"), "{error}");
+    }
+}
+
 #[test]
 fn a_request_the_socket_cannot_take_is_rejected_as_not_sent() {
     let (mut venue, fake) = forwarded_venue(HashSet::new());
