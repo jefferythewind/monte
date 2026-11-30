@@ -121,7 +121,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Crystal | `{"market_address": "0x..."}` |
 | Perpl | `{"market_id": 31}` |
 | UNIV3 | `{"chain_id": 143, "pool_address": "0x..."}`; named `UNIV3.<chain ID>.<BASE><QUOTE>_<fee in pips>` |
-| UNIV4 | `{"chain_id": 143, "pool_id": "0x..."}`; named `UNIV4.<chain ID>.<BASE><QUOTE>_<fee in pips>` |
+| UNIV4 | `{"chain_id": 143, "pool_id": "0x...", "currency0": "0x...", "currency1": "0x...", "fee": 500, "tick_spacing": 10, "hooks": "0x..."}`: the pool ID and the key it hashes from; named `UNIV4.<chain ID>.<BASE><QUOTE>_<fee in pips>` |
 
 Any entry may also carry a `comment` string naming its market for whoever
 reads the file, as in `{"market_address": "0xc9dE…", "comment": "KURU2.MONUSDC"}`.
@@ -132,8 +132,8 @@ Every venue resolves its own markets: no recorder reads a checked-in config,
 and the deployment config refuses an instrument ID as an entry.
 
 The on-chain venues (Kuru, KURU2, Crystal, Perpl, UNIV3, UNIV4) resolve from
-contract views; UNIV4 first reads each pool's key from the event that
-created it. Their resolvers share `evm::market_definition` in `crates/venues`
+contract views; UNIV4 first checks each listed pool key hashes to its pool
+ID. Their resolvers share `evm::market_definition` in `crates/venues`
 (view calls, tokens, name parts), the shared engine writes the header from
 `MarketKey::definition`, and `onchain::resolve` decides the block: the latest
 when following the chain, `START_BLOCK` for a bounded backfill, or

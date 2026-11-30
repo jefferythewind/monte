@@ -16,51 +16,22 @@ pub(crate) fn mon_usdc_key() -> PoolKey {
     }
 }
 
-/// The manager's `Initialize` event for the MON/USDC pool, block 37,700,697,
-/// as mainnet returned it.
-pub(crate) fn mon_usdc_initialize() -> (Vec<String>, Vec<u8>) {
-    let topics = [
-        "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438",
-        MON_USDC_POOL,
-        "0x0000000000000000000000000000000000000000000000000000000000000000",
-        "0x000000000000000000000000754704bc059f8c67012fed69bc8a327a5aafb603",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    let data = decode_hex_data(
-        "0x\
-         00000000000000000000000000000000000000000000000000000000000001f4\
-         000000000000000000000000000000000000000000000000000000000000000a\
-         0000000000000000000000000000000000000000000000000000000000000000\
-         0000000000000000000000000000000000000000000002a45f2ffc2e3fbee9fd\
-         fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb3831",
-    )
-    .unwrap();
-    (topics, data)
-}
-
 #[test]
 fn a_pool_id_is_the_hash_of_its_key() {
     assert_eq!(mon_usdc_key().id_hex(), MON_USDC_POOL);
 }
 
+/// A key with any field wrong hashes to another pool, and is refused.
 #[test]
-fn the_initialize_event_gives_the_key() {
-    let (topics, data) = mon_usdc_initialize();
-    assert_eq!(
-        PoolKey::from_initialize(&topics, &data).unwrap(),
-        mon_usdc_key()
-    );
-}
-
-#[test]
-fn an_initialize_whose_key_is_not_its_pool_is_refused() {
-    let (topics, mut data) = mon_usdc_initialize();
-    // Fee 3000 instead of 500.
-    data[30] = 0x0b;
-    data[31] = 0xb8;
-    let error = PoolKey::from_initialize(&topics, &data).unwrap_err();
+fn a_key_must_hash_to_its_pool_id() {
+    assert!(mon_usdc_key().ensure_id(MON_USDC_POOL).is_ok());
+    let wrong = PoolKey {
+        fee: 3000,
+        ..mon_usdc_key()
+    };
+    let error = wrong.ensure_id(MON_USDC_POOL).unwrap_err();
     assert!(error.contains("hashes to"), "{error}");
+    assert!(mon_usdc_key().ensure_id("0x18a9").is_err());
 }
 
 /// The pool's `Slot0` at block 126,600,000, read through `extsload`.

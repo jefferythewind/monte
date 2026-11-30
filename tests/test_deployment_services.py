@@ -28,6 +28,19 @@ from algo_trading.deployment.services import (
 )
 
 
+
+# The MON/USDC 0.05% Uniswap v4 pool on Monad: its ID and the key it hashes
+# from.
+UNIV4_MON_USDC = {
+    "chain_id": 143,
+    "pool_id": "0x18a9fc874581f3ba12b7898f80a683c66fd5877fd74b26a85ba9a3a79c549954",
+    "currency0": "0x0000000000000000000000000000000000000000",
+    "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+    "fee": 500,
+    "tick_spacing": 10,
+    "hooks": "0x0000000000000000000000000000000000000000",
+}
+
 class DeploymentServicesTests(unittest.TestCase):
     def test_generate_deployment_bundle(self) -> None:
         config = DeploymentConfig.from_dict(
@@ -495,7 +508,7 @@ class DeploymentServicesTests(unittest.TestCase):
             ("crystal_recorder", {"market_address": "0x39fa"}, {"market_address": ""}),
             ("perpl_recorder", {"market_id": 10}, {"market_id": "10"}),
             ("univ3_recorder", {"chain_id": 143, "pool_address": "0x659b"}, {"pool_address": "0x659b"}),
-            ("univ4_recorder", {"chain_id": 143, "pool_id": "0x18a9"}, {"chain_id": "143", "pool_id": "0x18a9"}),
+            ("univ4_recorder", UNIV4_MON_USDC, {**UNIV4_MON_USDC, "chain_id": "143"}),
         ):
             recorder = {"name": "chain", "binary": binary}
             for instruments in (["CHAIN.MONUSDC"], [bad], [good, good], [{**good, "symbol": "X"}]):
@@ -512,10 +525,7 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
 
     def test_a_pool_recorder_lists_one_chain(self) -> None:
-        instruments = [
-            {"chain_id": 143, "pool_id": "0x18a9"},
-            {"chain_id": 1, "pool_id": "0x2855"},
-        ]
+        instruments = [UNIV4_MON_USDC, {**UNIV4_MON_USDC, "chain_id": 1}]
         with self.assertRaisesRegex(ValueError, "one recorder records one chain"):
             DeploymentConfig.from_dict(
                 {
@@ -523,6 +533,18 @@ class DeploymentServicesTests(unittest.TestCase):
                     "recorders": [{"name": "univ4", "binary": "univ4_recorder", "instruments": instruments}],
                 }
             )
+
+    def test_a_univ4_pool_key_must_hash_to_its_pool_id(self) -> None:
+        # The recorder refuses such a key at startup; validation refuses it
+        # before a deploy.
+        for wrong in ({**UNIV4_MON_USDC, "fee": 3000}, {**UNIV4_MON_USDC, "hooks": "0x1"}):
+            with self.assertRaisesRegex(ValueError, "recorder univ4: .*(hashes to|invalid pool key)"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "recorders": [{"name": "univ4", "binary": "univ4_recorder", "instruments": [wrong]}],
+                    }
+                )
 
     def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
         with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):

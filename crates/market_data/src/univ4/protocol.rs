@@ -2,10 +2,11 @@
 //!
 //! Every v4 pool lives in one contract, the pool manager, which logs every
 //! pool's events with the pool ID in a topic and keeps every pool's state in
-//! its storage. A host lists pool IDs; each one's key comes from the event
-//! that created it.
+//! its storage. A host lists each pool's key with its pool ID: the ID is the
+//! key's hash and nothing on chain maps it back, so the key is checked
+//! against the ID rather than searched for.
 use super::Univ4Market;
-use super::chain::{find_pool_key, read_pool as read_pool_state};
+use super::chain::read_pool as read_pool_state;
 use super::events::{
     PoolEvent, decode, modify_liquidity_topic, protocol_fee_updated_topic, swap_topic,
 };
@@ -18,6 +19,8 @@ use crate::clmm::venue::{ClmmPool, ClmmProtocol};
 use crate::clmm::{ClmmMarket, EventContext, PoolChange};
 use crate::evm_rpc::{EvmRpcClient, RpcLog};
 use crate::onchain::resolve::{ResolveAt, listed_once};
+use algo_mm_venues::evm::hex::parse_address;
+use algo_mm_venues::univ4::PoolKey;
 use algo_mm_venues::univ4::definition::{self, MarketDefinition};
 use anyhow::{Result, anyhow};
 use apache_avro::Schema;
@@ -27,14 +30,40 @@ use std::collections::BTreeMap;
 
 pub(crate) struct Univ4;
 
-/// One entry of the recorded instruments file: a chain and a pool ID on it.
-/// The instrument ID comes from the naming rule in
-/// `algo_mm_venues::univ4::definition`, never from the host.
+/// One entry of the recorded instruments file: a chain, a pool ID on it, and
+/// the pool's key, which must hash to the ID. The instrument ID comes from
+/// the naming rule in `algo_mm_venues::univ4::definition`, never from the
+/// host.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordedPool {
     chain_id: u64,
     pool_id: String,
+    currency0: String,
+    currency1: String,
+    fee: u32,
+    tick_spacing: i32,
+    hooks: String,
+}
+
+impl RecordedPool {
+    /// The pool's key, refused unless it hashes to the listed pool ID.
+    fn key(&self) -> Result<PoolKey> {
+        let address = |field: &str, value: &str| {
+            parse_address(value)
+                .map_err(|error| anyhow!("UNIV4 pool {} {field} {value:?}: {error}", self.pool_id))
+        };
+        let key = PoolKey {
+            currency0: address("currency0", &self.currency0)?,
+            currency1: address("currency1", &self.currency1)?,
+            fee: self.fee,
+            tick_spacing: self.tick_spacing,
+            hooks: address("hooks", &self.hooks)?,
+        };
+        key.ensure_id(&self.pool_id)
+            .map_err(|error| anyhow!(error))?;
+        Ok(key)
+    }
 }
 
 impl ClmmPool for Univ4Market {
@@ -78,7 +107,7 @@ impl ClmmProtocol for Univ4 {
         entry.chain_id
     }
 
-    /// Each pool's key is found from the event that created it, then the pool
+    /// Each pool's listed key is checked against its pool ID, then the pool
     /// is resolved on the chain's pool manager.
     async fn resolve(
         rpc: &EvmRpcClient,
@@ -88,17 +117,20 @@ impl ClmmProtocol for Univ4 {
     ) -> Result<Vec<MarketDefinition>> {
         let manager =
             algo_mm_venues::univ4::pool_manager(chain_id).map_err(|error| anyhow!(error))?;
-        let pool_ids = listed_once(
+        listed_once(
             "UNIV4 pool ID",
             entries
-                .into_iter()
+                .iter()
                 .map(|entry| entry.pool_id.to_ascii_lowercase())
                 .collect(),
         )?;
-        let mut definitions = Vec::with_capacity(pool_ids.len());
-        for pool_id in &pool_ids {
-            let key = &find_pool_key(rpc, manager, pool_id).await?;
-            let what = format!("UNIV4 pool {pool_id}");
+        let keys = entries
+            .iter()
+            .map(RecordedPool::key)
+            .collect::<Result<Vec<_>>>()?;
+        let mut definitions = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let what = format!("UNIV4 pool {}", key.id_hex());
             definitions.push(
                 at.resolve(rpc, &what, move |views| async move {
                     definition::fetch_definition(&views, chain_id, manager, key).await

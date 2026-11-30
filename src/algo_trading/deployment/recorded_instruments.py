@@ -11,10 +11,11 @@ Every recorder resolves its own market definitions, so each lists the
 venue's native IDs and names the market itself: Hyperliquid takes
 ``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, Kuru, KURU2, and
 Crystal ``{"market_address": "0x..."}``, Perpl ``{"market_id": 10}``,
-Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Uniswap v4
-``{"chain_id": 143, "pool_id": "0x..."}``, and Binance and Bybit, whose symbols
-repeat across spot and
-perpetuals, ``{"category": "spot", "symbol": "BTCUSDT"}``. An instrument ID
+Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Uniswap v4 the
+pool ID and the key it hashes from (``chain_id``, ``pool_id``, ``currency0``,
+``currency1``, ``fee``, ``tick_spacing``, ``hooks``), and Binance and Bybit,
+whose symbols repeat across spot and perpetuals, ``{"category": "spot",
+"symbol": "BTCUSDT"}``. An instrument ID
 is never an entry, and a recorder not in ``NATIVE_ID_RECORDERS`` lists
 nothing until its entry shape is added there.
 """
@@ -24,6 +25,8 @@ from __future__ import annotations
 import json
 from pathlib import PurePosixPath
 from typing import Any
+
+from algo_trading.deployment.pool_keys import univ4_pool_id
 
 RECORDED_INSTRUMENTS_ENV = "MARKET_DATA_RECORDED_INSTRUMENTS"
 DEFAULT_RECORDED_INSTRUMENTS_DIR = "/etc/algo-mm/recorded-instruments"
@@ -48,7 +51,16 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "perpl_recorder": {"market_id": int},
     # A pool is named within its chain, so the chain is part of its native ID.
     "univ3_recorder": {"chain_id": int, "pool_address": str},
-    "univ4_recorder": {"chain_id": int, "pool_id": str},
+    # A v4 pool's ID is its key's hash, so the key is listed with it.
+    "univ4_recorder": {
+        "chain_id": int,
+        "pool_id": str,
+        "currency0": str,
+        "currency1": str,
+        "fee": int,
+        "tick_spacing": int,
+        "hooks": str,
+    },
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a
@@ -106,6 +118,8 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
                 f"recorder {name}: invalid instrument {item!r}; {binary} takes "
                 f"{entry_shape} entries, each optionally with a \"{COMMENT_KEY}\" string"
             )
+        if binary == "univ4_recorder":
+            _check_univ4_pool_id(name, item)
         market = {key: item[key] for key in native_keys}
         if market in seen:
             raise ValueError(f"recorder {name}: instrument {market} is listed twice")
@@ -118,6 +132,26 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
             f"recorder {name}: instruments name chains {chains}; one recorder records one chain"
         )
     return tuple(instruments)
+
+
+def _check_univ4_pool_id(name: str, item: dict[str, Any]) -> None:
+    """Refuse a v4 entry whose key does not hash to its pool ID, as the
+    recorder would at startup."""
+    try:
+        pool_id = univ4_pool_id(
+            currency0=item["currency0"],
+            currency1=item["currency1"],
+            fee=item["fee"],
+            tick_spacing=item["tick_spacing"],
+            hooks=item["hooks"],
+        )
+    except ValueError as error:
+        raise ValueError(f"recorder {name}: invalid pool key in {item!r}: {error}") from error
+    if pool_id != item["pool_id"].lower():
+        raise ValueError(
+            f"recorder {name}: the pool key listed for {item['pool_id']} hashes to {pool_id}; "
+            "a field of it is wrong"
+        )
 
 
 def file_name(service_name: str) -> str:

@@ -187,3 +187,26 @@ fn the_snapshot_row_holds_the_pools_state() {
     let book = live.as_book_snapshot().unwrap();
     assert_eq!((book.bids.len(), book.asks.len()), (500, 501));
 }
+
+fn recorded_entry(fee: u32) -> RecordedPool {
+    serde_json::from_value(serde_json::json!({
+        "chain_id": 143,
+        "pool_id": POOL,
+        "currency0": "0x0000000000000000000000000000000000000000",
+        "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+        "fee": fee,
+        "tick_spacing": 10,
+        "hooks": "0x0000000000000000000000000000000000000000",
+    }))
+    .unwrap()
+}
+
+/// The host lists the pool's key beside its ID, and the recorder refuses a
+/// key that does not hash to it rather than search the chain for the right
+/// one.
+#[test]
+fn a_listed_key_must_hash_to_its_pool_id() {
+    assert_eq!(recorded_entry(500).key().unwrap().id_hex(), POOL);
+    let error = recorded_entry(3000).key().unwrap_err().to_string();
+    assert!(error.contains("hashes to"), "{error}");
+}

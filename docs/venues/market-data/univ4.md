@@ -45,10 +45,25 @@ finalized blocks, the proposed channel):
 
 ## Instruments
 
-- **Native ID**: the chain and the pool ID, the hash of the pool's key. Every
-  v4 pool on a chain lives in one contract, that chain's pool manager.
-  Recorded instruments list both,
-  `{"instruments": [{"chain_id": 143, "pool_id": "0x18a9...", "comment": "UNIV4.143.MONUSDC_500"}]}`.
+- **Native ID**: the chain and the pool ID. Every v4 pool on a chain lives in
+  one contract, that chain's pool manager, which names it by the hash of its
+  key: `currency0`, `currency1`, `fee`, `tick_spacing`, and `hooks`. Nothing
+  on chain maps an ID back to its key, so recorded instruments list both:
+
+  ```json
+  {"chain_id": 143,
+   "pool_id": "0x18a9fc874581f3ba12b7898f80a683c66fd5877fd74b26a85ba9a3a79c549954",
+   "currency0": "0x0000000000000000000000000000000000000000",
+   "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+   "fee": 500, "tick_spacing": 10,
+   "hooks": "0x0000000000000000000000000000000000000000",
+   "comment": "UNIV4.143.MONUSDC_500"}
+  ```
+
+  Deployment validation and the recorder both refuse a key that does not
+  hash to its pool ID, so a field copied wrong fails before anything
+  records. A pool's key is in the `Initialize` event the pool manager logged
+  when the pool was created.
 - **Naming**: `UNIV4.<chain ID>.<BASE><QUOTE>_<fee>`, by the rule in
   `crates/venues/src/clmm.rs`, shared with [UNIV3](univ3.md). `currency0` is
   the base and `currency1` the quote, each by its token's `symbol()`
@@ -246,11 +261,6 @@ The engine: [On-chain Recording Engine](../../reference/market-data-spec/onchain
   range is in `crates/feed/src/curve.rs`; the definition is in
   `crates/venues/src/univ4/` and the naming rule, shared with UNIV3, in
   `crates/venues/src/clmm.rs`.
-- **Finding a pool**: the host lists only the pool ID. At startup the
-  recorder finds the block where the pool's state first exists by binary
-  search over past blocks, reads the pool's key from that block's
-  `Initialize` event, and checks the key hashes to the pool ID. This needs
-  state at past blocks, which `rpc.monad.xyz` may not serve.
 - **Batching:** log requests are chunked to `BATCH_BLOCKS` blocks because the
   RPC caps the `eth_getLogs` range at 100.
 

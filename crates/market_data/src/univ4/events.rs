@@ -26,10 +26,6 @@ static MODIFY_LIQUIDITY_TOPIC: LazyLock<String> = LazyLock::new(|| {
 });
 static PROTOCOL_FEE_UPDATED_TOPIC: LazyLock<String> =
     LazyLock::new(|| event_topic_hex("ProtocolFeeUpdated(bytes32,uint24)"));
-static INITIALIZE_TOPIC: LazyLock<String> = LazyLock::new(|| {
-    event_topic_hex("Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)")
-});
-
 pub(crate) fn swap_topic() -> &'static str {
     &SWAP_TOPIC
 }
@@ -40,10 +36,6 @@ pub(crate) fn modify_liquidity_topic() -> &'static str {
 
 pub(crate) fn protocol_fee_updated_topic() -> &'static str {
     &PROTOCOL_FEE_UPDATED_TOPIC
-}
-
-pub(crate) fn initialize_topic() -> &'static str {
-    &INITIALIZE_TOPIC
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -175,10 +167,6 @@ mod tests {
             modify_liquidity_topic(),
             "0xf208f4912782fd25c7f114ca3723a2d5dd6f3bcc3ac8db5af63baa85f711d5ec"
         );
-        assert_eq!(
-            initialize_topic(),
-            "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438"
-        );
     }
 
     /// A buy of 3.278 MON for 0.030817 USDC: block 126,321,690, log 0x57.
@@ -263,7 +251,9 @@ mod tests {
 
     #[test]
     fn an_unrecorded_event_is_skipped() {
-        let topics = [initialize_topic(), POOL].map(str::to_owned);
+        // `Initialize`, which changes no book.
+        let initialize = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438";
+        let topics = [initialize, POOL].map(str::to_owned);
         assert_eq!(decode(&topics, "0x").unwrap(), None);
     }
 

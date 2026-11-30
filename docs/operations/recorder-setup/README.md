@@ -198,7 +198,7 @@ directory's sidecar, `legacy-market.json`; see
 | [OKX](../../venues/market-data/okx.md) | `okx_recorder` | instrument IDs |
 | [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | market IDs |
 | [UNIV3](../../venues/market-data/univ3.md) | `univ3_recorder` | chain IDs and pool addresses |
-| [UNIV4](../../venues/market-data/univ4.md) | `univ4_recorder` | chain IDs and pool IDs |
+| [UNIV4](../../venues/market-data/univ4.md) | `univ4_recorder` | chain IDs, pool IDs, and pool keys |
 
 ## Build And Smoke Test
 

@@ -69,34 +69,18 @@ impl PoolKey {
         hash_hex(&self.id())
     }
 
-    /// The key from the manager's `Initialize` event: the pool ID in topic 1,
-    /// the currencies in topics 2 and 3, then fee, tick spacing, and hooks as
-    /// the first data words. Refuses a key that does not hash to the event's
-    /// pool ID.
-    pub fn from_initialize(topics: &[String], data: &[u8]) -> Result<Self, String> {
-        let [_, id, currency0, currency1] = topics else {
-            return Err(format!("Initialize has {} topics, not 4", topics.len()));
-        };
-        let word = |index: usize| -> Result<&[u8], String> {
-            data.get(index * 32..index * 32 + 32)
-                .ok_or_else(|| format!("Initialize data has no word {index}"))
-        };
-        let key = Self {
-            currency0: topic_address(currency0)?,
-            currency1: topic_address(currency1)?,
-            fee: u32::try_from(word_uint(word(0)?, 24)?).expect("24 bits"),
-            tick_spacing: word_int24(word(1)?)?,
-            hooks: word_address(word(2)?)?,
-        };
-        let id = parse_hash32(id).map_err(|error| format!("Initialize pool ID: {error}"))?;
-        if key.id() != id {
+    /// Refuse a key that is not the pool `pool_id` names: the pool ID is the
+    /// key's hash, so a key copied wrong cannot pass for the pool.
+    pub fn ensure_id(&self, pool_id: &str) -> Result<(), String> {
+        let id = parse_hash32(pool_id).map_err(|error| format!("pool ID {pool_id:?}: {error}"))?;
+        if self.id() != id {
             return Err(format!(
-                "Initialize for pool {} carries a key that hashes to {}",
+                "the pool key listed for {} hashes to {}: a field of it is wrong",
                 hash_hex(&id),
-                key.id_hex()
+                self.id_hex()
             ));
         }
-        Ok(key)
+        Ok(())
     }
 }
 
@@ -213,37 +197,6 @@ pub fn zero_for_one_fee(protocol_fee: u32, lp_fee: u32) -> u32 {
 /// The fee buying `currency0` with `currency1` pays (one for zero).
 pub fn one_for_zero_fee(protocol_fee: u32, lp_fee: u32) -> u32 {
     swap_fee(protocol_fee >> 12, lp_fee)
-}
-
-fn topic_address(topic: &str) -> Result<[u8; 20], String> {
-    let word = parse_hash32(topic).map_err(|error| format!("topic {topic}: {error}"))?;
-    word_address(&word)
-}
-
-fn word_address(word: &[u8]) -> Result<[u8; 20], String> {
-    if word[..12].iter().any(|byte| *byte != 0) {
-        return Err(format!("{} is not an address", hex::encode(word)));
-    }
-    Ok(word[12..32].try_into().unwrap())
-}
-
-/// An unsigned word that must fit in `bits` bits.
-fn word_uint(word: &[u8], bits: u32) -> Result<u64, String> {
-    let value = crate::evm::abi::word_to_u64(word)
-        .filter(|value| *value < 1u64 << bits)
-        .ok_or_else(|| format!("{} is not a uint{bits}", hex::encode(word)))?;
-    Ok(value)
-}
-
-/// A sign-extended `int24` word.
-fn word_int24(word: &[u8]) -> Result<i32, String> {
-    let negative = word[0] & 0x80 != 0;
-    let fill = if negative { 0xff } else { 0 };
-    if word[..29].iter().any(|byte| *byte != fill) {
-        return Err(format!("{} is not an int24", hex::encode(word)));
-    }
-    let raw = (u32::from(word[29]) << 16) | (u32::from(word[30]) << 8) | u32::from(word[31]);
-    Ok(((raw << 8) as i32) >> 8)
 }
 
 /// `address` as lowercase `0x` hex.

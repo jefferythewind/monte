@@ -1,20 +1,16 @@
 //! Reading a pool from the chain: its whole state at a block, through the
-//! pool manager's `extsload`, and its key, from the event that created it.
+//! pool manager's `extsload`.
 //!
 //! State reads are of the manager's storage, so they need a node that can
 //! serve state at past blocks for anything but the head.
 use super::Univ4Market;
-use super::events::initialize_topic;
 use crate::clmm::abi::initialized_ticks;
 use crate::clmm::pool::PoolState;
-use crate::clmm::venue::at_block;
 use crate::evm_rpc::EvmRpcClient;
 use algo_mm_venues::evm::abi::{Word, encode_call, uint_word};
-use algo_mm_venues::evm::hex::{decode_hex_data, hex_data};
-use algo_mm_venues::univ4::{
-    PoolKey, Slot0, liquidity_slot, state_slot, tick_bitmap_slot, tick_slot,
-};
-use anyhow::{Context, Result, bail, ensure};
+use algo_mm_venues::evm::hex::hex_data;
+use algo_mm_venues::univ4::{Slot0, liquidity_slot, state_slot, tick_bitmap_slot, tick_slot};
+use anyhow::{Context, Result, ensure};
 use num_bigint::BigUint;
 use serde_json::Value as JsonValue;
 
@@ -96,53 +92,4 @@ pub(crate) async fn read_pool(
         protocol_fee: slot0.protocol_fee,
         net,
     })
-}
-
-/// The key of the pool `pool_id` names on `manager`, from the `Initialize`
-/// event that created it. The event's block is found by searching for the
-/// first block the pool's state exists at, so one log request covers it
-/// whatever range limit the RPC sets.
-pub(crate) async fn find_pool_key(
-    rpc: &EvmRpcClient,
-    manager: &str,
-    pool_id: &str,
-) -> Result<PoolKey> {
-    let pool = algo_mm_venues::evm::hex::parse_hash32(pool_id)
-        .with_context(|| format!("invalid UNIV4 pool ID {pool_id}"))?;
-    let exists_at = |block: u64| async move {
-        let word = extsload(rpc, manager, &[state_slot(&pool)], &at_block(block)).await?;
-        Ok::<_, anyhow::Error>(Slot0::decode(&word[0]).is_initialized())
-    };
-    let head = rpc.block_number().await?;
-    ensure!(
-        exists_at(head).await?,
-        "UNIV4 pool manager {manager} has no pool {pool_id}"
-    );
-    // The first block it exists at: `low` never has it, `high` always does.
-    let (mut low, mut high) = (0u64, head);
-    while high - low > 1 {
-        let middle = low + (high - low) / 2;
-        match exists_at(middle).await {
-            Ok(true) => high = middle,
-            Ok(false) => low = middle,
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!(
-                        "searching for UNIV4 pool {pool_id}'s creation needs state at past \
-                         blocks; block {middle} could not be read"
-                    )
-                });
-            }
-        }
-    }
-    let logs = rpc.logs(manager, &[initialize_topic()], high, high).await?;
-    let Some(log) = logs.iter().find(|log| {
-        log.topics
-            .get(1)
-            .is_some_and(|topic| topic.eq_ignore_ascii_case(pool_id))
-    }) else {
-        bail!("UNIV4 pool {pool_id} has no Initialize event in block {high}, where it appears");
-    };
-    let data = decode_hex_data(&log.data).context("invalid Initialize data")?;
-    PoolKey::from_initialize(&log.topics, &data).map_err(|error| anyhow::anyhow!(error))
 }
