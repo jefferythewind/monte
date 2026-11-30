@@ -21,7 +21,9 @@
 //! `docs/operations/recorder-setup/README.md`.
 
 use anyhow::{Context, Result, bail};
-use std::{env, future::Future, sync::OnceLock};
+#[cfg(target_os = "linux")]
+use std::sync::OnceLock;
+use std::{env, future::Future};
 use tokio::runtime::{Builder, Runtime};
 
 pub const BUSY_POLL_ENV: &str = "MARKET_DATA_BUSY_POLL";

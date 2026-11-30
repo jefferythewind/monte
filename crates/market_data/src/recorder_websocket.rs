@@ -120,7 +120,9 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ReadStamped<S> {
 /// ACKed, and in a benchmark runs of about 30 messages arrived together, up
 /// to a millisecond late. Linux clears the flag as it acts on it, so it is
 /// set again each time the socket has been read dry, before the recorder
-/// waits for more.
+/// waits for more. Other platforms (macOS, for local builds) have no such
+/// option and keep the delayed ACK.
+#[cfg(target_os = "linux")]
 fn quick_ack(fd: RawFd) {
     let one: libc::c_int = 1;
     // SAFETY: setsockopt on a socket this stream owns, with an int value.
@@ -135,6 +137,9 @@ fn quick_ack(fd: RawFd) {
         );
     }
 }
+
+#[cfg(not(target_os = "linux"))]
+fn quick_ack(_fd: RawFd) {}
 
 fn now_ns() -> i64 {
     SystemTime::now()
