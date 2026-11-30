@@ -705,21 +705,41 @@ fn send_msg(socket: &mut std::net::TcpStream, subject: &str, payload: serde_json
     write!(socket, "MSG {subject} 1 {}\r\n{payload}\r\n", payload.len()).unwrap();
 }
 
-/// Discovery reads the publishers' instrument lists, not the stream, and
-/// keeps the markets the configured subjects match.
+/// Discovery stays subscribed to the publishers' instrument lists, notes
+/// each as it arrives, keeps the markets the configured subjects match, and
+/// never subscribes to the stream itself.
 #[test]
-fn discovery_reads_the_publishers_instrument_lists() {
-    use crate::nats::DiscoverySource;
+fn discovery_stays_subscribed_to_the_publishers_instrument_lists() {
+    use algo_mm_market_data::instrument_list::instrument_list_subjects;
+    use std::io::BufRead;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut config = test_config();
     config.nats_addr = listener.local_addr().unwrap().to_string();
     config.subjects = vec!["md.*.*.default".into()];
-    let worker = std::thread::spawn(move || {
-        crate::nats::discover_live_instruments(&config, Duration::from_millis(500))
-    });
-    let (mut socket, _reader, subscribed) = accept_discovery(&listener);
+    let shared = SharedState::new(config.clone());
+    let worker = {
+        let shared = shared.clone();
+        std::thread::spawn(move || {
+            let lists = instrument_list_subjects(&config.subjects);
+            crate::nats::run_discovery_once(&config, &lists, &shared)
+        })
+    };
+    let (mut socket, mut reader, subscribed) = accept_discovery(&listener);
     assert_eq!(subscribed, ["SUB md.*.instruments 1"]);
     let market = |subject: &str, exchange: &str, instrument: &str| json!({"subject": subject, "exchange": exchange, "instrument": instrument});
+    let listed = || shared.snapshot().available_instruments;
+    let wait_for = |expected: &[&str]| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while listed() != expected {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "listed {:?}",
+                listed()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
     send_msg(
         &mut socket,
         "md.kuru.instruments",
@@ -728,6 +748,8 @@ fn discovery_reads_the_publishers_instrument_lists() {
             market("md.kuru.ethusdc.proposed", "KURU", "ETHUSDC"),
         ]}),
     );
+    // A proposed-only market is not on the configured subjects.
+    wait_for(&["KURU1.MONUSDC"]);
     send_msg(
         &mut socket,
         "md.okx.instruments",
@@ -741,46 +763,26 @@ fn discovery_reads_the_publishers_instrument_lists() {
             market("md.perpl.solausdp.default", "PERPL", "PERPL.SOLAUSDP"),
         ]}),
     );
-    let (seen, source) = worker.join().unwrap().unwrap();
-    assert_eq!(source, DiscoverySource::Lists);
-    // A proposed-only market is not on the configured subjects.
-    assert_eq!(
-        seen,
-        ["KURU1.MONUSDC".to_owned(), "PERPL.SOLAUSDP".to_owned()].into()
+    wait_for(&["KURU1.MONUSDC", "PERPL.SOLAUSDP"]);
+    // Still subscribed: a list long after the first is noted too.
+    std::thread::sleep(Duration::from_millis(300));
+    send_msg(
+        &mut socket,
+        "md.okx.instruments",
+        json!({"packet_type": "Heartbeat", "instruments": [
+            market("md.okx.btcusdtp.default", "OKX", "BTCUSDTP"),
+        ]}),
     );
-}
+    wait_for(&["KURU1.MONUSDC", "OKX.BTCUSDTP", "PERPL.SOLAUSDP"]);
 
-/// Where no publisher sends a list, discovery reads every configured subject
-/// for its window and lists the instrument each envelope names, a heartbeat
-/// or a bad payload aside.
-#[test]
-fn discovery_reads_the_stream_when_no_publisher_lists_instruments() {
-    use crate::nats::DiscoverySource;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut config = test_config();
-    config.nats_addr = listener.local_addr().unwrap().to_string();
-    let worker = std::thread::spawn(move || {
-        crate::nats::discover_live_instruments(&config, Duration::from_millis(500))
-    });
-    let (_lists, _reader, subscribed) = accept_discovery(&listener);
-    assert_eq!(subscribed, ["SUB md.*.instruments 1"]);
-    let (mut socket, _reader, subscribed) = accept_discovery(&listener);
-    assert_eq!(subscribed, ["SUB md.*.*.* 1"]);
-    let payloads = [
-        json!({"exchange": "KURU", "instrument": "MONUSDC", "updates": []}),
-        json!({"exchange": "PERPL", "instrument": "PERPL.SOLAUSDP", "updates": [{"type": "Unknown"}]}),
-        json!({"packet_type": "Heartbeat", "exchange": "OKX", "instrument": "OKX.BTCUSDTP"}),
-        json!({"exchange": "OKX"}),
-        json!({"exchange": "KURU", "instrument": "MONUSDC", "updates": []}),
-    ];
-    for payload in payloads {
-        send_msg(&mut socket, "md.x.y.default", payload);
-    }
-    let (seen, source) = worker.join().unwrap().unwrap();
-    assert_eq!(source, DiscoverySource::Stream);
-    assert_eq!(
-        seen,
-        ["KURU1.MONUSDC".to_owned(), "PERPL.SOLAUSDP".to_owned()].into()
+    // The server goes away; discovery reports it, having subscribed to
+    // nothing but the lists.
+    socket.shutdown(std::net::Shutdown::Both).unwrap();
+    assert!(worker.join().unwrap().is_err());
+    let rest: Vec<String> = reader.by_ref().lines().map_while(Result::ok).collect();
+    assert!(
+        rest.iter().all(|line| !line.starts_with("SUB ")),
+        "{rest:?}"
     );
 }
 

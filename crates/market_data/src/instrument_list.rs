@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-/// How often a publisher sends its lists. A consumer reading for twice this
-/// long hears from every publisher.
+/// How often a publisher sends its lists, so how soon a consumer that
+/// subscribes hears from every publisher.
 pub const INSTRUMENT_LIST_INTERVAL: Duration = Duration::from_secs(2);
 
 const LIST_TOKEN: &str = "instruments";
