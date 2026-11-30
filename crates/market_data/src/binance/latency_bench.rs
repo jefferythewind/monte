@@ -67,7 +67,7 @@ fn stream(seed: u64) -> (JsonValue, Vec<Vec<JsonValue>>) {
 fn binance_recorder_latency() {
     let (snapshot, steps) = stream(7);
     let sent: usize = steps.iter().map(Vec::len).sum();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let runtime = crate::latency_bench::bench_runtime();
     let (nats_url, latencies) = fake_nats();
     // Streams are named in the URL, so nothing is subscribed.
     let (spot, sends) = runtime.block_on(paced_socket(0, steps));

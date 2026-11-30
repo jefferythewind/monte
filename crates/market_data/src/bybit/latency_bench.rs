@@ -90,7 +90,7 @@ fn stream(seed: u64) -> Vec<Vec<JsonValue>> {
 fn bybit_recorder_latency() {
     let steps = stream(7);
     let sent: usize = steps.iter().map(Vec::len).sum();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let runtime = crate::latency_bench::bench_runtime();
     let (nats_url, latencies) = fake_nats();
     let (linear, sends) = runtime.block_on(paced_socket(1, steps));
     with_bybit_vars(

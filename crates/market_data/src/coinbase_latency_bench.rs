@@ -82,7 +82,7 @@ fn stream(seed: u64) -> Vec<Vec<JsonValue>> {
 fn coinbase_recorder_latency() {
     let steps = stream(7);
     let sent: usize = steps.iter().map(Vec::len).sum();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let runtime = crate::latency_bench::bench_runtime();
     let (nats_url, latencies) = fake_nats();
     // Three subscribes: level2, market_trades, heartbeats.
     let (socket, sends) = runtime.block_on(paced_socket(3, steps));

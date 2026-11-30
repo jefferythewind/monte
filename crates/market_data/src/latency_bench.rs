@@ -136,6 +136,33 @@ pub(crate) fn bench_vars(nats_url: &str) -> [(&str, Option<&str>); 3] {
     ]
 }
 
+/// The runtime the recorder runs on: current-thread, as the websocket
+/// recorders' `main`s build it, or with `BENCH_RUNTIME=spin`, the same kept
+/// from ever sleeping by a task that always yields, so the thread polls
+/// epoll with no timeout and burns its core. `BENCH_RUNTIME=multi` is
+/// tokio's multi-thread runtime, where a worker polls epoll and wakes the
+/// thread in `block_on`: two wakeups a message.
+pub(crate) fn bench_runtime() -> tokio::runtime::Runtime {
+    let kind = std::env::var("BENCH_RUNTIME").unwrap_or_else(|_| "current".into());
+    let runtime = match kind.as_str() {
+        "multi" => tokio::runtime::Runtime::new().unwrap(),
+        "current" | "spin" => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap(),
+        other => panic!("unknown BENCH_RUNTIME {other}"),
+    };
+    if kind == "spin" {
+        runtime.spawn(async {
+            loop {
+                tokio::task::yield_now().await;
+            }
+        });
+    }
+    eprintln!("runtime {kind}");
+    runtime
+}
+
 /// When the fake venue wrote each message to its socket, Unix nanoseconds.
 pub(crate) type SendTimes = Arc<Mutex<Vec<i64>>>;
 
@@ -151,27 +178,36 @@ fn now_ns() -> i64 {
 pub(crate) async fn paced_socket(reads: usize, steps: Vec<Vec<JsonValue>>) -> (String, SendTimes) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
     let sends = SendTimes::default();
     let kept = sends.clone();
-    tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        for _ in 0..reads {
-            socket.next().await;
-        }
-        let mut tick = tokio::time::interval(std::time::Duration::from_millis(1));
-        for step in steps {
-            tick.tick().await;
-            for message in step {
-                let text = message.to_string();
-                kept.lock().unwrap().push(now_ns());
-                socket.send(Message::Text(text.into())).await.unwrap();
+    // Its own thread and runtime, so it never shares the recorder's.
+    let venue = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    thread::spawn(move || {
+        venue.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            for _ in 0..reads {
+                socket.next().await;
             }
-        }
-        let _ = socket.send(Message::Close(None)).await;
-        while socket.next().await.is_some() {}
+            let mut tick = tokio::time::interval(std::time::Duration::from_millis(1));
+            for step in steps {
+                tick.tick().await;
+                for message in step {
+                    let text = message.to_string();
+                    kept.lock().unwrap().push(now_ns());
+                    socket.send(Message::Text(text.into())).await.unwrap();
+                }
+            }
+            let _ = socket.send(Message::Close(None)).await;
+            while socket.next().await.is_some() {}
+        })
     });
     (url, sends)
 }
