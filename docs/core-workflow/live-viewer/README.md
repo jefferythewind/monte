@@ -335,7 +335,9 @@ count.
 
 - A trade at a level the book no longer has keeps a row at its price during
   the fade. That row is on neither side: its price is gray, not blue or red.
-  Our own full fills keep a row the same way.
+  Our own full fills keep a row the same way. These rows count toward the
+  levels the ladder shows, pushing out its worst levels, so the ladder never
+  grows past the levels you set.
 - A trade past the worst bid or ask the ladder shows does not display.
 - Fills that carry their maker's book change (on-chain venues, Perpl) show at
   the maker's resting price, the row they traded against, rather than the

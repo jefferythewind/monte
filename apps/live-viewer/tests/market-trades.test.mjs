@@ -60,6 +60,16 @@ test('a trade at a level the book no longer has keeps a row on neither side', ()
   assert.doesNotMatch(at(10.25), /emptied-row/);
 });
 
+test('an empty row counts toward the levels shown, pushing out the worst level', () => {
+  const context = page();
+  context.maxLevels = 2;
+  const html = context.renderBookRows(book([trade({price: 10.25}), trade({side: 'buy', price: 11.5})]), new Map());
+  assert.equal(rows(html).length, 4);
+  // The ask at 12 and the bid at 9 make way for the empty rows.
+  assert.doesNotMatch(html, /number-int">(12|9)</);
+  assert.equal(rows(html).filter(row => row.startsWith('<tr class="emptied-row">')).length, 2);
+});
+
 test('a trade past the worst bid or ask shown does not display', () => {
   const context = page();
   for (const price of [8, 13]) {

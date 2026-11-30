@@ -1536,7 +1536,7 @@ function renderBookRows(book, orderLevels) {
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
-  const {upper, lower} = ladderRows(asks, bids, [
+  const {upper, lower} = ladderRows(asks, bids, depth, [
     ...Array.from(orderLevels.values()).filter(level => level.fills.length).map(level => level.price),
     ...Array.from(tradeLevels.values(), level => level.price),
   ]);
@@ -1560,8 +1560,10 @@ function renderBookRows(book, orderLevels) {
 /// The shown asks and bids, split at the mid row, plus an empty row for each
 /// fading price (a trade or one of our full fills) whose level has left the
 /// book. An empty row is on neither side. A price past the worst level shown
-/// gets no row, so its trade does not display.
-function ladderRows(asks, bids, fadingPrices) {
+/// gets no row, so its trade does not display. Empty rows count toward the
+/// `depth` rows each half shows, so they push the worst levels out rather
+/// than growing the ladder.
+function ladderRows(asks, bids, depth, fadingPrices) {
   const shown = [...asks, ...bids];
   const prices = shown.map(level => Number(level.price));
   const low = Math.min(...prices);
@@ -1582,7 +1584,7 @@ function ladderRows(asks, bids, fadingPrices) {
   }
   upper.sort((a, b) => b.price - a.price);
   lower.sort((a, b) => b.price - a.price);
-  return {upper, lower};
+  return {upper: upper.slice(-depth), lower: lower.slice(0, depth)};
 }
 
 function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels) {
