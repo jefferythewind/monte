@@ -845,11 +845,9 @@ button.active {
   width: var(--price-stack-width);
   text-align: right;
 }
-.ask-row .price { color: var(--ask); }
-.bid-row .price { color: var(--bid); }
-.emptied-row .price { color: var(--muted); }
-.emptied-row .price.ghost-ask { color: var(--ask); }
-.emptied-row .price.ghost-bid { color: var(--bid); }
+.book-table td.price { color: var(--text); }
+.ask-row .qty { color: var(--ask); }
+.bid-row .qty { color: var(--bid); }
 .mid-row td {
   background: var(--nav-bg);
   color: var(--muted);
@@ -857,6 +855,18 @@ button.active {
   font-size: 11px;
   height: 28px;
   text-align: center;
+}
+/* Keep the center label out of intrinsic table column sizing. */
+.mid-label { position: relative; }
+.mid-label-text {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .waiting {
   color: var(--muted);

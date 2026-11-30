@@ -77,12 +77,12 @@ test('trades inside the spread share one row with no price, from the server tota
   let html = context.renderBookRows(levelsOnly, new Map());
   assert.equal(rows(html).length, 4);
   // The spread row shows even empty, so the ladder does not shift.
-  assert.match(html, /<tr class="spread-row"[^>]*>\s*<td class="qty"><\/td><td class="price"><\/td>\s*<td class="trades"><\/td>/);
+  assert.match(html, /<tr class="spread-row mid-row"[^>]*>\s*<td colspan="2"[^>]*>[\s\S]*?<\/td>\s*<td class="trades"><\/td>/);
   assert.doesNotMatch(html, /trade-qty/);
   assert.match(context.renderBookRows({asks: [], bids: []}, new Map()), /spread-row[\s\S]*mid-row/);
   html = context.renderBookRows({...levelsOnly, spread_trades: spread()}, new Map());
-  const row = html.match(/<tr class="spread-row"[\s\S]*?<\/tr>/)[0];
-  assert.match(row, /<td class="price"><\/td>/);
+  const row = html.match(/<tr class="spread-row mid-row"[\s\S]*?<\/tr>/)[0];
+  assert.match(row, /<td colspan="2"[^>]*>/);
   assert.match(row, /trade-qty trade-buy" style="animation-delay:-500ms" title="3 buys">7</);
   assert.doesNotMatch(row, /trade-sell/);
   // Between the asks and the mid row.
@@ -136,9 +136,9 @@ test('the trades column sits before orders, so it stays put when orders come and
     states: {...context.emptyOrderLevel().states, resting: {quantity: 5, filledQuantity: 0, count: 1}}}]]);
   const html = context.renderBookRows(book([trade()]), orders);
   assert.match(html, /<th class="trades"[^>]*>Trades<\/th><th class="orders">Orders<\/th>/);
-  assert.match(html, /colspan="5"/);
+  assert.match(html, /colspan="2"/);
   assert.match(rows(html)[2], /class="trades">.*250.*<\/td>\s*<td class="orders">.*5/s);
-  assert.match(context.renderBookRows(book([]), new Map()), /colspan="4"/);
+  assert.match(context.renderBookRows(book([]), new Map()), /colspan="2"/);
 });
 
 test('missing, stale, or invalid trades are ignored', () => {
@@ -151,4 +151,19 @@ test('missing, stale, or invalid trades are ignored', () => {
   assert.equal(context.hasFadingTrades(), true);
   context.now = 13_000;
   assert.equal(context.hasFadingTrades(), false);
+});
+
+
+test('eight levels use at most seventeen body rows, including spread trades and the midpoint', () => {
+  const context = page();
+  context.maxLevels = 8;
+  const b = {asks: Array.from({length: 12}, (_, i) => ({price: 101 + i, quantity: 1})),
+    bids: Array.from({length: 12}, (_, i) => ({price: 100 - i, quantity: 1})),
+    trades: [trade({price: 103.5}), trade({price: 96.5})],
+    spread_trades: {side: 'buy', quantity: 2, count: 1, last_trade_unix_ms: 10000}};
+  const html = context.renderBookRows(b, new Map());
+  const body = html.match(/<tbody>([\s\S]*?)<\/tbody>/)[1];
+  assert.equal((body.match(/<tr /g) || []).length, 17);
+  assert.match(body, /spread-row mid-row/);
+  assert.match(body, /trade-buy/);
 });

@@ -1569,20 +1569,18 @@ function renderBookRows(book, orderLevels, instrument = null) {
     return renderLevel({...level, priceSide}, maxQty, qtyFractionDigits, priceFractionDigits,
       orderFractionDigits, orderLevels, hasOrders, tradeLevels);
   };
-  // Always shown, even empty, so the ladder does not shift as trades come
-  // and go inside the spread.
-  const spreadRow = `<tr class="spread-row" title="Trades and fills inside the spread, at prices whose levels have left the book">
-    <td class="qty"></td><td class="price"></td>
+  // Share one center row so trades in the spread do not increase ladder height.
+  const spreadRow = `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
+    <td colspan="2" class="mid-label" title="${escapeHtml(midLabel(book) + rangeNote)}"><span class="mid-label-text">${midLabel(book)}${escapeHtml(rangeNote)}</span></td>
     <td class="trades">${spreadTrades ? renderTradeLevel(spreadTrades) : ""}</td>
     ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"></td>
   </tr>`;
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}" style="--price-stack-width:${priceCharacters}ch">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its side's total and restarts its fade, and a trade on the other side replaces it. Trades inside the spread share the row above the mid.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
+    <thead><tr><th class="price">Price</th><th class="qty">Qty</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its side's total and restarts its fade, and a trade on the other side replaces it. Trades inside the spread share the midpoint row.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
       ${upper.map(row).join("")}
       ${spreadRow}
-      <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}${escapeHtml(rangeNote)}</td></tr>
       ${lower.map(row).join("")}
     </tbody>
   </table></div>`;
@@ -1632,8 +1630,8 @@ function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orde
   const orders = ["buy", "sell"].map(side => orderLevels.get(orderKey(side, level.price))).filter(Boolean);
   const trade = tradeLevels.get(formatPrice(level.price));
   return `<tr class="${level.cls}" data-price="${escapeHtml(String(level.price))}">
-    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls === "emptied-row" ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="price${level.priceSide ? ` ${level.priceSide}` : ""}"><span class="price-stack"><span class="price-stack-value">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</span></span></td>
+    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls === "emptied-row" ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
     ${hasOrders ? `<td class="orders">${orders.map(order => renderOrderLevel(order, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>

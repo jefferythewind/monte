@@ -5,6 +5,10 @@ window.LadderMotion = class LadderMotion {
     this.tradeStates = new Map();
   }
 
+  limitRows(view, depth) {
+    return {...view, upper: view.upper.slice(-depth), lower: view.lower.slice(0, depth)};
+  }
+
   quote(book) {
     const bid = Number(book.bids?.[0]?.price);
     const ask = Number(book.asks?.[0]?.price);
@@ -79,12 +83,12 @@ window.LadderMotion = class LadderMotion {
     }
     const shown = [...transition.prices].sort((a, b) => b - a)
       .map(price => live.get(price) || target.get(price) || {price, quantity: 0, cls: 'emptied-row'});
-    return {
+    return this.limitRows({
       upper: shown.slice(0, transition.split), lower: shown.slice(transition.split),
       held: true, recentering: true,
       outsideAsk: quote.ask !== null && !transition.prices.has(quote.ask) ? quote.ask : null,
       outsideBid: quote.bid !== null && !transition.prices.has(quote.bid) ? quote.bid : null,
-    };
+    }, state.depth);
   }
 
   layout(instrument, book, normal, depth, now = performance.now()) {
@@ -165,10 +169,10 @@ window.LadderMotion = class LadderMotion {
       if (!lowerPrices.has(Number(row.price))) upperPrices.add(Number(row.price));
     }
     const rows = [...shown.values()].sort((a, b) => b.price - a.price);
-    state.display = {...target,
+    state.display = this.limitRows({...target,
       upper: rows.filter(row => upperPrices.has(Number(row.price))),
       lower: rows.filter(row => !upperPrices.has(Number(row.price))),
-    };
+    }, depth);
     return state.display;
   }
 
@@ -249,9 +253,12 @@ window.LadderMotion = class LadderMotion {
       held.upper = state.rows.upper.map(row => levels.get(Number(row.price))).filter(Boolean);
       held.outsideBid = quote.bid;
     }
-    // Bound inserted prices when no venue tick grid is available.
+    // New prices and empty rows share the same fixed display slots.
+    held.upper = held.upper.slice(-depth);
+    held.lower = held.lower.slice(0, depth);
+    // Recenter immediately only when the new best is outside the held range.
     const holdWipedSide = asksWiped || bidsWiped;
-    if (now < state.deadline && (holdWipedSide || (!outside && heldPrices.size <= 2 * depth + 4))) {
+    if (now < state.deadline && (holdWipedSide || !outside)) {
       state.heldRows = held;
       return held;
     }

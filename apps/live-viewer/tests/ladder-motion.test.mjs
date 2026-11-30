@@ -388,3 +388,18 @@ test('slow rendering schedules overdue sweep, hold, and recenter steps immediate
   display(m, moved, 1500);
   assert.equal(m.nextDelay(2100), null);
 });
+
+
+test('inserted prices and empty rows stay within sixteen slots throughout hold and recenter', () => {
+  const m = tracker();
+  display(m, book(), 0);
+  const moved = book(99.5, 101.5);
+  moved.asks = Array.from({length: 24}, (_, i) => ({price: 101.5 + i * 0.25, quantity: 1}));
+  moved.bids = Array.from({length: 24}, (_, i) => ({price: 99.5 - i * 0.25, quantity: 1}));
+  for (const now of [10, 40, 70, 100, 190, 500, 1010, 1060, 1110, 1210, 1410]) {
+    const view = display(m, moved, now);
+    assert.ok(rows(view).length <= 16, `at ${now}: ${rows(view).length} rows`);
+    assert.ok(view.upper.length <= 8);
+    assert.ok(view.lower.length <= 8);
+  }
+});
