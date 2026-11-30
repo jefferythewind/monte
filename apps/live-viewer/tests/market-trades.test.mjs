@@ -38,11 +38,21 @@ test('a trade shows at its price, colored by its aggressor, fading from its last
   assert.doesNotMatch(context.renderBookRows(book([trade()]), new Map()), /trade-qty/);
 });
 
-test('a buy at an offer that is now a bid shows on the bid, beside any sells there', () => {
+test('a buy at an offer that is now a bid shows on the bid, and one price shows one side', () => {
   const context = page();
-  const html = context.renderBookRows(book([trade({side: 'buy', count: 1, quantity: 3}), trade({last_trade_unix_ms: 9_000})]), new Map());
+  const buy = trade({side: 'buy', count: 1, quantity: 3});
+  let html = context.renderBookRows(book([buy]), new Map());
   assert.equal(rows(html).length, 4);
-  assert.match(rowAt(html, 10), /^<tr class="bid-row">.*trade-stack.*trade-buy[^>]*title="1 buy">3<.*trade-sell[^>]*animation-delay:-1000ms[^>]*>250</s);
+  assert.match(rowAt(html, 10), /^<tr class="bid-row">.*trade-buy[^>]*title="1 buy">3</s);
+  // The server keeps one side per price; given two, the latest shows alone.
+  html = context.renderBookRows(book([buy, trade({last_trade_unix_ms: 9_000})]), new Map());
+  assert.match(rowAt(html, 10), /trade-buy[^>]*>3</);
+  assert.doesNotMatch(html, /trade-sell/);
+  html = context.renderBookRows(book([trade({last_trade_unix_ms: 9_000}), buy]), new Map());
+  assert.doesNotMatch(html, /trade-sell/);
+  html = context.renderBookRows(book([trade({side: 'buy', last_trade_unix_ms: 9_000}), trade()]), new Map());
+  assert.match(rowAt(html, 10), /trade-sell[^>]*>250</);
+  assert.doesNotMatch(html, /trade-buy/);
 });
 
 test('a trade at a level the book no longer has keeps a row on neither side', () => {
@@ -66,7 +76,10 @@ test('trades inside the spread share one row with no price, from the server tota
   const levelsOnly = book([trade({price: 10.25}), trade({price: 10.75, side: 'buy'})]);
   let html = context.renderBookRows(levelsOnly, new Map());
   assert.equal(rows(html).length, 4);
-  assert.doesNotMatch(html, /spread-row|trade-qty/);
+  // The spread row shows even empty, so the ladder does not shift.
+  assert.match(html, /<tr class="spread-row"[^>]*>\s*<td class="qty"><\/td><td class="price"><\/td>\s*<td class="trades"><\/td>/);
+  assert.doesNotMatch(html, /trade-qty/);
+  assert.match(context.renderBookRows({asks: [], bids: []}, new Map()), /spread-row[\s\S]*mid-row/);
   html = context.renderBookRows({...levelsOnly, spread_trades: spread()}, new Map());
   const row = html.match(/<tr class="spread-row"[\s\S]*?<\/tr>/)[0];
   assert.match(row, /<td class="price"><\/td>/);
@@ -76,7 +89,7 @@ test('trades inside the spread share one row with no price, from the server tota
   assert.match(html, /number-int">11<[\s\S]*spread-row[\s\S]*mid-row[\s\S]*number-int">10</);
   assert.match(context.renderBookRows({...book([]), spread_trades: spread({side: 'sell', count: 1})}, new Map()), /trade-sell[^>]*title="1 sell"/);
   for (const bad of [{last_trade_unix_ms: 7_000}, {quantity: 0}, {side: 'bid'}]) {
-    assert.doesNotMatch(context.renderBookRows({...book([]), spread_trades: spread(bad)}, new Map()), /spread-row/, JSON.stringify(bad));
+    assert.doesNotMatch(context.renderBookRows({...book([]), spread_trades: spread(bad)}, new Map()), /trade-qty/, JSON.stringify(bad));
   }
   context.books.set('TEST.USD', {...book([]), spread_trades: spread()});
   assert.equal(context.hasFadingTrades(), true);

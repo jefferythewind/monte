@@ -4,7 +4,8 @@
 //! a trade between two of them would never reach the page. The server keeps,
 //! for each instrument, a total per aggressor side and price instead: each
 //! trade adds to its level and restarts the level's fade, and a level that has
-//! gone [`TRADE_FADE`] without a trade starts again from zero. The page fades
+//! gone [`TRADE_FADE`] without a trade starts again from zero. A trade on the
+//! other side at the price ends the total at once, so a price shows one side. The page fades
 //! each level from its last trade, so every tab shows the same totals however
 //! late it opened.
 //!
@@ -137,6 +138,13 @@ impl RecentTrades {
         for trade in trades {
             self.sequence += 1;
             let levels = self.levels.entry(trade.instrument.clone()).or_default();
+            // A price shows one side's total: a trade there on the other
+            // side ends it at once.
+            let other = match trade.side {
+                Side::Buy => Side::Sell,
+                Side::Sell => Side::Buy,
+            };
+            levels.remove(&(other.as_str(), trade.price.to_bits()));
             let level = levels
                 .entry((trade.side.as_str(), trade.price.to_bits()))
                 .or_insert_with(|| TradeLevel {

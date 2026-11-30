@@ -327,11 +327,11 @@ Every ladder has a **Trades** column showing the market's trades at each
 price: buys (the aggressor bought, lifting an offer) in a blue apart from
 the bid side's, and sells in orange. A trade shows at its price on
 whichever side holds that price now, so a buy at an offer that has since
-become a bid shows on the bid. A price with both buys and sells shows both
-totals. Each trade at a price adds to its side's total and restarts its
-three-second fade; a total that goes three seconds without a trade
-disappears, and its next trade starts a new one. Hover a total for its trade
-count.
+become a bid shows on the bid. Each trade at a price adds to its side's
+total and restarts its three-second fade; a total that goes three seconds
+without a trade disappears, and its next trade starts a new one. A price
+shows one side: the first sell at a price with a buy total replaces that
+total at once, and the reverse. Hover a total for its trade count.
 
 - A trade at a level the book no longer has, between two levels the ladder
   shows, keeps a row at its price during the fade. That row is on neither
@@ -342,7 +342,9 @@ count.
 - Trades inside the spread share one row, just above the mid row, with no
   price: the total of every trade there on the side that traded there
   last. A trade there on the other side ends that total at once and starts
-  its own. Our own full fills inside the spread show on the same row.
+  its own. Our own full fills inside the spread show on the same row. The
+  row is always there, empty when nothing has traded inside the spread, so
+  the ladder does not shift.
 - A trade past the worst bid or ask the ladder shows does not display.
 - Fills that carry their maker's book change (on-chain venues, Perpl) show at
   the maker's resting price, the row they traded against, rather than the

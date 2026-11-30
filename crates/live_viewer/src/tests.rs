@@ -1448,3 +1448,46 @@ fn the_snapshot_totals_trades_inside_the_spread() {
     // Each level still reaches the page too.
     assert_eq!(snapshot["books"][0]["trades"].as_array().unwrap().len(), 3);
 }
+
+#[test]
+fn a_trade_on_the_other_side_replaces_a_prices_total_at_once() {
+    let trade = |side: Side, price: f64, quantity: f64| LadderTrade {
+        instrument: "COINBASE.MONUSD".to_owned(),
+        side,
+        price,
+        quantity,
+    };
+    let mut trades = RecentTrades::default();
+    let levels = |trades: &RecentTrades, now: u128| -> Vec<(&'static str, f64, f64, u64)> {
+        trades
+            .levels("COINBASE.MONUSD", now)
+            .iter()
+            .map(|level| (level.side, level.price, level.quantity, level.count))
+            .collect()
+    };
+
+    trades.record(
+        &[trade(Side::Buy, 1.0, 2.0), trade(Side::Buy, 1.0, 3.0)],
+        1_000,
+    );
+    trades.record(&[trade(Side::Buy, 2.0, 1.0)], 1_000);
+    assert_eq!(
+        levels(&trades, 1_000),
+        [("buy", 1.0, 5.0, 2), ("buy", 2.0, 1.0, 1)]
+    );
+    // The first sell at 1.0 ends the buys there; 2.0 keeps its buy.
+    trades.record(&[trade(Side::Sell, 1.0, 0.5)], 1_100);
+    assert_eq!(
+        levels(&trades, 1_100),
+        [("buy", 2.0, 1.0, 1), ("sell", 1.0, 0.5, 1)]
+    );
+    // And a buy there starts again from zero.
+    trades.record(
+        &[trade(Side::Sell, 1.0, 0.5), trade(Side::Buy, 1.0, 4.0)],
+        1_200,
+    );
+    assert_eq!(
+        levels(&trades, 1_200),
+        [("buy", 1.0, 4.0, 1), ("buy", 2.0, 1.0, 1)]
+    );
+}

@@ -1551,16 +1551,16 @@ function renderBookRows(book, orderLevels) {
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
   const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
   const row = level => renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels);
-  const spreadRow = spreadTrades || spreadFills.length
-    ? `<tr class="spread-row" title="Trades and fills inside the spread, at prices whose levels have left the book">
+  // Always shown, even empty, so the ladder does not shift as trades come
+  // and go inside the spread.
+  const spreadRow = `<tr class="spread-row" title="Trades and fills inside the spread, at prices whose levels have left the book">
     <td class="qty"></td><td class="price"></td>
-    <td class="trades">${spreadTrades ? renderTradeLevel({[spreadTrades.side]: spreadTrades}) : ""}</td>
+    <td class="trades">${spreadTrades ? renderTradeLevel(spreadTrades) : ""}</td>
     ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"></td>
-  </tr>`
-    : "";
+  </tr>`;
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its total and restarts its fade. Trades inside the spread share one row, for the side that traded there last.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
+    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its side's total and restarts its fade, and a trade on the other side replaces it. Trades inside the spread share the row above the mid.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
       ${upper.map(row).join("")}
       ${spreadRow}
@@ -1640,12 +1640,15 @@ function tradeLevelsForBook(book) {
     if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) continue;
     if (!Number.isFinite(price) || (side !== "buy" && side !== "sell")) continue;
     const key = formatPrice(price);
-    const level = levels.get(key) || {price, buy: null, sell: null};
-    const current = level[side];
-    level[side] = current
-      ? {quantity: current.quantity + quantity, count: current.count + (Number(trade.count) || 0), age: Math.min(current.age, age)}
-      : {quantity, count: Number(trade.count) || 0, age};
-    levels.set(key, level);
+    const current = levels.get(key);
+    const count = Number(trade.count) || 0;
+    if (!current || (current.side !== side && age < current.age)) {
+      // The server keeps one side per price; should two arrive, the latest
+      // wins, as it would there.
+      levels.set(key, {price, side, quantity, count, age});
+    } else if (current.side === side) {
+      levels.set(key, {...current, quantity: current.quantity + quantity, count: current.count + count, age: Math.min(current.age, age)});
+    }
   }
   return levels;
 }
@@ -1669,16 +1672,12 @@ function hasFadingTrades() {
   return false;
 }
 
-function renderTradeLevel(level) {
+function renderTradeLevel(trade) {
   // A negative delay starts the fade where it is, so re-rendering a snapshot
   // does not restart it. Totals sit flush right rather than aligned on the
   // decimal point: a few at a time, they read better without the gaps.
-  const totals = ["buy", "sell"].filter(side => level[side]).map(side => {
-    const trade = level[side];
-    const count = `${trade.count} ${side}${trade.count === 1 ? "" : "s"}`;
-    return `<span class="trade-qty trade-${side}" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${escapeHtml(formatQuantity(trade.quantity))}</span>`;
-  });
-  return totals.length > 1 ? `<span class="trade-stack">${totals.join("")}</span>` : totals.join("");
+  const count = `${trade.count} ${trade.side}${trade.count === 1 ? "" : "s"}`;
+  return `<span class="trade-qty trade-${trade.side}" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${escapeHtml(formatQuantity(trade.quantity))}</span>`;
 }
 
 const ORDER_STATE_ORDER = ["submitted", "resting", "pending_cancel"];
