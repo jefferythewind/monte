@@ -31,6 +31,7 @@ mod profile;
 mod signals;
 
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
+use context::SignalIndices;
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};
@@ -223,7 +224,7 @@ pub struct SignalGraph {
     signals: Vec<Box<dyn Signal>>,
     context: SignalContext,
     order: Vec<SignalId>,
-    signal_indices: BTreeMap<SignalId, usize>,
+    signal_indices: SignalIndices,
     dependents_by_index: Vec<Vec<usize>>,
     after_packet_subscribers: Vec<usize>,
     before_end_of_packet_subscribers: Vec<usize>,
@@ -799,7 +800,7 @@ impl SignalGraph {
         }
     }
 
-    fn build_signal_indices(order: &[SignalId]) -> BTreeMap<SignalId, usize> {
+    fn build_signal_indices(order: &[SignalId]) -> SignalIndices {
         order
             .iter()
             .enumerate()
@@ -809,7 +810,7 @@ impl SignalGraph {
 
     fn build_dependents_by_index(
         dependencies: &BTreeMap<SignalId, Vec<SignalId>>,
-        signal_indices: &BTreeMap<SignalId, usize>,
+        signal_indices: &SignalIndices,
         signal_count: usize,
     ) -> Vec<Vec<usize>> {
         let mut dependents_by_index = vec![Vec::new(); signal_count];
@@ -989,7 +990,7 @@ impl SignalGraph {
     fn build_context(
         signals: &BTreeMap<SignalId, Box<dyn Signal>>,
         order: &[SignalId],
-        signal_indices: &BTreeMap<SignalId, usize>,
+        signal_indices: &SignalIndices,
     ) -> SignalContext {
         let snapshots = order
             .iter()

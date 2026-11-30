@@ -16,4 +16,5 @@ profiling = []
 algo-mm-config.workspace = true
 algo-mm-core.workspace = true
 algo-mm-feed.workspace = true
+rustc-hash = "2.1"
 serde_json.workspace = true

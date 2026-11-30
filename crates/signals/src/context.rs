@@ -2,7 +2,13 @@ use crate::book_pricing::BookPricingCache;
 use algo_mm_core::{Side, SignalId};
 use algo_mm_feed::Feed;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+
+/// Each signal's index in the graph, looked up on every cycle by the
+/// strategy's valuations and on every book update. Hashed rather than kept in
+/// a tree: a tree lookup compares the id against a dozen keys, and ids of one
+/// type share a long prefix (`PriceForNotional:`), so each comparison reads
+/// most of both strings. Nothing iterates it, so its order never shows.
+pub(crate) type SignalIndices = rustc_hash::FxHashMap<SignalId, usize>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SignalValue {
@@ -88,7 +94,7 @@ impl Dependency {
 
 #[derive(Debug)]
 pub struct SignalContext {
-    signal_indices: BTreeMap<SignalId, usize>,
+    signal_indices: SignalIndices,
     snapshots: Vec<SignalSnapshot>,
     /// Timestamp of the event the graph is responding to: a market data
     /// packet, a time-clock event, or a signal sampling clock tick; never the
@@ -111,7 +117,7 @@ impl Clone for SignalContext {
 
 impl SignalContext {
     pub(crate) fn new(
-        signal_indices: BTreeMap<SignalId, usize>,
+        signal_indices: SignalIndices,
         snapshots: Vec<SignalSnapshot>,
     ) -> Self {
         Self {
