@@ -3,7 +3,10 @@
 //! Parameters:
 //! - `instrument`: feed instrument to observe.
 //! - `side`: `bid` or `ask`.
-//! - `field`: `price` or `quantity`.
+//! - `field`: `price`, `quantity`, `near_price`, or `far_price`. The last two
+//!   are the ends of the AMM curve range a level drawn from a pool covers
+//!   (the side's `CurveTable`), before fees: `near_price` at level 0 is the
+//!   pool's price.
 //! - `level`: zero-based aggregate book level index.
 //!
 //! Behavior:
@@ -11,7 +14,8 @@
 //! - On each subscribed book update, reads the requested aggregate book level
 //!   from the requested side.
 //! - Emits either that level's price or aggregate quantity.
-//! - Becomes invalid when the requested level is not present.
+//! - Becomes invalid when the requested level is not present, and for
+//!   `near_price` or `far_price` when the level has no curve range.
 
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, SignalId};
@@ -32,6 +36,8 @@ enum BookFieldSide {
 enum BookFieldKind {
     Price,
     Quantity,
+    NearPrice,
+    FarPrice,
 }
 
 #[derive(Clone, Debug)]
@@ -85,13 +91,15 @@ impl BookFieldSignal {
     /// walk and allocate every level of a book to answer for one of them,
     /// which on a deep venue book costs far more than the read itself.
     fn update_from_book(&mut self, feed: &Feed) -> SignalUpdate {
-        let levels = match self.side {
-            BookFieldSide::Bid => feed.buy_book().levels(),
-            BookFieldSide::Ask => feed.sell_book().levels(),
+        let (levels, curves) = match self.side {
+            BookFieldSide::Bid => (feed.buy_book().levels(), feed.buy_book().curves()),
+            BookFieldSide::Ask => (feed.sell_book().levels(), feed.sell_book().curves()),
         };
-        let next = levels.get(self.level).map(|level| match self.field {
-            BookFieldKind::Price => level.price,
-            BookFieldKind::Quantity => level.quantity(),
+        let next = levels.get(self.level).and_then(|level| match self.field {
+            BookFieldKind::Price => Some(level.price),
+            BookFieldKind::Quantity => Some(level.quantity()),
+            BookFieldKind::NearPrice => curves.get(level.price).map(|curve| curve.near_price),
+            BookFieldKind::FarPrice => curves.get(level.price).map(|curve| curve.far_price),
         });
         self.set_number_and_validity(next)
     }
@@ -124,11 +132,13 @@ pub(crate) fn build_book_field_signal(
     let field = match required_string_param(config, "field")?.as_str() {
         "price" => BookFieldKind::Price,
         "quantity" => BookFieldKind::Quantity,
+        "near_price" => BookFieldKind::NearPrice,
+        "far_price" => BookFieldKind::FarPrice,
         other => {
             return Err(BuildError::InvalidField {
                 signal: config.id.clone(),
                 field: "field".to_owned(),
-                message: format!("must be price or quantity, got {other}"),
+                message: format!("must be price, quantity, near_price, or far_price, got {other}"),
             });
         }
     };

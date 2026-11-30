@@ -28,6 +28,11 @@ def sampling_spec(output_path):
         BookField(INSTRUMENT, "ask", "price", 0),
         TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
         TradeAttrImpulse(INSTRUMENT, "price"),
+        # Where the touch's curve ranges start (both the pool's price) and
+        # where the best ask's ends.
+        BookField(INSTRUMENT, "bid", "near_price", 0),
+        BookField(INSTRUMENT, "ask", "near_price", 0),
+        BookField(INSTRUMENT, "ask", "far_price", 0),
         # What $100 and $1,000 cost to sell and to buy.
         PriceForNotional(INSTRUMENT, 100, "bid"),
         PriceForNotional(INSTRUMENT, 100, "ask"),
@@ -99,6 +104,18 @@ class Univ3SignalSamplingTests(unittest.TestCase):
         signed = [float(row["trade_signed_quantity"]) for row in rows]
         self.assertTrue(any(quantity > 0 for quantity in signed))
         self.assertTrue(any(quantity < 0 for quantity in signed))
+
+class Univ3CurveRangeTests(unittest.TestCase):
+    def test_both_sides_of_the_touch_start_at_the_pools_price(self):
+        for row in read_rows():
+            bid_near = float(row["best_bid_near_price_0"])
+            ask_near = float(row["best_ask_near_price_0"])
+            self.assertAlmostEqual(bid_near / ask_near, 1.0, places=12, msg=row["timestamp"])
+            # Inside the touch, and a basis point or less from the far edge.
+            self.assertLess(float(row["best_bid_price_0"]), bid_near)
+            self.assertLess(ask_near, float(row["best_ask_price_0"]))
+            far = float(row["best_ask_far_price_0"])
+            self.assertTrue(0 <= far / ask_near - 1 <= 1.0001e-4, row["timestamp"])
 
 
 if __name__ == "__main__":

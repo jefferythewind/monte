@@ -37,8 +37,12 @@ class BookField(Signal):
     ) -> None:
         if side not in {"bid", "ask"}:
             raise ValueError("side must be 'bid' or 'ask'")
-        if field not in {"price", "quantity"}:
-            raise ValueError("field must be 'price' or 'quantity'")
+        # near_price and far_price read the AMM curve range a level drawn
+        # from a pool covers; other venues' levels have none.
+        if field not in {"price", "quantity", "near_price", "far_price"}:
+            raise ValueError(
+                "field must be 'price', 'quantity', 'near_price', or 'far_price'"
+            )
         if level < 0:
             raise ValueError("level must be non-negative")
         super().__init__(

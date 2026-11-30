@@ -1,5 +1,5 @@
 use algo_mm_core::{InstrumentId, Side};
-use algo_mm_feed::{Feed, FeedBookLevel};
+use algo_mm_feed::{CurveRange, CurveTable, Feed, FeedBookLevel};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Default)]
@@ -35,9 +35,10 @@ impl BookPricingCache {
         max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         self.ensure_feed(feed);
-        let (pricing, feed_levels) = self.side_pricing(feed, side);
+        let (pricing, feed_levels, curves) = self.side_pricing(feed, side);
         pricing.price_for_size(
             feed_levels,
+            curves,
             side,
             target_qty,
             invalid_if_out_of_size,
@@ -54,9 +55,10 @@ impl BookPricingCache {
         max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         self.ensure_feed(feed);
-        let (pricing, feed_levels) = self.side_pricing(feed, side);
+        let (pricing, feed_levels, curves) = self.side_pricing(feed, side);
         pricing.price_for_notional(
             feed_levels,
+            curves,
             side,
             target_notional,
             invalid_if_out_of_size,
@@ -68,15 +70,21 @@ impl BookPricingCache {
         &mut self,
         feed: &'a Feed,
         side: Side,
-    ) -> (&mut BookSidePricing, &'a VecDeque<FeedBookLevel>) {
+    ) -> (
+        &mut BookSidePricing,
+        &'a VecDeque<FeedBookLevel>,
+        &'a CurveTable,
+    ) {
         match side {
             Side::Buy => (
                 self.bid.get_or_insert_with(BookSidePricing::default),
                 feed.buy_book().levels(),
+                feed.buy_book().curves(),
             ),
             Side::Sell => (
                 self.ask.get_or_insert_with(BookSidePricing::default),
                 feed.sell_book().levels(),
+                feed.sell_book().curves(),
             ),
         }
     }
@@ -104,18 +112,24 @@ impl BookPricingCache {
         max_depth_bps: f64,
     ) -> Option<f64> {
         self.ensure_feed(feed);
-        let resting_levels = match resting_side {
-            Side::Buy => feed.buy_book().levels(),
-            Side::Sell => feed.sell_book().levels(),
+        let (resting_levels, resting_curves) = match resting_side {
+            Side::Buy => (feed.buy_book().levels(), feed.buy_book().curves()),
+            Side::Sell => (feed.sell_book().levels(), feed.sell_book().curves()),
         };
-        let (target_qty, reference_price) =
-            resting_quantity_and_average_price(resting_levels, levels, max_size)?;
+        let (target_qty, reference_price) = resting_quantity_and_average_price(
+            resting_levels,
+            resting_curves,
+            resting_side,
+            levels,
+            max_size,
+        )?;
         let depth_multiplier = max_depth_bps / 10_000.0;
         match resting_side {
             Side::Buy => {
                 let fallback_price = reference_price * (1.0 + depth_multiplier);
                 capped_price_for_size(
                     feed.sell_book().levels(),
+                    feed.sell_book().curves(),
                     Side::Sell,
                     target_qty,
                     fallback_price,
@@ -125,6 +139,7 @@ impl BookPricingCache {
                 let fallback_price = reference_price * (1.0 - depth_multiplier);
                 capped_price_for_size(
                     feed.buy_book().levels(),
+                    feed.buy_book().curves(),
                     Side::Buy,
                     target_qty,
                     fallback_price,
@@ -151,13 +166,14 @@ impl BookSidePricing {
     fn price_for_size(
         &mut self,
         feed_levels: &VecDeque<FeedBookLevel>,
+        curves: &CurveTable,
         side: Side,
         target_qty: f64,
         invalid_if_out_of_size: bool,
         max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         let limit_price = depth_limit_price(feed_levels, side, max_depth_bps);
-        self.extend_until(feed_levels, |level| {
+        self.extend_until(feed_levels, curves, side, |level| {
             level.cumulative_qty >= target_qty
                 || limit_price.is_some_and(|limit| is_beyond_depth(side, level.price, limit))
         });
@@ -170,7 +186,7 @@ impl BookSidePricing {
             let prior_qty = prior.map(|level| level.cumulative_qty).unwrap_or(0.0);
             let prior_notional = prior.map(|level| level.cumulative_notional).unwrap_or(0.0);
             let remaining = target_qty - prior_qty;
-            return Some((prior_notional + remaining * level.price) / target_qty);
+            return Some((prior_notional + level.notional_for(side, remaining)) / target_qty);
         }
 
         if invalid_if_out_of_size {
@@ -188,13 +204,14 @@ impl BookSidePricing {
     fn price_for_notional(
         &mut self,
         feed_levels: &VecDeque<FeedBookLevel>,
+        curves: &CurveTable,
         side: Side,
         target_notional: f64,
         invalid_if_out_of_size: bool,
         max_depth_bps: Option<f64>,
     ) -> Option<f64> {
         let limit_price = depth_limit_price(feed_levels, side, max_depth_bps);
-        self.extend_until(feed_levels, |level| {
+        self.extend_until(feed_levels, curves, side, |level| {
             level.cumulative_notional >= target_notional
                 || limit_price.is_some_and(|limit| is_beyond_depth(side, level.price, limit))
         });
@@ -207,7 +224,7 @@ impl BookSidePricing {
             let prior_qty = prior.map(|level| level.cumulative_qty).unwrap_or(0.0);
             let prior_notional = prior.map(|level| level.cumulative_notional).unwrap_or(0.0);
             let remaining_notional = target_notional - prior_notional;
-            let filled_qty = prior_qty + remaining_notional / level.price;
+            let filled_qty = prior_qty + level.quantity_for(side, remaining_notional);
             return Some(target_notional / filled_qty);
         }
 
@@ -245,6 +262,8 @@ impl BookSidePricing {
     fn extend_until(
         &mut self,
         feed_levels: &VecDeque<FeedBookLevel>,
+        curves: &CurveTable,
+        side: Side,
         mut done: impl FnMut(&BookPricingLevel) -> bool,
     ) {
         while self.levels.last().map_or(true, |level| !done(level))
@@ -253,10 +272,14 @@ impl BookSidePricing {
             let feed_level = &feed_levels[self.next_level_index];
             let prior = self.levels.last().copied().unwrap_or_default();
             let quantity = feed_level.quantity();
+            let curve = curves.get(feed_level.price);
             self.levels.push(BookPricingLevel {
                 price: feed_level.price,
+                quantity,
+                curve,
                 cumulative_qty: prior.cumulative_qty + quantity,
-                cumulative_notional: prior.cumulative_notional + feed_level.price * quantity,
+                cumulative_notional: prior.cumulative_notional
+                    + level_notional(feed_level, curves, side, quantity),
             });
             self.next_level_index += 1;
         }
@@ -266,8 +289,38 @@ impl BookSidePricing {
 #[derive(Clone, Copy, Debug, Default)]
 struct BookPricingLevel {
     price: f64,
+    quantity: f64,
+    curve: Option<CurveRange>,
     cumulative_qty: f64,
     cumulative_notional: f64,
+}
+
+impl BookPricingLevel {
+    /// What the first `quantity` of this level costs on `side`.
+    fn notional_for(&self, side: Side, quantity: f64) -> f64 {
+        match self.curve {
+            Some(curve) => curve.notional_for_quantity(side, self.price, self.quantity, quantity),
+            None => quantity * self.price,
+        }
+    }
+
+    /// How much of this level `notional` takes on `side`.
+    fn quantity_for(&self, side: Side, notional: f64) -> f64 {
+        match self.curve {
+            Some(curve) => curve.quantity_for_notional(side, self.price, self.quantity, notional),
+            None => notional / self.price,
+        }
+    }
+}
+
+/// What the first `quantity` of `level` costs on `side`: along its curve
+/// range (from `curves`) for a level drawn from an AMM pool, at its price for
+/// any other.
+fn level_notional(level: &FeedBookLevel, curves: &CurveTable, side: Side, quantity: f64) -> f64 {
+    match curves.get(level.price) {
+        Some(curve) => curve.notional_for_quantity(side, level.price, level.quantity(), quantity),
+        None => quantity * level.price,
+    }
 }
 
 fn resting_quantity(feed_levels: &VecDeque<FeedBookLevel>, levels: usize) -> Option<f64> {
@@ -284,6 +337,8 @@ fn resting_quantity(feed_levels: &VecDeque<FeedBookLevel>, levels: usize) -> Opt
 
 fn resting_quantity_and_average_price(
     feed_levels: &VecDeque<FeedBookLevel>,
+    curves: &CurveTable,
+    side: Side,
     levels: usize,
     max_size: Option<f64>,
 ) -> Option<(f64, f64)> {
@@ -298,7 +353,7 @@ fn resting_quantity_and_average_price(
                 let level_quantity = level.quantity();
                 (
                     quantity + level_quantity,
-                    notional + level.price * level_quantity,
+                    notional + level_notional(level, curves, side, level_quantity),
                 )
             });
     if quantity <= 0.0 {
@@ -310,6 +365,7 @@ fn resting_quantity_and_average_price(
 
 fn capped_price_for_size(
     feed_levels: &VecDeque<FeedBookLevel>,
+    curves: &CurveTable,
     side: Side,
     target_qty: f64,
     fallback_price: f64,
@@ -331,7 +387,7 @@ fn capped_price_for_size(
         let level_qty = level.quantity();
         let fill_qty = remaining_qty.min(level_qty);
         filled_qty += fill_qty;
-        filled_notional += fill_qty * level.price;
+        filled_notional += level_notional(level, curves, side, fill_qty);
     }
 
     if filled_qty < target_qty {
@@ -359,5 +415,76 @@ fn is_beyond_depth(side: Side, price: f64, fallback_price: f64) -> bool {
     match side {
         Side::Buy => price < fallback_price,
         Side::Sell => price > fallback_price,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use algo_mm_feed::{BookCurves, LevelCurve};
+
+    /// An ask from 100 to 101 before a 0.3% fee holding what L = 1,000
+    /// trades over it, then a flat ask behind it.
+    fn curve_book() -> (Feed, CurveRange, f64, f64) {
+        let curve = CurveRange::new(100.0, 101.0);
+        let quantity = 1_000.0 * (1.0 / 10.0 - 1.0 / 101f64.sqrt());
+        let price = 101.0 / 0.997;
+        let feed = Feed::from_levels(
+            "UNIV4.143.TEST_3000",
+            vec![FeedBookLevel::aggregate(99.0, 1.0)],
+            vec![
+                FeedBookLevel::aggregate(price, quantity),
+                FeedBookLevel::aggregate(102.0, 10.0),
+            ],
+        )
+        .with_curves(Some(&BookCurves {
+            bids: Vec::new(),
+            asks: vec![LevelCurve { price, curve }],
+        }));
+        (feed, curve, price, quantity)
+    }
+
+    /// Part of a curve level is priced along its curve, not at its far edge.
+    #[test]
+    fn a_curve_level_is_priced_along_its_curve() {
+        let (feed, curve, price, quantity) = curve_book();
+        let mut cache = BookPricingCache::default();
+        let half = quantity / 2.0;
+        let average = cache
+            .price_for_size(&feed, Side::Sell, half, true, None)
+            .unwrap();
+        let exact = curve.notional_for_quantity(Side::Sell, price, quantity, half) / half;
+        assert!((average - exact).abs() < 1e-12);
+        assert!(average < price);
+        // By notional too: what that half costs buys that half.
+        cache.clear();
+        let by_notional = cache
+            .price_for_notional(&feed, Side::Sell, exact * half, true, None)
+            .unwrap();
+        assert!((by_notional - exact).abs() < 1e-9);
+    }
+
+    /// Past a curve level, the next level is priced as before, after the
+    /// curve level's exact cost.
+    #[test]
+    fn levels_behind_a_curve_level_add_at_their_price() {
+        let (feed, curve, price, quantity) = curve_book();
+        let mut cache = BookPricingCache::default();
+        let average = cache
+            .price_for_size(&feed, Side::Sell, quantity + 1.0, true, None)
+            .unwrap();
+        let whole = curve.notional_for_quantity(Side::Sell, price, quantity, quantity);
+        assert!((average - (whole + 102.0) / (quantity + 1.0)).abs() < 1e-9);
+    }
+
+    /// A level without a range is priced at its price, as it always was.
+    #[test]
+    fn an_ordinary_level_is_priced_at_its_price() {
+        let (feed, ..) = curve_book();
+        let mut cache = BookPricingCache::default();
+        assert_eq!(
+            cache.price_for_size(&feed, Side::Buy, 0.5, true, None),
+            Some(99.0)
+        );
     }
 }

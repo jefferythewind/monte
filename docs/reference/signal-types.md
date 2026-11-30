@@ -36,7 +36,8 @@ Price and depth Signals:
 - `PriceForSize`: average fill price for a target base quantity.
 - `PriceForNotional`: average fill price for a target quote notional.
 - `PriceForRestingQuantity`: depth price based on opposite-side resting quantity.
-- `BookField`: price or quantity at a zero-indexed aggregate book level.
+- `BookField`: price or quantity at a zero-indexed aggregate book level, or
+  the ends of the curve range a level drawn from an AMM pool covers.
 
 Trade and metadata Signals:
 
@@ -80,10 +81,16 @@ Composition Signals:
 | --- | --- | --- | --- |
 | `Midpoint` | `instrument` | | Subscribes to book updates for `instrument` and emits `(best_bid_price + best_ask_price) / 2`.<br>Invalid if either side is missing or the book is crossed. |
 | `PriceForSize` | `instrument`<br>`target_qty`<br>`metric`<br>`invalid_if_out_of_size` | `target_qty` must be positive<br>`metric`: `bid`, `ask`, `mean`<br>`metric` defaults to `mean`<br>`invalid_if_out_of_size` defaults to `true` | Subscribes to book updates for `instrument`.<br>`bid` walks aggregate bid depth and emits the average fill price to sell `target_qty`.<br>`ask` walks aggregate ask depth and emits the average fill price to buy `target_qty`.<br>`mean` emits the average of those two VWAP prices.<br>Invalid when the required side lacks enough displayed quantity and `invalid_if_out_of_size=true`.<br>Otherwise, the outermost available level on each non-empty side is treated as having all remaining size. |
-| `PriceForNotional` | `instrument`<br>`target_notional`<br>`metric`<br>`invalid_if_out_of_size` | `target_notional` must be positive<br>`metric`: `bid`, `ask`, `mean`<br>`metric` defaults to `mean`<br>`invalid_if_out_of_size` defaults to `true` | Subscribes to book updates for `instrument`.<br>`bid` walks aggregate bid depth by cumulative `price * quantity` and emits the average fill price for a sale receiving `target_notional`.<br>`ask` walks aggregate ask depth and emits the average fill price for a purchase spending `target_notional`.<br>`mean` emits the average of those two VWAP prices.<br>Invalid when the required side lacks enough displayed notional and `invalid_if_out_of_size=true`.<br>Otherwise, the outermost available level on each non-empty side is treated as having all remaining notional. |
+| `PriceForNotional` | `instrument`<br>`target_notional`<br>`metric`<br>`invalid_if_out_of_size` | `target_notional` must be positive<br>`metric`: `bid`, `ask`, `mean`<br>`metric` defaults to `mean`<br>`invalid_if_out_of_size` defaults to `true` | Subscribes to book updates for `instrument`.<br>`bid` walks aggregate bid depth by cumulative `price * quantity` (along the curve, for a level with a curve range) and emits the average fill price for a sale receiving `target_notional`.<br>`ask` walks aggregate ask depth and emits the average fill price for a purchase spending `target_notional`.<br>`mean` emits the average of those two VWAP prices.<br>Invalid when the required side lacks enough displayed notional and `invalid_if_out_of_size=true`.<br>Otherwise, the outermost available level on each non-empty side is treated as having all remaining notional. |
 | `PriceForRestingQuantity` | `instrument`<br>`max_depth_bps`<br>`metric`<br>`levels`<br>`max_size` | `max_depth_bps` is required and must be non-negative<br>`metric`: `bid`, `ask`, `mean`<br>`metric` defaults to `mean`<br>`levels` must be positive<br>`levels` defaults to `1`<br>`max_size`, when present, must be positive | Subscribes to book updates for `instrument`.<br>`ask` sums quantity resting on the inside `levels` bids, optionally caps that quantity at `max_size`, then walks ask depth and emits the average fill price to buy that quantity.<br>`bid` does the symmetric calculation from inside asks into bid depth.<br>`mean` emits the average of those two prices.<br>The depth cap is measured from the quantity-weighted average price of the inside `levels` on the resting side. If the opposite-side walk reaches a price beyond `max_depth_bps`, or runs out of displayed levels, remaining quantity is filled at the capped price.<br>Invalid when the resting side has fewer than `levels` levels. |
 
 ### Depth limits
+
+A level drawn from an AMM pool (UNIV3, UNIV4) carries the curve range it
+covers, and every signal that walks depth (`PriceForSize`,
+`PriceForNotional`, `PriceForRestingQuantity`) prices such a level along its
+curve: exactly what the pool would charge for that much of it, rather than
+all of it at the level's far-edge price.
 
 `PriceForSize` and `PriceForNotional` also accept `max_depth_bps`.
 The default is no depth limit.
@@ -99,7 +106,7 @@ This differs from `PriceForRestingQuantity`, which uses its resting-side referen
 
 | Type | Parameters | Valid values | Behavior |
 | --- | --- | --- | --- |
-| `BookField` | `instrument`<br>`side`<br>`field`<br>`level` | `side`: `bid`, `ask`<br>`field`: `price`, `quantity`<br>`level`: zero-based aggregate book level | Subscribes to book updates for `instrument` and emits the selected aggregate book field.<br>Invalid if the requested level is missing. |
+| `BookField` | `instrument`<br>`side`<br>`field`<br>`level` | `side`: `bid`, `ask`<br>`field`: `price`, `quantity`, `near_price`, `far_price`<br>`level`: zero-based aggregate book level | Subscribes to book updates for `instrument` and emits the selected aggregate book field.<br>`near_price` and `far_price` are where a taker of the level starts and ends on an AMM pool's curve, before fees; `near_price` at level 0 is the pool's price. Only UNIV3 and UNIV4 levels carry them.<br>Invalid if the requested level is missing, or for `near_price` and `far_price` if it has no curve range. |
 | `BlockchainAttr` | `instrument`<br>`attr` | `attr`: `BlockNumber`, `TransactionIndex`, `LogIndex`, `TransactionHash` | Subscribes to book updates for `instrument` and emits the selected blockchain attribute carried by the feed.<br>`TransactionHash` emits text.<br>The other attributes emit integers.<br>Invalid if the feed does not currently have that attribute.<br>`LogIndex` is the index of the log within the block. |
 | `TradeAttrImpulse` | `instrument`<br>`attr` | `attr`: `side`, `price`, `quantity`, `signed_quantity` | Subscribes to trade updates for `instrument`.<br>`side` emits `+1` for buys and `-1` for sells.<br>`signed_quantity` emits side sign times trade size.<br>Starts valid at `0.0`.<br>Resets to `0.0` during after-packet cleanup after downstream consumers can observe the trade value. |
 
