@@ -107,7 +107,7 @@ test("falls back from yesterday to the latest earlier day with data", async () =
   const result = await loadHourlyStats({
     query,
     tableName: '"hourly_market_stats"',
-    requestedInstrument: "MISSING",
+    requestedInstrument: "COINBASE.MONUSD",
     now: new Date("2026-06-24T00:30:00Z"),
   });
 
@@ -117,6 +117,31 @@ test("falls back from yesterday to the latest earlier day with data", async () =
   assert.equal(result.fallback_date, "2026-06-22");
   assert.equal(result.row_count, 0);
 });
+
+for (const requestedInstrument of [undefined, "MISSING"]) {
+  test(`selects no instrument when ${requestedInstrument ? "an unknown one is" : "none is"} requested`, async () => {
+    async function query(sql) {
+      if (sql.includes("SELECT DISTINCT instrument")) {
+        return [{ instrument: "COINBASE.MONUSD" }];
+      }
+      assert.fail(`queried with no instrument selected: ${sql}`);
+    }
+
+    const result = await loadHourlyStats({
+      query,
+      tableName: '"hourly_market_stats"',
+      requestedInstrument,
+      now: new Date("2026-06-24T00:30:00Z"),
+    });
+
+    assert.equal(result.selected_instrument, "");
+    assert.ok(result.instruments.includes("COINBASE.MONUSD"));
+    assert.deepEqual(result.dates, []);
+    assert.equal(result.selected_start, "2026-06-23");
+    assert.equal(result.fallback_date, "");
+    assert.equal(result.row_count, 0);
+  });
+}
 
 test("returns an empty payload when the stats table does not exist yet", async () => {
   async function query() {
@@ -131,6 +156,7 @@ test("returns an empty payload when the stats table does not exist yet", async (
   });
 
   assert.deepEqual(result.instruments, ["KURU1.CBBTCUSDC", "KURU1.MONUSDC", "KURU1.WETHUSDC", "KURU1.XAUT0USDC"]);
+  assert.equal(result.selected_instrument, "");
   assert.deepEqual(result.rows, []);
   assert.equal(result.row_count, 0);
   assert.deepEqual(result.warnings, ["hourly_market_stats does not exist yet"]);
@@ -176,6 +202,7 @@ test("normalizes nullable numeric fields", () => {
 
 test("loads an inclusive range in date and hour order without falling back to available dates", async () => {
   const result = await loadHourlyStats({
+    requestedInstrument: "KURU1.MONUSDC",
     requestedStart: "2026-06-19", requestedEnd: "2026-06-21",
     query: async (sql, params) => {
       if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];
@@ -204,6 +231,7 @@ test("rejects invalid, reversed and future date ranges before querying", async (
 test("uses yesterday when populated and never falls forward into later data", async () => {
   for (const dates of [["2026-06-24", "2026-06-23", "2026-06-21"], ["2026-06-24"]]) {
     const result = await loadHourlyStats({
+      requestedInstrument: "KURU1.MONUSDC",
       now: new Date("2026-06-24T00:30:00Z"),
       query: async (sql, params) => {
         if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];
@@ -220,6 +248,7 @@ test("uses yesterday when populated and never falls forward into later data", as
 
 test("an empty requested range falls back to the latest day at or before its end", async () => {
   const result = await loadHourlyStats({
+    requestedInstrument: "KURU1.MONUSDC",
     requestedStart: "2026-06-19", requestedEnd: "2026-06-21",
     query: async (sql, params) => {
       if (sql.includes("SELECT DISTINCT instrument")) return [{ instrument: "KURU1.MONUSDC" }];

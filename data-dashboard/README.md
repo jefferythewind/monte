@@ -95,6 +95,8 @@ After typing dates, select Refresh to load the range.
 returns rows in date and hour order. The old `date` parameter still selects one
 day. If the range has no data, the API selects the latest available day at or
 before the requested end date. If there is no earlier data, it returns no rows.
+With no `instrument`, or one it does not list, nothing is selected and no rows
+are returned; the page asks you to select an instrument.
 
 One chart shows hourly spreads for the $100, $1k, $10k, $25k, $50k, and $100k thresholds.
 The vertical scale is 0–100 bps. Values above 100 bps are outside the chart,

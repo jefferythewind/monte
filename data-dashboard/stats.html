@@ -491,7 +491,7 @@
       const params = new URLSearchParams(window.location.search);
       return {
         granularity: params.get("granularity") === "days" ? "days" : "hours",
-        instrument: params.get("instrument") || "KURU1.MONUSDC",
+        instrument: params.get("instrument") || "",
         start: params.get("start") || params.get("date") || addUtcDays(todayDateString(), -1),
         end: params.get("end") || params.get("date") || params.get("start") || addUtcDays(todayDateString(), -1),
       };
@@ -550,6 +550,7 @@
       hourlyRows = rows;
       updateTableRows();
       renderCharts();
+      els.empty.textContent = state.instrument ? "No rows are available." : "Select an instrument.";
       els.empty.style.display = rows.length ? "none" : "block";
       els.tableWrap.style.display = rows.length ? "block" : "none";
     }

@@ -126,11 +126,9 @@ async function loadHourlyStats({
       warning: `${tableName.replace(/"/g, "")} does not exist yet`,
     });
   }
-  const defaultInstrument = instruments[0] || "KURU1.MONUSDC";
   instruments = [...new Set([...instruments, ...PROFILED_KURU_INSTRUMENTS])].sort();
-  const selectedInstrument = instruments.includes(requestedInstrument)
-    ? requestedInstrument
-    : defaultInstrument;
+  // No default: until an instrument is chosen, nothing is selected.
+  const selectedInstrument = instruments.includes(requestedInstrument) ? requestedInstrument : "";
 
   const dates = selectedInstrument
     ? (
@@ -210,7 +208,7 @@ function emptyHourlyStatsPayload({ tableName, start, end, requestedInstrument, w
     table: tableName.replace(/"/g, ""),
     instruments: [...PROFILED_KURU_INSTRUMENTS],
     dates: [],
-    selected_instrument: PROFILED_KURU_INSTRUMENTS.includes(requestedInstrument) ? requestedInstrument : "KURU1.MONUSDC",
+    selected_instrument: PROFILED_KURU_INSTRUMENTS.includes(requestedInstrument) ? requestedInstrument : "",
     selected_date: start,
     selected_start: start,
     selected_end: end,
