@@ -615,14 +615,21 @@ recorder's entry (the config's other keys and recorders are left out):
 - **Checking it:**
 
   ```sh
-  cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
-  cat /sys/fs/cgroup/algo-mm-isolated.slice/algo-mm-recorder-binance-perp.service/cpuset.cpus.effective
-  grep Cpus_allowed_list /proc/<pid>/task/*/status
   journalctl -u algo-mm-recorder-binance-perp | grep "feed thread"
+  cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
+  pid=$(systemctl show -p MainPID --value algo-mm-recorder-binance-perp)
+  grep Cpus_allowed_list /proc/$pid/task/*/status
   ```
 
-  The first prints the shared cores, the second those plus the recorder's,
-  and the recorder's main thread alone lists its own core.
+  The recorder logs `feed thread pinned to cpu 7` and
+  `feed thread busy polling`. `system.slice` prints the shared cores (`0-6`).
+  The recorder's main thread alone lists its core (`7`), and its other
+  threads the shared cores. For any other unit, read `Cpus_allowed_list`
+  from its process the same way: a unit's own cgroup has no
+  `cpuset.cpus.effective` unless something sets CPUs on it, and it then
+  takes its slice's. Per-CPU kernel threads (`ksoftirqd/7`, `kworker/7:*`,
+  IRQ threads) stay on every core: keeping those off takes kernel boot
+  options, not systemd.
 
 How it works:
 
@@ -630,7 +637,10 @@ How it works:
   `system.slice`, `user.slice` and `init.scope` to them: every other unit,
   SSH session and build, and PID 1.
 - **Each owner runs in `algo-mm-isolated.slice`**, beside `system.slice`, on
-  the shared cores and its own. It cannot stay in `system.slice`: a unit
+  the shared cores and its own. systemd reads a dash in a slice name as
+  nesting, so its cgroup is
+  `/sys/fs/cgroup/algo.slice/algo-mm.slice/algo-mm-isolated.slice`;
+  `systemctl show -p ControlGroup <unit>` gives a unit's. It cannot stay in `system.slice`: a unit
   inherits its slice's CPUs, and the kernel refuses to pin a thread to a CPU
   its unit may not use (`EINVAL`).
 - **`validate` and the deploy helper refuse** a core with two owners, an
