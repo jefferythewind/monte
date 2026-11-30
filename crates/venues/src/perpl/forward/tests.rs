@@ -410,6 +410,12 @@ fn signs_in_sends_requests_and_reports_updates() {
         reason: 13
     }));
     assert!(*woken.lock().unwrap() >= 2);
+    // The heartbeat follows the order updates on the socket thread, so the
+    // reports can be in before it moves the head.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while forwarder.head_block() != 700 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(forwarder.head_block(), 700);
     assert!(forwarder.fault().is_none());
 }
