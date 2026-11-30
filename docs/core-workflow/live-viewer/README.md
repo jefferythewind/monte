@@ -304,3 +304,18 @@ These are account balances, not funds allocated only to this strategy.
 
 For example, `--clear-subjects --subject 'md.kuru.*.*'` allows only Kuru
 ladders.
+
+## Order Fills On The Ladder
+
+An order with a partial fill shows `remaining / filled` at its price. For
+example, an order for 4000 with a fill of 1000 shows `3000 / 1000`. The
+remaining quantity uses the normal text color (white in dark mode); the
+filled quantity is amber. The filled quantity stays visible until cancel
+acknowledgement removes the order. A replacement starts with its own fill
+quantity.
+
+A fully filled order shows `0 / filled` and fades over three seconds from
+the fill time. Its price row stays visible during the fade, even if that
+level has left the market book. It does not count toward open-order totals.
+This requires a strategy build that publishes `recently_filled_orders`;
+older strategy builds still show partial fills from `active_orders`.

@@ -112,6 +112,7 @@ window.setInterval(() => {
   if (strategies.size > 0 && els.strategiesPanel.open) {
     renderStrategyPanel();
   }
+  if ([...strategies.values()].some(strategy => strategy.recently_filled_orders?.length)) renderLadders();
 }, 1000);
 
 els.strategiesPanel.open = new URLSearchParams(window.location.search).get(URL_PARAM_STRATEGIES) !== "collapsed";
@@ -1532,8 +1533,18 @@ function renderOrderTotals(orderLevels, fairValue = "") {
 
 function renderBookRows(book, orderLevels) {
   const depth = maxLevels || serverBookDepth;
-  const asks = (book.asks || []).slice(0, depth).reverse();
+  const asks = (book.asks || []).slice(0, depth);
   const bids = (book.bids || []).slice(0, depth);
+  // A full fill can remove its market level before the three-second fade ends.
+  for (const level of orderLevels.values()) {
+    if (!level.fills.length) continue;
+    const side = level.side === "sell" ? asks : bids;
+    if (!side.some(row => orderKey(level.side, row.price) === orderKey(level.side, level.price))) {
+      side.push({price: level.price, quantity: 0});
+    }
+  }
+  asks.sort((a, b) => b.price - a.price);
+  bids.sort((a, b) => b.price - a.price);
   const levels = [...asks, ...bids];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
@@ -1551,7 +1562,7 @@ function renderBookRows(book, orderLevels) {
 }
 
 function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders) {
-  const width = Math.max(2, Math.min(100, (Number(level.quantity || 0) / maxQty) * 100));
+  const width = level.quantity > 0 ? Math.max(2, Math.min(100, (Number(level.quantity) / maxQty) * 100)) : 0;
   const order = orderLevels.get(orderKey(side, level.price));
   return `<tr class="${cls}">
     <td class="qty">${renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
@@ -1577,7 +1588,23 @@ function orderLevelsForInstrument(instrument) {
       current.quantity += remaining;
       current.count += 1;
       current.states[state].quantity += remaining;
+      const filled = Number(order.filled_quantity ?? 0);
+      if (Number.isFinite(filled) && filled > 0) current.states[state].filledQuantity += filled;
       current.states[state].count += 1;
+      levels.set(key, current);
+    }
+    for (const order of strategy.recently_filled_orders || []) {
+      if (canonicalInstrument(order.instrument) !== canonicalInstrument(instrument)) continue;
+      const age = Math.max(0, (Number(strategy.timestamp_ns) - Number(order.updated_timestamp)) / 1e6
+        + currentViewerUnixMs() - Number(strategy.received_unix_ms));
+      const filled = Number(order.filled_quantity);
+      if (!Number.isFinite(age) || age >= 3000 || !Number.isFinite(filled) || filled <= 0) continue;
+      const side = String(order.side || "").toLowerCase();
+      const key = orderKey(side, order.price);
+      const current = levels.get(key) || emptyOrderLevel();
+      current.side = side;
+      current.price = order.price;
+      current.fills.push({quantity: filled, age});
       levels.set(key, current);
     }
   }
@@ -1586,12 +1613,13 @@ function orderLevelsForInstrument(instrument) {
 
 function emptyOrderLevel() {
   return {
+    fills: [],
     quantity: 0,
     count: 0,
     states: {
-      submitted: { quantity: 0, count: 0 },
-      resting: { quantity: 0, count: 0 },
-      pending_cancel: { quantity: 0, count: 0 },
+      submitted: { quantity: 0, filledQuantity: 0, count: 0 },
+      resting: { quantity: 0, filledQuantity: 0, count: 0 },
+      pending_cancel: { quantity: 0, filledQuantity: 0, count: 0 },
     },
   };
 }
@@ -1611,9 +1639,12 @@ function orderDisplayState(status) {
 function orderLevelQuantities(orderLevels) {
   const quantities = [];
   for (const level of orderLevels.values()) {
+    quantities.push(...level.fills.map(fill => fill.quantity));
     for (const state of ORDER_STATE_ORDER) {
       const quantity = level.states[state].quantity;
       if (quantity > 0) quantities.push(quantity);
+      const filled = level.states[state].filledQuantity;
+      if (filled > 0) quantities.push(filled);
     }
   }
   return quantities;
@@ -1624,20 +1655,25 @@ function renderOrderLevel(order, fractionDigits) {
     .map(state => renderOrderState(state, order.states[state], fractionDigits))
     .filter(Boolean)
     .join("");
-  return entries ? `<span class="order-stack">${entries}</span>` : "";
+  const fills = order.fills.map(fill => `<span class="order-full-fill" style="animation-delay:-${fill.age}ms">${renderOrderState("filled", {quantity: 0, filledQuantity: fill.quantity}, fractionDigits)}</span>`).join("");
+  return entries || fills ? `<span class="order-stack">${entries}${fills}</span>` : "";
 }
 
 function renderOrderState(state, bucket, fractionDigits) {
-  if (!bucket || bucket.quantity <= 0) return "";
+  if (!bucket || (bucket.quantity <= 0 && !(bucket.filledQuantity > 0))) return "";
   const quantity = renderAlignedNumber(formatQuantity(bucket.quantity), fractionDigits);
   const label = orderStateLabel(state);
+  const filled = bucket.filledQuantity > 0
+    ? `<span class="order-fill-separator" aria-hidden="true">/</span><span class="order-filled-qty" title="Filled quantity">${renderAlignedNumber(formatQuantity(bucket.filledQuantity), fractionDigits)}</span>`
+    : "";
   const cancelMark = state === "pending_cancel"
     ? `<span class="order-cancel-box" aria-label="Pending cancel">C</span>`
     : "";
-  return `<span class="order-entry order-${state.replace("_", "-")}" title="${escapeHtml(label)}">${cancelMark}<span class="order-qty">${quantity}</span></span>`;
+  return `<span class="order-entry order-${state.replace("_", "-")}" title="${escapeHtml(label)}">${cancelMark}<span class="order-qty" title="Remaining quantity">${quantity}</span>${filled}</span>`;
 }
 
 function orderStateLabel(state) {
+  if (state === "filled") return "Fully filled";
   if (state === "submitted") return "Submitted, waiting for acknowledgement";
   if (state === "pending_cancel") return "Pending cancel acknowledgement";
   return "Submit acknowledged";

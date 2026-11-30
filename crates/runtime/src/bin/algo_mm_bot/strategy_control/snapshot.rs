@@ -79,6 +79,8 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) feeds: Vec<StrategyFeedSnapshot>,
     pub(crate) actors: Vec<StrategyActorSnapshot>,
     pub(crate) active_orders: Vec<StrategyOrderSnapshot>,
+    #[serde(default)]
+    pub(crate) recently_filled_orders: Vec<StrategyOrderSnapshot>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -188,6 +190,16 @@ pub(crate) fn build_status_snapshot(
             .orders()
             .values()
             .filter(|order| order.is_open())
+            .map(order_snapshot)
+            .collect(),
+        recently_filled_orders: engine
+            .order_manager
+            .orders()
+            .values()
+            .filter(|order| {
+                order.status == OrderStatus::Filled
+                    && timestamp_ns.saturating_sub(order.updated_timestamp) < 3_000_000_000
+            })
             .map(order_snapshot)
             .collect(),
     }

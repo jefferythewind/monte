@@ -489,6 +489,8 @@ pub(crate) struct ViewerStrategy {
     pub(crate) actors: Vec<ViewerStrategyActor>,
     #[serde(default)]
     pub(crate) active_orders: Vec<ViewerStrategyOrder>,
+    #[serde(default)]
+    pub(crate) recently_filled_orders: Vec<ViewerStrategyOrder>,
 }
 
 fn feeds_valid_default() -> bool {

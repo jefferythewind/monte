@@ -1220,3 +1220,34 @@ fn a_payload_that_never_lands_fails_at_the_payload_read_timeout() {
     tx.send(()).unwrap();
     server.join().unwrap();
 }
+
+#[test]
+fn recent_full_fills_reach_the_viewer_snapshot_separately_from_open_orders() {
+    let shared = SharedState::new(test_config());
+    let mut status = strategy_status("session-1", 10, "Normal");
+    assert!(status.recently_filled_orders.is_empty());
+    let order = json!({
+        "internal_order_id": "order-1", "venue_order_id": null,
+        "actor_id": "quoter", "instrument": "TEST.USD", "side": "buy",
+        "order_type": "limit", "time_in_force": "gtc", "price": 10.0,
+        "quantity": 4000.0, "remaining_quantity": 0.0, "filled_quantity": 4000.0,
+        "fee_quote": 0.0, "status": "filled",
+        "created_timestamp": 1, "updated_timestamp": status.timestamp_ns
+    });
+    status
+        .recently_filled_orders
+        .push(serde_json::from_value(order.clone()).unwrap());
+    shared.apply_strategy(status);
+    let snapshot = serde_json::to_value(shared.snapshot()).unwrap();
+    assert_eq!(
+        snapshot["strategies"][0]["recently_filled_orders"][0],
+        order
+    );
+    assert_eq!(snapshot["strategies"][0]["active_orders"], json!([]));
+    shared.apply_strategy(strategy_status("session-2", 1, "Normal"));
+    assert!(
+        shared.snapshot().strategies[0]
+            .recently_filled_orders
+            .is_empty()
+    );
+}

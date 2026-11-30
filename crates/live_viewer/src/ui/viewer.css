@@ -748,6 +748,9 @@ button.active {
   color: var(--text);
   font-weight: 500;
 }
+.order-filled-qty { color: var(--warn); }
+.order-full-fill { animation: order-fill-fade 3s linear forwards; }
+@keyframes order-fill-fade { from { opacity: 1; } to { opacity: 0; } }
 .order-submitted,
 .order-pending-cancel {
   color: var(--text);
