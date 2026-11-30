@@ -416,6 +416,39 @@ pub(crate) fn formatted_signal_snapshot(engine: &MarketDataEngine, id: &SignalId
     out
 }
 
+/// One output column's last number cell, so a value that has not changed
+/// since the previous row is copied rather than formatted again. Most cells
+/// repeat: a row sampled on one instrument's trade leaves the other
+/// instruments' Signals where they were.
+#[derive(Default)]
+pub(crate) struct CellCache {
+    /// The bits of the number `text` holds; `None` before any.
+    bits: Option<u64>,
+    text: String,
+}
+
+impl CellCache {
+    /// Appends [`write_signal_snapshot`]'s text for `snapshot` to `out`.
+    pub(crate) fn write(&mut self, out: &mut String, snapshot: Option<&SignalSnapshot>) {
+        match snapshot.filter(|snapshot| snapshot.is_valid) {
+            Some(SignalSnapshot {
+                value: SignalValue::Number(value),
+                ..
+            }) => {
+                let bits = value.to_bits();
+                if self.bits != Some(bits) {
+                    self.text.clear();
+                    write_number(&mut self.text, *value);
+                    self.bits = Some(bits);
+                }
+                out.push_str(&self.text);
+            }
+            Some(snapshot) => write_signal_value(out, &snapshot.value),
+            None => {}
+        }
+    }
+}
+
 /// Appends a sampled cell for `snapshot` to `out`: its value, or nothing
 /// when it is missing or invalid.
 pub(crate) fn write_signal_snapshot(out: &mut String, snapshot: Option<&SignalSnapshot>) {
@@ -426,7 +459,41 @@ pub(crate) fn write_signal_snapshot(out: &mut String, snapshot: Option<&SignalSn
 
 #[cfg(test)]
 mod tests {
-    use super::{write_number, write_number_exact, write_number_reparsed};
+    use super::{
+        CellCache, write_number, write_number_exact, write_number_reparsed, write_signal_snapshot,
+    };
+    use algo_mm_signals::{SignalSnapshot, SignalValue};
+
+    #[test]
+    fn a_cached_cell_writes_what_formatting_the_snapshot_writes() {
+        let number = |value: f64, is_valid: bool| SignalSnapshot {
+            value: SignalValue::Number(value),
+            is_valid,
+        };
+        let snapshots = [
+            Some(number(1582.2599999999998, true)),
+            Some(number(1582.2599999999998, true)),
+            Some(number(1582.2599999999998, false)),
+            None,
+            Some(number(1582.2599999999998, true)),
+            Some(number(0.0, true)),
+            Some(number(-0.0, true)),
+            Some(SignalSnapshot {
+                value: SignalValue::Integer(7),
+                is_valid: true,
+            }),
+            Some(number(-0.0, true)),
+            Some(number(0.1 + 0.2, true)),
+        ];
+        let mut cache = CellCache::default();
+        for snapshot in &snapshots {
+            let mut cached = String::from("prefix");
+            cache.write(&mut cached, snapshot.as_ref());
+            let mut direct = String::from("prefix");
+            write_signal_snapshot(&mut direct, snapshot.as_ref());
+            assert_eq!(cached, direct, "{snapshot:?}");
+        }
+    }
 
     fn fast(value: f64) -> String {
         let mut out = String::new();

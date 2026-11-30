@@ -1,7 +1,7 @@
 #[cfg(feature = "profiling")]
 use crate::profile::SignalSamplingProfile;
 use crate::{
-    formatting::{formatted_signal_snapshot, signal_column, write_signal_snapshot},
+    formatting::{CellCache, formatted_signal_snapshot, signal_column},
     lookaheads::{LookaheadInstance, LookaheadKind, LookaheadNode},
     samplers::SamplerNode,
 };
@@ -238,6 +238,8 @@ pub(crate) struct SignalSamplingProcess {
     signal_indices: Option<Vec<usize>>,
     /// The longest row's signal cells so far, to size the next row's string.
     signal_cells_capacity: usize,
+    /// One per output Signal, in `signal_indices` order.
+    cell_caches: Vec<CellCache>,
     columns: Vec<String>,
     rows: VecDeque<SampleRow>,
     // Lookahead instances use absolute row indices even after the queue drains.
@@ -429,6 +431,7 @@ impl SignalSamplingProcess {
             signal_ids,
             signal_indices: None,
             signal_cells_capacity: 0,
+            cell_caches: Vec::new(),
             columns,
             rows: VecDeque::new(),
             first_row_index: 0,
@@ -453,6 +456,10 @@ impl SignalSamplingProcess {
                     .ok_or_else(|| anyhow!("output signal {id} is not defined"))
             })
             .collect::<Result<Vec<_>>>()?;
+        self.cell_caches = signal_indices
+            .iter()
+            .map(|_| CellCache::default())
+            .collect();
         self.signal_indices = Some(signal_indices);
         Ok(())
     }
@@ -924,9 +931,9 @@ impl SignalSamplingProcess {
             .as_ref()
             .expect("output signal indices are resolved");
         let mut signal_cells = String::with_capacity(self.signal_cells_capacity);
-        for index in signal_indices {
+        for (index, cache) in signal_indices.iter().zip(&mut self.cell_caches) {
             signal_cells.push(',');
-            write_signal_snapshot(&mut signal_cells, engine.signal_snapshot_by_index(*index));
+            cache.write(&mut signal_cells, engine.signal_snapshot_by_index(*index));
         }
         self.signal_cells_capacity = self.signal_cells_capacity.max(signal_cells.len());
         #[cfg(feature = "profiling")]
