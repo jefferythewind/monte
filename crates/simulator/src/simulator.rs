@@ -448,6 +448,11 @@ impl OrderBookExchangeSimulator {
         self.events.drain(..).collect()
     }
 
+    /// Whether `poll_events` has anything to return.
+    pub fn has_pending_events(&self) -> bool {
+        !self.events.is_empty()
+    }
+
     pub fn poll_events_until(&mut self, timestamp: Timestamp) -> Vec<OrderEvent> {
         let mut due = Vec::new();
         let mut pending = VecDeque::new();

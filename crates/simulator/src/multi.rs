@@ -159,13 +159,20 @@ impl ExecutionVenue for MultiInstrumentOrderBookExchangeSimulator {
         self.simulator_for_mut(&request.instrument)?.cancel(request)
     }
 
+    /// Every simulator's pending events, in time order. Polled on every
+    /// packet and almost always empty, so a simulator with nothing pending is
+    /// skipped rather than drained into a collection, and nothing is sorted
+    /// unless there is something to sort.
     fn poll(&mut self) -> Vec<OrderEvent> {
-        let mut events = self
-            .simulators
-            .values_mut()
-            .flat_map(|simulator| simulator.poll())
-            .collect::<Vec<_>>();
-        events.sort_by_key(OrderEvent::timestamp);
+        let mut events = Vec::new();
+        for simulator in self.simulators.values_mut() {
+            if simulator.has_pending_events() {
+                events.extend(simulator.poll_events());
+            }
+        }
+        if events.len() > 1 {
+            events.sort_by_key(OrderEvent::timestamp);
+        }
         events
     }
 }
