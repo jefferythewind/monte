@@ -51,7 +51,9 @@ impl QueueModel {
                 book_lead_ns: 0,
                 crossing_spares_canceling: true,
             })),
-            SourceExchange::Other(_) => None,
+            // A pool fills an order against its curve, not behind a queue,
+            // and it is recorded for its prices only.
+            SourceExchange::Univ3 | SourceExchange::Univ4 | SourceExchange::Other(_) => None,
         }
     }
 }

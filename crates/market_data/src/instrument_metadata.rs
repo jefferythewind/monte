@@ -48,6 +48,8 @@ const BASE_UNIT_VENUES: &[&str] = &[
     algo_mm_venues::kuru2::definition::VENUE,
     algo_mm_venues::crystal::definition::VENUE,
     algo_mm_venues::perpl::definition::VENUE,
+    algo_mm_venues::univ3::definition::VENUE,
+    algo_mm_venues::univ4::definition::VENUE,
 ];
 
 /// Venues where an instrument can size in contracts, and which of their

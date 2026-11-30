@@ -1,0 +1,333 @@
+//! A pool drawn as a book of levels.
+//!
+//! Each tick `t` covers prices from `1.0001^t` to `1.0001^(t+1)`, one basis
+//! point, and the liquidity active over it is constant. Its level holds the
+//! base (`currency0`) the pool would trade moving its price across that range:
+//!
+//! - a tick below the price is a bid: what a seller can sell into it, fee
+//!   included, at the tick's lower edge net of the fee;
+//! - a tick above the price is an ask: what a buyer can buy from it, at the
+//!   tick's upper edge grossed up by the fee;
+//! - the tick the price is in splits at the price, into a bid below and an ask
+//!   above.
+//!
+//! Each level also carries the stretch of the curve it covers
+//! ([`CurveRange`]): where a taker starts and where taking all of it ends,
+//! before the fee. The level's price is the far end net of the fee, so every
+//! level's price is one a taker could get for all of its quantity,
+//! the best bid and ask are the pool's price less and plus its fee to within a
+//! basis point, and the book never crosses. Levels are keyed by tick, so a
+//! swap within a tick changes only the two levels of the tick it ends in, and
+//! one that crosses `k` ticks changes about `k + 1` on each side. Ticks further
+//! than [`DEPTH_TICKS`] from the pool's tick are left out.
+use super::math::{MAX_TICK, MIN_TICK, amount0, sqrt_price, sqrt_price_x96_at_tick};
+use super::pool::PoolState;
+use super::{ClmmMarket, EventContext, PoolChange};
+use algo_mm_core::Side;
+use algo_mm_engine::{BookSnapshot, MarketDataUpdate};
+use algo_mm_feed::{
+    BlockchainAttrs, BookCurves, BookUpdate, CurveRange, FeedBookLevel, LevelCurve,
+    MultiLevelBookUpdate, TradeUpdate,
+};
+use anyhow::Result;
+use std::collections::{BTreeMap, HashMap};
+
+/// How many ticks either side of the pool's tick the book shows: about 5%.
+pub(crate) const DEPTH_TICKS: i32 = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Level {
+    pub price: f64,
+    pub quantity: f64,
+    pub curve: CurveRange,
+}
+
+/// The levels of one side, by tick.
+pub(crate) type Levels = BTreeMap<i32, Level>;
+
+#[derive(Clone)]
+pub(crate) struct PoolBook {
+    market: ClmmMarket,
+    pool: PoolState,
+    bids: Levels,
+    asks: Levels,
+    /// Square-root prices of tick boundaries, computed exactly once each.
+    sqrt_prices: HashMap<i32, f64>,
+}
+
+impl PoolBook {
+    pub(crate) fn new(market: ClmmMarket, pool: PoolState) -> Result<Self> {
+        let mut book = Self {
+            market,
+            pool,
+            bids: Levels::new(),
+            asks: Levels::new(),
+            sqrt_prices: HashMap::new(),
+        };
+        let (bids, asks) = book.draw()?;
+        book.bids = bids;
+        book.asks = asks;
+        Ok(book)
+    }
+
+    pub(crate) fn market(&self) -> &ClmmMarket {
+        &self.market
+    }
+
+    pub(crate) fn pool(&self) -> &PoolState {
+        &self.pool
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bids(&self) -> &Levels {
+        &self.bids
+    }
+
+    #[cfg(test)]
+    pub(crate) fn asks(&self) -> &Levels {
+        &self.asks
+    }
+
+    /// Apply one change, returning what it did to the book: for a swap, its
+    /// trade and then the levels it moved; otherwise the levels alone.
+    pub(crate) fn apply(
+        &mut self,
+        change: &PoolChange,
+        ctx: &EventContext,
+    ) -> Result<Vec<MarketDataUpdate>> {
+        let mut updates = Vec::new();
+        match change {
+            PoolChange::Swap {
+                amount0,
+                amount1,
+                sqrt_price_x96,
+                liquidity,
+                tick,
+            } => {
+                if let Some(trade) = self.trade(*amount0, *amount1, ctx.timestamp_ns) {
+                    updates.push(MarketDataUpdate::trade_update(
+                        self.market.instrument.as_str(),
+                        trade,
+                    ));
+                }
+                self.pool.swap(sqrt_price_x96.clone(), *liquidity, *tick);
+            }
+            PoolChange::Liquidity {
+                lower,
+                upper,
+                delta,
+            } => self.pool.modify(*lower, *upper, *delta)?,
+            PoolChange::ProtocolFee(protocol_fee) => {
+                self.pool.protocol_fee = *protocol_fee;
+            }
+        }
+        let changes = self.redraw(ctx)?;
+        if !changes.is_empty() {
+            updates.push(MarketDataUpdate::multi_level_book_update(
+                self.market.instrument.as_str(),
+                MultiLevelBookUpdate::new(ctx.timestamp_ns, changes),
+            ));
+        }
+        Ok(updates)
+    }
+
+    /// Replace the pool's state wholesale, as a check against the chain does.
+    /// Nothing is published for the change, as with Crystal's repair: a live
+    /// feed corrects each level the next time an update sets it, and the
+    /// whole book at its next re-seed.
+    pub(crate) fn reset(&mut self, pool: PoolState) -> Result<()> {
+        self.pool = pool;
+        let (bids, asks) = self.draw()?;
+        self.bids = bids;
+        self.asks = asks;
+        Ok(())
+    }
+
+    /// The whole book, best levels first, with the curve range each level
+    /// covers.
+    pub(crate) fn book_snapshot(&self, timestamp_ns: u64) -> BookSnapshot {
+        let level = |level: &Level| FeedBookLevel::aggregate(level.price, level.quantity);
+        let curve = |level: &Level| LevelCurve {
+            price: level.price,
+            curve: level.curve,
+        };
+        BookSnapshot::new(
+            timestamp_ns,
+            self.market.instrument.as_str(),
+            self.bids.values().rev().map(level).collect::<Vec<_>>(),
+            self.asks.values().map(level).collect::<Vec<_>>(),
+        )
+        .with_curves(BookCurves {
+            bids: self.bids.values().rev().map(curve).collect(),
+            asks: self.asks.values().map(curve).collect(),
+        })
+    }
+
+    /// A swap's trade, from the swapper's side: a swapper who got `currency0`
+    /// bought it. `None` for a swap that moved nothing of one side.
+    fn trade(&self, amount0: i128, amount1: i128, timestamp_ns: u64) -> Option<TradeUpdate> {
+        if amount0 == 0 || amount1 == 0 {
+            return None;
+        }
+        let side = if amount0 > 0 { Side::Buy } else { Side::Sell };
+        let base = amount0.unsigned_abs() as f64 / self.base_scale();
+        let quote = amount1.unsigned_abs() as f64 / self.quote_scale();
+        Some(TradeUpdate::new(timestamp_ns, side, quote / base, base))
+    }
+
+    fn base_scale(&self) -> f64 {
+        10_f64.powi(self.market.base_decimals as i32)
+    }
+
+    fn quote_scale(&self) -> f64 {
+        10_f64.powi(self.market.quote_decimals as i32)
+    }
+
+    /// The square-root price at `tick`'s lower boundary.
+    fn sqrt_at(&mut self, tick: i32) -> f64 {
+        let tick = tick.clamp(MIN_TICK, MAX_TICK);
+        *self
+            .sqrt_prices
+            .entry(tick)
+            .or_insert_with(|| sqrt_price(&sqrt_price_x96_at_tick(tick)))
+    }
+
+    /// Both sides of the book the pool's state draws.
+    fn draw(&mut self) -> Result<(Levels, Levels)> {
+        let center = self.pool.tick;
+        let from = (center - DEPTH_TICKS).max(MIN_TICK);
+        let to = (center + DEPTH_TICKS + 1).min(MAX_TICK);
+        let liquidity = self.pool.liquidity_by_tick(from, to)?;
+        let (bid_fee, ask_fee) = self.market.fees.swap_fees(self.pool.protocol_fee);
+        let pips = f64::from(algo_mm_venues::univ4::PIPS_DENOMINATOR);
+        let bid_keep = 1.0 - f64::from(bid_fee) / pips;
+        let ask_keep = 1.0 - f64::from(ask_fee) / pips;
+        let price_scale =
+            10_f64.powi(self.market.base_decimals as i32 - self.market.quote_decimals as i32);
+        let base_scale = self.base_scale();
+        let price = sqrt_price(&self.pool.sqrt_price_x96);
+
+        let mut bids = Levels::new();
+        let mut asks = Levels::new();
+        for (tick, liquidity) in (from..to).zip(liquidity) {
+            if liquidity == 0 {
+                continue;
+            }
+            let liquidity = liquidity as f64;
+            let lower = self.sqrt_at(tick);
+            let upper = self.sqrt_at(tick + 1);
+            let split = price.clamp(lower, upper);
+            let (bid_range, ask_range) = match tick.cmp(&center) {
+                std::cmp::Ordering::Less => ((lower, upper), (upper, upper)),
+                std::cmp::Ordering::Greater => ((lower, lower), (lower, upper)),
+                std::cmp::Ordering::Equal => ((lower, split), (split, upper)),
+            };
+            // A seller pays the fee in base, so selling the range takes more
+            // base than the curve absorbs.
+            // Ranges run from where a taker starts to where it ends: down
+            // from the price for a bid, up from it for an ask.
+            let sold = amount0(liquidity, bid_range.0, bid_range.1) / bid_keep / base_scale;
+            if sold > 0.0 {
+                let far = bid_range.0 * bid_range.0 * price_scale;
+                let near = bid_range.1 * bid_range.1 * price_scale;
+                bids.insert(
+                    tick,
+                    Level {
+                        price: far * bid_keep,
+                        quantity: sold,
+                        curve: CurveRange::new(near, far),
+                    },
+                );
+            }
+            let bought = amount0(liquidity, ask_range.0, ask_range.1) / base_scale;
+            if bought > 0.0 {
+                let near = ask_range.0 * ask_range.0 * price_scale;
+                let far = ask_range.1 * ask_range.1 * price_scale;
+                asks.insert(
+                    tick,
+                    Level {
+                        price: far / ask_keep,
+                        quantity: bought,
+                        curve: CurveRange::new(near, far),
+                    },
+                );
+            }
+        }
+        Ok((bids, asks))
+    }
+
+    /// Redraw the book, returning each level that changed, in book order.
+    fn redraw(&mut self, ctx: &EventContext) -> Result<Vec<BookUpdate>> {
+        let (bids, asks) = self.draw()?;
+        let attrs = BlockchainAttrs {
+            block_number: ctx.block_number,
+            transaction_index: Some(ctx.transaction_index),
+            log_index: ctx.log_index,
+            transaction_hash: Some(ctx.transaction_hash.clone()),
+        };
+        let mut changes = diff(Side::Buy, &self.bids, &bids, ctx.timestamp_ns, &attrs);
+        changes.extend(diff(
+            Side::Sell,
+            &self.asks,
+            &asks,
+            ctx.timestamp_ns,
+            &attrs,
+        ));
+        self.bids = bids;
+        self.asks = asks;
+        Ok(changes)
+    }
+}
+
+/// What turns `old` into `new` on one side, best level first. A tick whose
+/// price moved (a fee change) is two changes: its old price emptied, its new
+/// one filled. A level whose quantity or range changed is one.
+fn diff(
+    side: Side,
+    old: &Levels,
+    new: &Levels,
+    timestamp_ns: u64,
+    attrs: &BlockchainAttrs,
+) -> Vec<BookUpdate> {
+    let mut changes: Vec<(f64, f64, f64, Option<CurveRange>)> = Vec::new();
+    for (tick, before) in old {
+        match new.get(tick) {
+            Some(after) if after.price == before.price => {
+                if after != before {
+                    changes.push((
+                        before.price,
+                        before.quantity,
+                        after.quantity,
+                        Some(after.curve),
+                    ));
+                }
+            }
+            Some(after) => {
+                changes.push((before.price, before.quantity, 0.0, None));
+                changes.push((after.price, 0.0, after.quantity, Some(after.curve)));
+            }
+            None => changes.push((before.price, before.quantity, 0.0, None)),
+        }
+    }
+    for (tick, after) in new {
+        if !old.contains_key(tick) {
+            changes.push((after.price, 0.0, after.quantity, Some(after.curve)));
+        }
+    }
+    match side {
+        Side::Buy => changes.sort_by(|a, b| b.0.total_cmp(&a.0)),
+        Side::Sell => changes.sort_by(|a, b| a.0.total_cmp(&b.0)),
+    }
+    changes
+        .into_iter()
+        .map(|(price, before, after, curve)| {
+            BookUpdate::new(timestamp_ns, side, price, before, after)
+                .with_blockchain_attrs(attrs.clone())
+                .with_curve(curve)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "book_tests.rs"]
+pub(crate) mod tests;

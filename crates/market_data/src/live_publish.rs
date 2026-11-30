@@ -468,7 +468,8 @@ mod tests {
         PerplSourceEventType, TradeOrderUpdate,
     };
     use algo_mm_feed::{
-        BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
+        BlockchainAttrs, BookCurves, BookOrder, BookUpdate, CurveRange, FeedBookLevel, LevelCurve,
+        MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
     };
 
     #[test]
@@ -919,6 +920,51 @@ mod tests {
                 MarketDataUpdate::trade_update(
                     "HELLOTRADE.BTCUSDCP",
                     trade(Side::Buy, 81251.0, 0.5),
+                ),
+            ),
+            // A pool's levels carry the curve range each covers, in its book
+            // snapshot and in each level change.
+            (
+                "univ4",
+                "143.MONUSDC_500",
+                MarketDataUpdate::recorder_book_snapshot(
+                    BookSnapshot::new(
+                        T,
+                        InstrumentId::from("UNIV4.143.MONUSDC_500"),
+                        vec![FeedBookLevel::aggregate(0.009245, 1592.3)],
+                        vec![FeedBookLevel::aggregate(0.009263, 4364.5)],
+                    )
+                    .with_curves(BookCurves {
+                        bids: vec![LevelCurve {
+                            price: 0.009245,
+                            curve: CurveRange::new(0.0092537, 0.0092500),
+                        }],
+                        asks: vec![LevelCurve {
+                            price: 0.009263,
+                            curve: CurveRange::new(0.0092537, 0.0092583),
+                        }],
+                    }),
+                ),
+            ),
+            (
+                "univ4",
+                "143.MONUSDC_500",
+                MarketDataUpdate::multi_level_book_update(
+                    "UNIV4.143.MONUSDC_500",
+                    MultiLevelBookUpdate::new(
+                        T,
+                        vec![
+                            BookUpdate::new(T, Side::Buy, 0.009245, 1592.3, 2969.9)
+                                .with_curve(Some(CurveRange::new(0.0092537, 0.0092500)))
+                                .with_blockchain_attrs(BlockchainAttrs {
+                                    block_number: 126_392_123,
+                                    transaction_index: Some(4),
+                                    log_index: 17,
+                                    transaction_hash: Some(format!("0x{:064x}", 9)),
+                                }),
+                            BookUpdate::new(T, Side::Sell, 0.009263, 4364.5, 0.0),
+                        ],
+                    ),
                 ),
             ),
         ]);

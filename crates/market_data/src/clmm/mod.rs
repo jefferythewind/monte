@@ -1,0 +1,74 @@
+//! Concentrated-liquidity pools (Uniswap v3 and v4) drawn as books of levels.
+//!
+//! What the venues share: Uniswap's tick math ([`math`]), a pool's state
+//! ([`pool`]), and the book drawn from it ([`book`]). Each venue decodes its
+//! own events into [`PoolChange`]s, reads its own state from the chain, and
+//! names its own pools; the book is the same for both.
+pub(crate) mod book;
+pub(crate) mod math;
+pub(crate) mod pool;
+
+use num_bigint::BigUint;
+
+/// One pool as its book is drawn: what it is called, the decimals that turn
+/// raw amounts into base and quote, and how its swaps pay fees.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClmmMarket {
+    pub instrument: String,
+    pub base_decimals: u32,
+    pub quote_decimals: u32,
+    pub fees: Fees,
+}
+
+/// How a pool's swaps pay fees, in pips (millionths of the input).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Fees {
+    /// Uniswap v4: the LP fee, and on top of it the protocol's cut, which
+    /// differs by direction.
+    Univ4 { lp_fee: u32 },
+    /// Uniswap v3: the pool's fee. The protocol takes its cut out of that
+    /// fee, so a swapper pays the same whatever the cut is.
+    Univ3 { fee: u32 },
+}
+
+impl Fees {
+    /// What selling `currency0` (zero for one) and buying it (one for zero)
+    /// pay, given the pool's protocol fee as its state holds it.
+    pub(crate) fn swap_fees(&self, protocol_fee: u32) -> (u32, u32) {
+        match *self {
+            Self::Univ4 { lp_fee } => (
+                algo_mm_venues::univ4::zero_for_one_fee(protocol_fee, lp_fee),
+                algo_mm_venues::univ4::one_for_zero_fee(protocol_fee, lp_fee),
+            ),
+            Self::Univ3 { fee } => (fee, fee),
+        }
+    }
+}
+
+/// What one event does to a pool, whichever venue logged it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PoolChange {
+    /// A swap, from the swapper's side: positive amounts are what the
+    /// swapper got. Then the pool's state after it.
+    Swap {
+        amount0: i128,
+        amount1: i128,
+        sqrt_price_x96: BigUint,
+        liquidity: u128,
+        tick: i32,
+    },
+    /// Liquidity added (positive) or removed over `lower..upper`.
+    Liquidity { lower: i32, upper: i32, delta: i128 },
+    /// The protocol's cut changed.
+    ProtocolFee(u32),
+}
+
+/// Where in the chain an event was logged.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EventContext {
+    pub timestamp_ns: u64,
+    pub block_number: u64,
+    pub transaction_index: u64,
+    pub log_index: u64,
+    pub transaction_hash: String,
+}

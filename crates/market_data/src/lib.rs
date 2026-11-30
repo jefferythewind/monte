@@ -12,6 +12,7 @@ mod background_avro_writer;
 pub mod binance;
 pub mod bybit;
 pub mod clickhouse;
+mod clmm;
 pub mod coinbase;
 pub mod config_refresh;
 pub mod crystal;
@@ -48,3 +49,5 @@ mod stale_orders;
 #[cfg(test)]
 mod test_env;
 mod thread_priority;
+pub mod univ3;
+pub mod univ4;

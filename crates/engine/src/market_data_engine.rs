@@ -976,6 +976,7 @@ impl MarketDataEngine {
         // be carried over rather than rebuilt at their defaults.
         let max_book_depth_bps = self.max_book_depth_bps_for(&instrument);
         let mut feed = Feed::from_levels(instrument.clone(), snapshot.bids, snapshot.asks)
+            .with_curves(snapshot.curves.as_deref())
             .with_max_book_depth_bps(max_book_depth_bps)
             .with_level_updates_seed(level_updates_seed(&instrument));
         self.signal_graph.apply_feed_subscriptions(&mut feed);
@@ -1591,6 +1592,7 @@ mod aggregate_books_for_tests {
             instrument: InstrumentId::from(instrument),
             bids: vec![FeedBookLevel::aggregate(100.0, 1.0)],
             asks: vec![FeedBookLevel::aggregate(101.0, 2.0)],
+            curves: None,
         });
     }
 

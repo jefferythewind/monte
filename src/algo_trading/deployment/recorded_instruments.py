@@ -10,7 +10,10 @@ it, so the choice is always explicit and local to the host.
 Every recorder resolves its own market definitions, so each lists the
 venue's native IDs and names the market itself: Hyperliquid takes
 ``{"coin": "xyz:ANT"}``, Lighter ``{"market_index": 91}``, Kuru, KURU2, and
-Crystal ``{"market_address": "0x..."}``, Perpl ``{"market_id": 10}``, and Binance and Bybit, whose symbols repeat across spot and
+Crystal ``{"market_address": "0x..."}``, Perpl ``{"market_id": 10}``,
+Uniswap v3 ``{"chain_id": 143, "pool_address": "0x..."}``, Uniswap v4
+``{"chain_id": 143, "pool_id": "0x..."}``, and Binance and Bybit, whose symbols
+repeat across spot and
 perpetuals, ``{"category": "spot", "symbol": "BTCUSDT"}``. An instrument ID
 is never an entry, and a recorder not in ``NATIVE_ID_RECORDERS`` lists
 nothing until its entry shape is added there.
@@ -43,6 +46,9 @@ NATIVE_ID_RECORDERS: dict[str, dict[str, type]] = {
     "kuru2_recorder": {"market_address": str},
     "crystal_recorder": {"market_address": str},
     "perpl_recorder": {"market_id": int},
+    # A pool is named within its chain, so the chain is part of its native ID.
+    "univ3_recorder": {"chain_id": int, "pool_address": str},
+    "univ4_recorder": {"chain_id": int, "pool_id": str},
 }
 
 # The category each one-category unit (``spot`` or ``perp``) records, as a
@@ -105,6 +111,12 @@ def parse_instruments(name: str, binary: str, value: Any) -> tuple[Any, ...]:
             raise ValueError(f"recorder {name}: instrument {market} is listed twice")
         seen.append(market)
         instruments.append(item)
+    # A recorder reads one chain, through one RPC.
+    chains = sorted({item["chain_id"] for item in instruments if "chain_id" in native_keys})
+    if len(chains) > 1:
+        raise ValueError(
+            f"recorder {name}: instruments name chains {chains}; one recorder records one chain"
+        )
     return tuple(instruments)
 
 

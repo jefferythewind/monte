@@ -377,6 +377,20 @@ class MarketDataCatalogTests(unittest.TestCase):
             ("kuru2", "incremental", "0x1111111111111111111111111111111111111111", "KURU2", "FOOUSDC"),
             ("crystal", "snapshot", "0x2222222222222222222222222222222222222222", "CRYSTAL", "FOOUSDC"),
             ("perpl", "order_events", "120", "PERPL", "ARBAUSDP"),
+            (
+                "univ3",
+                "snapshot",
+                "0x659bd0bc4167ba25c62e05656f78043e7ed4a9da",
+                "UNIV3",
+                "143.MONUSDC_3000",
+            ),
+            (
+                "univ4",
+                "incremental",
+                "0x18a9fc874581f3ba12b7898f80a683c66fd5877fd74b26a85ba9a3a79c549954",
+                "UNIV4",
+                "143.MONUSDC_500",
+            ),
         ]
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

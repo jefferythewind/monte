@@ -1,0 +1,69 @@
+//! Uniswap v3 pools on Monad as a level venue.
+//!
+//! Each pool is its own contract. Its book is drawn from its liquidity as
+//! for every concentrated-liquidity pool: see [`crate::clmm::book`] and
+//! `docs/venues/market-data/univ3.md`. The archive keeps the pool's events as
+//! logged and its whole state every minute; replay and the live stream both
+//! draw the book from those.
+mod archive;
+mod chain;
+mod events;
+pub(crate) mod replay;
+mod store;
+mod venue;
+
+pub use archive::run_from_env;
+
+use crate::clmm::{ClmmMarket, Fees};
+use algo_mm_venues::univ3::definition::MarketDefinition;
+use anyhow::{Result, ensure};
+
+/// One pool, as recording and replay read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Univ3Market {
+    /// `UNIV3.<symbol>`.
+    pub instrument: String,
+    pub symbol: String,
+    /// The pool, lowercase hex: the market's directory in the archive.
+    pub pool_address: String,
+    pub base_decimals: u32,
+    pub quote_decimals: u32,
+    /// The pool's fee, in pips.
+    pub fee: u32,
+    pub tick_spacing: i32,
+}
+
+impl Univ3Market {
+    pub(crate) fn from_definition(definition: &MarketDefinition) -> Result<Self> {
+        ensure!(
+            definition.base_decimals <= 38 && definition.quote_decimals <= 38,
+            "UNIV3 {} has decimals beyond 38",
+            definition.instrument
+        );
+        ensure!(
+            definition.tick_spacing > 0,
+            "UNIV3 {} has tick spacing {}",
+            definition.instrument,
+            definition.tick_spacing
+        );
+        Ok(Self {
+            instrument: definition.instrument.clone(),
+            symbol: definition.symbol().to_owned(),
+            pool_address: definition.pool_address.to_ascii_lowercase(),
+            base_decimals: definition.base_decimals,
+            quote_decimals: definition.quote_decimals,
+            fee: definition.fee,
+            tick_spacing: definition.tick_spacing,
+        })
+    }
+
+    /// The pool as its book is drawn.
+    pub(crate) fn clmm(&self) -> ClmmMarket {
+        ClmmMarket {
+            instrument: self.instrument.clone(),
+            base_decimals: self.base_decimals,
+            quote_decimals: self.quote_decimals,
+            fees: Fees::Univ3 { fee: self.fee },
+        }
+    }
+}

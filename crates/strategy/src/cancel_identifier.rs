@@ -23,6 +23,8 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::Perpl => "PERPL",
         SourceExchange::Crystal => "CRYSTAL",
         SourceExchange::HelloTrade => "HELLOTRADE",
+        SourceExchange::Univ3 => "UNIV3",
+        SourceExchange::Univ4 => "UNIV4",
         SourceExchange::Other(venue) => venue.as_str(),
     };
     cancel_identifier(venue_capabilities(venue).cancels_before_ack())

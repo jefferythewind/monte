@@ -49,6 +49,8 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "KURU2.FOOUSDC",
         "CRYSTAL.FOOUSDC",
         "PERPL.FOOAUSDP",
+        "UNIV3.143.MONUSDC_3000",
+        "UNIV4.143.MONUSDC_500",
         "OKX.NEWUSDT",
     ] {
         assert_eq!(

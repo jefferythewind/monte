@@ -1,6 +1,7 @@
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_feed::{
-    BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
+    BookCurves, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
+    TradeUpdate,
 };
 use serde::{Deserialize, Serialize};
 
@@ -10,6 +11,11 @@ pub struct BookSnapshot {
     pub instrument: InstrumentId,
     pub bids: Vec<FeedBookLevel>,
     pub asks: Vec<FeedBookLevel>,
+    /// The curve range each level covers, for a book drawn from an AMM pool;
+    /// `None` for every other venue's, and in envelopes from before it
+    /// existed. See `algo_mm_feed::CurveRange`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<Box<BookCurves>>,
 }
 
 impl BookSnapshot {
@@ -30,7 +36,15 @@ impl BookSnapshot {
             instrument: instrument.into(),
             bids: bids.into_iter().map(Into::into).collect(),
             asks: asks.into_iter().map(Into::into).collect(),
+            curves: None,
         }
+    }
+
+    /// The snapshot, with the curve range each level drawn from an AMM pool
+    /// covers.
+    pub fn with_curves(mut self, curves: BookCurves) -> Self {
+        self.curves = Some(Box::new(curves));
+        self
     }
 }
 
@@ -51,6 +65,10 @@ pub enum SourceExchange {
     Perpl,
     Crystal,
     HelloTrade,
+    /// Uniswap v3 pools, drawn as a book of one-tick levels.
+    Univ3,
+    /// Uniswap v4 pools, drawn as a book of one-tick levels.
+    Univ4,
     Other(String),
 }
 
@@ -83,6 +101,8 @@ impl SourceExchange {
             Some("PERPL") => Self::Perpl,
             Some("CRYSTAL") => Self::Crystal,
             Some("HELLOTRADE") => Self::HelloTrade,
+            Some("UNIV3") => Self::Univ3,
+            Some("UNIV4") => Self::Univ4,
             Some(other) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
@@ -93,7 +113,9 @@ impl SourceExchange {
     /// the feed was received, which is what a live strategy actually had.
     pub fn is_onchain(&self) -> bool {
         match self {
-            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Crystal => true,
+            Self::Kuru | Self::Kuru2 | Self::Perpl | Self::Crystal | Self::Univ3 | Self::Univ4 => {
+                true
+            }
             Self::Binance
             | Self::Bybit
             | Self::Coinbase
@@ -121,6 +143,8 @@ impl SourceExchange {
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
+            | Self::Univ3
+            | Self::Univ4
             | Self::Other(_) => false,
         }
     }
@@ -129,7 +153,8 @@ impl SourceExchange {
     /// enough that a feed of it is worth capping, rather than the shallow
     /// image Hyperliquid sends on every message. A Coinbase ETH-USD book runs
     /// to about 19,500 levels, and a Binance BTCUSDT perp book from the
-    /// diff-depth recorder to thousands. See `max_book_depth_bps` in
+    /// diff-depth recorder to thousands, and a UNIV3 or UNIV4 pool's drawn
+    /// book to 501 levels a side. See `max_book_depth_bps` in
     /// `docs/concepts/strategies/README.md`.
     ///
     /// A Binance recording from the 20-level partial stream takes the cap too,
@@ -141,7 +166,9 @@ impl SourceExchange {
             | Self::Coinbase
             | Self::Kraken
             | Self::Lighter
-            | Self::Okx => true,
+            | Self::Okx
+            | Self::Univ3
+            | Self::Univ4 => true,
             Self::Hyperliquid
             | Self::Kuru
             | Self::Kuru2
@@ -167,7 +194,8 @@ impl SourceExchange {
     /// book message, Binance's diff-depth recorder and the Kraken recorder
     /// archive an image of their own book every minute and publish it as a
     /// venue snapshot (Kraken's from its first recording), and the
-    /// order-keyed recorders publish one a minute as a recorder snapshot
+    /// order-keyed recorders and the UNIV3 and UNIV4 recorders publish one a
+    /// minute as a recorder snapshot
     /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
     /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
@@ -186,7 +214,9 @@ impl SourceExchange {
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
-            | Self::Crystal => true,
+            | Self::Crystal
+            | Self::Univ3
+            | Self::Univ4 => true,
             // An unknown venue keeps the seeding it had before it was named.
             Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx | Self::Other(_) => false,
         }
@@ -212,6 +242,8 @@ impl SourceExchange {
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
+            | Self::Univ3
+            | Self::Univ4
             | Self::Other(_) => false,
         }
     }

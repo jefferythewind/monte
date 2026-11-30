@@ -494,6 +494,8 @@ class DeploymentServicesTests(unittest.TestCase):
             ("kuru2_recorder", {"market_address": "0xc9de"}, {"market_id": 1}),
             ("crystal_recorder", {"market_address": "0x39fa"}, {"market_address": ""}),
             ("perpl_recorder", {"market_id": 10}, {"market_id": "10"}),
+            ("univ3_recorder", {"chain_id": 143, "pool_address": "0x659b"}, {"pool_address": "0x659b"}),
+            ("univ4_recorder", {"chain_id": 143, "pool_id": "0x18a9"}, {"chain_id": "143", "pool_id": "0x18a9"}),
         ):
             recorder = {"name": "chain", "binary": binary}
             for instruments in (["CHAIN.MONUSDC"], [bad], [good, good], [{**good, "symbol": "X"}]):
@@ -508,6 +510,19 @@ class DeploymentServicesTests(unittest.TestCase):
                 {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**recorder, "instruments": [good]}]}
             )
             self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
+
+    def test_a_pool_recorder_lists_one_chain(self) -> None:
+        instruments = [
+            {"chain_id": 143, "pool_id": "0x18a9"},
+            {"chain_id": 1, "pool_id": "0x2855"},
+        ]
+        with self.assertRaisesRegex(ValueError, "one recorder records one chain"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/algo-mm", "colo": "fal",
+                    "recorders": [{"name": "univ4", "binary": "univ4_recorder", "instruments": instruments}],
+                }
+            )
 
     def test_config_rejects_recorded_instruments_in_extra_env(self) -> None:
         with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):

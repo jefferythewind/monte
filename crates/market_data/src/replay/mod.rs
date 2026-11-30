@@ -41,6 +41,8 @@ use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
 use crate::perpl::replay::PerplHistoricalSource;
 use crate::recorder_common::env_var_any;
+use crate::univ3::replay::Univ3HistoricalSource;
+use crate::univ4::replay::Univ4HistoricalSource;
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
 use algo_mm_feed::BlockchainAttrs;
@@ -720,6 +722,26 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "KURU2" => Kuru2HistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            algo_mm_venues::univ3::definition::VENUE => Univ3HistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            algo_mm_venues::univ4::definition::VENUE => Univ4HistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

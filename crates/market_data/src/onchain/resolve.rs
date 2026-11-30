@@ -105,6 +105,68 @@ impl ResolveAt {
     }
 }
 
+/// The one chain a recorder's recorded instruments name, for a venue whose
+/// entries name their chain. A recorder reads one chain, through one RPC.
+pub(crate) fn listed_chain(venue: &str, listed: &[u64]) -> Result<u64> {
+    let Some(first) = listed.first() else {
+        anyhow::bail!("{venue} recorded instruments list no chain");
+    };
+    for chain in listed {
+        ensure!(
+            chain == first,
+            "{venue} recorded instruments list chains {first} and {chain}; one recorder \
+             records one chain"
+        );
+    }
+    Ok(*first)
+}
+
+/// The RPC for chain `chain_id`, from the environment. `RPC_URL` and
+/// `RPC_WEBSOCKET_URL` are Monad's: every Monad recorder reads them. Another
+/// chain gets variables of its own, such as `ETHEREUM_RPC_URL`, when it is
+/// supported. The RPC must then serve the chain it was named for, which
+/// [`ensure_rpc_chain`] checks.
+pub(crate) fn chain_rpc(chain_id: u64, timeout_secs: u64) -> Result<EvmRpcClient> {
+    let (http, ws, default_http, default_ws) = match chain_id {
+        algo_mm_venues::clmm::MONAD_CHAIN_ID => (
+            "RPC_URL",
+            "RPC_WEBSOCKET_URL",
+            "https://rpc.monad.xyz",
+            "wss://rpc.monad.xyz",
+        ),
+        other => anyhow::bail!(
+            "no RPC is configured for chain {other}: only Monad ({}), read from RPC_URL, is \
+             supported",
+            algo_mm_venues::clmm::MONAD_CHAIN_ID
+        ),
+    };
+    let read = |name: &str, default: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| default.to_owned())
+    };
+    EvmRpcClient::new(
+        read(http, default_http),
+        Some(read(ws, default_ws)),
+        timeout_secs,
+    )
+}
+
+/// Refuse an RPC that serves another chain than `chain_id`, so a recorder
+/// pointed at the wrong one fails to start rather than record another chain
+/// under the configured chain's names.
+pub(crate) async fn ensure_rpc_chain(rpc: &EvmRpcClient, chain_id: u64) -> Result<()> {
+    let raw: String = rpc.rpc("eth_chainId", json!([])).await?;
+    let served = crate::evm_rpc::parse_hex_u64(&raw)
+        .with_context(|| format!("invalid eth_chainId {raw}"))?;
+    ensure!(
+        served == chain_id,
+        "the recorded instruments name chain {chain_id}, but the RPC serves chain {served}"
+    );
+    Ok(())
+}
+
 /// Each native ID in `entries` once, refusing a repeat. `label` names the
 /// venue's identifier in an error, such as `KURU2 market address`.
 pub(crate) fn listed_once<T: PartialEq + std::fmt::Debug>(
@@ -123,6 +185,35 @@ pub(crate) fn listed_once<T: PartialEq + std::fmt::Debug>(
 mod tests {
     use super::*;
     use crate::test_env::with_env;
+
+    #[test]
+    fn a_recorder_lists_one_chain() {
+        assert_eq!(listed_chain("UNIV4", &[143, 143]).unwrap(), 143);
+        let error = listed_chain("UNIV4", &[143, 10143]).unwrap_err();
+        assert!(error.to_string().contains("one recorder"), "{error}");
+        assert!(listed_chain("UNIV4", &[]).is_err());
+    }
+
+    /// Monad's RPC is `RPC_URL`; a chain with no variables is refused.
+    #[test]
+    fn a_chain_reads_its_own_rpc() {
+        assert!(chain_rpc(143, 1).is_ok());
+        let Err(error) = chain_rpc(1, 1) else {
+            panic!("chain 1 has no RPC configured");
+        };
+        assert!(error.to_string().contains("only Monad"), "{error}");
+    }
+
+    /// The fake chain serves Monad mainnet.
+    #[test]
+    fn an_rpc_serving_another_chain_is_refused() {
+        let chain = crate::onchain::test_chain::FakeChain::new(1, 0, 10).serve();
+        let rpc = EvmRpcClient::new(chain, None, 5).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        assert!(runtime.block_on(ensure_rpc_chain(&rpc, 143)).is_ok());
+        let error = runtime.block_on(ensure_rpc_chain(&rpc, 10143)).unwrap_err();
+        assert!(error.to_string().contains("serves chain 143"), "{error}");
+    }
 
     #[test]
     fn a_bounded_backfill_resolves_at_its_range() {
