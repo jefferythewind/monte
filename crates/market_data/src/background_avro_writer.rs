@@ -67,6 +67,7 @@ impl BackgroundAvroWriter {
             .name(thread_name.into())
             .spawn(move || {
                 // Compression waits; the thread feeding it publishes.
+                crate::feed_thread::leave_feed_cpu();
                 crate::thread_priority::lower_current_thread_priority(label);
                 background_writer_loop(writer, receiver, &reported)
             })

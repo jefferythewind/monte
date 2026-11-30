@@ -136,29 +136,17 @@ pub(crate) fn bench_vars(nats_url: &str) -> [(&str, Option<&str>); 3] {
     ]
 }
 
-/// The runtime the recorder runs on: current-thread, as the websocket
-/// recorders' `main`s build it, or with `BENCH_RUNTIME=spin`, the same kept
-/// from ever sleeping by a task that always yields, so the thread polls
-/// epoll with no timeout and burns its core. `BENCH_RUNTIME=multi` is
-/// tokio's multi-thread runtime, where a worker polls epoll and wakes the
-/// thread in `block_on`: two wakeups a message.
+/// The runtime the recorder runs on: the one `feed_thread::run` builds,
+/// busy polling with `BENCH_RUNTIME=spin` as `MARKET_DATA_BUSY_POLL` does.
+/// `BENCH_RUNTIME=multi` is tokio's multi-thread runtime, where a worker
+/// polls epoll and wakes the thread in `block_on`: two wakeups a message.
 pub(crate) fn bench_runtime() -> tokio::runtime::Runtime {
     let kind = std::env::var("BENCH_RUNTIME").unwrap_or_else(|_| "current".into());
     let runtime = match kind.as_str() {
         "multi" => tokio::runtime::Runtime::new().unwrap(),
-        "current" | "spin" => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap(),
+        "current" | "spin" => crate::feed_thread::runtime(kind == "spin").unwrap(),
         other => panic!("unknown BENCH_RUNTIME {other}"),
     };
-    if kind == "spin" {
-        runtime.spawn(async {
-            loop {
-                tokio::task::yield_now().await;
-            }
-        });
-    }
     eprintln!("runtime {kind}");
     runtime
 }

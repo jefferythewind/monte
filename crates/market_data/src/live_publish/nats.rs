@@ -67,8 +67,10 @@ impl NatsPublisher {
         let weak = Arc::downgrade(&publisher);
         match thread::Builder::new()
             .name(format!("live-nats-{name}"))
-            .spawn(move || connection_loop(weak, addr, client_name, reader))
-        {
+            .spawn(move || {
+                crate::feed_thread::leave_feed_cpu();
+                connection_loop(weak, addr, client_name, reader)
+            }) {
             Ok(handle) => {
                 let _ = publisher.connection_thread.set(handle.thread().clone());
                 Some(publisher)
