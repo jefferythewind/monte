@@ -48,6 +48,10 @@ pub struct Feeds {
     slots: Vec<FeedSlot>,
     /// Every index, in instrument ID order.
     by_id: Vec<FeedIndex>,
+    /// Every index, by instrument: what each update's lookup reads. Hashing
+    /// an ID reads it once, where a binary search over `by_id` compared it
+    /// against several IDs that share most of its prefix.
+    by_instrument: rustc_hash::FxHashMap<InstrumentId, FeedIndex>,
 }
 
 impl Feeds {
@@ -59,12 +63,9 @@ impl Feeds {
         self.slots.is_empty()
     }
 
-    /// The feed's index, found by comparing instrument IDs.
+    /// The feed's index.
     pub fn index_of(&self, instrument: &InstrumentId) -> Option<FeedIndex> {
-        self.by_id
-            .binary_search_by(|index| self.slot(*index).feed.instrument().cmp(instrument))
-            .ok()
-            .map(|position| self.by_id[position])
+        self.by_instrument.get(instrument).copied()
     }
 
     pub fn contains_key(&self, instrument: &InstrumentId) -> bool {
@@ -148,6 +149,7 @@ impl Feeds {
         let index = FeedIndex(
             u32::try_from(self.slots.len()).expect("an engine holds fewer than 2^32 feeds"),
         );
+        let instrument = feed.instrument().clone();
         let position = self
             .by_id
             .binary_search_by(|existing| {
@@ -165,6 +167,7 @@ impl Feeds {
             trades_lead_the_book: source.trades_lead_the_book(),
         });
         self.by_id.insert(position, index);
+        self.by_instrument.insert(instrument, index);
         index
     }
 

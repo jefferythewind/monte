@@ -11,9 +11,11 @@ pub(crate) struct BookPricingCache {
 
 impl BookPricingCache {
     /// Forgets every cached level, keeping the space they took: the cache is
-    /// cleared on every book change and refilled by the next price read.
+    /// cleared on every book change and refilled by the next price read. It
+    /// keeps the instrument the levels were for: the next read is almost
+    /// always of the same feed, and finding it unchanged spares cloning its
+    /// ID again, on every book change.
     pub(crate) fn clear(&mut self) {
-        self.instrument = None;
         self.clear_sides();
     }
 
