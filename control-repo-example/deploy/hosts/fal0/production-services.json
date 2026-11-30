@@ -536,6 +536,45 @@
         "START_BLOCK": "54773010",
         "AVRO_ZSTD_LEVEL": "9"
       }
+    },
+    {
+      "name": "univ3",
+      "binary": "univ3_recorder",
+      "extra_env": {
+        "FOLLOW": "true",
+        "BATCH_BLOCKS": "100",
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "9"
+      },
+      "instruments": [
+        {
+          "chain_id": 143,
+          "pool_address": "0x659bd0bc4167ba25c62e05656f78043e7ed4a9da",
+          "comment": "UNIV3.143.MONUSDC_3000"
+        }
+      ]
+    },
+    {
+      "name": "univ4",
+      "binary": "univ4_recorder",
+      "extra_env": {
+        "FOLLOW": "true",
+        "BATCH_BLOCKS": "100",
+        "SEGMENT_SECONDS": "900",
+        "AVRO_ZSTD_LEVEL": "9"
+      },
+      "instruments": [
+        {
+          "chain_id": 143,
+          "pool_id": "0x18a9fc874581f3ba12b7898f80a683c66fd5877fd74b26a85ba9a3a79c549954",
+          "currency0": "0x0000000000000000000000000000000000000000",
+          "currency1": "0x754704bc059f8c67012fed69bc8a327a5aafb603",
+          "fee": 500,
+          "tick_spacing": 10,
+          "hooks": "0x0000000000000000000000000000000000000000",
+          "comment": "UNIV4.143.MONUSDC_500"
+        }
+      ]
     }
   ]
 }
