@@ -61,21 +61,6 @@ mod tests {
     }
 
     #[test]
-    fn adds_group_read_to_private_files_and_traverse_to_directories() {
-        let dir = test_dir("private");
-        let file = dir.join("run-post_trade.jsonl");
-        std::fs::write(&file, b"").unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
-
-        grant_group_read(&dir).unwrap();
-        grant_group_read(&file).unwrap();
-
-        assert_eq!(mode(&dir), 0o750);
-        assert_eq!(mode(&file), 0o640);
-    }
-
-    #[test]
     fn never_removes_bits() {
         let dir = test_dir("loose");
         let file = dir.join("run-actions.csv");

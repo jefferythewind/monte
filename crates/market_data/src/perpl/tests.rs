@@ -826,14 +826,6 @@ fn pending_context_forces_close_order_removal_after_position_closed() {
 }
 
 #[test]
-fn scaled_decimal_uses_market_decimals() {
-    let price = round_to_scale_6(&BigUint::from(6_280u64), &pow10_biguint(2));
-    let size = round_to_scale_6(&BigUint::from(21_711u64), &pow10_biguint(3));
-    assert_eq!(price.to_str_radix(10), "62800000");
-    assert_eq!(size.to_str_radix(10), "21711000");
-}
-
-#[test]
 fn order_event_filter_keeps_closing_order_context() {
     assert!(ORDER_EVENT_TOPIC0S.contains(&POSITION_CLOSED_TOPIC0));
     assert!(ORDER_EVENT_TOPIC0S.contains(&ORDER_BATCH_COMPLETED_TOPIC0));

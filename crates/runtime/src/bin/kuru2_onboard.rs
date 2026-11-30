@@ -48,7 +48,7 @@ fn run(args: Vec<String>) -> Result<String, String> {
     }
     let secrets = secrets.ok_or(USAGE)?;
     algo_mm_runtime::secrets_env::load(std::path::Path::new(&secrets))?;
-    let rpc_url = fees::rpc_url_from_env("Kuru").map_err(|error| error.to_string())?;
+    let rpc_url = fees::rpc_url_from_env().map_err(|error| error.to_string())?;
     let owner_key = env::var(OWNER_KEY)
         .ok()
         .filter(|key| !key.trim().is_empty())

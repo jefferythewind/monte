@@ -198,12 +198,6 @@ fn inject_runtime_strategy(input: &str, strategy_path: &PathBuf) -> Result<Strin
                 .to_owned(),
         ));
     }
-    if object.contains_key("strategy_path") {
-        return Err(CliError::Usage(
-            "runtime config files must not contain strategy_path; pass the strategy JSON with --strategy"
-                .to_owned(),
-        ));
-    }
     let strategy_input = fs::read_to_string(strategy_path)?;
     let strategy = serde_json::from_str::<Value>(&strategy_input)
         .map_err(algo_mm_config::ConfigError::from)?;
@@ -2572,18 +2566,6 @@ mod tests {
     }
 
     #[test]
-    fn read_config_rejects_runtime_strategy_path() {
-        let dir = test_dir("bot-runtime-stale-strategy-path");
-        let runtime_path = dir.join("runtime.json");
-        let strategy_path = dir.join("strategy.json");
-        std::fs::write(&runtime_path, runtime_config_with_strategy_path_json()).unwrap();
-
-        let error = read_config(&runtime_path, &strategy_path).unwrap_err();
-
-        assert!(error.to_string().contains("must not contain strategy_path"));
-    }
-
-    #[test]
     fn read_config_rejects_inline_strategy() {
         let dir = test_dir("bot-runtime-inline-strategy");
         let runtime_path = dir.join("runtime.json");
@@ -4861,22 +4843,6 @@ mod tests {
               "drawdown_shutdown": 1000
             }
           }
-        }
-        "#
-    }
-
-    fn runtime_config_with_strategy_path_json() -> &'static str {
-        r#"
-        {
-          "strategy_id": "Strategy:test",
-          "venue": {
-            "type": "Kuru2",
-            "instrument": "KURU2.XAUT0USDC",
-            "tick_size": 0.000001,
-            "market_address": "0xmarket",
-            "order_entry": "direct"
-          },
-          "strategy_path": "strategy.json"
         }
         "#
     }

@@ -238,14 +238,7 @@ pub(crate) fn balance_reader(
     ) {
         None
     } else {
-        Some(
-            fees::rpc_url_from_env(match config {
-                VenueConfig::Kuru2(_) => "Kuru",
-                VenueConfig::Crystal(_) => "Crystal",
-                _ => "Perpl",
-            })
-            .map_err(|_| "Missing balance RPC")?,
-        )
+        Some(fees::rpc_url_from_env().map_err(|_| "Missing balance RPC")?)
     };
     BalanceReader::new(source, address, rpc_url).map_err(|e| e.to_string())
 }

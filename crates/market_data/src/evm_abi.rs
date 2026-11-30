@@ -111,6 +111,24 @@ pub(crate) fn should_write_timestamp(
 mod tests {
     use super::*;
 
+    /// Six decimals at the market's scale, rounding half up; a zero scale
+    /// leaves the raw amount whole.
+    #[test]
+    fn rounds_to_six_decimals_of_the_scale() {
+        let round = |raw: u64, scale: &BigUint| round_to_scale_6(&BigUint::from(raw), scale);
+        assert_eq!(
+            round(6_280, &pow10_biguint(2)),
+            BigUint::from(62_800_000u64)
+        );
+        assert_eq!(
+            round(2_461_900, &pow10_biguint(8)),
+            BigUint::from(24_619u64)
+        );
+        assert_eq!(round(5, &pow10_biguint(7)), BigUint::from(1u64));
+        assert_eq!(round(4, &pow10_biguint(7)), BigUint::from(0u64));
+        assert_eq!(round(7, &BigUint::from(0u64)), BigUint::from(7_000_000u64));
+    }
+
     #[test]
     fn abi_words_split_data_into_32_byte_words() {
         let words = abi_words(&format!("0x{}{}", "00".repeat(31) + "07", "ff".repeat(32))).unwrap();

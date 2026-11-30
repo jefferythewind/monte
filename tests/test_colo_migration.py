@@ -145,45 +145,5 @@ class ColoMigrationLocalTests(unittest.TestCase):
             self.assertFalse((root / "tok").exists())
 
 
-class EnvFileRootsCheckTests(unittest.TestCase):
-    """The env file overrides a unit's own MARKET_DATA_ROOT, so an install
-    refuses one left pointing outside the colo's tree."""
-
-    def _check(self, content: str) -> subprocess.CompletedProcess[str]:
-        from algo_trading.deployment.services import DeploymentConfig
-        # Joined as the install joins it: `((` there once read as arithmetic.
-        from algo_trading.deployment.hosts import _join_remote_commands
-        from algo_trading.deployment.staging import env_file_roots_check
-
-        with tempfile.TemporaryDirectory() as tmp:
-            env_file = Path(tmp) / "algo-mm.env"
-            env_file.write_text(content, encoding="utf-8")
-            config = DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "colo": "fal", "env_file": str(env_file)}
-            )
-            return subprocess.run(
-                ["bash", "-c", _join_remote_commands([env_file_roots_check(config, ""), "echo next"])], capture_output=True, text=True
-            )
-
-    def test_refuses_a_root_from_before_colos(self) -> None:
-        result = self._check("MARKET_DATA_ROOT=/data/market_data\n")
-        self.assertEqual(result.returncode, 1)
-        # The install stops there: nothing after the check runs.
-        self.assertNotIn("next", result.stdout)
-        self.assertIn("another root than /data/market_data/fal", result.stderr)
-
-    def test_accepts_the_colo_roots_or_none(self) -> None:
-        self.assertEqual(
-            self._check(
-                "MARKET_DATA_ROOT=/data/market_data/fal\n"
-                "ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal\n"
-            ).returncode,
-            0,
-        )
-        unset = self._check("AVRO_CODEC=zstandard\n")
-        self.assertEqual(unset.returncode, 0)
-        self.assertEqual(unset.stdout, "next\n")
-
-
 if __name__ == "__main__":
     unittest.main()

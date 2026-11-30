@@ -465,7 +465,7 @@ mod tests {
     use algo_mm_engine::BookSnapshot;
     use algo_mm_engine::{
         Kuru2TradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate, MarketDataUpdatePayload,
-        PerplSourceEventType, SourceEventType, TradeOrderUpdate,
+        PerplSourceEventType, TradeOrderUpdate,
     };
     use algo_mm_feed::{
         BlockchainAttrs, BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate,
@@ -629,11 +629,8 @@ mod tests {
         TradeUpdate::new(T, side, price, size)
     }
 
-    /// The updates recorders sent as hand-written typed JSON before they sent
-    /// `MarketDataUpdate`s whole, in the order of
-    /// `tests/fixtures/legacy_live_envelopes.json`, which holds what those
-    /// recorders published for each.
-    fn legacy_typed_cases() -> Vec<(&'static str, &'static str, MarketDataUpdate)> {
+    /// Kuru, KURU2 trade, and Perpl updates for the round trip below.
+    fn typed_cases() -> Vec<(&'static str, &'static str, MarketDataUpdate)> {
         use algo_mm_engine::{
             KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
             PerplMakerOrderFilledUpdate,
@@ -758,10 +755,6 @@ mod tests {
         ]
     }
 
-    fn legacy_envelopes() -> Vec<JsonValue> {
-        serde_json::from_str(include_str!("../tests/fixtures/legacy_live_envelopes.json")).unwrap()
-    }
-
     /// Every update a recorder publishes must come out of a publish and
     /// consume round trip exactly as it went in, header and all, so a live
     /// strategy sees what replay does. Raw on-chain amounts past `u64` are the
@@ -771,7 +764,7 @@ mod tests {
         use algo_mm_engine::{
             CrystalSourceEventType, CrystalTradeOrderUpdate, Kuru2SourceEventType,
         };
-        let mut cases = legacy_typed_cases();
+        let mut cases = typed_cases();
         cases.extend([
             (
                 "kuru2",
@@ -1000,51 +993,6 @@ mod tests {
         assert_eq!(deliver("hellotrade", "BTCUSDCP", cex.clone()), [cex]);
     }
 
-    /// A consumer deployed before its recorders must still read what they
-    /// publish: the typed updates exactly, and the generic order deltas and
-    /// flagged snapshots as they always arrived.
-    #[test]
-    fn updates_from_a_recorder_before_whole_updates_still_parse() {
-        let parse = |envelope: &JsonValue| {
-            parse_market_data_envelope(envelope.to_string().as_bytes())
-                .unwrap()
-                .unwrap()
-                .packet
-                .unwrap()
-                .into_updates()
-        };
-        let envelopes = legacy_envelopes();
-        let cases = legacy_typed_cases();
-        assert_eq!(envelopes.len(), cases.len() + 2);
-        for ((_, _, update), envelope) in cases.into_iter().zip(&envelopes) {
-            assert_eq!(parse(envelope), [update]);
-        }
-
-        // KURU2 and Crystal order updates went out as generic order deltas,
-        // which keep the book change and lose the rest.
-        let [delta] = &parse(&envelopes[envelopes.len() - 2])[..] else {
-            panic!("expected one update");
-        };
-        assert_eq!(
-            delta.header.source_event_type,
-            SourceEventType::Generic(algo_mm_engine::GenericSourceEventType::LevelUpdate)
-        );
-        let delta = delta.as_order_book_update().unwrap();
-        assert_eq!(delta.order_id.as_str(), "78");
-        assert_eq!(
-            (delta.book_update.qty_after, delta.order_qty_after),
-            (7.5, 4.0)
-        );
-
-        // A recorder's book snapshot was a flagged plain snapshot.
-        let [snapshot] = &parse(&envelopes[envelopes.len() - 1])[..] else {
-            panic!("expected one update");
-        };
-        assert!(snapshot.is_recorder_book_snapshot());
-        let bids = &snapshot.as_book_snapshot().unwrap().bids;
-        assert_eq!(bids[0].orders[1].order_id.as_ref().unwrap().as_str(), "12");
-    }
-
     fn perpl_envelope(updates: Vec<MarketDataUpdate>, sequence: i64) -> JsonValue {
         let timestamp = 1_792_783_860_000_000_000_i64;
         market_data_envelope(
@@ -1088,35 +1036,6 @@ mod tests {
                 remaining_lot: Some(left),
             },
         )
-    }
-
-    fn parsed_perpl_fill(envelope: &JsonValue) -> algo_mm_engine::PerplMakerOrderFilledUpdate {
-        let parsed = parse_market_data_envelope(envelope.to_string().as_bytes())
-            .unwrap()
-            .unwrap();
-        let packet = parsed.packet.unwrap();
-        let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(fill)) =
-            &packet.updates()[0].payload
-        else {
-            panic!("expected a Perpl maker fill");
-        };
-        fill.clone()
-    }
-
-    /// Recorders before `maker_order_id` wrote the exchange's order number over
-    /// the book key; a consumer rebuilds the key from the fill's account.
-    #[test]
-    fn perpl_maker_fill_from_an_older_recorder_still_names_the_book_order() {
-        let mut envelope = legacy_envelopes()
-            .into_iter()
-            .find(|envelope| envelope["updates"][0]["type"] == "PerplMakerOrderFilled")
-            .unwrap();
-        let update = envelope["updates"][0].as_object_mut().unwrap();
-        update.remove("maker_order_id");
-        update.insert("order_id".into(), json!(42));
-        let fill = parsed_perpl_fill(&envelope);
-        assert_eq!(fill.order_book_update.order_id.as_str(), "8:42");
-        assert_eq!((fill.account_id, fill.order_id), (8, 42));
     }
 
     /// The live feed must shrink and then drop a resting Perpl order as it

@@ -175,10 +175,6 @@ the same on every venue:
     second).
   - `MAX_FEE_PER_GAS_WEI` alone: pay the network price, capped.
   - Both set: fixed fees. Startup rejects a priority fee above the max fee.
-- Old venue-prefixed names (`KURU_RPC_URL`, `CRYSTAL_RPC_URL`,
-  `KURU_MAX_FEE_PER_GAS_WEI`, `CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI`, and so on)
-  are still read, with a warning to rename. Both names set to different values
-  is a startup error.
 - Optional venue tuning variables are listed per venue below.
 - A venue that sets `private_key_env` reads its key from that variable instead
   of `STRATEGY_PRIVATE_KEY`; see [Several Venues](#several-venues) for which

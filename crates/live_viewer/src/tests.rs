@@ -282,20 +282,6 @@ fn applies_strategy_status_from_control_response() {
     assert_eq!(snapshot.strategies[0].mode, "Stopped");
 }
 
-/// Strategies built before the glossary rename, and the log files they wrote,
-/// still say `pnl_valuation_valid`.
-#[test]
-fn reads_strategy_status_sent_with_the_old_pnl_mark_field() {
-    let mut status = serde_json::to_value(strategy_status("s", 1, "Normal")).unwrap();
-    let fields = status.as_object_mut().unwrap();
-    fields.remove("pnl_mark_valid");
-    fields.insert("pnl_valuation_valid".to_owned(), json!(false));
-
-    let status: ViewerStrategy = serde_json::from_value(status).unwrap();
-
-    assert!(!status.pnl_mark_valid);
-}
-
 #[test]
 fn reads_percent_encoded_query_params() {
     let query = "strategy_id=Strategy%3Akuru_mon+a&x=1&bad=%zz%4";

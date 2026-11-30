@@ -16,10 +16,7 @@ use algo_mm_strategy::{
     StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
     cancel_identifier_for_exchange,
 };
-use algo_mm_venues::kuru::{
-    GuardedKuruExecutionClient, KuruExecutionClient, KuruExecutionLimits, KuruExecutionVenue,
-    KuruMarket,
-};
+use algo_mm_venues::kuru::{KuruExecutionLimits, KuruMarket};
 pub mod crystal;
 pub mod hellotrade;
 pub mod hyperliquid;
@@ -466,82 +463,6 @@ pub fn build_strategy_engine_starting_at(
     )?)
 }
 
-pub fn build_guarded_kuru_runner_with_prod_strategy_id<C, S>(
-    config: &RuntimeConfig,
-    client: C,
-    sink: S,
-    signal_registry: &SignalRegistry,
-    prod_strategy_id: u64,
-) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    build_guarded_kuru_runner_starting_at(
-        config,
-        client,
-        sink,
-        signal_registry,
-        prod_strategy_id,
-        BTreeMap::new(),
-        OrderSizeRules::default(),
-    )
-}
-
-/// The config's KURU2 venue: the first, as a multi-venue config holds at most
-/// the venues its actors trade.
-pub fn kuru2_venue(config: &RuntimeConfig) -> Result<&VenueConfig, RuntimeBuildError> {
-    config
-        .venues
-        .iter()
-        .find(|venue| matches!(venue, VenueConfig::Kuru2(_)))
-        .ok_or_else(|| {
-            RuntimeBuildError::UnsupportedVenue(
-                config
-                    .venues
-                    .iter()
-                    .map(VenueConfig::venue_type)
-                    .collect::<Vec<_>>()
-                    .join("+"),
-            )
-        })
-}
-
-/// [`build_guarded_kuru_runner_with_prod_strategy_id`], with the strategy
-/// starting at `starting_positions` instead of flat and sizing the KURU2
-/// market's orders by `order_rules`.
-pub fn build_guarded_kuru_runner_starting_at<C, S>(
-    config: &RuntimeConfig,
-    client: C,
-    sink: S,
-    signal_registry: &SignalRegistry,
-    prod_strategy_id: u64,
-    starting_positions: BTreeMap<InstrumentId, f64>,
-    order_rules: OrderSizeRules,
-) -> Result<StrategyRunner<KuruExecutionVenue<GuardedKuruExecutionClient<C>>, S>, RuntimeBuildError>
-where
-    C: KuruExecutionClient,
-    S: PostTradeSink,
-{
-    let venue = kuru2_venue(config)?;
-    let order_rules = venue
-        .instrument()
-        .map(|instrument| BTreeMap::from([(instrument.clone(), order_rules)]))
-        .unwrap_or_default();
-    let engine = build_strategy_engine_starting_at(
-        config,
-        signal_registry,
-        prod_strategy_id,
-        starting_positions,
-        order_rules,
-    )?;
-    let market = build_kuru_market(venue)?;
-    let limits = build_kuru_execution_limits(venue)?;
-    let client = GuardedKuruExecutionClient::new(client, limits);
-    let venue = KuruExecutionVenue::new(client, market);
-    Ok(StrategyRunner::new(engine, venue, sink))
-}
-
 /// Where a strategy process writes its files when `--output-dir` is not
 /// given: `<root>/<strategy name>`.
 pub const DEFAULT_OUTPUT_ROOT: &str = "/data/post_trade";
@@ -680,6 +601,7 @@ mod tests {
         KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
         KuruOrderEvent,
     };
+    use algo_mm_venues::kuru::{KuruExecutionClient, KuruExecutionVenue};
     use std::collections::VecDeque;
 
     #[derive(Clone, Debug, PartialEq)]
@@ -789,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_guarded_runner_with_external_prod_strategy_id_and_limits() {
+    fn kuru_execution_limits_come_from_the_venue_config() {
         let mut config = valid_config();
         let VenueConfig::Kuru2(venue) = &mut config.venues[0] else {
             unreachable!("the fixture is a Kuru venue")
@@ -802,18 +724,8 @@ mod tests {
             serde_json::json!(250.0),
         );
 
-        let runner = build_guarded_kuru_runner_with_prod_strategy_id(
-            &config,
-            FakeKuruClient::default(),
-            InMemoryPostTradeSink::new(),
-            &SignalRegistry::with_builtins(),
-            42,
-        )
-        .unwrap();
-
-        assert_eq!(runner.engine.prod_strategy_id, 42);
         assert_eq!(
-            runner.venue.client().limits(),
+            build_kuru_execution_limits(&config.venues[0]).unwrap(),
             KuruExecutionLimits {
                 max_base_quantity: Some(0.05),
                 max_quote_notional: Some(250.0),

@@ -89,10 +89,6 @@ pub struct KuruIocOrderRequest {
     pub is_buy: bool,
     pub limit_price: f64,
     pub base_quantity: f64,
-    pub size: f64,
-    pub min_amount_out: f64,
-    pub fill_or_kill: bool,
-    pub is_margin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1327,12 +1323,12 @@ impl KuruRpcTransactionClientConfig {
 
     /// [`Self::from_env`], with the signing key read from `key_env`.
     pub fn from_env_with_key(key_env: &str) -> Result<Self, KuruClientError> {
-        let rpc_url = fees::rpc_url_from_env("Kuru")?;
+        let rpc_url = fees::rpc_url_from_env()?;
         let private_key_hex =
             crate::strategy_key::from_env_named(key_env).map_err(KuruClientError::new)?;
         let mut config = Self::new(rpc_url, private_key_hex);
         config.chain_id = optional_env_u64("KURU_CHAIN_ID")?;
-        config.fees = FeeCaps::from_env("Kuru")?;
+        config.fees = FeeCaps::from_env()?;
         if let Some(poll_limit) = optional_env_usize("KURU_RECEIPT_POLL_LIMIT")? {
             config.poll_limit = poll_limit;
         }
@@ -1965,11 +1961,6 @@ pub fn to_kuru_ioc_order(
         });
     }
 
-    let (size, min_amount_out) = match request.side {
-        Side::Buy => (request.price * request.quantity, request.quantity),
-        Side::Sell => (request.quantity, request.price * request.quantity),
-    };
-
     Ok(KuruIocOrderRequest {
         timestamp: request.timestamp,
         internal_order_id: request.internal_order_id.clone(),
@@ -1979,10 +1970,6 @@ pub fn to_kuru_ioc_order(
         is_buy: side_to_is_buy(request.side),
         limit_price: request.price,
         base_quantity: request.quantity,
-        size,
-        min_amount_out,
-        fill_or_kill: false,
-        is_margin: false,
     })
 }
 
@@ -2319,55 +2306,29 @@ mod tests {
     }
 
     #[test]
-    fn ioc_buy_converts_base_quantity_to_quote_size_and_min_base_out() {
+    fn ioc_orders_carry_their_side_price_and_base_quantity() {
         let market = market();
-        let request = SubmitOrderRequest {
-            timestamp: 100,
-            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
-            actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
-            instrument: InstrumentId::from("KURU2.MONUSDC"),
-            side: Side::Buy,
-            order_type: OrderType::Ioc,
-            time_in_force: TimeInForce::Ioc,
-            price: 100.0,
-            quantity: 2.5,
-            post_only: false,
-        };
+        for (side, is_buy) in [(Side::Buy, true), (Side::Sell, false)] {
+            let request = SubmitOrderRequest {
+                timestamp: 100,
+                internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
+                actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
+                instrument: InstrumentId::from("KURU2.MONUSDC"),
+                side,
+                order_type: OrderType::Ioc,
+                time_in_force: TimeInForce::Ioc,
+                price: 100.0,
+                quantity: 2.5,
+                post_only: false,
+            };
 
-        let kuru = to_kuru_ioc_order(&request, &market).unwrap();
+            let kuru = to_kuru_ioc_order(&request, &market).unwrap();
 
-        assert_eq!(kuru.size, 250.0);
-        assert_eq!(kuru.min_amount_out, 2.5);
-        assert_eq!(kuru.base_quantity, 2.5);
-        assert!(kuru.is_buy);
-        assert!(!kuru.fill_or_kill);
-        assert!(!kuru.is_margin);
-    }
-
-    #[test]
-    fn ioc_sell_converts_base_quantity_to_min_quote_out() {
-        let market = market();
-        let request = SubmitOrderRequest {
-            timestamp: 100,
-            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|sell|1"),
-            actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
-            instrument: InstrumentId::from("KURU2.MONUSDC"),
-            side: Side::Sell,
-            order_type: OrderType::Ioc,
-            time_in_force: TimeInForce::Ioc,
-            price: 100.0,
-            quantity: 2.5,
-            post_only: false,
-        };
-
-        let kuru = to_kuru_ioc_order(&request, &market).unwrap();
-
-        assert_eq!(kuru.size, 2.5);
-        assert_eq!(kuru.min_amount_out, 250.0);
-        assert_eq!(kuru.base_quantity, 2.5);
-        assert!(!kuru.is_buy);
-        assert!(!kuru.fill_or_kill);
-        assert!(!kuru.is_margin);
+            assert_eq!(
+                (kuru.side, kuru.is_buy, kuru.limit_price, kuru.base_quantity),
+                (side, is_buy, 100.0, 2.5)
+            );
+        }
     }
 
     #[test]

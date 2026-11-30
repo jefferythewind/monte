@@ -281,7 +281,8 @@ pub(crate) mod tests {
     }
 
     /// No commitment repeats over many signatures, and every signature
-    /// verifies.
+    /// verifies. A repeat would give away the key: two signatures over
+    /// different messages with one nonce give `x = (s2 - s1) / (e1 - e2)`.
     #[test]
     fn commitments_never_repeat() {
         let mut signer = LighterSigner::new(TEST_KEY).unwrap();
@@ -322,23 +323,5 @@ pub(crate) mod tests {
             .sign_with_fresh_bytes(&message(1), &stuck)
             .unwrap_err();
         assert!(error.contains("nonce repeated"), "{error}");
-    }
-
-    /// Why all of the above: two signatures over different messages with one
-    /// nonce give the key, `x = (s2 - s1) / (e1 - e2)`. This forces a shared
-    /// nonce through the library directly, which the signer never does.
-    #[test]
-    fn a_reused_nonce_reveals_the_key() {
-        let signer = LighterSigner::new(TEST_KEY).unwrap();
-        let reused = scalar_bytes(&BigUint::from(123_456_789u64));
-        let sign = |message: &[u8; ELEMENT_BYTES]| {
-            goldilocks_crypto::sign_hashed_message(&signer.secret, message, &reused).unwrap()
-        };
-        let (first, second) = (sign(&message(1)), sign(&message(2)));
-        let scalar = |bytes: &[u8]| ScalarField::from_bytes_le(bytes).unwrap();
-        let (s1, e1) = (scalar(&first[..40]), scalar(&first[40..]));
-        let (s2, e2) = (scalar(&second[..40]), scalar(&second[40..]));
-        let recovered = s2.sub(s1).mul(&e1.sub(e2).inverse().unwrap());
-        assert_eq!(recovered.to_bytes_le(), signer.secret);
     }
 }

@@ -57,10 +57,6 @@ fn ioc(id: &str, side: Side, price: f64, quantity: f64) -> KuruIocOrderRequest {
         is_buy: side == Side::Buy,
         limit_price: price,
         base_quantity: quantity,
-        size: quantity,
-        min_amount_out: 0.0,
-        fill_or_kill: false,
-        is_margin: false,
     }
 }
 

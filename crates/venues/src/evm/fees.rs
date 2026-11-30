@@ -2,9 +2,7 @@
 //! strategy's `--secrets-env` file.
 //!
 //! The names are the same on every venue because the file is already scoped
-//! to one strategy on one venue. The venue-prefixed names they replace
-//! (`KURU_RPC_URL`, `CRYSTAL_MAX_FEE_PER_GAS_WEI`, ...) are still read, with a
-//! warning, so existing files keep working.
+//! to one strategy on one venue.
 //!
 //! Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`. Either
 //! cap may be fixed; an unset one follows `eth_gasPrice`, which a background
@@ -25,13 +23,13 @@ pub const MAX_PRIORITY_FEE_PER_GAS_WEI: &str = "MAX_PRIORITY_FEE_PER_GAS_WEI";
 
 const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 
-/// The RPC endpoint from `RPC_URL`, or the venue's old `<venue>_RPC_URL`.
-pub fn rpc_url_from_env(venue: &str) -> Result<String, EvmError> {
-    rpc_url(venue, &process_env)
+/// The RPC endpoint from `RPC_URL`.
+pub fn rpc_url_from_env() -> Result<String, EvmError> {
+    rpc_url(&process_env)
 }
 
-fn rpc_url(venue: &str, lookup: &Lookup) -> Result<String, EvmError> {
-    var(RPC_URL, venue, lookup)?.ok_or_else(|| {
+fn rpc_url(lookup: &Lookup) -> Result<String, EvmError> {
+    lookup(RPC_URL)?.ok_or_else(|| {
         EvmError::new(format!(
             "{RPC_URL} is not set; add it to the --secrets-env file"
         ))
@@ -53,16 +51,15 @@ impl FeeCaps {
         }
     }
 
-    /// `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`, or the
-    /// venue's old prefixed names.
-    pub fn from_env(venue: &str) -> Result<Self, EvmError> {
-        Self::from_lookup(venue, &process_env)
+    /// `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`.
+    pub fn from_env() -> Result<Self, EvmError> {
+        Self::from_lookup(&process_env)
     }
 
-    fn from_lookup(venue: &str, lookup: &Lookup) -> Result<Self, EvmError> {
+    fn from_lookup(lookup: &Lookup) -> Result<Self, EvmError> {
         let caps = Self {
-            max_fee_per_gas_wei: wei(MAX_FEE_PER_GAS_WEI, venue, lookup)?,
-            max_priority_fee_per_gas_wei: wei(MAX_PRIORITY_FEE_PER_GAS_WEI, venue, lookup)?,
+            max_fee_per_gas_wei: wei(MAX_FEE_PER_GAS_WEI, lookup)?,
+            max_priority_fee_per_gas_wei: wei(MAX_PRIORITY_FEE_PER_GAS_WEI, lookup)?,
         };
         caps.validate()?;
         Ok(caps)
@@ -167,8 +164,8 @@ fn fetch_gas_price(rpc: &JsonRpc) -> Result<u64, EvmError> {
 /// Reads one variable: `Ok(None)` when unset or blank.
 type Lookup = dyn Fn(&str) -> Result<Option<String>, EvmError>;
 
-fn wei(name: &str, venue: &str, lookup: &Lookup) -> Result<Option<u128>, EvmError> {
-    var(name, venue, lookup)?
+fn wei(name: &str, lookup: &Lookup) -> Result<Option<u128>, EvmError> {
+    lookup(name)?
         .map(|value| {
             value.trim().parse::<u128>().map_err(|_| {
                 EvmError::new(format!(
@@ -177,23 +174,6 @@ fn wei(name: &str, venue: &str, lookup: &Lookup) -> Result<Option<u128>, EvmErro
             })
         })
         .transpose()
-}
-
-/// `name`, else the old `<VENUE>_<name>`. Both set to different values is an
-/// error rather than a silent pick, since either could be the stale one.
-fn var(name: &str, venue: &str, lookup: &Lookup) -> Result<Option<String>, EvmError> {
-    let old = format!("{}_{name}", venue.to_ascii_uppercase());
-    match (lookup(name)?, lookup(&old)?) {
-        (Some(value), Some(old_value)) if value != old_value => Err(EvmError::new(format!(
-            "{name} and {old} are both set and differ; keep only {name}"
-        ))),
-        (Some(value), _) => Ok(Some(value)),
-        (None, Some(old_value)) => {
-            eprintln!("{old} is deprecated; rename it to {name} in the --secrets-env file");
-            Ok(Some(old_value))
-        }
-        (None, None) => Ok(None),
-    }
 }
 
 fn process_env(name: &str) -> Result<Option<String>, EvmError> {
@@ -265,7 +245,7 @@ mod tests {
     }
 
     #[test]
-    fn names_are_shared_with_the_old_prefixed_names_as_fallback() {
+    fn reads_the_rpc_url_and_fee_caps_from_the_secrets_env() {
         let env = |pairs: &'static [(&'static str, &'static str)]| {
             move |name: &str| {
                 Ok(pairs
@@ -275,33 +255,23 @@ mod tests {
             }
         };
 
-        assert!(rpc_url("Kuru", &env(&[])).is_err());
+        assert!(rpc_url(&env(&[])).is_err());
         assert_eq!(
-            FeeCaps::from_lookup("Kuru", &env(&[])).unwrap(),
-            FeeCaps::default()
+            rpc_url(&env(&[("RPC_URL", "http://a")])).unwrap(),
+            "http://a"
         );
-        let old = env(&[("KURU_RPC_URL", "http://old")]);
-        assert_eq!(rpc_url("Kuru", &old).unwrap(), "http://old");
-        let both = env(&[("RPC_URL", "http://a"), ("KURU_RPC_URL", "http://a")]);
-        assert_eq!(rpc_url("Kuru", &both).unwrap(), "http://a");
-        let differ = env(&[("RPC_URL", "http://new"), ("KURU_RPC_URL", "http://old")]);
-        let error = rpc_url("Kuru", &differ).unwrap_err().to_string();
-        assert!(error.contains("both set and differ"), "{error}");
-
-        let mixed = env(&[
+        assert_eq!(FeeCaps::from_lookup(&env(&[])).unwrap(), FeeCaps::default());
+        let both = env(&[
             ("MAX_FEE_PER_GAS_WEI", "100"),
-            ("CRYSTAL_MAX_PRIORITY_FEE_PER_GAS_WEI", "2"),
+            ("MAX_PRIORITY_FEE_PER_GAS_WEI", "2"),
         ]);
-        assert_eq!(
-            FeeCaps::from_lookup("Crystal", &mixed).unwrap(),
-            FeeCaps::fixed(100, 2)
-        );
+        assert_eq!(FeeCaps::from_lookup(&both).unwrap(), FeeCaps::fixed(100, 2));
         let inverted = env(&[
             ("MAX_FEE_PER_GAS_WEI", "1"),
             ("MAX_PRIORITY_FEE_PER_GAS_WEI", "2"),
         ]);
-        assert!(FeeCaps::from_lookup("Crystal", &inverted).is_err());
+        assert!(FeeCaps::from_lookup(&inverted).is_err());
         let garbled = env(&[("MAX_FEE_PER_GAS_WEI", "lots")]);
-        assert!(FeeCaps::from_lookup("Crystal", &garbled).is_err());
+        assert!(FeeCaps::from_lookup(&garbled).is_err());
     }
 }

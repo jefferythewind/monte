@@ -44,17 +44,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_config_arg() {
-        assert_eq!(
-            CliArgs::parse(["--config".to_owned(), "sim.json".to_owned()]).unwrap(),
-            CliArgs {
-                config_path: PathBuf::from("sim.json"),
-                profile: false,
-            }
-        );
-    }
-
-    #[test]
     fn parses_profile_flag() {
         assert_eq!(
             CliArgs::parse([

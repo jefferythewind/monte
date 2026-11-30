@@ -33,10 +33,9 @@ impl OnchainSecrets {
     pub(crate) fn claim(venue: &str, key_env: &str) -> Result<Self, RuntimeBuildError> {
         let secret_error = |error: String| RuntimeBuildError::Venue(format!("{venue}: {error}"));
         let secrets = Self {
-            rpc_url: fees::rpc_url_from_env(venue)
-                .map_err(|error| secret_error(error.to_string()))?,
+            rpc_url: fees::rpc_url_from_env().map_err(|error| secret_error(error.to_string()))?,
             private_key_hex: strategy_key::from_env_named(key_env).map_err(secret_error)?,
-            fees: FeeCaps::from_env(venue).map_err(|error| secret_error(error.to_string()))?,
+            fees: FeeCaps::from_env().map_err(|error| secret_error(error.to_string()))?,
         };
         let address = strategy_key::address(&secrets.private_key_hex).map_err(secret_error)?;
         crate::wallet_lock::claim(&address)?;

@@ -1036,10 +1036,10 @@ class DeploymentHostsTests(unittest.TestCase):
 
 
 class EnvFileRootsCheckTests(unittest.TestCase):
-    """The installed env file overrides the units' roots, so install refuses
-    one still naming a root from before colos."""
+    """The env file overrides a unit's own MARKET_DATA_ROOT, so an install
+    refuses one left pointing outside the colo's tree."""
 
-    def check(self, env_text: str | None) -> subprocess.CompletedProcess[str]:
+    def _check(self, content: str) -> subprocess.CompletedProcess[str]:
         from algo_trading.deployment.services import DeploymentConfig
         # Joined as the install joins it: `((` there once read as arithmetic.
         from algo_trading.deployment.hosts import _join_remote_commands
@@ -1047,25 +1047,32 @@ class EnvFileRootsCheckTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             env_file = Path(tmp) / "algo-mm.env"
-            env_file.write_text(env_text or "", encoding="utf-8")
+            env_file.write_text(content, encoding="utf-8")
             config = DeploymentConfig.from_dict(
                 {"repo_path": "/srv/algo-mm", "colo": "fal", "env_file": str(env_file)}
             )
             return subprocess.run(
-                ["bash", "-c", _join_remote_commands([env_file_roots_check(config, ""), "echo next"])],
-                capture_output=True,
-                text=True,
+                ["bash", "-c", _join_remote_commands([env_file_roots_check(config, ""), "echo next"])], capture_output=True, text=True
             )
 
-    def test_accepts_an_env_file_without_roots_or_with_the_colo_trees(self) -> None:
-        self.assertEqual(self.check("OTHER=1\n").returncode, 0)
-        colo = "MARKET_DATA_ROOT=/data/market_data/fal\nALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal\n"
-        self.assertEqual(self.check(colo).returncode, 0)
-
-    def test_refuses_an_env_file_naming_a_root_before_colos(self) -> None:
-        result = self.check("MARKET_DATA_ROOT=/data/market_data\n")
+    def test_refuses_a_root_from_before_colos(self) -> None:
+        result = self._check("MARKET_DATA_ROOT=/data/market_data\n")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("sets MARKET_DATA_ROOT to another root than /data/market_data/fal", result.stderr)
+        # The install stops there: nothing after the check runs.
+        self.assertNotIn("next", result.stdout)
+        self.assertIn("another root than /data/market_data/fal", result.stderr)
+
+    def test_accepts_the_colo_roots_or_none(self) -> None:
+        self.assertEqual(
+            self._check(
+                "MARKET_DATA_ROOT=/data/market_data/fal\n"
+                "ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal\n"
+            ).returncode,
+            0,
+        )
+        unset = self._check("AVRO_CODEC=zstandard\n")
+        self.assertEqual(unset.returncode, 0)
+        self.assertEqual(unset.stdout, "next\n")
 
 
 if __name__ == "__main__":

@@ -457,8 +457,6 @@ pub(crate) struct ViewerStrategy {
     pub(crate) drawdown: Option<f64>,
     pub(crate) drawdown_reduce: f64,
     pub(crate) drawdown_shutdown: f64,
-    /// Strategies built before the glossary rename send `pnl_valuation_valid`.
-    #[serde(alias = "pnl_valuation_valid")]
     pub(crate) pnl_mark_valid: bool,
     pub(crate) fair_value: Option<f64>,
     #[serde(default)]

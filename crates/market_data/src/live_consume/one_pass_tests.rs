@@ -124,22 +124,3 @@ fn one_pass_parse_matches_for_whole_market_data_updates() {
     );
     assert_same_parse(&payload);
 }
-
-/// Every envelope of a recorded live stream, one JSON envelope a line, named
-/// by `CAPTURE`. Run with `CAPTURE=<file> cargo test -p algo-mm-market-data
-/// --release one_pass_parse_matches_on_a_capture -- --ignored`.
-#[test]
-#[ignore]
-fn one_pass_parse_matches_on_a_capture() {
-    let path = std::env::var("CAPTURE").expect("CAPTURE names a capture file");
-    let text = std::fs::read_to_string(path).unwrap();
-    let (mut envelopes, mut two_passes) = (0, 0);
-    for line in text.lines() {
-        assert_same_parse(line.as_bytes());
-        envelopes += 1;
-        if !parses_in_one_pass(line.as_bytes()) {
-            two_passes += 1;
-        }
-    }
-    eprintln!("{envelopes} envelopes parse the same; {two_passes} needed the second pass");
-}

@@ -120,8 +120,8 @@ fn build_forwarded(
         .clone()
         .ok_or(RuntimeBuildError::MissingField("venue.account_address"))?;
     let secret_error = |error: String| RuntimeBuildError::Venue(format!("Perpl: {error}"));
-    let rpc_url = fees::rpc_url_from_env("Perpl").map_err(|e| secret_error(e.to_string()))?;
-    let fee_caps = FeeCaps::from_env("Perpl").map_err(|e| secret_error(e.to_string()))?;
+    let rpc_url = fees::rpc_url_from_env().map_err(|e| secret_error(e.to_string()))?;
+    let fee_caps = FeeCaps::from_env().map_err(|e| secret_error(e.to_string()))?;
     let api = perpl_api_config(venue).map_err(secret_error)?;
     crate::wallet_lock::claim(&account_address)?;
     let params = PerplMarketParams::fetch(&rpc_url, &exchange_address, perp_id, instrument)

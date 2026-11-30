@@ -1,14 +1,6 @@
 use super::*;
 
 #[test]
-fn scale_rounding_matches_expected_examples() {
-    let raw = BigUint::from(2_461_900u64);
-    let scale = BigUint::from(100_000_000u64);
-    let scaled = round_to_scale_6(&raw, &scale);
-    assert_eq!(scaled.to_str_radix(10), "24619");
-}
-
-#[test]
 fn decodes_flipped_order_created_as_order_created() {
     let data_words = abi_words(
         "0x\
