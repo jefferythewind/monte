@@ -47,8 +47,13 @@ Venues send their levels one of two ways:
 
 | Kind | Venues | Each book message |
 | --- | --- | --- |
-| Images | Binance, HelloTrade, Hyperliquid | Every level the venue shows |
-| Changes | Bybit, Coinbase, Kraken, Lighter, OKX | The new quantity of each level that moved, after the whole book once on subscribe. Bybit and Kraken also send an image every minute. |
+| Images | Binance (20-level partial stream), HelloTrade, Hyperliquid | Every level the venue shows |
+| Changes | Binance (diff-depth stream), Bybit, Coinbase, Kraken, Lighter, OKX | The new quantity of each level that moved, after the whole book once on subscribe. Binance, Bybit, and Kraken also send an image every minute. |
+
+Binance's recorder has used the diff-depth stream since 2026-10-28; older
+recordings are images. The simulator reads a Binance feed as images until its
+first change arrives, and as changes from then on, when its minute image is
+the whole book rather than one with an edge.
 
 On a venue that sends changes, a level keeps the quantity its last change gave
 it. A level a change leaves resting removes the levels on the other side that

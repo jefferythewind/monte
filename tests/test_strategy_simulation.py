@@ -1890,6 +1890,86 @@ class StrategySimulationTests(unittest.TestCase):
                 else:
                     self.assertLessEqual(float(reject["price"]), float(reject["best_bid_price"]))
 
+    def test_binance_ethusdtp_diff_depth_simulation_matches_fixtures(self) -> None:
+        """A Quoter on BINANCE.ETHUSDTP recorded from Binance's diff-depth
+        stream: 0.25 bp either side of its own midpoint, 0.01 ETH a side.
+
+        The recording sends changes every 100 ms and an image of the whole
+        book each minute, so the simulator reads it as a feed of changes
+        rather than images. Replay seeds from the 13:30:00 image; the
+        Quoter's 18 fills are all passive, at its orders' prices.
+        """
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        instrument = "BINANCE.ETHUSDTP"
+        expected_dir = self.FIXTURES / "simulations/binance_ethusdtp_2026-11-19_133005_133055"
+        expected_config = json.loads((expected_dir / "simulation.json").read_text())
+        expected_strategy_path = expected_dir / "strategy.json"
+        expected_strategy = json.loads(expected_strategy_path.read_text())
+        self.assertEqual(expected_config["simulator"]["instrument"], instrument)
+        self.assertEqual(expected_config["instruments"], [instrument])
+        (quoter,) = expected_strategy["actors"]
+        self.assertEqual(quoter["instrument"], instrument)
+        self.assertEqual(quoter["quantity"], 0.01)
+        self.assertEqual(quoter["baseline_edge_bps"], 0.25)
+
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config = dict(expected_config)
+            config["market_data_root"] = str(self.FIXTURES / "market_data")
+            config["output"] = {
+                "actions_csv": str(tmp_path / "actions.csv"),
+                "responses_csv": str(tmp_path / "responses.csv"),
+                "states_csv": str(tmp_path / "states.csv"),
+                "fills_csv": str(tmp_path / "fills.csv"),
+            }
+            config_path = tmp_path / "simulation.json"
+            config_path.write_text(
+                json.dumps(config, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
+
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                "strategy simulation failed\n"
+                f"stdout:\n{completed.stdout}\n"
+                f"stderr:\n{completed.stderr}",
+            )
+
+            expected_result = self.load_result_fixture(expected_dir, completed.stdout)
+            self.assert_summary_pnl_identity(expected_result)
+            stats = expected_result["instr_stats"][instrument]
+            self.assertEqual(stats["num_fills"], 18)
+            self.assertAlmostEqual(stats["pass_volume"], 0.18)
+            self.assertEqual(stats["aggr_volume"], 0.0)
+            self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
+            responses = self.read_responses_and_fills(tmp_path)
+
+        accepted = {
+            row["internal_order_id"]: row for row in responses if row["response_type"] == "accepted"
+        }
+        fills = [row for row in responses if row["response_type"] == "fill"]
+        self.assertEqual({fill["side"] for fill in fills}, {"buy", "sell"})
+        filled = Counter()
+        for fill in fills:
+            order = accepted[fill["internal_order_id"]]
+            self.assertEqual(fill["side"], order["side"])
+            self.assertEqual(fill["price"], order["price"])
+            filled[fill["internal_order_id"]] += float(fill["quantity"])
+        self.assertLessEqual(max(filled.values()), 0.01 + 1e-12)
+        for reject in (row for row in responses if row["response_type"] == "rejected"):
+            self.assertEqual(reject["response_detail"], "post_only_would_cross_resting_liquidity")
+
     def run_level_venue_quoter(self, fixture: str, instrument: str) -> tuple[dict, list[dict]]:
         """Run a level venue's Quoter fixture: 0.25 bp either side of the
         venue's own midpoint, 0.001 BTC a side, over 02:30:20-02:31:20 UTC on

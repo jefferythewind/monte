@@ -19,7 +19,7 @@ Each venue's book messages and book lead are set in
 | Venue | Book messages | Order | Book lead |
 | --- | --- | --- | --- |
 | HelloTrade | Image of visible levels, every message | Trades first | none |
-| Binance (spot, perpetual) | Image of 20 levels every 100 ms | Trades first | none |
+| Binance (spot, perpetual) | Changes every 100 ms (image of 20 levels before 2026-10-28) | Trades first | none |
 | Bybit (spot, perpetual) | Changes every 20 ms | Trades first | none |
 | OKX (spot, swap) | Changes every 100 ms | Trades first | none |
 | Lighter | Changes | Trades first | none |
@@ -52,6 +52,14 @@ Each venue's book messages and book lead are set in
 
 ### Binance (spot and perpetual)
 
+- **Perpetual diff-depth: trades first.** A diff carries the exchange's
+  transaction time, as trades do. In 7.8 hours of ETHUSDT perp on 2026-11-19
+  from 13:30 UTC, no diff stamped after a trade arrived before it, out of
+  2,934,650 trades; 6,410 (0.22%) arrived after a diff stamped in the same
+  millisecond. Spot diff-depth recordings have not been measured: spot diffs
+  carry only an event time, and spot keeps the setting its images measured.
+- **Images before diff-depth.** The figures below are from the 20-level
+  partial stream the recorder used before 2026-10-28.
 - **Perpetual: trades first.** A perpetual's image carries the exchange's
   transaction time in milliseconds, as its trades do. In 30 minutes of BTCUSDT
   perp on 2026-10-22, no image stamped after a trade arrived before it, out

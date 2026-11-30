@@ -40,6 +40,9 @@ impl QueueModel {
             | SourceExchange::Kuru2
             | SourceExchange::Perpl
             | SourceExchange::Crystal => Some(Self::OrderByOrder),
+            // Binance recordings from its 20-level partial stream are images;
+            // its diff-depth recordings send changes, and `apply_changes`
+            // reads the feed as one once the first arrives.
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
@@ -417,6 +420,11 @@ impl LevelBook {
     /// side rests through it, so those levels go, as the strategy's feed
     /// drops them (`Feed::apply_multi_level_book_update_uncrossed`).
     pub(super) fn apply_changes(&mut self, timestamp: Timestamp, changes: &[BookUpdate]) {
+        // A feed that sends changes is not one of images, whatever its venue
+        // sent before: a Binance diff-depth recording's book messages are
+        // changes and an image of its whole book every minute, which has no
+        // edge past which a level is out of view.
+        self.feed.images = false;
         self.expire(timestamp);
         for change in changes {
             let key = LevelKey::new(change.side, change.price);
@@ -1050,6 +1058,30 @@ mod tests {
             book.next_crossed_level(Side::Buy, 101.0),
             Some((LevelKey::new(Side::Sell, 101.0), 2.0))
         );
+    }
+
+    /// A Binance diff-depth recording sends changes and a whole-book image
+    /// each minute. Once a change has come, a trade no change showed within
+    /// `TRADE_SHOWN_WITHIN_NS` was already in the book, and an image is the
+    /// whole book: a level it leaves out is empty, not past its edge.
+    #[test]
+    fn an_image_feed_that_sends_changes_reads_as_changes() {
+        let change = |side, price, quantity| BookUpdate::new(0, side, price, 0.0, quantity);
+        let mut book = LevelBook::new(IMAGES);
+        book.apply_image(&image(&[], &[(101.0, 3.0), (102.0, 4.0), (103.0, 5.0)]));
+        book.apply_changes(0, &[change(Side::Sell, 101.0, 2.0)]);
+        assert!(!book.feed().images);
+        book.apply_trade(NS_PER_MS, Side::Sell, 102.0, 1.0);
+        let ask = |book: &LevelBook, price| book.visible_quantity(LevelKey::new(Side::Sell, price));
+        assert_eq!(ask(&book, 102.0), Some(3.0));
+        book.apply_changes(
+            NS_PER_MS + TRADE_SHOWN_WITHIN_NS + 1,
+            &[change(Side::Buy, 100.0, 1.0)],
+        );
+        assert_eq!(ask(&book, 102.0), Some(4.0), "no change showed the trade");
+        book.apply_image(&image(&[(100.0, 1.0)], &[(101.0, 2.0)]));
+        assert_eq!(ask(&book, 102.0), None);
+        assert_eq!(ask(&book, 103.0), None, "left out of a whole-book image");
     }
 
     #[test]
