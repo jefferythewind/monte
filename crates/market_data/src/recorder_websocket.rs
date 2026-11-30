@@ -8,9 +8,12 @@
 //! returns a message, its receive time is that of the most recent read: the
 //! one that completed it. Messages that arrive in one read share it. Wakeup
 //! is still before the stamp: the read runs once the task is woken.
+//!
+//! Each read also ACKs at once: see [`quick_ack`].
 
 use std::{
     io,
+    os::fd::{AsRawFd, RawFd},
     pin::Pin,
     sync::{
         Arc,
@@ -56,9 +59,11 @@ impl ReceiveClock {
 pub(crate) struct ReadStamped<S> {
     inner: S,
     last_read_ns: Arc<AtomicI64>,
+    /// Bytes were read since the last [`quick_ack`].
+    unacked: bool,
 }
 
-impl<S: AsyncRead + Unpin> AsyncRead for ReadStamped<S> {
+impl<S: AsyncRead + Unpin + AsRawFd> AsyncRead for ReadStamped<S> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -68,6 +73,11 @@ impl<S: AsyncRead + Unpin> AsyncRead for ReadStamped<S> {
         let poll = Pin::new(&mut self.inner).poll_read(cx, buf);
         if buf.filled().len() > filled {
             self.last_read_ns.store(now_ns(), Ordering::Relaxed);
+            self.unacked = true;
+        } else if poll.is_pending() && self.unacked {
+            // About to wait: ACK now, off the path of the message just read.
+            quick_ack(self.inner.as_raw_fd());
+            self.unacked = false;
         }
         poll
     }
@@ -100,6 +110,29 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for ReadStamped<S> {
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+/// ACK what has arrived now rather than on the kernel's delayed-ACK timer,
+/// and leave the socket ACKing the next data at once. A recorder sends the
+/// venue almost nothing, so without this every ACK waits: a venue that
+/// leaves Nagle on then holds each small message until the last one is
+/// ACKed, and in a benchmark runs of about 30 messages arrived together, up
+/// to a millisecond late. Linux clears the flag as it acts on it, so it is
+/// set again each time the socket has been read dry, before the recorder
+/// waits for more.
+fn quick_ack(fd: RawFd) {
+    let one: libc::c_int = 1;
+    // SAFETY: setsockopt on a socket this stream owns, with an int value.
+    // A failure only leaves the kernel's delayed ACK in place.
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_QUICKACK,
+            (&one as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
     }
 }
 
@@ -139,6 +172,7 @@ where
     let stream = ReadStamped {
         inner: socket,
         last_read_ns: Arc::clone(&last_read_ns),
+        unacked: false,
     };
     let config = WebSocketConfig::default().read_buffer_size(WEBSOCKET_READ_BUFFER_BYTES);
     let (ws, _) = client_async_tls_with_config(request, stream, Some(config), None).await?;
