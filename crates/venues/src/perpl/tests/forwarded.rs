@@ -648,6 +648,58 @@ fn a_change_the_api_failed_can_still_land_failed_on_chain() {
     assert!(venue.check_health().is_ok());
 }
 
+/// A fill frees the resting order's ID and the exchange gives it to another
+/// account's order in the same block, so the change that follows, still
+/// naming it, is refused as that account's. The order is gone, not the
+/// account: the change is rejected as such, the fill lands, and the venue
+/// keeps trading.
+#[test]
+fn a_change_refused_for_an_order_id_another_account_took_is_not_fatal() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    accept_forwarded(&mut venue, &fake);
+    venue.replace(replace()).unwrap();
+    let change = fake.last();
+    fake.report(ForwardReport::Order {
+        rq: change.rq,
+        oid: 0,
+        status: 7,
+        reason: 50,
+    });
+    let events = venue.poll();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            OrderEvent::Rejected { internal_order_id, reason: RejectReason::OrderNotLive(_), .. }
+                if internal_order_id.as_str() == CHILD
+        )),
+        "{events:?}"
+    );
+    assert!(venue.check_health().is_ok(), "{:?}", venue.check_health());
+
+    venue.transport_mut().receipts.push_back(receipt(
+        7,
+        vec![maker_fill_log(ACCOUNT, ORDER_ID, PRICE, LOT, 10, 0)],
+    ));
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        2,
+        vec![
+            request_log(ACCOUNT, change.rq, ORDER_ID, 6, CHILD_PRICE, CHILD_LOT, 0),
+            error_log(
+                "WrongAccountForOrder(uint256,uint256,uint256)",
+                &[u(10), u(30), u(99)],
+                1,
+            ),
+            batch_completed_log(2),
+        ],
+    ));
+    let events = venue.poll();
+    assert!(
+        matches!(&events[..], [OrderEvent::Filled { .. }]),
+        "{events:?}"
+    );
+    assert!(venue.check_health().is_ok(), "{:?}", venue.check_health());
+}
+
 /// A request the API reported failed that then took effect on chain leaves
 /// the strategy wrong about the book: stop.
 #[test]

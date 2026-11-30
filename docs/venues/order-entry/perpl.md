@@ -191,9 +191,14 @@ removal on the exchange and keeps this account's. This holds in both modes.
   - A replace refused after its order left the book is rejected as
     `replaced_order_gone`, whose text is fixed, so the venue logs the API's
     reason (`Perpl replace request … refused after its order left the book`).
-  - Forwarding not allowed, a frozen account, or a wrong chain or account
-    stops the venue, since every request would fail the same way, and so does
-    the account's forwarding being turned off while it runs.
+  - `WrongAccountForOrder` on a cancel or change means its order is gone:
+    a fill freed the order's ID and the exchange gave it to another
+    account's order in the same block (seen 2026-11-29). It is rejected as
+    `order_not_live`, or a change as `replaced_order_gone` once the fill has
+    landed.
+  - Forwarding not allowed, a frozen account, or a wrong chain stops the
+    venue, since every request would fail the same way, and so does the
+    account's forwarding being turned off while it runs.
 - **A forwarded request from the account that the venue is not waiting on
   stops it**, since someone else is trading the account. Startup's own
   cancels are ignored. So is a copy the exchange refused: the forwarder has

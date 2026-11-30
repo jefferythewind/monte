@@ -324,7 +324,10 @@ pub(crate) fn refusal(reason: u16) -> Refusal {
         17 | 39 => refuse(RejectReason::BelowMinimumValue(text)),
         40 | 48 => refuse(RejectReason::InvalidPrice(text)),
         38 | 42 | 49 => refuse(RejectReason::InvalidSize(text)),
-        21 | 33 | 45 => refuse(RejectReason::OrderNotLive(text)),
+        // A fill can free an order's ID and the exchange hand it to another
+        // account's order in the same block, so a cancel or change still
+        // naming it is refused as that account's: the order is gone.
+        21 | 33 | 45 | 50 => refuse(RejectReason::OrderNotLive(text)),
         15 => refuse(RejectReason::Reverted(text)),
         14 | ORDER_DESC_ID_TOO_LOW | NOT_SENT_LOCALLY | COMMAND_REFUSED_LAST_BLOCK => {
             refuse(RejectReason::NotSent(text))
@@ -332,7 +335,7 @@ pub(crate) fn refusal(reason: u16) -> Refusal {
         COMMAND_REFUSED => refuse(RejectReason::InvalidOrder(text)),
         RATE_LIMITED => refuse(RejectReason::RateLimited(text)),
         // Every later request fails the same way.
-        2 | 12 | 34 | 50 | 51 => fatal(RejectReason::VenueError(text)),
+        2 | 12 | 34 | 51 => fatal(RejectReason::VenueError(text)),
         _ => refuse(RejectReason::VenueError(text)),
     }
 }

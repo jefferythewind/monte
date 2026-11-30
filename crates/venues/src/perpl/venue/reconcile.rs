@@ -673,7 +673,7 @@ fn request_failure(errors: &[&str]) -> RejectReason {
     let all = |names: &[&str]| errors.iter().all(|error| names.contains(error));
     if all(&["CrossesBook"]) {
         RejectReason::PostOnlyWouldCross(message)
-    } else if all(&["OrderDoesNotExist", "UnableToCancelOrder"]) {
+    } else if all(&["OrderDoesNotExist", "UnableToCancelOrder", "WrongAccountForOrder"]) {
         RejectReason::OrderNotLive(message)
     } else {
         RejectReason::VenueError(message)
