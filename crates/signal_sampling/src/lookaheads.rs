@@ -40,7 +40,6 @@ enum LookaheadCondition {
 pub(crate) struct LookaheadInstance {
     pub(crate) row_index: usize,
     pub(crate) lookahead_index: usize,
-    pub(crate) signal: SignalId,
     condition: LookaheadInstanceCondition,
 }
 
@@ -210,9 +209,13 @@ impl LookaheadNode {
         Some(LookaheadInstance {
             row_index,
             lookahead_index,
-            signal: self.signal.clone(),
             condition,
         })
+    }
+
+    /// The Signal whose later value this lookahead records.
+    pub(crate) fn signal(&self) -> &SignalId {
+        &self.signal
     }
 
     pub(crate) fn kind(&self) -> LookaheadKind {

@@ -1,7 +1,7 @@
 #[cfg(feature = "profiling")]
 use crate::profile::SignalSamplingProfile;
 use crate::{
-    formatting::{CellCache, formatted_signal_snapshot, signal_column},
+    formatting::{CellCache, signal_column},
     lookaheads::{LookaheadInstance, LookaheadKind, LookaheadNode},
     samplers::SamplerNode,
 };
@@ -218,7 +218,10 @@ pub(crate) struct SignalSamplingProcess {
     end_ns: Timestamp,
     samplers: Vec<SamplerNode>,
     lookaheads: Vec<LookaheadNode>,
-    time_lookahead_schedule: BTreeMap<Timestamp, Vec<LookaheadInstance>>,
+    /// Pending time lookaheads, one queue per lookahead. A lookahead's delay
+    /// is fixed and rows are appended in time order, so each queue's targets
+    /// are already in order.
+    time_lookahead_queues: Vec<VecDeque<LookaheadInstance>>,
     trade_count_lookaheads: EventClockLookaheadState,
     bbo_price_change_lookaheads: EventClockLookaheadState,
     bbo_quantity_change_lookaheads: EventClockLookaheadState,
@@ -240,6 +243,10 @@ pub(crate) struct SignalSamplingProcess {
     signal_cells_capacity: usize,
     /// One per output Signal, in `signal_indices` order.
     cell_caches: Vec<CellCache>,
+    /// Each lookahead's Signal index, `None` if the graph lacks it, and its
+    /// cell cache, in `lookaheads` order.
+    lookahead_signal_indices: Vec<Option<usize>>,
+    lookahead_cell_caches: Vec<CellCache>,
     columns: Vec<String>,
     rows: VecDeque<SampleRow>,
     // Lookahead instances use absolute row indices even after the queue drains.
@@ -379,6 +386,7 @@ impl SignalSamplingProcess {
             .iter()
             .map(LookaheadNode::from_config)
             .collect::<Result<Vec<_>>>()?;
+        let time_lookahead_queues = (0..lookaheads.len()).map(|_| VecDeque::new()).collect();
         let has_time_lookaheads = lookaheads
             .iter()
             .any(|lookahead| lookahead.kind() == LookaheadKind::Time);
@@ -412,7 +420,7 @@ impl SignalSamplingProcess {
             end_ns,
             samplers,
             lookaheads,
-            time_lookahead_schedule: BTreeMap::new(),
+            time_lookahead_queues,
             trade_count_lookaheads: EventClockLookaheadState::default(),
             bbo_price_change_lookaheads: EventClockLookaheadState::default(),
             bbo_quantity_change_lookaheads: EventClockLookaheadState::default(),
@@ -432,6 +440,8 @@ impl SignalSamplingProcess {
             signal_indices: None,
             signal_cells_capacity: 0,
             cell_caches: Vec::new(),
+            lookahead_signal_indices: Vec::new(),
+            lookahead_cell_caches: Vec::new(),
             columns,
             rows: VecDeque::new(),
             first_row_index: 0,
@@ -457,6 +467,17 @@ impl SignalSamplingProcess {
             })
             .collect::<Result<Vec<_>>>()?;
         self.cell_caches = signal_indices
+            .iter()
+            .map(|_| CellCache::default())
+            .collect();
+        // A lookahead of a Signal the graph lacks writes blank cells.
+        self.lookahead_signal_indices = self
+            .lookaheads
+            .iter()
+            .map(|lookahead| engine.signal_index(lookahead.signal()))
+            .collect();
+        self.lookahead_cell_caches = self
+            .lookaheads
             .iter()
             .map(|_| CellCache::default())
             .collect();
@@ -683,26 +704,31 @@ impl SignalSamplingProcess {
         include_cutoff: bool,
         engine: &MarketDataEngine,
     ) {
-        if !self.has_time_lookaheads || self.time_lookahead_schedule.is_empty() {
+        if !self.has_time_lookaheads {
             return;
         }
         #[cfg(feature = "profiling")]
         let start = self.profile.enabled().then(Instant::now);
-        let mut fulfilled = Vec::new();
-        while let Some(target_ns) = self.time_lookahead_schedule.keys().next().copied() {
-            let is_due = if include_cutoff {
+        let is_due = |target_ns: Timestamp| {
+            if include_cutoff {
                 target_ns <= cutoff_ns
             } else {
                 target_ns < cutoff_ns
-            };
-            if !is_due {
-                break;
             }
-            let mut instances = self
-                .time_lookahead_schedule
-                .remove(&target_ns)
-                .expect("scheduled time lookahead key exists");
-            fulfilled.append(&mut instances);
+        };
+        // Every instance fulfilled here reads the same engine state, so the
+        // order across queues does not matter.
+        let mut fulfilled = Vec::new();
+        for queue in &mut self.time_lookahead_queues {
+            while queue.front().is_some_and(|instance| {
+                is_due(
+                    instance
+                        .time_target()
+                        .expect("time lookahead instance has target timestamp"),
+                )
+            }) {
+                fulfilled.push(queue.pop_front().expect("front exists"));
+            }
         }
         self.fulfill_lookaheads(fulfilled, engine);
         #[cfg(feature = "profiling")]
@@ -882,7 +908,11 @@ impl SignalSamplingProcess {
         instance: LookaheadInstance,
         engine: &MarketDataEngine,
     ) {
-        let value = formatted_signal_snapshot(engine, &instance.signal);
+        let mut value = String::new();
+        if let Some(index) = self.lookahead_signal_indices[instance.lookahead_index] {
+            self.lookahead_cell_caches[instance.lookahead_index]
+                .write(&mut value, engine.signal_snapshot_by_index(index));
+        }
         let index = instance
             .row_index
             .checked_sub(self.first_row_index)
@@ -969,13 +999,13 @@ impl SignalSamplingProcess {
                     .pending_lookaheads += 1;
                 match instance.kind() {
                     LookaheadKind::Time => {
-                        let target_ns = instance
-                            .time_target()
-                            .expect("time lookahead instance has target timestamp");
-                        self.time_lookahead_schedule
-                            .entry(target_ns)
-                            .or_default()
-                            .push(instance);
+                        let queue = &mut self.time_lookahead_queues[lookahead_index];
+                        debug_assert!(
+                            queue
+                                .back()
+                                .is_none_or(|last| last.time_target() <= instance.time_target())
+                        );
+                        queue.push_back(instance);
                     }
                     LookaheadKind::TradeCount => {
                         let instrument = instance

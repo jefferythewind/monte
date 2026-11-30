@@ -1,6 +1,5 @@
 use algo_mm_config::{SignalConfig, SignalSamplingConfig};
 use algo_mm_core::{SignalId, Timestamp};
-use algo_mm_engine::MarketDataEngine;
 use algo_mm_signals::{SignalSnapshot, SignalValue};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value as JsonValue;
@@ -410,12 +409,6 @@ impl std::fmt::Write for StackBuffer {
     }
 }
 
-pub(crate) fn formatted_signal_snapshot(engine: &MarketDataEngine, id: &SignalId) -> String {
-    let mut out = String::new();
-    write_signal_snapshot(&mut out, engine.signal_snapshot(id).as_ref());
-    out
-}
-
 /// One output column's last number cell, so a value that has not changed
 /// since the previous row is copied rather than formatted again. Most cells
 /// repeat: a row sampled on one instrument's trade leaves the other
@@ -450,8 +443,10 @@ impl CellCache {
 }
 
 /// Appends a sampled cell for `snapshot` to `out`: its value, or nothing
-/// when it is missing or invalid.
-pub(crate) fn write_signal_snapshot(out: &mut String, snapshot: Option<&SignalSnapshot>) {
+/// when it is missing or invalid. [`CellCache::write`] does this for every
+/// cell; this uncached form is what it is tested against.
+#[cfg(test)]
+fn write_signal_snapshot(out: &mut String, snapshot: Option<&SignalSnapshot>) {
     if let Some(snapshot) = snapshot.filter(|snapshot| snapshot.is_valid) {
         write_signal_value(out, &snapshot.value);
     }
