@@ -3,7 +3,7 @@
 //! setting at the default.
 
 use algo_mm_core::{ActorId, InstrumentId, SignalId};
-use serde::de::{self, DeserializeOwned, IgnoredAny};
+use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
@@ -65,9 +65,6 @@ pub struct IterationConfig {
     pub entry_widen: Option<f64>,
     /// Aggressor only: the limit on the position plus in-flight IOCs.
     pub iterations_max_with_inflights: Option<f64>,
-    /// Whether the config still sets the field these replaced
-    /// (`max_position`, `max_global_position`).
-    pub names_replaced_field: bool,
 }
 
 impl IterationConfig {
@@ -139,8 +136,7 @@ macro_rules! actor_config {
             pub prop_skew_exit: f64,
             #[serde(default)]
             pub iterations_widen: Option<f64>,
-            /// Required, but read as optional so that a config still on
-            /// `max_position` gets told what replaced it.
+            /// Required; read as optional so validation names it when missing.
             #[serde(default)]
             pub iterations_max: Option<f64>,
             #[serde(default)]
@@ -163,11 +159,6 @@ macro_rules! actor_config {
             pub prop_skew_global_entry: Option<f64>,
             #[serde(default)]
             pub prop_skew_global_exit: Option<f64>,
-            /// Removed; read only so validation can name what replaced them.
-            #[serde(default, rename = "max_position")]
-            removed_max_position: Option<IgnoredAny>,
-            #[serde(default, rename = "max_global_position")]
-            removed_max_global_position: Option<IgnoredAny>,
             $($own)*
         }
 
@@ -188,7 +179,6 @@ macro_rules! actor_config {
                         iterations_max: self.iterations_max,
                         entry_widen: self.prop_skew_entry_widen,
                         iterations_max_with_inflights: self.iterations_max_with_inflights,
-                        names_replaced_field: self.removed_max_position.is_some(),
                     },
                     global_position_projector: self.global_position_projector.as_deref(),
                     global_position_projector_output_index: self
@@ -199,7 +189,6 @@ macro_rules! actor_config {
                         entry_widen: self.prop_skew_global_entry_widen,
                         iterations_max_with_inflights: self
                             .global_iterations_max_with_inflights,
-                        names_replaced_field: self.removed_max_global_position.is_some(),
                     },
                     prop_skew_global_entry: self.prop_skew_global_entry,
                     prop_skew_global_exit: self.prop_skew_global_exit,

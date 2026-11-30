@@ -500,10 +500,8 @@ Set `viewer_service.enabled` to generate `algo-mm-live-viewer.service`.
 - Leave `strategy_subjects` unset unless you mean to override the binary's
   defaults. It replaces them outright, so a list that omits `strategy.*.log`
   silently disables the per-strategy log; validation rejects that case.
-- Rename: the unit was `algo-mm-market-data-viewer.service`. The host install
-  step stops and removes the old unit and starts the new one. The binary
-  refuses to start while any old `MARKET_DATA_VIEWER_*` variable is set;
-  rename those in hand-written env files to `LIVE_VIEWER_*`.
+- The binary refuses to start while any old `MARKET_DATA_VIEWER_*` variable
+  is set; rename those in hand-written env files to `LIVE_VIEWER_*`.
 
 For flags and usage, see [LiveViewer](../core-workflow/live-viewer/README.md).
 

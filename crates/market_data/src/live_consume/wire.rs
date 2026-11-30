@@ -21,10 +21,9 @@ use std::fmt;
 /// An envelope's header, with its updates as `U`: `Vec<WireUpdate>` to parse
 /// them, `IgnoredAny` to skip them. Every field is optional so a heartbeat,
 /// which may carry no header, still parses; the caller requires what it needs.
-/// The camelCase aliases are what some older publishers sent.
 #[derive(Deserialize)]
 pub(super) struct WireEnvelope<U> {
-    #[serde(default, alias = "packetType")]
+    #[serde(default)]
     pub packet_type: Option<String>,
     #[serde(default)]
     pub exchange: Option<String>,
@@ -32,19 +31,19 @@ pub(super) struct WireEnvelope<U> {
     pub instrument: Option<String>,
     #[serde(default)]
     pub channel: Option<String>,
-    #[serde(default, alias = "feedId")]
+    #[serde(default)]
     pub feed_id: Option<String>,
-    #[serde(default, alias = "publisherSequence", deserialize_with = "loose_u64")]
+    #[serde(default, deserialize_with = "loose_u64")]
     pub publisher_sequence: Option<u64>,
-    #[serde(default, alias = "publisherSessionId")]
+    #[serde(default)]
     pub publisher_session_id: Option<String>,
-    #[serde(default, alias = "eventTsNs", deserialize_with = "loose_u64")]
+    #[serde(default, deserialize_with = "loose_u64")]
     pub event_ts_ns: Option<u64>,
-    #[serde(default, alias = "receivedTsNs", deserialize_with = "loose_u64")]
+    #[serde(default, deserialize_with = "loose_u64")]
     pub received_ts_ns: Option<u64>,
-    #[serde(default, alias = "normalizedTsNs", deserialize_with = "loose_u64")]
+    #[serde(default, deserialize_with = "loose_u64")]
     pub normalized_ts_ns: Option<u64>,
-    #[serde(default, alias = "publishedTsNs", deserialize_with = "loose_u64")]
+    #[serde(default, deserialize_with = "loose_u64")]
     pub published_ts_ns: Option<u64>,
     #[serde(default = "Option::default")]
     pub updates: Option<U>,

@@ -889,25 +889,21 @@ fn runtime_config_names_the_strategy_in_its_errors() {
     );
 }
 
-/// `max_position` is gone: a config still using it fails with what replaced
-/// it, for a Quoter (`iterations_widen` and `iterations_max`) and an Aggressor
-/// (`iterations_max` only).
+/// `iterations_max` is required on a Quoter and an Aggressor.
 #[test]
-fn rejects_max_position_naming_its_replacement() {
+fn requires_iterations_max() {
     let json = VALID_STRATEGY.replace(
         "\"iterations_widen\": 50,\n          \"iterations_max\": 100,\n          \"prop_skew_entry_widen\": 0,",
-        "\"max_position\": 100000,",
+        "",
     );
     assert_ne!(json, VALID_STRATEGY);
-    let json = json.replace("\"iterations_max\": 100,", "\"max_position\": 100000,");
+    let json = json.replace("\"iterations_max\": 100,", "");
     let Err(ConfigError::Validation(errors)) = StrategyConfig::from_json(&json) else {
         panic!("expected validation errors");
     };
     let messages: Vec<_> = errors.iter().map(ToString::to_string).collect();
     for expected in [
-        "Quoter:q1.max_position: replaced by iterations_widen and iterations_max, in multiples of quantity",
         "Quoter:q1.iterations_max: missing numeric field",
-        "Aggressor:a1.max_position: replaced by iterations_max, in multiples of quantity",
         "Aggressor:a1.iterations_max: missing numeric field",
     ] {
         assert!(

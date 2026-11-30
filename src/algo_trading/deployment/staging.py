@@ -201,15 +201,6 @@ def _check_name(name: str, pattern: re.Pattern[str], kind: str) -> None:
         raise ValueError(f"refusing to install {name!r}: not a valid {kind} name")
 
 
-# Units that recorded spot and perp in one process, before each category got
-# its own unit (see `CATEGORY_RECORDERS` in services.py).
-COMBINED_CATEGORY_RECORDER_UNITS = (
-    "algo-mm-recorder-binance.service",
-    "algo-mm-recorder-bybit.service",
-    "algo-mm-recorder-okx.service",
-)
-
-
 def env_file_roots_check(services_config: DeploymentConfig, become: str) -> str:
     """Fail unless the installed env file's roots, if it sets them, are this
     config's colo trees.
@@ -254,38 +245,7 @@ def install_services_commands(
         shlex.quote(service.unit_name)
         for service in services_config.recorders
     )
-    # Recorder units were named algo-mm-capture-<venue>.service, and the
-    # venues that now record each category in its own unit had one unit for
-    # both. Stop and remove those first: a replacement started beside its old
-    # twin would fail on the archive lock the old one still holds.
-    configured_units = {service.unit_name for service in services_config.recorders}
-    combined_units = " ".join(
-        f"/etc/systemd/system/{unit}"
-        for unit in COMBINED_CATEGORY_RECORDER_UNITS
-        if unit not in configured_units
-    )
-    retire_legacy_units = (
-        f"for unit in /etc/systemd/system/algo-mm-capture-*.service {combined_units}; do "
-        '[ -e "$unit" ] || continue; '
-        f'{become}systemctl disable --now "$(basename "$unit")" && {become}rm -f "$unit"; '
-        f"done && {become}systemctl daemon-reload"
-    )
-    # The viewer unit was algo-mm-market-data-viewer.service. It holds the
-    # viewer port, so stop it, and start its replacement only where the old
-    # one was installed: a fresh viewer is still enabled by hand.
-    legacy_viewer = "/etc/systemd/system/algo-mm-market-data-viewer.service"
-    start_viewer = (
-        f" && {become}systemctl enable --now {services_config.viewer_service.unit_name}"
-        if services_config.viewer_service.enabled
-        else ""
-    )
-    retire_legacy_viewer = (
-        f"if [ -e {legacy_viewer} ]; then "
-        f"{become}systemctl disable --now algo-mm-market-data-viewer.service && "
-        f"{become}rm -f {legacy_viewer} && {become}systemctl daemon-reload{start_viewer}; fi"
-    )
     enable_recording = (
-        f"{retire_legacy_units} && "
         f"{become}systemctl enable {service_units} && {become}systemctl restart {service_units}"
         if enable_recorders and service_units
         else "true"
@@ -332,7 +292,6 @@ def install_services_commands(
             for directory, _, _ in DROPINS
         ),
         f"{become}systemctl daemon-reload",
-        retire_legacy_viewer,
         f"{become}systemctl enable --now algo-mm-spool-ingest.timer",
         f"{become}systemctl enable --now algo-mm-catalog-upload.timer",
         f"{become}systemctl enable --now algo-mm-manifest-export.timer",

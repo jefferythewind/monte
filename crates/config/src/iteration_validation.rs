@@ -5,8 +5,7 @@
 use crate::IterationConfig;
 use crate::validation::{ValidationError, validate_non_negative_option, validate_positive_option};
 
-/// The names of an actor's position limits, for messages, and of the field
-/// they replaced.
+/// The names of an actor's position limits, for messages.
 #[derive(Clone, Copy)]
 pub(crate) struct IterationFields {
     /// Quoter only: where the entry skew is full and the widen starts.
@@ -17,7 +16,6 @@ pub(crate) struct IterationFields {
     widen: &'static str,
     /// Aggressor only: the limit on the position plus in-flight IOCs.
     with_inflights: &'static str,
-    replaced: &'static str,
 }
 
 pub(crate) const LOCAL_ITERATION_FIELDS: IterationFields = IterationFields {
@@ -25,7 +23,6 @@ pub(crate) const LOCAL_ITERATION_FIELDS: IterationFields = IterationFields {
     iterations_max: "iterations_max",
     widen: "prop_skew_entry_widen",
     with_inflights: "iterations_max_with_inflights",
-    replaced: "max_position",
 };
 
 pub(crate) const GLOBAL_ITERATION_FIELDS: IterationFields = IterationFields {
@@ -33,7 +30,6 @@ pub(crate) const GLOBAL_ITERATION_FIELDS: IterationFields = IterationFields {
     iterations_max: "global_iterations_max",
     widen: "prop_skew_global_entry_widen",
     with_inflights: "global_iterations_max_with_inflights",
-    replaced: "max_global_position",
 };
 
 /// A Quoter needs `iterations_max >= iterations_widen > 0` and, if set, a
@@ -48,20 +44,6 @@ pub(crate) fn validate_iteration_params(
     errors: &mut Vec<ValidationError>,
 ) {
     let path = |field: &str| format!("{owner}.{field}");
-    if config.names_replaced_field {
-        let replacement = if is_quoter {
-            format!(
-                "replaced by {} and {}, in multiples of quantity",
-                fields.iterations_widen, fields.iterations_max
-            )
-        } else {
-            format!(
-                "replaced by {}, in multiples of quantity",
-                fields.iterations_max
-            )
-        };
-        errors.push(ValidationError::new(path(fields.replaced), replacement));
-    }
     let iterations_max =
         validate_positive_option(config.iterations_max, &path(fields.iterations_max), errors);
     if !is_quoter {

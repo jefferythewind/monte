@@ -7,9 +7,7 @@ use algo_mm_engine::{
 use algo_mm_execution::{
     CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent, OrderStatus,
 };
-use algo_mm_post_trade::{
-    AsyncPostTradeSink, JsonlPostTradeWriter, PostTradeLogWriter, PostTradeSink,
-};
+use algo_mm_post_trade::{AsyncPostTradeSink, PostTradeLogWriter, PostTradeSink};
 use algo_mm_signals::SignalRegistry;
 use algo_mm_strategy::{
     OrderSizeRules, RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError,
@@ -33,11 +31,10 @@ pub mod worker_venue;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, BufWriter};
 use std::path::{Path, PathBuf};
 
-pub type RuntimeJsonlPostTradeSink = JsonlPostTradeWriter<BufWriter<File>>;
 pub type RuntimeFilePostTradeSink =
     PostTradeLogWriter<BufWriter<File>, BufWriter<File>, BufWriter<File>>;
 pub type RuntimePostTradeSink = AsyncPostTradeSink<RuntimeFilePostTradeSink>;
@@ -418,13 +415,6 @@ fn optional_venue_positive_numeric_param(
     Ok(Some(value))
 }
 
-pub fn build_strategy_engine(
-    config: &RuntimeConfig,
-    signal_registry: &SignalRegistry,
-) -> Result<StrategyEngine, RuntimeBuildError> {
-    build_strategy_engine_with_prod_strategy_id(config, signal_registry, 0)
-}
-
 pub fn build_strategy_engine_with_prod_strategy_id(
     config: &RuntimeConfig,
     signal_registry: &SignalRegistry,
@@ -532,17 +522,6 @@ pub fn open_post_trade_sink(
     Ok(sink)
 }
 
-pub fn open_async_post_trade_log_sink(
-    jsonl_path: &Path,
-    actions_path: &Path,
-    responses_path: &Path,
-) -> Result<RuntimePostTradeSink, RuntimeBuildError> {
-    Ok(AsyncPostTradeSink::try_new(
-        open_post_trade_log_sink(jsonl_path, actions_path, responses_path)?,
-        DEFAULT_POST_TRADE_QUEUE_CAPACITY,
-    )?)
-}
-
 pub fn open_async_post_trade_log_sink_with_capacity(
     jsonl_path: &Path,
     actions_path: &Path,
@@ -565,19 +544,6 @@ pub fn open_post_trade_log_sink(
         actions_path,
         responses_path,
     )?)
-}
-
-pub fn open_jsonl_post_trade_sink(
-    path: impl AsRef<Path>,
-) -> Result<RuntimeJsonlPostTradeSink, RuntimeBuildError> {
-    let path = path.as_ref();
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    let file = OpenOptions::new().create(true).append(true).open(path)?;
-    Ok(JsonlPostTradeWriter::new(BufWriter::new(file)))
 }
 
 fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBuildError> {
@@ -648,7 +614,12 @@ mod tests {
     impl Bot {
         fn quoting() -> Self {
             let config = valid_config();
-            let engine = build_strategy_engine(&config, &SignalRegistry::with_builtins()).unwrap();
+            let engine = build_strategy_engine_with_prod_strategy_id(
+                &config,
+                &SignalRegistry::with_builtins(),
+                0,
+            )
+            .unwrap();
             let market = build_kuru_market(&config.venues[0]).unwrap();
             let venue = KuruExecutionVenue::new(FakeKuruClient::default(), market);
             let mut bot = Self {

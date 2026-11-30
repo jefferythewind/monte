@@ -835,18 +835,8 @@ fn parse_normalized_update(
 }
 
 fn update_type(value: &JsonValue) -> Result<String> {
-    let raw = string_field(
-        value,
-        &[
-            "type",
-            "kind",
-            "update_type",
-            "updateType",
-            "packet_type",
-            "packetType",
-        ],
-    )
-    .ok_or_else(|| anyhow!("normalized update is missing type"))?;
+    let raw = string_field(value, &["type", "kind", "update_type", "packet_type"])
+        .ok_or_else(|| anyhow!("normalized update is missing type"))?;
     Ok(normalized_token(&raw))
 }
 
@@ -1457,14 +1447,13 @@ mod tests {
         .unwrap()
     }
 
-    /// The typed header takes what older publishers sent too: camelCase
-    /// names and integers as decimal strings.
+    /// The typed header takes integers as decimal strings too.
     #[test]
-    fn parses_a_camel_case_header_with_string_integers() {
+    fn parses_a_header_with_string_integers() {
         let payload = json!({
-            "exchange": "OKX", "instrument": "BTCUSDT", "feedId": "feed",
-            "publisherSequence": "9", "publisherSessionId": "s",
-            "receivedTsNs": "1780000000000000100", "eventTsNs": 1780000000000000000_u64,
+            "exchange": "OKX", "instrument": "BTCUSDT", "feed_id": "feed",
+            "publisher_sequence": "9", "publisher_session_id": "s",
+            "received_ts_ns": "1780000000000000100", "event_ts_ns": 1780000000000000000_u64,
             "updates": [{"type": "MarketDataUpdate", "update": trade_update_value()}]
         });
         let parsed = parse_venue_envelope(payload.to_string().as_bytes())
@@ -1507,7 +1496,7 @@ mod tests {
     fn a_heartbeat_needs_no_header() {
         for payload in [
             r#"{"packet_type":"Heartbeat"}"#,
-            r#"{"packetType":"heartbeat"}"#,
+            r#"{"packet_type":"heartbeat"}"#,
         ] {
             assert!(parse_venue_envelope(payload.as_bytes()).unwrap().is_none());
             assert!(envelope_instrument(payload.as_bytes()).unwrap().is_none());

@@ -223,71 +223,6 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", install)
         self.assertIn("systemctl enable algo-mm-recorder-coinbase.service", install)
         self.assertIn("systemctl restart algo-mm-recorder-coinbase.service", install)
-        # Units from before the recorder rename are stopped and removed before
-        # their replacements start, so the two never contend for the archive.
-        retire = install.index("/etc/systemd/system/algo-mm-capture-*.service")
-        self.assertLess(retire, install.index("systemctl enable algo-mm-recorder-coinbase.service"))
-        self.assertIn('systemctl disable --now "$(basename "$unit")"', install)
-        # The renamed viewer unit replaces its old twin, which holds the port.
-        self.assertIn(
-            "if [ -e /etc/systemd/system/algo-mm-market-data-viewer.service ]; then "
-            "systemctl disable --now algo-mm-market-data-viewer.service",
-            install,
-        )
-
-    def test_install_starts_the_renamed_viewer_only_where_the_old_one_ran(self) -> None:
-        def install_command(viewer_enabled: bool) -> str:
-            plan = build_host_deploy_plan(
-                host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
-                services_config=DeploymentConfig.from_dict(
-                    {"repo_path": "/srv/algo-mm", "colo": "fal", "viewer_service": {"enabled": viewer_enabled}}
-                ),
-                services_config_path="production-services.json",
-            )
-            return next(
-                action.argv[-1]
-                for action in plan.actions
-                if action.description == "install systemd services"
-            )
-
-        start = "systemctl daemon-reload && systemctl enable --now algo-mm-live-viewer.service; fi"
-        self.assertIn(start, install_command(True))
-        self.assertNotIn("algo-mm-live-viewer", install_command(False))
-
-    def test_install_retires_combined_category_units_before_the_split_ones_start(self) -> None:
-        recorders = [
-            {
-                "name": f"binance-{category}",
-                "binary": "binance_recorder",
-                "instruments": [{"category": category, "symbol": "BTCUSDT"}],
-                "extra_env": {"BINANCE_CATEGORY": category},
-            }
-            for category in ("spot", "perp")
-        ]
-        plan = build_host_deploy_plan(
-            host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
-            services_config=DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": recorders}
-            ),
-            services_config_path="production-services.json",
-        )
-        install = next(
-            action.argv[-1]
-            for action in plan.actions
-            if action.description == "install systemd services"
-        )
-
-        # The combined unit holds the whole Binance archive, so the split
-        # units would fail on its lock until it is stopped.
-        retire = install.index("/etc/systemd/system/algo-mm-recorder-binance.service ")
-        self.assertIn("/etc/systemd/system/algo-mm-recorder-okx.service", install)
-        self.assertLess(
-            retire,
-            install.index(
-                "systemctl enable algo-mm-recorder-binance-spot.service "
-                "algo-mm-recorder-binance-perp.service"
-            ),
-        )
 
     def test_install_starts_the_compactor_before_recorders_restart_into_its_spool(self) -> None:
         def install_command(enabled: bool) -> str:
@@ -447,10 +382,8 @@ class DeploymentHostsTests(unittest.TestCase):
         install = actions["install systemd services"].argv[-1]
         self.assertTrue(install.startswith(f"((chown -R root:root {stage}) && "))
         self.assertTrue(install.endswith(f"; status=$?; rm -rf {stage}; exit $status"))
-        # Only the legacy unit cleanup globs, and only root's own unit directory.
-        self.assertEqual(
-            re.findall(r"\S*\*\S*", install), ["/etc/systemd/system/algo-mm-capture-*.service"]
-        )
+        # Every file is named exactly; nothing is globbed.
+        self.assertEqual(re.findall(r"\S*\*\S*", install), [])
         self.assertIn(
             f"{stage}/bundle/systemd/algo-mm-recorder-coinbase.service "
             f"{stage}/bundle/systemd/algo-mm-recorder-crystal.service",

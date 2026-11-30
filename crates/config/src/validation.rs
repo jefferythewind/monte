@@ -622,7 +622,7 @@ fn validate_actor_global_position_params(
     errors: &mut Vec<ValidationError>,
 ) {
     let Some(projector) = fields.global_position_projector else {
-        if fields.any_global_field() || fields.global_iterations.names_replaced_field {
+        if fields.any_global_field() {
             errors.push(ValidationError::new(
                 owner,
                 "global position params require global_position_projector",

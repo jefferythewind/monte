@@ -127,7 +127,7 @@ fn the_header_is_serdes_and_anything_unusual_goes_to_serde() {
     for payload in [
         format!(r#"{{"exchange":"BINANCE","instrument":"BTCUSDTP","updates":[{delta}]}}"#),
         format!(
-            r#"{{"updates":[{delta}],"exchange":"BINANCE","instrument":"BTCUSDTP","publisherSequence":"8","note":{{"a":[1,"]",{{"updates":[]}}],"b":"\"updates\":["}}}}"#
+            r#"{{"updates":[{delta}],"exchange":"BINANCE","instrument":"BTCUSDTP","publisher_sequence":"8","note":{{"a":[1,"]",{{"updates":[]}}],"b":"\"updates\":["}}}}"#
         ),
         format!(r#"{{"packet_type":"Heartbeat","updates":[{delta}]}}"#),
         format!(r#"{{"exchange":"BINANCE","updates":[{delta}]}}"#),

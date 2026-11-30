@@ -74,12 +74,6 @@ fn apply(venue: &mut PerplVenue, state: &mut PerplState, event: DecodedEvent) {
         .unwrap();
 }
 
-fn test_state() -> PerplState {
-    PerplState {
-        markets: vec![test_book()],
-    }
-}
-
 /// Drive the shared reducer the way the recorder does: map a normalized
 /// payload to its book event and apply it, returning the feed updates.
 impl PerplMarketState {

@@ -226,31 +226,6 @@ fn recorded_mainnet_v1_and_v2_logs_decode() {
     }
 }
 
-fn maker_fill_remaining_lot_raw(row: &Value) -> Option<BigUint> {
-    let Value::Record(fields) = row else { panic!() };
-    let Value::Union(_, payload) = &fields.iter().find(|(n, _)| n == "payload").unwrap().1 else {
-        panic!()
-    };
-    let Value::Record(payload) = payload.as_ref() else {
-        panic!()
-    };
-    match &payload
-        .iter()
-        .find(|(n, _)| n == "remainingLotRaw")
-        .unwrap()
-        .1
-    {
-        Value::Union(_, value) => match value.as_ref() {
-            Value::Null => None,
-            Value::Decimal(decimal) => Some(BigUint::from_bytes_be(
-                &Vec::<u8>::try_from(decimal).unwrap(),
-            )),
-            other => panic!("unexpected remainingLotRaw {other:?}"),
-        },
-        other => panic!("unexpected remainingLotRaw {other:?}"),
-    }
-}
-
 #[test]
 fn expired_order_attributes_survive_a_restart_so_a_renewal_normalizes() {
     // A change request names an order that may have expired long ago and

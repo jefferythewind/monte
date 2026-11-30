@@ -73,25 +73,3 @@ fn level_index(display_idx: usize, displayed_len: usize, innermost_first: bool) 
         displayed_len.saturating_sub(display_idx + 1)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use algo_mm_feed::BookOrder;
-
-    #[test]
-    fn feed_book_level_to_string_omits_aggregate_orders() {
-        let aggregate = FeedBookLevel::aggregate(10.0, 2.0);
-
-        assert!(!feed_book_level_to_string(0, &aggregate).contains("orders=["));
-    }
-
-    #[test]
-    fn feed_book_level_to_string_includes_real_order_ids() {
-        let level = FeedBookLevel::new(10.0, vec![BookOrder::new("61722943", 2.0)]);
-
-        let text = feed_book_level_to_string(0, &level);
-
-        assert!(text.contains("orders=[61722943:2.000000]"));
-    }
-}
