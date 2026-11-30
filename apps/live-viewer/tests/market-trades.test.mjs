@@ -28,7 +28,7 @@ test('a trade shows on the side and price it traded at, fading from its last tra
   const html = context.renderBookRows(book([trade(), trade({side: 'sell', price: 12, quantity: 0.5, count: 1})]), new Map());
   assert.match(html, /<th class="trades"[^>]*>Trades<\/th>/);
   const [ask12, ask11, bid10, bid9] = rows(html);
-  assert.match(ask12, /trade-qty" style="animation-delay:-0ms" title="1 trade">.*number-int">0<.*number-frac">5</);
+  assert.match(ask12, /trade-qty" style="animation-delay:-0ms" title="1 trade">0\.5</);
   assert.match(bid10, /trade-qty[^>]*title="2 trades">.*250/);
   assert.doesNotMatch(ask11 + bid9, /trade-qty/);
   // The bid at 10 and an ask at 10 are separate levels.
@@ -44,20 +44,20 @@ test('a trade keeps a row for a level the book no longer has', () => {
   const html = context.renderBookRows(book([trade({side: 'sell', price: 10.5})]), new Map());
   const ask = rows(html).find(row => /trade-qty/.test(row));
   assert.match(ask, /ask-row/);
-  assert.match(ask, /number-int">10<.*number-frac">5</);
+  assert.match(ask, /number-int">10<.*number-frac">5<.*trade-qty[^>]*>250</s);
   assert.match(ask, /width:0%/);
   context.now = 13_000;
   assert.doesNotMatch(context.renderBookRows(book([trade({side: 'sell', price: 10.5})]), new Map()), /number-frac">5</);
 });
 
-test('the trades column sits beside orders and the mid row spans every column', () => {
+test('the trades column sits before orders, so it stays put when orders come and go, and the mid row spans every column', () => {
   const context = page();
   const orders = new Map([['buy|10', {...context.emptyOrderLevel(), quantity: 5, count: 1,
     states: {...context.emptyOrderLevel().states, resting: {quantity: 5, filledQuantity: 0, count: 1}}}]]);
   const html = context.renderBookRows(book([trade()]), orders);
-  assert.match(html, /<th class="orders">Orders<\/th><th class="trades"/);
+  assert.match(html, /<th class="trades"[^>]*>Trades<\/th><th class="orders">Orders<\/th>/);
   assert.match(html, /colspan="5"/);
-  assert.match(rows(html)[2], /class="orders">.*5.*<\/td>\s*<td class="trades">.*250/s);
+  assert.match(rows(html)[2], /class="trades">.*250.*<\/td>\s*<td class="orders">.*5/s);
   assert.match(context.renderBookRows(book([]), new Map()), /colspan="4"/);
 });
 

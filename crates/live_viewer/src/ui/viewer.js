@@ -1555,11 +1555,10 @@ function renderBookRows(book, orderLevels) {
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
-  const tradeFractionDigits = maxFractionDigits(Array.from(tradeLevels.values(), level => level.quantity), value => formatQuantity(value));
   const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
-  const row = (level, cls, side) => renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels, tradeFractionDigits);
+  const row = (level, cls, side) => renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels);
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds; each trade adds to the total and restarts its fade">Trades</th><th class="depth">Depth</th></tr></thead>
+    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds; each trade adds to the total and restarts its fade">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
       ${asks.map(level => row(level, "ask-row", "sell")).join("")}
       <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}</td></tr>
@@ -1568,7 +1567,7 @@ function renderBookRows(book, orderLevels) {
   </table></div>`;
 }
 
-function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels, tradeFractionDigits) {
+function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels) {
   const width = level.quantity > 0 ? Math.max(2, Math.min(100, (Number(level.quantity) / maxQty) * 100)) : 0;
   const key = orderKey(side, level.price);
   const order = orderLevels.get(key);
@@ -1576,8 +1575,8 @@ function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionD
   return `<tr class="${cls}">
     <td class="qty">${renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="price">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</td>
+    <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
     ${hasOrders ? `<td class="orders">${order ? renderOrderLevel(order, orderFractionDigits) : ""}</td>` : ""}
-    <td class="trades">${trade ? renderTradeLevel(trade, tradeFractionDigits) : ""}</td>
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>
   </tr>`;
 }
@@ -1609,11 +1608,12 @@ function hasFadingTrades() {
   return false;
 }
 
-function renderTradeLevel(trade, fractionDigits) {
+function renderTradeLevel(trade) {
   const count = trade.count === 1 ? "1 trade" : `${trade.count} trades`;
   // A negative delay starts the fade where it is, so re-rendering a snapshot
-  // does not restart it.
-  return `<span class="trade-qty" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${renderAlignedNumber(formatQuantity(trade.quantity), fractionDigits)}</span>`;
+  // does not restart it. Totals sit flush right rather than aligned on the
+  // decimal point: a few at a time, they read better without the gaps.
+  return `<span class="trade-qty" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${escapeHtml(formatQuantity(trade.quantity))}</span>`;
 }
 
 const ORDER_STATE_ORDER = ["submitted", "resting", "pending_cancel"];
