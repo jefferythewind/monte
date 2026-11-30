@@ -433,9 +433,9 @@ async fn run_live(
     markets: &[RecordedMarket],
     recording: &mut Recording,
 ) -> Result<()> {
-    let (mut ws, _) = tokio::time::timeout(
+    let (mut ws, receive_clock) = tokio::time::timeout(
         Duration::from_secs(15),
-        crate::recorder_common::connect_websocket(&config.ws_url),
+        crate::recorder_websocket::connect_websocket(&config.ws_url),
     )
     .await??;
     let symbols = markets
@@ -484,7 +484,7 @@ async fn run_live(
             frame=ws.next()=>{
                 let frame=frame.context("HelloTrade websocket closed")??;
                 // Stamped before the parse, so receive-to-publish counts it.
-                let received_ns=now_ns();
+                let received_ns=receive_clock.last_read_ns();
                 last_message=Instant::now();
                 match frame {
                     Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,received_ns)?,

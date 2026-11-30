@@ -40,6 +40,7 @@ pub mod process_lock;
 mod quantity_scaling;
 pub mod recorded_instruments;
 pub mod recorder_common;
+mod recorder_websocket;
 pub mod replay;
 mod rotating_writer;
 pub mod segment_compaction;

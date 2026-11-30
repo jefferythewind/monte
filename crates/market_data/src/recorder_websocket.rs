@@ -1,0 +1,204 @@
+//! The websocket every recorder reads its venue from, and the clock that
+//! says when each message arrived.
+//!
+//! A message's receive time is taken as the socket read returns its bytes,
+//! beneath TLS and tungstenite, so the time they take (decrypting, framing,
+//! and zeroing tungstenite's read buffer) counts toward a message's
+//! received-to-published latency instead of hiding before it. When `next`
+//! returns a message, its receive time is that of the most recent read: the
+//! one that completed it. Messages that arrive in one read share it. Wakeup
+//! is still before the stamp: the read runs once the task is woken.
+
+use std::{
+    io,
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicI64, Ordering},
+    },
+    task::{Context, Poll},
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::TcpStream,
+};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
+    tungstenite::{
+        Error as WsError, client::IntoClientRequest, error::UrlError, protocol::WebSocketConfig,
+    },
+};
+
+/// Room tungstenite zeroes before each socket read. Its default, 128 KiB,
+/// is zeroed in full on every read, even though a read rarely returns more
+/// than one 16 KiB TLS record; on a busy feed that `memset` was half of the
+/// instructions of the thread that reads the venue and publishes. A frame
+/// larger than this still arrives whole: it takes more reads.
+const WEBSOCKET_READ_BUFFER_BYTES: usize = 16 * 1024;
+
+/// A recorder's connection to its venue.
+pub(crate) type RecorderWebSocket = WebSocketStream<MaybeTlsStream<ReadStamped<TcpStream>>>;
+
+/// When a recorder's socket last returned bytes.
+#[derive(Clone)]
+pub(crate) struct ReceiveClock(Arc<AtomicI64>);
+
+impl ReceiveClock {
+    /// Unix nanoseconds of the latest socket read that returned bytes: the
+    /// receive time of the message `next` just returned.
+    pub(crate) fn last_read_ns(&self) -> i64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// A stream that records when each read returns bytes.
+pub(crate) struct ReadStamped<S> {
+    inner: S,
+    last_read_ns: Arc<AtomicI64>,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for ReadStamped<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let filled = buf.filled().len();
+        let poll = Pin::new(&mut self.inner).poll_read(cx, buf);
+        if buf.filled().len() > filled {
+            self.last_read_ns.store(now_ns(), Ordering::Relaxed);
+        }
+        poll
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for ReadStamped<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, buf)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.is_write_vectored()
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+fn now_ns() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos().min(i64::MAX as u128) as i64)
+}
+
+/// Connect a recorder's websocket, with a [`WEBSOCKET_READ_BUFFER_BYTES`]
+/// read buffer, and return the clock its messages are stamped with. Every
+/// recorder connects through this.
+pub(crate) async fn connect_websocket<R>(
+    request: R,
+) -> Result<(RecorderWebSocket, ReceiveClock), WsError>
+where
+    R: IntoClientRequest + Unpin,
+{
+    let request = request.into_client_request()?;
+    let uri = request.uri();
+    let host = uri
+        .host()
+        .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
+        .ok_or(WsError::Url(UrlError::NoHostName))?;
+    let port = uri
+        .port_u16()
+        .or(match uri.scheme_str() {
+            Some("wss") => Some(443),
+            Some("ws") => Some(80),
+            _ => None,
+        })
+        .ok_or(WsError::Url(UrlError::UnsupportedUrlScheme))?;
+    let socket = TcpStream::connect((host, port)).await?;
+    // A recorder writes only subscribes and pongs; send them at once.
+    socket.set_nodelay(true)?;
+    let last_read_ns = Arc::new(AtomicI64::new(now_ns()));
+    let stream = ReadStamped {
+        inner: socket,
+        last_read_ns: Arc::clone(&last_read_ns),
+    };
+    let config = WebSocketConfig::default().read_buffer_size(WEBSOCKET_READ_BUFFER_BYTES);
+    let (ws, _) = client_async_tls_with_config(request, stream, Some(config), None).await?;
+    Ok((ws, ReceiveClock(last_read_ns)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use std::time::Duration;
+    use tokio_tungstenite::tungstenite::Message;
+
+    /// Messages that arrive in one read share its time, however late the
+    /// recorder gets to the second; one sent later is stamped later.
+    #[tokio::test]
+    async fn a_message_is_stamped_when_its_bytes_were_read() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // One write, so one read takes both.
+            socket.feed(Message::Text("one".into())).await.unwrap();
+            socket.feed(Message::Text("two".into())).await.unwrap();
+            socket.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            socket.send(Message::Text("three".into())).await.unwrap();
+            socket.next().await;
+        });
+        let (mut ws, clock) = connect_websocket(url).await.unwrap();
+
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Text("one".into())
+        );
+        let one = clock.last_read_ns();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Text("two".into())
+        );
+        assert_eq!(
+            clock.last_read_ns(),
+            one,
+            "read with one, so stamped with it"
+        );
+
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Text("three".into())
+        );
+        let three = clock.last_read_ns();
+        assert!(
+            three - one >= 90_000_000,
+            "sent 100 ms later, stamped later"
+        );
+        assert!(three <= now_ns());
+
+        ws.close(None).await.unwrap();
+        server.await.unwrap();
+    }
+}

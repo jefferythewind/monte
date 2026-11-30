@@ -6,9 +6,8 @@ use serde_json::{Value as JsonValue, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::time::Duration;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-pub type NewHeadsWebSocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+pub(crate) type NewHeadsWebSocket = crate::recorder_websocket::RecorderWebSocket;
 
 #[derive(Clone)]
 pub struct EvmRpcClient {
@@ -287,18 +286,14 @@ impl EvmRpcClient {
         Ok((parse_hex_u64(&block.number)?, block.hash))
     }
 
-    pub async fn subscribe_new_heads(&self) -> Result<(NewHeadsWebSocket, String)> {
-        self.subscribe(json!(["newHeads"])).await
-    }
-
     /// Open a websocket and `eth_subscribe` with `params`, returning the
     /// socket and subscription id.
-    pub async fn subscribe(&self, params: JsonValue) -> Result<(NewHeadsWebSocket, String)> {
+    pub(crate) async fn subscribe(&self, params: JsonValue) -> Result<(NewHeadsWebSocket, String)> {
         let ws_url = self
             .ws_url
             .as_ref()
             .ok_or_else(|| anyhow!("websocket RPC URL is not configured"))?;
-        let (mut ws, _) = crate::recorder_common::connect_websocket(ws_url.clone())
+        let (mut ws, _) = crate::recorder_websocket::connect_websocket(ws_url.clone())
             .await
             .context("failed to connect websocket")?;
 

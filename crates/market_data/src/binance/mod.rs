@@ -9,10 +9,11 @@ use crate::live_publish::{
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
-    AvroCodecChoice, ShutdownSignal, WsStr, connect_websocket, env_var_any, initial_lookback_env,
+    AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, initial_lookback_env,
     market_data_root_env, normalize_symbol, now_timestamp_ns, optional_long_value, optional_value,
     parse_decimal_f64, parse_segment_duration_env, run_seconds_env, timestamp_ms_to_ns,
 };
+use crate::recorder_websocket::connect_websocket;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use algo_mm_venues::binance;
@@ -225,7 +226,7 @@ impl CategoryApp {
 
     async fn run_loop(&mut self) -> Result<()> {
         let mut shutdown = ShutdownSignal::new()?;
-        let (mut ws, _) = connect_websocket(&self.ws_url)
+        let (mut ws, receive_clock) = connect_websocket(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
 
@@ -271,7 +272,7 @@ impl CategoryApp {
                     let Some(message) = message else {
                         bail!("Binance websocket closed for {}", self.category.as_str());
                     };
-                    let received_timestamp_ns = now_timestamp_ns()?;
+                    let received_timestamp_ns = receive_clock.last_read_ns();
                     match message.context("Binance websocket error")? {
                         Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {

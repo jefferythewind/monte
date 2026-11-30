@@ -21,9 +21,10 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
 };
 use crate::recorder_common::{
-    AvroCodecChoice, IMAGE_TICK, ShutdownSignal, connect_websocket, next_image_ns,
-    now_timestamp_ns, optional_long_value,
+    AvroCodecChoice, IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns,
+    optional_long_value,
 };
+use crate::recorder_websocket::connect_websocket;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
@@ -109,7 +110,7 @@ impl App {
 
     async fn run_loop(&mut self) -> Result<()> {
         let mut shutdown = ShutdownSignal::new()?;
-        let (mut ws, _) = connect_websocket(&self.ws_url)
+        let (mut ws, receive_clock) = connect_websocket(&self.ws_url)
             .await
             .with_context(|| format!("failed to connect {}", self.ws_url))?;
         let pairs = self.markets.keys().cloned().collect::<Vec<_>>();
@@ -160,7 +161,7 @@ impl App {
                         bail!("Kraken websocket closed");
                     };
                     last_message = Instant::now();
-                    let received_timestamp_ns = now_timestamp_ns()?;
+                    let received_timestamp_ns = receive_clock.last_read_ns();
                     match message.context("Kraken websocket error")? {
                         Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                         Message::Binary(bytes) => {
