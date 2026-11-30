@@ -70,7 +70,7 @@ fn binance_recorder_latency() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (nats_url, latencies) = fake_nats();
     // Streams are named in the URL, so nothing is subscribed.
-    let spot = runtime.block_on(paced_socket(0, steps));
+    let (spot, sends) = runtime.block_on(paced_socket(0, steps));
     with_binance_vars(
         &runtime,
         "binance_latency_bench",
@@ -88,5 +88,5 @@ fn binance_recorder_latency() {
             let _ = run_until_done(&runtime, run_from_env);
         },
     );
-    report(sent, &latencies);
+    report(sent, &latencies, Some(&sends));
 }

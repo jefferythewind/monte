@@ -296,7 +296,7 @@ fn engine_live_latency() {
         });
     });
     let _ = fs::remove_dir_all(&root);
-    report(LIVE_BLOCKS as usize * MARKETS, &latencies);
+    report(LIVE_BLOCKS as usize * MARKETS, &latencies, None);
     drop(sink);
 }
 

@@ -85,7 +85,7 @@ fn coinbase_recorder_latency() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (nats_url, latencies) = fake_nats();
     // Three subscribes: level2, market_trades, heartbeats.
-    let socket = runtime.block_on(paced_socket(3, steps));
+    let (socket, sends) = runtime.block_on(paced_socket(3, steps));
     with_recorder_env(
         &runtime,
         "coinbase_latency_bench",
@@ -100,5 +100,5 @@ fn coinbase_recorder_latency() {
             let _ = run_until_done(&runtime, run_from_env);
         },
     );
-    report(sent, &latencies);
+    report(sent, &latencies, Some(&sends));
 }

@@ -92,7 +92,7 @@ fn bybit_recorder_latency() {
     let sent: usize = steps.iter().map(Vec::len).sum();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (nats_url, latencies) = fake_nats();
-    let linear = runtime.block_on(paced_socket(1, steps));
+    let (linear, sends) = runtime.block_on(paced_socket(1, steps));
     with_bybit_vars(
         &runtime,
         "bybit_latency_bench",
@@ -109,5 +109,5 @@ fn bybit_recorder_latency() {
             let _ = run_until_done(&runtime, run_from_env);
         },
     );
-    report(sent, &latencies);
+    report(sent, &latencies, Some(&sends));
 }

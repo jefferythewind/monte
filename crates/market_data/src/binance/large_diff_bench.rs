@@ -186,7 +186,7 @@ fn binance_large_diff_latency() {
             .collect();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (nats_url, latencies) = fake_nats();
-        let usdm = runtime.block_on(paced_socket(0, steps));
+        let (usdm, _) = runtime.block_on(paced_socket(0, steps));
         with_binance_vars(
             &runtime,
             "binance_large_diff_latency",
@@ -206,7 +206,10 @@ fn binance_large_diff_latency() {
         );
         // The first diffs wait for the snapshot, so go out with it.
         std::thread::sleep(std::time::Duration::from_millis(500));
-        let mut published = latencies.lock().unwrap().0.split_off(WARM_UP);
+        let mut published: Vec<i64> = latencies.lock().unwrap()[WARM_UP..]
+            .iter()
+            .map(|[received, published, _]| published - received)
+            .collect();
         published.sort_unstable();
         let us = |q: f64| {
             published[((published.len() as f64 * q) as usize).min(published.len() - 1)] as f64 / 1e3

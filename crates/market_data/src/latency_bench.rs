@@ -126,24 +126,35 @@ pub(crate) fn size(size: f64) -> String {
 }
 
 /// The variables a run sets: publish to `nats_url`, and archive as prod
-/// does, since the Avro writer shares the machine.
+/// does (recorders write at level 3; the compactor recompresses), since the
+/// Avro writer shares the machine.
 pub(crate) fn bench_vars(nats_url: &str) -> [(&str, Option<&str>); 3] {
     [
         ("MARKET_DATA_NATS_URL", Some(nats_url)),
         ("AVRO_CODEC", Some("zstandard")),
-        ("AVRO_ZSTD_LEVEL", Some("19")),
+        ("AVRO_ZSTD_LEVEL", Some("3")),
     ]
+}
+
+/// When the fake venue wrote each message to its socket, Unix nanoseconds.
+pub(crate) type SendTimes = Arc<Mutex<Vec<i64>>>;
+
+fn now_ns() -> i64 {
+    chrono::Utc::now().timestamp_nanos_opt().unwrap()
 }
 
 /// A websocket that reads `reads` client messages (the subscribes), then
 /// sends each step's messages a millisecond apart, then a Close frame. A flood
 /// instead runs the recorder far ahead of its Avro writer, which on a small
-/// machine measures the scheduler rather than the recorder.
-pub(crate) async fn paced_socket(reads: usize, steps: Vec<Vec<JsonValue>>) -> String {
+/// machine measures the scheduler rather than the recorder. Returns the URL
+/// and when each message was sent.
+pub(crate) async fn paced_socket(reads: usize, steps: Vec<Vec<JsonValue>>) -> (String, SendTimes) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", listener.local_addr().unwrap());
+    let sends = SendTimes::default();
+    let kept = sends.clone();
     tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
@@ -154,22 +165,20 @@ pub(crate) async fn paced_socket(reads: usize, steps: Vec<Vec<JsonValue>>) -> St
         for step in steps {
             tick.tick().await;
             for message in step {
-                socket
-                    .send(Message::Text(message.to_string().into()))
-                    .await
-                    .unwrap();
+                let text = message.to_string();
+                kept.lock().unwrap().push(now_ns());
+                socket.send(Message::Text(text.into())).await.unwrap();
             }
         }
         let _ = socket.send(Message::Close(None)).await;
         while socket.next().await.is_some() {}
     });
-    url
+    (url, sends)
 }
 
-/// Each envelope's `published_ts_ns - received_ts_ns`, and how long after
-/// `received_ts_ns` it reached the server, which also counts serializing,
-/// the hand-off to the publishing thread and the socket.
-pub(crate) type Latencies = Arc<Mutex<(Vec<i64>, Vec<i64>)>>;
+/// Each envelope's `received_ts_ns`, `published_ts_ns`, and when it reached
+/// the fake NATS server.
+pub(crate) type Latencies = Arc<Mutex<Vec<[i64; 3]>>>;
 
 /// A NATS server that keeps each published payload's latencies.
 pub(crate) fn fake_nats() -> (String, Latencies) {
@@ -199,13 +208,12 @@ pub(crate) fn fake_nats() -> (String, Latencies) {
             if reader.read_exact(&mut payload).is_err() {
                 return;
             }
-            let read_ns = chrono::Utc::now().timestamp_nanos_opt().unwrap();
+            let read_ns = now_ns();
             let envelope: JsonValue = serde_json::from_slice(&payload[..length]).unwrap();
             let field = |name: &str| envelope[name].as_i64().unwrap();
-            let mut kept = kept.lock().unwrap();
-            kept.0
-                .push(field("published_ts_ns") - field("received_ts_ns"));
-            kept.1.push(read_ns - field("received_ts_ns"));
+            kept.lock()
+                .unwrap()
+                .push([field("received_ts_ns"), field("published_ts_ns"), read_ns]);
         }
     });
     (url, latencies)
@@ -216,18 +224,50 @@ fn percentile(sorted: &[i64], q: f64) -> f64 {
 }
 
 /// Print each latency's distribution, once the publisher thread has drained.
-pub(crate) fn report(sent: usize, latencies: &Latencies) {
+///
+/// With `sends`, each envelope is matched to the latest message sent at or
+/// before its `received_ts_ns`. Steps are a millisecond apart, far more than
+/// any latency here, so that is the message it came from, and the report
+/// adds the time from the venue's write: through the kernel, the wakeup, and
+/// everything before the receive stamp.
+pub(crate) fn report(sent: usize, latencies: &Latencies, sends: Option<&SendTimes>) {
     thread::sleep(std::time::Duration::from_millis(500));
-    let (mut published, mut read) = latencies.lock().unwrap().clone();
-    eprintln!("sent {sent} messages, {} envelopes", published.len());
-    for (name, latencies) in [("published", &mut published), ("at NATS", &mut read)] {
+    let envelopes = latencies.lock().unwrap().clone();
+    eprintln!("sent {sent} messages, {} envelopes", envelopes.len());
+    let mut rows: Vec<(&str, Vec<i64>)> = vec![
+        (
+            "received to published",
+            envelopes.iter().map(|[r, p, _]| p - r).collect(),
+        ),
+        (
+            "received to NATS",
+            envelopes.iter().map(|[r, _, n]| n - r).collect(),
+        ),
+    ];
+    if let Some(sends) = sends {
+        let sends = sends.lock().unwrap().clone();
+        let sent_at = |received: i64| {
+            let index = sends.partition_point(|&send| send <= received);
+            index.checked_sub(1).map(|index| sends[index])
+        };
+        let matched: Vec<_> = envelopes
+            .iter()
+            .filter_map(|&[r, _, n]| sent_at(r).map(|s| (r - s, n - s)))
+            .collect();
+        rows.insert(
+            0,
+            ("wire to received", matched.iter().map(|m| m.0).collect()),
+        );
+        rows.push(("wire to NATS", matched.iter().map(|m| m.1).collect()));
+    }
+    for (name, mut latencies) in rows {
         latencies.sort_unstable();
         eprintln!(
-            "{name:>9}: p50 {:.1} us, p90 {:.1} us, p99 {:.1} us, max {:.1} us",
-            percentile(latencies, 0.5),
-            percentile(latencies, 0.9),
-            percentile(latencies, 0.99),
-            percentile(latencies, 1.0),
+            "{name:>22}: p50 {:.1} us, p90 {:.1} us, p99 {:.1} us, max {:.1} us",
+            percentile(&latencies, 0.5),
+            percentile(&latencies, 0.9),
+            percentile(&latencies, 0.99),
+            percentile(&latencies, 1.0),
         );
     }
 }

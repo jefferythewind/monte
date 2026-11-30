@@ -49,5 +49,5 @@ fn hellotrade_recorder_latency() {
         recording.close().unwrap();
     });
     let _ = std::fs::remove_dir_all(&root);
-    report(MESSAGES, &latencies);
+    report(MESSAGES, &latencies, None);
 }
