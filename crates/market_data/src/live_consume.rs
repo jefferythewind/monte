@@ -709,22 +709,13 @@ fn venue_envelope(envelope: WireEnvelope<Vec<WireUpdate>>) -> Result<Option<Pars
                 meta.instrument.clone(),
                 TradeUpdate::new(timestamp_ns, side, price, quantity),
             )],
-            WireUpdate::Flat(FlatUpdate::BookSnapshot {
-                bids,
-                asks,
-                recorder,
-            }) => {
-                let snapshot = BookSnapshot::new(
+            WireUpdate::Flat(FlatUpdate::BookSnapshot { bids, asks }) => {
+                vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp_ns,
                     meta.instrument.clone(),
                     flat_levels(bids),
                     flat_levels(asks),
-                );
-                if recorder {
-                    vec![MarketDataUpdate::recorder_book_snapshot(snapshot)]
-                } else {
-                    vec![MarketDataUpdate::book_snapshot(snapshot)]
-                }
+                ))]
             }
             WireUpdate::Legacy(value) => {
                 if update_type(&value)? == "bookdelta" {
@@ -807,14 +798,12 @@ fn parse_normalized_update(
         "booksnapshot" => {
             let bids = book_levels(value, &["bids"])?;
             let asks = book_levels(value, &["asks"])?;
-            let snapshot = BookSnapshot::new(timestamp_ns, instrument, bids, asks);
-            // Recorders before whole `MarketDataUpdate`s flagged their own
-            // snapshots; the one-pass parser reads the flag too.
-            if value.get("recorder").and_then(JsonValue::as_bool) == Some(true) {
-                Ok(vec![MarketDataUpdate::recorder_book_snapshot(snapshot)])
-            } else {
-                Ok(vec![MarketDataUpdate::book_snapshot(snapshot)])
-            }
+            Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                timestamp_ns,
+                instrument,
+                bids,
+                asks,
+            ))])
         }
         "bookdelta" => {
             let update = book_update_from_value(value, timestamp_ns)?;
@@ -1339,8 +1328,7 @@ mod tests {
         r#"{"price":60275.05,"quantity":0.00335135,"side":"sell","trade_id":"1142120281","type":"Trade"}"#,
         r#"{"price":2.0,"quantity":1e-05,"side":"Bid","type":"TRADE"}"#,
         r#"{"asks":[{"price":1.02,"quantity":11.0}],"bids":[{"price":1.01,"quantity":10.0,"order_count":3}],"type":"BookSnapshot"}"#,
-        r#"{"asks":[],"bids":[{"price":1.01,"quantity":10.0}],"recorder":true,"type":"BookSnapshot"}"#,
-        r#"{"asks":[],"bids":[],"recorder":false,"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[{"price":1.01,"quantity":10.0}],"type":"BookSnapshot"}"#,
         // A repeated key keeps its last value on either path.
         r#"{"price":1.0,"price":3.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
         r#"{"price":1.0,"qty_after":2.0,"side":"buy","side":"sell","type":"BookDelta"}"#,
@@ -1368,6 +1356,7 @@ mod tests {
         r#"{"asks":[{"price":1.02,"quantity":11.0,"order_count":"2"}],"bids":[],"type":"BookSnapshot"}"#,
         r#"{"asks":[{"price":1.02,"quantity":11.0,"order_count":4294967296}],"bids":[],"type":"BookSnapshot"}"#,
         r#"{"asks":[{"price":1.02,"quantity":11.0,"orders":[{"order_id":"o","quantity":11.0}]}],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
         r#"{"asks":[],"bids":[],"recorder":"yes","type":"BookSnapshot"}"#,
         r#"{"asks":[],"type":"BookSnapshot"}"#,
         r#"{"type":"Status"}"#,
@@ -1428,15 +1417,16 @@ mod tests {
         assert_eq!(direct.packet, forced.packet);
     }
 
-    /// A flat recorder snapshot still comes out flagged, so a seeded feed can
-    /// drop it, and consecutive flat deltas still merge into one update.
+    /// Consecutive flat deltas merge into one update, around a snapshot and a
+    /// trade.
     #[test]
-    fn flat_updates_keep_the_recorder_flag_and_merge_deltas() {
+    fn flat_updates_merge_deltas() {
         let updates = [
             r#"{"price":1.0,"qty_after":2.0,"side":"buy","type":"BookDelta"}"#.to_owned(),
             r#"{"price":1.1,"qty_after":3.0,"side":"sell","type":"BookDelta"}"#.to_owned(),
-            r#"{"asks":[],"bids":[{"price":1.0,"quantity":2.0}],"recorder":true,"type":"BookSnapshot"}"#.to_owned(),
-            r#"{"price":1.0,"quantity":0.5,"side":"sell","trade_id":"7","type":"Trade"}"#.to_owned(),
+            r#"{"asks":[],"bids":[{"price":1.0,"quantity":2.0}],"type":"BookSnapshot"}"#.to_owned(),
+            r#"{"price":1.0,"quantity":0.5,"side":"sell","trade_id":"7","type":"Trade"}"#
+                .to_owned(),
         ];
         let packet = parse_market_data_envelope(envelope_with_updates(&updates).as_bytes())
             .unwrap()
@@ -1445,7 +1435,7 @@ mod tests {
             .unwrap();
         let updates = packet.updates();
         assert_eq!(updates.len(), 3);
-        assert!(updates[1].is_recorder_book_snapshot());
+        assert!(updates[1].as_book_snapshot().is_some());
         assert_eq!(packet.instrument().as_str(), "OKX.BTCUSDT");
     }
 

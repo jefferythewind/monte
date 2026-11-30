@@ -13,8 +13,7 @@
 //! - `{"price":P,"qty_after":Q,"side":S,"type":"BookDelta"}`
 //! - `{"price":P,"quantity":Q,"side":S,"trade_id":T,"type":"Trade"}`, with
 //!   or without `trade_id`
-//! - `{"asks":[L,...],"bids":[L,...],"type":"BookSnapshot"}`, with
-//!   `"recorder":true` or `false` before `type`, each level
+//! - `{"asks":[L,...],"bids":[L,...],"type":"BookSnapshot"}`, each level
 //!   `{"price":P,"quantity":Q}`, with or without a leading `"order_count":N`
 //!
 //! where `S` is `"buy"` or `"sell"`, `T` is a printable ASCII string with no
@@ -280,18 +279,8 @@ impl<'a> Reader<'a> {
             let asks = self.levels()?;
             self.eat(b",\"bids\":")?;
             let bids = self.levels()?;
-            let recorder = if self.eat(b",\"recorder\":true").is_some() {
-                true
-            } else {
-                self.eat(b",\"recorder\":false");
-                false
-            };
             self.eat(b",\"type\":\"BookSnapshot\"}")?;
-            return Some(FlatUpdate::BookSnapshot {
-                bids,
-                asks,
-                recorder,
-            });
+            return Some(FlatUpdate::BookSnapshot { bids, asks });
         }
         self.eat(b"{\"price\":")?;
         let price = self.number()?;

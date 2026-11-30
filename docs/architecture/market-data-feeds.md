@@ -86,9 +86,9 @@ order it already knows about.
 
 ## Two kinds of snapshot
 
-Both arrive as a `BookSnapshot` update and are easy to confuse. On the live
-stream a book snapshot carries `"recorder": true` and consumers parse it as a
-`RecorderBookSnapshot`.
+Both arrive as a `BookSnapshot` update and are easy to confuse. A recorder's
+book snapshot is the one whose source event type is its venue's
+`OrderBookSnapshot` (`MarketDataUpdate::is_recorder_book_snapshot`).
 
 | | Book snapshot | Venue snapshot |
 | --- | --- | --- |

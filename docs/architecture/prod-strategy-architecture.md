@@ -134,8 +134,8 @@ Book seeding for order-by-order feeds:
 - Venue snapshots are applied on level feeds (Binance, for one, sends every
   book update as a venue snapshot). On a seeded order-by-order feed a venue
   snapshot is dropped and reported once per feed (see
-  [Not yet seeded](feed-validity.md#not-yet-seeded)). The live message marks a recorder's book
-  snapshot with `"recorder": true`.
+  [Not yet seeded](feed-validity.md#not-yet-seeded)). A recorder's book snapshot is marked by its
+  source event type, the venue's `OrderBookSnapshot`.
 
 ## Threading Model
 

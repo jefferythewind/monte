@@ -93,8 +93,7 @@ pub(super) enum WireUpdate {
 /// - `{"price", "qty_after", "side", "type": "BookDelta"}`, with optional
 ///   `qty_before` and `level`.
 /// - `{"price", "quantity", "side", "trade_id", "type": "Trade"}`.
-/// - `{"asks", "bids", "type": "BookSnapshot"}`, with optional `recorder`,
-///   each level `{"price", "quantity"}` with an optional `order_count`.
+/// - `{"asks", "bids", "type": "BookSnapshot"}`, each level `{"price", "quantity"}` with an optional `order_count`.
 ///
 /// Only an update in exactly this shape parses here: plain JSON numbers,
 /// `type` and `side` spelled as above in any case, and no other field. Any
@@ -117,7 +116,6 @@ pub(super) enum FlatUpdate {
     BookSnapshot {
         bids: Vec<FlatLevel>,
         asks: Vec<FlatLevel>,
-        recorder: bool,
     },
 }
 
@@ -351,7 +349,6 @@ struct RawFields<'de> {
     quantity: Option<&'de RawValue>,
     level: Option<&'de RawValue>,
     trade_id: Option<&'de RawValue>,
-    recorder: Option<&'de RawValue>,
     bids: Option<&'de RawValue>,
     asks: Option<&'de RawValue>,
     other: Vec<(String, &'de RawValue)>,
@@ -368,7 +365,6 @@ impl<'de> RawFields<'de> {
             "quantity" => &mut self.quantity,
             "level" => &mut self.level,
             "trade_id" => &mut self.trade_id,
-            "recorder" => &mut self.recorder,
             "bids" => &mut self.bids,
             "asks" => &mut self.asks,
             _ => {
@@ -379,7 +375,7 @@ impl<'de> RawFields<'de> {
         *slot = Some(value);
     }
 
-    fn known(&self) -> [(&'static str, Option<&'de RawValue>); 11] {
+    fn known(&self) -> [(&'static str, Option<&'de RawValue>); 10] {
         [
             ("type", self.kind),
             ("price", self.price),
@@ -389,7 +385,6 @@ impl<'de> RawFields<'de> {
             ("quantity", self.quantity),
             ("level", self.level),
             ("trade_id", self.trade_id),
-            ("recorder", self.recorder),
             ("bids", self.bids),
             ("asks", self.asks),
         ]
@@ -410,7 +405,6 @@ impl<'de> RawFields<'de> {
             quantity: raw_field(self.quantity, raw_f64)?,
             level: raw_field(self.level, raw_u64)?,
             trade_id: self.trade_id.is_some(),
-            recorder: raw_field(self.recorder, raw_json)?,
             bids: raw_field(self.bids, raw_json)?,
             asks: raw_field(self.asks, raw_json)?,
         })
@@ -444,7 +438,6 @@ struct TypedFields<'de> {
     quantity: Option<f64>,
     level: Option<u64>,
     trade_id: bool,
-    recorder: Option<bool>,
     bids: Option<Vec<FlatLevel>>,
     asks: Option<Vec<FlatLevel>>,
 }
@@ -465,7 +458,6 @@ impl<'de> TypedFields<'de> {
                 map.next_value::<IgnoredAny>()?;
                 self.trade_id = true;
             }
-            "recorder" => self.recorder = Some(map.next_value()?),
             "bids" => self.bids = Some(map.next_value()?),
             "asks" => self.asks = Some(map.next_value()?),
             _ => return Err(de::Error::custom("not a flat update field")),
@@ -485,7 +477,6 @@ impl<'de> TypedFields<'de> {
             ("quantity", self.quantity.is_some()),
             ("level", self.level.is_some()),
             ("trade_id", self.trade_id),
-            ("recorder", self.recorder.is_some()),
             ("bids", self.bids.is_some()),
             ("asks", self.asks.is_some()),
         ];
@@ -516,13 +507,12 @@ impl<'de> TypedFields<'de> {
                 quantity: self.quantity?,
             })
         } else if kind.eq_ignore_ascii_case("BookSnapshot") {
-            if !only(&["type", "bids", "asks", "recorder"]) {
+            if !only(&["type", "bids", "asks"]) {
                 return None;
             }
             Some(FlatUpdate::BookSnapshot {
                 bids: checked_levels(self.bids?)?,
                 asks: checked_levels(self.asks?)?,
-                recorder: self.recorder.unwrap_or(false),
             })
         } else {
             None
@@ -644,7 +634,7 @@ mod tests {
             r#"{"price":60338.51,"qty_after":0.0,"side":"buy","type":"BookDelta"}"#,
             r#"{"type":"BookDelta","side":"Ask","price":1,"qty_after":2,"qty_before":3,"level":4}"#,
             r#"{"price":1.0,"quantity":2.0,"side":"sell","trade_id":"9","type":"Trade"}"#,
-            r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":1}],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
+            r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":1}],"bids":[],"type":"BookSnapshot"}"#,
         ] {
             assert!(is_flat(update), "{update}");
         }
@@ -658,7 +648,7 @@ mod tests {
             r#"{"price":1.0,"quantity":2.0,"side":"buy","level":1,"type":"Trade"}"#,
             r#"{"asks":[{"px":1.0,"quantity":2.0}],"bids":[],"type":"BookSnapshot"}"#,
             r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":4294967296}],"bids":[],"type":"BookSnapshot"}"#,
-            r#"{"asks":[],"bids":[],"recorder":"yes","type":"BookSnapshot"}"#,
+            r#"{"asks":[],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
             r#"{"type":"Status"}"#,
         ] {
             assert!(!is_flat(update), "{update}");

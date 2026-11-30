@@ -103,8 +103,8 @@ Details the table has no room for:
 ### On-chain venues
 
 On-chain venues send order updates, plus a book snapshot the recorder builds
-itself (marked `"recorder": true`, holding each order) when it starts,
-when a market joins, and on every UTC minute:
+itself (source event type `OrderBookSnapshot`, holding each order) when it
+starts, when a market joins, and on every UTC minute:
 
 | Venue | Chain events decoded | Book messages |
 | --- | --- | --- |

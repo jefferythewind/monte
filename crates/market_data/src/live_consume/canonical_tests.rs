@@ -60,8 +60,6 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"asks":[{"price":61175.0,"quantity":1.236},{"price":61175.1,"quantity":0.001}],"bids":[{"price":61174.9,"quantity":4.366}],"type":"BookSnapshot"}"#,
         r#"{"asks":[{"order_count":3,"price":2.0,"quantity":1}],"bids":[{"order_count":4294967295,"price":1,"quantity":3.5}],"type":"BookSnapshot"}"#,
         r#"{"asks":[],"bids":[],"type":"BookSnapshot"}"#,
-        r#"{"asks":[{"price":2.0,"quantity":1.0}],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
-        r#"{"asks":[],"bids":[{"price":2.0,"quantity":1.0}],"recorder":false,"type":"BookSnapshot"}"#,
     ];
     let to_serde = [
         // Spellings serde reads the same.
@@ -83,6 +81,7 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"asks":[{"price":1.0,"quantity":2.0,"order_count":1}],"bids":[],"type":"BookSnapshot"}"#,
         r#"{"bids":[],"asks":[],"type":"BookSnapshot"}"#,
         r#"{"asks":[ ],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"asks":[{"price":2.0,"quantity":1.0}],"bids":[],"recorder":true,"type":"BookSnapshot"}"#,
         r#"{"type":"MarketDataUpdate","update":{}}"#,
         // Spellings serde reads differently or rejects.
         r#"{"price":"1.0","qty_after":2.0,"side":"buy","type":"BookDelta"}"#,
