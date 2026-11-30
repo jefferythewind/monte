@@ -392,9 +392,9 @@ telemetry, and accepting control commands, but not trading.
   per colo.
 - **Research host**: a server that runs signal sampling and strategy
   simulation jobs over the archive, and no services.
-- **Host alias**: a host's short name, `<colo><n>` numbered from 0 within
-  the colo, such as `fal0` or `tok0`: its folder in the control repo
-  (`deploy/hosts/<alias>/`), and what deployment plans and SSH call it.
+- **Host alias**: a host's short name, such as `fal0` or `tok0`: its folder
+  in the control repo (`deploy/hosts/<alias>/`), and what deployment plans
+  and SSH call it. Any name works; colo plus a number is one convention.
 - **Control host**: a machine you work from, such as your laptop or a
   sandbox. With a clone of the control repo, it deploys the other hosts and
   sends them research jobs. There can be several; each must be configured as

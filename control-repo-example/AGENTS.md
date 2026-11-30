@@ -30,8 +30,9 @@ prod/
     research/                    optional
 ```
 
-- **A host's folder name is its alias**: `<colo><n>`, numbered from 0 within
-  the colo, such as `fal0`, `fal1`, `tok0`. The helpers name hosts by it in
+- **A host's folder name is its alias**: any short name you call the host
+  by. Colo plus a number works well (`fal0`, `fal1`, `tok0`), but nothing
+  requires it. The helpers name hosts by it in
   their plans (`install release binaries on tok0 (203.0.113.12)`), and it is
   a good SSH alias too. The file name says the host's role:
   `production-host.json` for a prod host, `research-host.json` for a

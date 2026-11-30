@@ -224,9 +224,9 @@ Everything there is committed except secrets (`rclone.conf`,
 `secrets.env`, keys), so every deploy and every strategy change has a
 commit.
 
-Each host's folder name is its alias: `<colo><n>`, numbered from 0 within
-the colo, such as `fal0` and `fal1` in Falkenstein and `tok0` in Tokyo. The
-deployment helpers name hosts by it in their plans (`install release
+Each host's folder name is its alias, any short name you call the host by.
+Colo plus a number works well, such as `fal0` and `fal1` in Falkenstein and
+`tok0` in Tokyo, but nothing requires it. The deployment helpers name hosts by it in their plans (`install release
 binaries on tok0 (203.0.113.12)`), and it makes a good SSH alias. The
 config's `host` stays an address, so any control host reaches it without
 your SSH config. The file name says the role: `production-host.json` or

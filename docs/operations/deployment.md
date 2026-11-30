@@ -81,9 +81,9 @@ laptop or a sandbox, configured as in
    [Colos](../architecture/segment-index.md#colos).
 
 4. **Write the host config.** Each host gets its own folder,
-   `deploy/hosts/<alias>/`. The alias is `<colo><n>`, numbered from 0 within
-   the colo, such as `fal0`; the helpers name the host by it in their plans,
-   and it makes a good SSH alias. Start from the example's
+   `deploy/hosts/<alias>/`, named however you like to call the host, such
+   as `fal0` (colo plus a number works well). The helpers name the host by
+   it in their plans, and it makes a good SSH alias. Start from the example's
    `deploy/hosts/fal0/production-host.json` and set:
    - `host`, `ssh_user`, `ssh_port`: how to reach the server.
    - `repo_url` and `branch`: what the host checks out. For a public
