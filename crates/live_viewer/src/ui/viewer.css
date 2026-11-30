@@ -35,6 +35,8 @@
   --accent-soft: #f0eeff;
   --good: #15803d;
   --warn: #a16207;
+  /* Market trades on the ladder; distinct from --warn, which marks our fills. */
+  --trade: #c2410c;
   /* Log errors. Chosen for >= 4.5:1 on --panel, so the 12px log text clears
      WCAG AA; sides reuse --bid and --ask. */
   --log-error: #b91c1c;
@@ -85,6 +87,7 @@
   --accent-soft: #1c1449;
   --good: #86efac;
   --warn: #facc15;
+  --trade: #fb923c;
   --log-error: #f87171;
   --chart-1: #3987e5;
   --chart-2: #d95926;
@@ -723,13 +726,20 @@ button.active {
   font-family: var(--font-mono);
   height: var(--level-height);
 }
-.qty { width: 27.2%; }
-.price { width: 27.2%; }
-.depth { position: relative; width: 45.6%; }
-.orders { color: var(--text); width: 20%; }
-.book-table.has-orders .qty { width: 24%; }
-.book-table.has-orders .price { width: 24%; }
-.book-table.has-orders .depth { width: 32%; }
+.qty { width: 23%; }
+.price { width: 23%; }
+.trades { width: 16%; }
+.depth { position: relative; width: 38%; }
+.orders { color: var(--text); width: 18%; }
+.book-table.has-orders .qty { width: 20%; }
+.book-table.has-orders .price { width: 20%; }
+.book-table.has-orders .trades { width: 15%; }
+.book-table.has-orders .depth { width: 27%; }
+.trade-qty {
+  animation: order-fill-fade 3s linear forwards;
+  color: var(--trade);
+  display: inline-block;
+}
 .order-stack {
   align-items: flex-end;
   display: inline-grid;

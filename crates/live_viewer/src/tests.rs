@@ -7,8 +7,9 @@ use crate::http::{
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy, ViewerStrategyMarkout};
 use crate::strategy_history::{HISTORY_CAPACITY, HISTORY_SAMPLE_INTERVAL_NS};
 use crate::strategy_log::StrategyLogBatch;
+use crate::trades::{LadderTrade, RecentTrades, TRADE_FADE};
 use crate::ui::{INDEX_HTML, index_html_from_source};
-use algo_mm_core::InstrumentId;
+use algo_mm_core::{InstrumentId, Side};
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::parse_market_data_envelope;
 use algo_mm_signals::{SignalGraph, SignalRegistry};
@@ -1250,4 +1251,99 @@ fn recent_full_fills_reach_the_viewer_snapshot_separately_from_open_orders() {
             .recently_filled_orders
             .is_empty()
     );
+}
+
+fn trade_envelope(trades: serde_json::Value) -> serde_json::Value {
+    let mut updates = vec![json!({
+        "type": "BookSnapshot",
+        "bids": [{"price": 1.25, "quantity": 3.0}],
+        "asks": [{"price": 1.26, "quantity": 4.0}]
+    })];
+    updates.extend(trades.as_array().unwrap().iter().cloned());
+    json!({
+        "schema_version": 1,
+        "feed_id": "COINBASE.MONUSD.default",
+        "exchange": "COINBASE",
+        "instrument": "MONUSD",
+        "channel": "default",
+        "event_ts_ns": 1780000000000000000_u64,
+        "updates": updates
+    })
+}
+
+#[test]
+fn trades_reach_the_snapshot_on_the_side_they_hit() {
+    let registry = SignalRegistry::with_builtins();
+    let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
+    let shared = SharedState::new(test_config());
+    let payload = trade_envelope(json!([
+        {"type": "Trade", "side": "sell", "price": 1.25, "quantity": 1.0, "trade_id": "1"},
+        {"type": "Trade", "side": "sell", "price": 1.25, "quantity": 0.5, "trade_id": "2"},
+        {"type": "Trade", "side": "buy", "price": 1.26, "quantity": 2.0, "trade_id": "3"}
+    ]));
+    let envelope = parse_market_data_envelope(payload.to_string().as_bytes())
+        .unwrap()
+        .unwrap();
+    shared.apply_books(apply_envelope(envelope, &mut engine, 10).unwrap().unwrap());
+
+    let snapshot = serde_json::to_value(shared.snapshot()).unwrap();
+    let trades = snapshot["books"][0]["trades"].as_array().unwrap();
+    let levels: Vec<_> = trades
+        .iter()
+        .map(|level| {
+            (
+                level["side"].as_str().unwrap(),
+                level["price"].as_f64().unwrap(),
+                level["quantity"].as_f64().unwrap(),
+                level["count"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    // A sell takes the bid; a buy lifts the offer.
+    assert_eq!(levels, [("buy", 1.25, 1.5, 2), ("sell", 1.26, 2.0, 1)]);
+    assert!(trades[0]["last_trade_unix_ms"].as_u64().unwrap() > 0);
+
+    shared.clear_books_except(&Default::default());
+    assert!(shared.snapshot().books.is_empty());
+}
+
+#[test]
+fn a_trade_level_adds_up_until_it_goes_a_fade_without_trading() {
+    let trade = |price: f64, quantity: f64| LadderTrade {
+        instrument: "COINBASE.MONUSD".to_owned(),
+        side: Side::Buy,
+        price,
+        quantity,
+    };
+    let fade = TRADE_FADE.as_millis();
+    let mut trades = RecentTrades::default();
+    let quantities = |trades: &RecentTrades, now: u128| -> Vec<(f64, f64, u64)> {
+        trades
+            .levels("COINBASE.MONUSD", now)
+            .iter()
+            .map(|level| (level.price, level.quantity, level.count))
+            .collect()
+    };
+
+    trades.record(&[trade(1.0, 2.0)], 1_000);
+    trades.record(&[trade(2.0, 5.0)], 1_500);
+    // Each trade restarts its level's fade, so the total keeps growing.
+    trades.record(&[trade(1.0, 3.0)], 1_000 + fade - 1);
+    assert_eq!(
+        quantities(&trades, 1_000 + fade - 1),
+        [(1.0, 5.0, 2), (2.0, 5.0, 1)]
+    );
+    // The level at 2.0 has gone a whole fade without a trade.
+    assert_eq!(quantities(&trades, 1_500 + fade), [(1.0, 5.0, 2)]);
+    // Once faded, a level starts again from zero, even before anything
+    // prunes it.
+    trades.record(&[trade(1.0, 1.0)], 1_000 + 2 * fade);
+    assert_eq!(quantities(&trades, 1_000 + 2 * fade), [(1.0, 1.0, 1)]);
+    assert!(
+        trades
+            .levels("COINBASE.MONUSD", 1_000 + 3 * fade)
+            .is_empty()
+    );
+    assert!(trades.levels("OTHER.MONUSD", 1_000 + 2 * fade).is_empty());
 }

@@ -6,6 +6,7 @@ mod nats;
 mod state;
 mod strategy_history;
 mod strategy_log;
+mod trades;
 mod ui;
 
 use anyhow::Result;

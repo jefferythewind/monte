@@ -24,12 +24,20 @@ function snapshot() {
       pnl_mark_valid: i !== 3, fair_value: 12.345, high_water_mark: 130, drawdown: 4.32,
       drawdown_reduce: 100, drawdown_shutdown: 200, fill_volume_quote: 12345.67,
       markouts: [1, 2, 4, 8, 16].map((horizon_seconds, h) => ({horizon_seconds, markout_quote: [3.21, -1.5, 0][i % 3] * (h + 1)})),
-      submit_actions_sent: 125, cancel_actions_sent: 120, fills: 5, active_orders: [],
+      submit_actions_sent: 125, cancel_actions_sent: 120, fills: 5,
+      active_orders: i ? [] : [{internal_order_id: 'reference-bid', instrument, side: 'buy', price: 12.33,
+        quantity: 4000, remaining_quantity: 3000, filled_quantity: 1000, status: 'resting'}],
     })),
     books: instruments.map(instrument => ({instrument, valid: true, publisher_sequence: 100,
       mid: 12.345, spread_bps: 8.1, last_update_ns: now * 1e6,
       asks: Array.from({length: 8}, (_,i) => ({price: 12.35+i*.01, quantity: 100+i*27})),
       bids: Array.from({length: 8}, (_,i) => ({price: 12.34-i*.01, quantity: 120+i*31})),
+      // Trades restart their fade every few seconds; one is at a level the
+      // book no longer shows.
+      trades: [
+        {side: 'buy', price: 12.34, quantity: 25 * (1 + Math.floor(now / 1000) % 4), count: 1 + Math.floor(now / 1000) % 4, last_trade_unix_ms: now - now % 1000},
+        {side: 'sell', price: 12.345, quantity: 0.5, count: 1, last_trade_unix_ms: now - now % 2500},
+      ],
     })),
   };
 }

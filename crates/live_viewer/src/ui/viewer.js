@@ -112,7 +112,7 @@ window.setInterval(() => {
   if (strategies.size > 0 && els.strategiesPanel.open) {
     renderStrategyPanel();
   }
-  if ([...strategies.values()].some(strategy => strategy.recently_filled_orders?.length)) renderLadders();
+  if ([...strategies.values()].some(strategy => strategy.recently_filled_orders?.length) || hasFadingTrades()) renderLadders();
 }, 1000);
 
 els.strategiesPanel.open = new URLSearchParams(window.location.search).get(URL_PARAM_STRATEGIES) !== "collapsed";
@@ -1535,9 +1535,14 @@ function renderBookRows(book, orderLevels) {
   const depth = maxLevels || serverBookDepth;
   const asks = (book.asks || []).slice(0, depth);
   const bids = (book.bids || []).slice(0, depth);
-  // A full fill can remove its market level before the three-second fade ends.
-  for (const level of orderLevels.values()) {
-    if (!level.fills.length) continue;
+  const tradeLevels = tradeLevelsForBook(book);
+  // A full fill or a trade can remove its market level while it is still
+  // fading; keep a row for it.
+  const fading = [
+    ...Array.from(orderLevels.values()).filter(level => level.fills.length),
+    ...tradeLevels.values(),
+  ];
+  for (const level of fading) {
     const side = level.side === "sell" ? asks : bids;
     if (!side.some(row => orderKey(level.side, row.price) === orderKey(level.side, level.price))) {
       side.push({price: level.price, quantity: 0});
@@ -1550,26 +1555,65 @@ function renderBookRows(book, orderLevels) {
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
+  const tradeFractionDigits = maxFractionDigits(Array.from(tradeLevels.values(), level => level.quantity), value => formatQuantity(value));
   const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
+  const row = (level, cls, side) => renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels, tradeFractionDigits);
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
+    <thead><tr><th class="qty">Qty</th><th class="price">Price</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds; each trade adds to the total and restarts its fade">Trades</th><th class="depth">Depth</th></tr></thead>
     <tbody>
-      ${asks.map(level => renderLevel(level, maxQty, "ask-row", "sell", qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders)).join("")}
-      <tr class="mid-row"><td colspan="${hasOrders ? 4 : 3}">${midLabel(book)}</td></tr>
-      ${bids.map(level => renderLevel(level, maxQty, "bid-row", "buy", qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders)).join("")}
+      ${asks.map(level => row(level, "ask-row", "sell")).join("")}
+      <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}</td></tr>
+      ${bids.map(level => row(level, "bid-row", "buy")).join("")}
     </tbody>
   </table></div>`;
 }
 
-function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders) {
+function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels, tradeFractionDigits) {
   const width = level.quantity > 0 ? Math.max(2, Math.min(100, (Number(level.quantity) / maxQty) * 100)) : 0;
-  const order = orderLevels.get(orderKey(side, level.price));
+  const key = orderKey(side, level.price);
+  const order = orderLevels.get(key);
+  const trade = tradeLevels.get(key);
   return `<tr class="${cls}">
     <td class="qty">${renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="price">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</td>
     ${hasOrders ? `<td class="orders">${order ? renderOrderLevel(order, orderFractionDigits) : ""}</td>` : ""}
+    <td class="trades">${trade ? renderTradeLevel(trade, tradeFractionDigits) : ""}</td>
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>
   </tr>`;
+}
+
+// Matches the server's TRADE_FADE: a level shows this long after its last
+// trade, and its total starts again from zero after that.
+const TRADE_FADE_MS = 3000;
+
+/// The book's trade levels still fading, keyed like order levels. The server
+/// keeps the totals, so every tab shows the same ones; the age is measured on
+/// the server's clock.
+function tradeLevelsForBook(book) {
+  const levels = new Map();
+  const now = currentViewerUnixMs();
+  for (const trade of book.trades || []) {
+    const age = Math.max(0, now - Number(trade.last_trade_unix_ms));
+    const quantity = Number(trade.quantity);
+    if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) continue;
+    const side = String(trade.side || "").toLowerCase();
+    levels.set(orderKey(side, trade.price), {side, price: trade.price, quantity, count: Number(trade.count) || 0, age});
+  }
+  return levels;
+}
+
+function hasFadingTrades() {
+  for (const book of books.values()) {
+    if (tradeLevelsForBook(book).size > 0) return true;
+  }
+  return false;
+}
+
+function renderTradeLevel(trade, fractionDigits) {
+  const count = trade.count === 1 ? "1 trade" : `${trade.count} trades`;
+  // A negative delay starts the fade where it is, so re-rendering a snapshot
+  // does not restart it.
+  return `<span class="trade-qty" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${renderAlignedNumber(formatQuantity(trade.quantity), fractionDigits)}</span>`;
 }
 
 const ORDER_STATE_ORDER = ["submitted", "resting", "pending_cancel"];

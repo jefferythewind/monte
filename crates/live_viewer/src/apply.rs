@@ -1,4 +1,5 @@
 use crate::state::{AppliedEnvelope, ViewerBook, ViewerFeed, ViewerLevel};
+use crate::trades::ladder_trades;
 use algo_mm_core::{BookEvent, BookLevel};
 use algo_mm_engine::MarketDataEngine;
 use algo_mm_market_data::live_consume::{EnvelopeMeta, ParsedEnvelope};
@@ -15,6 +16,7 @@ pub(crate) fn apply_envelope(
         return Ok(Some(AppliedEnvelope {
             feeds: vec![viewer_feed(envelope.meta)],
             books: Vec::new(),
+            trades: Vec::new(),
         }));
     };
     let affected = packet
@@ -22,6 +24,7 @@ pub(crate) fn apply_envelope(
         .iter()
         .map(|update| update.instrument().clone())
         .collect::<BTreeSet<_>>();
+    let trades = ladder_trades(&packet);
 
     let cycles = engine.on_packet(packet);
     drop(cycles);
@@ -46,6 +49,7 @@ pub(crate) fn apply_envelope(
     Ok(Some(AppliedEnvelope {
         feeds: vec![viewer_feed(envelope.meta)],
         books,
+        trades,
     }))
 }
 
@@ -106,6 +110,7 @@ fn viewer_book(book: &BookEvent, meta: &EnvelopeMeta, depth: usize, valid: bool)
             .or(meta.received_ts_ns)
             .or(meta.published_ts_ns),
         publisher_sequence: meta.publisher_sequence,
+        trades: Vec::new(),
     }
 }
 

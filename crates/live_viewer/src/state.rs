@@ -1,6 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::strategy_history::{StrategyHistories, StrategyHistory};
 use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
+use crate::trades::{LadderTrade, RecentTrades, ViewerTradeLevel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -94,6 +95,7 @@ impl SharedState {
         state
             .feeds
             .retain(|instrument, _| instruments.contains(instrument));
+        state.trades.retain_instruments(instruments);
         state.changed("books");
     }
 
@@ -198,6 +200,8 @@ impl SharedState {
         for feed in update.feeds {
             state.feeds.insert(feed.instrument.clone(), feed);
         }
+        let now = state.status.updated_unix_ms;
+        state.trades.record(&update.trades, now);
         state.snapshot_sequence = state.snapshot_sequence.saturating_add(1);
         state.changed("books");
     }
@@ -295,6 +299,7 @@ struct ViewerState {
     pub(crate) status: ViewerStatus,
     pub(crate) books: BTreeMap<String, ViewerBook>,
     pub(crate) feeds: BTreeMap<String, ViewerFeed>,
+    trades: RecentTrades,
     pub(crate) strategies: BTreeMap<String, ViewerStrategy>,
     logs: StrategyLogs,
     histories: StrategyHistories,
@@ -323,6 +328,7 @@ impl ViewerState {
             config,
             books: BTreeMap::new(),
             feeds: BTreeMap::new(),
+            trades: RecentTrades::default(),
             strategies: BTreeMap::new(),
             logs: StrategyLogs::default(),
             histories: StrategyHistories::default(),
@@ -354,14 +360,22 @@ impl ViewerState {
     }
 
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
+        let now_unix_ms = unix_time_ms();
         ViewerSnapshot {
             available_instruments: Vec::new(),
             sequence: self.snapshot_sequence,
-            now_unix_ms: unix_time_ms(),
+            now_unix_ms,
             book_depth: self.config.book_depth,
             status: self.status.clone(),
             feeds: self.feeds.values().cloned().collect(),
-            books: self.books.values().cloned().collect(),
+            books: self
+                .books
+                .values()
+                .map(|book| ViewerBook {
+                    trades: self.trades.levels(&book.instrument, now_unix_ms),
+                    ..book.clone()
+                })
+                .collect(),
             strategies: self.strategies.values().cloned().collect(),
         }
     }
@@ -422,6 +436,8 @@ pub(crate) struct ViewerBook {
     pub(crate) spread_bps: Option<f64>,
     pub(crate) last_update_ns: Option<u64>,
     pub(crate) publisher_sequence: Option<u64>,
+    /// Trade totals per level, still fading; filled in for each snapshot.
+    pub(crate) trades: Vec<ViewerTradeLevel>,
 }
 
 #[derive(Clone, Serialize)]
@@ -573,6 +589,7 @@ pub(crate) struct StrategyLogUpdate {
 pub(crate) struct AppliedEnvelope {
     pub(crate) feeds: Vec<ViewerFeed>,
     pub(crate) books: Vec<ViewerBook>,
+    pub(crate) trades: Vec<LadderTrade>,
 }
 
 pub(crate) fn sse_event(event: &str, snapshot: &ViewerSnapshot) -> String {
