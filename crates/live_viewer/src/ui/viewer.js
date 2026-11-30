@@ -1435,7 +1435,11 @@ function renderAvailable() {
   marketFilters.update(instruments);
 }
 
+const ladderMotion = new window.LadderMotion();
+let ladderMotionTimer;
+
 function renderLadders() {
+  window.clearTimeout(ladderMotionTimer);
   // Update in place so adding/removing a ladder does not replace focused controls.
   syncStrategyLadderButtons();
   // Keep the pressed handle and ladder nodes stable during live updates.
@@ -1445,11 +1449,16 @@ function renderLadders() {
     if (!emptyLaddersRendered) {
       els.ladders.innerHTML = `<div class="empty">0 ladders</div>`;
       emptyLaddersRendered = true;
+      ladderMotion.states.clear();
+      ladderMotion.tradeStates.clear();
     }
     return;
   }
   emptyLaddersRendered = false;
   els.ladders.innerHTML = instruments.map(renderLadder).join("");
+  ladderMotion.apply(els.ladders, books, formatPrice, performance.now(), currentViewerUnixMs());
+  const delay = ladderMotion.nextDelay();
+  if (delay !== null) ladderMotionTimer = window.setTimeout(renderLadders, delay);
 }
 
 function removeLadderFromEvent(event) {
@@ -1477,24 +1486,17 @@ function renderLadder(instrument) {
   const unseeded = book != null && book.valid === false;
   const orderLevels = orderLevelsForInstrument(instrument);
   const fairValue = renderLadderFairValue(instrument);
-  const body = book ? renderBookRows(book, orderLevels) : `<div class="waiting">waiting for data</div>`;
+  const body = book ? renderBookRows(book, orderLevels, instrument) : `<div class="waiting">waiting for data</div>`;
   return `<section class="ladder${unseeded ? " unseeded" : ""}" data-instrument="${escapeHtml(instrument)}">
     <div class="ladder-header">
       <div class="instrument ladder-drag-handle" title="Drag to reorder ladders">${escapeHtml(instrument)}</div>
       <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
-      ${hasRunningStrategyOnExchange(instrument) || fairValue ? renderOrderTotals(orderLevels, fairValue) : ""}
+      ${renderOrderTotals(orderLevels, fairValue)}
     </div>
     ${unseeded ? `<div class="unseeded-note">not seeded &middot; waiting for a snapshot</div>` : ""}
     ${body}
   </section>`;
-}
-
-function hasRunningStrategyOnExchange(instrument) {
-  const exchange = canonicalInstrument(instrument).split(".")[0];
-  return Array.from(strategies.values()).some(strategy =>
-    strategyTelemetryStatus(strategy).label === "Online"
-    && strategyInstruments(strategy).some(value => value.split(".")[0] === exchange));
 }
 
 function renderLadderFairValue(instrument) {
@@ -1531,26 +1533,42 @@ function renderOrderTotals(orderLevels, fairValue = "") {
   </div>`;
 }
 
-function renderBookRows(book, orderLevels) {
+function renderBookRows(book, orderLevels, instrument = null) {
   const depth = maxLevels || serverBookDepth;
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
   const insideSpread = insideSpreadTest(asks, bids);
   const fills = Array.from(orderLevels.values()).filter(level => level.fills.length);
-  const {upper, lower} = ladderRows(asks, bids, depth, [
+  const normalRows = ladderRows(asks, bids, depth, [
     ...fills.map(level => level.price),
     ...Array.from(tradeLevels.values(), level => level.price),
   ].filter(price => !insideSpread(Number(price))));
+  const layout = instrument ? ladderMotion.layout(instrument, book, normalRows, depth) : normalRows;
+  const {upper, lower} = layout;
+  const rangeNote = layout.outsideAsk != null
+    ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`
+    : layout.outsideBid != null ? ` · bid ${formatPrice(layout.outsideBid)} ↓` : "";
+  const shownPrices = new Set([...upper, ...lower].map(level => formatPrice(level.price)));
   const spreadTrades = spreadTradesForBook(book);
-  const spreadFills = fills.filter(level => insideSpread(Number(level.price)));
+  const spreadFills = fills.filter(level => insideSpread(Number(level.price)) && !shownPrices.has(formatPrice(level.price)));
   const levels = [...upper, ...lower];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
+  const priceCharacters = Math.max(1, ...levels.map(level => formatPrice(level.price).split(".")[0].length))
+    + (priceFractionDigits ? priceFractionDigits + 1 : 0);
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
   const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
-  const row = level => renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels);
+  const bestAsk = Number(book.asks?.[0]?.price);
+  const bestBid = Number(book.bids?.[0]?.price);
+  const row = level => {
+    const priceSide = level.cls !== "emptied-row" ? ""
+      : Number(level.price) > bestAsk ? "ghost-ask"
+      : Number(level.price) < bestBid ? "ghost-bid" : "";
+    return renderLevel({...level, priceSide}, maxQty, qtyFractionDigits, priceFractionDigits,
+      orderFractionDigits, orderLevels, hasOrders, tradeLevels);
+  };
   // Always shown, even empty, so the ladder does not shift as trades come
   // and go inside the spread.
   const spreadRow = `<tr class="spread-row" title="Trades and fills inside the spread, at prices whose levels have left the book">
@@ -1559,12 +1577,12 @@ function renderBookRows(book, orderLevels) {
     ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"></td>
   </tr>`;
-  return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
+  return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}" style="--price-stack-width:${priceCharacters}ch">
     <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its side's total and restarts its fade, and a trade on the other side replaces it. Trades inside the spread share the row above the mid.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
       ${upper.map(row).join("")}
       ${spreadRow}
-      <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}</td></tr>
+      <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}${escapeHtml(rangeNote)}</td></tr>
       ${lower.map(row).join("")}
     </tbody>
   </table></div>`;
@@ -1613,9 +1631,9 @@ function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orde
   // Trades and orders show at their price whichever side holds it now.
   const orders = ["buy", "sell"].map(side => orderLevels.get(orderKey(side, level.price))).filter(Boolean);
   const trade = tradeLevels.get(formatPrice(level.price));
-  return `<tr class="${level.cls}">
-    <td class="qty">${renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
-    <td class="price">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</td>
+  return `<tr class="${level.cls}" data-price="${escapeHtml(String(level.price))}">
+    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls === "emptied-row" ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
+    <td class="price${level.priceSide ? ` ${level.priceSide}` : ""}"><span class="price-stack"><span class="price-stack-value">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</span></span></td>
     <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
     ${hasOrders ? `<td class="orders">${orders.map(order => renderOrderLevel(order, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>

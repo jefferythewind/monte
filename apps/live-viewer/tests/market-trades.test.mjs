@@ -21,7 +21,7 @@ const book = trades => ({
   trades,
 });
 const trade = overrides => ({side: 'sell', price: 10, quantity: 250, count: 2, last_trade_unix_ms: 10_000, ...overrides});
-const rows = html => html.match(/<tr class="(?:ask|bid|emptied)-row">[\s\S]*?<\/tr>/g);
+const rows = html => html.match(/<tr class="(?:ask|bid|emptied)-row"[^>]*>[\s\S]*?<\/tr>/g);
 const rowAt = (html, price) => rows(html).find(row => row.includes(`number-int">${price}<`));
 
 test('a trade shows at its price, colored by its aggressor, fading from its last trade', () => {
@@ -43,7 +43,7 @@ test('a buy at an offer that is now a bid shows on the bid, and one price shows 
   const buy = trade({side: 'buy', count: 1, quantity: 3});
   let html = context.renderBookRows(book([buy]), new Map());
   assert.equal(rows(html).length, 4);
-  assert.match(rowAt(html, 10), /^<tr class="bid-row">.*trade-buy[^>]*title="1 buy">3</s);
+  assert.match(rowAt(html, 10), /^<tr class="bid-row"[^>]*>.*trade-buy[^>]*title="1 buy">3</s);
   // The server keeps one side per price; given two, the latest shows alone.
   html = context.renderBookRows(book([buy, trade({last_trade_unix_ms: 9_000})]), new Map());
   assert.match(rowAt(html, 10), /trade-buy[^>]*>3</);
