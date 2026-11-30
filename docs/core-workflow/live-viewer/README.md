@@ -51,12 +51,21 @@ live stream itself (transport, subjects, envelope):
   before its book is valid.
 - The instrument picker lists the instruments live on the market-data
   subjects, and those strategy status reports. To find them, a separate
-  discovery connection reads every message on the configured `--subject`s
-  for 5 seconds each minute and notes the instrument each envelope names; an
-  instrument drops off the list 15 minutes after it was last seen. Each pass
-  brings the whole live stream across the link for those 5 seconds; narrow
-  `--subject` to bound it. A new page gets the list in its first snapshot,
-  and an open page an `instruments` event when it changes.
+  discovery connection reads the publishers' instrument lists for 5 seconds
+  each minute: every recorder sends, every 2 seconds, one small message per
+  venue on `md.<venue>.instruments` naming each market it has published
+  (see [Live Transport](../../architecture/live-deployment-design.md#live-transport)).
+  Discovery keeps the markets the configured `--subject`s match; an
+  instrument drops off the list 15 minutes after it was last seen. A new page
+  gets the list in its first snapshot, and an open page an `instruments`
+  event when it changes.
+- If no list arrives, because the host's recorders predate the lists,
+  discovery instead reads every message on the configured `--subject`s for
+  those 5 seconds and logs that it does. That brings the whole live stream
+  across the link, megabytes a second on a production host, which an SSH
+  tunnel cannot carry; narrow `--subject` to bound it. Recorders that predate
+  the lists are missing from the picker when other recorders on the host
+  send lists.
 - Strategy status and log subscriptions are separate from book subscriptions.
 
 ## Run Locally

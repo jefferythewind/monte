@@ -886,7 +886,7 @@ fn book_levels(value: &JsonValue, keys: &[&str]) -> Result<Vec<FeedBookLevel>> {
         .collect()
 }
 
-fn canonical_instrument(exchange: &str, instrument: &str) -> String {
+pub(crate) fn canonical_instrument(exchange: &str, instrument: &str) -> String {
     let id = crate::live_publish::envelope_instrument_id(exchange, instrument);
     algo_mm_core::canonical_id(&id).into_owned()
 }

@@ -1,8 +1,12 @@
 //! The NATS transport behind [`BestEffortNatsPublisher`]: each envelope is
 //! written to the socket from the publishing thread, without blocking.
 use super::{EnvelopeBody, now_unix_nanos};
+use crate::instrument_list::{
+    INSTRUMENT_LIST_INTERVAL, ListedMarket, encode_instrument_list, instrument_list_subject,
+};
 use crate::nats_auth;
 use std::{
+    collections::BTreeMap,
     io::{BufRead, BufReader, ErrorKind, Write},
     net::{TcpStream, ToSocketAddrs},
     os::fd::AsRawFd,
@@ -82,9 +86,11 @@ impl NatsPublisher {
         }
     }
 
-    /// Write the envelope's frame, stamped now, or count it dropped.
-    pub(super) fn publish(&self, subject: &str, body: &EnvelopeBody) {
+    /// Write the envelope's frame, stamped now, or count it dropped. Either
+    /// way `market` joins the instrument list.
+    pub(super) fn publish(&self, subject: &str, market: &Arc<ListedMarket>, body: &EnvelopeBody) {
         let mut connection = self.lock();
+        connection.note_market(subject, market);
         let sent = match connection.publish(subject, body) {
             Ok(sent) => sent,
             Err(error) => {
@@ -153,6 +159,12 @@ struct Connection {
     backlog_limit: usize,
     /// Scratch for building a frame, kept to reuse its allocation.
     frame: Vec<u8>,
+    /// Every market published since the publisher started, by subject: what
+    /// its instrument lists name. See [`crate::instrument_list`].
+    markets: BTreeMap<String, Arc<ListedMarket>>,
+    /// The lists' frames, encoded when `markets` last changed; None until
+    /// they are encoded again.
+    lists: Option<Vec<u8>>,
 }
 
 impl Connection {
@@ -162,7 +174,34 @@ impl Connection {
             backlog: Vec::new(),
             backlog_limit,
             frame: Vec::new(),
+            markets: BTreeMap::new(),
+            lists: None,
         }
+    }
+
+    /// Add a market to the lists. The common case, a market already listed,
+    /// is one lookup.
+    fn note_market(&mut self, subject: &str, market: &Arc<ListedMarket>) {
+        if !self.markets.contains_key(subject) {
+            self.markets.insert(subject.to_owned(), market.clone());
+            self.lists = None;
+        }
+    }
+
+    /// Send the instrument lists, one per venue, encoding them again only
+    /// after a market joined. Dropped like an envelope when the backlog is
+    /// full: the next interval sends them again.
+    fn publish_lists(&mut self) -> std::io::Result<()> {
+        if self.markets.is_empty() {
+            return Ok(());
+        }
+        let lists = match self.lists.take() {
+            Some(lists) => lists,
+            None => encode_lists(self.markets.values()),
+        };
+        let result = self.write(&lists, self.backlog_limit).map(|_| ());
+        self.lists = Some(lists);
+        result
     }
 
     /// Write the envelope's frame, stamped now. False if it was dropped:
@@ -290,6 +329,8 @@ fn connection_loop(
             continue;
         };
         let mut answered_at = Instant::now();
+        // The first lists go out within a second of connecting.
+        let mut listed_at = Instant::now() - INSTRUMENT_LIST_INTERVAL + ANSWER_SERVER_INTERVAL;
         loop {
             let backlogged = match publisher.upgrade() {
                 Some(inner) => inner.backlogged.load(Ordering::Relaxed),
@@ -328,6 +369,10 @@ fn connection_loop(
             if result.is_ok() && !replies.is_empty() {
                 result = connection.write(&replies, usize::MAX).map(|_| ());
             }
+            if result.is_ok() && listed_at.elapsed() >= INSTRUMENT_LIST_INTERVAL {
+                listed_at = Instant::now();
+                result = connection.publish_lists();
+            }
             match result {
                 Ok(()) => inner
                     .backlogged
@@ -341,6 +386,27 @@ fn connection_loop(
             }
         }
     }
+}
+
+/// The frames of the instrument lists for `markets`: one `PUB` per venue.
+fn encode_lists<'a>(markets: impl Iterator<Item = &'a Arc<ListedMarket>>) -> Vec<u8> {
+    let mut by_list: BTreeMap<String, Vec<ListedMarket>> = BTreeMap::new();
+    for market in markets {
+        if let Some(subject) = instrument_list_subject(&market.subject) {
+            by_list
+                .entry(subject)
+                .or_default()
+                .push(ListedMarket::clone(market));
+        }
+    }
+    let mut frames = Vec::new();
+    for (subject, markets) in by_list {
+        let payload = encode_instrument_list(&markets);
+        frames.extend_from_slice(format!("PUB {subject} {}\r\n", payload.len()).as_bytes());
+        frames.extend_from_slice(&payload);
+        frames.extend_from_slice(b"\r\n");
+    }
+    frames
 }
 
 /// Connect and introduce ourselves: the reader for the server's lines, and
@@ -453,13 +519,66 @@ mod tests {
     }
 
     /// Read one `PUB` frame's envelope, skipping the server's other lines.
-    fn read_envelope(reader: &mut BufReader<TcpStream>) -> JsonValue {
+    /// The next frame's subject and payload.
+    fn read_frame(reader: &mut BufReader<TcpStream>) -> (String, JsonValue) {
         let header = read_until(reader, |line| line.starts_with("PUB "));
         let length: usize = header.rsplit(' ').next().unwrap().parse().unwrap();
         let mut payload = vec![0; length + 2];
         reader.read_exact(&mut payload).unwrap();
         assert_eq!(&payload[length..], b"\r\n");
-        serde_json::from_slice(&payload[..length]).unwrap()
+        let subject = header.split(' ').nth(1).unwrap().to_owned();
+        (subject, serde_json::from_slice(&payload[..length]).unwrap())
+    }
+
+    /// The next envelope, passing over instrument lists.
+    fn read_envelope(reader: &mut BufReader<TcpStream>) -> JsonValue {
+        loop {
+            let (subject, payload) = read_frame(reader);
+            if !subject.ends_with(".instruments") {
+                return payload;
+            }
+        }
+    }
+
+    /// Every market published goes on its venue's instrument list, sent
+    /// every interval whether or not the market published since.
+    #[test]
+    fn the_publisher_lists_every_market_it_published() {
+        let (publisher, _listener, mut reader, _writer) = connected(1 << 20);
+        publish(&publisher, 0, 0);
+        publisher.publish_envelope(
+            LiveEnvelopeMeta::new("okx", "ETHUSDT", 0, "session-1", 1, 2),
+            Vec::new(),
+        );
+        let mut proposed = LiveEnvelopeMeta::new("kuru2", "MONUSDC", 0, "session-2", 1, 2);
+        proposed.channel = "proposed".to_owned();
+        publisher.publish_envelope(proposed, Vec::new());
+        let mut lists = BTreeMap::new();
+        let started = Instant::now();
+        while lists.len() < 2 {
+            assert!(started.elapsed() < Duration::from_secs(5), "no lists");
+            let (subject, payload) = read_frame(&mut reader);
+            if subject.ends_with(".instruments") {
+                lists.insert(subject, payload);
+            }
+        }
+        assert_eq!(lists["md.okx.instruments"]["packet_type"], "Heartbeat");
+        assert_eq!(
+            lists["md.okx.instruments"]["instruments"],
+            json!([
+                {"subject": "md.okx.btcusdt.default", "exchange": "okx", "instrument": "BTCUSDT"},
+                {"subject": "md.okx.ethusdt.default", "exchange": "okx", "instrument": "ETHUSDT"},
+            ])
+        );
+        assert_eq!(
+            lists["md.kuru2.instruments"]["instruments"],
+            json!([{"subject": "md.kuru2.monusdc.proposed", "exchange": "kuru2", "instrument": "MONUSDC"}])
+        );
+        // The next interval sends them again, with nothing published since.
+        let again = Instant::now();
+        let (subject, _) = read_frame(&mut reader);
+        assert!(subject.ends_with(".instruments"), "{subject}");
+        assert!(again.elapsed() > INSTRUMENT_LIST_INTERVAL / 2);
     }
 
     /// A recorder authenticates with the credentials in its NATS URL, sent

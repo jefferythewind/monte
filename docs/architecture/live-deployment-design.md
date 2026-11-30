@@ -81,6 +81,15 @@ flowchart LR
 
 - The channel is a stream namespace, not a books-vs-trades split; both update
   types normally use `default`.
+- Every publisher also sends, every 2 seconds, its instrument list on
+  `md.<venue>.instruments`: one small message per venue naming each market
+  (subject, exchange, and instrument) it has published since it started.
+  A consumer that wants to know what is live, such as LiveViewer's
+  instrument picker, reads these instead of the stream. The subject has
+  three tokens, so `md.*.*.*` does not match it, and the message is a
+  `Heartbeat` envelope with an `instruments` field, so a consumer on `md.>`
+  passes over it. A recorder's NATS permission (`md.<venue>.>`) already
+  covers it. See `crates/market_data/src/instrument_list.rs`.
 - Each strategy must receive every message for its subjects. Do not use queue
   groups to distribute one feed across strategies.
 - The publisher writes each envelope to the NATS socket from the recorder's

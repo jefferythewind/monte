@@ -1,3 +1,4 @@
+use crate::instrument_list::ListedMarket;
 use algo_mm_core::Side;
 use algo_mm_engine::MarketDataUpdate;
 #[cfg(test)]
@@ -89,7 +90,7 @@ impl BestEffortNatsPublisher {
                 return;
             }
         };
-        inner.publish(&header.subject, &body);
+        inner.publish(&header.subject, &header.market, &body);
     }
 }
 
@@ -100,6 +101,8 @@ impl BestEffortNatsPublisher {
 pub struct LiveEnvelopeHeader {
     subject: String,
     wire: wire::Header,
+    /// The market as the publisher's instrument list names it.
+    market: Arc<ListedMarket>,
 }
 
 impl LiveEnvelopeHeader {
@@ -118,8 +121,14 @@ impl LiveEnvelopeHeader {
     /// The header of `meta`'s envelopes; its sequence, timestamps, and source
     /// sequence are ignored.
     pub fn new(meta: &LiveEnvelopeMeta) -> Self {
+        let subject = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
         Self {
-            subject: market_data_subject(&meta.exchange, &meta.instrument, &meta.channel),
+            market: Arc::new(ListedMarket {
+                subject: subject.clone(),
+                exchange: meta.exchange.clone(),
+                instrument: meta.instrument.clone(),
+            }),
+            subject,
             wire: wire::Header::new(meta),
         }
     }

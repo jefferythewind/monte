@@ -174,8 +174,11 @@ coming; the silent-feed tests replay both.
   every envelope it numbers, even one that normalizes to no update (see
   [Gapped](#gapped)). So does an on-chain recorder's minute book snapshot,
   though the runtime does not apply it to a seeded book.
-- Recorders send no heartbeat. A `heartbeat` envelope names no instrument, so
-  it could not keep a feed alive even if one were sent.
+- Recorders send no heartbeat on a market's subject. A `heartbeat` envelope
+  names no instrument, so it could not keep a feed alive even if one were
+  sent. Each recorder's instrument list, on `md.<venue>.instruments`, is
+  shaped as a heartbeat for that reason: a consumer whose wildcard takes it
+  in passes over it.
 - Watching a feed starts with its first envelope; before that it is unseeded,
   which holds the strategy anyway.
 - A run can set its own limit per feed in the runtime JSON,
