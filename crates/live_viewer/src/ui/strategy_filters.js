@@ -70,7 +70,7 @@ window.StrategyFilters = class StrategyFilters {
   }
 
   matches(item, except = null) {
-    if (this.view === "online" && !item.telemetry.includes("Online")) return false;
+    if ((this.view === "online" || this.view === "running") && !item.telemetry.includes("Online")) return false;
     if (this.view === "running" && item.state.includes("Stopped")) return false;
     return window.StrategyFilters.keys.every(key => key === except
       || this.selected[key] === null || item[key].some(value => this.selected[key].has(value)));

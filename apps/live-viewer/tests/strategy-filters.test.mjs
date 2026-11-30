@@ -17,7 +17,7 @@ function filters(search = '') {
   ];
   return {filter, window};
 }
-test('All, Online and Running have independent meanings', () => {
+test('Running requires Online telemetry and excludes Stopped strategies', () => {
   const {filter} = filters();
   filter.items.push({telemetry: ['Online'], state: ['Stopped'], instrument: ['VENUE.D']});
   assert.equal(filter.view, 'online');
@@ -30,7 +30,11 @@ test('All, Online and Running have independent meanings', () => {
   filter.view = 'online';
   assert.deepEqual(filter.items.filter(item => filter.matches(item)).map(item => item.instrument[0]), ['VENUE.A', 'VENUE.B', 'VENUE.D']);
   filter.view = 'running';
-  assert.deepEqual(filter.items.filter(item => filter.matches(item)).map(item => item.instrument[0]), ['VENUE.A', 'VENUE.B', 'VENUE.C']);
+  for (const telemetry of ['Stale', 'Unknown']) {
+    filter.items.push({telemetry: [telemetry], state: ['Normal'], instrument: ['VENUE.C']});
+  }
+  assert.deepEqual(filter.items.filter(item => filter.matches(item)).map(item => item.instrument[0]), ['VENUE.A', 'VENUE.B']);
+  assert.deepEqual(Array.from(filter.options('instrument'), x => [x.value, x.count]), [['VENUE.A', 1], ['VENUE.B', 2], ['VENUE.C', 0], ['VENUE.D', 0]]);
 });
 test('instrument selections combine with the toggle and counts reflect it', () => {
   const {filter} = filters('?strats=online&instrument=VENUE.B');
