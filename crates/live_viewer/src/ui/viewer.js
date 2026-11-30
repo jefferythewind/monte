@@ -1536,10 +1536,14 @@ function renderBookRows(book, orderLevels) {
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
+  const insideSpread = insideSpreadTest(asks, bids);
+  const fills = Array.from(orderLevels.values()).filter(level => level.fills.length);
   const {upper, lower} = ladderRows(asks, bids, depth, [
-    ...Array.from(orderLevels.values()).filter(level => level.fills.length).map(level => level.price),
+    ...fills.map(level => level.price),
     ...Array.from(tradeLevels.values(), level => level.price),
-  ]);
+  ].filter(price => !insideSpread(Number(price))));
+  const spreadTrades = spreadTradesForBook(book);
+  const spreadFills = fills.filter(level => insideSpread(Number(level.price)));
   const levels = [...upper, ...lower];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
@@ -1547,31 +1551,48 @@ function renderBookRows(book, orderLevels) {
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
   const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
   const row = level => renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels);
+  const spreadRow = spreadTrades || spreadFills.length
+    ? `<tr class="spread-row" title="Trades and fills inside the spread, at prices whose levels have left the book">
+    <td class="qty"></td><td class="price"></td>
+    <td class="trades">${spreadTrades ? renderTradeLevel({[spreadTrades.side]: spreadTrades}) : ""}</td>
+    ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
+    <td class="depth"></td>
+  </tr>`
+    : "";
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its total and restarts its fade">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
+    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its total and restarts its fade. Trades inside the spread share one row, for the side that traded there last.">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
       ${upper.map(row).join("")}
+      ${spreadRow}
       <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}</td></tr>
       ${lower.map(row).join("")}
     </tbody>
   </table></div>`;
 }
 
+/// Whether a price is strictly between the best bid and ask, where the
+/// server totals trades on one row. Needs both sides.
+function insideSpreadTest(asks, bids) {
+  if (!asks.length || !bids.length) return () => false;
+  const bestAsk = Math.min(...asks.map(level => Number(level.price)));
+  const bestBid = Math.max(...bids.map(level => Number(level.price)));
+  return price => price > bestBid && price < bestAsk;
+}
+
 /// The shown asks and bids, split at the mid row, plus an empty row for each
 /// fading price (a trade or one of our full fills) whose level has left the
-/// book. An empty row is on neither side. A price past the worst level shown
-/// gets no row, so its trade does not display. Empty rows count toward the
-/// `depth` rows each half shows, so they push the worst levels out rather
-/// than growing the ladder.
+/// book, from among the shown levels; prices inside the spread go to the
+/// spread row instead. An empty row is on neither side. A price past the
+/// worst level shown gets no row, so its trade does not display. Empty rows
+/// count toward the `depth` rows each half shows, so they push the worst
+/// levels out rather than growing the ladder.
 function ladderRows(asks, bids, depth, fadingPrices) {
   const shown = [...asks, ...bids];
   const prices = shown.map(level => Number(level.price));
   const low = Math.min(...prices);
   const high = Math.max(...prices);
+  // With no asks, everything shown is a bid.
   const bestAsk = Math.min(...asks.map(level => Number(level.price)));
-  const bestBid = Math.max(...bids.map(level => Number(level.price)));
-  // Without both sides, everything is on the side there is.
-  const split = asks.length && bids.length ? (bestAsk + bestBid) / 2 : (asks.length ? -Infinity : Infinity);
   const upper = [...asks];
   const lower = [...bids];
   const onLadder = new Set(shown.map(level => formatPrice(level.price)));
@@ -1580,7 +1601,7 @@ function ladderRows(asks, bids, depth, fadingPrices) {
     const key = formatPrice(price);
     if (onLadder.has(key) || !(price >= low && price <= high)) continue;
     onLadder.add(key);
-    (price >= split ? upper : lower).push({price, quantity: 0, cls: "emptied-row"});
+    (price >= bestAsk ? upper : lower).push({price, quantity: 0, cls: "emptied-row"});
   }
   upper.sort((a, b) => b.price - a.price);
   lower.sort((a, b) => b.price - a.price);
@@ -1629,9 +1650,21 @@ function tradeLevelsForBook(book) {
   return levels;
 }
 
+/// The server's total of the trades inside the spread, while it fades.
+function spreadTradesForBook(book) {
+  const trade = book.spread_trades;
+  if (!trade) return null;
+  const age = Math.max(0, currentViewerUnixMs() - Number(trade.last_trade_unix_ms));
+  const quantity = Number(trade.quantity);
+  const side = String(trade.side || "").toLowerCase();
+  if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) return null;
+  if (side !== "buy" && side !== "sell") return null;
+  return {side, quantity, count: Number(trade.count) || 0, age};
+}
+
 function hasFadingTrades() {
   for (const book of books.values()) {
-    if (tradeLevelsForBook(book).size > 0) return true;
+    if (tradeLevelsForBook(book).size > 0 || spreadTradesForBook(book)) return true;
   }
   return false;
 }

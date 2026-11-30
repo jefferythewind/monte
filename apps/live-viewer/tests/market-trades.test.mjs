@@ -47,27 +47,59 @@ test('a buy at an offer that is now a bid shows on the bid, beside any sells the
 
 test('a trade at a level the book no longer has keeps a row on neither side', () => {
   const context = page();
-  const at = price => context.renderBookRows(book([trade({price})]), new Map());
-  // Inside the spread, below the mid.
-  let html = at(10.25);
-  assert.match(rowAt(html, 10), /emptied-row.*number-frac">25<.*trade-sell[^>]*>250</s);
-  assert.match(rowAt(html, 10), /width:0%/);
-  assert.match(html, /mid-row[\s\S]*number-frac">25<[\s\S]*number-int">10</);
-  // Inside the spread, above the mid, and between two shown asks.
-  assert.match(at(10.75), /number-int">11<[\s\S]*emptied-row[\s\S]*number-frac">75<[\s\S]*mid-row/);
-  assert.match(at(11.5), /number-int">12<[\s\S]*emptied-row[\s\S]*number-int">11<[\s\S]*mid-row/);
+  const at = (price, side = 'sell') => context.renderBookRows(book([trade({price, side})]), new Map());
+  // Between two shown asks, or two shown bids.
+  let html = at(11.5, 'buy');
+  assert.match(html, /number-int">12<[\s\S]*emptied-row[\s\S]*number-frac">5<[\s\S]*trade-buy[^>]*>250<[\s\S]*number-int">11<[\s\S]*mid-row/);
+  assert.deepEqual(rows(html).map(row => row.match(/class="(\w+)-row"/)[1]), ['ask', 'emptied', 'ask', 'bid', 'bid']);
+  html = at(9.5);
+  assert.match(html, /mid-row[\s\S]*number-int">10<[\s\S]*emptied-row[\s\S]*number-frac">5<[\s\S]*number-int">9</);
+  assert.match(html, /emptied-row[\s\S]*?width:0%/);
   context.now = 13_000;
-  assert.doesNotMatch(at(10.25), /emptied-row/);
+  assert.doesNotMatch(at(9.5), /emptied-row/);
+});
+
+test('trades inside the spread share one row with no price, from the server total', () => {
+  const context = page();
+  const spread = overrides => ({side: 'buy', quantity: 7, count: 3, last_trade_unix_ms: 9_500, ...overrides});
+  // A level inside the spread gets no row of its own.
+  const levelsOnly = book([trade({price: 10.25}), trade({price: 10.75, side: 'buy'})]);
+  let html = context.renderBookRows(levelsOnly, new Map());
+  assert.equal(rows(html).length, 4);
+  assert.doesNotMatch(html, /spread-row|trade-qty/);
+  html = context.renderBookRows({...levelsOnly, spread_trades: spread()}, new Map());
+  const row = html.match(/<tr class="spread-row"[\s\S]*?<\/tr>/)[0];
+  assert.match(row, /<td class="price"><\/td>/);
+  assert.match(row, /trade-qty trade-buy" style="animation-delay:-500ms" title="3 buys">7</);
+  assert.doesNotMatch(row, /trade-sell/);
+  // Between the asks and the mid row.
+  assert.match(html, /number-int">11<[\s\S]*spread-row[\s\S]*mid-row[\s\S]*number-int">10</);
+  assert.match(context.renderBookRows({...book([]), spread_trades: spread({side: 'sell', count: 1})}, new Map()), /trade-sell[^>]*title="1 sell"/);
+  for (const bad of [{last_trade_unix_ms: 7_000}, {quantity: 0}, {side: 'bid'}]) {
+    assert.doesNotMatch(context.renderBookRows({...book([]), spread_trades: spread(bad)}, new Map()), /spread-row/, JSON.stringify(bad));
+  }
+  context.books.set('TEST.USD', {...book([]), spread_trades: spread()});
+  assert.equal(context.hasFadingTrades(), true);
+  context.now = 12_500;
+  assert.equal(context.hasFadingTrades(), false);
+});
+
+test('our full fill inside the spread shows on the spread row', () => {
+  const context = page();
+  const orders = new Map([['buy|10.5', {...context.emptyOrderLevel(), side: 'buy', price: 10.5, fills: [{quantity: 4, age: 100}]}]]);
+  const html = context.renderBookRows(book([]), orders);
+  assert.equal(rows(html).length, 4);
+  assert.match(html, /spread-row[\s\S]*<td class="orders">.*order-full-fill.*4/);
 });
 
 test('an empty row counts toward the levels shown, pushing out the worst level', () => {
   const context = page();
   context.maxLevels = 2;
-  const html = context.renderBookRows(book([trade({price: 10.25}), trade({side: 'buy', price: 11.5})]), new Map());
+  const html = context.renderBookRows(book([trade({price: 9.5}), trade({side: 'buy', price: 11.5})]), new Map());
   assert.equal(rows(html).length, 4);
   // The ask at 12 and the bid at 9 make way for the empty rows.
-  assert.doesNotMatch(html, /number-int">(12|9)</);
-  assert.equal(rows(html).filter(row => row.startsWith('<tr class="emptied-row">')).length, 2);
+  assert.deepEqual(rows(html).map(row => row.match(/class="(\w+)-row"/)[1]), ['emptied', 'ask', 'bid', 'emptied']);
+  assert.doesNotMatch(html, /number-int">12</);
 });
 
 test('a trade past the worst bid or ask shown does not display', () => {

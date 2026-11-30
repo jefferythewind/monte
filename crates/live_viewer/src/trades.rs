@@ -7,11 +7,14 @@
 //! gone [`TRADE_FADE`] without a trade starts again from zero. The page fades
 //! each level from its last trade, so every tab shows the same totals however
 //! late it opened.
+//!
+//! Trades at prices inside the spread, whose levels have left the book, go
+//! to one row instead of a row each: [`RecentTrades::inside_spread`].
 
 use algo_mm_core::Side;
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdatePayload};
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 /// How long a level keeps showing after its last trade. The page fades it
@@ -72,53 +75,173 @@ pub(crate) struct ViewerTradeLevel {
     pub(crate) last_trade_unix_ms: u128,
 }
 
+/// The trades at prices inside the spread, shown on the ladder as one row
+/// with no price: only the latest side's, since a trade on the other side
+/// there ends the previous total.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct ViewerSpreadTrades {
+    /// The aggressor's side of the latest trade inside the spread.
+    pub(crate) side: &'static str,
+    pub(crate) quantity: f64,
+    pub(crate) count: u64,
+    pub(crate) last_trade_unix_ms: u128,
+}
+
+/// Past this many trades in one level's run, the oldest are kept only as a
+/// total; see [`TradeLevel::since`].
+const RUN_CAPACITY: usize = 4096;
+
+struct TradeLevel {
+    view: ViewerTradeLevel,
+    /// Order of the level's latest trade among every trade recorded.
+    last_sequence: u64,
+    /// The trades in the level's total, oldest first, as (sequence,
+    /// quantity), to total those after a trade on the other side.
+    run: VecDeque<(u64, f64)>,
+    /// Trades dropped from the front of a long `run`: the latest one's
+    /// sequence, their quantity, and their count.
+    folded: Option<(u64, f64, u64)>,
+}
+
+impl TradeLevel {
+    /// The quantity and count of the level's trades after `sequence`. Once
+    /// a run passes [`RUN_CAPACITY`], its oldest trades count whole when any
+    /// of them is after `sequence`.
+    fn since(&self, sequence: u64) -> (f64, u64) {
+        let mut total = match self.folded {
+            Some((latest, quantity, count)) if latest > sequence => (quantity, count),
+            _ => (0.0, 0),
+        };
+        for &(at, quantity) in &self.run {
+            if at > sequence {
+                total.0 += quantity;
+                total.1 += 1;
+            }
+        }
+        total
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RecentTrades {
-    levels: BTreeMap<String, BTreeMap<(&'static str, u64), ViewerTradeLevel>>,
+    levels: InstrumentLevels,
+    sequence: u64,
+    /// Per instrument, the latest buy and sell (by sequence) a snapshot has
+    /// found inside the spread. Kept after they fade, so a total they ended
+    /// does not come back.
+    inside_latest: BTreeMap<String, [u64; 2]>,
 }
 
 impl RecentTrades {
     pub(crate) fn record(&mut self, trades: &[LadderTrade], now_unix_ms: u128) {
         for trade in trades {
+            self.sequence += 1;
             let levels = self.levels.entry(trade.instrument.clone()).or_default();
             let level = levels
                 .entry((trade.side.as_str(), trade.price.to_bits()))
-                .or_insert_with(|| ViewerTradeLevel {
-                    side: trade.side.as_str(),
-                    price: trade.price,
-                    quantity: 0.0,
-                    count: 0,
-                    last_trade_unix_ms: now_unix_ms,
+                .or_insert_with(|| TradeLevel {
+                    view: ViewerTradeLevel {
+                        side: trade.side.as_str(),
+                        price: trade.price,
+                        quantity: 0.0,
+                        count: 0,
+                        last_trade_unix_ms: now_unix_ms,
+                    },
+                    last_sequence: 0,
+                    run: VecDeque::new(),
+                    folded: None,
                 });
-            if faded(level, now_unix_ms) {
-                level.quantity = 0.0;
-                level.count = 0;
+            if faded(&level.view, now_unix_ms) {
+                level.view.quantity = 0.0;
+                level.view.count = 0;
+                level.run.clear();
+                level.folded = None;
             }
-            level.quantity += trade.quantity;
-            level.count += 1;
-            level.last_trade_unix_ms = now_unix_ms;
+            level.view.quantity += trade.quantity;
+            level.view.count += 1;
+            level.view.last_trade_unix_ms = now_unix_ms;
+            level.last_sequence = self.sequence;
+            level.run.push_back((self.sequence, trade.quantity));
+            if level.run.len() > RUN_CAPACITY {
+                let (at, quantity) = level.run.pop_front().expect("run is not empty");
+                let (_, folded_quantity, folded_count) = level.folded.unwrap_or_default();
+                level.folded = Some((at, folded_quantity + quantity, folded_count + 1));
+            }
         }
         for levels in self.levels.values_mut() {
-            levels.retain(|_, level| !faded(level, now_unix_ms));
+            levels.retain(|_, level| !faded(&level.view, now_unix_ms));
         }
         self.levels.retain(|_, levels| !levels.is_empty());
     }
 
     /// The instrument's levels still showing at `now_unix_ms`.
     pub(crate) fn levels(&self, instrument: &str, now_unix_ms: u128) -> Vec<ViewerTradeLevel> {
-        self.levels
-            .get(instrument)
-            .into_iter()
-            .flat_map(BTreeMap::values)
-            .filter(|level| !faded(level, now_unix_ms))
-            .cloned()
+        showing(&self.levels, instrument, now_unix_ms)
+            .map(|level| level.view.clone())
             .collect()
+    }
+
+    /// The trades still showing at prices strictly between `best_bid` and
+    /// `best_ask`, totalled for the side that traded there last. A trade on
+    /// the other side there ends the total: only the trades after the other
+    /// side's latest there count, even once that one has faded.
+    pub(crate) fn inside_spread(
+        &mut self,
+        instrument: &str,
+        best_bid: f64,
+        best_ask: f64,
+        now_unix_ms: u128,
+    ) -> Option<ViewerSpreadTrades> {
+        let inside: Vec<&TradeLevel> = showing(&self.levels, instrument, now_unix_ms)
+            .filter(|level| level.view.price > best_bid && level.view.price < best_ask)
+            .collect();
+        let latest = self.inside_latest.entry(instrument.to_owned()).or_default();
+        for level in &inside {
+            let slot = &mut latest[side_index(level.view.side)];
+            *slot = (*slot).max(level.last_sequence);
+        }
+        let last = inside.iter().max_by_key(|level| level.last_sequence)?;
+        let side = last.view.side;
+        let since = latest[1 - side_index(side)];
+        let mut total = ViewerSpreadTrades {
+            side,
+            quantity: 0.0,
+            count: 0,
+            last_trade_unix_ms: last.view.last_trade_unix_ms,
+        };
+        for level in inside.iter().filter(|level| level.view.side == side) {
+            let (quantity, count) = level.since(since);
+            total.quantity += quantity;
+            total.count += count;
+        }
+        (total.count > 0).then_some(total)
     }
 
     pub(crate) fn retain_instruments(&mut self, instruments: &BTreeSet<String>) {
         self.levels
             .retain(|instrument, _| instruments.contains(instrument));
+        self.inside_latest
+            .retain(|instrument, _| instruments.contains(instrument));
     }
+}
+
+type InstrumentLevels = BTreeMap<String, BTreeMap<(&'static str, u64), TradeLevel>>;
+
+/// The instrument's levels still showing at `now_unix_ms`.
+fn showing<'a>(
+    levels: &'a InstrumentLevels,
+    instrument: &str,
+    now_unix_ms: u128,
+) -> impl Iterator<Item = &'a TradeLevel> {
+    levels
+        .get(instrument)
+        .into_iter()
+        .flat_map(BTreeMap::values)
+        .filter(move |level| !faded(&level.view, now_unix_ms))
+}
+
+fn side_index(side: &str) -> usize {
+    usize::from(side == "sell")
 }
 
 fn faded(level: &ViewerTradeLevel, now_unix_ms: u128) -> bool {

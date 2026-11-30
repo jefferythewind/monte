@@ -111,6 +111,7 @@ fn viewer_book(book: &BookEvent, meta: &EnvelopeMeta, depth: usize, valid: bool)
             .or(meta.published_ts_ns),
         publisher_sequence: meta.publisher_sequence,
         trades: Vec::new(),
+        spread_trades: None,
     }
 }
 

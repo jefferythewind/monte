@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::strategy_history::{StrategyHistories, StrategyHistory};
 use crate::strategy_log::{StrategyLogBatch, StrategyLogs, ViewerLogLine};
-use crate::trades::{LadderTrade, RecentTrades, ViewerTradeLevel};
+use crate::trades::{LadderTrade, RecentTrades, ViewerSpreadTrades, ViewerTradeLevel};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
@@ -109,7 +109,7 @@ impl SharedState {
     /// Only this one lists `available_instruments`; streamed snapshots leave
     /// it out, and a change to it is sent as its own `instruments` event.
     pub(crate) fn snapshot(&self) -> ViewerSnapshot {
-        let state = self.inner.lock().expect("viewer state poisoned");
+        let mut state = self.inner.lock().expect("viewer state poisoned");
         let mut snapshot = state.snapshot();
         snapshot.available_instruments = state.live_instruments.keys().cloned().collect();
         snapshot
@@ -359,8 +359,23 @@ impl ViewerState {
         self.last_change = event;
     }
 
-    pub(crate) fn snapshot(&self) -> ViewerSnapshot {
+    /// Takes `&mut self` because totalling the trades inside the spread
+    /// remembers which side traded there last; see
+    /// [`RecentTrades::inside_spread`].
+    pub(crate) fn snapshot(&mut self) -> ViewerSnapshot {
         let now_unix_ms = unix_time_ms();
+        let mut books = Vec::with_capacity(self.books.len());
+        for book in self.books.values() {
+            let spread_trades = best_prices(book).and_then(|(bid, ask)| {
+                self.trades
+                    .inside_spread(&book.instrument, bid, ask, now_unix_ms)
+            });
+            books.push(ViewerBook {
+                trades: self.trades.levels(&book.instrument, now_unix_ms),
+                spread_trades,
+                ..book.clone()
+            });
+        }
         ViewerSnapshot {
             available_instruments: Vec::new(),
             sequence: self.snapshot_sequence,
@@ -368,14 +383,7 @@ impl ViewerState {
             book_depth: self.config.book_depth,
             status: self.status.clone(),
             feeds: self.feeds.values().cloned().collect(),
-            books: self
-                .books
-                .values()
-                .map(|book| ViewerBook {
-                    trades: self.trades.levels(&book.instrument, now_unix_ms),
-                    ..book.clone()
-                })
-                .collect(),
+            books,
             strategies: self.strategies.values().cloned().collect(),
         }
     }
@@ -438,6 +446,16 @@ pub(crate) struct ViewerBook {
     pub(crate) publisher_sequence: Option<u64>,
     /// Trade totals per level, still fading; filled in for each snapshot.
     pub(crate) trades: Vec<ViewerTradeLevel>,
+    /// The trades inside the spread, as one total; filled in for each
+    /// snapshot.
+    pub(crate) spread_trades: Option<ViewerSpreadTrades>,
+}
+
+/// The best bid and ask, when the book has both.
+fn best_prices(book: &ViewerBook) -> Option<(f64, f64)> {
+    let bid = book.bids.iter().map(|level| level.price).reduce(f64::max)?;
+    let ask = book.asks.iter().map(|level| level.price).reduce(f64::min)?;
+    Some((bid, ask))
 }
 
 #[derive(Clone, Serialize)]

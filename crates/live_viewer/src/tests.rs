@@ -1348,3 +1348,103 @@ fn a_trade_level_adds_up_until_it_goes_a_fade_without_trading() {
     );
     assert!(trades.levels("OTHER.MONUSD", 1_000 + 2 * fade).is_empty());
 }
+
+#[test]
+fn trades_inside_the_spread_total_the_side_that_traded_there_last() {
+    let trade = |side: Side, price: f64, quantity: f64| LadderTrade {
+        instrument: "COINBASE.MONUSD".to_owned(),
+        side,
+        price,
+        quantity,
+    };
+    let fade = TRADE_FADE.as_millis();
+    let mut trades = RecentTrades::default();
+    let inside = |trades: &mut RecentTrades, now: u128| {
+        trades
+            .inside_spread("COINBASE.MONUSD", 1.0, 2.0, now)
+            .map(|total| {
+                (
+                    total.side,
+                    total.quantity,
+                    total.count,
+                    total.last_trade_unix_ms,
+                )
+            })
+    };
+
+    assert_eq!(inside(&mut trades, 1_000), None);
+    // The touch and beyond are not inside the spread.
+    trades.record(
+        &[trade(Side::Buy, 2.0, 9.0), trade(Side::Sell, 1.0, 9.0)],
+        1_000,
+    );
+    assert_eq!(inside(&mut trades, 1_000), None);
+    trades.record(&[trade(Side::Buy, 1.5, 2.0)], 1_100);
+    trades.record(&[trade(Side::Buy, 1.6, 3.0)], 1_200);
+    assert_eq!(inside(&mut trades, 1_200), Some(("buy", 5.0, 2, 1_200)));
+    // A sell there ends the buys' total at once.
+    trades.record(&[trade(Side::Sell, 1.4, 1.0)], 1_300);
+    assert_eq!(inside(&mut trades, 1_300), Some(("sell", 1.0, 1, 1_300)));
+    // A buy after it counts alone, though its level's own total still holds
+    // the buy before the sell.
+    trades.record(&[trade(Side::Buy, 1.5, 4.0)], 1_400);
+    assert_eq!(inside(&mut trades, 1_400), Some(("buy", 4.0, 1, 1_400)));
+    let level = trades
+        .levels("COINBASE.MONUSD", 1_400)
+        .into_iter()
+        .find(|level| level.price == 1.5)
+        .unwrap();
+    assert_eq!((level.quantity, level.count), (6.0, 2));
+    // Trades in one packet keep their order.
+    trades.record(
+        &[trade(Side::Buy, 1.6, 1.0), trade(Side::Sell, 1.4, 2.0)],
+        1_500,
+    );
+    assert_eq!(inside(&mut trades, 1_500), Some(("sell", 2.0, 1, 1_500)));
+    assert_eq!(
+        inside(&mut trades, 1_400 + fade),
+        Some(("sell", 2.0, 1, 1_500))
+    );
+    assert_eq!(inside(&mut trades, 1_500 + fade), None);
+
+    // A total a sell ended stays ended after the sell fades, even while its
+    // level's own total goes on.
+    trades.record(&[trade(Side::Buy, 1.5, 2.0)], 10_000);
+    trades.record(&[trade(Side::Sell, 1.4, 1.0)], 10_100);
+    assert_eq!(inside(&mut trades, 10_100), Some(("sell", 1.0, 1, 10_100)));
+    trades.record(&[trade(Side::Buy, 1.5, 3.0)], 12_000);
+    assert_eq!(
+        inside(&mut trades, 10_100 + fade),
+        Some(("buy", 3.0, 1, 12_000))
+    );
+    // Prices outside the spread given are left out.
+    assert_eq!(
+        trades.inside_spread("COINBASE.MONUSD", 1.5, 2.0, 12_000),
+        None
+    );
+}
+
+#[test]
+fn the_snapshot_totals_trades_inside_the_spread() {
+    let registry = SignalRegistry::with_builtins();
+    let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
+    let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
+    let shared = SharedState::new(test_config());
+    let payload = trade_envelope(json!([
+        {"type": "Trade", "side": "buy", "price": 1.255, "quantity": 1.0, "trade_id": "1"},
+        {"type": "Trade", "side": "buy", "price": 1.256, "quantity": 0.5, "trade_id": "2"},
+        {"type": "Trade", "side": "buy", "price": 1.26, "quantity": 2.0, "trade_id": "3"}
+    ]));
+    let envelope = parse_market_data_envelope(payload.to_string().as_bytes())
+        .unwrap()
+        .unwrap();
+    shared.apply_books(apply_envelope(envelope, &mut engine, 10).unwrap().unwrap());
+
+    let snapshot = serde_json::to_value(shared.snapshot()).unwrap();
+    let total = &snapshot["books"][0]["spread_trades"];
+    assert_eq!(total["side"], "buy");
+    assert_eq!(total["quantity"], 1.5);
+    assert_eq!(total["count"], 2);
+    // Each level still reaches the page too.
+    assert_eq!(snapshot["books"][0]["trades"].as_array().unwrap().len(), 3);
+}

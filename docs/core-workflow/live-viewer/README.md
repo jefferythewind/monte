@@ -333,11 +333,16 @@ three-second fade; a total that goes three seconds without a trade
 disappears, and its next trade starts a new one. Hover a total for its trade
 count.
 
-- A trade at a level the book no longer has keeps a row at its price during
-  the fade. That row is on neither side: its price is gray, not blue or red.
-  Our own full fills keep a row the same way. These rows count toward the
-  levels the ladder shows, pushing out its worst levels, so the ladder never
-  grows past the levels you set.
+- A trade at a level the book no longer has, between two levels the ladder
+  shows, keeps a row at its price during the fade. That row is on neither
+  side: its price is gray, not blue or red. Our own full fills keep a row
+  the same way. These rows count toward the levels the ladder shows,
+  pushing out its worst levels, so the ladder never grows past the levels
+  you set.
+- Trades inside the spread share one row, just above the mid row, with no
+  price: the total of every trade there on the side that traded there
+  last. A trade there on the other side ends that total at once and starts
+  its own. Our own full fills inside the spread show on the same row.
 - A trade past the worst bid or ask the ladder shows does not display.
 - Fills that carry their maker's book change (on-chain venues, Perpl) show at
   the maker's resting price, the row they traded against, rather than the
