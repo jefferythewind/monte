@@ -316,20 +316,27 @@ quantity.
 
 A fully filled order shows `0 / filled` and fades over three seconds from
 the fill time. Its price row stays visible during the fade, even if that
-level has left the market book. It does not count toward open-order totals.
+level has left the market book, unless it is past the worst bid or ask the
+ladder shows. It does not count toward open-order totals.
 This requires a strategy build that publishes `recently_filled_orders`;
 older strategy builds still show partial fills from `active_orders`.
 
 ## Market Trades On The Ladder
 
 Every ladder has a **Trades** column showing the market's trades at each
-price, in orange. A trade shows on the side whose order it filled, so a sell
-shows on the bid it hit. Each trade at a price adds to that price's total and
-restarts its three-second fade; a price that goes three seconds without a
-trade disappears, and its next trade starts a new total. Hover a total for
-its trade count. The price row stays during the fade even if the trade took
-the whole level.
+price: buys (the aggressor bought, lifting an offer) in a blue apart from
+the bid side's, and sells in orange. A trade shows at its price on
+whichever side holds that price now, so a buy at an offer that has since
+become a bid shows on the bid. A price with both buys and sells shows both
+totals. Each trade at a price adds to its side's total and restarts its
+three-second fade; a total that goes three seconds without a trade
+disappears, and its next trade starts a new one. Hover a total for its trade
+count.
 
+- A trade at a level the book no longer has keeps a row at its price during
+  the fade. That row is on neither side: its price is gray, not blue or red.
+  Our own full fills keep a row the same way.
+- A trade past the worst bid or ask the ladder shows does not display.
 - Fills that carry their maker's book change (on-chain venues, Perpl) show at
   the maker's resting price, the row they traded against, rather than the
   print.

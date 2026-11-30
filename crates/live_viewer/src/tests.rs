@@ -1272,7 +1272,7 @@ fn trade_envelope(trades: serde_json::Value) -> serde_json::Value {
 }
 
 #[test]
-fn trades_reach_the_snapshot_on_the_side_they_hit() {
+fn trades_reach_the_snapshot_by_their_aggressor_side() {
     let registry = SignalRegistry::with_builtins();
     let signal_graph = SignalGraph::from_configs(&[], &registry).unwrap();
     let mut engine = MarketDataEngine::new(signal_graph, Vec::<InstrumentId>::new());
@@ -1300,8 +1300,9 @@ fn trades_reach_the_snapshot_on_the_side_they_hit() {
             )
         })
         .collect();
-    // A sell takes the bid; a buy lifts the offer.
-    assert_eq!(levels, [("buy", 1.25, 1.5, 2), ("sell", 1.26, 2.0, 1)]);
+    // Totals keep the aggressor's side: a sell hit the bid at 1.25 and a buy
+    // lifted the offer at 1.26.
+    assert_eq!(levels, [("buy", 1.26, 2.0, 1), ("sell", 1.25, 1.5, 2)]);
     assert!(trades[0]["last_trade_unix_ms"].as_u64().unwrap() > 0);
 
     shared.clear_books_except(&Default::default());

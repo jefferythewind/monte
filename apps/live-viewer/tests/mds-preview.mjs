@@ -32,11 +32,14 @@ function snapshot() {
       mid: 12.345, spread_bps: 8.1, last_update_ns: now * 1e6,
       asks: Array.from({length: 8}, (_,i) => ({price: 12.35+i*.01, quantity: 100+i*27})),
       bids: Array.from({length: 8}, (_,i) => ({price: 12.34-i*.01, quantity: 120+i*31})),
-      // Trades restart their fade every few seconds; one is at a level the
-      // book no longer shows.
+      // Trades restart their fade every few seconds: a sell on the bid, a
+      // buy on the offer, a buy at a level the book no longer shows, and a
+      // sell past the worst bid shown, which does not display.
       trades: [
-        {side: 'buy', price: 12.34, quantity: 25 * (1 + Math.floor(now / 1000) % 4), count: 1 + Math.floor(now / 1000) % 4, last_trade_unix_ms: now - now % 1000},
-        {side: 'sell', price: 12.345, quantity: 0.5, count: 1, last_trade_unix_ms: now - now % 2500},
+        {side: 'sell', price: 12.34, quantity: 25 * (1 + Math.floor(now / 1000) % 4), count: 1 + Math.floor(now / 1000) % 4, last_trade_unix_ms: now - now % 1000},
+        {side: 'buy', price: 12.35, quantity: 40, count: 2, last_trade_unix_ms: now - now % 1500},
+        {side: 'buy', price: 12.345, quantity: 0.5, count: 1, last_trade_unix_ms: now - now % 2500},
+        {side: 'sell', price: 12.0, quantity: 7, count: 1, last_trade_unix_ms: now - now % 1000},
       ],
     })),
   };

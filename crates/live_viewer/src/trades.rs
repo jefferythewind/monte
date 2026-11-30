@@ -2,11 +2,11 @@
 //!
 //! Snapshots go out at most 5 times a second and carry the book as it is, so
 //! a trade between two of them would never reach the page. The server keeps,
-//! for each instrument, a total per side and price instead: each trade adds to
-//! its level and restarts the level's fade, and a level that has gone
-//! [`TRADE_FADE`] without a trade starts again from zero. The page fades each
-//! level from its last trade, so every tab shows the same totals however late
-//! it opened.
+//! for each instrument, a total per aggressor side and price instead: each
+//! trade adds to its level and restarts the level's fade, and a level that has
+//! gone [`TRADE_FADE`] without a trade starts again from zero. The page fades
+//! each level from its last trade, so every tab shows the same totals however
+//! late it opened.
 
 use algo_mm_core::Side;
 use algo_mm_engine::{MarketDataPacket, MarketDataUpdatePayload};
@@ -18,8 +18,8 @@ use std::time::Duration;
 /// over the same time.
 pub(crate) const TRADE_FADE: Duration = Duration::from_secs(3);
 
-/// A trade as the ladder places it: at the price of the order it filled, on
-/// the side that order rested on.
+/// A trade as the ladder places it: at the price of the order it filled, with
+/// the side of its aggressor, so a buy lifted an offer.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LadderTrade {
     pub(crate) instrument: String,
@@ -49,7 +49,7 @@ pub(crate) fn ladder_trades(packet: &MarketDataPacket) -> Vec<LadderTrade> {
             let trade = update.as_trade_update()?;
             Some(LadderTrade {
                 instrument: update.instrument().to_string(),
-                side: resting_side(trade.side),
+                side: trade.side,
                 price,
                 quantity: trade.size,
             })
@@ -60,16 +60,9 @@ pub(crate) fn ladder_trades(packet: &MarketDataPacket) -> Vec<LadderTrade> {
         .collect()
 }
 
-fn resting_side(aggressor: Side) -> Side {
-    match aggressor {
-        Side::Buy => Side::Sell,
-        Side::Sell => Side::Buy,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct ViewerTradeLevel {
-    /// The side the traded orders rested on: `buy` for a bid row.
+    /// The aggressor's side: `buy` for trades that lifted an offer.
     pub(crate) side: &'static str,
     pub(crate) price: f64,
     /// Traded since the level last went [`TRADE_FADE`] without a trade.

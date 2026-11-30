@@ -1533,50 +1533,68 @@ function renderOrderTotals(orderLevels, fairValue = "") {
 
 function renderBookRows(book, orderLevels) {
   const depth = maxLevels || serverBookDepth;
-  const asks = (book.asks || []).slice(0, depth);
-  const bids = (book.bids || []).slice(0, depth);
+  const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
+  const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
-  // A full fill or a trade can remove its market level while it is still
-  // fading; keep a row for it.
-  const fading = [
-    ...Array.from(orderLevels.values()).filter(level => level.fills.length),
-    ...tradeLevels.values(),
-  ];
-  for (const level of fading) {
-    const side = level.side === "sell" ? asks : bids;
-    if (!side.some(row => orderKey(level.side, row.price) === orderKey(level.side, level.price))) {
-      side.push({price: level.price, quantity: 0});
-    }
-  }
-  asks.sort((a, b) => b.price - a.price);
-  bids.sort((a, b) => b.price - a.price);
-  const levels = [...asks, ...bids];
+  const {upper, lower} = ladderRows(asks, bids, [
+    ...Array.from(orderLevels.values()).filter(level => level.fills.length).map(level => level.price),
+    ...Array.from(tradeLevels.values(), level => level.price),
+  ]);
+  const levels = [...upper, ...lower];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
-  const maxQty = Math.max(1, ...asks.map(l => l.quantity || 0), ...bids.map(l => l.quantity || 0));
-  const row = (level, cls, side) => renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels);
+  const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
+  const row = level => renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels);
   return `<div class="book-scroll"><table class="book-table${hasOrders ? " has-orders" : ""}">
-    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds; each trade adds to the total and restarts its fade">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
+    <thead><tr><th class="qty">Qty</th><th class="price">Price</th><th class="trades" title="Market trades at each price in the last ${TRADE_FADE_MS / 1000} seconds, buys in blue and sells in orange; each trade adds to its total and restarts its fade">Trades</th>${hasOrders ? `<th class="orders">Orders</th>` : ""}<th class="depth">Depth</th></tr></thead>
     <tbody>
-      ${asks.map(level => row(level, "ask-row", "sell")).join("")}
+      ${upper.map(row).join("")}
       <tr class="mid-row"><td colspan="${hasOrders ? 5 : 4}">${midLabel(book)}</td></tr>
-      ${bids.map(level => row(level, "bid-row", "buy")).join("")}
+      ${lower.map(row).join("")}
     </tbody>
   </table></div>`;
 }
 
-function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels) {
+/// The shown asks and bids, split at the mid row, plus an empty row for each
+/// fading price (a trade or one of our full fills) whose level has left the
+/// book. An empty row is on neither side. A price past the worst level shown
+/// gets no row, so its trade does not display.
+function ladderRows(asks, bids, fadingPrices) {
+  const shown = [...asks, ...bids];
+  const prices = shown.map(level => Number(level.price));
+  const low = Math.min(...prices);
+  const high = Math.max(...prices);
+  const bestAsk = Math.min(...asks.map(level => Number(level.price)));
+  const bestBid = Math.max(...bids.map(level => Number(level.price)));
+  // Without both sides, everything is on the side there is.
+  const split = asks.length && bids.length ? (bestAsk + bestBid) / 2 : (asks.length ? -Infinity : Infinity);
+  const upper = [...asks];
+  const lower = [...bids];
+  const onLadder = new Set(shown.map(level => formatPrice(level.price)));
+  for (const value of fadingPrices) {
+    const price = Number(value);
+    const key = formatPrice(price);
+    if (onLadder.has(key) || !(price >= low && price <= high)) continue;
+    onLadder.add(key);
+    (price >= split ? upper : lower).push({price, quantity: 0, cls: "emptied-row"});
+  }
+  upper.sort((a, b) => b.price - a.price);
+  lower.sort((a, b) => b.price - a.price);
+  return {upper, lower};
+}
+
+function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orderFractionDigits, orderLevels, hasOrders, tradeLevels) {
   const width = level.quantity > 0 ? Math.max(2, Math.min(100, (Number(level.quantity) / maxQty) * 100)) : 0;
-  const key = orderKey(side, level.price);
-  const order = orderLevels.get(key);
-  const trade = tradeLevels.get(key);
-  return `<tr class="${cls}">
+  // Trades and orders show at their price whichever side holds it now.
+  const orders = ["buy", "sell"].map(side => orderLevels.get(orderKey(side, level.price))).filter(Boolean);
+  const trade = tradeLevels.get(formatPrice(level.price));
+  return `<tr class="${level.cls}">
     <td class="qty">${renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="price">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</td>
     <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
-    ${hasOrders ? `<td class="orders">${order ? renderOrderLevel(order, orderFractionDigits) : ""}</td>` : ""}
+    ${hasOrders ? `<td class="orders">${orders.map(order => renderOrderLevel(order, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>
   </tr>`;
 }
@@ -1585,18 +1603,26 @@ function renderLevel(level, maxQty, cls, side, qtyFractionDigits, priceFractionD
 // trade, and its total starts again from zero after that.
 const TRADE_FADE_MS = 3000;
 
-/// The book's trade levels still fading, keyed like order levels. The server
-/// keeps the totals, so every tab shows the same ones; the age is measured on
-/// the server's clock.
+/// The book's trades still fading, keyed by price, with the buys and sells at
+/// each. A trade's side is its aggressor's. The server keeps the totals, so
+/// every tab shows the same ones; the age is measured on the server's clock.
 function tradeLevelsForBook(book) {
   const levels = new Map();
   const now = currentViewerUnixMs();
   for (const trade of book.trades || []) {
     const age = Math.max(0, now - Number(trade.last_trade_unix_ms));
     const quantity = Number(trade.quantity);
-    if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) continue;
+    const price = Number(trade.price);
     const side = String(trade.side || "").toLowerCase();
-    levels.set(orderKey(side, trade.price), {side, price: trade.price, quantity, count: Number(trade.count) || 0, age});
+    if (!Number.isFinite(age) || age >= TRADE_FADE_MS || !Number.isFinite(quantity) || quantity <= 0) continue;
+    if (!Number.isFinite(price) || (side !== "buy" && side !== "sell")) continue;
+    const key = formatPrice(price);
+    const level = levels.get(key) || {price, buy: null, sell: null};
+    const current = level[side];
+    level[side] = current
+      ? {quantity: current.quantity + quantity, count: current.count + (Number(trade.count) || 0), age: Math.min(current.age, age)}
+      : {quantity, count: Number(trade.count) || 0, age};
+    levels.set(key, level);
   }
   return levels;
 }
@@ -1608,12 +1634,16 @@ function hasFadingTrades() {
   return false;
 }
 
-function renderTradeLevel(trade) {
-  const count = trade.count === 1 ? "1 trade" : `${trade.count} trades`;
+function renderTradeLevel(level) {
   // A negative delay starts the fade where it is, so re-rendering a snapshot
   // does not restart it. Totals sit flush right rather than aligned on the
   // decimal point: a few at a time, they read better without the gaps.
-  return `<span class="trade-qty" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${escapeHtml(formatQuantity(trade.quantity))}</span>`;
+  const totals = ["buy", "sell"].filter(side => level[side]).map(side => {
+    const trade = level[side];
+    const count = `${trade.count} ${side}${trade.count === 1 ? "" : "s"}`;
+    return `<span class="trade-qty trade-${side}" style="animation-delay:-${Math.round(trade.age)}ms" title="${escapeHtml(count)}">${escapeHtml(formatQuantity(trade.quantity))}</span>`;
+  });
+  return totals.length > 1 ? `<span class="trade-stack">${totals.join("")}</span>` : totals.join("");
 }
 
 const ORDER_STATE_ORDER = ["submitted", "resting", "pending_cancel"];

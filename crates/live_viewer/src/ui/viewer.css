@@ -35,8 +35,10 @@
   --accent-soft: #f0eeff;
   --good: #15803d;
   --warn: #a16207;
-  /* Market trades on the ladder; distinct from --warn, which marks our fills. */
-  --trade: #c2410c;
+  /* Market trades on the ladder by aggressor: buys a blue apart from --bid,
+     sells an orange apart from --warn, which marks our fills. */
+  --trade-buy: #0369a1;
+  --trade-sell: #c2410c;
   /* Log errors. Chosen for >= 4.5:1 on --panel, so the 12px log text clears
      WCAG AA; sides reuse --bid and --ask. */
   --log-error: #b91c1c;
@@ -87,7 +89,8 @@
   --accent-soft: #1c1449;
   --good: #86efac;
   --warn: #facc15;
-  --trade: #fb923c;
+  --trade-buy: #38bdf8;
+  --trade-sell: #fb923c;
   --log-error: #f87171;
   --chart-1: #3987e5;
   --chart-2: #d95926;
@@ -737,8 +740,13 @@ button.active {
 .book-table.has-orders .depth { width: 27%; }
 .trade-qty {
   animation: order-fill-fade 3s linear forwards;
-  color: var(--trade);
   display: inline-block;
+}
+.trade-buy { color: var(--trade-buy); }
+.trade-sell { color: var(--trade-sell); }
+.trade-stack {
+  display: inline-grid;
+  justify-items: end;
 }
 .order-stack {
   align-items: flex-end;
@@ -808,6 +816,7 @@ button.active {
 .bid-row .bar { background: var(--bid-soft); }
 .ask-row .price { color: var(--ask); }
 .bid-row .price { color: var(--bid); }
+.emptied-row .price { color: var(--muted); }
 .mid-row td {
   background: var(--nav-bg);
   color: var(--muted);
