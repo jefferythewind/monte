@@ -1,12 +1,18 @@
 //! Concentrated-liquidity pools (Uniswap v3 and v4) drawn as books of levels.
 //!
 //! What the venues share: Uniswap's tick math ([`math`]), a pool's state
-//! ([`pool`]), and the book drawn from it ([`book`]). Each venue decodes its
-//! own events into [`PoolChange`]s, reads its own state from the chain, and
-//! names its own pools; the book is the same for both.
+//! ([`pool`]), the book drawn from it ([`book`]), recording ([`venue`],
+//! [`run`]), and replay ([`replay`]). Each venue says what it differs in
+//! through [`venue::ClmmProtocol`]: decoding its own events into
+//! [`PoolChange`]s, archiving them, reading its own state from the chain, and
+//! naming its own pools.
+pub(crate) mod abi;
 pub(crate) mod book;
 pub(crate) mod math;
 pub(crate) mod pool;
+pub(crate) mod replay;
+pub(crate) mod run;
+pub(crate) mod venue;
 
 use num_bigint::BigUint;
 

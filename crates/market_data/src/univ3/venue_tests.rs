@@ -1,7 +1,11 @@
 //! What the recorder archives replays to exactly what it published live.
 use super::*;
+use crate::clmm::book::PoolBook;
 use crate::clmm::math::sqrt_price_x96_at_tick;
-use crate::univ3::store::{StoredEvent, from_stored_event};
+use crate::clmm::venue::{PoolStates, PoolVenue};
+use crate::onchain::{BlockRef, HeldMarkets, OnchainVenue};
+use crate::univ3::store::{StoredSnapshot, from_stored_event};
+use algo_mm_engine::MarketDataUpdate;
 
 const POOL: &str = "0x659bd0bc4167ba25c62e05656f78043e7ed4a9da";
 const OTHER_POOL: &str = "0x63e48b725540a3db24acf6682a29f877808c53f2";
@@ -94,19 +98,17 @@ fn mon_usdc() -> Univ3Market {
     }
 }
 
-fn venue() -> Univ3Venue {
+fn venue() -> PoolVenue<Univ3> {
     let rpc = EvmRpcClient::new("http://127.0.0.1:1".to_owned(), None, 1).unwrap();
-    Univ3Venue::new(vec![mon_usdc()], vec!["{}".to_owned()], rpc)
+    PoolVenue::<Univ3>::new(vec![mon_usdc()], vec!["{}".to_owned()], rpc)
 }
 
-fn seeded() -> Univ3State {
+fn seeded() -> PoolStates {
     let mut pool = PoolState::empty();
     pool.sqrt_price_x96 = sqrt_price_x96_at_tick(TICK);
     pool.tick = TICK;
     pool.modify(TICK - 1_200, TICK + 1_200, L).unwrap();
-    Univ3State {
-        books: vec![PoolBook::new(mon_usdc().clmm(), pool).unwrap()],
-    }
+    PoolStates::new(vec![PoolBook::new(mon_usdc().clmm(), pool).unwrap()])
 }
 
 fn block() -> BlockRef {
@@ -189,9 +191,9 @@ fn the_snapshot_row_holds_the_pools_state() {
         .unwrap()
         .resolve(&SNAPSHOT)
         .unwrap();
-    let row: super::super::store::StoredSnapshot = apache_avro::from_value(&row).unwrap();
+    let row: StoredSnapshot = apache_avro::from_value(&row).unwrap();
     assert_eq!(
-        super::super::store::from_stored_snapshot(&row).unwrap(),
+        from_stored_snapshot(&row).unwrap(),
         *state.books()[0].pool()
     );
     let live = venue().live_snapshot(&state, 0, 9).unwrap();

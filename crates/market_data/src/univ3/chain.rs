@@ -5,16 +5,15 @@
 //! and `eth_getStorageAt` batches: a pool is a few JSON-RPC batches. They read
 //! state at past blocks, so they need a node that serves it.
 use super::Univ3Market;
+use crate::clmm::abi::initialized_ticks;
 use crate::clmm::pool::PoolState;
 use crate::evm_rpc::EvmRpcClient;
 use algo_mm_venues::evm::abi::Word;
 use algo_mm_venues::evm::hex::{decode_hex_data, hex_data};
 use algo_mm_venues::univ3::{LIQUIDITY_SLOT, SLOT0_SLOT, Slot0, slot, tick_bitmap_slot, tick_slot};
-use algo_mm_venues::univ4::{MAX_TICK, MIN_TICK};
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigUint;
 use serde_json::{Value as JsonValue, json};
-use std::collections::BTreeMap;
 
 /// Slots read per JSON-RPC batch. Monad's RPC refuses a batch of 1,000.
 const SLOTS_PER_BATCH: usize = 100;
@@ -64,36 +63,13 @@ pub(crate) async fn read_pool(
     );
     let liquidity = u128::from_be_bytes(head[1][16..].try_into().expect("16 bytes"));
 
-    // Every tick some position starts or ends at has its bit set in the
-    // bitmap, by tick divided by the spacing.
-    let spacing = market.tick_spacing;
-    let first_word = (MIN_TICK.div_euclid(spacing) >> 8) as i16;
-    let last_word = (MAX_TICK.div_euclid(spacing) >> 8) as i16;
-    let words: Vec<i16> = (first_word..=last_word).collect();
-    let slots: Vec<Word> = words.iter().map(|word| tick_bitmap_slot(*word)).collect();
-    let bitmap = storage(rpc, pool, &slots, block).await?;
-    let mut ticks = Vec::new();
-    for (word, bits) in words.iter().zip(&bitmap) {
-        for (byte_index, byte) in bits.iter().enumerate() {
-            for bit in 0..8 {
-                if byte & (1 << bit) != 0 {
-                    let position = (31 - byte_index) * 8 + bit;
-                    ticks.push((i32::from(*word) * 256 + position as i32) * spacing);
-                }
-            }
-        }
-    }
-    ticks.sort_unstable();
-    let slots: Vec<Word> = ticks.iter().map(|tick| tick_slot(*tick)).collect();
-    let infos = storage(rpc, pool, &slots, block).await?;
-    let mut net = BTreeMap::new();
-    for (tick, info) in ticks.iter().zip(&infos) {
-        // `liquidityNet` is the word's high 128 bits.
-        let value = i128::from_be_bytes(info[..16].try_into().expect("16 bytes"));
-        if value != 0 {
-            net.insert(*tick, value);
-        }
-    }
+    let net = initialized_ticks(
+        market.tick_spacing,
+        tick_bitmap_slot,
+        tick_slot,
+        |slots| async move { storage(rpc, pool, &slots, block).await },
+    )
+    .await?;
     Ok(PoolState {
         sqrt_price_x96: BigUint::from_bytes_be(&slot0.sqrt_price_x96),
         tick: slot0.tick,
@@ -101,9 +77,4 @@ pub(crate) async fn read_pool(
         protocol_fee: 0,
         net,
     })
-}
-
-/// The block number as a block parameter.
-pub(crate) fn at_block(number: u64) -> JsonValue {
-    json!(format!("0x{number:x}"))
 }

@@ -14,10 +14,7 @@ use anyhow::{Context, Result};
 use apache_avro::Schema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
-
-pub(crate) const ROOT_DIR: &str = "univ3";
 
 pub(crate) const INCREMENTAL_SCHEMA: &str = include_str!("../../schemas/univ3_pool_event.avsc");
 pub(crate) const SNAPSHOT_SCHEMA: &str = include_str!("../../schemas/univ3_pool_snapshot.avsc");
@@ -258,22 +255,6 @@ pub(crate) fn from_stored_snapshot(snapshot: &StoredSnapshot) -> Result<PoolStat
         protocol_fee: 0,
         net,
     })
-}
-
-fn partition_root(root: &Path, dataset: &str, pool_address: &str) -> PathBuf {
-    root.join(ROOT_DIR).join(dataset).join(pool_address)
-}
-
-pub(crate) fn incremental_partition_root(root: &Path, pool_address: &str) -> PathBuf {
-    partition_root(root, "incremental", pool_address)
-}
-
-pub(crate) fn snapshot_partition_root(root: &Path, pool_address: &str) -> PathBuf {
-    partition_root(root, "snapshot", pool_address)
-}
-
-pub(crate) fn read_snapshot_file(path: &Path) -> Result<Vec<StoredSnapshot>> {
-    crate::avro_decode::read_all(path).context("invalid Univ3PoolSnapshot")
 }
 
 #[cfg(test)]

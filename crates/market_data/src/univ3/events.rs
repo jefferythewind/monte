@@ -11,9 +11,10 @@
 //! and no liquidity, so they are not recorded. The protocol's cut comes out
 //! of the pool's fee, so a change to it leaves what a swapper pays alone.
 use crate::clmm::PoolChange;
+use crate::clmm::abi::{signed, unsigned};
 use algo_mm_venues::evm::abi::event_topic_hex;
 use algo_mm_venues::evm::hex::decode_hex_data;
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use num_bigint::BigUint;
 use std::sync::LazyLock;
 
@@ -170,36 +171,6 @@ pub(crate) fn decode(topics: &[String], data: &str) -> Result<Option<PoolEvent>>
         return Ok(None);
     };
     Ok(Some(event))
-}
-
-/// An unsigned word that must fit in `bits` bits.
-fn unsigned(word: &[u8], bits: u64) -> Result<BigUint> {
-    let value = BigUint::from_bytes_be(word);
-    ensure!(
-        value.bits() <= bits,
-        "{} is not a uint{bits}",
-        hex::encode(word)
-    );
-    Ok(value)
-}
-
-/// A two's-complement word that must fit in a signed `bits`-bit integer.
-fn signed(word: &[u8], bits: u32) -> Result<i128> {
-    let negative = word[0] & 0x80 != 0;
-    let fill = if negative { 0xff } else { 0 };
-    if word[..16].iter().any(|byte| *byte != fill) {
-        bail!("{} is not an int{bits}", hex::encode(word));
-    }
-    let value = i128::from_be_bytes(word[16..].try_into().expect("16 bytes"));
-    if bits < 128 {
-        let bound = 1i128 << (bits - 1);
-        ensure!(
-            (-bound..bound).contains(&value),
-            "{} is not an int{bits}",
-            hex::encode(word)
-        );
-    }
-    Ok(value)
 }
 
 #[cfg(test)]

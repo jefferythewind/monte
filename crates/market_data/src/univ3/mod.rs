@@ -5,14 +5,18 @@
 //! `docs/venues/market-data/univ3.md`. The archive keeps the pool's events as
 //! logged and its whole state every minute; replay and the live stream both
 //! draw the book from those.
-mod archive;
 mod chain;
 mod events;
-pub(crate) mod replay;
+pub(crate) mod protocol;
 mod store;
-mod venue;
 
-pub use archive::run_from_env;
+pub(crate) use protocol::Univ3;
+
+/// Record the pools the recorded instruments file lists: see
+/// [`crate::clmm::run::run_pools`].
+pub async fn run_from_env() -> anyhow::Result<()> {
+    crate::clmm::run::run_pools::<Univ3>().await
+}
 
 use crate::clmm::{ClmmMarket, Fees};
 use algo_mm_venues::univ3::definition::MarketDefinition;

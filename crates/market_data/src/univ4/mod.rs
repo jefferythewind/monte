@@ -8,14 +8,18 @@
 //! snapshot of the pool's full state every minute; replay and the live stream
 //! both draw the book from those with [`crate::clmm::book::PoolBook`], so
 //! changing how the book is drawn needs no new recording.
-mod archive;
 mod chain;
 mod events;
-pub(crate) mod replay;
+pub(crate) mod protocol;
 mod store;
-mod venue;
 
-pub use archive::run_from_env;
+pub(crate) use protocol::Univ4;
+
+/// Record the pools the recorded instruments file lists: see
+/// [`crate::clmm::run::run_pools`].
+pub async fn run_from_env() -> anyhow::Result<()> {
+    crate::clmm::run::run_pools::<Univ4>().await
+}
 
 pub(crate) use crate::clmm::EventContext;
 use crate::clmm::{ClmmMarket, Fees};
