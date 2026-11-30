@@ -24,7 +24,7 @@ current values, and how to check and change them.
   - `BASE_UNIT_VENUES`: quantities are always base units, so the multiplier
     is 1 without an entry. Hyperliquid, Binance spot and USD-M perpetuals,
     Bybit spot and linear perpetuals, Coinbase, Kraken, Lighter, HelloTrade,
-    Databento, Kuru, KURU2, Crystal, and Perpl; each resolver refuses the
+    Databento, Kuru, KURU2, Crystal, Perpl, UNIV3, and UNIV4; each resolver refuses the
     markets that would size otherwise.
   - `CONTRACT_SIZED_VENUES`: instruments that can size in contracts, each of
     which needs an entry. OKX swaps (the OKX naming rule ends a swap's

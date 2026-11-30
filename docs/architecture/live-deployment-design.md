@@ -133,8 +133,9 @@ Fields:
 - `publisher_sequence` and `publisher_session_id`.
 - `packet_type`: the publisher writes `Data`.
 - `event_ts_ns`, `received_ts_ns`, `normalized_ts_ns`, and `published_ts_ns`.
-  A websocket recorder takes `received_ts_ns` as soon as the websocket hands
-  it the message, before parsing it. `published_ts_ns` is taken as the
+  A websocket recorder takes `received_ts_ns` from when the socket read that
+  completed the message returned its bytes, beneath TLS and websocket
+  framing. `published_ts_ns` is taken as the
   envelope is written to the NATS socket, after it is serialized, so
   `published_ts_ns - received_ts_ns` covers all of a websocket recorder's
   work on the message. It is the envelope's last field, appended to the
@@ -153,9 +154,6 @@ Update types:
   sent by the level venues (Binance, Bybit, Coinbase, Databento, Hyperliquid,
   Kraken, Lighter, OKX).
 - `Status` is telemetry and does not become an Engine update.
-- The consumer also accepts the typed Kuru, KURU2, and Perpl updates
-  and `OrderBookDelta`s that recorders sent before, until every recorder has
-  been redeployed.
 - The parser accepts snake-case spellings such as `book_delta`.
 
 Consumer behavior:

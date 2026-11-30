@@ -292,6 +292,7 @@ In `secrets.env`:
 | `mod.rs` | Builds packed and IOC calls, assigns slots |
 | `slots.rs` | The slot map |
 | `receipt.rs` | Reads a receipt into each leg's events |
+| `own_orders.rs` | Names our resting orders a receipt removes without cancelling them |
 | `intent.rs` | EIP-712 intents and their Relay payloads |
 | `relay.rs` | Relay REST client and login |
 | `relay_send.rs` | One worker per trading key, one intent in flight each |

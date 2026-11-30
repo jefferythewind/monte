@@ -28,6 +28,7 @@ turns a host's configs into a plan it prints, or runs with `--execute`.
   - [What root installs](#what-root-installs)
   - [LiveViewer](#liveviewer)
   - [CPU weights](#cpu-weights)
+  - [CPU isolation](#cpu-isolation)
   - [Segment ingestion and uploads](#segment-ingestion-and-uploads)
   - [Segment compaction](#segment-compaction)
   - [Recorder diagnostics](#recorder-diagnostics)
@@ -351,6 +352,9 @@ The generated bundle can include:
 - the hourly market stats timer; see
   [Market Stats](market-stats.md#deployment).
 - the LiveViewer service.
+- the segment compactor; see [Segment compaction](#segment-compaction).
+- the [CPU weight](#cpu-weights) and [CPU isolation](#cpu-isolation)
+  drop-ins.
 - an environment-file template.
 - install instructions.
 
@@ -376,8 +380,11 @@ Each recorder entry lists the instruments that unit records under
   exactly what it records. Each recorder resolves its markets on the venue
   and names them by the checked-in rule; see
   [Market definitions](../architecture/market-definitions.md).
-- Kuru, KURU2, and Crystal list `{"market_address": "0x..."}`, and Perpl
-  `{"market_id": 10}`; see [On-chain venues](recorder-setup/onchain.md).
+- Kuru, KURU2, and Crystal list `{"market_address": "0x..."}`, Perpl
+  `{"market_id": 10}`, UNIV3 `{"chain_id": 143, "pool_address": "0x..."}`,
+  and UNIV4 the pool ID with the key it hashes from (`chain_id`, `pool_id`,
+  `currency0`, `currency1`, `fee`, `tick_spacing`, `hooks`); see
+  [On-chain venues](recorder-setup/onchain.md).
   Since these IDs say nothing to a reader, give each entry a
   `"comment"` naming its market, as the example config does; recorders ignore
   it.

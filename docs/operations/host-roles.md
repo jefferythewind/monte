@@ -119,11 +119,10 @@ segments in the shared segment index, so a new colo needs no relay host
 and no copying between hosts: the bucket and the index are the central
 store, and research fetches every colo from there.
 
-1. **Name the colo.** Add its code to `COLOS` in
-   `src/algo_trading/market_data/colo.py`, then merge and deploy that
-   before any host uses the name: config validation, the migration tool,
-   and the Data Dashboard refuse a colo they do not know. The dashboard has
-   its own list (`COLOS` in `data-dashboard/lib/coverage-core.js`).
+1. **Name the colo.** Add a row for its code to the control repo's
+   `deploy/colos.csv` and commit it: `services.py validate` and the
+   deployment helper refuse a colo it does not list. The Data Dashboard
+   accepts any valid colo name.
 2. **Set up the host** as any prod host
    ([Set Up a Host](deployment.md#set-up-a-host)), with its own host config
    and services config, not a copy of another colo's in place:

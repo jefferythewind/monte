@@ -102,8 +102,8 @@ For each normalized book or trade update:
   `resolve_dependencies()`. The graph calls that once, after building the
   context and before any callback.
 - **Reads are direct.** A resolved `Dependency` carries the input's index in
-  `SignalContext`, so reads index the snapshot `Vec` instead of searching the
-  `BTreeMap<SignalId, usize>` each time.
+  `SignalContext`, so reads index the snapshot `Vec` instead of looking the
+  ID up in the signal index map each time.
 - **A scheduled Signal can get two callbacks in one visit:**
   1. `on_signal_update` if any dependency's value is dirty.
   2. `on_signal_valid_update` if any dependency's validity changed.

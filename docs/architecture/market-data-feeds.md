@@ -124,8 +124,12 @@ no-op.
 - `on_book_snapshot` replaces the whole feed rather than merging:
 
   ```rust
-  let mut feed = Feed::from_levels(instrument, snapshot.bids, snapshot.asks);
-  self.feeds.insert(feed.instrument().clone(), feed);
+  let mut feed = Feed::from_levels(instrument.clone(), snapshot.bids, snapshot.asks)
+      .with_curves(snapshot.curves.as_deref())
+      .with_max_book_depth_bps(max_book_depth_bps)
+      .with_level_updates_seed(level_updates_seed(&instrument));
+  self.signal_graph.apply_feed_subscriptions(&mut feed);
+  *self.feeds.at_mut(index) = feed;
   ```
 
 - A consumer that starts mid-minute builds a partial book from deltas until

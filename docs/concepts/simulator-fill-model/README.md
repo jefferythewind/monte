@@ -47,7 +47,8 @@ first for the simulation loop and latency. Level venues:
 | Level | Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken, Lighter, OKX | Estimated from the levels ([Level Venues](level-venues.md)) |
 
 Strategy simulation rejects a simulator on any other instrument, including
-Databento, which sends only the top of the book.
+Databento, which sends only the top of the book, and UNIV3 and UNIV4 pools,
+which fill against their curve rather than behind a queue.
 
 ## Queue Model
 
@@ -183,6 +184,8 @@ Simulator rejection reason IDs:
 - `post_only_would_cross_resting_liquidity`
 - `post_only_would_cross_simulated_liquidity`
 - `unknown_simulated_order`
+- `order already filled`: a cancel of an order that has already fully
+  filled, as a live venue refuses it.
 - `replaced order already left the book`: a modify whose parent order had
   already left the book.
 

@@ -50,6 +50,7 @@ strategy simulation.
 | `actors` | no | Actor configs. Each Actor has `type`, usually `instrument`, usually `valuation`, and actor-specific parameters. |
 | `signals` | no | Signal graph definitions used by Actors, PnL mark, and any composed Signals. |
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
+| `feed_settings` | no | Instrument-to-settings map: what each feed does with its market data, such as `max_book_depth_bps`. See [Feed settings](../concepts/strategies/config.md#feed-settings). |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
 | `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
@@ -92,6 +93,7 @@ must not contain `strategy` or `strategy_path`.
 | `strategy_id` | yes | Strategy identifier in `StrategyName:identifier` form. |
 | `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or `Lighter`. |
 | `venues` | one of `venue`, `venues` | A list of venue configs, for a strategy trading several venues: one per instrument its actors trade. Errors name each as `venues[i]`. See [Several Venues](../operations/live-strategies.md#several-venues). |
+| `onchain_blocks` | no | Which blocks on-chain feeds follow: `finalized` (the default) or `proposed`, on the live stream's proposed channel. See [Proposed Channel](market-data-spec/onchain-engine.md#proposed-channel). |
 | `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
 | `max_feed_silence_seconds` | no | Instrument-to-seconds map: how long a feed may go without an envelope before the live runtime marks it stale, for feeds that should not use the default of 30 s (90 s for an on-chain feed). Each instrument must be one of the strategy's feeds, and each limit positive. See [Silent Feeds](../architecture/feed-validity.md#silent-feeds). |
 
@@ -119,7 +121,7 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   `PERPL_API_KEY`), `api_secret_env` (default `PERPL_API_SECRET`), and
   `network` (`mainnet` or `testnet`); see
   [Perpl Live](../venues/order-entry/perpl.md#forwarded-order-entry).
-- `Crystal`, `HelloTrade`: their own fields.
+- `Crystal`, `HelloTrade`, `Hyperliquid`: their own fields.
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
   `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see
   [Lighter Live](../venues/order-entry/lighter.md).
@@ -144,6 +146,7 @@ See [Running Live Strategies](../operations/live-strategies.md) for each venue.
 | `samplers` | no | Samplers that decide when a sample is written, such as `BookSampler`, `TradeSampler`, `ClockSampler`, `EOPSignalSampler`, `ImpulseSampler`, and `EndSampler`. |
 | `lookaheads` | no | Lookahead columns: a signal's value at a later time, added to each sample. |
 | `feeds` | no | Feed instruments. Python helpers infer these from Signals, samplers, and lookaheads. |
+| `feed_settings` | no | Instrument-to-settings map, as in the strategy config. |
 | `init_ts` | no | Warmup start timestamp. Market data before `start_ts` updates Signals but does not write rows. |
 | `start_ts` | no | Sampling start timestamp. |
 | `end_ts` | no | Sampling end timestamp. |
@@ -225,7 +228,7 @@ Top-level simulation fields:
 | `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
-| `output` | yes for single-case specs | Output paths for single-case specs. |
+| `output` | no | Output paths for single-case specs. |
 
 A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`), where its segments carry it.
 

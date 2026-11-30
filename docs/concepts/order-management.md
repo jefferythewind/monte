@@ -14,8 +14,8 @@
   venue answers, no other cancel or modify is sent for that order. On
   Hyperliquid a modify's new order can be modified again before the answer.
 - **A pending submit can be canceled only where the venue cancels by our
-  ID** (Crystal, HelloTrade, Hyperliquid). On Kuru, KURU2, and Perpl an order
-  waits for its ack before it can be canceled.
+  ID** (Crystal, HelloTrade, Hyperliquid, Lighter). On Kuru, KURU2, and Perpl
+  an order waits for its ack before it can be canceled.
 - **A modify is a cancel plus a new order,** sent as one request, and only on
   a venue with a native modify (Crystal, Perpl, Hyperliquid), or on KURU2 for
   a post-only Quoter (one in-place replace). Strategy validation, live and in
@@ -162,11 +162,12 @@ cancels:
 - Kuru, KURU2, and Perpl cancel by venue order ID, which only the ack
   provides. Their Actors see `can_cancel_pending_submit = false`, leave pending
   orders alone, and reconsider once the ack arrives.
-- Crystal, HelloTrade, and Hyperliquid name each order by an ID assigned
-  before sending it (the Crystal cloid, the HelloTrade trader order ID, the
-  Hyperliquid cloid), so they cancel by internal order ID and can cancel an
-  order before the ack. HelloTrade and Hyperliquid hold such a cancel until
-  the ack, so it cannot reach the exchange before the order.
+- Crystal, HelloTrade, Hyperliquid, and Lighter name each order by an ID
+  assigned before sending it (the Crystal cloid, the HelloTrade trader order
+  ID, the Hyperliquid cloid, the Lighter client order index), so they cancel
+  by internal order ID and can cancel an order before the ack. HelloTrade
+  and Hyperliquid hold such a cancel until the ack, so it cannot reach the
+  exchange before the order.
 - The venue capability table (`algo_mm_core::venue_capabilities`,
   `client_order_ids`: whether orders are named by an ID assigned before
   sending) holds these rules, and
@@ -212,7 +213,7 @@ requote stacks another order.
 | Perpl | One `Change` request. The new order keeps the parent's exchange order ID and takes it over when the change executes, as on Crystal. |
 | KURU2 | Post-only Quoter only: one `replaceBySlotPacked` transaction that cancels the parent and rests the new order in its slot. If the parent already left the book, its cancel is answered as already filled (it waits in `PendingFill` for its fill) and the new order still rests. If the new order would cross, the parent is still cancelled and nothing rests. Not post-only: rejected at startup, since the cancel and submit would go out as separate transactions. |
 | Hyperliquid | One `batchModify` by cloid; the new order takes its own cloid and a new `oid`. A post-only new order that would cross is refused after the old order is cancelled. See [Hyperliquid Live](../venues/order-entry/hyperliquid.md#orders). |
-| Kuru, HelloTrade | No native modify: rejected by strategy validation, live and in simulation. |
+| Kuru, HelloTrade, Lighter | No native modify: rejected by strategy validation, live and in simulation. |
 | Shadow | Local cancel and submit acknowledgements. |
 
 A venue with a native modify reports the outcome as one event per order
@@ -280,13 +281,14 @@ four kinds:
 | --- | --- | --- |
 | Local check | Refused before anything was sent. The same order fails the same way every time. | `InvalidPrice`, `InvalidSize`, `BelowMinimumValue`, `InvalidOrder` |
 | Expected | What a moving market does to orders. Routine, though a long run of them means the venue or our view of it is wrong. | `PostOnlyWouldCross`, `OrderAlreadyFilled`, `OrderNotLive`, `ReplacedOrderGone`, `BatchRolledBack`, `NoFreeSlot` |
-| Unexpected | The venue refused for another reason. | `Reverted`, `VenueError` |
+| Unexpected | The venue refused for another reason. | `Reverted`, `RateLimited`, `VenueError` |
 | Unknown outcome | Not known to have reached the venue. | `NotSent` |
 
 ### Submit rejects
 
 A submit reject, including the new order of a failed modify, goes through
-four rules at once, in simulation and live:
+four rules at once, in simulation and live (all but `RateLimited`; see
+below):
 
 | Rule | Effect | Counts | Reset by |
 | --- | --- | --- | --- |
@@ -314,6 +316,9 @@ How the rules relate:
 - **`ReplacedOrderGone`**, the new order of a modify whose parent had already
   left the book, holds nothing back: nothing was wrong with the order. It
   still counts toward the run of expected rejects.
+- **`RateLimited`** counts toward none of the rules: the strategy's
+  [rate-limit backoff](../architecture/prod-strategy-architecture.md#rate-limits)
+  mutes the venue's submits instead.
 - **A stop sets the mode to `Stopped`.** The strategy cancels its orders and
   sends no new ones; the process keeps running until an operator sets a mode.
 
@@ -327,12 +332,13 @@ never succeeds. A dropped connection resolves within a few attempts.
 ### Cancel rejects
 
 Cancel rejects follow a per-order rule, live only, which does not use kinds
-apart from two reasons it treats specially:
+apart from three reasons it treats specially:
 
 | Cancel reject | Effect |
 | --- | --- |
 | Any reason not below | Counts for that order: 3 start a graceful shutdown, 6 stop the process at once. The count clears when the order's cancel is accepted, it expires, or it is rejected. |
 | `BatchRolledBack`: rolled back with its batch, including a failed modify's parent | Not counted. The order rests untouched and is cancelled on its own (below). |
+| `RateLimited` | Not counted; the [rate-limit backoff](../architecture/prod-strategy-architecture.md#rate-limits) delays the venue's cancels. |
 | `OrderAlreadyFilled` | Not counted. The order waits in `PendingFill` for its fill; if the fill has not arrived 60 s later, a graceful shutdown. |
 
 After a reverted Kuru cancel-and-submit batch, the order whose cancel rolled

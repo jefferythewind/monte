@@ -17,7 +17,9 @@
   The viewer subscribes only to instruments with open ladders.
 - **It keeps only what it saw live,** the last 2000 log lines per strategy.
   The strategy log file is the complete record of a run.
-- **A strategy that stops publishing stays listed,** as Stale, then Offline.
+- **A strategy that stops publishing stays listed,** as Stale, then Offline,
+  under the strategy table's **All** view; the default **Online** view hides
+  it.
 
 Changing the viewer or its UI: [LiveViewer Development](development.md). The
 live stream itself (transport, subjects, envelope):
@@ -125,6 +127,12 @@ beside the ladders.
   toggles.
 - A strategy publishing fresh telemetry shows as Online; one that stops stays
   listed as Stale, then Offline.
+- A view toggle picks the rows: **All**, **Online** (the default: online
+  telemetry only), or **Running** (online and not in `Stopped` mode). A
+  searchable **Instrument** menu narrows them further, with Select All,
+  Deselect All, and Only as in the market picker; **Reset** restores both.
+  Both are kept in the URL, as `strats` (left out for **Online**) and
+  repeated `instrument` parameters.
 
 ### Δ Mid bps
 

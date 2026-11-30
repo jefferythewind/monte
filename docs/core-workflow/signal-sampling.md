@@ -157,7 +157,8 @@ Build specs with Python `SignalSamplingSpec`, exported from
 The Rust `signal_sampling` binary consumes the JSON it produces.
 
 - Arguments: `signals`, `output_signals`, `samplers`, `lookaheads`, `init_ts`,
-  `start_ts`, `end_ts`, `output_path` or `name`, `output_format`.
+  `start_ts`, `end_ts`, `output_path` or `name`, `output_format`,
+  `feed_settings`.
 - The time range is warmup start (`init_ts`), sampling start (`start_ts`),
   and sampling end (`end_ts`). During warmup, Signals receive data but no
   rows are written.

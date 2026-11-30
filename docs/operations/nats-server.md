@@ -3,9 +3,10 @@
 - **One NATS server carries the live stream** on `127.0.0.1:4222`:
   recorders publish to it, and strategy processes and LiveViewer subscribe.
   Its config is `/etc/nats-server.conf`.
-- **Two settings beyond the package's defaults:** a monitoring endpoint on
-  `127.0.0.1:8222`, and `GOMAXPROCS=2` in a systemd drop-in. The deployment
-  helper writes both on a new host. On a host whose config was edited, add
+- **Three settings beyond the package's defaults:** a monitoring endpoint on
+  `127.0.0.1:8222`, `max_payload: 8MB` (the package default is 1 MB), and
+  `GOMAXPROCS=2` in a systemd drop-in. The deployment helper writes all three
+  on a new host. On a host whose config was edited, add
   the endpoint by hand.
 - **`GOMAXPROCS=2` cuts delivery tails when recorders publish bursts.** The
   server holds a subscriber's outbound data while any publisher is still

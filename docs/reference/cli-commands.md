@@ -147,7 +147,7 @@ Outputs (each CSV only when the spec's `output` gives its path):
   fair value validity.
 - stdout JSON: single-case runs have top-level `pnl`, `closed_usd`, and
   `instr_stats`; batch runs have a top-level `strategies` map keyed by case
-  name.
+  name. An `output` `summary_json` path also writes it to a file.
 
 The Python `StrategySimulation` and `StrategySimulationBatch` helpers are
 usually better for building configs; see
@@ -182,7 +182,7 @@ Focus around a fill:
 ```sh
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
   kuru_monusdc_20260628 \
-  --around-fill 55 \
+  --around-fill 57 \
   --before 1s \
   --after 250ms \
   --port 8765
@@ -213,7 +213,7 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
 ```
 
 `--type` can be repeated or comma-separated: `trade`, `trades`, `bbo`,
-`bbo_quantity`, `bbo_price`, `all`, and others. Omitted, it prints all matching
+`bbo_quantity`, `bbo_price`, or `all`. Omitted, it prints all matching
 updates.
 
 ## Market Data Maintenance

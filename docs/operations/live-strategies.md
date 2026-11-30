@@ -316,8 +316,8 @@ finds:
   cancels have looked, placing an order nothing knows of. Reconcile it first.
 
 A graceful shutdown cancels every open order. Where the venue has a
-cancel-all (`cancel_all` in `crates/core/src/venue_capabilities.rs`, today only
-HelloTrade), it sends that once per instrument instead of a cancel per order,
+cancel-all (`cancel_all` in `crates/core/src/venue_capabilities.rs`, today
+HelloTrade and Lighter), it sends that once per instrument instead of a cancel per order,
 so it also takes an order the strategy does not know of. Each order still ends
 with its own report.
 

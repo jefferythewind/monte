@@ -212,8 +212,8 @@ window, emit:
   BBO, and spread, midpoint-jump, and top-level quantity distributions.
 - **Determinism**: whether a second replay gives the same counts and
   summaries.
-- **Reproduction hints**: `feed_replay` command, market-data root, config
-  path, instrument, date, and timestamp range for each representative failure.
+- **Reproduction hints**: `feed_replay` command, market-data root,
+  instrument, date, and timestamp range for each representative failure.
 
 Hard failures block accepting the feed; warnings need an explanation in the
 feed review.

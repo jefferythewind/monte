@@ -197,6 +197,7 @@ Signals that depend on other signals declare signal dependencies:
 
 - `Cond`
 - `Accumulator`
+- `Aggregate`
 - `Hold`
 - `PreviousPacket`
 - `Expression`

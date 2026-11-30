@@ -106,7 +106,7 @@ WantedBy=multi-user.target
 - Keep `TimeoutStopSec` well above the venue's shutdown grace, or systemd
   kills the strategy process mid-cancel and leaves orders on the book. Grace is 5s on
   KURU2 and `shutdown_grace_secs` elsewhere (default 30s on Crystal and Perpl,
-  10s on HelloTrade and Hyperliquid; see [Order Entry](../venues/order-entry/README.md)).
+  10s on HelloTrade, Hyperliquid, and Lighter; see [Order Entry](../venues/order-entry/README.md)).
   `60` covers every default; raise it with `shutdown_grace_secs`.
 - `Restart=no`: a strategy that exits stays down until an operator looks at
   why, rather than restarting into the same failure with orders at stake.

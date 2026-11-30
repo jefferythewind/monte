@@ -180,8 +180,8 @@ types:
 | `NormalPaused`, `ReducePositionPaused`, `NormalOutsideTradingHours`, `ReducePositionOutsideTradingHours`, `Stopped` | Send no new orders; resting orders are canceled. |
 
 A reducing order is sized by the venue's size rules for the instrument
-(`OrderSizeRules`), which live trading reads from the venue at startup (KURU2
-and Perpl; Hyperliquid only its minimum value; Crystal and HelloTrade set none
+(`OrderSizeRules`), which live trading reads from the venue at startup (KURU2,
+Lighter, and Perpl; Hyperliquid only its minimum value; Crystal and HelloTrade set none
 yet) and a simulation from the recording, the simulation spec's overrides,
 and, for a Hyperliquid main-dex perp, the 10 USDC minimum live order entry
 applies. `min(quantity, abs(position))` goes

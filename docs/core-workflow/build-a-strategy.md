@@ -40,8 +40,7 @@ Concepts: [Strategies](../concepts/strategies/README.md),
 4. Run live with the same Signal graph.
 
 Signals define fair value; Actors consume it. A Strategy config bundles the
-Signals, Actors, starting position and risk parameters, and PnL monitor
-parameters.
+Signals, Actors, risk parameters, and PnL monitor parameters.
 
 ## Configure Actors and Strategy
 

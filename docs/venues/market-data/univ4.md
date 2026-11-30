@@ -254,7 +254,7 @@ The engine: [On-chain Recording Engine](../../reference/market-data-spec/onchain
   as `algo-mm-recorder-univ4.service` from a `recorders` entry in the
   production services config.
 - **Code**: `crates/market_data/src/univ4/` holds what v4 differs in: its
-  events, its archive rows, its storage reads and pool-key lookup, and its
+  events, its archive rows, its storage reads, and its
   `ClmmProtocol` (`protocol.rs`). Recording (`clmm::venue`, `clmm::run`),
   replay (`clmm::replay`), the tick math, pool state, and drawn book are
   shared with [UNIV3](univ3.md) in `crates/market_data/src/clmm/`; the curve

@@ -82,6 +82,7 @@ build_signal_viewer(
     "2026-06-30 01:05:00Z",
     init_time="2026-06-30 01:00:00Z",
     source_from_cloud=True,
+    colo="fal",
 )
 ```
 
@@ -98,7 +99,7 @@ Options:
 | `fills_csv` | Overlay a simulation's fills: a `fills.csv`, or a `responses.csv` with `fill` rows. Once `responses_csv` or `fills_csv` is given, only the files given are read, so a stale CSV beside `actions_csv` is never picked up. |
 | `source_from_cloud=True` | Fetch the required partitions from object storage first, using the same manifest and rclone-backed fetch path as the historical research tooling. |
 | `remote` | rclone remote, for example `hetzner:team-market-data`. Defaults to `MARKET_DATA_RCLONE_REMOTE`, else a temporary rclone S3 config built from `MARKET_DATA_S3_*`. |
-| `colo` | Whose recordings to read: `fal` or `tok`. Required with `source_from_cloud`. Without `market_data_root`, reads `/data/market_data/{colo}`. |
+| `colo` | Whose recordings to read, such as `fal`. Required with `source_from_cloud`. Without `market_data_root`, reads `/data/market_data/{colo}`. |
 | `catalog_root` | Local cache for fetched partition manifests. Defaults to `MARKET_DATA_CATALOG_ROOT`, else the colo's tree beside the market data's: `/data/algo-mm-catalog/{colo}` for `/data/market_data/{colo}`. |
 | `open_browser=False` | Print the URL without opening a browser. |
 | `block=False` | Return a `SignalViewerServer` instead of blocking. |
@@ -172,7 +173,7 @@ start stays the `init` time so stateful Signals warm up first:
 
 ```sh
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py kuru_monusdc_20260628 \
-  --around-fill 50 --before 1s --after 250ms --port 8765
+  --around-fill 51 --before 1s --after 250ms --port 8765
 ```
 
 The viewer reads the simulation `actions.csv`, `responses.csv`, and
