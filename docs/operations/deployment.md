@@ -81,9 +81,10 @@ laptop or a sandbox, configured as in
    [Colos](../architecture/segment-index.md#colos).
 
 4. **Write the host config.** Each host gets its own folder,
-   `deploy/hosts/<host>/`, named however you refer to the host, such as
-   `prod-fal`. Start from the example's
-   `deploy/hosts/prod-fal/production-host.json` and set:
+   `deploy/hosts/<alias>/`. The alias is `<colo><n>`, numbered from 0 within
+   the colo, such as `fal0`; the helpers name the host by it in their plans,
+   and it makes a good SSH alias. Start from the example's
+   `deploy/hosts/fal0/production-host.json` and set:
    - `host`, `ssh_user`, `ssh_port`: how to reach the server.
    - `repo_url` and `branch`: what the host checks out. For a public
      checkout, use the HTTPS URL and remove `git_ssh_command`. A private
@@ -99,7 +100,7 @@ laptop or a sandbox, configured as in
    documentation address, `your-org` repo URL, or `.example` rclone config.
 
 5. **Write the services config.** Start from the example's
-   `deploy/hosts/prod-fal/production-services.json` and set:
+   `deploy/hosts/fal0/production-services.json` and set:
    - `colo`: the colo this host is in, from `deploy/colos.csv`. The host
      records into `/data/market_data/{colo}` and uploads under
      `{colo}/market-data/v1/`.
@@ -203,7 +204,7 @@ owned by `algo`, with binaries in `target/release`, market data under
 `/data/market_data`, and the rclone config at `/etc/algo-mm/rclone.conf`.
 
 Give it a folder in the control repo like any host, starting from the
-example's `deploy/hosts/research/research-host.json`, and set `host`,
+example's `deploy/hosts/fal1/research-host.json`, and set `host`,
 `repo_url`, and `local_rclone_config_path` (your real `rclone.conf`,
 relative to the host's folder).
 The helper refuses a host config that still has an example's documentation
@@ -217,8 +218,8 @@ group, and data paths, so pass any prod host's services config.
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/hosts.py \
-  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/research/research-host.json" \
-  --services-config "$ALGO_CONTROL_REPO/deploy/hosts/prod-fal/production-services.json"
+  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
+  --services-config "$ALGO_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
 ```
 
 Rebuild it like a prod host; see [Pull and rebuild](#pull-and-rebuild).
@@ -279,10 +280,10 @@ services. With a single host, keep rebuilding in place as above.
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/ship-release.py \
-  --build-host-config "$ALGO_CONTROL_REPO/deploy/hosts/research/research-host.json" \
-  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/prod-fal/production-host.json" \
-  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/prod-tok/production-host.json" \
-  --services-config "$ALGO_CONTROL_REPO/deploy/hosts/prod-fal/production-services.json"
+  --build-host-config "$ALGO_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
+  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/fal0/production-host.json" \
+  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/tok0/production-host.json" \
+  --services-config "$ALGO_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
 ```
 
 It prints the plan; add `--execute` to run it, with the configs committed in

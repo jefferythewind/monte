@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 from dataclasses import dataclass
 import ipaddress
 import json
@@ -67,11 +68,23 @@ class HostDeployConfig:
     # research host that runs it fetches each day from object storage.
     market_stats_job: bool | None = None
     package_names: tuple[str, ...] = DEFAULT_PACKAGES
+    # The host's alias: the name of its folder in the control repo
+    # (`deploy/hosts/<name>/`), such as `fal0`. Unset for a config not read
+    # from a file.
+    name: str | None = None
 
     @classmethod
     def from_file(cls, path: str | Path) -> "HostDeployConfig":
+        folder = Path(path).resolve().parent
         with Path(path).open(encoding="utf-8") as handle:
-            return cls.from_dict(json.load(handle), base_dir=Path(path).resolve().parent)
+            config = cls.from_dict(json.load(handle), base_dir=folder)
+        return dataclasses.replace(config, name=folder.name)
+
+    @property
+    def label(self) -> str:
+        """The host as plans name it: its alias and address, such as
+        `fal0 (203.0.113.10)`, or the address alone without an alias."""
+        return f"{self.name} ({self.host})" if self.name else self.host
 
     @classmethod
     def from_dict(
@@ -495,12 +508,21 @@ def main(argv: list[str] | None = None) -> int:
         results = execute_host_deploy_plan(plan)
         print(
             json.dumps(
-                {"completed_actions": len(results), "control_repo_commit": control.commit},
+                {
+                    "host": host_config.label,
+                    "completed_actions": len(results),
+                    "control_repo_commit": control.commit,
+                },
                 indent=2,
             )
         )
         return 0
-    print(json.dumps({**plan.to_dict(), "control_repo": control.to_dict()}, indent=2))
+    print(
+        json.dumps(
+            {"host": host_config.label, **plan.to_dict(), "control_repo": control.to_dict()},
+            indent=2,
+        )
+    )
     return 0
 
 

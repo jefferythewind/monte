@@ -12,8 +12,8 @@ class ResearchDeployFilesTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
-        self.host = self.touch("deploy/hosts/research/research-host.json")
-        self.services = self.touch("deploy/hosts/prod/production-services.json")
+        self.host = self.touch("deploy/hosts/fal1/research-host.json")
+        self.services = self.touch("deploy/hosts/fal0/production-services.json")
 
     def touch(self, relative: str) -> Path:
         path = self.root / relative
@@ -24,8 +24,8 @@ class ResearchDeployFilesTests(unittest.TestCase):
     def test_resolves_relative_paths_against_the_control_repo(self) -> None:
         env = {
             "ALGO_CONTROL_REPO": str(self.root),
-            "ALGO_RESEARCH_TARGET_HOST_CONFIG": "deploy/hosts/research/research-host.json",
-            "ALGO_RESEARCH_SERVICES_CONFIG": "deploy/hosts/prod/production-services.json",
+            "ALGO_RESEARCH_TARGET_HOST_CONFIG": "deploy/hosts/fal1/research-host.json",
+            "ALGO_RESEARCH_SERVICES_CONFIG": "deploy/hosts/fal0/production-services.json",
         }
         self.assertEqual(research_deploy_files(env), (self.host, self.services))
 
@@ -38,7 +38,7 @@ class ResearchDeployFilesTests(unittest.TestCase):
 
     def test_a_relative_path_needs_the_control_repo(self) -> None:
         env = {
-            "ALGO_RESEARCH_TARGET_HOST_CONFIG": "deploy/hosts/research/research-host.json",
+            "ALGO_RESEARCH_TARGET_HOST_CONFIG": "deploy/hosts/fal1/research-host.json",
             "ALGO_RESEARCH_SERVICES_CONFIG": str(self.services),
         }
         with self.assertRaisesRegex(ValueError, "ALGO_CONTROL_REPO is not set"):
@@ -54,8 +54,8 @@ class ResearchDeployFilesTests(unittest.TestCase):
     def test_refuses_a_variable_naming_a_missing_file(self) -> None:
         env = {
             "ALGO_CONTROL_REPO": str(self.root),
-            "ALGO_RESEARCH_TARGET_HOST_CONFIG": "deploy/hosts/research/research-host.json",
-            "ALGO_RESEARCH_SERVICES_CONFIG": "deploy/hosts/research/production-services.json",
+            "ALGO_RESEARCH_TARGET_HOST_CONFIG": "deploy/hosts/fal1/research-host.json",
+            "ALGO_RESEARCH_SERVICES_CONFIG": "deploy/hosts/fal1/production-services.json",
         }
         with self.assertRaisesRegex(FileNotFoundError, "ALGO_RESEARCH_SERVICES_CONFIG names"):
             research_deploy_files(env)

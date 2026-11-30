@@ -30,8 +30,14 @@ prod/
     research/                    optional
 ```
 
-- Name each host's folder however you refer to the host (`prod-fal`,
-  `research`). The example configs use documentation addresses
+- **A host's folder name is its alias**: `<colo><n>`, numbered from 0 within
+  the colo, such as `fal0`, `fal1`, `tok0`. The helpers name hosts by it in
+  their plans (`install release binaries on tok0 (203.0.113.12)`), and it is
+  a good SSH alias too. The file name says the host's role:
+  `production-host.json` for a prod host, `research-host.json` for a
+  research host. Keep `host` an address, so any control host can reach it
+  without your SSH config.
+- The example configs use documentation addresses
   (`203.0.113.x`), a `your-org` repo URL, and `rclone.conf.example`; the
   deployment helper refuses a host config that still has any of them.
 - Paths inside a host config, such as `local_rclone_config_path`, are relative
@@ -136,8 +142,8 @@ to send jobs to from two variables; relative paths are in this repo. A
 research host has no services config, so use a prod host's:
 
 ```sh
-export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/research/research-host.json
-export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/prod-fal/production-services.json
+export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/fal1/research-host.json
+export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/fal0/production-services.json
 ```
 
 ## Keeping Up With algo-trading
@@ -152,7 +158,7 @@ export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/prod-fal/production-services.j
 ## Commit Messages
 
 - Start with what the change is about, then a dash: `strategy 7 - narrow
-  edge to 6 bps`, `prod-fal - record SOL on OKX`, `colos - add nyc`. PR
+  edge to 6 bps`, `fal0 - record SOL on OKX`, `colos - add nyc`. PR
   titles follow the same form.
 - Say in the body what a deploy of the change does: which recorders restart,
   which instruments start or stop recording, which strategy restarts.

@@ -304,7 +304,7 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertTrue(any(error.startswith("market_stats_job.colo:") for error in errors), errors)
 
     def test_validate_deployment_accepts_checked_in_writer_configs(self) -> None:
-        config = DeploymentConfig.from_file("control-repo-example/deploy/hosts/prod-fal/production-services.json")
+        config = DeploymentConfig.from_file("control-repo-example/deploy/hosts/fal0/production-services.json")
 
         errors = validate_deployment(config, repo_root=".")
 

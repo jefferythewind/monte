@@ -51,7 +51,7 @@ def _control_repo(root: Path, *, host: dict | None = None) -> tuple[Path, Path]:
     return the host config and services config paths."""
     (root / "deploy").mkdir()
     (root / "deploy" / "colos.csv").write_text(EXAMPLE_COLOS.read_text(), encoding="utf-8")
-    folder = root / "deploy" / "hosts" / "prod"
+    folder = root / "deploy" / "hosts" / "fal0"
     folder.mkdir(parents=True)
     host_path = folder / "production-host.json"
     services_path = folder / "production-services.json"
@@ -379,9 +379,9 @@ class DeploymentHostsTests(unittest.TestCase):
                 }
             ),
             services_config=DeploymentConfig.from_file(
-                REPO_ROOT / "control-repo-example/deploy/hosts/prod-fal/production-services.json"
+                REPO_ROOT / "control-repo-example/deploy/hosts/fal0/production-services.json"
             ),
-            services_config_path=str(REPO_ROOT / "control-repo-example/deploy/hosts/prod-fal/production-services.json"),
+            services_config_path=str(REPO_ROOT / "control-repo-example/deploy/hosts/fal0/production-services.json"),
             **kwargs,
         )
 
@@ -784,9 +784,9 @@ class DeploymentHostsTests(unittest.TestCase):
         )
 
     def test_research_host_example_installs_no_services(self) -> None:
-        host = HostDeployConfig.from_file(REPO_ROOT / "control-repo-example/deploy/hosts/research/research-host.json")
+        host = HostDeployConfig.from_file(REPO_ROOT / "control-repo-example/deploy/hosts/fal1/research-host.json")
         services = DeploymentConfig.from_file(
-            REPO_ROOT / "control-repo-example/deploy/hosts/prod-fal/production-services.json"
+            REPO_ROOT / "control-repo-example/deploy/hosts/fal0/production-services.json"
         )
 
         plan = build_host_deploy_plan(
@@ -928,7 +928,7 @@ class DeploymentHostsTests(unittest.TestCase):
         host_configs = sorted(EXAMPLE.glob("deploy/hosts/*/*-host.json"))
         self.assertEqual(
             [path.relative_to(EXAMPLE).as_posix() for path in host_configs],
-            ["deploy/hosts/prod-fal/production-host.json", "deploy/hosts/research/research-host.json"],
+            ["deploy/hosts/fal0/production-host.json", "deploy/hosts/fal1/research-host.json"],
         )
         for host_config in host_configs:
             with self.subTest(host_config=host_config.name), patch.dict(
@@ -941,7 +941,7 @@ class DeploymentHostsTests(unittest.TestCase):
                             "--host-config",
                             str(host_config),
                             "--services-config",
-                            str(EXAMPLE / "deploy/hosts/prod-fal/production-services.json"),
+                            str(EXAMPLE / "deploy/hosts/fal0/production-services.json"),
                         ]
                     )
                 message = stderr.getvalue()
@@ -949,6 +949,16 @@ class DeploymentHostsTests(unittest.TestCase):
                 self.assertIn("host (203.0.113.", message)
                 self.assertIn("repo_url (git@github.com:your-org/", message)
                 self.assertIn("local_rclone_config_path (", message)
+
+    def test_a_host_config_file_takes_its_folder_as_the_hosts_alias(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "deploy" / "hosts" / "tok0" / "production-host.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"host": "198.51.100.7"}), encoding="utf-8")
+            config = HostDeployConfig.from_file(path)
+        self.assertEqual((config.name, config.label), ("tok0", "tok0 (198.51.100.7)"))
+        # Without a folder there is no alias, and plans name the address.
+        self.assertEqual(HostDeployConfig.from_dict({"host": "198.51.100.7"}).label, "198.51.100.7")
 
     def test_host_config_placeholders_accepts_real_values(self) -> None:
         host = HostDeployConfig.from_dict(
@@ -981,6 +991,8 @@ class DeploymentHostsTests(unittest.TestCase):
             # The plan names the control repo commit its configs come from.
             self.assertEqual(payload["control_repo"]["commit"], _git(Path(tmp), "rev-parse", "HEAD").strip())
             self.assertEqual(payload["control_repo"]["uncommitted"], [])
+            # The plan names the host by its folder in the control repo.
+            self.assertEqual(payload["host"], "fal0 (host.example.com)")
 
     def _cli_error(self, argv: list[str]) -> str:
         stderr = io.StringIO()

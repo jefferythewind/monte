@@ -62,7 +62,7 @@ def build_release_ship_plan(
     actions = [
         _ssh_action(
             build_host,
-            "build and stage release binaries",
+            f"build and stage release binaries on {build_host.label}",
             _build_release_command(
                 services_config,
                 build_repo,
@@ -80,7 +80,7 @@ def build_release_ship_plan(
         ),
         HostDeployAction(
             kind="download",
-            description="download release bundle",
+            description=f"download release bundle from {build_host.label}",
             argv=tuple(
                 _scp_argv(
                     build_host,
@@ -99,28 +99,28 @@ def build_release_ship_plan(
         cleanup.append(
             _ssh_action(
                 host,
-                f"remove private staging directory on {host.host}",
+                f"remove private staging directory on {host.label}",
                 f"rm -rf {shlex.quote(stage.remote_dir)}",
             )
         )
         actions.append(
             _ssh_action(
                 host,
-                f"create private staging directory on {host.host}",
+                f"create private staging directory on {host.label}",
                 create_remote_dir_command(stage),
             )
         )
         actions.append(
             HostDeployAction(
                 kind="upload",
-                description=f"upload release bundle to {host.host}",
+                description=f"upload release bundle to {host.label}",
                 argv=tuple(_scp_argv(host, local_bundle, f"{host.ssh_target}:{upload}")),
             )
         )
         actions.append(
             _ssh_action(
                 host,
-                f"install release binaries on {host.host}",
+                f"install release binaries on {host.label}",
                 _install_bundle_command(host, services_config, stage),
             )
         )

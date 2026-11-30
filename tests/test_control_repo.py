@@ -27,8 +27,8 @@ class ControlRepoTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
         self.env = {"ALGO_CONTROL_REPO": str(self.root)}
-        self.host = self.root / "deploy/hosts/prod/production-host.json"
-        self.services = self.root / "deploy/hosts/prod/production-services.json"
+        self.host = self.root / "deploy/hosts/fal0/production-host.json"
+        self.services = self.root / "deploy/hosts/fal0/production-services.json"
         self.host.parent.mkdir(parents=True)
         self.host.write_text("{}", encoding="utf-8")
         self.services.write_text("{}", encoding="utf-8")
@@ -58,7 +58,7 @@ class ControlRepoTests(unittest.TestCase):
         self.assertEqual((clean.commit, clean.uncommitted, clean.refusal()), (head, (), None))
 
         self.services.write_text('{"colo": "fal"}', encoding="utf-8")
-        (self.root / "deploy/hosts/prod/notes.md").write_text("x", encoding="utf-8")
+        (self.root / "deploy/hosts/fal0/notes.md").write_text("x", encoding="utf-8")
         dirty = control_repo_state(self.root, [self.host, self.services])
         self.assertEqual(len(dirty.uncommitted), 1)
         self.assertIn("production-services.json", dirty.uncommitted[0])

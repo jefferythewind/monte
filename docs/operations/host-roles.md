@@ -213,8 +213,8 @@ whose `AGENTS.md` has the rules for changing it.
 deploy/
   colos.csv
   rclone.conf                   git-ignored: each control host's own copy
-  hosts/prod-fal/production-host.json, production-services.json
-  hosts/research/research-host.json
+  hosts/fal0/production-host.json, production-services.json
+  hosts/fal1/research-host.json
 prod/
   index.json
   strategies/NNNNN_<name>/strategy.json, runtime.json, changelog.md
@@ -223,6 +223,14 @@ prod/
 Everything there is committed except secrets (`rclone.conf`,
 `secrets.env`, keys), so every deploy and every strategy change has a
 commit.
+
+Each host's folder name is its alias: `<colo><n>`, numbered from 0 within
+the colo, such as `fal0` and `fal1` in Falkenstein and `tok0` in Tokyo. The
+deployment helpers name hosts by it in their plans (`install release
+binaries on tok0 (203.0.113.12)`), and it makes a good SSH alias. The
+config's `host` stays an address, so any control host reaches it without
+your SSH config. The file name says the role: `production-host.json` or
+`research-host.json`.
 
 ### Setting one up
 
@@ -244,8 +252,8 @@ host's:
 
 | Jobs run on | `ALGO_RESEARCH_TARGET_HOST_CONFIG` | `ALGO_RESEARCH_SERVICES_CONFIG` |
 | --- | --- | --- |
-| A research host | `deploy/hosts/research/research-host.json` | A prod host's, such as `deploy/hosts/prod-fal/production-services.json` |
-| A prod host, or a host that does both | `deploy/hosts/prod-fal/production-host.json` | `deploy/hosts/prod-fal/production-services.json` |
+| A research host | `deploy/hosts/fal1/research-host.json` | A prod host's, such as `deploy/hosts/fal0/production-services.json` |
+| A prod host, or a host that does both | `deploy/hosts/fal0/production-host.json` | `deploy/hosts/fal0/production-services.json` |
 
 - **Deploy only committed, pushed configs, after pulling.** A deploy
   installs the services config the control host's clone holds. The helpers
@@ -285,7 +293,7 @@ The usual path. The host replays with whatever its `target/release` holds.
    run `build-release.sh --pull` there as `algo`. A job replays the host's
    build, not your checkout.
 2. A job reads the research host's host config, such as
-   `deploy/hosts/research/research-host.json` in the control repo, and a
+   `deploy/hosts/fal1/research-host.json` in the control repo, and a
    services config for the data paths; the research host has none of its
    own, so use a prod host's. Scripts under `scripts/research/` and
    `examples/` read the two from `ALGO_RESEARCH_TARGET_HOST_CONFIG` and
@@ -293,8 +301,8 @@ The usual path. The host replays with whatever its `target/release` holds.
    [Control Hosts](#control-hosts):
 
    ```sh
-   export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/research/research-host.json
-   export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/prod-fal/production-services.json
+   export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/fal1/research-host.json
+   export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/fal0/production-services.json
    ```
 3. Build the spec in Python and send it:
 
@@ -349,7 +357,7 @@ control host that sends it. In your own checkout:
 | `PYTHONPATH` | `src` | Every Python entry point |
 | `SIGNAL_SAMPLING_ROOT` | A directory for outputs, if a spec has no `output_path` | `SignalSampling.run` |
 | `ALGO_CONTROL_REPO` | Your clone of the control repo, such as `~/git/algo-control` | `hosts.py`, `ship-release.py`, `services.py validate`, research scripts |
-| `ALGO_RESEARCH_TARGET_HOST_CONFIG` | The host config of the host to run jobs on, such as `deploy/hosts/research/research-host.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
+| `ALGO_RESEARCH_TARGET_HOST_CONFIG` | The host config of the host to run jobs on, such as `deploy/hosts/fal1/research-host.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
 | `ALGO_RESEARCH_SERVICES_CONFIG` | A services config, such as a prod host's `production-services.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
 
 - On a prod host, never point `ALGO_MM_CARGO_PROFILE=release` at

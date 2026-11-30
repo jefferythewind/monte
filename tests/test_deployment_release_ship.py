@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -62,7 +63,11 @@ class ReleaseShipPlanTests(unittest.TestCase):
             {"host": "build.example", "ssh_args": ["-o", "BatchMode=yes"], "rust_toolchain": "1.95.0"}
         )
         targets = [
-            HostDeployConfig.from_dict({"host": "prod-a.example", "ssh_port": 2222}),
+            # A config read from the control repo has its folder's alias.
+            dataclasses.replace(
+                HostDeployConfig.from_dict({"host": "prod-a.example", "ssh_port": 2222}),
+                name="fal0",
+            ),
             HostDeployConfig.from_dict(
                 {"host": "prod-b.example", "ssh_user": "ops", "branch": "release"}
             ),
@@ -79,11 +84,11 @@ class ReleaseShipPlanTests(unittest.TestCase):
         self.assertEqual(
             [(action.kind, action.description) for action in plan.actions],
             [
-                ("ssh", "build and stage release binaries"),
-                ("download", "download release bundle"),
-                ("ssh", "create private staging directory on prod-a.example"),
-                ("upload", "upload release bundle to prod-a.example"),
-                ("ssh", "install release binaries on prod-a.example"),
+                ("ssh", "build and stage release binaries on build.example"),
+                ("download", "download release bundle from build.example"),
+                ("ssh", "create private staging directory on fal0 (prod-a.example)"),
+                ("upload", "upload release bundle to fal0 (prod-a.example)"),
+                ("ssh", "install release binaries on fal0 (prod-a.example)"),
                 ("ssh", "create private staging directory on prod-b.example"),
                 ("upload", "upload release bundle to prod-b.example"),
                 ("ssh", "install release binaries on prod-b.example"),

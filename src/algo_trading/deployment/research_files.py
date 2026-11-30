@@ -6,7 +6,7 @@ from the control repo (`ALGO_CONTROL_REPO`), and a research host's folder
 there has no services config of its own, so the two are named separately:
 
 - `ALGO_RESEARCH_TARGET_HOST_CONFIG`: the host config of the host jobs run
-  on, such as `deploy/hosts/research/research-host.json`.
+  on, such as `deploy/hosts/fal1/research-host.json`.
 - `ALGO_RESEARCH_SERVICES_CONFIG`: a services config, such as
   `deploy/hosts/<prod host>/production-services.json`.
 
@@ -33,7 +33,7 @@ def research_deploy_files(env: Mapping[str, str] | None = None) -> tuple[Path, P
         raise ValueError(
             f"set {TARGET_HOST_CONFIG_ENV} and {SERVICES_CONFIG_ENV} to the host config of the "
             "host to run jobs on and a services config, such as "
-            "deploy/hosts/research/research-host.json and "
+            "deploy/hosts/fal1/research-host.json and "
             "deploy/hosts/<prod host>/production-services.json in the control repo"
         )
     paths = tuple(in_control_repo(value, env) for value in values)

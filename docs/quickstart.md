@@ -140,7 +140,7 @@ the prediction target, and the reference instruments the signals read:
 > Set up persistent market-data recording on prod for KURU2.MONUSDC,
 > COINBASE.MONUSD, KRAKEN.USDCUSD, BYBIT.MONUSDT, OKX.MONUSDT,
 > BINANCE.MONUSDTP, and OKX.MONUSDTP. List each one under its recorder's
-> `instruments` in my control repo's `deploy/hosts/prod-fal/production-services.json`. Write recordings to
+> `instruments` in my control repo's `deploy/hosts/fal0/production-services.json`. Write recordings to
 > `/data/market_data`. Configure the segment spool and the Postgres ingestion
 > timer, including the segment index tables. Verify that finalized segments
 > appear on disk and that their time ranges appear in Postgres. Show me the
@@ -152,7 +152,7 @@ the prediction target, and the reference instruments the signals read:
   a colo there: give it a row in `deploy/colos.csv`, ideally a three-letter
   abbreviation such as `fra`, then set that `colo` in the services config.
   See [Set Up a Host](operations/deployment.md#set-up-a-host).
-- Start from the example's `deploy/hosts/prod-fal/production-services.json`
+- Start from the example's `deploy/hosts/fal0/production-services.json`
   and select the recorders you need: `kuru2`, `coinbase`, `kraken`,
   `bybit-spot`, `okx-spot`, `binance-perp`, and `okx-perp`. Each recorder's
   `instruments` lists the instruments it records on this host; set them to the
