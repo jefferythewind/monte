@@ -72,9 +72,11 @@ pub(crate) enum RecordedMarket<D, M> {
 /// directory's names `instrument`, else its sidecar if one does. `None` when
 /// neither does. `stream_root` holds one market directory per market.
 ///
-/// A found market is remembered for the life of the process: a continuous
-/// replay asks once per window, and finding it reads a header from every
-/// market directory of the stream.
+/// The answer is remembered for the life of the process, found or not: a
+/// continuous replay asks once per window, and looking reads a header from
+/// every market directory of the stream. A venue that tries its categories in
+/// turn (Binance's `spot`, then `usdm`) misses in the first for every
+/// instrument of the second, so a miss is remembered too.
 pub(crate) fn recorded_market<D: DeserializeOwned, M: DeserializeOwned>(
     stream_root: &Path,
     instrument: &str,
@@ -84,12 +86,13 @@ pub(crate) fn recorded_market<D: DeserializeOwned, M: DeserializeOwned>(
     let found = match cached {
         Some(found) => found,
         None => {
-            let Some(found) = find_market(stream_root, instrument)? else {
-                return Ok(None);
-            };
+            let found = find_market(stream_root, instrument)?;
             found_markets().lock().unwrap().insert(key, found.clone());
             found
         }
+    };
+    let Some(found) = found else {
+        return Ok(None);
     };
     Ok(Some(match found {
         Found::Header { dir, raw } => {
@@ -148,7 +151,9 @@ enum Found {
     Sidecar { dir: String, raw: Vec<u8> },
 }
 
-type FoundMarkets = Mutex<HashMap<(PathBuf, String), Found>>;
+/// Each lookup's answer: where the market was found, or `None` for a stream
+/// that has no market naming the instrument.
+type FoundMarkets = Mutex<HashMap<(PathBuf, String), Option<Found>>>;
 
 fn found_markets() -> &'static FoundMarkets {
     static FOUND: OnceLock<FoundMarkets> = OnceLock::new();
@@ -178,29 +183,39 @@ fn header_naming(stream_root: &Path, instrument: &str) -> Option<(String, Vec<u8
 /// it keeps a market that is still recording visible to a replay of the
 /// segments already closed.
 fn newest_definition_json(dir: &Path) -> Option<Vec<u8>> {
-    let mut segments = Vec::new();
-    avro_files_under(dir, &mut segments);
-    segments.sort();
-    segments
-        .iter()
-        .rev()
-        .find_map(|path| header_definition(path))?
+    newest_header_under(dir)?
 }
 
-fn avro_files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+/// The header lookup of the newest readable segment under `dir`, newest by
+/// path: `None` when no segment is readable. Each directory's entries are
+/// visited newest name first and the walk stops at the first readable
+/// segment, so only the `YYYY/MM/DD` path down to the newest segment is
+/// listed, not the market's whole archive. Entry types come from the
+/// directory listing itself, so no entry is stat'ed.
+fn newest_header_under(dir: &Path) -> Option<Option<Vec<u8>>> {
     let Ok(entries) = fs::read_dir(dir) else {
-        return;
+        return None;
     };
-    for path in entries.flatten().map(|entry| entry.path()) {
-        if path.is_dir() {
-            avro_files_under(&path, out);
+    let mut entries: Vec<(PathBuf, bool)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let is_dir = entry.file_type().ok()?.is_dir();
+            Some((entry.path(), is_dir))
+        })
+        .collect();
+    entries.sort_by(|left, right| right.0.cmp(&left.0));
+    entries.into_iter().find_map(|(path, is_dir)| {
+        if is_dir {
+            newest_header_under(&path)
         } else if path
             .extension()
             .is_some_and(|extension| extension == "avro")
         {
-            out.push(path);
+            header_definition(&path)
+        } else {
+            None
         }
-    }
+    })
 }
 
 /// The market directory whose sidecar names `instrument`, and the sidecar's
@@ -372,6 +387,63 @@ mod tests {
             )]))
             .unwrap();
         writer.flush().unwrap();
+    }
+
+    #[test]
+    fn the_newest_segment_names_the_market_across_years_months_and_days() {
+        let root = scratch("newest_segment_lookup");
+        let dir = root.join("BTCUSDT");
+        // Older days name another definition; the newest path's wins, as
+        // when every segment was listed and sorted.
+        for (path, id) in [
+            ("2025/12/31/1_2.avro", 1),
+            ("2026/01/09/1_2.avro", 2),
+            ("2026/01/10/1_2.avro", 3),
+            ("2026/01/10/3_4.avro", 4),
+            ("2026/02/01/1_2.avro", 5),
+        ] {
+            write_segment(
+                &dir.join(path),
+                &json!({"instrument": "BINANCE.BTCUSDT", "id": id}),
+            );
+        }
+        fs::write(dir.join("2026/02/01/notes.txt"), b"not a segment").unwrap();
+        let (found_dir, found) =
+            recorded_market::<serde_json::Value, Entry>(&root, "BINANCE.BTCUSDT")
+                .unwrap()
+                .unwrap();
+        assert_eq!(found_dir, "BTCUSDT");
+        let RecordedMarket::Definition(definition) = found else {
+            panic!("a header names the market");
+        };
+        assert_eq!(definition["id"], 5);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stream_that_has_no_market_for_an_instrument_is_not_searched_again() {
+        let root = scratch("missed_market_lookup");
+        write_segment(
+            &root.join("ETHUSDT/2026/01/10/1_2.avro"),
+            &json!({"instrument": "BINANCE.ETHUSDT"}),
+        );
+        assert!(
+            recorded_market::<serde_json::Value, Entry>(&root, "BINANCE.BTCUSDT")
+                .unwrap()
+                .is_none()
+        );
+        // A venue that tries its categories in turn misses here on every
+        // window; the miss is remembered, so the stream is not read again.
+        write_segment(
+            &root.join("BTCUSDT/2026/01/10/1_2.avro"),
+            &json!({"instrument": "BINANCE.BTCUSDT"}),
+        );
+        assert!(
+            recorded_market::<serde_json::Value, Entry>(&root, "BINANCE.BTCUSDT")
+                .unwrap()
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
