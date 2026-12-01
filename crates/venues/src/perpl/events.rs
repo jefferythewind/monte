@@ -6,7 +6,7 @@
 
 use super::abi::{read_u64, read_u128};
 use super::{Result, error};
-use crate::evm::abi::{abi_words, event_topic_hex};
+use crate::evm::abi::{abi_words, event_topic_hex, word_to_u64, word_to_u128};
 use crate::evm::transport::ChainLog;
 use std::sync::OnceLock;
 
@@ -86,6 +86,14 @@ pub(crate) enum PerplEvent {
         order_type: u8,
         price: u128,
         lot: u128,
+    },
+    /// Starts the logs of a request whose order description holds a value
+    /// none of the fields above can, which no request this venue sends does:
+    /// another account's, unless `account_id` is this one. It ends the
+    /// previous request's logs like any request. `account_id` is None when
+    /// it does not fit either.
+    UnreadableRequest {
+        account_id: Option<u64>,
     },
     /// The request's order rests with `lot` left.
     Placed {
@@ -203,6 +211,49 @@ pub(crate) fn all_topics() -> Vec<String> {
         .collect()
 }
 
+/// A request log. Every field in it is the caller's order description,
+/// echoed before the exchange checks it, and submitting is permissionless:
+/// any account can log any `uint256` there, and a request the exchange then
+/// refuses is still mined. Failing on a value that does not fit would let any
+/// account stop this venue for the price of one transaction, so such a
+/// request is an [`PerplEvent::UnreadableRequest`] instead, as the Perpl
+/// recorder clamps these fields and the Perpl SDK saturates them.
+fn request<'a>(word: &impl Fn(usize) -> Result<&'a [u8]>) -> Result<PerplEvent> {
+    let fits = |index| word(index).map(word_to_u64);
+    let fits_u128 = |index| word(index).map(word_to_u128);
+    let account_id = fits(1)?;
+    Ok(
+        match (
+            fits(0)?,
+            account_id,
+            fits(2)?,
+            fits(3)?,
+            fits(4)?.and_then(|order_type| u8::try_from(order_type).ok()),
+            fits_u128(5)?,
+            fits_u128(6)?,
+        ) {
+            (
+                Some(perp_id),
+                Some(account_id),
+                Some(desc_id),
+                Some(order_id),
+                Some(order_type),
+                Some(price),
+                Some(lot),
+            ) => PerplEvent::Request {
+                perp_id,
+                account_id,
+                desc_id,
+                order_id,
+                order_type,
+                price,
+                lot,
+            },
+            _ => PerplEvent::UnreadableRequest { account_id },
+        },
+    )
+}
+
 /// Decode `log` if it is one of the exchange's order events; other logs,
 /// including position and balance updates, are `None`.
 pub(crate) fn decode(log: &ChainLog, exchange: &str) -> Result<Option<PerplEvent>> {
@@ -233,16 +284,7 @@ pub(crate) fn decode(log: &ChainLog, exchange: &str) -> Result<Option<PerplEvent
     let u64_at = |index| read_u64(word(index)?);
     let u128_at = |index| read_u128(word(index)?);
     Ok(Some(match kind {
-        Kind::Request | Kind::RequestV2 => PerplEvent::Request {
-            perp_id: u64_at(0)?,
-            account_id: u64_at(1)?,
-            desc_id: u64_at(2)?,
-            order_id: u64_at(3)?,
-            order_type: u8::try_from(u64_at(4)?)
-                .map_err(|_| error("Perpl order type out of range"))?,
-            price: u128_at(5)?,
-            lot: u128_at(6)?,
-        },
+        Kind::Request | Kind::RequestV2 => request(&word)?,
         Kind::Placed => PerplEvent::Placed {
             order_id: u64_at(0)?,
             lot: u128_at(1)?,

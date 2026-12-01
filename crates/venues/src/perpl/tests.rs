@@ -141,6 +141,29 @@ fn request_log(
     )
 }
 
+/// `OrderRequestV2` whose order description holds values no request this
+/// venue sends does: a 256-bit request ID and price, as any account can log.
+fn wide_request_log(account: [u8; 32], index: u64) -> ChainLog {
+    let mut wide = [0x90; 32];
+    wide[31] = 0x0c;
+    let mut words = vec![
+        u(u128::from(PERP)),
+        account,
+        wide,
+        u(0),
+        u(0),
+        [0xff; 32],
+        u(LOT),
+    ];
+    words.extend([u(0); 9]);
+    words.extend([u(18 * 32), u(0)]);
+    log(
+        "OrderRequestV2(uint256,uint256,uint256,uint256,uint8,uint256,uint256,uint256,bool,bool,bool,uint256,uint256,uint256,uint256,uint256,uint256,bytes)",
+        &words,
+        index,
+    )
+}
+
 fn placed_log(order_id: u64, lot: u128, index: u64) -> ChainLog {
     log(
         "OrderPlaced(uint256,uint256,uint256,int256,uint256)",
@@ -373,6 +396,59 @@ fn a_reverted_transaction_is_rejected() {
     assert!(
         matches!(&events[..], [OrderEvent::Rejected { reason, .. }] if reason.message().contains("reverted")),
         "{events:?}"
+    );
+}
+
+/// Any account can log a request with values wider than this venue reads,
+/// such as a 256-bit request ID: one from another account is passed over, its
+/// logs with it, and the fills after it still count.
+#[test]
+fn another_accounts_request_too_wide_to_read_is_passed_over() {
+    let mut venue = venue();
+    accept(&mut venue);
+    venue.transport_mut().receipts.push_back(receipt(
+        5,
+        vec![
+            wide_request_log(u(u128::from(OTHER)), 3),
+            placed_log(99, LOT, 4),
+            maker_fill_log(ACCOUNT, ORDER_ID, PRICE, 400, 250, 5),
+        ],
+    ));
+    let events = venue.try_poll().unwrap();
+    assert!(
+        matches!(&events[..], [OrderEvent::Filled { quantity, .. }] if (quantity - 400.0).abs() < 1e-9),
+        "{events:?}"
+    );
+    // Nor does an account too wide to read stop it.
+    venue.transport_mut().receipts.push_back(receipt(
+        6,
+        vec![
+            wide_request_log([0xff; 32], 0),
+            maker_fill_log(ACCOUNT, ORDER_ID, PRICE, 100, 60, 1),
+        ],
+    ));
+    assert_eq!(venue.try_poll().unwrap().len(), 1);
+    assert!(venue.check_health().is_ok());
+}
+
+/// The same request from this account is one the venue could not have sent.
+/// (A transaction reaches the venue through one of its fills.)
+#[test]
+fn this_accounts_request_too_wide_to_read_is_fatal() {
+    let mut venue = venue();
+    accept(&mut venue);
+    venue.transport_mut().receipts.push_back(receipt(
+        5,
+        vec![
+            wide_request_log(u(u128::from(ACCOUNT)), 0),
+            maker_fill_log(ACCOUNT, ORDER_ID, PRICE, 400, 250, 1),
+        ],
+    ));
+    assert!(venue.try_poll().unwrap().is_empty());
+    let error = venue.check_health().unwrap_err();
+    assert!(
+        error.to_string().contains("values this venue never sends"),
+        "{error}"
     );
 }
 

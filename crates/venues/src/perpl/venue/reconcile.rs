@@ -167,7 +167,9 @@ pub(super) fn apply(
     for (index, event) in decoded {
         if let Some(request) = &mut unrecognized {
             match &event {
-                PerplEvent::Request { .. } | PerplEvent::BatchCompleted => {}
+                PerplEvent::Request { .. }
+                | PerplEvent::UnreadableRequest { .. }
+                | PerplEvent::BatchCompleted => {}
                 PerplEvent::RequestError {
                     name: name @ DESC_ID_TOO_LOW,
                 } if request.refused_as.is_none() => request.refused_as = Some(name),
@@ -182,7 +184,9 @@ pub(super) fn apply(
         }
         if matches!(
             event,
-            PerplEvent::Request { .. } | PerplEvent::BatchCompleted
+            PerplEvent::Request { .. }
+                | PerplEvent::UnreadableRequest { .. }
+                | PerplEvent::BatchCompleted
         ) {
             settle_unrecognized(&mut unrecognized)?;
         }
@@ -261,6 +265,14 @@ pub(super) fn apply(
                     takes: Vec::new(),
                 });
                 current = Some(scopes.len() - 1);
+            }
+            PerplEvent::UnreadableRequest { account_id } => {
+                current = None;
+                if account_id == Some(cx.account_id) {
+                    return Err(error(
+                        "Perpl request from this account with values this venue never sends",
+                    ));
+                }
             }
             PerplEvent::BatchCompleted => current = None,
             PerplEvent::Placed { order_id, lot } if current.is_some() => {
@@ -697,7 +709,11 @@ fn request_failure(errors: &[&str]) -> RejectReason {
     let all = |names: &[&str]| errors.iter().all(|error| names.contains(error));
     if all(&["CrossesBook"]) {
         RejectReason::PostOnlyWouldCross(message)
-    } else if all(&["OrderDoesNotExist", "UnableToCancelOrder", "WrongAccountForOrder"]) {
+    } else if all(&[
+        "OrderDoesNotExist",
+        "UnableToCancelOrder",
+        "WrongAccountForOrder",
+    ]) {
         RejectReason::OrderNotLive(message)
     } else {
         RejectReason::VenueError(message)

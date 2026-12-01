@@ -151,6 +151,44 @@ fn two_requests_in_one_forwarder_transaction_each_land() {
     );
 }
 
+/// Another account's request too wide to read still ends our request's logs
+/// in a forwarder transaction: its placement is not taken for ours.
+#[test]
+fn another_accounts_unreadable_request_in_a_batch_ends_ours() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    venue.submit(submit(Side::Buy)).unwrap();
+    venue
+        .submit(SubmitOrderRequest {
+            internal_order_id: InternalOrderId::from("second"),
+            side: Side::Sell,
+            price: 0.016,
+            ..submit(Side::Sell)
+        })
+        .unwrap();
+    let (first, second) = (fake.sent()[0].rq, fake.sent()[1].rq);
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        1,
+        vec![
+            request_log(ACCOUNT, first, 0, 0, PRICE, LOT, 0),
+            placed_log(ORDER_ID, LOT, 1),
+            wide_request_log(u(u128::from(OTHER)), 2),
+            // Its placement: were it taken for ours, it would differ from
+            // our request and stop the venue.
+            placed_log(99, LOT + 1, 3),
+            request_log(ACCOUNT, second, 0, 1, 16_000, LOT, 4),
+            placed_log(ORDER_ID + 1, LOT, 5),
+            batch_completed_log(6),
+        ],
+    ));
+    let events = venue.try_poll().unwrap();
+    assert!(
+        matches!(&events[..], [OrderEvent::Accepted { internal_order_id: a, .. }, OrderEvent::Accepted { internal_order_id: b, .. }]
+            if a.as_str() == "test-order" && b.as_str() == "second"),
+        "{events:?}"
+    );
+    assert!(venue.check_health().is_ok());
+}
+
 #[test]
 fn a_refusal_before_the_chain_rejects_with_its_reason() {
     let (mut venue, fake) = forwarded_venue(HashSet::new());
