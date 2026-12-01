@@ -1,0 +1,88 @@
+{
+  "description": "Every live stream fault: lost, garbled, crossed, and delayed messages, the traded instrument lagging 5 s for 10 s, the reference recorder restarting, and finally the NATS connection failing, which shuts the bot down gracefully.",
+  "seed": 2,
+  "run": {
+    "start_ns": 1800000000000000000,
+    "duration_ms": 30000,
+    "shutdown_grace_ms": 5000
+  },
+  "market": {
+    "start_price": 0.025,
+    "volatility_bps": 10.0,
+    "update_interval_ms": [
+      50,
+      200
+    ],
+    "traded": {
+      "basis_bps": 0.0,
+      "spread_bps": 5.0,
+      "levels": 3,
+      "level_spacing_bps": 2.0,
+      "level_quantity": [
+        1000.0,
+        5000.0
+      ],
+      "trade_rate": 0.3,
+      "trade_quantity": [
+        100.0,
+        1000.0
+      ]
+    },
+    "reference": {
+      "basis_bps": 0.0,
+      "spread_bps": 5.0,
+      "levels": 3,
+      "level_spacing_bps": 2.0,
+      "level_quantity": [
+        1000.0,
+        5000.0
+      ],
+      "trade_rate": 0.0,
+      "trade_quantity": [
+        100.0,
+        1000.0
+      ]
+    }
+  },
+  "venue": {
+    "latency_ms": [
+      20,
+      20
+    ]
+  },
+  "strategy": {
+    "valuation_instrument": "COINBASE.MONUSD",
+    "quantity": 250.0,
+    "baseline_edge_bps": 2.0,
+    "iterations_widen": 2,
+    "iterations_max": 4,
+    "prop_skew_entry": 0.3,
+    "prop_skew_exit": 0.15,
+    "prop_maintain": 0.1,
+    "price_change_mode": "cancel_then_submit"
+  },
+  "feed": {
+    "drop_rate": 0.01,
+    "garble_rate": 0.002,
+    "cross_rate": 0.02,
+    "delay_ms": [
+      0,
+      200
+    ],
+    "lags": [
+      {
+        "instrument": "KURU2.MONUSDC",
+        "at_ms": 8000,
+        "duration_ms": 10000,
+        "lag_ms": 5000
+      }
+    ],
+    "recorder_restarts": [
+      {
+        "instrument": "COINBASE.MONUSD",
+        "at_ms": 12000
+      }
+    ],
+    "disconnect_at_ms": 25000
+  }
+}

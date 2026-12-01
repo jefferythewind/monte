@@ -137,6 +137,11 @@ fn shut_down_on_panic<V: LiveVenue>(
 ) -> Result<String, CliError> {
     panic::catch_unwind(AssertUnwindSafe(|| run(&mut *runtime, &mut *stats))).unwrap_or_else(
         |payload| {
+            // A simulated kill, which like a real one runs no shutdown.
+            #[cfg(test)]
+            if payload.is::<simulation_test::Crashed>() {
+                panic::resume_unwind(payload);
+            }
             let error = CliError::Live(format!("panic: {}", panic_message(payload.as_ref())));
             Err(stop_after_error(runtime, stats, "panic", error))
         },
@@ -1349,3 +1354,7 @@ mod tests;
 #[cfg(test)]
 #[path = "feed_silence_tests.rs"]
 mod feed_silence_tests;
+
+#[cfg(test)]
+#[path = "simulation_test/mod.rs"]
+mod simulation_test;
