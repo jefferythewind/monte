@@ -128,6 +128,12 @@ the workflow. In short:
   host during an incident as a new version.
 - **Every deployed version gets a `changelog.md` entry** in the format
   `prod/README.md` gives.
+- **Don't record which binary a unit runs**, in a changelog or the registry:
+  the shared `/srv/algo-mm` build, or a release pinned under
+  `/home/algo/releases/`, or moving a unit between them. A pin only runs a
+  temporary release, and the commit a process ran is in its `git_commit=`
+  log line, which each entry already records. Pinning or unpinning gets no
+  entry of its own.
 - **Update `prod/index.json` in the same commit** as any change that adds,
   retires, renames, or materially changes a strategy.
 - **Run strategy simulation before merging a change**, and record the result
