@@ -708,7 +708,9 @@ impl StrategyEngine {
         let order_event_start = profile_start(self.profile.enabled());
         let timestamp = event.timestamp();
         let response_order_event = event.clone();
+        let prior_mode = self.strategy.state.mode;
         let applied_order_event = self.order_manager.apply_order_event(event)?;
+        let mut metrics = None;
         let mut order_intents = Vec::new();
         let mut order_requests = Vec::new();
         let mut action_records = Vec::new();
@@ -769,6 +771,13 @@ impl StrategyEngine {
                 );
             }
             fill_record = self.fill_record_for(applied_order_event, &order, fair_values, books);
+            // Marked before the Actors run, so a fill that takes drawdown past
+            // a limit changes the mode they see.
+            metrics = Some(self.mark_to_fair_value_from(fair_values, timestamp));
+            // Only the order's Actor would otherwise run (every Actor on a
+            // fill), and no later cycle forces the others to evaluate: it
+            // would see no change of mode. So every Actor sees one now.
+            let mode_changed = self.strategy.state.mode != prior_mode;
             let actor_order_event = actor_order_event_from_execution(applied_order_event, &order);
             self.sync_resting_orders_if_dirty();
             #[cfg(feature = "profiling")]
@@ -783,6 +792,7 @@ impl StrategyEngine {
                     fair_values,
                     books,
                     &actor_order_event,
+                    mode_changed,
                 )
             };
             #[cfg(feature = "profiling")]
@@ -803,7 +813,8 @@ impl StrategyEngine {
             );
             self.sync_resting_orders_if_dirty();
         }
-        let metrics = self.mark_to_fair_value_from(fair_values, timestamp);
+        let metrics =
+            metrics.unwrap_or_else(|| self.mark_to_fair_value_from(fair_values, timestamp));
         let cycle = StrategyEngineOrderEventCycle {
             response_order_event: Some(response_order_event),
             applied_order_event,
@@ -857,8 +868,8 @@ impl StrategyEngine {
         let pnl_mark_values = self.pnl_mark_values_from(fair_values);
         let metrics = self.mark_to_pnl_mark_values(pnl_mark_values.as_ref(), timestamp);
         // After the marks, whose pause and resume it overrides, and before the
-        // Actors, so they see the mode it sets. Only here: a change of mode
-        // must evaluate every Actor, which an order event's cycle does not.
+        // Actors, so they see the mode it sets. Only here: an order event's
+        // cycle is for that order, and a boundary is not one of its events.
         self.strategy.state.apply_trading_hours(timestamp);
         let metrics = metrics.map(|metrics| StrategyMetrics {
             mode: self.strategy.state.mode,

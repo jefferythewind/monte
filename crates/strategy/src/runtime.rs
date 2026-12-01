@@ -564,15 +564,22 @@ impl StrategyRuntime {
         intents
     }
 
+    /// The order's Actor handles `event`. Every Actor then re-evaluates on a
+    /// fill, which moves the position they share, or when
+    /// `mode_changed`, as a fill or a reject that stops the strategy does,
+    /// so each sees the new mode now rather than when its valuation next
+    /// moves.
     pub fn collect_actor_intents_from_order_event(
         &self,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
         event: &ActorOrderEvent,
+        mode_changed: bool,
     ) -> Vec<OrderIntent> {
         let mut projected_sell_quantities = self.working_sell_quantities();
         let mut intents = Vec::new();
-        let is_fill = matches!(event.event, ActorOrderEventKind::Filled { .. });
+        let evaluate_all =
+            mode_changed || matches!(event.event, ActorOrderEventKind::Filled { .. });
 
         self.collect_actor_intents_phase(
             books,
@@ -586,7 +593,7 @@ impl StrategyRuntime {
                 if is_owner {
                     intents.extend(slot.actor.on_order_event(ctx, event));
                 }
-                if is_fill {
+                if evaluate_all {
                     intents.extend(slot.actor.on_signal_update(ctx));
                 }
                 intents

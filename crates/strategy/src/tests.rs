@@ -779,7 +779,7 @@ fn runtime_routes_order_events_to_owner_actor() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event),
+        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event, false),
         vec![OrderIntent::SubmitIoc {
             actor_id: ActorId::from("Actor:probe"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -793,7 +793,12 @@ fn runtime_routes_order_events_to_owner_actor() {
     other_actor_event.actor_id = ActorId::from("Actor:other");
     assert!(
         runtime
-            .collect_actor_intents_from_order_event(&fair_values, &books(), &other_actor_event)
+            .collect_actor_intents_from_order_event(
+                &fair_values,
+                &books(),
+                &other_actor_event,
+                false
+            )
             .is_empty()
     );
 }
@@ -864,7 +869,7 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books, &event),
+        runtime.collect_actor_intents_from_order_event(&fair_values, &books, &event, false),
         vec![
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:kuru"),
@@ -922,7 +927,7 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event),
+        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event, false),
         vec![OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q1"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -2851,6 +2856,43 @@ fn requote_after_buy_reject_with(
     reason: RejectReason,
     options: RuntimeBuildOptions,
 ) -> (StrategyEngine, StrategyEngineCycle, f64) {
+    let (mut engine, reject_cycle, buy_price) = reject_buy_quote(reason, options);
+    if engine.strategy.state.mode != StrategyMode::Stopped {
+        assert!(reject_cycle.order_intents.is_empty());
+        assert!(reject_cycle.order_requests.is_empty());
+    }
+
+    let same_price_cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Buy, 100.0001, 0.0, 10_000.0),
+        )
+        .unwrap();
+    (engine, same_price_cycle, buy_price)
+}
+
+/// Quote both sides, then reject the bid with `reason`. Returns the reject's
+/// cycle and the bid's price.
+fn reject_buy_quote(
+    reason: RejectReason,
+    options: RuntimeBuildOptions,
+) -> (StrategyEngine, StrategyEngineOrderEventCycle, f64) {
+    let (mut engine, buy_order_id, buy_price) = quote_with_ask_resting(options);
+    let reject_cycle = engine
+        .on_order_event(OrderEvent::Rejected {
+            timestamp: 6,
+            internal_order_id: buy_order_id,
+            reason,
+            transaction_hash: None,
+        })
+        .unwrap();
+    (engine, reject_cycle, buy_price)
+}
+
+/// A Quoter of 1000 with `drawdown_reduce` 500 and `drawdown_shutdown` 1500
+/// quotes both sides around 100, and the venue accepts its ask (venue order
+/// ID `ask`). Returns the pending bid's ID and price.
+fn quote_with_ask_resting(options: RuntimeBuildOptions) -> (StrategyEngine, InternalOrderId, f64) {
     let config = StrategyConfig::from_json(
         r#"
         {
@@ -2937,25 +2979,93 @@ fn requote_after_buy_reject_with(
         .unwrap();
     let buy_order_id = buy_request.internal_order_id.clone();
     let buy_price = buy_request.price;
-
-    let reject_cycle = engine
-        .on_order_event(OrderEvent::Rejected {
+    let sell_order_id = quote_cycle
+        .order_requests
+        .iter()
+        .find_map(|request| match request {
+            OrderRequest::Submit(request) if request.side == Side::Sell => {
+                Some(request.internal_order_id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    engine
+        .on_order_event(OrderEvent::Accepted {
             timestamp: 6,
-            internal_order_id: buy_order_id,
-            reason,
+            internal_order_id: sell_order_id,
+            venue_order_id: VenueOrderId::from("ask"),
             transaction_hash: None,
         })
         .unwrap();
-    assert!(reject_cycle.order_intents.is_empty());
-    assert!(reject_cycle.order_requests.is_empty());
+    (engine, buy_order_id, buy_price)
+}
 
-    let same_price_cycle = engine
-        .on_book_update(
-            "REF.MONUSDC",
-            BookUpdate::new(7, Side::Buy, 100.0001, 0.0, 10_000.0),
-        )
+/// A fill that takes drawdown past `drawdown_shutdown` stops the strategy and
+/// cancels the rest of its orders in the fill's own cycle, rather than leaving
+/// them resting until a valuation next moves.
+#[test]
+fn a_fill_past_drawdown_shutdown_cancels_the_rest_at_once() {
+    let (mut engine, buy_order_id, _) =
+        quote_with_ask_resting(RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine"));
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
+
+    // 1000 bought 2 above a fair value of about 100: drawdown about 2000.
+    let fill_cycle = engine
+        .on_order_event(OrderEvent::Filled {
+            timestamp: 7,
+            internal_order_id: buy_order_id,
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Buy,
+            price: 102.0,
+            quantity: 1000.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        })
         .unwrap();
-    (engine, same_price_cycle, buy_price)
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert_eq!(
+        fill_cycle.metrics.as_ref().map(|metrics| metrics.mode),
+        Some(StrategyMode::Stopped)
+    );
+    assert!(matches!(
+        fill_cycle.order_requests.as_slice(),
+        [OrderRequest::Cancel(cancel)] if cancel.venue_order_id == Some(VenueOrderId::from("ask"))
+    ));
+    assert_eq!(
+        fill_cycle.action_records[0].trigger_type,
+        ActionTriggerType::Fill
+    );
+}
+
+/// A reject that stops the strategy cancels the other Actors' orders in its
+/// own cycle. Only the rejected order's Actor handles the reject, and the
+/// next cycle sees no change of mode to evaluate the rest for, so without
+/// this the ask rested until the reference feed next moved.
+#[test]
+fn submit_reject_policy_stop_cancels_the_other_side_at_once() {
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_submit_reject_policy(SubmitRejectPolicyConfig {
+            actor_reject_threshold: 1,
+            ..SubmitRejectPolicyConfig::minimal_live()
+        });
+    let (engine, reject_cycle, _) = reject_buy_quote(
+        RejectReason::Reverted("transaction reverted".to_owned()),
+        options,
+    );
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert!(matches!(
+        reject_cycle.order_requests.as_slice(),
+        [OrderRequest::Cancel(cancel)] if cancel.venue_order_id == Some(VenueOrderId::from("ask"))
+    ));
+    assert_eq!(
+        reject_cycle.action_records[0].trigger_type,
+        ActionTriggerType::Rejected
+    );
 }
 
 #[test]
