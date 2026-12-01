@@ -12,28 +12,35 @@
 //!   from the OS) mod n`, rejecting zero. A failed or repeating random source
 //!   still gives a different `k` for every message, and a repeated message
 //!   still gets a fresh `k`;
-//! - is refused if its commitment `R = k·G` matches one this signer already
-//!   made, which would mean `k` repeated;
-//! - is verified against the public key before it is returned.
+//! - is refused if its `k` matches one this signer already used. `R = k·G`
+//!   repeats exactly when `k` does, since `k` is reduced below the group
+//!   order, so this needs no curve arithmetic of its own: computing `R` for
+//!   the check doubled what the signature itself spent on it.
+//!
+//! A signature is not verified before it is sent: verifying cost twice the
+//! signature, and the venue refuses one that does not verify
+//! (`INVALID_SIGNATURE`), which stops the venue.
 //!
 //! The official signer (`lighter-go`, through `poseidon_crypto`) draws `k`
 //! uniformly from Go's `crypto/rand`; the venue cannot tell the two apart.
 
 use goldilocks_crypto::{Point, ScalarField};
 use num_bigint::BigUint;
-use sha3::{Digest, Sha3_512};
+use sha3::{Digest, Sha3_256, Sha3_512};
 use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
 use zeroize::Zeroize;
 
 /// Separates these nonces from any other use of the key's hash.
 const NONCE_DOMAIN: &[u8] = b"algo-mm/lighter/schnorr-nonce/v1";
+/// Separates a nonce's fingerprint from any other hash of it.
+const FINGERPRINT_DOMAIN: &[u8] = b"algo-mm/lighter/nonce-fingerprint/v1";
 /// The ECgFp5 group order `n`, big-endian hex.
 const ORDER_HEX: &str =
     "7ffffffd800000077ffffff1000000167fffffe6cfb80639e8885c39d724a09ce80fd996948bffe1";
-/// How many commitments the repeat check remembers: a day of the busiest
+/// How many nonces the repeat check remembers: a day of the busiest
 /// strategy, at a few megabytes.
-const COMMITMENTS_REMEMBERED: usize = 1_000_000;
+const NONCES_REMEMBERED: usize = 1_000_000;
 
 /// Bytes of a scalar, field element, or hashed message.
 pub(crate) const ELEMENT_BYTES: usize = 40;
@@ -64,9 +71,10 @@ pub(crate) struct LighterSigner {
     /// The private key: a canonical, non-zero scalar, little-endian.
     secret: [u8; ELEMENT_BYTES],
     public: [u8; ELEMENT_BYTES],
-    /// The first 16 bytes of every recent commitment `R`, to refuse a repeat.
-    commitments: HashSet<[u8; 16]>,
-    commitment_order: VecDeque<[u8; 16]>,
+    /// A fingerprint of every recent nonce `k`, to refuse a repeat: a hash,
+    /// so the nonces themselves are not kept.
+    nonces: HashSet<[u8; 16]>,
+    nonce_order: VecDeque<[u8; 16]>,
 }
 
 impl std::fmt::Debug for LighterSigner {
@@ -111,8 +119,8 @@ impl LighterSigner {
         Ok(Self {
             secret,
             public,
-            commitments: HashSet::new(),
-            commitment_order: VecDeque::new(),
+            nonces: HashSet::new(),
+            nonce_order: VecDeque::new(),
         })
     }
 
@@ -123,7 +131,7 @@ impl LighterSigner {
     }
 
     /// Sign a transaction's 40-byte message hash. An error is fatal: the OS
-    /// gave no randomness, a nonce repeated, or the signature did not verify.
+    /// gave no randomness, or a nonce repeated.
     pub(crate) fn sign(
         &mut self,
         message: &[u8; ELEMENT_BYTES],
@@ -144,9 +152,7 @@ impl LighterSigner {
         fresh: &[u8; 32],
     ) -> Result<[u8; SIGNATURE_BYTES], String> {
         let mut nonce = hedged_nonce(&self.secret, message, fresh)?;
-        let scalar = ScalarField::from_bytes_le(&nonce).expect("40 bytes");
-        let commitment = Point::generator().mul(&scalar).encode().to_bytes_le();
-        if let Err(error) = self.remember(&commitment) {
+        if let Err(error) = self.remember(&nonce) {
             nonce.zeroize();
             return Err(error);
         }
@@ -155,34 +161,42 @@ impl LighterSigner {
         nonce.zeroize();
         let signed =
             signed.map_err(|error| format!("cannot sign a Lighter transaction: {error}"))?;
-        let signature: [u8; SIGNATURE_BYTES] = signed
+        signed
             .try_into()
-            .map_err(|_| "the Lighter signature is not 80 bytes".to_owned())?;
-        if !verify(&self.public, message, &signature) {
-            return Err("a Lighter signature failed to verify; refusing to send it".to_owned());
-        }
-        Ok(signature)
+            .map_err(|_| "the Lighter signature is not 80 bytes".to_owned())
     }
 
-    /// Record commitment `R`, refusing one already made.
-    fn remember(&mut self, commitment: &[u8; ELEMENT_BYTES]) -> Result<(), String> {
-        let mut key = [0u8; 16];
-        key.copy_from_slice(&commitment[..16]);
-        if !self.commitments.insert(key) {
+    /// Record nonce `k`, refusing one already used.
+    fn remember(&mut self, nonce: &[u8; ELEMENT_BYTES]) -> Result<(), String> {
+        let key = nonce_fingerprint(nonce);
+        if !self.nonces.insert(key) {
             return Err(
                 "a Lighter signature nonce repeated; refusing to sign, since two signatures \
                  with one nonce reveal the API key"
                     .to_owned(),
             );
         }
-        self.commitment_order.push_back(key);
-        if self.commitment_order.len() > COMMITMENTS_REMEMBERED
-            && let Some(oldest) = self.commitment_order.pop_front()
+        self.nonce_order.push_back(key);
+        if self.nonce_order.len() > NONCES_REMEMBERED
+            && let Some(oldest) = self.nonce_order.pop_front()
         {
-            self.commitments.remove(&oldest);
+            self.nonces.remove(&oldest);
         }
         Ok(())
     }
+}
+
+/// The first 16 bytes of `SHA3-256(domain, k)`. Two different nonces share
+/// one with probability 2^-128, which would only refuse a signature.
+fn nonce_fingerprint(nonce: &[u8; ELEMENT_BYTES]) -> [u8; 16] {
+    let mut hasher = Sha3_256::new();
+    hasher.update(FINGERPRINT_DOMAIN);
+    hasher.update(nonce);
+    let mut digest = hasher.finalize();
+    let mut fingerprint = [0u8; 16];
+    fingerprint.copy_from_slice(&digest[..16]);
+    digest.as_mut_slice().zeroize();
+    fingerprint
 }
 
 /// `SHA3-512(domain, key, message, fresh) mod n`: canonical and non-zero.
@@ -207,7 +221,9 @@ fn hedged_nonce(
 }
 
 /// Whether `signature` signs `message` for `public`, as the venue checks it:
-/// both halves canonical, and `e = H(s·G + e·pk, m)`.
+/// both halves canonical, and `e = H(s·G + e·pk, m)`. Tests check our
+/// signatures with it; nothing verifies them before they are sent.
+#[cfg(test)]
 pub(crate) fn verify(
     public: &[u8; ELEMENT_BYTES],
     message: &[u8; ELEMENT_BYTES],
@@ -304,7 +320,7 @@ pub(crate) mod tests {
                 .to_bytes_le();
             assert!(seen.insert(r), "commitment repeated at signature {index}");
         }
-        assert_eq!(signer.commitments.len(), 300);
+        assert_eq!(signer.nonces.len(), 300);
     }
 
     /// Even if the OS returned the same bytes every time, two messages get two
