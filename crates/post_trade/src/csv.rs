@@ -6,7 +6,7 @@ use crate::{
 use algo_mm_core::{OrderType, ResponseLifecycleTimestamps, TimeInForce, Timestamp};
 use algo_mm_execution::OrderEvent;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs::File,
     io::{self, BufWriter, Write},
     path::Path,
@@ -435,7 +435,10 @@ pub(crate) struct PostTradeCsvContext {
     display_internal_order_ids: BTreeMap<String, usize>,
     next_display_internal_order_id: usize,
     submit_actions: BTreeMap<String, ActionRecord>,
-    cancel_actions: BTreeMap<String, ActionRecord>,
+    /// Each order's cancels the venue has not answered, oldest first. A
+    /// venue answers them in order, and a strategy can send the next before
+    /// the response to the last is written, as when both come of one poll.
+    cancel_actions: BTreeMap<String, VecDeque<ActionRecord>>,
     submits: usize,
     cancels: usize,
     fills: usize,
@@ -469,9 +472,7 @@ impl PostTradeCsvContext {
         let raw_id = internal_order_id.to_string();
         match action.action_type {
             ActionType::Submit | ActionType::IocSubmit => self.record_submit(raw_id, action),
-            ActionType::Cancel => {
-                self.cancel_actions.insert(raw_id, action.clone());
-            }
+            ActionType::Cancel => self.record_cancel(raw_id, action.clone()),
             ActionType::Modify => {
                 if let Some(parent) = action.parent_internal_order_id.as_ref() {
                     self.record_replaced_parent(parent.to_string(), action);
@@ -501,7 +502,24 @@ impl PostTradeCsvContext {
         cancel.timestamp = action.timestamp;
         cancel.trigger_type = action.trigger_type;
         cancel.venue_order_id = action.venue_order_id.clone();
-        self.cancel_actions.insert(raw_parent_id, cancel);
+        self.record_cancel(raw_parent_id, cancel);
+    }
+
+    fn record_cancel(&mut self, raw_id: String, cancel: ActionRecord) {
+        self.cancel_actions
+            .entry(raw_id)
+            .or_default()
+            .push_back(cancel);
+    }
+
+    /// The venue answered the order's oldest unanswered cancel.
+    fn finish_cancel(&mut self, internal_order_id: &str) {
+        if let Some(cancels) = self.cancel_actions.get_mut(internal_order_id) {
+            cancels.pop_front();
+            if cancels.is_empty() {
+                self.cancel_actions.remove(internal_order_id);
+            }
+        }
     }
 
     fn write_display_internal_order_id<W: Write>(
@@ -521,7 +539,7 @@ impl PostTradeCsvContext {
     }
 
     fn cancel_action(&self, internal_order_id: &str) -> Option<&ActionRecord> {
-        self.cancel_actions.get(internal_order_id)
+        self.cancel_actions.get(internal_order_id)?.front()
     }
 
     pub(crate) fn finish_response(&mut self, record: &PostTradeResponseRecord) {
@@ -541,13 +559,13 @@ impl PostTradeCsvContext {
             PostTradeResponseRecord::CancelAccepted {
                 internal_order_id, ..
             } => {
-                self.cancel_actions.remove(internal_order_id);
+                self.finish_cancel(internal_order_id);
                 self.submit_actions.remove(internal_order_id);
             }
             PostTradeResponseRecord::CancelRejected {
                 internal_order_id, ..
             } => {
-                self.cancel_actions.remove(internal_order_id);
+                self.finish_cancel(internal_order_id);
             }
             PostTradeResponseRecord::Fill(record) => {
                 if record.remaining_quantity <= 0.0 {

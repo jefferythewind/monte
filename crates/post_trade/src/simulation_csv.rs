@@ -203,6 +203,65 @@ mod tests {
         writer.into_strings()
     }
 
+    /// A second cancel of an order recorded before the venue answers the
+    /// first, as when the answer and the decision come of one poll: each
+    /// answer describes its own cancel, so neither row loses the order.
+    #[test]
+    fn each_cancel_response_answers_the_oldest_unanswered_cancel() {
+        let mut writer = SimulationCsvWriter::in_memory(true, true, false);
+        writer.write_action(&action()).unwrap();
+        writer.write_response(&accepted()).unwrap();
+        let cancel = |timestamp, trigger_type| ActionRecord {
+            timestamp,
+            action_type: ActionType::Cancel,
+            trigger_type,
+            ..action()
+        };
+        writer
+            .write_action(&cancel(102, ActionTriggerType::MarketData))
+            .unwrap();
+        writer
+            .write_action(&cancel(103, ActionTriggerType::Accepted))
+            .unwrap();
+        writer
+            .write_response(&PostTradeResponseRecord::CancelRejected {
+                timestamp: 104,
+                prod_strategy_id: 42,
+                internal_order_id: ORDER_ID.to_owned(),
+                reject_reason: "too late".to_owned(),
+                transaction_hash: None,
+                bbo: None,
+                timing: ResponseLifecycleTimestamps::default(),
+            })
+            .unwrap();
+        writer
+            .write_response(&PostTradeResponseRecord::CancelAccepted {
+                timestamp: 105,
+                prod_strategy_id: 42,
+                internal_order_id: ORDER_ID.to_owned(),
+                transaction_hash: None,
+                bbo: None,
+                timing: ResponseLifecycleTimestamps::default(),
+            })
+            .unwrap();
+
+        let [_, responses, _] = writer.into_strings();
+        let rows: Vec<String> = responses
+            .unwrap()
+            .lines()
+            .skip(1)
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for row in &rows[1..] {
+            assert!(
+                row.contains("Strategy:s,42,Quoter:q,Quoter,1,")
+                    && row.contains(",buy,99.98,1000,"),
+                "{row}"
+            );
+        }
+    }
+
     /// Fills go to the fills file and every other response to the responses
     /// file, and a file the run did not ask for is never written.
     #[test]
