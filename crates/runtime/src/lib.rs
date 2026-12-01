@@ -295,9 +295,11 @@ pub fn build_runtime_options_with_prod_strategy_id(
         .first()
         .and_then(VenueConfig::tick_size)
         .ok_or(RuntimeBuildError::MissingField("venue.tick_size"))?;
+    // A live venue's book shows our own orders along with everyone else's.
     let mut options = RuntimeBuildOptions::new(default_tick_size)
         .with_strategy_id(strategy_id)
-        .with_prod_strategy_id(prod_strategy_id);
+        .with_prod_strategy_id(prod_strategy_id)
+        .with_feeds_show_own_orders(true);
     for venue in &config.venues {
         let instrument = venue
             .instrument()

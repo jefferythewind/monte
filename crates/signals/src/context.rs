@@ -1,7 +1,9 @@
 use crate::book_pricing::BookPricingCache;
-use algo_mm_core::{Side, SignalId};
+use crate::own_orders::OwnRestingOrders;
+use algo_mm_core::{InstrumentId, Side, SignalId};
 use algo_mm_feed::Feed;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// Each signal's index in the graph, looked up on every cycle by the
 /// strategy's valuations and on every book update. Hashed rather than kept in
@@ -101,6 +103,9 @@ pub struct SignalContext {
     /// wall clock. It holds one value from a packet's first update through its
     /// after-packet cleanup. `0` until the first event.
     now_ns: u64,
+    /// This strategy's orders the venue's book shows, by instrument; see
+    /// `SignalGraph::set_own_resting_orders`. Empty outside a live strategy.
+    own_resting_orders: BTreeMap<InstrumentId, OwnRestingOrders>,
     book_pricing_cache: RefCell<BookPricingCache>,
 }
 
@@ -110,6 +115,7 @@ impl Clone for SignalContext {
             signal_indices: self.signal_indices.clone(),
             snapshots: self.snapshots.clone(),
             now_ns: self.now_ns,
+            own_resting_orders: self.own_resting_orders.clone(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
     }
@@ -124,6 +130,7 @@ impl SignalContext {
             signal_indices,
             snapshots,
             now_ns: 0,
+            own_resting_orders: BTreeMap::new(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
     }
@@ -134,6 +141,30 @@ impl SignalContext {
 
     pub(crate) fn set_now_ns(&mut self, now_ns: u64) {
         self.now_ns = now_ns;
+    }
+
+    /// This strategy's orders the venue's book shows on `instrument`; empty
+    /// when it has none there, and always outside a live strategy.
+    pub fn own_resting_orders(&self, instrument: &InstrumentId) -> Option<&OwnRestingOrders> {
+        self.own_resting_orders.get(instrument)
+    }
+
+    /// Stores `orders` for `instrument`, returning whether they changed.
+    pub(crate) fn set_own_resting_orders(
+        &mut self,
+        instrument: &InstrumentId,
+        orders: OwnRestingOrders,
+    ) -> bool {
+        let current = self.own_resting_orders.get(instrument);
+        if current.map_or(orders.is_empty(), |current| *current == orders) {
+            return false;
+        }
+        if orders.is_empty() {
+            self.own_resting_orders.remove(instrument);
+        } else {
+            self.own_resting_orders.insert(instrument.clone(), orders);
+        }
+        true
     }
 
     pub(crate) fn update_snapshot(&mut self, index: usize, snapshot: SignalSnapshot) {

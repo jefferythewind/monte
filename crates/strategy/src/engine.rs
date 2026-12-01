@@ -18,7 +18,8 @@ use algo_mm_post_trade::{
     ActionRecord, ActionTriggerType, BboRecord, DecisionContextRecord, FillRecord, SignalRecord,
 };
 use algo_mm_signals::{
-    BuildError as SignalGraphBuildError, SignalNotification, SignalRegistry, SignalSnapshot,
+    BuildError as SignalGraphBuildError, OwnRestingOrders, SignalNotification, SignalRegistry,
+    SignalSnapshot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -60,6 +61,13 @@ pub struct StrategyEngine {
     /// `take_order_minimum_notices`, which wants the last market data cycle's
     /// values and runs only after one (they are as old as that cycle).
     pub(crate) fair_values_scratch: BTreeMap<SignalId, SignalSnapshot>,
+    /// The instruments a signal reads our own resting orders on, handed to
+    /// the graph before each market data packet and clock tick. Empty unless
+    /// the books show our orders (`RuntimeBuildOptions::feeds_show_own_orders`).
+    pub(crate) own_resting_order_instruments: Vec<InstrumentId>,
+    /// Set when our orders may have changed since they were last handed to
+    /// the graph, so a packet that follows none skips the handoff.
+    pub(crate) own_resting_orders_dirty: bool,
     #[cfg(feature = "profiling")]
     pub(crate) profile: StrategyEngineProfile,
 }
@@ -197,6 +205,11 @@ impl StrategyEngine {
 
         let feed_indices = FeedIndices::new(&market_data);
         let feeds_crossed = vec![false; market_data.feeds.len()];
+        let own_resting_order_instruments = if options.feeds_show_own_orders {
+            market_data.own_resting_order_instruments()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             market_data,
             strategy,
@@ -214,6 +227,8 @@ impl StrategyEngine {
             rate_limit_backoff: RateLimitBackoff::default(),
             last_deadline_ns: None,
             fair_values_scratch: BTreeMap::new(),
+            own_resting_order_instruments,
+            own_resting_orders_dirty: true,
             submit_reject_policy: options.submit_reject_policy.clone().map(|config| {
                 SubmitRejectPolicy::new(
                     config,
@@ -298,7 +313,11 @@ impl StrategyEngine {
         packet: MarketDataPacket,
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
-        let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
+        let own_order_notifications = self.sync_own_resting_orders();
+        let signal_notifications = with_own_order_notifications(
+            own_order_notifications,
+            self.market_data.on_packet_signal_notifications(packet),
+        );
         let mut strategy_cycle = self.collect_cycle(
             signal_notifications,
             timestamp,
@@ -332,7 +351,11 @@ impl StrategyEngine {
         intervals_ns: &[Timestamp],
     ) -> Result<StrategyEngineCycle, OrderManagerError> {
         let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-        let signal_notifications = self.market_data.on_time_clock(timestamp, intervals_ns);
+        let own_order_notifications = self.sync_own_resting_orders();
+        let signal_notifications = with_own_order_notifications(
+            own_order_notifications,
+            self.market_data.on_time_clock(timestamp, intervals_ns),
+        );
         // Live, the tick is stamped with when this process fired it, which
         // `on_time_clock` has just made `now_ns`.
         let timestamp = self.market_data.cycle_timestamp(timestamp);
@@ -401,7 +424,11 @@ impl StrategyEngine {
         } else {
             let timestamp = self.market_data.cycle_timestamp(packet.timestamp());
             let force_actor_evaluation = !self.strategy.state.launch_fair_value_initialized;
-            let signal_notifications = self.market_data.on_packet_signal_notifications(packet);
+            let own_order_notifications = self.sync_own_resting_orders();
+            let signal_notifications = with_own_order_notifications(
+                own_order_notifications,
+                self.market_data.on_packet_signal_notifications(packet),
+            );
             let mut strategy_cycle = self.collect_cycle(
                 signal_notifications,
                 timestamp,
@@ -1300,8 +1327,36 @@ impl StrategyEngine {
         books
     }
 
+    /// Hands the graph this strategy's orders the venue's book shows on each
+    /// instrument a signal reads them on, before a market data packet or
+    /// clock tick, when they may have changed since the last handoff. They
+    /// change only when an order event or a request is applied, so most
+    /// packets skip it. A signal that excludes them sees each change at the
+    /// next packet or tick, together with the book that by then usually
+    /// shows it. Handing them over within the order event's own cycle would
+    /// not help: that cycle reads the fair values from before the event.
+    fn sync_own_resting_orders(&mut self) -> Vec<SignalNotification> {
+        // No signal excludes our orders: nothing to hand over, ever.
+        if self.own_resting_order_instruments.is_empty()
+            || !std::mem::take(&mut self.own_resting_orders_dirty)
+        {
+            return Vec::new();
+        }
+        let mut notifications = Vec::new();
+        for instrument in &self.own_resting_order_instruments {
+            let orders = OwnRestingOrders::from_orders(
+                self.order_manager
+                    .orders_on_venue_book(instrument)
+                    .map(|order| (order.side, order.price, order.remaining_quantity)),
+            );
+            notifications.extend(self.market_data.set_own_resting_orders(instrument, orders));
+        }
+        notifications
+    }
+
     fn mark_resting_orders_dirty(&mut self) {
         self.resting_orders_dirty = true;
+        self.own_resting_orders_dirty = true;
     }
 
     fn sync_resting_orders_if_dirty(&mut self) {
@@ -1459,6 +1514,18 @@ impl StrategyEngine {
     }
 }
 
+/// The event's notifications, led by those our orders' handoff made. Almost
+/// always there are none, and the event's are returned as they are.
+fn with_own_order_notifications(
+    own_order_notifications: Vec<SignalNotification>,
+    mut event_notifications: Vec<SignalNotification>,
+) -> Vec<SignalNotification> {
+    if !own_order_notifications.is_empty() {
+        event_notifications.splice(0..0, own_order_notifications);
+    }
+    event_notifications
+}
+
 fn pnl_mark_signals_for_config(
     config: &StrategyConfig,
     options: &RuntimeBuildOptions,
@@ -1596,3 +1663,7 @@ mod rate_limit_tests;
 
 #[path = "engine_deadline.rs"]
 mod deadline;
+
+#[cfg(test)]
+#[path = "engine_own_orders_tests.rs"]
+mod own_orders_tests;

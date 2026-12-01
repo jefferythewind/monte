@@ -26,11 +26,13 @@ use std::time::Instant;
 
 mod book_pricing;
 mod context;
+mod own_orders;
 mod pending;
 mod profile;
 mod signals;
 
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
+pub use own_orders::{OwnLevel, OwnRestingOrders};
 use context::SignalIndices;
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
@@ -45,11 +47,12 @@ use signals::{
     build_accumulator_signal, build_aggregate_signal, build_blockchain_attr_signal,
     build_bollinger_band_signal, build_book_field_signal, build_cond_signal, build_constant_signal,
     build_ema_signal, build_expression_signal, build_hold_signal, build_invalid_signal,
-    build_linear_combination_signal, build_market_data_counter_signal, build_midpoint_signal,
-    build_now_signal, build_previous_packet_signal, build_price_for_notional_signal,
-    build_price_for_resting_quantity_signal, build_price_for_size_signal, build_time_clock_signal,
-    build_trade_attr_impulse_signal, build_trade_packet_accumulator_impulse_signal,
-    build_volume_clocked_ema_signal, build_weighted_ema_signal,
+    build_linear_combination_signal, build_market_data_counter_signal, build_microprice_signal,
+    build_midpoint_signal, build_now_signal, build_previous_packet_signal,
+    build_price_for_notional_signal, build_price_for_resting_quantity_signal,
+    build_price_for_size_signal, build_time_clock_signal, build_trade_attr_impulse_signal,
+    build_trade_packet_accumulator_impulse_signal, build_volume_clocked_ema_signal,
+    build_weighted_ema_signal,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +93,13 @@ pub trait Signal {
     /// a new value, before the event that advanced it is applied.
     fn now_subscribed(&self) -> bool {
         false
+    }
+
+    /// Instruments whose own resting orders this signal reads, through
+    /// `SignalContext::own_resting_orders`. The graph calls
+    /// `on_own_resting_orders_update` when they change on one of them.
+    fn own_resting_order_subscriptions(&self) -> &[InstrumentId] {
+        &[]
     }
 
     /// Resolves each `Dependency` the signal reads through. The graph calls this
@@ -150,6 +160,14 @@ pub trait Signal {
         SignalUpdate::none()
     }
 
+    fn on_own_resting_orders_update(
+        &mut self,
+        _ctx: &SignalContext,
+        _instrument: &InstrumentId,
+    ) -> SignalUpdate {
+        SignalUpdate::none()
+    }
+
     fn value(&self) -> SignalValue;
     fn is_valid(&self) -> bool;
 }
@@ -169,6 +187,7 @@ impl SignalRegistry {
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
         registry.register("Midpoint", build_midpoint_signal);
+        registry.register("Microprice", build_microprice_signal);
         registry.register("PriceForSize", build_price_for_size_signal);
         registry.register("PriceForNotional", build_price_for_notional_signal);
         registry.register(
@@ -230,6 +249,7 @@ pub struct SignalGraph {
     before_end_of_packet_subscribers: Vec<usize>,
     time_clock_subscribers: Vec<usize>,
     now_subscribers: Vec<usize>,
+    own_resting_order_subscribers: Vec<usize>,
     feed_subscriptions: BTreeMap<InstrumentId, FeedSubscriptions>,
     /// The sets every propagation schedules into, kept between events so it
     /// does not allocate them again; see `take_pending`.
@@ -288,6 +308,8 @@ impl SignalGraph {
             Self::build_before_end_of_packet_subscribers(&signals, &order);
         let time_clock_subscribers = Self::build_time_clock_subscribers(&signals, &order);
         let now_subscribers = Self::build_now_subscribers(&signals, &order);
+        let own_resting_order_subscribers =
+            Self::build_own_resting_order_subscribers(&signals, &order);
         let feed_subscriptions = Self::build_feed_subscriptions(&signals, &order);
         let context = Self::build_context(&signals, &order, &signal_indices);
         let mut signals = Self::build_ordered_signals(signals, &order);
@@ -304,6 +326,7 @@ impl SignalGraph {
             before_end_of_packet_subscribers,
             time_clock_subscribers,
             now_subscribers,
+            own_resting_order_subscribers,
             feed_subscriptions,
             value_pending: PendingSignals::default(),
             validity_pending: PendingSignals::default(),
@@ -511,6 +534,47 @@ impl SignalGraph {
         self.process_subscriber_callbacks(
             |graph| &graph.now_subscribers,
             |signal, ctx| signal.on_now_changed(ctx),
+        )
+    }
+
+    /// The instruments some signal reads our own resting orders on. A live
+    /// strategy hands the graph its orders on each of them.
+    pub fn own_resting_order_instruments(&self) -> Vec<InstrumentId> {
+        let mut instruments = self
+            .own_resting_order_subscribers
+            .iter()
+            .flat_map(|index| self.signals[*index].own_resting_order_subscriptions())
+            .cloned()
+            .collect::<Vec<_>>();
+        instruments.sort();
+        instruments.dedup();
+        instruments
+    }
+
+    /// Sets this strategy's orders the venue's book shows on `instrument`,
+    /// and when they changed, calls the signals that read them. Only a live
+    /// strategy calls this: the books signal sampling and simulation replay
+    /// were recorded without its orders, so there is nothing to take off.
+    pub fn set_own_resting_orders(
+        &mut self,
+        instrument: &InstrumentId,
+        orders: OwnRestingOrders,
+    ) -> Vec<SignalNotification> {
+        if !self.context.set_own_resting_orders(instrument, orders) {
+            return Vec::new();
+        }
+        self.process_subscriber_callbacks(
+            |graph| &graph.own_resting_order_subscribers,
+            |signal, ctx| {
+                if signal
+                    .own_resting_order_subscriptions()
+                    .contains(instrument)
+                {
+                    signal.on_own_resting_orders_update(ctx, instrument)
+                } else {
+                    SignalUpdate::none()
+                }
+            },
         )
     }
 
@@ -888,6 +952,22 @@ impl SignalGraph {
                 signals
                     .get(id)
                     .is_some_and(|signal| signal.now_subscribed())
+                    .then_some(index)
+            })
+            .collect()
+    }
+
+    fn build_own_resting_order_subscribers(
+        signals: &BTreeMap<SignalId, Box<dyn Signal>>,
+        order: &[SignalId],
+    ) -> Vec<usize> {
+        order
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| {
+                signals
+                    .get(id)
+                    .is_some_and(|signal| !signal.own_resting_order_subscriptions().is_empty())
                     .then_some(index)
             })
             .collect()

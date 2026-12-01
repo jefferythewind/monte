@@ -2,6 +2,7 @@
 
 from .book import (
     BookField,
+    Microprice,
     Midpoint,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -44,6 +45,7 @@ __all__ = [
     "JsonObject",
     "LinearCombination",
     "MarketDataCounter",
+    "Microprice",
     "Midpoint",
     "Now",
     "PriceForNotional",

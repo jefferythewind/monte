@@ -211,6 +211,11 @@ pub struct RuntimeBuildOptions {
     /// live, the venue reads it from the account; a simulation takes it from
     /// its spec. Unlisted instruments start flat.
     pub starting_positions: BTreeMap<InstrumentId, f64>,
+    /// Whether the books this strategy reads show its own resting orders.
+    /// Live they do, since a venue's book shows every order; the recorded
+    /// books a simulation replays never show its orders. When set, signals
+    /// that exclude our orders are handed them before each cycle.
+    pub feeds_show_own_orders: bool,
 }
 
 impl RuntimeBuildOptions {
@@ -225,7 +230,13 @@ impl RuntimeBuildOptions {
             cancel_identifiers: BTreeMap::new(),
             submit_reject_policy: Some(SubmitRejectPolicyConfig::minimal_live()),
             starting_positions: BTreeMap::new(),
+            feeds_show_own_orders: false,
         }
+    }
+
+    pub fn with_feeds_show_own_orders(mut self, feeds_show_own_orders: bool) -> Self {
+        self.feeds_show_own_orders = feeds_show_own_orders;
+        self
     }
 
     pub fn with_strategy_id(mut self, strategy_id: impl Into<StrategyId>) -> Self {

@@ -38,6 +38,7 @@ Start with the simplest object that can express the idea:
 | Need | Prefer |
 | --- | --- |
 | Best executable reference price | `Midpoint`, `PriceForNotional`, `PriceForSize`, or `PriceForRestingQuantity` |
+| Reference price leaning toward the thinner side of the best level, optionally without our own orders | `Microprice` |
 | One book field for diagnostics or formulas | `BookField` |
 | Trade-time impulse or recent trade price | `TradeAttrImpulse`, `TradePacketAccumulatorImpulse`, `Hold`, `EMA`, `WeightedEMA`, or `VolumeClockedEMA` |
 | Fixed formula over existing values | `Expression` |

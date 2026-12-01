@@ -25,6 +25,39 @@ class Midpoint(Signal):
 
 
 @dataclass(frozen=True)
+class Microprice(Signal):
+    """Best-level quantity-weighted midpoint for one instrument.
+
+    Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
+    ask_quantity)`. With `exclude_own_orders`, a live strategy prices the book
+    without its own resting orders; signal sampling and simulation replay
+    books that never show them, so there it changes nothing.
+    """
+
+    def __init__(self, instrument: str, exclude_own_orders: bool = False) -> None:
+        params: dict[str, object] = {"instrument": instrument}
+        if exclude_own_orders:
+            params["exclude_own_orders"] = True
+        super().__init__(name="Microprice", params=params)
+
+    @property
+    def instrument(self) -> str:
+        return str(self.params["instrument"])
+
+    @property
+    def exclude_own_orders(self) -> bool:
+        return bool(self.params.get("exclude_own_orders", False))
+
+    def _readable_str(self) -> str:
+        suffix = ", exclude_own_orders" if self.exclude_own_orders else ""
+        return f"Microprice({self.instrument}{suffix})"
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return {self.instrument}
+
+
+@dataclass(frozen=True)
 class BookField(Signal):
     """Book field signal for a bid or ask price/quantity level."""
 

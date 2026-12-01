@@ -1,0 +1,200 @@
+use super::*;
+use crate::RuntimeBuildOptions;
+use algo_mm_core::{Side, VenueOrderId};
+use algo_mm_engine::BookSnapshot;
+use algo_mm_execution::{OrderEvent, OrderRequest};
+use algo_mm_feed::{BookUpdate, FeedBookLevel};
+use algo_mm_signals::{SignalRegistry, SignalValue};
+
+const QUOTED: &str = "KURU1.MONUSDC";
+const WHOLE: &str = "Microprice:whole";
+const WITHOUT_OURS: &str = "Microprice:without_ours";
+
+/// A quoter on KURU valued off REF's midpoint, with two microprices of
+/// KURU's book: one whole, one without our orders.
+fn engine(feeds_show_own_orders: bool) -> StrategyEngine {
+    let config = StrategyConfig::from_json(&format!(
+        r#"
+        {{
+          "actors": [
+            {{
+              "id": "Quoter:test",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "{QUOTED}",
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }}
+          ],
+          "signals": [
+            {{ "id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC" }},
+            {{ "id": "{WHOLE}", "type": "Microprice", "instrument": "{QUOTED}" }},
+            {{
+              "id": "{WITHOUT_OURS}",
+              "type": "Microprice",
+              "instrument": "{QUOTED}",
+              "exclude_own_orders": true
+            }}
+          ],
+          "feeds": [
+            {{ "instrument": "{QUOTED}" }},
+            {{ "instrument": "REF.MONUSDC" }}
+          ],
+          "pnl_monitor_params": {{
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }}
+        }}
+        "#
+    ))
+    .unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01)
+            .with_strategy_id("Strategy:own_orders")
+            .with_feeds_show_own_orders(feeds_show_own_orders),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    for instrument in [QUOTED, "REF.MONUSDC"] {
+        engine.market_data.on_book_snapshot(BookSnapshot::new(
+            0,
+            InstrumentId::from(instrument),
+            vec![FeedBookLevel::aggregate(99.0, 10_000.0)],
+            vec![FeedBookLevel::aggregate(101.0, 10_000.0)],
+        ));
+    }
+    engine
+}
+
+fn value(engine: &StrategyEngine, id: &str) -> f64 {
+    let snapshot = engine
+        .market_data
+        .signal_snapshot(&SignalId::from(id))
+        .unwrap();
+    assert!(snapshot.is_valid, "{id} is invalid");
+    match snapshot.value {
+        SignalValue::Number(value) => value,
+        other => panic!("expected a number, got {other:?}"),
+    }
+}
+
+/// Quotes off REF, then has the venue accept the bid and its book show it,
+/// alone at the best bid, returning the bid's price.
+fn rest_our_bid_alone_at_the_best_bid(engine: &mut StrategyEngine) -> f64 {
+    let cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(1, Side::Buy, 99.5, 0.0, 10.0),
+        )
+        .unwrap();
+    let bid = cycle
+        .order_requests
+        .iter()
+        .find_map(|request| match request {
+            OrderRequest::Submit(submit) if submit.side == Side::Buy => Some(submit.clone()),
+            _ => None,
+        })
+        .expect("the quoter bids");
+    assert!(bid.price > 99.0, "the bid {} improves the book", bid.price);
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            internal_order_id: bid.internal_order_id.clone(),
+            venue_order_id: VenueOrderId::from("venue-bid-1"),
+            transaction_hash: None,
+        })
+        .unwrap();
+    engine
+        .on_book_update(
+            QUOTED,
+            BookUpdate::new(3, Side::Buy, bid.price, 0.0, bid.quantity),
+        )
+        .unwrap();
+    bid.price
+}
+
+#[test]
+fn live_microprice_prices_the_book_without_our_resting_bid() {
+    let mut engine = engine(true);
+    let bid = rest_our_bid_alone_at_the_best_bid(&mut engine);
+
+    // Whole, our 1,000 lead the bid: (bid * 10,000 + 101 * 1,000) / 11,000.
+    let whole = (bid * 10_000.0 + 101.0 * 1_000.0) / 11_000.0;
+    assert!((value(&engine, WHOLE) - whole).abs() < 1e-9);
+    // Without them, the market's best bid is 99 x 10,000, as at the start.
+    assert!((value(&engine, WITHOUT_OURS) - 100.0).abs() < 1e-9);
+}
+
+#[test]
+fn our_cancelled_bid_counts_again_as_soon_as_the_cancel_is_confirmed() {
+    let mut engine = engine(true);
+    rest_our_bid_alone_at_the_best_bid(&mut engine);
+    let cycle = engine.request_shutdown_cancels(4).unwrap();
+    let cancel = cycle
+        .order_requests
+        .iter()
+        .find_map(|request| match request {
+            OrderRequest::Cancel(cancel) if cancel.side == Side::Buy => Some(cancel.clone()),
+            _ => None,
+        })
+        .expect("the bid is cancelled");
+    // A cancel the venue has not confirmed leaves our bid on its book.
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(5, Side::Sell, 101.0, 10_000.0, 9_000.0),
+        )
+        .unwrap();
+    assert!((value(&engine, WITHOUT_OURS) - 100.0).abs() < 1e-9);
+
+    engine
+        .on_order_event(OrderEvent::CancelAccepted {
+            timestamp: 6,
+            internal_order_id: cancel.internal_order_id.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    // Gone from our orders before the venue's book drops it: the next packet
+    // prices the level it still shows as someone else's.
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Sell, 101.0, 9_000.0, 10_000.0),
+        )
+        .unwrap();
+    assert!((value(&engine, WITHOUT_OURS) - value(&engine, WHOLE)).abs() < 1e-12);
+}
+
+#[test]
+fn a_packet_after_no_order_change_skips_the_handoff() {
+    let mut engine = engine(true);
+    rest_our_bid_alone_at_the_best_bid(&mut engine);
+    assert!(!engine.own_resting_orders_dirty);
+    // Taking our bid out of the handed-over orders behind the engine's back
+    // shows whether the next packet hands them over again.
+    engine.market_data.set_own_resting_orders(
+        &InstrumentId::from(QUOTED),
+        algo_mm_signals::OwnRestingOrders::default(),
+    );
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(4, Side::Sell, 101.0, 10_000.0, 9_000.0),
+        )
+        .unwrap();
+    assert!((value(&engine, WITHOUT_OURS) - value(&engine, WHOLE)).abs() < 1e-12);
+}
+
+#[test]
+fn a_simulation_book_without_our_orders_is_priced_whole() {
+    let mut engine = engine(false);
+    rest_our_bid_alone_at_the_best_bid(&mut engine);
+    assert!((value(&engine, WITHOUT_OURS) - value(&engine, WHOLE)).abs() < 1e-12);
+}

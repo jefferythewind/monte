@@ -3508,6 +3508,8 @@ fn engine_routes_end_of_packet_actor_decisions_before_impulse_reset() {
             fair_signal.clone(),
         )]),
         resting_orders_dirty: true,
+        own_resting_order_instruments: Vec::new(),
+        own_resting_orders_dirty: true,
         held_for_unseeded_feeds: false,
         feed_indices,
         feeds_crossed,

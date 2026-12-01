@@ -8,8 +8,8 @@ use algo_mm_feed::{
     StaleOrderRemoval, TradeUpdate,
 };
 use algo_mm_signals::{
-    BuildError as SignalGraphBuildError, SignalGraph, SignalNotification, SignalRegistry,
-    SignalSnapshot,
+    BuildError as SignalGraphBuildError, OwnRestingOrders, SignalGraph, SignalNotification,
+    SignalRegistry, SignalSnapshot,
 };
 #[cfg(feature = "profiling")]
 use algo_mm_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
@@ -1264,6 +1264,21 @@ impl MarketDataEngine {
     /// signal sampling `ClockSampler` tick, and propagates the change.
     pub fn set_now_ns(&mut self, now_ns: Timestamp) -> Vec<SignalNotification> {
         self.signal_graph.set_now_ns(now_ns)
+    }
+
+    /// The instruments some signal reads our own resting orders on.
+    pub fn own_resting_order_instruments(&self) -> Vec<InstrumentId> {
+        self.signal_graph.own_resting_order_instruments()
+    }
+
+    /// Sets this strategy's orders the venue's book shows on `instrument`;
+    /// see `SignalGraph::set_own_resting_orders`.
+    pub fn set_own_resting_orders(
+        &mut self,
+        instrument: &InstrumentId,
+        orders: OwnRestingOrders,
+    ) -> Vec<SignalNotification> {
+        self.signal_graph.set_own_resting_orders(instrument, orders)
     }
 
     /// A tick scheduled at `timestamp_ns` on which the `TimeClock`s with
