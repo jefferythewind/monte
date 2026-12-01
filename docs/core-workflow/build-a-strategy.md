@@ -15,6 +15,8 @@
   other's liquidity.
 - **Positions are per instrument,** so they appear in the action and response
   CSVs, not in `states.csv`.
+- **Check [Simulating Each Venue](#simulating-each-venue)** for the clock
+  and latencies that have matched live on a venue.
 - **Set `ALGO_MM_CARGO_PROFILE=release` for simulations over real data.**
   The wrapper otherwise runs a `dev` build, which gives identical results
   5-7x slower.
@@ -31,6 +33,7 @@ Concepts: [Strategies](../concepts/strategies/README.md),
 - [Compare Parameterizations](#compare-parameterizations)
 - [Outputs](#outputs)
 - [Validation](#validation)
+- [Simulating Each Venue](#simulating-each-venue)
 
 ## Workflow
 
@@ -325,3 +328,25 @@ Before live trading:
 - Use interesting fills as starting points in [Signal Viewer](signal-viewer.md).
 - Compare performance across liquidity regimes with
   [Market Stats](../operations/market-stats.md).
+
+## Simulating Each Venue
+
+Settings that have matched live trading, by venue. Set latencies from what
+the live host measures, not by fitting simulated volume to live.
+
+- **Recordings made while your strategy traded show its own orders,** and a
+  simulation over them queues behind those orders, so it fills less than
+  live did.
+
+### Hyperliquid
+
+- **Simulate on venue time** (`clock="venue"`).
+- **Request latencies** (`submit_latency_to_md_ms`,
+  `modify_latency_to_md_ms`, `cancel_latency_to_md_ms`): the median trip
+  from the strategy's host to the venue; see
+  [Hyperliquid order entry timestamps](../venues/order-entry/hyperliquid.md#timestamps).
+  225 ms from the tok colo.
+- **`response_latency_ms`:** the median from a fill's Hyperliquid time to
+  the strategy receiving it. 230 ms from the tok colo.
+- **Replay the colo the strategy trades from:** the feed's delay differs by
+  colo.

@@ -36,6 +36,7 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 - [Position and Margin](#position-and-margin)
 - [Startup and Shutdown](#startup-and-shutdown)
 - [Failures and Recovery](#failures-and-recovery)
+- [Timestamps](#timestamps)
 - [Configuration](#configuration)
 - [Implementation Notes](#implementation-notes)
   - [Nonces](#nonces)
@@ -89,7 +90,8 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 - **Send times**: each action record carries when its post was written to
   the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
-  The post's reply is the venue's answer, `answer_observed_ts`.
+  The post's reply is the venue's answer, `answer_observed_ts`. Which
+  responses carry Hyperliquid's own time: [Timestamps](#timestamps).
 - **Nothing paces requests locally.** Over Hyperliquid's limits comes back as
   a rejection. At most 64 posts wait for replies at once; more wait in the
   venue.
@@ -166,6 +168,18 @@ Shutdown:
   other limits is a rejection counted toward the reject policies.
 - **A signature that would reuse an earlier one's `r`** is never sent and
   stops the venue; see [Nonces](#nonces).
+
+## Timestamps
+
+- **`fill` and `cancel_accepted` carry Hyperliquid's time** (the fill's
+  `time`, the order update's `statusTimestamp`, in whole milliseconds).
+  `accepted`, `rejected`, and `expired` carry when the post's reply arrived,
+  on our clock, as does `answer_observed_ts` on every response.
+- **That time is on the clock Hyperliquid stamps its market data with,** so
+  a `cancel_accepted` timestamp minus its action's `send_start_ts` is the
+  trip to the venue, given a host clock in sync.
+- **Plain cancels reach the venue later than modifies;** the cause is not
+  yet known.
 
 ## Configuration
 
