@@ -331,67 +331,22 @@ Before live trading:
 
 ## Simulating Each Venue
 
-What has matched live trading on each venue: the simulator settings to start
-from, how they were found, and where simulation still differs from live. Add
-a venue once a live run has been compared with simulation, and say how.
+Settings that have matched live trading, by venue. Set latencies from what
+the live host measures, not by fitting simulated volume to live.
 
-The settings are found by replaying a live run's own orders through the
-simulator at their send times, with no Strategy in the loop, and comparing,
-order by order, what the simulator predicted (accepted or rejected, filled or
-not, and when) with what the venue did. Matching a full simulation's totals
-to live instead, such as its traded volume, can be misleading: a longer
-latency adds fills by leaving orders resting longer, mostly fills live never
-got, which can stand in for a queue model that fills too little.
+- **Recordings made while your strategy traded show its own orders,** and a
+  simulation over them queues behind those orders, so it fills less than
+  live did.
 
 ### Hyperliquid
 
-- **Simulate on venue time, with latencies measured from the live host:**
-  `clock="venue"`, `submit_latency_to_md_ms`, `modify_latency_to_md_ms`,
-  and `cancel_latency_to_md_ms` of `225`, and `response_latency_ms=230`.
-  Both are medians from the tok colo: Hyperliquid stamped live modifies
-  228 ms after their send, and new orders showed in its book 220 ms after
-  (see
-  [Hyperliquid order entry timestamps](../venues/order-entry/hyperliquid.md#timestamps)),
-  and fills reached the strategy 227 to 249 ms after Hyperliquid stamped
-  them. The two are close because each is a one-way trip between the host
-  and Hyperliquid; on another host, measure both again.
-- **It predicts the venue best.** Replaying a live Quoter's orders on
-  `HYPERLIQUID.MONUSDCP` (9 hours from the tok colo on 2026-12-01, 6,698
-  orders, 523 filled):
-
-  | Simulator | Its fills that live also got | Live fills it predicted | F1 | Fill time vs live |
-  | --- | --- | --- | --- | --- |
-  | Venue time, 200 ms | 94% | 73% | 0.82 | Same trade |
-  | Venue time, 225 ms | 92% | 74% | 0.82 | Same trade |
-  | Venue time, 275 ms | 81% | 75% | 0.78 | Same trade |
-  | Receive time, 300 ms | 92% | 68% | 0.79 | 258 ms late (± 43) |
-  | Receive time, 400 ms | 89% | 72% | 0.79 | 260 ms late (± 42) |
-
-  On venue time every fill the simulator and live agree on lands on the
-  same trade. Request latencies from 150 to 230 ms score alike (F1 0.816
-  to 0.824), so the replay confirms the measured latency rather than
-  choosing it; past 240 ms, latencies predict more of live's fills but add
-  more that never happened. Response latency does not change this replay,
-  whose orders are fixed: it is measured, not fitted.
-- **Plain cancels are slower.** Hyperliquid stamped them 518 ms after
-  their send at the median. The replay above used one latency for
-  every request; a `cancel_latency_to_md_ms` near 500 ms would match the
-  measurement but has not been checked against live.
-- **Expect simulation to be pessimistic about fills.** It missed 27% of
-  live's fills, mostly orders that rested in the simulator but never filled
-  there, or filled over 2 s later than live: the
-  [level queue](../concepts/simulator-fill-model/level-venues.md) puts more
-  of the book ahead of our order than Hyperliquid did. A full simulation on
-  these settings traded 15-20% less than the live strategy over the
-  same hours. Read simulated volume and fill edge as a floor, and do not
-  raise the latency to make up the volume.
-- **Replay the colo the strategy trades from.** Hyperliquid's feed reaches
-  each colo with a different delay: trades reached the tok recorder about
-  200 ms after their venue time, against 330 ms on the October and November
-  test recordings in the
-  [Venue Time](../concepts/execution-and-simulator-semantics.md#venue-time)
-  table.
-- **Measured on one instrument, one strategy, and one 9-hour run.** Check a
-  new instrument or a strategy that cancels much more than it modifies
-  against its own live run.
-
+- **Simulate on venue time** (`clock="venue"`).
+- **Request latencies** (`submit_latency_to_md_ms`,
+  `modify_latency_to_md_ms`, `cancel_latency_to_md_ms`): the median trip
+  from the strategy's host to the venue; see
+  [Hyperliquid order entry timestamps](../venues/order-entry/hyperliquid.md#timestamps).
+  225 ms from the tok colo.
+- **`response_latency_ms`:** the median from a fill's Hyperliquid time to
+  the strategy receiving it. 230 ms from the tok colo.
+- **Replay the colo the strategy trades from:** the feed's delay differs by
+  colo.
