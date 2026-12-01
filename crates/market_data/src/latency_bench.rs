@@ -234,10 +234,15 @@ pub(crate) fn fake_nats() -> (String, Latencies) {
             }
             let read_ns = now_ns();
             let envelope: JsonValue = serde_json::from_slice(&payload[..length]).unwrap();
-            let field = |name: &str| envelope[name].as_i64().unwrap();
-            kept.lock()
-                .unwrap()
-                .push([field("received_ts_ns"), field("published_ts_ns"), read_ns]);
+            // The publisher also sends its instrument lists, which carry no
+            // receive time: only envelopes are timed.
+            let field = |name: &str| envelope[name].as_i64();
+            let (Some(received), Some(published)) =
+                (field("received_ts_ns"), field("published_ts_ns"))
+            else {
+                continue;
+            };
+            kept.lock().unwrap().push([received, published, read_ns]);
         }
     });
     (url, latencies)
