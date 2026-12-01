@@ -78,7 +78,7 @@ deltas against the fit instrument midpoint before regression.
 | `AutoRatioRelativePriceFitSignal` | Reference price adjusted by an observed ratio. |
 | `EventWeightedEMATradePriceFitSignal` | Trade-price EMA clocked by trades. |
 | `VolumeClockedEMATradePriceFitSignal` | Trade-price EMA whose decay advances with observed volume. |
-| `MicropriceFitSignal` | Midpoint weighted toward the best-level side with less resting quantity. |
+| `MicropriceFitSignal` | `Microprice`: midpoint weighted toward the best-level side with less resting quantity. Excludes our own orders unless `exclude_own_orders=False`, since the recorded books a fit samples never show them. |
 | `TopOfBookImbalanceFitSignal` | Best-level bid/ask quantity imbalance in `[-1, 1]`. Zero-centered. |
 | `TradeFlowImbalanceFitSignal` | Quantity-weighted net trade side over recent volume, in `[-1, 1]`. Zero-centered. |
 

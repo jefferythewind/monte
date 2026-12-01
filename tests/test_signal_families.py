@@ -41,6 +41,7 @@ from algo_trading.signals import (
     Expression,
     Hold,
     Invalid,
+    Microprice,
     Midpoint,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -415,25 +416,23 @@ class SignalFamiliesTests(unittest.TestCase):
             ),
         )
 
-    def test_microprice_fit_signal_is_invalid_when_crossed(self) -> None:
+    def test_microprice_fit_signal_excludes_our_orders_by_default(self) -> None:
         fit_signal = MicropriceFitSignal("OKX.MONUSDT")
-        bid = BookField("OKX.MONUSDT", "bid", "price")
-        bid_quantity = BookField("OKX.MONUSDT", "bid", "quantity")
-        ask_quantity = BookField("OKX.MONUSDT", "ask", "quantity")
-        ask = BookField("OKX.MONUSDT", "ask", "price")
 
         self.assertEqual(fit_signal.name, "microprice_OKX.MONUSDT")
+        self.assertEqual(
+            fit_signal.parameters,
+            {"instrument": "OKX.MONUSDT", "exclude_own_orders": True},
+        )
         self.assertTrue(fit_signal.price_centered)
         self.assertEqual(
             fit_signal.get_signal(),
-            self.top_of_book_guard(
-                "OKX.MONUSDT",
-                Expression(
-                    "(s0 * s2 + s3 * s1) / (s1 + s2)",
-                    [bid, bid_quantity, ask_quantity, ask],
-                ),
-            ),
+            Microprice("OKX.MONUSDT", exclude_own_orders=True),
         )
+
+        including = MicropriceFitSignal("OKX.MONUSDT", exclude_own_orders=False)
+        self.assertEqual(including.name, "microprice_incl_own_OKX.MONUSDT")
+        self.assertEqual(including.get_signal(), Microprice("OKX.MONUSDT"))
 
     def test_get_trade_flow_imbalance_signals_returns_volume_clocked_side_average(
         self,

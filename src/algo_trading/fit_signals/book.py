@@ -9,6 +9,7 @@ from algo_trading.signals import (
     Cond,
     Expression,
     Invalid,
+    Microprice,
     Midpoint,
     PriceForNotional,
     PriceForRestingQuantity,
@@ -214,26 +215,28 @@ class TopOfBookImbalanceFitSignal(FitSignal):
 class MicropriceFitSignal(FitSignal):
     """Fit signal for the best-level quantity-weighted midpoint.
 
-    Emits `(bid * ask_quantity + ask * bid_quantity) / (bid_quantity +
-    ask_quantity)`: the midpoint moved toward the side with less resting
-    quantity, which is the side more likely to be traded through. Invalid,
-    like `Midpoint`, when either side is empty or the book is crossed; a
-    locked book gives the shared price.
+    Emits `Microprice`: `(bid * ask_quantity + ask * bid_quantity) /
+    (bid_quantity + ask_quantity)`, the midpoint moved toward the side with
+    less resting quantity, which is the side more likely to be traded
+    through. Invalid, like `Midpoint`, when either side is empty or the book
+    is crossed; a locked book gives the shared price.
+
+    `exclude_own_orders` defaults to true: a fit samples recorded books, which
+    never show our orders, so live the fitted model should read the book
+    without them too. On an instrument the strategy does not trade it changes
+    nothing.
     """
 
     instrument: str
+    exclude_own_orders: bool = True
 
     price_centered: ClassVar[bool] = True
 
     @property
     def name(self) -> str:
-        return f"microprice_{self.instrument}"
+        if self.exclude_own_orders:
+            return f"microprice_{self.instrument}"
+        return f"microprice_incl_own_{self.instrument}"
 
-    def get_signal(self) -> Cond:
-        book = _TopOfBook(self.instrument)
-        return book.usable(
-            Expression(
-                "(s0 * s2 + s3 * s1) / (s1 + s2)",
-                [book.bid, book.bid_quantity, book.ask_quantity, book.ask],
-            )
-        )
+    def get_signal(self) -> Microprice:
+        return Microprice(self.instrument, exclude_own_orders=self.exclude_own_orders)
