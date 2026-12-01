@@ -36,6 +36,7 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 - [Position and Margin](#position-and-margin)
 - [Startup and Shutdown](#startup-and-shutdown)
 - [Failures and Recovery](#failures-and-recovery)
+- [Timestamps](#timestamps)
 - [Configuration](#configuration)
 - [Implementation Notes](#implementation-notes)
   - [Nonces](#nonces)
@@ -89,7 +90,8 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 - **Send times**: each action record carries when its post was written to
   the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).
-  The post's reply is the venue's answer, `answer_observed_ts`.
+  The post's reply is the venue's answer, `answer_observed_ts`. Which
+  responses carry Hyperliquid's own time: [Timestamps](#timestamps).
 - **Nothing paces requests locally.** Over Hyperliquid's limits comes back as
   a rejection. At most 64 posts wait for replies at once; more wait in the
   venue.
@@ -166,6 +168,61 @@ Shutdown:
   other limits is a rejection counted toward the reject policies.
 - **A signature that would reuse an earlier one's `r`** is never sent and
   stops the venue; see [Nonces](#nonces).
+
+## Timestamps
+
+- **A response's `timestamp` is Hyperliquid's time where Hyperliquid gives
+  one,** in whole milliseconds, and otherwise when the venue worker had the
+  answer, on our clock:
+
+  | Response | `timestamp` |
+  | --- | --- |
+  | `fill` | The fill's `time` |
+  | `cancel_accepted`, including a modify's old order | The `statusTimestamp` of the order update that ended the order |
+  | `accepted` | When the post's reply arrived. Hyperliquid's `open` update usually comes after the reply and is not used; only when it comes first is the time its `statusTimestamp` |
+  | `rejected` | When the post's reply arrived, or the `statusTimestamp` of an order update that rejected the order |
+  | `expired` (an IOC that matched nothing) | When the post's reply arrived |
+
+  `answer_observed_ts` is always our clock: when the venue worker had the
+  answer.
+- **`statusTimestamp` and fill times are on the clock Hyperliquid stamps its
+  market data with** (each message's `time`, archived as `timestampNs`; see
+  [Hyperliquid market data](../market-data/hyperliquid.md)). When a modify
+  takes our order off the top of the book, the old order's `statusTimestamp`
+  equals the `time` of the Bbo message that no longer shows it: a median
+  difference of 0 ms over 466 such modifies of a Quoter on
+  `HYPERLIQUID.MONUSDCP`, recorded in the tok colo on 2026-12-01.
+- **So the trip to the venue is observable:** a `cancel_accepted`'s
+  `timestamp` minus its action's `send_start_ts`. On that run, from the tok
+  colo:
+
+  | Request | Send to venue time, p5 / p50 / p95 | Venue time to `answer_observed_ts`, p50 |
+  | --- | --- | --- |
+  | Modify (5,583) | 159 / 228 / 345 ms | 258 ms |
+  | Cancel (312) | 445 / 518 / 622 ms | 252 ms |
+
+  New orders that improved the best price showed in the Bbo 220 ms after
+  their send at the median (72 orders), in line with modifies. A submit's
+  own trip is not in the records, since its `accepted` time is our clock.
+- **Plain cancels reach the venue about 290 ms later than modifies**, so a
+  cancelled order rests that much longer than one a modify replaces: a
+  market move answered with a cancel leaves the quote exposed longer than
+  one answered with a modify. The extra time is all before Hyperliquid
+  stamps the cancel, since the trip back is the same for both (252 and
+  258 ms). It is not the order still waiting for its placement reply
+  (cancels of acknowledged orders took 522 ms at the median, of
+  unacknowledged ones 515 ms), and the venue holds no cancel back short of
+  64 posts in flight. The cause is not yet known: either the cancel post
+  leaves later than its `send_start_ts` says, or Hyperliquid takes longer
+  over cancels by cloid.
+- **The difference holds only if our clock agrees with Hyperliquid's.**
+  The tok colo's host syncs to AWS's time service, within microseconds; any
+  offset of Hyperliquid's clock is in the numbers above and cannot be told
+  apart from latency.
+- **Strategy simulation can match on this clock** (`clock: "venue"`): a
+  request's latency then runs from its send to Hyperliquid stamping it, the
+  first column above. See
+  [Venue Time](../../concepts/execution-and-simulator-semantics.md#venue-time).
 
 ## Configuration
 
