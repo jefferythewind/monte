@@ -59,7 +59,6 @@ getrandom = "0.3"
 # Pinned exactly: signing code is reviewed against these versions.
 goldilocks-crypto = "=0.1.2"
 hex = "0.4"
-k256 = "0.13"
 libc = "0.2"
 num-bigint = "0.4"
 num-traits = "0.2"
@@ -67,6 +66,7 @@ poseidon-hash = "=0.1.4"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }
 ryu = "1"
+secp256k1 = { version = "0.31", features = ["recovery", "global-context"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha3 = "0.10"

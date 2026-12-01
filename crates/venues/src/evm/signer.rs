@@ -1,34 +1,45 @@
 //! A local secp256k1 key signing typed EIP-1559 transactions and 32-byte
 //! digests, such as EIP-712 typed data and EIP-191 messages.
+//!
+//! Signing goes through libsecp256k1, Bitcoin Core's C library, which signs
+//! in about two thirds of the pure-Rust `k256`'s time. Both take the nonce
+//! from RFC 6979 and return low `s`, so the signatures are the same bytes.
 
 use super::EvmError;
 use super::hex::decode_secret_hex;
-use k256::ecdsa::SigningKey;
+use secp256k1::{Message, PublicKey, SECP256K1, SecretKey};
 use sha3::{Digest, Keccak256};
 
 #[derive(Clone)]
 pub(crate) struct EvmLocalSigner {
-    signing_key: SigningKey,
+    secret_key: SecretKey,
     address: [u8; 20],
+}
+
+impl Drop for EvmLocalSigner {
+    fn drop(&mut self) {
+        self.secret_key.non_secure_erase();
+    }
 }
 
 impl EvmLocalSigner {
     pub(crate) fn from_private_key_hex(private_key_hex: &str) -> Result<Self, EvmError> {
         // Never quote the key in an error.
         let private_key = decode_secret_hex(private_key_hex)?;
-        let signing_key = SigningKey::from_slice(&private_key)
+        let bytes: [u8; 32] = private_key.as_slice().try_into().map_err(|_| {
+            EvmError::new(format!(
+                "invalid EVM private key: {} bytes, not 32",
+                private_key.len()
+            ))
+        })?;
+        let secret_key = SecretKey::from_byte_array(bytes)
             .map_err(|error| EvmError::new(format!("invalid EVM private key: {error}")))?;
-        let verifying_key = signing_key.verifying_key();
-        let encoded = verifying_key.to_encoded_point(false);
-        let point = encoded.as_bytes();
-        if point.len() != 65 || point[0] != 4 {
-            return Err(EvmError::new("invalid uncompressed public key"));
-        }
+        let point = PublicKey::from_secret_key(SECP256K1, &secret_key).serialize_uncompressed();
         let hash = Keccak256::digest(&point[1..]);
         let mut address = [0u8; 20];
         address.copy_from_slice(&hash[12..]);
         Ok(Self {
-            signing_key,
+            secret_key,
             address,
         })
     }
@@ -44,14 +55,21 @@ impl EvmLocalSigner {
     /// A 65-byte `r ‖ s ‖ v` signature over `digest`, with low `s` and `v`
     /// 27 or 28, as `eth_sign`, `personal_sign`, and `eth_signTypedData` return.
     pub(crate) fn sign_digest(&self, digest: &[u8; 32]) -> Result<[u8; 65], EvmError> {
-        let (signature, recovery_id) = self
-            .signing_key
-            .sign_prehash_recoverable(digest)
-            .map_err(|error| EvmError::new(format!("failed to sign digest: {error}")))?;
+        let (y_parity, signature) = self.sign(digest);
         let mut output = [0u8; 65];
-        output[..64].copy_from_slice(&signature.to_bytes());
-        output[64] = 27 + u8::from(recovery_id.is_y_odd());
+        output[..64].copy_from_slice(&signature);
+        output[64] = 27 + y_parity;
         Ok(output)
+    }
+
+    /// The `y` parity and the 64-byte `r ‖ s` of a signature over `digest`.
+    fn sign(&self, digest: &[u8; 32]) -> (u8, [u8; 64]) {
+        let (recovery_id, signature) = SECP256K1
+            .sign_ecdsa_recoverable(Message::from_digest(*digest), &self.secret_key)
+            .serialize_compact();
+        // An Ethereum signature's recovery id is 0 or 1: libsecp256k1 never
+        // returns one for an `r` past the group order.
+        (i32::from(recovery_id) as u8 & 1, signature)
     }
 
     pub(crate) fn sign_eip1559(
@@ -62,17 +80,14 @@ impl EvmLocalSigner {
         let mut signing_payload = Vec::with_capacity(1 + unsigned_payload.len());
         signing_payload.push(0x02);
         signing_payload.extend_from_slice(&unsigned_payload);
-        let digest = Keccak256::digest(&signing_payload);
-        let (signature, recovery_id) = self
-            .signing_key
-            .sign_prehash_recoverable(&digest)
-            .map_err(|error| EvmError::new(format!("failed to sign transaction: {error}")))?;
+        let digest: [u8; 32] = Keccak256::digest(&signing_payload).into();
+        let (y_parity, signature) = self.sign(&digest);
         let mut signed = Vec::new();
         signed.push(0x02);
         signed.extend_from_slice(&transaction.rlp_signed(
-            recovery_id.is_y_odd() as u8,
-            signature.r().to_bytes().as_slice(),
-            signature.s().to_bytes().as_slice(),
+            y_parity,
+            &signature[..32],
+            &signature[32..],
         ));
         Ok(signed)
     }
