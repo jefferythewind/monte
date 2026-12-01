@@ -185,8 +185,7 @@ stateDiagram-v2
     [*] --> Normal
     Normal --> ReducePosition: drawdown >= drawdown_reduce
     Normal --> Stopped: drawdown >= drawdown_shutdown
-    ReducePosition --> Stopped: drawdown >= drawdown_shutdown
-    ReducePosition --> Stopped: flat
+    ReducePosition --> Stopped: drawdown >= drawdown_shutdown, or flat
     Normal --> NormalPaused: PnL mark invalid
     NormalPaused --> Normal: PnL mark valid for resume delay
     ReducePosition --> ReducePositionPaused: PnL mark invalid
