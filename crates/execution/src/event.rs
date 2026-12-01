@@ -93,4 +93,15 @@ impl OrderEvent {
             | Self::Expired { timestamp, .. } => *timestamp,
         }
     }
+
+    pub fn set_timestamp(&mut self, timestamp: Timestamp) {
+        match self {
+            Self::Accepted { timestamp: at, .. }
+            | Self::Rejected { timestamp: at, .. }
+            | Self::CancelAccepted { timestamp: at, .. }
+            | Self::CancelRejected { timestamp: at, .. }
+            | Self::Filled { timestamp: at, .. }
+            | Self::Expired { timestamp: at, .. } => *at = timestamp,
+        }
+    }
 }

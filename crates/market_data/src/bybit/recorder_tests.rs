@@ -343,6 +343,25 @@ fn live_packets_are_the_packets_replay_builds() {
             let replayed = reader
                 .load_packets(&instrument, before_ns as u64, after_ns as u64)
                 .unwrap();
+            // Replay notes each update's venue time for a simulator on venue
+            // time; the live stream, which only strategies read, does not
+            // carry it.
+            assert!(
+                replayed
+                    .iter()
+                    .flat_map(|packet| packet.updates())
+                    .all(|update| update.header.venue_timestamp_ns.is_some())
+            );
+            let replayed: Vec<_> = replayed
+                .into_iter()
+                .map(|packet| {
+                    let mut updates = packet.into_updates();
+                    for update in &mut updates {
+                        update.header.venue_timestamp_ns = None;
+                    }
+                    algo_mm_engine::MarketDataPacket::new(updates)
+                })
+                .collect();
             assert_eq!(live, replayed);
 
             let sweep = live.last().expect("the sweep's packet").updates();

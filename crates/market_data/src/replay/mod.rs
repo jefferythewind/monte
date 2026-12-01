@@ -1002,6 +1002,25 @@ where
     Ok(packets)
 }
 
+/// The venue's own time on an archived off-chain row, or `None` where the
+/// row has none: a recorder writes its receive time as the venue time when
+/// the venue sent none, as on its own minute book images, and a venue's
+/// clock never lands on our receive time to the nanosecond.
+pub(crate) fn venue_time(timestamp_ns: i64, received_timestamp_ns: i64) -> Option<i64> {
+    (timestamp_ns != received_timestamp_ns).then_some(timestamp_ns)
+}
+
+/// Note on `updates` the venue's own time for the event they came from, for
+/// a simulator on venue time.
+pub(crate) fn mark_venue_time(updates: &mut [MarketDataUpdate], venue_timestamp_ns: Option<i64>) {
+    let Some(venue) = venue_timestamp_ns.and_then(|ns| Timestamp::try_from(ns).ok()) else {
+        return;
+    };
+    for update in updates {
+        update.header.venue_timestamp_ns = Some(venue);
+    }
+}
+
 /// Note on `updates` when the recorder received the block they came from, for
 /// [`receive_time`] to restamp them with. `None` leaves them on block time.
 pub(crate) fn mark_received(updates: &mut [MarketDataUpdate], received_timestamp_ns: Option<i64>) {

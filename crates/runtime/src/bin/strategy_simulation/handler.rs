@@ -8,7 +8,7 @@ use algo_mm_engine::{ClockTick, EventLoopHandler, MarketDataEngine, MarketDataPa
 use algo_mm_execution::{ExecutionVenue, OrderEvent, OrderRequest};
 use algo_mm_post_trade::ActionTriggerType;
 use algo_mm_signals::SignalSnapshot;
-use algo_mm_simulator::MultiInstrumentOrderBookExchangeSimulator;
+use algo_mm_simulator::{MultiInstrumentOrderBookExchangeSimulator, SimulatorTimeline};
 use algo_mm_strategy::{
     StrategyEngineCycle, StrategyEngineOrderEventCycle, StrategyMetrics, StrategyRunner,
 };
@@ -238,24 +238,22 @@ impl SimulationReplayHandler {
 impl LookaheadReplayHandler for SimulationReplayHandler {
     fn on_simulator_market_data_packet(
         &mut self,
-        lookahead_ns: Timestamp,
+        timeline: SimulatorTimeline,
         packet: &MarketDataPacket,
     ) {
         #[cfg(feature = "profiling")]
         let venue_start = profile_start(self.profile.enabled());
         self.runner
             .venue
-            .on_market_data_packet_for_lookahead_group(lookahead_ns, packet);
+            .on_market_data_packet_for_timeline(timeline, packet);
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.venue_on_market_data, venue_start);
     }
 
-    fn advance_simulator_to(&mut self, lookahead_ns: Timestamp, timestamp: Timestamp) {
+    fn advance_simulator_to(&mut self, timeline: SimulatorTimeline, timestamp: Timestamp) {
         #[cfg(feature = "profiling")]
         let advance_start = profile_start(self.profile.enabled());
-        self.runner
-            .venue
-            .advance_lookahead_group_to(lookahead_ns, timestamp);
+        self.runner.venue.advance_timeline_to(timeline, timestamp);
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.venue_advance, advance_start);
     }
@@ -886,7 +884,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
 
     fn on_simulator_market_data_packet(
         &mut self,
-        lookahead_ns: Timestamp,
+        timeline: SimulatorTimeline,
         packet: &MarketDataPacket,
     ) {
         #[cfg(feature = "profiling")]
@@ -894,19 +892,17 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         for case in &mut self.cases {
             case.runner
                 .venue
-                .on_market_data_packet_for_lookahead_group(lookahead_ns, packet);
+                .on_market_data_packet_for_timeline(timeline, packet);
         }
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.venue_on_market_data, venue_start);
     }
 
-    fn advance_simulator_to(&mut self, lookahead_ns: Timestamp, timestamp: Timestamp) {
+    fn advance_simulator_to(&mut self, timeline: SimulatorTimeline, timestamp: Timestamp) {
         #[cfg(feature = "profiling")]
         let advance_start = profile_start(self.profile.enabled());
         for case in &mut self.cases {
-            case.runner
-                .venue
-                .advance_lookahead_group_to(lookahead_ns, timestamp);
+            case.runner.venue.advance_timeline_to(timeline, timestamp);
         }
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.venue_advance, advance_start);

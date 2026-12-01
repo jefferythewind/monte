@@ -140,6 +140,8 @@ fn newest_snapshot_ns(
 #[derive(Clone, Debug)]
 pub(super) struct LevelEvent {
     pub timestamp_ns: i64,
+    /// See [`super::venue_time`].
+    pub venue_timestamp_ns: Option<i64>,
     pub kind: LevelEventKind,
 }
 
@@ -169,6 +171,17 @@ impl LevelEvent {
     pub(super) fn into_updates(self, instrument: InstrumentId) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(self.timestamp_ns).context("market-data timestamp is negative")?;
+        let venue_timestamp_ns = self.venue_timestamp_ns;
+        let mut updates = self.updates(timestamp, instrument)?;
+        super::mark_venue_time(&mut updates, venue_timestamp_ns);
+        Ok(updates)
+    }
+
+    fn updates(
+        self,
+        timestamp: Timestamp,
+        instrument: InstrumentId,
+    ) -> Result<Vec<MarketDataUpdate>> {
         match self.kind {
             LevelEventKind::Snapshot { bids, asks } => Ok(vec![MarketDataUpdate::book_snapshot(
                 BookSnapshot::new(timestamp, instrument, feed_levels(bids), feed_levels(asks)),
@@ -216,6 +229,8 @@ fn feed_levels(levels: Vec<Level>) -> Vec<FeedBookLevel> {
 #[serde(rename_all = "camelCase")]
 struct ArchivedRecord {
     received_timestamp_ns: i64,
+    /// The venue's time for the event; see [`super::venue_time`].
+    timestamp_ns: i64,
     payload: ArchivedPayload,
 }
 
@@ -312,6 +327,7 @@ fn read_events(
         }
         events.push(LevelEvent {
             timestamp_ns,
+            venue_timestamp_ns: super::venue_time(record.timestamp_ns, timestamp_ns),
             kind: event_kind(archive, &record.payload),
         });
     }
@@ -364,6 +380,10 @@ pub(super) fn replay_archive_file(
         updates.extend(
             LevelEvent {
                 timestamp_ns: record.received_timestamp_ns,
+                venue_timestamp_ns: super::venue_time(
+                    record.timestamp_ns,
+                    record.received_timestamp_ns,
+                ),
                 kind: event_kind(archive, &record.payload),
             }
             .into_updates(instrument.clone())?,

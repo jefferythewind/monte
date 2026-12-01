@@ -13,10 +13,11 @@ mod records;
 mod reject_reason;
 mod simulator;
 mod util;
+mod venue_time;
 
 pub use config::{
     DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, OrderBookExchangeSimulatorConfig,
-    OrderBookExchangeSimulatorConfigError,
+    OrderBookExchangeSimulatorConfigError, SimulatorClock, SimulatorTimeline,
 };
 pub use multi::MultiInstrumentOrderBookExchangeSimulator;
 pub use orders::{
@@ -25,6 +26,7 @@ pub use orders::{
 pub use records::{SimulatedFillLogRecord, SimulatedOrderLogRecord};
 pub use reject_reason::RejectReason;
 pub use simulator::OrderBookExchangeSimulator;
+pub use venue_time::{supports_venue_time, venue_time_packets};
 
 #[cfg(test)]
 mod tests;

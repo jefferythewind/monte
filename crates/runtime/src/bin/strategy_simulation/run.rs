@@ -19,7 +19,8 @@ use crate::{
 use algo_mm_config::SignalConfig;
 use algo_mm_core::{InstrumentId, SignalId, Timestamp};
 use algo_mm_engine::{
-    EventLoopClockConfig, MarketDataEngine, VenueEventLoop, max_book_depth_bps_from_settings,
+    EventLoopClockConfig, MarketDataEngine, MarketDataPacket, VenueEventLoop,
+    max_book_depth_bps_from_settings,
 };
 use algo_mm_market_data::replay::{
     CONTINUOUS_REPLAY_WINDOW_NS, HistoricalMarketDataReader, HistoricalReplayRun,
@@ -27,7 +28,7 @@ use algo_mm_market_data::replay::{
 use algo_mm_signals::SignalRegistry;
 use algo_mm_simulator::{
     DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, MultiInstrumentOrderBookExchangeSimulator,
-    OrderBookExchangeSimulatorConfig,
+    OrderBookExchangeSimulatorConfig, SimulatorTimeline, venue_time_packets,
 };
 use algo_mm_strategy::{
     RuntimeBuildOptions, StrategyEngine, StrategyRunner, cancel_identifier_for_instrument,
@@ -99,14 +100,13 @@ fn run_single_simulation(
         engine
     };
 
-    let fill_lookahead_groups_ns = simulator_fill_lookahead_groups_ns(spec);
-    let max_fill_lookahead_ns = max_fill_lookahead_ns(&fill_lookahead_groups_ns);
+    let timelines = simulator_timelines(spec);
     let mut simulator = simulator_from_spec(spec)?;
     simulator.set_log_retention(false);
     let post_trade_sink = SimulationPostTradeSink::create(&case.output, &engine)
         .with_context(|| "failed to open simulation post-trade CSV logs")?;
     let runner = StrategyRunner::new(engine, simulator, post_trade_sink);
-    let replay = replay_from_spec(spec, init_ns, replay_end_ns(spec, max_fill_lookahead_ns))?;
+    let replay = replay_from_spec(spec, init_ns, replay_end_ns(spec, &timelines))?;
     #[cfg(feature = "profiling")]
     let replay = {
         let mut replay = replay;
@@ -119,7 +119,7 @@ fn run_single_simulation(
         EventLoopClockConfig::from_signal_configs(&case.strategy.signals)?,
     )?;
     let mut handler = SimulationReplayHandler::new(runner, spec.start_ns, profile_enabled);
-    let run_summary = if max_fill_lookahead_ns == 0 {
+    let run_summary = if timelines.only_receive_time_without_lookahead() {
         #[cfg(feature = "profiling")]
         let replay_load_start = profile_start(profile.enabled());
         let mut packet_stream =
@@ -156,7 +156,7 @@ fn run_single_simulation(
             profile.updates_loaded = packets.iter().map(|packet| packet.len() as u64).sum();
             record_profile_counter(&mut profile.replay_load_total, replay_load_start);
         }
-        let mut cursor = SimulatorLookaheadCursor::new(fill_lookahead_groups_ns);
+        let mut cursor = timelines.cursor(&packets);
         #[cfg(feature = "profiling")]
         let event_loop_start = profile_start(profile.enabled());
         let run_summary = run_replay_with_simulator_lookahead(
@@ -265,9 +265,8 @@ fn run_multi_simulation(
         cases.push(SimulationStrategyCase::new(case.name.clone(), runner));
     }
 
-    let fill_lookahead_groups_ns = simulator_fill_lookahead_groups_ns(spec);
-    let max_fill_lookahead_ns = max_fill_lookahead_ns(&fill_lookahead_groups_ns);
-    let replay = replay_from_spec(spec, init_ns, replay_end_ns(spec, max_fill_lookahead_ns))?;
+    let timelines = simulator_timelines(spec);
+    let replay = replay_from_spec(spec, init_ns, replay_end_ns(spec, &timelines))?;
     #[cfg(feature = "profiling")]
     let replay = {
         let mut replay = replay;
@@ -281,7 +280,7 @@ fn run_multi_simulation(
     )?;
     let mut handler =
         MultiSimulationReplayHandler::new(market_data, cases, spec.start_ns, profile_enabled);
-    let run_summary = if max_fill_lookahead_ns == 0 {
+    let run_summary = if timelines.only_receive_time_without_lookahead() {
         #[cfg(feature = "profiling")]
         let replay_load_start = profile_start(profile.enabled());
         let mut packet_stream =
@@ -331,7 +330,7 @@ fn run_multi_simulation(
             profile.updates_loaded = packets.iter().map(|packet| packet.len() as u64).sum();
             record_profile_counter(&mut profile.replay_load_total, replay_load_start);
         }
-        let mut cursor = SimulatorLookaheadCursor::new(fill_lookahead_groups_ns);
+        let mut cursor = timelines.cursor(&packets);
         #[cfg(feature = "profiling")]
         let event_loop_start = profile_start(profile.enabled());
         let run_summary = run_replay_with_simulator_lookahead(
@@ -604,28 +603,38 @@ fn runtime_options(
 }
 
 fn simulator_from_spec(spec: &SimulationSpec) -> Result<MultiInstrumentOrderBookExchangeSimulator> {
-    MultiInstrumentOrderBookExchangeSimulator::new(spec.simulators.iter().map(|simulator| {
-        (
-            simulator.instrument.clone(),
-            OrderBookExchangeSimulatorConfig::new(
-                simulator.submit_latency_to_md_ms,
-                simulator.cancel_latency_to_md_ms,
-            )
-            .with_modify_latency_to_md_ms(
-                simulator
-                    .modify_latency_to_md_ms
-                    .unwrap_or(simulator.cancel_latency_to_md_ms),
-            )
-            .with_fill_delta_vs_md_ms(simulator.fill_delta_vs_md_ms)
-            .with_fees(spec.fees[&simulator.instrument])
-            .with_level_cancel_ahead_exponent(
-                simulator
-                    .level_cancel_ahead_exponent
-                    .unwrap_or(DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT),
-            ),
+    MultiInstrumentOrderBookExchangeSimulator::new(simulator_configs(spec))
+        .map_err(anyhow::Error::from)
+}
+
+fn simulator_configs(
+    spec: &SimulationSpec,
+) -> impl Iterator<Item = (InstrumentId, OrderBookExchangeSimulatorConfig)> + '_ {
+    spec.simulators.iter().map(|simulator| {
+        let config = OrderBookExchangeSimulatorConfig::new(
+            simulator.submit_latency_to_md_ms,
+            simulator.cancel_latency_to_md_ms,
         )
-    }))
-    .map_err(anyhow::Error::from)
+        .with_modify_latency_to_md_ms(
+            simulator
+                .modify_latency_to_md_ms
+                .unwrap_or(simulator.cancel_latency_to_md_ms),
+        )
+        .with_fill_delta_vs_md_ms(simulator.fill_delta_vs_md_ms)
+        .with_fees(spec.fees[&simulator.instrument])
+        .with_level_cancel_ahead_exponent(
+            simulator
+                .level_cancel_ahead_exponent
+                .unwrap_or(DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT),
+        );
+        // `new` refuses a response latency on receive time, with its reason.
+        let config = OrderBookExchangeSimulatorConfig {
+            clock: simulator.clock.into(),
+            response_latency_ms: simulator.response_latency_ms,
+            ..config
+        };
+        (simulator.instrument.clone(), config)
+    })
 }
 
 fn replay_from_spec(
@@ -642,30 +651,62 @@ fn replay_from_spec(
     .with_end_coverage_required())
 }
 
-fn replay_end_ns(spec: &SimulationSpec, max_fill_lookahead_ns: Timestamp) -> Timestamp {
-    spec.end_ns.saturating_add(max_fill_lookahead_ns)
+/// The timelines the run's simulators match on; see `SimulatorTimeline`.
+struct SimulatorTimelines {
+    timelines: Vec<SimulatorTimeline>,
+    venue_time_instruments: BTreeSet<InstrumentId>,
 }
 
-fn simulator_fill_lookahead_groups_ns(spec: &SimulationSpec) -> Vec<Timestamp> {
-    spec.simulators
-        .iter()
-        .map(|simulator| {
-            if simulator.fill_delta_vs_md_ms < 0 {
-                simulator
-                    .fill_delta_vs_md_ms
-                    .unsigned_abs()
-                    .saturating_mul(NS_PER_MS)
-            } else {
-                0
-            }
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
+fn simulator_timelines(spec: &SimulationSpec) -> SimulatorTimelines {
+    let mut timelines = BTreeSet::new();
+    let mut venue_time_instruments = BTreeSet::new();
+    for (instrument, config) in simulator_configs(spec) {
+        if config.timeline() == SimulatorTimeline::Venue {
+            venue_time_instruments.insert(instrument);
+        }
+        timelines.insert(config.timeline());
+    }
+    SimulatorTimelines {
+        timelines: timelines.into_iter().collect(),
+        venue_time_instruments,
+    }
 }
 
-fn max_fill_lookahead_ns(groups_ns: &[Timestamp]) -> Timestamp {
-    groups_ns.iter().copied().max().unwrap_or(0)
+impl SimulatorTimelines {
+    /// Whether every simulator takes each packet as the strategy does, so
+    /// replay can stream packets rather than hold them all for a cursor.
+    fn only_receive_time_without_lookahead(&self) -> bool {
+        self.timelines
+            .iter()
+            .all(|timeline| *timeline == SimulatorTimeline::Receive { lookahead_ns: 0 })
+    }
+
+    fn max_receive_lookahead_ns(&self) -> Timestamp {
+        self.timelines
+            .iter()
+            .map(|timeline| match timeline {
+                SimulatorTimeline::Receive { lookahead_ns } => *lookahead_ns,
+                SimulatorTimeline::Venue => 0,
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn cursor(&self, packets: &[MarketDataPacket]) -> SimulatorLookaheadCursor {
+        let venue_time = if self.venue_time_instruments.is_empty() {
+            Vec::new()
+        } else {
+            venue_time_packets(packets, |instrument| {
+                self.venue_time_instruments.contains(instrument)
+            })
+        };
+        SimulatorLookaheadCursor::new(self.timelines.clone(), venue_time)
+    }
+}
+
+fn replay_end_ns(spec: &SimulationSpec, timelines: &SimulatorTimelines) -> Timestamp {
+    spec.end_ns
+        .saturating_add(timelines.max_receive_lookahead_ns())
 }
 
 /// Each instrument's `max_book_depth_bps` across the cases. Cases that

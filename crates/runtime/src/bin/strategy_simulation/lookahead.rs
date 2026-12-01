@@ -2,15 +2,16 @@ use algo_mm_core::Timestamp;
 use algo_mm_engine::{
     ClockTick, EventLoopHandler, EventLoopRunSummary, MarketDataPacket, VenueEventLoop,
 };
+use algo_mm_simulator::SimulatorTimeline;
 use anyhow::Result;
 
 pub(crate) trait LookaheadReplayHandler {
     fn on_simulator_market_data_packet(
         &mut self,
-        lookahead_ns: Timestamp,
+        timeline: SimulatorTimeline,
         packet: &MarketDataPacket,
     );
-    fn advance_simulator_to(&mut self, lookahead_ns: Timestamp, timestamp: Timestamp);
+    fn advance_simulator_to(&mut self, timeline: SimulatorTimeline, timestamp: Timestamp);
     fn poll_simulator_until(&mut self, context: &str, timestamp: Timestamp) -> Result<()>;
     fn on_public_clock_tick(&mut self, tick: ClockTick) -> Result<()>;
     fn on_public_market_data_packet(&mut self, packet: MarketDataPacket) -> Result<()>;
@@ -26,27 +27,38 @@ pub(crate) trait LookaheadReplayHandler {
     }
 }
 
+/// Where each group of simulators is in the market data it matches: replay's
+/// packets on receive time, some way ahead of the strategy, or the venue-time
+/// packets (`algo_mm_simulator::venue_time_packets`) up to the strategy's
+/// time.
 pub(crate) struct SimulatorLookaheadCursor {
     groups: Vec<SimulatorLookaheadGroupCursor>,
+    venue_time_packets: Vec<MarketDataPacket>,
 }
 
 struct SimulatorLookaheadGroupCursor {
-    lookahead_ns: Timestamp,
+    timeline: SimulatorTimeline,
     next_packet_index: usize,
 }
 
 impl SimulatorLookaheadCursor {
-    pub(crate) fn new(mut lookahead_groups_ns: Vec<Timestamp>) -> Self {
-        lookahead_groups_ns.sort_unstable();
-        lookahead_groups_ns.dedup();
+    /// `venue_time_packets` is what the `SimulatorTimeline::Venue` group
+    /// matches, if there is one.
+    pub(crate) fn new(
+        mut timelines: Vec<SimulatorTimeline>,
+        venue_time_packets: Vec<MarketDataPacket>,
+    ) -> Self {
+        timelines.sort_unstable();
+        timelines.dedup();
         Self {
-            groups: lookahead_groups_ns
+            groups: timelines
                 .into_iter()
-                .map(|lookahead_ns| SimulatorLookaheadGroupCursor {
-                    lookahead_ns,
+                .map(|timeline| SimulatorLookaheadGroupCursor {
+                    timeline,
                     next_packet_index: 0,
                 })
                 .collect(),
+            venue_time_packets,
         }
     }
 
@@ -61,21 +73,37 @@ impl SimulatorLookaheadCursor {
         H: LookaheadReplayHandler,
     {
         for group in &mut self.groups {
-            let cutoff = public_timestamp.saturating_add(group.lookahead_ns);
-            while group.next_packet_index < packets.len() {
-                let packet = &packets[group.next_packet_index];
-                if packet.timestamp() > cutoff {
-                    break;
+            match group.timeline {
+                SimulatorTimeline::Receive { lookahead_ns } => {
+                    let cutoff = public_timestamp.saturating_add(lookahead_ns);
+                    while group.next_packet_index < packets.len() {
+                        let packet = &packets[group.next_packet_index];
+                        if packet.timestamp() > cutoff {
+                            break;
+                        }
+                        if packet.timestamp() == public_timestamp
+                            && group.next_packet_index >= public_packet_limit
+                        {
+                            break;
+                        }
+                        handler.on_simulator_market_data_packet(group.timeline, packet);
+                        group.next_packet_index += 1;
+                    }
+                    handler.advance_simulator_to(group.timeline, cutoff);
                 }
-                if packet.timestamp() == public_timestamp
-                    && group.next_packet_index >= public_packet_limit
-                {
-                    break;
+                // Everything the venue had done by the strategy's time,
+                // whether or not the strategy has received it.
+                SimulatorTimeline::Venue => {
+                    while let Some(packet) = self.venue_time_packets.get(group.next_packet_index) {
+                        if packet.timestamp() > public_timestamp {
+                            break;
+                        }
+                        handler.on_simulator_market_data_packet(group.timeline, packet);
+                        group.next_packet_index += 1;
+                    }
+                    handler.advance_simulator_to(group.timeline, public_timestamp);
                 }
-                handler.on_simulator_market_data_packet(group.lookahead_ns, packet);
-                group.next_packet_index += 1;
             }
-            handler.advance_simulator_to(group.lookahead_ns, cutoff);
         }
         Ok(())
     }
@@ -200,16 +228,16 @@ mod tests {
     impl LookaheadReplayHandler for RecordingHandler {
         fn on_simulator_market_data_packet(
             &mut self,
-            lookahead_ns: Timestamp,
+            timeline: SimulatorTimeline,
             packet: &MarketDataPacket,
         ) {
             self.events
-                .push(format!("sim:{lookahead_ns}:{}", packet.timestamp()));
+                .push(format!("sim:{}:{}", label(timeline), packet.timestamp()));
         }
 
-        fn advance_simulator_to(&mut self, lookahead_ns: Timestamp, timestamp: Timestamp) {
+        fn advance_simulator_to(&mut self, timeline: SimulatorTimeline, timestamp: Timestamp) {
             self.events
-                .push(format!("advance:{lookahead_ns}:{timestamp}"));
+                .push(format!("advance:{}:{timestamp}", label(timeline)));
         }
 
         fn poll_simulator_until(&mut self, context: &str, timestamp: Timestamp) -> Result<()> {
@@ -232,7 +260,7 @@ mod tests {
     fn simulator_cursor_processes_future_packets_before_public_packet() {
         let packets = vec![trade_packet(100), trade_packet(140), trade_packet(180)];
         let mut event_loop = VenueEventLoop::new(0, 200, EventLoopClockConfig::default()).unwrap();
-        let mut cursor = SimulatorLookaheadCursor::new(vec![40]);
+        let mut cursor = SimulatorLookaheadCursor::new(vec![receive(40)], Vec::new());
         let mut handler = RecordingHandler::default();
 
         run_replay_with_simulator_lookahead(&mut event_loop, &packets, &mut cursor, &mut handler)
@@ -266,7 +294,7 @@ mod tests {
     #[test]
     fn simulator_cursor_keeps_independent_packet_positions_per_lookahead_group() {
         let packets = vec![trade_packet(100), trade_packet(140), trade_packet(180)];
-        let mut cursor = SimulatorLookaheadCursor::new(vec![0, 40]);
+        let mut cursor = SimulatorLookaheadCursor::new(vec![receive(0), receive(40)], Vec::new());
         let mut handler = RecordingHandler::default();
 
         cursor
@@ -295,7 +323,7 @@ mod tests {
     #[test]
     fn simulator_cursor_preserves_public_order_for_equal_timestamp_packets() {
         let packets = vec![trade_packet(100), trade_packet(100), trade_packet(140)];
-        let mut cursor = SimulatorLookaheadCursor::new(vec![0]);
+        let mut cursor = SimulatorLookaheadCursor::new(vec![receive(0)], Vec::new());
         let mut handler = RecordingHandler::default();
 
         cursor
@@ -308,6 +336,55 @@ mod tests {
         assert_eq!(
             handler.events,
             vec!["sim:0:100", "advance:0:100", "sim:0:100", "advance:0:100",]
+        );
+    }
+
+    fn label(timeline: SimulatorTimeline) -> String {
+        match timeline {
+            SimulatorTimeline::Receive { lookahead_ns } => lookahead_ns.to_string(),
+            SimulatorTimeline::Venue => "venue".to_string(),
+        }
+    }
+
+    fn receive(lookahead_ns: Timestamp) -> SimulatorTimeline {
+        SimulatorTimeline::Receive { lookahead_ns }
+    }
+
+    #[test]
+    fn venue_time_simulators_match_what_the_venue_did_by_the_strategys_time() {
+        // Received at 100, 140, 180; done at the venue at 90, 95, 150.
+        let packets = vec![trade_packet(100), trade_packet(140), trade_packet(180)];
+        let venue_time_packets = vec![trade_packet(90), trade_packet(95), trade_packet(150)];
+        let mut event_loop = VenueEventLoop::new(0, 200, EventLoopClockConfig::default()).unwrap();
+        let mut cursor =
+            SimulatorLookaheadCursor::new(vec![SimulatorTimeline::Venue], venue_time_packets);
+        let mut handler = RecordingHandler::default();
+
+        run_replay_with_simulator_lookahead(&mut event_loop, &packets, &mut cursor, &mut handler)
+            .unwrap();
+
+        assert_eq!(
+            handler.events,
+            vec![
+                "sim:venue:90",
+                "sim:venue:95",
+                "advance:venue:100",
+                "poll:before packet:100",
+                "public:100",
+                "advance:venue:100",
+                "poll:after packet:100",
+                "advance:venue:140",
+                "poll:before packet:140",
+                "public:140",
+                "advance:venue:140",
+                "poll:after packet:140",
+                "sim:venue:150",
+                "advance:venue:180",
+                "poll:before packet:180",
+                "public:180",
+                "advance:venue:180",
+                "poll:after packet:180",
+            ]
         );
     }
 

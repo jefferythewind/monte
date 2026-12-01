@@ -3,7 +3,7 @@ use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_execution::FeeBps;
 use algo_mm_market_data::replay::recorded_size_rules;
-use algo_mm_simulator::OrderBookExchangeSimulator;
+use algo_mm_simulator::{OrderBookExchangeSimulator, SimulatorClock, supports_venue_time};
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::fees::default_fee_bps;
 use algo_mm_venues::hyperliquid;
@@ -262,6 +262,15 @@ impl SimulationSpec {
                 simulator.instrument
             );
         }
+        if let Some(simulator) = self.simulators.iter().find(|simulator| {
+            simulator.clock == ClockSpec::Venue && !supports_venue_time(&simulator.instrument)
+        }) {
+            bail!(
+                "cannot simulate {} on venue time, which only Hyperliquid, Binance perps, \
+                 Bybit, and OKX support",
+                simulator.instrument
+            );
+        }
         Ok(())
     }
 }
@@ -404,6 +413,31 @@ pub(crate) struct SimulatorSpec {
     /// See `OrderBookExchangeSimulatorConfig::level_cancel_ahead_exponent`.
     #[serde(default)]
     pub(crate) level_cancel_ahead_exponent: Option<f64>,
+    /// `"receive"` (the default) or `"venue"`; see
+    /// `algo_mm_simulator::SimulatorClock`.
+    #[serde(default)]
+    pub(crate) clock: ClockSpec,
+    /// On venue time, from the venue stamping a response to the strategy
+    /// receiving it.
+    #[serde(default)]
+    pub(crate) response_latency_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ClockSpec {
+    #[default]
+    Receive,
+    Venue,
+}
+
+impl From<ClockSpec> for SimulatorClock {
+    fn from(clock: ClockSpec) -> Self {
+        match clock {
+            ClockSpec::Receive => Self::Receive,
+            ClockSpec::Venue => Self::Venue,
+        }
+    }
 }
 
 /// The files a run writes: each one only when its path is given. The summary
@@ -883,8 +917,48 @@ mod tests {
         }
     }
 
+    #[test]
+    fn simulates_on_venue_time_only_where_supported() {
+        let on_venue_time = |instrument| {
+            simulation_spec_with(
+                instrument,
+                r#""clock": "venue", "submit_latency_to_md_ms": 2, "response_latency_ms": 3"#,
+            )
+        };
+        let spec = on_venue_time("HYPERLIQUID.BTCUSDCP").unwrap();
+        assert_eq!(spec.simulators[0].clock, ClockSpec::Receive);
+        assert_eq!(spec.simulators[1].clock, ClockSpec::Venue);
+        assert_eq!(spec.simulators[1].response_latency_ms, 3);
+        for instrument in ["BINANCE.BTCUSDTP", "BYBIT.BTCUSDTP", "OKX.BTCUSDTP"] {
+            assert!(on_venue_time(instrument).is_ok(), "{instrument}");
+        }
+        for instrument in [
+            "BINANCE.BTCUSDT",
+            "COINBASE.BTCUSD",
+            "LIGHTER.BTCUSDCP",
+            "PERPL.MONAUSDP",
+            "HELLOTRADE.BTCUSDCP",
+        ] {
+            let message = on_venue_time(instrument).unwrap_err().to_string();
+            assert!(
+                message.contains(&format!("cannot simulate {instrument} on venue time")),
+                "{message}"
+            );
+        }
+    }
+
     /// A simulation on KURU plus `instrument`, both simulated.
     fn simulation_spec(instrument: &str) -> Result<SimulationSpec> {
+        simulation_spec_with(instrument, "")
+    }
+
+    /// As `simulation_spec`, with `fields` added to `instrument`'s simulator.
+    fn simulation_spec_with(instrument: &str, fields: &str) -> Result<SimulationSpec> {
+        let fields = if fields.is_empty() {
+            String::new()
+        } else {
+            format!(", {fields}")
+        };
         let dir = test_dir("second-simulator-venue");
         let strategy_path = dir.join("strategy.json");
         let simulation_path = dir.join("simulation.json");
@@ -901,7 +975,7 @@ mod tests {
               "default_tick_size": 0.000001,
               "simulators": [
                 {{"instrument": "KURU1.MONUSDC"}},
-                {{"instrument": "{instrument}"}}
+                {{"instrument": "{instrument}"{fields}}}
               ],
               "output": {{
                 "actions_csv": "actions.csv",

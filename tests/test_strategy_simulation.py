@@ -188,6 +188,19 @@ class StrategySimulationTests(unittest.TestCase):
             ).to_dict()["level_cancel_ahead_exponent"],
             1.5,
         )
+        self.assertEqual(
+            SimulatorConfig(
+                "BYBIT.BTCUSDTP", clock="venue", response_latency_ms=5
+            ).to_dict(),
+            {
+                "instrument": "BYBIT.BTCUSDTP",
+                "submit_latency_to_md_ms": 0,
+                "cancel_latency_to_md_ms": 0,
+                "fill_delta_vs_md_ms": 0,
+                "clock": "venue",
+                "response_latency_ms": 5,
+            },
+        )
 
     def test_simulation_fee_overrides_belong_to_the_spec(self) -> None:
         simulation = self._simulation(SimulationOutput(Path("/tmp")))
@@ -1972,7 +1985,9 @@ class StrategySimulationTests(unittest.TestCase):
         for reject in (row for row in responses if row["response_type"] == "rejected"):
             self.assertEqual(reject["response_detail"], "post_only_would_cross_resting_liquidity")
 
-    def run_level_venue_quoter(self, fixture: str, instrument: str) -> tuple[dict, list[dict]]:
+    def run_level_venue_quoter(
+        self, fixture: str, instrument: str, *, rejects_cross_the_strategys_book: bool = True
+    ) -> tuple[dict, list[dict]]:
         """Run a level venue's Quoter fixture: 0.25 bp either side of the
         venue's own midpoint, 0.001 BTC a side, over 02:30:20-02:31:20 UTC on
         2026-10-26. Replay starts at the recording's start, so the book is
@@ -1984,6 +1999,8 @@ class StrategySimulationTests(unittest.TestCase):
         orders crossing the book are rejected, against the venue's liquidity
         or what our orders already took from it. A `modify` Quoter's new order
         is also rejected when the order it replaces has already left the book.
+        Unless `rejects_cross_the_strategys_book` is false, as on venue time,
+        each post-only reject crosses the book the strategy had seen.
         """
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -2070,6 +2087,8 @@ class StrategySimulationTests(unittest.TestCase):
                     "post_only_would_cross_simulated_liquidity",
                 },
             )
+            if not rejects_cross_the_strategys_book:
+                continue
             if reject["side"] == "buy":
                 self.assertGreaterEqual(float(reject["price"]), float(reject["best_ask_price"]))
             else:
@@ -2107,6 +2126,48 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(stats["num_fills"], 6)
         self.assertAlmostEqual(stats["pass_volume"], 0.006)
         self.assertEqual(stats["num_submit_rejects"], 13)
+
+    def test_bybit_btcusdtp_venue_time_simulation_matches_fixtures(self) -> None:
+        """The BYBIT.BTCUSDTP Quoter on venue time: the simulator matches on
+        Bybit's matching engine time, requests reach it 45 ms after they are
+        sent, and responses reach the strategy 5 ms after Bybit stamps them,
+        the same 50 ms round trip as the receive-time fixture.
+
+        Bybit stamped this minute's events about 110 ms before the recorder
+        received them, so every fill reaches the strategy before the trade
+        that caused it: at Bybit's millisecond plus 5 ms. Five fills rather
+        than six: at 02:30:53 the two bid fills 144 ms apart on receive time
+        are one fill on venue time.
+
+        That lead shows in the rejects. After four of the fills the Quoter
+        requotes at once on a book that does not yet show the trade, and
+        Bybit rejects the new post-only order 50 ms later against the price
+        the trade left: a reject the strategy's own book cannot explain.
+        """
+        stats, responses = self.run_level_venue_quoter(
+            "bybit_btcusdtp_venue_time",
+            "BYBIT.BTCUSDTP",
+            rejects_cross_the_strategys_book=False,
+        )
+        self.assertEqual(stats["num_fills"], 5)
+        self.assertAlmostEqual(stats["pass_volume"], 0.005)
+        self.assertEqual(stats["num_submit_rejects"], 15)
+        fills = [row for row in responses if row["response_type"] == "fill"]
+        for fill in fills:
+            venue_ns = int(fill["timestamp"]) - 5_000_000
+            self.assertEqual(venue_ns % 1_000_000, 0, fill["timestamp"])
+
+        def crosses_the_strategys_book(reject: dict) -> bool:
+            if reject["side"] == "buy":
+                return float(reject["price"]) >= float(reject["best_ask_price"])
+            return float(reject["price"]) <= float(reject["best_bid_price"])
+
+        rejects = [row for row in responses if row["response_type"] == "rejected"]
+        unexplained = [row for row in rejects if not crosses_the_strategys_book(row)]
+        self.assertEqual(len(unexplained), 4)
+        fill_times = {int(fill["timestamp"]) for fill in fills}
+        for reject in unexplained:
+            self.assertIn(int(reject["timestamp"]) - 50_000_000, fill_times, reject["timestamp"])
 
     def test_coinbase_btcusd_simulation_matches_fixtures(self) -> None:
         """COINBASE.BTCUSD, a level venue whose changes usually show a trade

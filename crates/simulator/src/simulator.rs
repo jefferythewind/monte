@@ -444,8 +444,14 @@ impl OrderBookExchangeSimulator {
         Ok(request)
     }
 
+    /// Every event emitted so far, each stamped when the strategy receives
+    /// it.
     pub fn poll_events(&mut self) -> Vec<OrderEvent> {
-        self.events.drain(..).collect()
+        let delay = self.config.response_latency_ns();
+        self.events
+            .drain(..)
+            .map(|event| received_after(event, delay))
+            .collect()
     }
 
     /// Whether `poll_events` has anything to return.
@@ -453,12 +459,16 @@ impl OrderBookExchangeSimulator {
         !self.events.is_empty()
     }
 
+    /// The events the strategy has received by `timestamp`, each stamped
+    /// when it was received: on venue time, `response_latency_ms` after the
+    /// venue stamped it.
     pub fn poll_events_until(&mut self, timestamp: Timestamp) -> Vec<OrderEvent> {
+        let delay = self.config.response_latency_ns();
         let mut due = Vec::new();
         let mut pending = VecDeque::new();
         while let Some(event) = self.events.pop_front() {
-            if event.timestamp() <= timestamp {
-                due.push(event);
+            if event.timestamp().saturating_add(delay) <= timestamp {
+                due.push(received_after(event, delay));
             } else {
                 pending.push_back(event);
             }
@@ -1891,6 +1901,13 @@ impl ExecutionVenue for OrderBookExchangeSimulator {
     fn events_seen_at_their_timestamp(&self) -> bool {
         true
     }
+}
+
+fn received_after(mut event: OrderEvent, delay: Timestamp) -> OrderEvent {
+    if delay > 0 {
+        event.set_timestamp(event.timestamp().saturating_add(delay));
+    }
+    event
 }
 
 fn post_only_reject_reason(crossed_liquidity: CrossedRealLiquidity) -> RejectReason {

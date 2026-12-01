@@ -459,6 +459,10 @@ impl MarketRuntime {
     fn live_updates(&mut self, event: &HyperliquidEvent) -> Vec<LiveMarketDataUpdate> {
         let normalized = HyperliquidRawEvent {
             timestamp_ns: event.received_timestamp_ns,
+            venue_timestamp_ns: crate::replay::venue_time(
+                event.timestamp_ns,
+                event.received_timestamp_ns,
+            ),
             kind: event.payload.normalized_kind(),
         };
         match self

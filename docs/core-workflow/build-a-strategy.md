@@ -190,6 +190,10 @@ print(states)
 - **Latency is set per instrument** in `SimulatorConfig`:
   `submit_latency_to_md_ms`, `cancel_latency_to_md_ms`,
   `modify_latency_to_md_ms`, and `fill_delta_vs_md_ms`, all `0` by default.
+  On Hyperliquid, Binance perps, Bybit, and OKX, `clock="venue"` matches on
+  the venue's own time instead, with
+  `response_latency_ms` from the venue to the Strategy; see
+  [Venue Time](../concepts/execution-and-simulator-semantics.md#venue-time).
 - **Passive orders queue behind real orders** at their price, and fill from
   recorded trades: a trade through our price fills us, up to the trade's size.
   On a level venue the queue ahead is an estimate.

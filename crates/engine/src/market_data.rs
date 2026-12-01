@@ -335,6 +335,12 @@ pub struct MarketUpdateHeader {
     pub source_event_type: SourceEventType,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_received_timestamp_ns: Option<Timestamp>,
+    /// The venue's own time for the event, where it has one: set by replay
+    /// from an off-chain venue's archive, and by the Hyperliquid recorder on
+    /// the whole updates it publishes live. Only a simulator on venue time
+    /// reads it. `None` on chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub venue_timestamp_ns: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -356,6 +362,7 @@ impl MarketUpdateHeader {
             instrument,
             source_event_type,
             source_received_timestamp_ns: None,
+            venue_timestamp_ns: None,
             writer_sequence: None,
             source_sequence: None,
             source_message_id: None,

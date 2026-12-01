@@ -976,6 +976,14 @@ mod tests {
                     ),
                 ),
             ),
+            ("hyperliquid", "BTC", {
+                let mut update = MarketDataUpdate::trade_update(
+                    "HYPERLIQUID.BTCUSDCP",
+                    TradeUpdate::new(T, Side::Buy, 97_000.0, 0.25),
+                );
+                update.header.venue_timestamp_ns = Some(T - 5);
+                update
+            }),
         ]);
         let mut failures = Vec::new();
         for (exchange, symbol, update) in cases {

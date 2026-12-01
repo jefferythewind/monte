@@ -1,6 +1,6 @@
 use crate::{
     OrderBookExchangeSimulator, OrderBookExchangeSimulatorConfig, SimulatedFillLogRecord,
-    SimulatedOrderLogRecord,
+    SimulatedOrderLogRecord, SimulatorClock, SimulatorTimeline, supports_venue_time,
 };
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
@@ -25,6 +25,12 @@ impl MultiInstrumentOrderBookExchangeSimulator {
                     "invalid simulator config for instrument {instrument}: {error}"
                 ))
             })?;
+            if config.clock == SimulatorClock::Venue && !supports_venue_time(&instrument) {
+                return Err(ExecutionError::new(format!(
+                    "simulator for instrument {instrument} cannot run on venue time, which \
+                     only Hyperliquid, Binance perps, Bybit, and OKX support"
+                )));
+            }
             if simulators
                 .insert(
                     instrument.clone(),
@@ -51,17 +57,9 @@ impl MultiInstrumentOrderBookExchangeSimulator {
         }
     }
 
-    pub fn fill_lookahead_ns(&self) -> Timestamp {
-        self.simulators
-            .values()
-            .map(|simulator| simulator.config().fill_lookahead_ns())
-            .max()
-            .unwrap_or(0)
-    }
-
-    pub fn advance_lookahead_group_to(&mut self, lookahead_ns: Timestamp, timestamp: Timestamp) {
+    pub fn advance_timeline_to(&mut self, timeline: SimulatorTimeline, timestamp: Timestamp) {
         for simulator in self.simulators.values_mut() {
-            if simulator.config().fill_lookahead_ns() == lookahead_ns {
+            if simulator.config().timeline() == timeline {
                 simulator.advance_to(timestamp);
             }
         }
@@ -75,14 +73,14 @@ impl MultiInstrumentOrderBookExchangeSimulator {
         }
     }
 
-    pub fn on_market_data_packet_for_lookahead_group(
+    pub fn on_market_data_packet_for_timeline(
         &mut self,
-        lookahead_ns: Timestamp,
+        timeline: SimulatorTimeline,
         packet: &MarketDataPacket,
     ) {
         for update in packet.updates() {
             for simulator in self.simulators.values_mut() {
-                if simulator.config().fill_lookahead_ns() == lookahead_ns {
+                if simulator.config().timeline() == timeline {
                     simulator.on_market_data_update(update);
                 }
             }

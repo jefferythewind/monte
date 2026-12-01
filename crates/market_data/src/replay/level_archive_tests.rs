@@ -7,6 +7,7 @@ fn level(price: f64, size: f64) -> Level {
 fn updates(kind: LevelEventKind) -> Vec<MarketDataUpdate> {
     LevelEvent {
         timestamp_ns: 1,
+        venue_timestamp_ns: None,
         kind,
     }
     .into_updates(InstrumentId::from("TEST.MONUSD"))
@@ -221,4 +222,33 @@ fn trade_inverts_an_archived_maker_side() {
             ..
         }
     ));
+}
+
+#[test]
+fn updates_carry_the_venue_time_of_their_row() {
+    let updates = LevelEvent {
+        timestamp_ns: 10,
+        venue_timestamp_ns: Some(7),
+        kind: LevelEventKind::L2Update {
+            changes: vec![LevelChange {
+                side: Side::Buy,
+                price: 100.0,
+                size: 1.0,
+            }],
+        },
+    }
+    .into_updates(InstrumentId::from("TEST.MONUSD"))
+    .unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].timestamp(), 10);
+    assert_eq!(updates[0].header.venue_timestamp_ns, Some(7));
+}
+
+/// A recorder writes its receive time as the venue time when the venue sent
+/// none, as on its own minute images.
+#[test]
+fn a_venue_time_equal_to_the_receive_time_is_no_venue_time() {
+    assert_eq!(super::super::venue_time(5, 5), None);
+    assert_eq!(super::super::venue_time(4, 5), Some(4));
+    assert_eq!(super::super::venue_time(6, 5), Some(6));
 }

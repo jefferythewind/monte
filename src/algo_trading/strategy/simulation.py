@@ -24,6 +24,14 @@ class SimulatorConfig:
     # On a level venue, the share of a level's cancel that was ahead of an
     # order is (ahead / level) ** exponent; None keeps the simulator's 2.
     level_cancel_ahead_exponent: float | None = None
+    # "receive" matches on the recorder's receive time, as the strategy runs.
+    # "venue" matches on the venue's own time on each update: request
+    # latencies then run to the venue stamping the request, and each response
+    # reaches the strategy response_latency_ms after the venue stamped it.
+    # Hyperliquid, Binance perps, Bybit, and OKX only; see "Venue Time" in
+    # docs/concepts/execution-and-simulator-semantics.md.
+    clock: str = "receive"
+    response_latency_ms: int = 0
 
     def to_dict(self) -> JsonObject:
         payload: JsonObject = {
@@ -36,6 +44,10 @@ class SimulatorConfig:
             payload["modify_latency_to_md_ms"] = self.modify_latency_to_md_ms
         if self.level_cancel_ahead_exponent is not None:
             payload["level_cancel_ahead_exponent"] = self.level_cancel_ahead_exponent
+        if self.clock != "receive":
+            payload["clock"] = self.clock
+        if self.response_latency_ms:
+            payload["response_latency_ms"] = self.response_latency_ms
         return payload
 
 

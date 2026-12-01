@@ -9,6 +9,34 @@ const NS_PER_MS: Timestamp = 1_000_000;
 /// of a level is a hundredth of the cancels, from the front half a quarter.
 pub const DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT: f64 = 2.0;
 
+/// The clock a simulator matches on. See "Venue Time" in
+/// `docs/concepts/execution-and-simulator-semantics.md`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SimulatorClock {
+    /// The recorder's receive time, the clock the strategy runs on. Request
+    /// latencies run to the market data that shows the request's effect.
+    #[default]
+    Receive,
+    /// The venue's own time on each update, when its matching engine handled
+    /// the event. Request latencies run from the send to the venue stamping
+    /// the request, and every response reaches the strategy
+    /// `response_latency_ms` after the venue stamped it. Only where that is
+    /// useful (`supports_venue_time`).
+    Venue,
+}
+
+/// The market data a simulator is handed, and how far ahead of the
+/// strategy: the key replay groups simulators by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SimulatorTimeline {
+    /// Packets on receive time, through `lookahead_ns` past the strategy's
+    /// time (`-fill_delta_vs_md_ms`, or 0).
+    Receive { lookahead_ns: Timestamp },
+    /// Updates on venue time, through the strategy's time: whatever the venue
+    /// had done by then, received yet or not.
+    Venue,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrderBookExchangeSimulatorConfig {
     pub submit_latency_to_md_ms: u64,
@@ -22,6 +50,10 @@ pub struct OrderBookExchangeSimulatorConfig {
     pub level_cancel_ahead_exponent: f64,
     /// The fees each fill pays.
     pub fees: FeeBps,
+    pub clock: SimulatorClock,
+    /// On venue time, from the venue stamping a response to the strategy
+    /// receiving it. Must be 0 on receive time.
+    pub response_latency_ms: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +70,8 @@ enum ConfigErrorKind {
         fill_delta_vs_md_ms: i64,
     },
     LevelCancelAheadExponent(f64),
+    FillDeltaOnVenueClock(i64),
+    ResponseLatencyOnReceiveClock(u64),
     Fee {
         field: &'static str,
         bps: f64,
@@ -61,6 +95,15 @@ impl fmt::Display for OrderBookExchangeSimulatorConfigError {
                 f,
                 "level_cancel_ahead_exponent must be positive and finite; got {exponent}"
             ),
+            ConfigErrorKind::FillDeltaOnVenueClock(delta) => write!(
+                f,
+                "fill_delta_vs_md_ms must be 0 on venue time, where response_latency_ms \
+                 times every response; got {delta}"
+            ),
+            ConfigErrorKind::ResponseLatencyOnReceiveClock(latency) => write!(
+                f,
+                "response_latency_ms is only for venue time; got {latency} on receive time"
+            ),
             ConfigErrorKind::Fee { field, bps } => write!(
                 f,
                 "{field} must be finite bps below {MAX_FEE_BPS} in magnitude; got {bps}"
@@ -80,7 +123,17 @@ impl OrderBookExchangeSimulatorConfig {
             fill_delta_vs_md_ms: 0,
             level_cancel_ahead_exponent: DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT,
             fees: FeeBps::ZERO,
+            clock: SimulatorClock::Receive,
+            response_latency_ms: 0,
         }
+    }
+
+    /// Match on venue time, with responses reaching the strategy
+    /// `response_latency_ms` after the venue stamps them.
+    pub fn on_venue_time(mut self, response_latency_ms: u64) -> Self {
+        self.clock = SimulatorClock::Venue;
+        self.response_latency_ms = response_latency_ms;
+        self
     }
 
     pub fn with_fees(mut self, fees: FeeBps) -> Self {
@@ -120,6 +173,19 @@ impl OrderBookExchangeSimulatorConfig {
                 });
             }
         }
+        match self.clock {
+            SimulatorClock::Venue if self.fill_delta_vs_md_ms != 0 => {
+                return Err(OrderBookExchangeSimulatorConfigError {
+                    kind: ConfigErrorKind::FillDeltaOnVenueClock(self.fill_delta_vs_md_ms),
+                });
+            }
+            SimulatorClock::Receive if self.response_latency_ms != 0 => {
+                return Err(OrderBookExchangeSimulatorConfigError {
+                    kind: ConfigErrorKind::ResponseLatencyOnReceiveClock(self.response_latency_ms),
+                });
+            }
+            _ => {}
+        }
         let Some(required_ms) = self.negative_fill_delta_ms() else {
             return Ok(());
         };
@@ -144,6 +210,19 @@ impl OrderBookExchangeSimulatorConfig {
     pub(crate) fn assert_valid(self) {
         self.validate()
             .expect("invalid order book exchange simulator config");
+    }
+
+    pub fn timeline(self) -> SimulatorTimeline {
+        match self.clock {
+            SimulatorClock::Receive => SimulatorTimeline::Receive {
+                lookahead_ns: self.fill_lookahead_ns(),
+            },
+            SimulatorClock::Venue => SimulatorTimeline::Venue,
+        }
+    }
+
+    pub(crate) fn response_latency_ns(self) -> Timestamp {
+        self.response_latency_ms.saturating_mul(NS_PER_MS)
     }
 
     pub(crate) fn fill_lookahead_ns(self) -> Timestamp {

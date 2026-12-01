@@ -12,6 +12,9 @@
 - **Replay cannot reproduce the trip from recorder to strategy,** so packets
   replay earlier than live received them, and feeds recorded on different
   hosts can interleave differently.
+- **A simulator can match on venue time** on Hyperliquid, Binance perps,
+  Bybit, and OKX, while the strategy stays on receive time; see
+  [Venue Time](execution-and-simulator-semantics.md#venue-time).
 - **On chain, some things stay on block time:** segment names, the replay
   range filter, and feed age, which is how a recorder behind the chain shows
   up as stale.

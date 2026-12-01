@@ -7,6 +7,10 @@
   visible after its latency (`submit_latency_to_md_ms`,
   `cancel_latency_to_md_ms`, `modify_latency_to_md_ms`, all `0` by default),
   and a fill is stamped from the market data that caused it.
+- **On Hyperliquid, Binance perps, Bybit, and OKX, the simulator can match
+  on venue time instead** (`clock: "venue"`): the venue's own time on each
+  update, so a request's latency is to the venue stamping it, not to market
+  data showing it. See [Venue Time](#venue-time).
 - **Fills come only from recorded market data:** a trade through a simulated
   price, or a trade at its price once the queue ahead is gone. On a level
   venue the queue ahead is an estimate.
@@ -28,6 +32,7 @@ Order IDs, states, and modifies: [Order Management](order-management.md).
 - [Simulation Loop](#simulation-loop)
 - [Simulator Time](#simulator-time)
 - [Latency Parameters](#latency-parameters)
+- [Venue Time](#venue-time)
 - [Submit, Cancel, Modify, And Fill Behavior](#submit-cancel-modify-and-fill-behavior)
 - [Batch And Multi-Instrument Simulation](#batch-and-multi-instrument-simulation)
 - [Outputs](#outputs)
@@ -86,6 +91,8 @@ Each simulator config has one executable instrument and these timing fields:
 | `modify_latency_to_md_ms` | `cancel_latency_to_md_ms` | Delay from a modify decision until it reaches the simulated exchange. |
 | `fill_delta_vs_md_ms` | `0` | Shift of the fill response timestamp relative to the market-data event that caused the fill. May be negative. |
 | `level_cancel_ahead_exponent` | `2` | On a level venue, the share of a level's cancel taken from ahead of a simulated order is `(ahead / level) ^ exponent`. See [fills](#submit-cancel-modify-and-fill-behavior). |
+| `clock` | `"receive"` | The clock the simulator matches on: `"receive"`, the recorder's receive time, or `"venue"`, the venue's own time. See [Venue Time](#venue-time). |
+| `response_latency_ms` | `0` | Venue time only: delay from the venue stamping a response (an ack, reject, cancel response, or fill) to the Strategy receiving it. |
 
 Request latencies are nonnegative delays: a submit sent at `t` with
 `submit_latency_to_md_ms = 400` can be accepted, match, or rest from
@@ -115,6 +122,108 @@ Choosing values:
 - Zero submit and cancel latency: an optimistic event-ordering smoke test.
 - Positive submit and cancel latency: the Strategy experiences queue and
   cancellation risk on the replay timeline.
+
+## Venue Time
+
+Most venues stamp each event when their matching engine handles it, then
+publish it, and the recorder receives it some time later. On receive time
+(the default), a request's latency runs to the market data that shows its
+effect, so it carries the noise of the market data path too. On venue time,
+the simulator matches as the venue did:
+
+- **The simulator matches on the venue's time.** Before the Strategy handles
+  anything at time `t`, the simulator has applied every update the venue
+  stamped at or before `t`, received yet or not. The Strategy still sees each
+  packet at its receive time, so the simulator usually runs ahead of the
+  Strategy's books.
+- **Request latencies run to the venue stamping the request.** A submit sent
+  at `t` reaches the venue at `t + submit_latency_to_md_ms`, between the
+  updates the venue stamped either side of it. The same goes for cancels and
+  modifies. Our clock is taken to agree with the venue's, so any steady
+  offset between them is part of the latency.
+- **Every response reaches the Strategy `response_latency_ms` after the venue
+  stamps it.** A fill is stamped when the venue's trade was, so with a
+  response latency shorter than the market data's delay the Strategy hears
+  of its fill before the public trade, and can requote on a book that does
+  not yet show it, as live.
+- **`fill_delta_vs_md_ms` must be 0**, since `response_latency_ms` times
+  every response; a response latency on receive time is refused.
+
+What "venue time" is depends on the venue. Replay reads it from each
+archived row's `timestampNs` (see the
+[market data spec](../reference/market-data-spec/README.md#clock-field-per-venue)):
+
+| Venue | Venue time |
+|---|---|
+| Binance perps | Trades: trade time (`T`). Book: transaction time (`T`), the last change in the message. |
+| Bybit | Book: matching engine time (`cts`). Trades: trade time (`T`). |
+| Hyperliquid | Each message's `time`, in ms. |
+| OKX | Trades: trade time (`ts`). Book: the book message's `ts`, when it was generated. |
+
+Where a venue time is a publish time rather than a matching engine time, it
+still leaves out the trip to the recorder, but not the venue's own publish
+delay. A Binance perp book message batches up to 100 ms of changes under the
+time of the last one, so its earlier changes are stamped late, never early.
+
+Rows without a venue time keep the clock moving rather than jumping it:
+
+- **A row has no venue time when its `timestampNs` equals its receive time**,
+  which is what a recorder writes when the venue sent none, as on its own
+  minute book images.
+- **Such an update takes the venue time of the update before it** on its
+  instrument: a minute image shows the book as of the update before it.
+  Before an instrument's first venue time it takes that one, or its receive
+  time if earlier. An instrument with no venue time at all stays on receive
+  time.
+- **An instrument never steps back in venue time,** so the simulator takes
+  each instrument's updates in the order they were received. The
+  [level venue measurements](simulator-fill-model/level-venue-measurements.md)
+  of how trades are ordered against the book messages that show them were
+  made in that order.
+
+Venue time is supported only where it is useful: Hyperliquid, Binance perps,
+Bybit, and OKX (`algo_mm_simulator::supports_venue_time`). The simulation spec
+refuses `clock: "venue"` everywhere else. Venue time adds to receive time only
+where the delay from the venue to the recorder varies. A steady delay is a
+latency that receive time already models: a negative `fill_delta_vs_md_ms`
+delivers a fill ahead of the trade that caused it. The supported venues stamp
+their book and trades on one clock, and their recent recordings show a steady
+delay that grows in bursts. Delay from venue time to receipt on the
+October and November 2026 test recordings, in ms:
+
+| Trades of | Median | p90 | p99 |
+|---|---|---|---|
+| `HYPERLIQUID.BTCUSDCP` | 330 | 420 | 587 |
+| `BINANCE.BTCUSDTP` | 127 | 133 | 140 |
+| `BINANCE.ETHUSDTP` | 129 | 149 | 662 |
+| `BYBIT.BTCUSDTP` | 113 | 121 | 214 |
+| `OKX.BTCUSDTP` | 93 | 94 | 201 |
+| `OKX.MONUSDT` | 120 | 285 | 458 |
+
+The other venues are refused:
+
+- **Binance spot:** its 20-level partial book carries no venue time, only
+  its trades do.
+- **Coinbase:** its book's venue time is its publish time, a fixed offset
+  from receipt to within about 1 ms, and its trades' match times come before
+  the book messages that show them. An instrument never steps back in venue
+  time, so those trades would be pushed forward to the book message before
+  them, and Coinbase would match as on receive time.
+- **Kraken:** its recordings' delay runs negative (a median of −10 ms on
+  `KRAKEN.BTCUSD`) and drifts by tens of milliseconds within an hour, so its
+  venue time disagrees with our clock.
+- **Lighter:** some trades' venue time is seconds before they arrive (p99
+  3.4 s on `LIGHTER.BTCUSDCP`), not when they matched.
+- **On chain (Kuru, KURU2, Perpl, Crystal) and HelloTrade:** an on-chain
+  event's time is its block's whole second and its place in the block decides
+  its order, and HelloTrade's replay does not read its venue time.
+
+Replay holds the whole run's packets for a simulator on venue time, as it
+does for a negative `fill_delta_vs_md_ms`. It loads them only through the
+run's end, by receive time, so the simulator misses whatever the venue did
+in the run's last moments that reached the recorder after the end: the
+feed's delay in the table above, 0.1–0.3 s at the median and more in a
+burst. A fill or reject in that window is not simulated.
 
 ## Submit, Cancel, Modify, And Fill Behavior
 

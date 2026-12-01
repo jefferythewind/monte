@@ -257,6 +257,16 @@ Name each activity by what it does, and qualify it with **replay** or
   - In code: the `strategy_simulation` binary.
   - Replaces: backtest, historical strategy replay,
     `strategy_simulation_replay`.
+- **Receive time** and **venue time**: when the recorder received an update,
+  and the venue's own time for the event, when its matching engine handled
+  it or, for some venues' books, published it. Replay and live trading run
+  on receive time; an exchange simulator on Hyperliquid, Binance perps,
+  Bybit, or OKX can match on venue time (`clock: "venue"`). See
+  [Venue Time](concepts/execution-and-simulator-semantics.md#venue-time).
+  - In code: `MarketUpdateHeader::venue_timestamp_ns`, read from an
+    archived row's `timestampNs`.
+  - Replaces: exchange time, exchange timestamp, event time (for venue
+    time).
 
 ## Strategies And Actors
 

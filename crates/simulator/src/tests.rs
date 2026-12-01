@@ -410,6 +410,96 @@ fn negative_fill_delta_requires_request_latencies_at_least_lookahead() {
 }
 
 #[test]
+fn on_venue_time_every_response_reaches_the_strategy_after_the_response_latency() {
+    let mut simulator = OrderBookExchangeSimulator::new(
+        "KURU1.MONUSDC",
+        OrderBookExchangeSimulatorConfig::new(0, 0).on_venue_time(3),
+    );
+    let local_order_id = InternalOrderId::from("local-1");
+    simulator
+        .submit_order(
+            1,
+            GenericOrder::new(local_order_id.clone(), Side::Sell, 101.0, 10.0),
+        )
+        .unwrap();
+    simulator.advance_to(1);
+    assert!(simulator.poll_events_until(3_000_000).is_empty());
+    assert_eq!(
+        simulator.poll_events_until(3_000_001),
+        vec![OrderEvent::Accepted {
+            timestamp: 3_000_001,
+            internal_order_id: local_order_id.clone(),
+            venue_order_id: VenueOrderId::from("sim-1"),
+            transaction_hash: None,
+        }]
+    );
+
+    // The venue fills the order at 10, which the strategy hears of at
+    // 3_000_010; its queue state changes at 10.
+    simulator.on_trade_update(
+        &InstrumentId::from("KURU1.MONUSDC"),
+        &TradeUpdate::new(10, Side::Buy, 101.0, 10.0),
+    );
+    assert!(simulator.live_order(&local_order_id).is_none());
+    assert_eq!(simulator.fill_log()[0].timestamp, 10);
+    assert!(simulator.poll_events_until(3_000_009).is_empty());
+    let events = simulator.poll_events_until(3_000_010);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].timestamp(), 3_000_010);
+    assert!(matches!(events[0], OrderEvent::Filled { .. }));
+}
+
+#[test]
+fn response_latency_is_only_for_venue_time_and_fill_delta_only_for_receive_time() {
+    assert!(
+        OrderBookExchangeSimulatorConfig {
+            response_latency_ms: 3,
+            ..OrderBookExchangeSimulatorConfig::new(0, 0)
+        }
+        .validate()
+        .unwrap_err()
+        .to_string()
+        .contains("response_latency_ms is only for venue time")
+    );
+    assert!(
+        OrderBookExchangeSimulatorConfig::new(5, 5)
+            .with_fill_delta_vs_md_ms(-5)
+            .on_venue_time(3)
+            .validate()
+            .unwrap_err()
+            .to_string()
+            .contains("fill_delta_vs_md_ms must be 0 on venue time")
+    );
+    assert!(
+        OrderBookExchangeSimulatorConfig::new(5, 5)
+            .on_venue_time(3)
+            .validate()
+            .is_ok()
+    );
+}
+
+#[test]
+fn only_a_supported_instrument_simulates_on_venue_time() {
+    let on_venue_time = |instrument: &str| {
+        MultiInstrumentOrderBookExchangeSimulator::new(vec![(
+            InstrumentId::from(instrument),
+            OrderBookExchangeSimulatorConfig::new(0, 0).on_venue_time(0),
+        )])
+    };
+    assert!(on_venue_time("HYPERLIQUID.BTCUSDCP").is_ok());
+    for instrument in ["BINANCE.BTCUSDT", "PERPL.MONAUSDP", "KURU2.MONUSDC"] {
+        assert!(
+            on_venue_time(instrument)
+                .err()
+                .unwrap()
+                .message()
+                .contains("cannot run on venue time"),
+            "{instrument}"
+        );
+    }
+}
+
+#[test]
 fn fill_event_timestamp_allows_negative_fill_delta_after_acceptance() {
     let mut simulator = OrderBookExchangeSimulator::new(
         "KURU1.MONUSDC",

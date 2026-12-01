@@ -118,6 +118,8 @@ impl HyperliquidHistoricalSource {
 #[derive(Clone, Debug)]
 pub(crate) struct HyperliquidRawEvent {
     pub(crate) timestamp_ns: i64,
+    /// The venue's time for the event; see `replay::venue_time`.
+    pub(crate) venue_timestamp_ns: Option<i64>,
     pub(crate) kind: HyperliquidRawEventKind,
 }
 
@@ -166,7 +168,19 @@ impl HyperliquidBookState {
     ) -> Result<Vec<MarketDataUpdate>> {
         let timestamp =
             Timestamp::try_from(event.timestamp_ns).context("market-data timestamp is negative")?;
-        match event.kind {
+        let venue_timestamp_ns = event.venue_timestamp_ns;
+        let mut updates = self.updates(timestamp, event.kind, instrument)?;
+        super::mark_venue_time(&mut updates, venue_timestamp_ns);
+        Ok(updates)
+    }
+
+    fn updates(
+        &mut self,
+        timestamp: Timestamp,
+        kind: HyperliquidRawEventKind,
+        instrument: InstrumentId,
+    ) -> Result<Vec<MarketDataUpdate>> {
+        match kind {
             HyperliquidRawEventKind::L2Book { bids, asks } => {
                 self.bids = bids;
                 self.asks = asks;
@@ -295,6 +309,8 @@ impl HyperliquidBookState {
 #[serde(rename_all = "camelCase")]
 struct ArchivedRecord {
     received_timestamp_ns: i64,
+    /// The venue's time for the event; see `replay::venue_time`.
+    timestamp_ns: i64,
     payload: HyperliquidRawEventKind,
 }
 
@@ -313,6 +329,7 @@ fn read_events(
         }
         events.push(HyperliquidRawEvent {
             timestamp_ns,
+            venue_timestamp_ns: super::venue_time(record.timestamp_ns, timestamp_ns),
             kind: record.payload.clone(),
         });
     }
@@ -361,6 +378,7 @@ mod tests {
             .apply_to_updates(
                 HyperliquidRawEvent {
                     timestamp_ns: 1,
+                    venue_timestamp_ns: None,
                     kind: HyperliquidRawEventKind::L2Book {
                         bids: vec![level(99.0, 1.0), level(101.0, 2.0), level(100.0, 3.0)],
                         asks: vec![level(104.0, 1.0), level(102.0, 2.0), level(103.0, 3.0)],
@@ -389,6 +407,7 @@ mod tests {
         book.apply_to_updates(
             HyperliquidRawEvent {
                 timestamp_ns: 1,
+                venue_timestamp_ns: None,
                 kind: HyperliquidRawEventKind::L2Book {
                     bids: vec![counted(101.0, 2.0, 3), counted(100.0, 1.0, 1)],
                     asks: vec![counted(102.0, 4.0, 5)],
@@ -402,6 +421,7 @@ mod tests {
             .apply_to_updates(
                 HyperliquidRawEvent {
                     timestamp_ns: 2,
+                    venue_timestamp_ns: None,
                     kind: HyperliquidRawEventKind::Bbo {
                         bid: Some(counted(101.0, 6.0, 4)),
                         ask: Some(counted(102.0, 4.0, 5)),
@@ -432,6 +452,7 @@ mod tests {
             .apply_to_updates(
                 HyperliquidRawEvent {
                     timestamp_ns: 1,
+                    venue_timestamp_ns: None,
                     kind: HyperliquidRawEventKind::L2Book {
                         bids: vec![HyperliquidLevel {
                             price: 101.0,

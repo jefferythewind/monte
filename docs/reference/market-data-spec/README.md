@@ -98,6 +98,11 @@ are segmented and read. For what a strategy sees in replay and live, see
 | Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4 | `receivedTimestampNs` where not null, else `timestampNs`, the block time | `timestampNs` |
 | On-chain snapshot streams | `snapshotTimestampNs`, the block time | — |
 
+Replay reads the off-chain `timestampNs` as the venue time a simulator on
+venue time matches on (`MarketUpdateHeader::venue_timestamp_ns`); a row whose
+`timestampNs` equals its `receivedTimestampNs` has none. See
+[Venue Time](../../concepts/execution-and-simulator-semantics.md#venue-time).
+
 Two things the field names do not say:
 
 - **Databento's receive time** is `ts_recv` as the DBN message carries it,

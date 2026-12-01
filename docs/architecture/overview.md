@@ -218,7 +218,8 @@ Which clock each venue's timestamps come from:
   clock events before `start_ns` warm Feed and signal state without orders.
 - **Replay loads input in one-minute windows.** Window boundaries can affect
   order when a segment has timestamp regressions. Simulations with negative
-  `fill_delta_vs_md_ms` load their whole range at once. See
+  `fill_delta_vs_md_ms` or a simulator on venue time load their whole range
+  at once. See
   [Signal sampling input memory](../core-workflow/profiling.md#signal-sampling-input-memory).
 - **Simulated latency lives in the exchange simulator,** not in event-loop
   clocks: requests become visible after the configured latency, and fills are

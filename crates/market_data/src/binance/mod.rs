@@ -1367,6 +1367,12 @@ mod tests {
             .map(|update| update.as_trade_update().unwrap().price)
             .collect::<Vec<_>>();
         assert_eq!(prices, vec![100.5, 100.5]);
+        // Replayed on receive time, with the venue's time beside it for a
+        // simulator on venue time.
+        for update in &updates {
+            assert_eq!(update.timestamp(), 2_000);
+            assert_eq!(update.header.venue_timestamp_ns, Some(1_000));
+        }
     }
 
     /// A USD-M MONUSDT event received at `received_timestamp_ns`.
