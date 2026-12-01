@@ -55,7 +55,9 @@ Each action record includes:
 - Action type: limit submit, IOC submit, modify, or cancel. A modify row names
   the new order; the JSONL record also names the order it replaces
   (`parent_internal_order_id`).
-- Order identifier, if known.
+- Order identifier, if known. The JSONL records give the internal order ID
+  whole (`strategy|actor|side|nonce`); the CSVs give only its nonce, which a
+  run never reuses, so a CSV row joins a JSONL record on that last field.
 - Side, price, quantity, order type, and time-in-force.
 - Instrument position at action time (`position_instr`).
 - Value and `is_valid` of the Actor's fair-value Signal.

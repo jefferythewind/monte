@@ -432,8 +432,6 @@ pub fn write_post_trade_csv_logs(
 
 #[derive(Default)]
 pub(crate) struct PostTradeCsvContext {
-    display_internal_order_ids: BTreeMap<String, usize>,
-    next_display_internal_order_id: usize,
     submit_actions: BTreeMap<String, ActionRecord>,
     /// Each order's cancels the venue has not answered, oldest first. A
     /// venue answers them in order, and a strategy can send the next before
@@ -483,11 +481,6 @@ impl PostTradeCsvContext {
     }
 
     fn record_submit(&mut self, raw_id: String, action: &ActionRecord) {
-        if !self.display_internal_order_ids.contains_key(&raw_id) {
-            self.next_display_internal_order_id += 1;
-            self.display_internal_order_ids
-                .insert(raw_id.clone(), self.next_display_internal_order_id);
-        }
         self.submit_actions.entry(raw_id).or_insert(action.clone());
     }
 
@@ -522,16 +515,19 @@ impl PostTradeCsvContext {
         }
     }
 
-    fn write_display_internal_order_id<W: Write>(
+    /// The CSVs write an order's nonce, the last `|` field of its ID
+    /// (`strategy|actor|side|nonce`), which the order manager never reuses
+    /// in a run; the JSONL records write the whole ID, so the two join on the
+    /// nonce. An ID of another shape is written whole.
+    fn write_internal_order_id<W: Write>(
         &self,
         row: &mut CsvRow<'_, W>,
         internal_order_id: &str,
     ) -> io::Result<()> {
-        if let Some(display_id) = self.display_internal_order_ids.get(internal_order_id) {
-            row.field_display(*display_id)
-        } else {
-            row.field_str(internal_order_id)
-        }
+        let nonce = internal_order_id
+            .rsplit_once('|')
+            .map_or(internal_order_id, |(_, nonce)| nonce);
+        row.field_str(nonce)
     }
 
     fn submit_action(&self, internal_order_id: &str) -> Option<&ActionRecord> {
@@ -596,7 +592,7 @@ pub(crate) fn write_action_csv_row(
     row.field_str(action_type_text(record.action_type))?;
     row.field_str(trigger_type_text(record.trigger_type))?;
     if let Some(internal_order_id) = record.internal_order_id.as_ref() {
-        context.write_display_internal_order_id(row, internal_order_id.as_str())?;
+        context.write_internal_order_id(row, internal_order_id.as_str())?;
     } else {
         row.empty_field()?;
     }
@@ -770,7 +766,7 @@ pub(crate) fn write_response_csv_row(
             row.field_display(record.prod_strategy_id)?;
             row.field_display_escaped(&record.actor_id)?;
             row.field_str(&record.actor_type)?;
-            context.write_display_internal_order_id(row, record.internal_order_id.as_str())?;
+            context.write_internal_order_id(row, record.internal_order_id.as_str())?;
             row.empty_field()?;
             row.field_str(&record.fill_id)?;
             row.field_option_str(record.transaction_hash.as_deref())?;
@@ -816,7 +812,7 @@ fn write_response_event_csv_row(
         row.field_display(action.prod_strategy_id)?;
         row.field_display_escaped(&action.actor_id)?;
         row.field_str(&action.actor_type)?;
-        context.write_display_internal_order_id(row, internal_order_id)?;
+        context.write_internal_order_id(row, internal_order_id)?;
         row.field_option_str(venue_order_id)?;
         row.empty_field()?;
         row.field_option_str(transaction_hash)?;
@@ -845,7 +841,7 @@ fn write_response_event_csv_row(
     row.field_display(prod_strategy_id)?;
     row.empty_field()?;
     row.empty_field()?;
-    context.write_display_internal_order_id(row, internal_order_id)?;
+    context.write_internal_order_id(row, internal_order_id)?;
     row.field_option_str(venue_order_id)?;
     row.empty_field()?;
     row.field_option_str(transaction_hash)?;
@@ -1070,6 +1066,80 @@ mod tests {
         assert!(responses.contains(
             "106,,,,,,cancel_accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xcancel"
         ));
+    }
+
+    /// The CSVs name an order by its ID's nonce, as the JSONL's full ID ends,
+    /// not by the order the writer first saw it: a modify can be recorded
+    /// before a submit with a lower nonce, and a nonce can go unused.
+    #[test]
+    fn csv_rows_name_orders_by_their_id_nonce() {
+        let mut writer = CsvPostTradeWriter::create_in_memory().unwrap();
+        let action = |timestamp, internal_order_id: &str, side| ActionRecord {
+            timestamp,
+            lifecycle_timestamps: ActionLifecycleTimestamps::default(),
+            strategy_id: StrategyId::from("Strategy:s"),
+            prod_strategy_id: 42,
+            actor_id: ActorId::from("Quoter:q"),
+            actor_type: "Quoter".to_owned(),
+            strategy_mode: RecordStrategyMode::Normal,
+            action_type: ActionType::Submit,
+            trigger_type: ActionTriggerType::MarketData,
+            internal_order_id: Some(InternalOrderId::from(internal_order_id)),
+            venue_order_id: None,
+            parent_internal_order_id: None,
+            instrument: InstrumentId::from("HYPERLIQUID.MONUSDCP"),
+            side,
+            price: Some(1.0),
+            quantity: Some(10.0),
+            order_type: Some(OrderType::Limit),
+            time_in_force: Some(TimeInForce::Gtc),
+            position_instr: 0.0,
+            fair_value_signal_id: SignalId::from("Midpoint:fair"),
+            fair_value: 1.0,
+            fair_value_is_valid: true,
+            bbo: BboRecord {
+                best_bid_price: None,
+                best_bid_quantity: None,
+                best_ask_price: None,
+                best_ask_quantity: None,
+            },
+            top_level_signals: Vec::new(),
+        };
+        for (timestamp, id, side) in [
+            (100, "Strategy:s|Quoter:q|sell|7", Side::Sell),
+            (101, "Strategy:s|Quoter:q|buy|5", Side::Buy),
+        ] {
+            writer
+                .write_record(PostTradeRecord::Action(action(timestamp, id, side)))
+                .unwrap();
+            writer
+                .write_order_response(
+                    &OrderEvent::Accepted {
+                        timestamp: timestamp + 10,
+                        internal_order_id: InternalOrderId::from(id),
+                        venue_order_id: VenueOrderId::from("venue"),
+                        transaction_hash: None,
+                    },
+                    None,
+                    42,
+                )
+                .unwrap();
+        }
+
+        let (actions, responses) = writer.into_strings();
+        let ids = |csv: &str| {
+            csv.lines()
+                .skip(1)
+                .map(|line| {
+                    line.split(',')
+                        .nth(if csv == actions { 17 } else { 12 })
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&actions), ["7", "5"]);
+        assert_eq!(ids(&responses), ["7", "5"]);
     }
 
     #[test]
