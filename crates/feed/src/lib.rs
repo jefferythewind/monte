@@ -43,9 +43,11 @@ pub const LEVEL_UPDATES_TO_SEED: u32 = 30;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BookOrder {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_id: Option<OrderId>,
     pub quantity: f64,
     /// Optional venue FIFO priority; absent for feeds that order by identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_sequence: Option<u64>,
 }
 
@@ -1249,7 +1251,9 @@ pub struct BookUpdate {
     /// (0 = best). Populated for parsers that publish per-level deltas; `None`
     /// when the source does not identify a specific rank (e.g. the synthetic
     /// update paired with a full snapshot).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blockchain_attrs: Option<BlockchainAttrs>,
     /// The curve range the level covers after the update, for a level drawn
     /// from an AMM pool; see [`CurveRange`]. Absent for every other venue,
@@ -1315,8 +1319,11 @@ pub struct OrderBookUpdate {
     pub book_update: BookUpdate,
     pub order_id: OrderId,
     pub order_qty_after: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_order_side: Option<Side>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_order_price: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queue_sequence: Option<u64>,
 }
 
@@ -1353,11 +1360,13 @@ pub struct BlockchainAttrs {
     /// EVM block number containing the source market-data log.
     pub block_number: u64,
     /// Transaction position within the block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_index: Option<u64>,
     /// Log position within the block, across all transactions. This does not
     /// reset for each transaction.
     pub log_index: u64,
     /// Transaction hash containing the source market-data log, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transaction_hash: Option<String>,
 }
 
@@ -1631,10 +1640,7 @@ mod tests {
         assert_eq!(compact.quantity(), 2.5);
         assert!(compact.orders().is_empty());
         let wire = serde_json::to_string(&compact).unwrap();
-        assert_eq!(
-            wire,
-            r#"{"price":100.0,"orders":[{"order_id":null,"quantity":2.5,"queue_sequence":null}]}"#
-        );
+        assert_eq!(wire, r#"{"price":100.0,"orders":[{"quantity":2.5}]}"#);
         assert_eq!(
             serde_json::from_str::<FeedBookLevel>(&wire).unwrap(),
             compact
@@ -1647,7 +1653,7 @@ mod tests {
         let counted = compact.clone().with_order_count(Some(3));
         assert_eq!(
             serde_json::to_string(&counted).unwrap(),
-            r#"{"price":100.0,"orders":[{"order_id":null,"quantity":2.5,"queue_sequence":null}],"order_count":3}"#
+            r#"{"price":100.0,"orders":[{"quantity":2.5}],"order_count":3}"#
         );
     }
 

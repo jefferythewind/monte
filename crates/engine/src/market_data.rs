@@ -333,9 +333,13 @@ pub struct MarketUpdateHeader {
     pub instrument: InstrumentId,
     pub source_exchange: SourceExchange,
     pub source_event_type: SourceEventType,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_received_timestamp_ns: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writer_sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_message_id: Option<String>,
 }
 
@@ -519,6 +523,7 @@ pub struct PerplMakerOrderFilledUpdate {
     pub price: f64,
     pub filled_lot_raw: String,
     pub filled_lot: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remaining_lot: Option<f64>,
 }
 
@@ -551,11 +556,16 @@ pub struct CrystalTradeOrderUpdate {
     pub notional: f64,
     /// What the maker received, in the opposite denomination to
     /// `filled_size_raw`. `None` for data recorded before Crystal stored it.
-    #[serde(with = "crate::decimal_string::option")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_string::option"
+    )]
     pub received_size_raw: Option<u128>,
     /// The maker fee in quote units: what the maker gave up less what it got
     /// back, valued at the fill price. Negative is a rebate. `None` when
     /// `received_size_raw` is, so a consumer never reads a missing fee as zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fee_quote: Option<f64>,
 }
 

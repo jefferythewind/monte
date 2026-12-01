@@ -983,6 +983,12 @@ mod tests {
             if decoded != [update.clone()] {
                 failures.push(format!("sent     {update:?}\n  received {decoded:?}"));
             }
+            // An absent optional field is left out, not sent as null: nulls
+            // were a fifth of an on-chain venue's bytes.
+            let updates = envelope["updates"].to_string();
+            if updates.contains("null") {
+                failures.push(format!("sent a null field in {updates}"));
+            }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
