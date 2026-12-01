@@ -451,7 +451,7 @@ pub fn build_strategy_engine_starting_at(
         options = options.with_order_rules(instrument, rules);
     }
     Ok(StrategyEngine::from_config(
-        &markout_mark::with_markout_mark_signals(&config.strategy),
+        &markout_mark::with_markout_mark_signals(&config.strategy)?,
         &options,
         signal_registry,
     )?)
