@@ -9,7 +9,7 @@ use crate::helpers::{
 };
 use crate::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, ActorParams,
-    OrderIntent, RestingOrder, preferred_resting_order,
+    OrderIntent, RestingOrder, order_event_intents, preferred_resting_order,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -136,6 +136,29 @@ impl Actor for Quoter {
         } else {
             self.cancel_all()
         }
+    }
+
+    /// In `SubmitThenCancel`, an acknowledged order cancels the others on
+    /// its side. Of several acknowledged together on one side, only the
+    /// newest does: each would otherwise cancel the rest, newest included.
+    fn on_order_events(&self, ctx: &ActorContext, events: &[&ActorOrderEvent]) -> Vec<OrderIntent> {
+        let superseded_ack = |index: usize, event: &ActorOrderEvent| {
+            self.num_levels == 1
+                && self.price_change_mode == QuoterPriceChangeMode::SubmitThenCancel
+                && event.event == ActorOrderEventKind::Accepted
+                && events[index + 1..].iter().any(|later| {
+                    later.event == ActorOrderEventKind::Accepted && later.side == event.side
+                })
+        };
+        order_event_intents(
+            self,
+            ctx,
+            events
+                .iter()
+                .enumerate()
+                .filter(|(index, event)| !superseded_ack(*index, event))
+                .map(|(_, event)| *event),
+        )
     }
 
     fn on_order_event(&self, ctx: &ActorContext, event: &ActorOrderEvent) -> Vec<OrderIntent> {

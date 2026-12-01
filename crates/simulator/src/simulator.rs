@@ -1887,6 +1887,10 @@ impl ExecutionVenue for OrderBookExchangeSimulator {
     fn poll(&mut self) -> Vec<OrderEvent> {
         self.poll_events()
     }
+
+    fn events_seen_at_their_timestamp(&self) -> bool {
+        true
+    }
 }
 
 fn post_only_reject_reason(crossed_liquidity: CrossedRealLiquidity) -> RejectReason {

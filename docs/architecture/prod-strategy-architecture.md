@@ -313,6 +313,10 @@ through the shared `evm::sync_send`, but sign on their order-entry thread
   data, so live and simulation share a fill source.
 - Receipt events reach the main thread over a channel, drained without
   blocking after every packet and control command and before each wait.
+  Everything one drain takes is applied before the Actors run once, so an
+  order a receipt both acknowledges and fills is never cancelled as if it
+  still rested (see
+  [What Actors See](../concepts/order-management.md#what-actors-see)).
 
 ### Actions In Flight
 

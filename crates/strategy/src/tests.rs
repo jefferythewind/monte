@@ -779,7 +779,12 @@ fn runtime_routes_order_events_to_owner_actor() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event, false),
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books(),
+            std::slice::from_ref(&event),
+            false
+        ),
         vec![OrderIntent::SubmitIoc {
             actor_id: ActorId::from("Actor:probe"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -793,10 +798,10 @@ fn runtime_routes_order_events_to_owner_actor() {
     other_actor_event.actor_id = ActorId::from("Actor:other");
     assert!(
         runtime
-            .collect_actor_intents_from_order_event(
+            .collect_actor_intents_from_order_events(
                 &fair_values,
                 &books(),
-                &other_actor_event,
+                std::slice::from_ref(&other_actor_event),
                 false
             )
             .is_empty()
@@ -869,7 +874,12 @@ fn runtime_wakes_all_actors_after_fill_order_event() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books, &event, false),
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books,
+            std::slice::from_ref(&event),
+            false
+        ),
         vec![
             OrderIntent::Cancel {
                 actor_id: ActorId::from("Actor:kuru"),
@@ -927,7 +937,12 @@ fn quoter_replenishes_fully_filled_side_on_fill_wakeup() {
     };
 
     assert_eq!(
-        runtime.collect_actor_intents_from_order_event(&fair_values, &books(), &event, false),
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books(),
+            std::slice::from_ref(&event),
+            false
+        ),
         vec![OrderIntent::SubmitLimit {
             actor_id: ActorId::from("Quoter:q1"),
             instrument: InstrumentId::from("KURU1.MONUSDC"),
@@ -4851,5 +4866,121 @@ fn strategy_quotes_only_once_every_feed_has_applied_a_snapshot() {
         Side::Sell,
         100.02,
         1000.0,
+    );
+}
+
+/// A Quoter whose venue cancels by venue order ID, so a submit it has not
+/// acknowledged cannot be cancelled. Its bid, at about 100.47, waits for
+/// its acknowledgement when the fair value falls to 100; the venue then
+/// reports the bid accepted and filled, as one transaction does that places
+/// an order crossing the book. Returns the two events.
+fn bid_accepted_and_filled_after_the_fair_value_fell() -> (StrategyEngine, [OrderEvent; 2]) {
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_cancel_identifier(CancelOrderIdentifier::VenueOrderId);
+    let (mut engine, bid_id, bid_price) = quote_with_ask_resting(options);
+    let fell = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(7, Side::Buy, 100.0, 10_000.0, 0.0),
+        )
+        .unwrap();
+    assert!(
+        fell.order_requests
+            .iter()
+            .all(|request| request.internal_order_id() != &bid_id),
+        "an unacknowledged bid cannot be cancelled"
+    );
+    let events = [
+        OrderEvent::Accepted {
+            timestamp: 8,
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid"),
+            transaction_hash: None,
+        },
+        OrderEvent::Filled {
+            timestamp: 8,
+            internal_order_id: bid_id,
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Buy,
+            price: bid_price,
+            quantity: 1000.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        },
+    ];
+    (engine, events)
+}
+
+fn buy_submit_prices(requests: &[OrderRequest]) -> Vec<f64> {
+    requests
+        .iter()
+        .filter_map(|request| match request {
+            OrderRequest::Submit(submit) if submit.side == Side::Buy => Some(submit.price),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Handled one at a time, the acknowledgement alone runs the Quoter, which
+/// cancels the bid the fill that follows has already ended, and bids again
+/// as if it had bought nothing.
+#[test]
+fn an_accept_handled_alone_acts_on_an_order_its_fill_already_ended() {
+    let (mut engine, [accepted, filled]) = bid_accepted_and_filled_after_the_fair_value_fell();
+    let bid_id = accepted.internal_order_id().clone();
+
+    let accepted_cycle = engine.on_order_event(accepted).unwrap();
+    engine.on_order_event(filled).unwrap();
+
+    assert!(accepted_cycle.order_requests.iter().any(|request| matches!(
+        request,
+        OrderRequest::Cancel(cancel) if cancel.internal_order_id == bid_id
+    )));
+    assert_eq!(
+        buy_submit_prices(&accepted_cycle.order_requests),
+        vec![99.98]
+    );
+}
+
+/// Polled together, the acknowledgement and the fill are both applied before
+/// the Quoter runs, once: it leaves the filled bid alone and bids again
+/// skewed for the 1000 it bought, below the 99.98 it bids flat.
+#[test]
+fn an_accept_and_fill_polled_together_run_the_actors_once_after_both() {
+    let (mut engine, events) = bid_accepted_and_filled_after_the_fair_value_fell();
+    let bid_id = events[0].internal_order_id().clone();
+
+    let cycles = engine.on_order_events(events.to_vec()).unwrap();
+
+    assert_eq!(cycles.len(), 2);
+    assert_eq!(
+        cycles[0].applied_order_event.as_ref(),
+        Some(&events[0]),
+        "each event keeps its own cycle for its response"
+    );
+    assert!(cycles[0].order_requests.is_empty());
+    assert!(cycles[0].action_records.is_empty());
+    let requests = &cycles[1].order_requests;
+    assert!(
+        requests
+            .iter()
+            .all(|request| request.internal_order_id() != &bid_id),
+        "{requests:?}"
+    );
+    assert_eq!(buy_submit_prices(requests), vec![99.97]);
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
+        1000.0
+    );
+    assert!(
+        cycles[1]
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::Fill)
     );
 }

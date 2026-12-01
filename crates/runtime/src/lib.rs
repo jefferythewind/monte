@@ -71,11 +71,10 @@ where
         packet,
         runner.engine.order_manager.orders().values().collect(),
     );
-    let mut cycles = Vec::with_capacity(events.len());
-    for event in events {
-        cycles.push(runner.on_order_event(event)?);
+    if events.is_empty() {
+        return Ok(Vec::new());
     }
-    Ok(cycles)
+    runner.on_order_events(events)
 }
 
 /// Whether `packet` carries a KURU2 trade against a resting order, the only

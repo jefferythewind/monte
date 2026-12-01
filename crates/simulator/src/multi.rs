@@ -175,4 +175,8 @@ impl ExecutionVenue for MultiInstrumentOrderBookExchangeSimulator {
         }
         events
     }
+
+    fn events_seen_at_their_timestamp(&self) -> bool {
+        true
+    }
 }

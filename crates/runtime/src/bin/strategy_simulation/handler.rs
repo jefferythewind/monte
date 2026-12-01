@@ -276,12 +276,12 @@ impl LookaheadReplayHandler for SimulationReplayHandler {
         let books = self.runner.engine.actor_books();
         #[cfg(feature = "profiling")]
         record_profile_counter(&mut self.profile.order_event_books, books_start);
-        for event in events {
-            let cycle = self
-                .runner
-                .on_order_event(event)
-                .map_err(|error| anyhow!("failed to poll simulator {context}: {error:?}"))?;
-            self.record_order_event_cycle(&cycle, timestamp, &books)?;
+        let cycles = self
+            .runner
+            .on_order_events(events)
+            .map_err(|error| anyhow!("failed to poll simulator {context}: {error:?}"))?;
+        for cycle in &cycles {
+            self.record_order_event_cycle(cycle, timestamp, &books)?;
         }
         Ok(())
     }
@@ -480,15 +480,15 @@ impl SimulationStrategyCase {
         self.runner.venue.poll_until(timestamp)
     }
 
-    fn process_order_event_with_context(
+    fn process_order_events_with_context(
         &mut self,
         context: &str,
-        event: OrderEvent,
+        events: Vec<OrderEvent>,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-    ) -> Result<StrategyEngineOrderEventCycle> {
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>> {
         self.runner
-            .on_order_event_with_context(event, fair_values, books)
+            .on_order_events_with_context(events, fair_values, books)
             .map_err(|error| {
                 anyhow!(
                     "failed to process simulator {context} event for strategy case {}: {error:?}",
@@ -647,16 +647,19 @@ impl MultiSimulationReplayHandler {
         let fair_values = self.snapshots();
         let books = self.books();
         for (case, events) in self.cases.iter_mut().zip(events_by_case.into_iter()) {
-            for event in events {
-                let cycle =
-                    case.process_order_event_with_context(context, event, &fair_values, &books)?;
+            if events.is_empty() {
+                continue;
+            }
+            let cycles =
+                case.process_order_events_with_context(context, events, &fair_values, &books)?;
+            for cycle in &cycles {
                 #[cfg(feature = "profiling")]
                 let record_start = profile_start(self.profile.enabled());
                 #[cfg(feature = "profiling")]
                 {
                     self.profile.order_event_cycles += 1;
                 }
-                case.record_order_event_cycle(&cycle, fallback_timestamp, &fair_values, &books)?;
+                case.record_order_event_cycle(cycle, fallback_timestamp, &fair_values, &books)?;
                 #[cfg(feature = "profiling")]
                 record_profile_counter(&mut self.profile.record_order_event_cycle, record_start);
             }
@@ -928,16 +931,19 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
         let fair_values = self.snapshots();
         let books = self.books();
         for (case, events) in self.cases.iter_mut().zip(events_by_case.into_iter()) {
-            for event in events {
-                let cycle =
-                    case.process_order_event_with_context(context, event, &fair_values, &books)?;
+            if events.is_empty() {
+                continue;
+            }
+            let cycles =
+                case.process_order_events_with_context(context, events, &fair_values, &books)?;
+            for cycle in &cycles {
                 #[cfg(feature = "profiling")]
                 let record_start = profile_start(self.profile.enabled());
                 #[cfg(feature = "profiling")]
                 {
                     self.profile.order_event_cycles += 1;
                 }
-                case.record_order_event_cycle(&cycle, timestamp, &fair_values, &books)?;
+                case.record_order_event_cycle(cycle, timestamp, &fair_values, &books)?;
                 #[cfg(feature = "profiling")]
                 record_profile_counter(&mut self.profile.record_order_event_cycle, record_start);
             }

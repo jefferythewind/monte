@@ -704,17 +704,119 @@ impl StrategyEngine {
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<StrategyEngineOrderEventCycle, OrderManagerError> {
+        let mut cycles = self.on_order_events_with_context(vec![event], fair_values, books)?;
+        Ok(cycles.pop().expect("one cycle per order event"))
+    }
+
+    pub fn on_order_events(
+        &mut self,
+        events: Vec<OrderEvent>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, OrderManagerError> {
+        let fair_values = self.signal_snapshots();
+        let books = self.aggregate_books();
+        self.on_order_events_with_context(events, &fair_values, &books)
+    }
+
+    /// Applies every event, in order, then runs the Actors once on the state
+    /// after all of them. The events are all known by now, as a venue that
+    /// fills an order in the transaction that places it reports both at
+    /// once: running the Actors after each would act on an order the next
+    /// event already filled or ended.
+    ///
+    /// Returns a cycle per event. The Actors' intents, requests, and action
+    /// records are on the last one, timed at the last applied event and
+    /// triggered by the last fill, or else by the last applied event.
+    pub fn on_order_events_with_context(
+        &mut self,
+        events: Vec<OrderEvent>,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, OrderManagerError> {
         #[cfg(feature = "profiling")]
         let order_event_start = profile_start(self.profile.enabled());
+        let prior_mode = self.strategy.state.mode;
+        let mut cycles = Vec::with_capacity(events.len());
+        let mut actor_order_events = Vec::new();
+        let mut last_applied: Option<OrderEvent> = None;
+        let mut last_fill: Option<OrderEvent> = None;
+        for event in events {
+            let (cycle, actor_order_event) = self.apply_order_event(event, fair_values, books)?;
+            if let Some(applied_order_event) = &cycle.applied_order_event {
+                if matches!(applied_order_event, OrderEvent::Filled { .. }) {
+                    last_fill = Some(applied_order_event.clone());
+                }
+                last_applied = Some(applied_order_event.clone());
+            }
+            actor_order_events.extend(actor_order_event);
+            cycles.push(cycle);
+        }
+        if let Some(last_applied) = last_applied {
+            let timestamp = last_applied.timestamp();
+            // A fill is what makes every Actor re-evaluate, so it is the
+            // trigger of a group that has one.
+            let trigger_event = last_fill.unwrap_or(last_applied);
+            // Only the orders' Actors would otherwise run (every Actor on a
+            // fill), and no later cycle forces the others to evaluate: it
+            // would see no change of mode. So every Actor sees one now.
+            let mode_changed = self.strategy.state.mode != prior_mode;
+            self.sync_resting_orders_if_dirty();
+            #[cfg(feature = "profiling")]
+            let actor_start = profile_start(self.profile.enabled());
+            // While a feed that was valid is invalid, no Actor runs. An order
+            // that has just become cancelable, such as a submit acknowledged
+            // after the feed went invalid, is cancelled instead.
+            let order_intents = if self.feed_invalid_since_seen_valid {
+                self.cancel_all_intents()
+            } else {
+                self.strategy.collect_actor_intents_from_order_events(
+                    fair_values,
+                    books,
+                    &actor_order_events,
+                    mode_changed,
+                )
+            };
+            #[cfg(feature = "profiling")]
+            record_profile_counter(&mut self.profile.actor_intents, actor_start);
+            #[cfg(feature = "profiling")]
+            let order_manager_start = profile_start(self.profile.enabled());
+            let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+            #[cfg(feature = "profiling")]
+            record_profile_counter(
+                &mut self.profile.order_manager_apply_intents,
+                order_manager_start,
+            );
+            let action_records = self.action_records_for_requests_from(
+                &order_requests,
+                fair_values,
+                books,
+                ActionTriggerType::from_order_event(&trigger_event),
+            );
+            self.sync_resting_orders_if_dirty();
+            let last = cycles.last_mut().expect("an applied event has a cycle");
+            last.order_intents = order_intents;
+            last.order_requests = order_requests;
+            last.action_records = action_records;
+        }
+        #[cfg(feature = "profiling")]
+        record_profile_counter(&mut self.profile.order_event_cycle, order_event_start);
+        Ok(cycles)
+    }
+
+    /// Applies `event` to the order manager, position, and stop rules, and
+    /// returns its cycle, with no Actor output yet, and the event the order's
+    /// Actor is to see.
+    fn apply_order_event(
+        &mut self,
+        event: OrderEvent,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &BTreeMap<InstrumentId, BookEvent>,
+    ) -> Result<(StrategyEngineOrderEventCycle, Option<ActorOrderEvent>), OrderManagerError> {
         let timestamp = event.timestamp();
         let response_order_event = event.clone();
-        let prior_mode = self.strategy.state.mode;
         let applied_order_event = self.order_manager.apply_order_event(event)?;
         let mut metrics = None;
-        let mut order_intents = Vec::new();
-        let mut order_requests = Vec::new();
-        let mut action_records = Vec::new();
         let mut fill_record = None;
+        let mut actor_order_event = None;
         let response_bbo = self
             .order_manager
             .live_order(response_order_event.internal_order_id())
@@ -774,44 +876,10 @@ impl StrategyEngine {
             // Marked before the Actors run, so a fill that takes drawdown past
             // a limit changes the mode they see.
             metrics = Some(self.mark_to_fair_value_from(fair_values, timestamp));
-            // Only the order's Actor would otherwise run (every Actor on a
-            // fill), and no later cycle forces the others to evaluate: it
-            // would see no change of mode. So every Actor sees one now.
-            let mode_changed = self.strategy.state.mode != prior_mode;
-            let actor_order_event = actor_order_event_from_execution(applied_order_event, &order);
-            self.sync_resting_orders_if_dirty();
-            #[cfg(feature = "profiling")]
-            let actor_start = profile_start(self.profile.enabled());
-            // While a feed that was valid is invalid, no Actor runs. An order
-            // that has just become cancelable, such as a submit acknowledged
-            // after the feed went invalid, is cancelled instead.
-            order_intents = if self.feed_invalid_since_seen_valid {
-                self.cancel_all_intents()
-            } else {
-                self.strategy.collect_actor_intents_from_order_event(
-                    fair_values,
-                    books,
-                    &actor_order_event,
-                    mode_changed,
-                )
-            };
-            #[cfg(feature = "profiling")]
-            record_profile_counter(&mut self.profile.actor_intents, actor_start);
-            #[cfg(feature = "profiling")]
-            let order_manager_start = profile_start(self.profile.enabled());
-            order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
-            #[cfg(feature = "profiling")]
-            record_profile_counter(
-                &mut self.profile.order_manager_apply_intents,
-                order_manager_start,
-            );
-            action_records = self.action_records_for_requests_from(
-                &order_requests,
-                fair_values,
-                books,
-                ActionTriggerType::from_order_event(applied_order_event),
-            );
-            self.sync_resting_orders_if_dirty();
+            actor_order_event = Some(actor_order_event_from_execution(
+                applied_order_event,
+                &order,
+            ));
         }
         let metrics =
             metrics.unwrap_or_else(|| self.mark_to_fair_value_from(fair_values, timestamp));
@@ -820,14 +888,12 @@ impl StrategyEngine {
             applied_order_event,
             metrics,
             response_bbo,
-            order_intents,
-            order_requests,
-            action_records,
+            order_intents: Vec::new(),
+            order_requests: Vec::new(),
+            action_records: Vec::new(),
             fill_record,
         };
-        #[cfg(feature = "profiling")]
-        record_profile_counter(&mut self.profile.order_event_cycle, order_event_start);
-        Ok(cycle)
+        Ok((cycle, actor_order_event))
     }
 
     fn collect_cycle(

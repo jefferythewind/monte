@@ -63,6 +63,14 @@ pub trait ExecutionVenue {
     fn defers_action_records_until_timing(&self) -> bool {
         false
     }
+    /// Whether the strategy sees each polled event at its own timestamp
+    /// rather than when it polls. A live venue's poll returns what has
+    /// arrived, all of it known at once. A simulator's covers the time since
+    /// its last poll, and a live strategy would have seen each event as it
+    /// arrived, so only events with the same timestamp are handled together.
+    fn events_seen_at_their_timestamp(&self) -> bool {
+        false
+    }
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
         Vec::new()
     }

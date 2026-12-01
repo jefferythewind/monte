@@ -156,6 +156,10 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
         self.inner.defers_action_records_until_timing()
     }
 
+    fn events_seen_at_their_timestamp(&self) -> bool {
+        self.inner.events_seen_at_their_timestamp()
+    }
+
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
         self.inner.poll_action_lifecycle_timestamps()
     }

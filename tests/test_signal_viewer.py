@@ -1268,7 +1268,7 @@ class SignalViewerTests(unittest.TestCase):
                 actions = trace["simulation_actions"]
                 responses = trace["simulation_responses"]
                 fills = trace["simulation_fills"]
-                self.assertEqual(len(actions), 390)
+                self.assertEqual(len(actions), 387)
                 self.assertEqual(len(responses), 387)
                 self.assertEqual(len(fills), 27)
 

@@ -272,6 +272,16 @@ An Actor is woken by the events applied to its orders. A Quoter requotes when an
 order is accepted, and in `cancel_then_submit` and `submit_then_cancel` modes
 when a cancel is accepted.
 
+The events the strategy takes from a venue at once are all applied before any
+Actor runs, and then the Actors run once. A receipt that both acknowledges and
+fills an order, or answers a cancel and a submit, is acted on as a whole: an
+Actor never decides on an order the next event has already filled or ended.
+Live, that is every event waiting when the strategy polls. A simulator's poll
+covers the time since the last one, so simulation handles together only the
+events with the same timestamp, which a live strategy would have seen
+together. The Actors' requests are recorded with the last fill among them as
+their trigger, or else the last event.
+
 ## Rejects
 
 Every reject carries a `RejectReason`, and every reason belongs to one of

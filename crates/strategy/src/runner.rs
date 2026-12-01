@@ -320,52 +320,82 @@ where
         Ok(cycle)
     }
 
-    fn on_timed_order_event(
+    /// [`StrategyEngine::on_order_events`] for each group of `events` the
+    /// strategy sees at once: all of them from a live venue, those with the
+    /// same timestamp from one whose events are seen at their timestamp.
+    pub fn on_order_events(
         &mut self,
-        timed_event: TimedOrderEvent,
-    ) -> Result<StrategyEngineOrderEventCycle, StrategyRunnerError<S::Error>> {
-        let cycle = self.engine.on_order_event(timed_event.event)?;
-        let timing = self.complete_response_timing(timed_event.timing);
-        self.handle_order_event_cycle_outputs_with_timing(&cycle, timing)?;
-        Ok(cycle)
+        events: Vec<OrderEvent>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
+        let timed_events = events.into_iter().map(TimedOrderEvent::untimed).collect();
+        self.on_timed_order_events(timed_events, None)
     }
 
-    fn on_timed_order_event_with_context(
+    pub fn on_order_events_with_context(
         &mut self,
-        timed_event: TimedOrderEvent,
+        events: Vec<OrderEvent>,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-    ) -> Result<StrategyEngineOrderEventCycle, StrategyRunnerError<S::Error>> {
-        let cycle =
-            self.engine
-                .on_order_event_with_context(timed_event.event, fair_values, books)?;
-        let timing = self.complete_response_timing(timed_event.timing);
-        self.handle_order_event_cycle_outputs_with_timing(&cycle, timing)?;
-        Ok(cycle)
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
+        let timed_events = events.into_iter().map(TimedOrderEvent::untimed).collect();
+        self.on_timed_order_events(timed_events, Some((fair_values, books)))
+    }
+
+    /// Every event of a group is applied before the Actors run once; the
+    /// responses are then written in order, each with its own timing.
+    fn on_timed_order_events(
+        &mut self,
+        timed_events: Vec<TimedOrderEvent>,
+        context: Option<(
+            &BTreeMap<SignalId, SignalSnapshot>,
+            &BTreeMap<InstrumentId, BookEvent>,
+        )>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
+        let mut cycles = Vec::with_capacity(timed_events.len());
+        for group in self.seen_together(timed_events) {
+            let (events, timings): (Vec<_>, Vec<_>) = group
+                .into_iter()
+                .map(|timed_event| (timed_event.event, timed_event.timing))
+                .unzip();
+            let group_cycles = match context {
+                Some((fair_values, books)) => {
+                    self.engine
+                        .on_order_events_with_context(events, fair_values, books)?
+                }
+                None => self.engine.on_order_events(events)?,
+            };
+            for (cycle, timing) in group_cycles.iter().zip(timings) {
+                let timing = self.complete_response_timing(timing);
+                self.handle_order_event_cycle_outputs_with_timing(cycle, timing)?;
+            }
+            cycles.extend(group_cycles);
+        }
+        Ok(cycles)
+    }
+
+    /// `events` split into the groups the strategy sees at once: one, from a
+    /// live venue, or runs of one timestamp from a venue whose events are
+    /// seen at their timestamp.
+    fn seen_together(&self, events: Vec<TimedOrderEvent>) -> Vec<Vec<TimedOrderEvent>> {
+        if !self.venue.events_seen_at_their_timestamp() {
+            return vec![events];
+        }
+        let mut groups: Vec<Vec<TimedOrderEvent>> = Vec::new();
+        for event in events {
+            match groups.last_mut() {
+                Some(group) if group[0].event.timestamp() == event.event.timestamp() => {
+                    group.push(event);
+                }
+                _ => groups.push(vec![event]),
+            }
+        }
+        groups
     }
 
     pub fn poll_venue(
         &mut self,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
-        // Before the health check: a venue that has failed can still have
-        // timed requests whose records are waiting.
-        self.write_ready_deferred_action_records()?;
-        self.venue.check_health()?;
-        let mut cycles = Vec::new();
-        let timed_events = self.venue.poll_with_timing();
-        // With no events there is nothing to write records ahead of and nothing
-        // sent, so the read above covers this poll.
-        if !timed_events.is_empty() {
-            // A timing that arrived since that read can be for one of these
-            // events, and its action record goes before the event's response.
-            self.write_ready_deferred_action_records()?;
-            for timed_event in timed_events {
-                cycles.push(self.on_timed_order_event(timed_event)?);
-            }
-            self.write_ready_deferred_action_records()?;
-        }
-        self.venue.check_health()?;
-        Ok(cycles)
+        self.poll_venue_inner(None)
     }
 
     pub fn poll_venue_with_context(
@@ -373,6 +403,16 @@ where
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
+        self.poll_venue_inner(Some((fair_values, books)))
+    }
+
+    fn poll_venue_inner(
+        &mut self,
+        context: Option<(
+            &BTreeMap<SignalId, SignalSnapshot>,
+            &BTreeMap<InstrumentId, BookEvent>,
+        )>,
+    ) -> Result<Vec<StrategyEngineOrderEventCycle>, StrategyRunnerError<S::Error>> {
         // Before the health check: a venue that has failed can still have
         // timed requests whose records are waiting.
         self.write_ready_deferred_action_records()?;
@@ -385,13 +425,7 @@ where
             // A timing that arrived since that read can be for one of these
             // events, and its action record goes before the event's response.
             self.write_ready_deferred_action_records()?;
-            for timed_event in timed_events {
-                cycles.push(self.on_timed_order_event_with_context(
-                    timed_event,
-                    fair_values,
-                    books,
-                )?);
-            }
+            cycles = self.on_timed_order_events(timed_events, context)?;
             self.write_ready_deferred_action_records()?;
         }
         self.venue.check_health()?;

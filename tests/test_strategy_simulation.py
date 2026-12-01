@@ -1001,9 +1001,9 @@ class StrategySimulationTests(unittest.TestCase):
             moves,
             {
                 (0, 3): 2,  # the opening ladders
-                (1, 0): 10,  # out by one, a sell pulled at a limit, or a cancel
+                (1, 0): 9,  # out by one, a sell pulled at a limit, or a cancel
                 # whose submit waits for it to be confirmed
-                (0, 1): 11,  # back in from num_levels - 1, a refill, or that submit
+                (0, 1): 9,  # back in from num_levels - 1, a refill, or that submit
                 (1, 1): 16,  # in by one from a full ladder
                 (2, 1): 3,  # out by two from a full ladder
                 (2, 2): 1,  # in by two
@@ -1015,8 +1015,8 @@ class StrategySimulationTests(unittest.TestCase):
         cancels = Counter(
             row["actor_id"] for row in action_rows if row["action_type"] == "cancel"
         )
-        self.assertEqual(cancels[depth_id], 38)
-        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 187)
+        self.assertEqual(cancels[depth_id], 37)
+        self.assertEqual(sum(cancels.values()) - cancels[depth_id], 181)
 
     def test_a_paused_strategy_resumes_at_its_pnl_mark_resume_deadline(self) -> None:
         """The run starts paused until Coinbase's midpoint is valid, then waits
@@ -1235,7 +1235,7 @@ class StrategySimulationTests(unittest.TestCase):
                     if row["action_type"] == "cancel" and row["side"] == "sell"
                 ]
             # The Quoter repriced its ask through cancels while near the limit.
-            self.assertEqual(len(sell_cancels), 9)
+            self.assertEqual(len(sell_cancels), 7)
             self.assertEqual(stats["num_submit_attempts"], 208)
             self.assertEqual(stats["num_cancel_successes"], 175)
             self.assertEqual(stats["num_fills"], 34)
@@ -1345,9 +1345,11 @@ class StrategySimulationTests(unittest.TestCase):
             self.assertEqual({row["instrument"] for row in action_rows}, {"PERPL.MONAUSDP"})
             # Perpl cancels by venue order ID, so an order waiting for its ack
             # is left alone and the Quoter reconsiders when the ack arrives.
+            # An ack that arrives with a cancel's confirmation is handled with
+            # it, and the confirmation, coming last, is the trigger.
             self.assertEqual(
                 {row["trigger_type"] for row in action_rows},
-                {"market_data", "fill", "accepted"},
+                {"market_data", "fill", "accepted", "cancel_accepted"},
             )
             self.assertEqual(
                 [
@@ -1448,12 +1450,12 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU1.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 641)
-            self.assertEqual(stats["num_cancel_successes"], 623)
-            self.assertEqual(stats["num_fills"], 28)
-            self.assertEqual(stats["ending_position"], -107_191.660946)
+            self.assertEqual(stats["num_submit_attempts"], 659)
+            self.assertEqual(stats["num_cancel_successes"], 640)
+            self.assertEqual(stats["num_fills"], 27)
+            self.assertEqual(stats["ending_position"], -104_015.660946)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
-            self.assertAlmostEqual(expected_result["pnl"], -7.747874844584203)
+            self.assertAlmostEqual(expected_result["pnl"], -6.457453712984261)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
@@ -1549,19 +1551,19 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU1.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                113,
+                112,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
                     "KURU1.MONUSDC"
                 ]["num_submit_attempts"],
-                96,
+                95,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
                     "KURU1.MONUSDC"
                 ]["num_submit_attempts"],
-                113,
+                112,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU1.MONUSDC"][
@@ -2189,7 +2191,7 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_okx_btcusdtp_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDTP, OKX's BTC swap, quantities in BTC rather than
-        contracts. 66 fills over 19 orders, many orders joining behind real
+        contracts. 67 fills over 20 orders, many orders joining behind real
         quantity. Two fills come from trades at the order's own price once
         the quantity ahead had gone: 0.0002 at 79558.8 and at 79556.6.
         At 02:30:21.195, short 0.004, the Quoter moves its 0.001 ask; the
@@ -2197,8 +2199,8 @@ class StrategySimulationTests(unittest.TestCase):
         could fill and reach 0.006 against the 0.005 short limit.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 66)
-        self.assertAlmostEqual(stats["pass_volume"], 0.019)
+        self.assertEqual(stats["num_fills"], 67)
+        self.assertAlmostEqual(stats["pass_volume"], 0.020)
         self.assertEqual(stats["num_submit_rejects"], 13)
         for price, quantity in [("79558.8", "0.0002"), ("79556.6", "0.0002")]:
             self.assertIn(quantity, [fill["quantity"] for fill in self.fills_at(responses, price)])

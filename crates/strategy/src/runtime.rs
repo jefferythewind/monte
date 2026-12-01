@@ -564,22 +564,29 @@ impl StrategyRuntime {
         intents
     }
 
-    /// The order's Actor handles `event`. Every Actor then re-evaluates on a
-    /// fill, which moves the position they share, or when
-    /// `mode_changed`, as a fill or a reject that stops the strategy does,
-    /// so each sees the new mode now rather than when its valuation next
-    /// moves.
-    pub fn collect_actor_intents_from_order_event(
+    /// Each order's Actor handles its `events`, which have all been
+    /// applied. Every Actor then re-evaluates on a fill, which moves the
+    /// position they share, or when `mode_changed`, as a fill or a reject
+    /// that stops the strategy does, so each sees the new mode now rather
+    /// than when its valuation next moves.
+    ///
+    /// An Actor's handlers each return what the state calls for, and every
+    /// one sees the same state, so the re-evaluation can repeat an intent
+    /// the order events already returned: it is kept once, or the same
+    /// order would be submitted twice.
+    pub fn collect_actor_intents_from_order_events(
         &self,
         fair_values: &BTreeMap<SignalId, SignalSnapshot>,
         books: &BTreeMap<InstrumentId, BookEvent>,
-        event: &ActorOrderEvent,
+        events: &[ActorOrderEvent],
         mode_changed: bool,
     ) -> Vec<OrderIntent> {
         let mut projected_sell_quantities = self.working_sell_quantities();
         let mut intents = Vec::new();
-        let evaluate_all =
-            mode_changed || matches!(event.event, ActorOrderEventKind::Filled { .. });
+        let evaluate_all = mode_changed
+            || events
+                .iter()
+                .any(|event| matches!(event.event, ActorOrderEventKind::Filled { .. }));
 
         self.collect_actor_intents_phase(
             books,
@@ -587,14 +594,23 @@ impl StrategyRuntime {
             &mut intents,
             |signal_id| fair_values.get(signal_id).cloned(),
             |slot, ctx| {
+                let owned: Vec<&ActorOrderEvent> = events
+                    .iter()
+                    .filter(|event| {
+                        slot.actor.id() == &event.actor_id && slot.instrument == event.instrument
+                    })
+                    .collect();
                 let mut intents = Vec::new();
-                let is_owner =
-                    slot.actor.id() == &event.actor_id && slot.instrument == event.instrument;
-                if is_owner {
-                    intents.extend(slot.actor.on_order_event(ctx, event));
+                if !owned.is_empty() {
+                    intents = slot.actor.on_order_events(ctx, &owned);
                 }
                 if evaluate_all {
-                    intents.extend(slot.actor.on_signal_update(ctx));
+                    let earlier = intents.len();
+                    for intent in slot.actor.on_signal_update(ctx) {
+                        if !intents[..earlier].contains(&intent) {
+                            intents.push(intent);
+                        }
+                    }
                 }
                 intents
             },

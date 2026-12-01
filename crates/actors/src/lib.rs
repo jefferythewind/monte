@@ -236,6 +236,32 @@ pub trait Actor {
     fn on_order_event(&self, _ctx: &ActorContext, _event: &ActorOrderEvent) -> Vec<OrderIntent> {
         Vec::new()
     }
+    /// This Actor's events from one venue poll, oldest first, handled
+    /// together: `ctx` is the state after all of them. Each handler returns
+    /// what that state calls for, so an intent two of them return is kept
+    /// once, or the same order would be submitted twice.
+    fn on_order_events(&self, ctx: &ActorContext, events: &[&ActorOrderEvent]) -> Vec<OrderIntent> {
+        order_event_intents(self, ctx, events.iter().copied())
+    }
+}
+
+/// `actor`'s `on_order_event` for each of `events`, with an intent an
+/// earlier event already returned kept once.
+pub fn order_event_intents<'a, A: Actor + ?Sized>(
+    actor: &A,
+    ctx: &ActorContext,
+    events: impl IntoIterator<Item = &'a ActorOrderEvent>,
+) -> Vec<OrderIntent> {
+    let mut intents: Vec<OrderIntent> = Vec::new();
+    for event in events {
+        let earlier = intents.len();
+        for intent in actor.on_order_event(ctx, event) {
+            if !intents[..earlier].contains(&intent) {
+                intents.push(intent);
+            }
+        }
+    }
+    intents
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1377,6 +1403,59 @@ mod tests {
                 quantity: 1000.0,
                 post_only: false,
             }]
+        );
+    }
+
+    /// Two bids acknowledged together under `SubmitThenCancel`: only the
+    /// newer cancels the rest of its side. Each handled on its own would
+    /// cancel the other, leaving no bid.
+    #[test]
+    fn quoter_acks_polled_together_keep_the_newest_order_on_a_side() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        );
+        let bid = |id: &str, price: f64| RestingOrder {
+            internal_order_id: InternalOrderId::from(id),
+            side: Side::Buy,
+            price,
+            quantity: 1000.0,
+            status: ActorOrderStatus::Resting,
+            parent_internal_order_id: None,
+        };
+        let accepted = |id: &str| ActorOrderEvent {
+            timestamp: 10,
+            internal_order_id: InternalOrderId::from(id),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            side: Side::Buy,
+            status: ActorOrderStatus::Resting,
+            remaining_quantity: 1000.0,
+            filled_quantity: 0.0,
+            event: ActorOrderEventKind::Accepted,
+        };
+        let ctx = ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![
+                bid("old-buy", 100.0),
+                bid("first-buy", 99.99),
+                bid("second-buy", 99.98),
+                resting_order(Side::Sell, 100.02, 1000.0),
+            ],
+        );
+        let (first, second) = (accepted("first-buy"), accepted("second-buy"));
+
+        let cancel = |id: &str| OrderIntent::CancelOrder {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+            internal_order_id: InternalOrderId::from(id),
+        };
+        assert_eq!(
+            quoter.on_order_events(&ctx, &[&first, &second]),
+            vec![cancel("old-buy"), cancel("first-buy")]
         );
     }
 
