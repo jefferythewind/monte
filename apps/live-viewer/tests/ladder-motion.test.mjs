@@ -16,7 +16,11 @@ const normal = (b, depth = 8) => ({
   upper: b.asks.slice(0, depth).map(row => ({...row, cls: 'ask-row'})).reverse(),
   lower: b.bids.slice(0, depth).map(row => ({...row, cls: 'bid-row'})),
 });
-const layout = (m, b, now, depth = 8) => m.targetLayout('A', b, normal(b, depth), depth, now);
+// Most tests model sweeps: every level that leaves the book traded away.
+// Cancelled levels pass `traded` without their prices.
+const everyPrice = {has: () => true};
+const layout = (m, b, now, depth = 8, traded = everyPrice) =>
+  m.targetLayout('A', b, normal(b, depth), depth, now, traded);
 const rows = view => [...view.upper, ...view.lower];
 const rowAt = (view, price) => rows(view).find(row => row.price === price);
 
@@ -285,7 +289,8 @@ test('an empty or invalid book clears remembered quantities', () => {
 });
 
 
-const display = (m, b, now, depth = 8) => m.layout('A', b, normal(b, depth), depth, now);
+const display = (m, b, now, depth = 8, traded = everyPrice) =>
+  m.layout('A', b, normal(b, depth), depth, now, traded);
 
 test('five offers disappear inside first, paired with four new bids at 30 ms intervals', () => {
   const m = tracker();
@@ -401,5 +406,51 @@ test('inserted prices and empty rows stay within sixteen slots throughout hold a
     assert.ok(rows(view).length <= 16, `at ${now}: ${rows(view).length} rows`);
     assert.ok(view.upper.length <= 8);
     assert.ok(view.lower.length <= 8);
+  }
+});
+
+const emptied = view => rows(view).filter(row => row.cls === 'emptied-row').map(row => row.price);
+const none = new Set();
+
+test('cancelled offers leave no empty rows; deeper offers keep the row count', () => {
+  const m = tracker();
+  layout(m, book(), 0, 8, none);
+  const held = layout(m, book(100, 103), 10, 8, none);
+  assert.equal(held.held, true);
+  assert.deepEqual(emptied(held), []);
+  assert.deepEqual(Array.from(held.upper, row => row.price), [110, 109, 108, 107, 106, 105, 104, 103]);
+  assert.deepEqual(Array.from(held.lower, row => row.price), [100, 99, 98, 97, 96, 95, 94, 93]);
+});
+
+test('of two removed offers, only the one that traded keeps an empty row', () => {
+  const m = tracker();
+  layout(m, book(), 0, 8, none);
+  const held = layout(m, book(100, 103), 10, 8, new Set([101]));
+  assert.deepEqual(emptied(held), [101]);
+  assert.equal(rowAt(held, 102), undefined);
+  assert.equal(held.upper.length, 8);
+});
+
+test('a cancelled visible side is not held as wiped and recenters without empty rows', () => {
+  const m = tracker();
+  layout(m, book(), 0, 8, none);
+  const moved = layout(m, book(100, 120), 10, 8, none);
+  // The new best offer is outside the held range, so it recenters at once.
+  assert.equal(moved.recentering, true);
+  for (const now of [10, 60, 110, 200, 300, 420]) {
+    assert.deepEqual(emptied(layout(m, book(100, 120), now, 8, none)), [], `at ${now} ms`);
+  }
+});
+
+test('the displayed ladder shows no empty rows while a venue requotes', () => {
+  const m = tracker();
+  let now = 0;
+  display(m, book(), now, 8, none);
+  // Best prices move every 200 ms through cancels, never through trades.
+  for (const [bid, ask] of [[99, 101], [99, 102], [100, 102], [98, 101], [100, 103], [100, 101]]) {
+    for (let step = 0; step < 200; step += 30) {
+      now += 30;
+      assert.deepEqual(emptied(display(m, book(bid, ask), now, 8, none)), [], `${bid}/${ask} at ${now} ms`);
+    }
   }
 });

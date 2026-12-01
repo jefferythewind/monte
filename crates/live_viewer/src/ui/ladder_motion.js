@@ -1,4 +1,11 @@
 // Keep prices in place before recentering. This tracks book changes, not trades.
+//
+// A held price whose level has left the book keeps an empty row only if it
+// traded (`traded`, the prices with a trade still fading), so the Trades
+// column explains the gap. A level that was cancelled drops out at once and
+// the next deeper level takes its place: on a venue that requotes several
+// times a second, holding those rows left the ladder full of unexplained
+// gaps.
 window.LadderMotion = class LadderMotion {
   constructor() {
     this.states = new Map();
@@ -46,12 +53,15 @@ window.LadderMotion = class LadderMotion {
     const transition = state.recenter;
     const target = new Map([...normal.upper, ...normal.lower].map(row => [Number(row.price), row]));
     const live = state.levels;
-    // Drop confirmed removals from the preserved side during recentering.
-    // Levels outside the update range remain in browser memory.
+    // Drop confirmed removals during recentering: on the preserved side all
+    // of them, elsewhere those that did not trade. Levels outside the update
+    // range remain in browser memory.
+    const traded = state.traded || new Set();
     const ordered = [...transition.prices].sort((a, b) => b - a);
     let removedUpper = 0;
     ordered.forEach((price, index) => {
-      if (transition.preservedPrices.has(price) && !live.has(price) && !target.has(price)) {
+      if ((transition.preservedPrices.has(price) || !traded.has(price))
+          && !live.has(price) && !target.has(price)) {
         transition.prices.delete(price);
         if (index < transition.split) removedUpper++;
       }
@@ -91,9 +101,9 @@ window.LadderMotion = class LadderMotion {
     }, state.depth);
   }
 
-  layout(instrument, book, normal, depth, now = performance.now()) {
+  layout(instrument, book, normal, depth, now = performance.now(), traded = new Set()) {
     const previous = this.states.get(instrument)?.display;
-    const target = this.targetLayout(instrument, book, normal, depth, now);
+    const target = this.targetLayout(instrument, book, normal, depth, now, traded);
     const state = this.states.get(instrument);
     if (!state) return target;
     if (!previous || !target.held || target.recentering
@@ -176,7 +186,7 @@ window.LadderMotion = class LadderMotion {
     return state.display;
   }
 
-  targetLayout(instrument, book, normal, depth, now = performance.now()) {
+  targetLayout(instrument, book, normal, depth, now = performance.now(), traded = new Set()) {
     if (book.valid === false) {
       this.states.delete(instrument);
       return normal;
@@ -190,6 +200,7 @@ window.LadderMotion = class LadderMotion {
       return normal;
     }
     this.remember(state, book, normal);
+    state.traded = traded;
     if (state.recenter) return this.recenter(state, book, normal, now);
     const changed = quote.bid !== state.quote.bid || quote.ask !== state.quote.ask;
     if (!changed) {
@@ -208,7 +219,9 @@ window.LadderMotion = class LadderMotion {
     const low = Math.min(...oldPrices), high = Math.max(...oldPrices);
     const outside = [quote.bid, quote.ask].some(price => price !== null && (price < low || price > high));
     const levels = state.levels;
-    const heldPrices = new Set(oldPrices);
+    // A shown price whose level is gone keeps its row only if it traded.
+    const kept = price => levels.has(price) || traded.has(price);
+    const heldPrices = new Set(oldPrices.filter(kept));
     for (const price of levels.keys()) {
       if (price >= low && price <= high) heldPrices.add(price);
     }
@@ -219,6 +232,18 @@ window.LadderMotion = class LadderMotion {
       const row = levels.get(price) || {price, quantity: 0, cls: 'emptied-row'};
       (price > split ? held.upper : held.lower).push(row);
     }
+    // Fill the rows cancelled levels left with the next deeper levels, so
+    // the ladder keeps its height.
+    const deeper = (rows, count, cls, outward) => {
+      const extra = [...levels.values()]
+        .filter(row => row.cls === cls && !heldPrices.has(Number(row.price))
+          && (outward > 0 ? Number(row.price) > high : Number(row.price) < low))
+        .sort((a, b) => outward * (a.price - b.price))
+        .slice(0, Math.max(0, count - rows.length));
+      return [...rows, ...extra].sort((a, b) => b.price - a.price);
+    };
+    held.upper = deeper(held.upper, lastRows.upper.length, 'ask-row', 1);
+    held.lower = deeper(held.lower, lastRows.lower.length, 'bid-row', -1);
     // A wiped visible side keeps its slots until the existing deadline.
     // Improved opposite-side prices may fill those slots even beyond the old
     // range, but never pull in deeper levels on the side that stayed visible.
@@ -226,14 +251,19 @@ window.LadderMotion = class LadderMotion {
     const originalBids = state.rows.lower.filter(row => row.cls === 'bid-row');
     const askHigh = Math.max(...originalAsks.map(row => Number(row.price)));
     const bidLow = Math.min(...originalBids.map(row => Number(row.price)));
-    const asksWiped = originalAsks.length > 0 && (quote.ask === null || quote.ask > askHigh);
-    const bidsWiped = originalBids.length > 0 && (quote.bid === null || quote.bid < bidLow);
+    // Only a side some of whose shown levels traded away is held as wiped;
+    // one that was cancelled recenters like any other move.
+    const someTraded = rows => rows.some(row => traded.has(Number(row.price)));
+    const asksWiped = originalAsks.length > 0 && (quote.ask === null || quote.ask > askHigh)
+      && someTraded(originalAsks);
+    const bidsWiped = originalBids.length > 0 && (quote.bid === null || quote.bid < bidLow)
+      && someTraded(originalBids);
     const fillSlots = (old, incoming, count) => {
       const selected = incoming.slice(0, count);
       const selectedPrices = new Set(selected.map(row => Number(row.price)));
       for (const row of old) {
         if (selected.length >= count) break;
-        if (!selectedPrices.has(Number(row.price))) {
+        if (!selectedPrices.has(Number(row.price)) && traded.has(Number(row.price))) {
           selected.push({price: Number(row.price), quantity: 0, cls: 'emptied-row'});
           selectedPrices.add(Number(row.price));
         }

@@ -1544,7 +1544,10 @@ function renderBookRows(book, orderLevels, instrument = null) {
     ...fills.map(level => level.price),
     ...Array.from(tradeLevels.values(), level => level.price),
   ].filter(price => !insideSpread(Number(price))));
-  const layout = instrument ? ladderMotion.layout(instrument, book, normalRows, depth) : normalRows;
+  const traded = new Set(Array.from(tradeLevels.values(), level => Number(level.price)));
+  const layout = instrument
+    ? ladderMotion.layout(instrument, book, normalRows, depth, performance.now(), traded)
+    : normalRows;
   const {upper, lower} = layout;
   const rangeNote = layout.outsideAsk != null
     ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`

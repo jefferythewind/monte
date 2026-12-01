@@ -346,6 +346,12 @@ total at once, and the reverse. Hover a total for its trade count.
   the same way. These rows count toward the levels the ladder shows,
   pushing out its worst levels, so the ladder never grows past the levels
   you set.
+- When the best bid or ask moves, the ladder holds its rows in place for up
+  to a second before recentering. A level that leaves the book during the
+  hold keeps an empty row only if it traded, so the **Trades** column
+  explains every gap. A cancelled level drops out at once and the next
+  deeper level takes its row: a venue that requotes several times a second
+  would otherwise fill the ladder with unexplained gaps.
 - Trades inside the spread share one row, just above the mid row, with no
   price: the total of every trade there on the side that traded there
   last. A trade there on the other side ends that total at once and starts
