@@ -3,6 +3,7 @@ mod cancel_identifier;
 mod cancel_recovery;
 pub mod engine;
 mod feed_indices;
+mod flat;
 mod order_minimum;
 #[cfg(feature = "profiling")]
 mod profile;

@@ -9,7 +9,8 @@
   acks, and fills reach the main thread in order with market data.
 - **It loads in `Stopped` by default.** After that, only an operator command
   or a risk rule changes the mode: drawdown limits move it to
-  `ReducePosition` or `Stopped`, and an invalid PnL mark pauses it.
+  `ReducePosition` or `Stopped`, `ReducePosition` moves to `Stopped` once
+  flat, and an invalid PnL mark pauses it.
 - **Submit rejects never end the process.** They block the identical order,
   then a side, then stop the strategy, which keeps running until an operator
   sets a mode.
@@ -384,7 +385,7 @@ Execution limits, and sends that cannot be made at all, are fatal; see
 | Mode | Behavior |
 | --- | --- |
 | `Normal` | Actors place, cancel, and update orders normally. |
-| `ReducePosition` | New orders only if they reduce position. Cancels allowed. |
+| `ReducePosition` | New orders only if they reduce position. Cancels allowed. Moves to `Stopped` once flat with no open orders. |
 | `NormalPaused` | Entered from `Normal` when the PnL mark is invalid. Cancels only. |
 | `ReducePositionPaused` | Entered from `ReducePosition` when the PnL mark is invalid. Cancels only. |
 | `NormalOutsideTradingHours` | Entered from `Normal` or `NormalPaused` outside the strategy's trading hours. Cancels only. |

@@ -284,6 +284,260 @@ fn runtime_allows_only_cancels_when_stopped_or_paused() {
     }
 }
 
+/// A runtime in `ReducePosition` with an Aggressor on `KURU1.MONUSDC`, whose
+/// venue sizes orders in 0.001s with a minimum order value of 10.
+fn reduce_position_runtime() -> StrategyRuntime {
+    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    state.mode = StrategyMode::ReducePosition;
+    let mut runtime = StrategyRuntime::new(state);
+    runtime.add_actor(
+        ActorSlot::new(
+            Box::new(sample_aggressor()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        )
+        .with_order_rules(OrderSizeRules {
+            size_units: Some(1_000.0),
+            min_notional: 10.0,
+            min_quantity: 0.0,
+        }),
+    );
+    runtime
+}
+
+fn marks_at(price: f64) -> BTreeMap<InstrumentId, f64> {
+    BTreeMap::from([
+        (InstrumentId::from("KURU1.MONUSDC"), price),
+        (InstrumentId::from("REF.MONUSDC"), price),
+    ])
+}
+
+#[test]
+fn reduce_position_stops_once_flat() {
+    let mut runtime = reduce_position_runtime();
+    runtime.set_position_for_instrument("KURU1.MONUSDC", 0.0);
+
+    runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+    assert_eq!(runtime.state.mode, StrategyMode::Stopped);
+    assert_eq!(
+        runtime
+            .state
+            .take_mode_changes()
+            .iter()
+            .map(ModeChange::message)
+            .collect::<Vec<_>>(),
+        vec!["strategy mode ReducePosition -> Stopped: flat in ReducePosition"],
+    );
+}
+
+/// A leftover no reducing order can trade counts as flat: under one step of
+/// the size grid, or worth less than the venue's minimum at the PnL mark.
+#[test]
+fn reduce_position_counts_an_untradable_leftover_as_flat() {
+    for (position, mark) in [(0.0004, 5.0), (-0.0004, 5.0), (1.999, 5.0), (-1.999, 5.0)] {
+        let mut runtime = reduce_position_runtime();
+        runtime.set_position_for_instrument("KURU1.MONUSDC", position);
+
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(mark)));
+
+        assert_eq!(
+            runtime.state.mode,
+            StrategyMode::Stopped,
+            "position {position} at {mark}"
+        );
+    }
+}
+
+#[test]
+fn reduce_position_keeps_reducing_a_tradable_position() {
+    for position in [2.0, -2.0, 1_000.0] {
+        let mut runtime = reduce_position_runtime();
+        runtime.set_position_for_instrument("KURU1.MONUSDC", position);
+
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+        assert_eq!(
+            runtime.state.mode,
+            StrategyMode::ReducePosition,
+            "position {position}"
+        );
+    }
+}
+
+/// Every instrument must be flat: a flat leg does not stop a strategy still
+/// holding another, which no Actor here can reduce.
+#[test]
+fn reduce_position_waits_for_every_instrument_to_be_flat() {
+    let mut runtime = reduce_position_runtime();
+    runtime.set_position_for_instrument("KURU1.MONUSDC", 0.0);
+    runtime.set_position_for_instrument("REF.MONUSDC", 1e-9);
+
+    runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+    assert_eq!(runtime.state.mode, StrategyMode::ReducePosition);
+}
+
+/// An order that can still fill could move the position off flat, which a
+/// strategy in `Stopped` mode would not reduce.
+#[test]
+fn reduce_position_waits_for_open_orders_before_stopping() {
+    let mut runtime = reduce_position_runtime();
+
+    runtime.stop_reduce_position_when_flat(true, Some(&marks_at(5.0)));
+    assert_eq!(runtime.state.mode, StrategyMode::ReducePosition);
+
+    runtime.stop_reduce_position_when_flat(false, None);
+    assert_eq!(runtime.state.mode, StrategyMode::ReducePosition);
+}
+
+#[test]
+fn only_reduce_position_stops_when_flat() {
+    for mode in [
+        StrategyMode::Normal,
+        StrategyMode::NormalPaused,
+        StrategyMode::ReducePositionPaused,
+        StrategyMode::NormalOutsideTradingHours,
+        StrategyMode::ReducePositionOutsideTradingHours,
+    ] {
+        let mut runtime = reduce_position_runtime();
+        runtime.state.mode = mode;
+
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+
+        assert_eq!(runtime.state.mode, mode);
+    }
+}
+
+/// A strategy in `ReducePosition` sells its long down to flat, then moves to
+/// `Stopped` at the next cycle, once its sell has filled.
+#[test]
+fn engine_stops_reduce_position_after_its_reducing_fill() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:engine",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "KURU1.MONUSDC",
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            { "id": "Midpoint:fair", "type": "Midpoint", "instrument": "REF.MONUSDC" }
+          ],
+          "feeds": [
+            { "instrument": "KURU1.MONUSDC" },
+            { "instrument": "REF.MONUSDC" }
+          ],
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01)
+            .with_strategy_id("Strategy:engine")
+            .with_starting_position("KURU1.MONUSDC", 400.0),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    engine
+        .strategy
+        .state
+        .set_mode(StrategyMode::ReducePosition, "operator");
+    seed_feeds(&mut engine);
+    for (timestamp, instrument, side, price) in [
+        (1, "REF.MONUSDC", Side::Buy, 99.0),
+        (2, "REF.MONUSDC", Side::Sell, 101.0),
+        (3, "KURU1.MONUSDC", Side::Buy, 99.0),
+        (4, "KURU1.MONUSDC", Side::Sell, 101.0),
+    ] {
+        engine
+            .on_book_update(
+                instrument,
+                BookUpdate::new(timestamp, side, price, 0.0, 10_000.0),
+            )
+            .unwrap();
+    }
+    let quote_cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(5, Side::Buy, 100.0, 99.0, 10_000.0),
+        )
+        .unwrap();
+
+    let [OrderRequest::Submit(sell)] = quote_cycle.order_requests.as_slice() else {
+        panic!("expected one submit, got {:?}", quote_cycle.order_requests);
+    };
+    assert_eq!((sell.side, sell.quantity), (Side::Sell, 400.0));
+    assert_eq!(engine.strategy.state.mode, StrategyMode::ReducePosition);
+    // The marks pausing it until the reference book was whole.
+    engine.take_mode_changes();
+
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 6,
+            internal_order_id: sell.internal_order_id.clone(),
+            venue_order_id: VenueOrderId::from("venue-sell-1"),
+            transaction_hash: None,
+        })
+        .unwrap();
+    engine
+        .on_order_event(OrderEvent::Filled {
+            timestamp: 7,
+            internal_order_id: sell.internal_order_id.clone(),
+            fill_id: "fill-1".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Sell,
+            price: sell.price,
+            quantity: 400.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: true,
+        })
+        .unwrap();
+    assert_eq!(
+        engine
+            .strategy
+            .position_for_instrument(&InstrumentId::from("KURU1.MONUSDC")),
+        0.0
+    );
+
+    let cycle = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(8, Side::Sell, 100.5, 101.0, 10_000.0),
+        )
+        .unwrap();
+
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert_eq!(cycle.metrics.unwrap().mode, StrategyMode::Stopped);
+    assert!(cycle.order_requests.is_empty());
+    assert_eq!(
+        engine
+            .take_mode_changes()
+            .iter()
+            .map(ModeChange::message)
+            .collect::<Vec<_>>(),
+        vec!["strategy mode ReducePosition -> Stopped: flat in ReducePosition"],
+    );
+}
+
 #[test]
 fn runtime_collects_reduce_only_aggressor_sell_after_drawdown() {
     let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));

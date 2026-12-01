@@ -133,7 +133,7 @@ Set in [`pnl_monitor_params`](config.md#actor-signal-and-pnl-monitor-configs):
 | Mode | Orders |
 | --- | --- |
 | `Normal` | May increase or reduce risk. |
-| `ReducePosition` | Only risk-reducing: sells when long, buys when short, nothing when flat. Sized down so it does not overshoot through flat. |
+| `ReducePosition` | Only risk-reducing: sells when long, buys when short. Sized down so it does not overshoot through flat. Moves to `Stopped` once flat. |
 | `NormalPaused`, `ReducePositionPaused` | Cancels working orders; places none. For transient PnL mark invalidity. |
 | `NormalOutsideTradingHours`, `ReducePositionOutsideTradingHours` | Cancels working orders; places none. Outside the Strategy's [trading hours](config.md#trading-hours). |
 | `Stopped` | Cancels only: no new passive orders, no IOC orders, resting orders canceled. |
@@ -142,6 +142,19 @@ Transitions:
 
 - **Drawdown:** see [Drawdown thresholds](#drawdown-thresholds). PnL recovery
   alone does not return `ReducePosition` to `Normal`.
+- **Flat:** `ReducePosition` moves to `Stopped`, with reason `flat in
+  ReducePosition`, at the first cycle where it has nothing left to reduce and
+  no order that could still fill:
+  - Every instrument is flat, not just the one an Actor trades: a strategy
+    holding one leg of a hedge is not flat.
+  - A position no reducing order can trade counts as flat: less than one step
+    of the venue's size grid, or worth less than its minimum order at the
+    PnL mark.
+  - Its orders have all ended, cancels and IOCs included, so a late fill
+    cannot move a strategy in `Stopped` mode off flat.
+  - This includes entering `ReducePosition` while already flat, by drawdown
+    or by an operator. The paused and outside-trading-hours modes wait until
+    they return to `ReducePosition`.
 - **PnL mark invalid:** `Normal` -> `NormalPaused`, `ReducePosition` ->
   `ReducePositionPaused`.
 - **PnL mark valid again:** the Strategy waits until it has stayed valid for
@@ -173,6 +186,7 @@ stateDiagram-v2
     Normal --> ReducePosition: drawdown >= drawdown_reduce
     Normal --> Stopped: drawdown >= drawdown_shutdown
     ReducePosition --> Stopped: drawdown >= drawdown_shutdown
+    ReducePosition --> Stopped: flat
     Normal --> NormalPaused: PnL mark invalid
     NormalPaused --> Normal: PnL mark valid for resume delay
     ReducePosition --> ReducePositionPaused: PnL mark invalid

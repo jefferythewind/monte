@@ -114,6 +114,15 @@ impl OrderManager {
             .collect()
     }
 
+    /// Whether any order can still fill: a resting order, including one
+    /// whose submit or cancel the venue has not answered, or an open IOC.
+    pub fn has_open_orders(&self) -> bool {
+        self.resting_order_ids_by_actor_instrument
+            .values()
+            .chain(self.open_ioc_ids_by_actor_instrument.values())
+            .any(|ids| !ids.is_empty())
+    }
+
     /// The actor's open IOC orders on `instrument`, per side: their unfilled
     /// quantity and their most aggressive limit.
     pub fn in_flight_ioc_for(&self, actor_id: &ActorId, instrument: &InstrumentId) -> InFlightIoc {
