@@ -232,12 +232,9 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         let mut recorder = MarketRuntime {
             instrument: market.instrument(),
             book: HyperliquidBookState::default(),
-            publisher: BestEffortNatsPublisher::disabled(),
-            live_header: LiveEnvelopeHeader::for_market(
-                "HYPERLIQUID",
-                &market.symbol,
-                None,
-                "test",
+            live: LiveBatcher::new(
+                BestEffortNatsPublisher::disabled(),
+                LiveEnvelopeHeader::for_market("HYPERLIQUID", &market.symbol, None, "test"),
             ),
             writer: new_background(
                 schema,
@@ -249,7 +246,6 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
             )
             .unwrap(),
             config: market.clone(),
-            sequence_number: 0,
         };
 
         let level = |price: f64, size: f64| HyperliquidLevel {
@@ -313,14 +309,12 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
                     })
                     .collect::<Vec<_>>(),
             );
-            let sequence_number = recorder.sequence_number;
-            recorder.sequence_number += 1;
+            let sequence_number = recorder.live.sequence_for(event.received_timestamp_ns);
             recorder
                 .writer
-                .append_with(event.received_timestamp_ns, move || {
+                .hold_with(event.received_timestamp_ns, move || {
                     event.to_avro(sequence_number)
-                })
-                .unwrap();
+                });
         }
         recorder.writer.close().unwrap();
 

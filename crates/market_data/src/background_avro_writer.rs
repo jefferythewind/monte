@@ -28,6 +28,9 @@ pub(crate) struct BackgroundAvroWriter {
     handle: Option<thread::JoinHandle<()>>,
     label: &'static str,
     failure: Arc<OnceLock<String>>,
+    /// Rows held back until [`Self::release`]: queued after the live stream
+    /// publishes them, so waking the writer never comes first.
+    held: Vec<WriterCommand>,
 }
 
 /// A row the writer thread builds itself, so the thread that queues it does
@@ -77,6 +80,7 @@ impl BackgroundAvroWriter {
             handle: Some(handle),
             label,
             failure,
+            held: Vec::new(),
         })
     }
 
@@ -88,6 +92,7 @@ impl BackgroundAvroWriter {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn append(&mut self, timestamp_ns: i64, value: Value) -> Result<()> {
         self.check()?;
         self.sender
@@ -98,31 +103,56 @@ impl BackgroundAvroWriter {
             .with_context(|| format!("failed to queue append for {}", self.label))
     }
 
-    /// Queue the row `build` returns, building it on the writer thread. A
-    /// large row's `Value` tree costs as much as everything a recorder does
-    /// before publishing, and the recorder thread then waits on it before
-    /// reading the next message.
-    pub(crate) fn append_with(
+    /// Hold a row for [`Self::release`].
+    pub(crate) fn hold(&mut self, timestamp_ns: i64, value: Value) {
+        self.held.push(WriterCommand::Append {
+            timestamp_ns,
+            value,
+        });
+    }
+
+    /// Hold a row for [`Self::release`], to be built on the writer thread
+    /// from what `build` returns: a large row's `Value` tree costs as much as
+    /// everything a recorder does before publishing.
+    ///
+    /// A recorder gathering one socket read's events into a live envelope
+    /// holds their rows: queueing one wakes the writer thread, which would
+    /// otherwise delay the envelope by that wakeup.
+    pub(crate) fn hold_with(
         &mut self,
         timestamp_ns: i64,
         build: impl FnOnce() -> Value + Send + Sync + 'static,
-    ) -> Result<()> {
+    ) {
+        self.held.push(WriterCommand::AppendBuilt {
+            timestamp_ns,
+            build: Box::new(build),
+        });
+    }
+
+    /// Queue the held rows, in the order they were held.
+    pub(crate) fn release(&mut self) -> Result<()> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
         self.check()?;
-        self.sender
-            .send(WriterCommand::AppendBuilt {
-                timestamp_ns,
-                build: Box::new(build),
-            })
-            .with_context(|| format!("failed to queue append for {}", self.label))
+        for command in self.held.drain(..) {
+            self.sender
+                .send(command)
+                .with_context(|| format!("failed to queue append for {}", self.label))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn close(&mut self) -> Result<()> {
+        self.release()?;
         self.request(|reply| WriterCommand::Close { reply })
     }
 
     /// Queue rotation of any segment that has ended by `now_ns`. It does
     /// not wait: finalizing compresses the segment's last block.
     pub(crate) fn close_expired(&mut self, now_ns: i64) -> Result<()> {
+        // A held row belongs before any rotation queued after it.
+        self.release()?;
         self.check()?;
         self.sender
             .send(WriterCommand::CloseExpired { now_ns })
@@ -146,6 +176,7 @@ impl BackgroundAvroWriter {
 
 impl Drop for BackgroundAvroWriter {
     fn drop(&mut self) {
+        let _ = self.release();
         let (reply, response) = mpsc::channel();
         if self.sender.send(WriterCommand::Shutdown { reply }).is_ok() {
             let _ = response.recv();
@@ -301,6 +332,25 @@ mod tests {
         assert_eq!(
             *log.lock().unwrap(),
             ["append 1", "rotate 2", "rotate 3", "append 4", "close"]
+        );
+    }
+
+    /// Held rows are queued on release, in order, and always before a
+    /// rotation queued after them.
+    #[test]
+    fn held_rows_go_out_on_release_and_before_rotation() {
+        let (mut writer, log) = spawn(Duration::ZERO, usize::MAX);
+        writer.hold(1, Value::Null);
+        writer.hold_with(2, || Value::Null);
+        thread::sleep(Duration::from_millis(50));
+        assert!(log.lock().unwrap().is_empty(), "held, not queued");
+        writer.release().unwrap();
+        writer.hold(3, Value::Null);
+        writer.close_expired(4).unwrap();
+        writer.close().unwrap();
+        assert_eq!(
+            *log.lock().unwrap(),
+            ["append 1", "append 2", "append 3", "rotate 4", "close"]
         );
     }
 

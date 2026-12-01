@@ -87,11 +87,11 @@ fn the_archive_replays_to_the_book_the_recorder_verified() {
         let market = &app.markets[PAIR];
         assert!(market.synced);
         let (bids, asks) = market.book.image();
-        let events = market.sequence_number as usize;
+        let envelopes = market.live.sequences_taken() as usize;
         app.close_writers().unwrap();
 
         let replayed = replay_archive(&root, "KRAKEN.USDCUSD", 10_000.0);
-        assert_eq!(replayed.packets, events, "one packet per archived event");
+        assert_eq!(replayed.packets, envelopes, "one packet per live envelope");
         assert_eq!(replayed.bids, bids);
         assert_eq!(replayed.asks, asks);
         assert_eq!(
@@ -235,30 +235,32 @@ fn a_checksum_mismatch_drops_the_book_until_a_new_snapshot() {
 
         app.handle_text(snapshot, now_timestamp_ns().unwrap())
             .unwrap();
-        assert_eq!(app.markets[PAIR].sequence_number, 1);
+        assert_eq!(app.markets[PAIR].live.sequences_taken(), 1);
 
         app.handle_text(&corrupted, now_timestamp_ns().unwrap())
             .unwrap();
-        assert_eq!(app.markets[PAIR].sequence_number, 1, "not archived");
+        assert_eq!(app.markets[PAIR].live.sequences_taken(), 1, "not archived");
         assert!(!app.markets[PAIR].synced);
         assert_eq!(app.resubscribe, vec![PAIR.to_string()]);
 
         app.handle_text(lines.next().unwrap(), now_timestamp_ns().unwrap())
             .unwrap();
         assert_eq!(
-            app.markets[PAIR].sequence_number, 1,
+            app.markets[PAIR].live.sequences_taken(),
+            1,
             "waiting for a snapshot"
         );
         app.write_due_images(i64::MAX).unwrap();
         assert_eq!(
-            app.markets[PAIR].sequence_number, 1,
+            app.markets[PAIR].live.sequences_taken(),
+            1,
             "no image of a lost book"
         );
 
         app.handle_text(snapshot, now_timestamp_ns().unwrap())
             .unwrap();
         assert!(app.markets[PAIR].synced);
-        assert_eq!(app.markets[PAIR].sequence_number, 2);
+        assert_eq!(app.markets[PAIR].live.sequences_taken(), 2);
 
         // A second mismatch straight after the snapshot is still recovered
         // from; a third, with no verified update between, ends the recorder.
@@ -334,9 +336,9 @@ fn a_trade_snapshot_is_not_archived() {
             now_timestamp_ns().unwrap(),
         )
         .unwrap();
-        assert_eq!(app.markets[PAIR].sequence_number, 0);
+        assert_eq!(app.markets[PAIR].live.sequences_taken(), 0);
         app.handle_text(trade, now_timestamp_ns().unwrap()).unwrap();
-        assert_eq!(app.markets[PAIR].sequence_number, 1);
+        assert_eq!(app.markets[PAIR].live.sequences_taken(), 1);
         app.close_writers().unwrap();
     });
     let _ = fs::remove_dir_all(&root);

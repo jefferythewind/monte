@@ -255,3 +255,113 @@ fn reloading_config_does_not_reclaim_the_archive() {
         },
     );
 }
+
+/// What the strategy reads off the live stream is what replay builds from
+/// the archive, packet for packet: the frames of one socket read (two book
+/// deltas and a two-trade message here) are one envelope, so one strategy
+/// cycle, as replay merges them into one packet, and each delta stays its
+/// own level batch inside it.
+#[test]
+fn live_packets_are_the_packets_replay_builds() {
+    use crate::test_env::{batched_socket, capturing_nats};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let book = |kind: &str, update_id: i64, bids: JsonValue, asks: JsonValue| {
+        json!({
+            "topic": "orderbook.50.DOGEUSDT", "type": kind, "ts": now_ms, "cts": now_ms,
+            "data": {"s": "DOGEUSDT", "b": bids, "a": asks, "u": update_id, "seq": update_id}
+        })
+    };
+    let trade = |id: &str, price: &str| {
+        json!({
+            "T": now_ms, "s": "DOGEUSDT", "S": "Buy", "v": "10", "p": price,
+            "L": "PlusTick", "i": id, "BT": false, "seq": 3
+        })
+    };
+    let snapshot = book(
+        "snapshot",
+        1,
+        json!([["0.2", "5"], ["0.1999", "7"]]),
+        json!([["0.2001", "6"], ["0.2002", "8"]]),
+    );
+    let sweep = vec![
+        book("delta", 2, json!([]), json!([["0.2001", "0"]])),
+        book("delta", 3, json!([["0.2", "4"]]), json!([])),
+        json!({
+            "topic": "publicTrade.DOGEUSDT", "type": "snapshot", "ts": now_ms,
+            "data": [trade("a", "0.2001"), trade("b", "0.2002")]
+        }),
+    ];
+    let linear = runtime.block_on(batched_socket(2, vec![vec![snapshot], sweep]));
+    let (nats_url, payloads) = capturing_nats();
+    with_bybit_vars(
+        &runtime,
+        "bybit_live_packets",
+        &[("linear", "DOGEUSDT")],
+        ("ws://unused", &linear),
+        Some("perp"),
+        &[
+            ("BYBIT_ORDERBOOK_DEPTHS", Some("50")),
+            ("MARKET_DATA_NATS_URL", Some(nats_url.as_str())),
+        ],
+        |root| {
+            let before_ns = now_timestamp_ns().unwrap() - 60_000_000_000;
+            run_until_done(&runtime, run_from_env).expect_err("closed");
+            let after_ns = now_timestamp_ns().unwrap() + 60_000_000_000;
+            // The publisher writes from its own thread.
+            std::thread::sleep(Duration::from_millis(500));
+
+            let instrument = algo_mm_core::InstrumentId::from("BYBIT.DOGEUSDTP");
+            let envelopes: Vec<_> = payloads
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|payload| {
+                    crate::live_consume::parse_market_data_envelope(payload)
+                        .ok()
+                        .flatten()
+                })
+                .filter(|envelope| envelope.meta.instrument == instrument)
+                .collect();
+            let sequences: Vec<_> = envelopes
+                .iter()
+                .map(|envelope| envelope.meta.publisher_sequence)
+                .collect();
+            assert_eq!(
+                sequences,
+                (0..envelopes.len() as u64).map(Some).collect::<Vec<_>>(),
+                "every sequence number published, in order"
+            );
+            let live: Vec<_> = envelopes
+                .into_iter()
+                .filter_map(|envelope| envelope.packet)
+                .collect();
+
+            let reader =
+                crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data")))
+                    .unwrap();
+            let replayed = reader
+                .load_packets(&instrument, before_ns as u64, after_ns as u64)
+                .unwrap();
+            assert_eq!(live, replayed);
+
+            let sweep = live.last().expect("the sweep's packet").updates();
+            assert_eq!(
+                sweep
+                    .iter()
+                    .map(|update| {
+                        if update.as_trade_update().is_some() {
+                            "trade"
+                        } else if update.as_multi_level_book_update().is_some() {
+                            "levels"
+                        } else {
+                            "other"
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+                ["levels", "levels", "trade", "trade"],
+                "one cycle for the read, each delta its own level batch"
+            );
+        },
+    );
+}

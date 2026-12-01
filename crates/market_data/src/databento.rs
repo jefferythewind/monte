@@ -1,9 +1,10 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveBookLevel, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveBookLevel, LiveEnvelopeHeader, LiveEnvelopeMeta,
+    LiveMarketDataUpdate, new_publisher_session_id,
 };
 use crate::recorder_common::{ShutdownSignal, now_timestamp_ns, optional_long_value};
+use crate::recorder_websocket::MAX_READY_FRAMES;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
@@ -20,6 +21,7 @@ use databento::{
     live::Subscription,
 };
 use dotenvy::dotenv;
+use futures_util::FutureExt;
 use std::{collections::HashMap, io::Cursor, path::PathBuf};
 use tokio::time::{Duration, Instant, interval, sleep_until};
 
@@ -92,6 +94,9 @@ pub async fn run_backfill_from_env() -> Result<()> {
 struct App {
     config: Config,
     markets: HashMap<String, MarketRuntime>,
+    /// Databento's receive time of the latest record: one that differs
+    /// completes every market's gathered envelope.
+    last_ts_recv_ns: Option<i64>,
 }
 
 impl App {
@@ -107,8 +112,20 @@ impl App {
                     market.raw_symbol.clone(),
                     MarketRuntime {
                         config: market.clone(),
-                        publisher: publisher.clone(),
-                        publisher_session_id: publisher_session_id.clone(),
+                        live: LiveBatcher::new(
+                            publisher.clone(),
+                            LiveEnvelopeHeader::new(
+                                &LiveEnvelopeMeta::new(
+                                    algo_mm_venues::databento::VENUE,
+                                    market.symbol.clone(),
+                                    0,
+                                    &publisher_session_id,
+                                    0,
+                                    0,
+                                )
+                                .with_market_type("equity"),
+                            ),
+                        ),
                         writer: new_background(
                             schema,
                             config.avro_codec.codec(),
@@ -117,19 +134,23 @@ impl App {
                             recording_start_ns,
                             config.segment_duration,
                         )?,
-                        sequence_number: 0,
                         side_inferer: DatabentoTradeSideInferer::default(),
                     },
                 ))
             })
             .collect::<Result<HashMap<_, _>>>()?;
-        Ok(Self { config, markets })
+        Ok(Self {
+            config,
+            markets,
+            last_ts_recv_ns: None,
+        })
     }
 
     async fn run(mut self) -> Result<()> {
         let result = self.run_loop().await;
+        let flush_result = self.flush_live();
         let close_result = self.close_writers();
-        result.and(close_result)
+        result.and(flush_result).and(close_result)
     }
 
     async fn run_loop(&mut self) -> Result<()> {
@@ -224,6 +245,12 @@ impl App {
                     }
                 } => break,
                 record = client.next_record() => {
+                    // Take every record that is ready before publishing, so
+                    // the records of one receive time go out as one envelope
+                    // per market.
+                    let mut next = Some(record);
+                    let mut taken = 0;
+                    while let Some(record) = next.take() {
                     let Some(record) = record.context("Databento live stream error")? else {
                         bail!("Databento live stream closed");
                     };
@@ -239,8 +266,16 @@ impl App {
                         }
                         symbol_map.on_record(record).context("failed to update Databento symbol map")?;
                     }
+                    if taken >= MAX_READY_FRAMES {
+                        break;
+                    }
+                    next = client.next_record().now_or_never();
+                    taken += 1;
+                    }
                 }
             }
+            // Publish what the records just handled gathered.
+            self.flush_live()?;
         }
 
         Ok(())
@@ -248,26 +283,20 @@ impl App {
 
     fn handle_mbp1(&mut self, symbol_map: &PitSymbolMap, msg: &Mbp1Msg) -> Result<()> {
         let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
-        let Some(market) = self.markets.get_mut(&raw_symbol) else {
-            return Ok(());
-        };
-        market.append_event(DatabentoEvent::from_mbp1(&raw_symbol, msg)?)
+        let event = DatabentoEvent::from_mbp1(&raw_symbol, msg)?;
+        self.append(&raw_symbol, event)
     }
 
     fn handle_cmbp1(&mut self, symbol_map: &PitSymbolMap, msg: &Cmbp1Msg) -> Result<()> {
         let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
-        let Some(market) = self.markets.get_mut(&raw_symbol) else {
-            return Ok(());
-        };
-        market.append_event(DatabentoEvent::from_cmbp1(&raw_symbol, msg)?)
+        let event = DatabentoEvent::from_cmbp1(&raw_symbol, msg)?;
+        self.append(&raw_symbol, event)
     }
 
     fn handle_trade(&mut self, symbol_map: &PitSymbolMap, msg: &TradeMsg) -> Result<()> {
         let raw_symbol = self.raw_symbol_for(symbol_map, msg.hd.instrument_id)?;
-        let Some(market) = self.markets.get_mut(&raw_symbol) else {
-            return Ok(());
-        };
-        market.append_event(DatabentoEvent::from_trade(&raw_symbol, msg)?)
+        let event = DatabentoEvent::from_trade(&raw_symbol, msg)?;
+        self.append(&raw_symbol, event)
     }
 
     fn raw_symbol_for(&self, symbol_map: &PitSymbolMap, instrument_id: u32) -> Result<String> {
@@ -283,6 +312,29 @@ impl App {
                 .ok_or_else(|| anyhow!("Databento config has no markets"));
         }
         bail!("missing Databento symbol mapping for instrument_id {instrument_id}")
+    }
+
+    /// Hands `event` to its market, first publishing every market's gathered
+    /// envelope if it was received at another time than the record before.
+    fn append(&mut self, raw_symbol: &str, event: DatabentoEvent) -> Result<()> {
+        if self.last_ts_recv_ns != Some(event.ts_recv_ns) {
+            self.flush_live()?;
+            self.last_ts_recv_ns = Some(event.ts_recv_ns);
+        }
+        let Some(market) = self.markets.get_mut(raw_symbol) else {
+            return Ok(());
+        };
+        market.append_event(event)
+    }
+
+    /// Publishes every market's gathered live envelope, then queues the
+    /// archive rows held for it.
+    fn flush_live(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.live.flush();
+            market.writer.release()?;
+        }
+        Ok(())
     }
 
     fn close_expired_writers(&mut self, now_ns: i64) -> Result<()> {
@@ -484,27 +536,36 @@ impl BackfillApp {
 
 struct MarketRuntime {
     config: MarketConfig,
-    publisher: BestEffortNatsPublisher,
-    publisher_session_id: String,
+    /// The live envelope the records of the current receive time gather in.
+    live: LiveBatcher,
     writer: BackgroundAvroWriter,
-    sequence_number: i64,
     side_inferer: DatabentoTradeSideInferer,
 }
 
 impl MarketRuntime {
     fn append_event(&mut self, event: DatabentoEvent) -> Result<()> {
-        let sequence_number = self.sequence_number;
-        self.sequence_number += 1;
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.ts_recv_ns;
-        let source_sequence = event.source_sequence;
         let live_updates = self.live_updates_for_event(&event);
-        // Publish first: the live stream should not wait on the archive row.
-        self.publish_live_event(&event, sequence_number, source_sequence, live_updates);
+        // Batch for the live stream first: it should not wait on the archive
+        // row. Records of one receive time share an envelope, as replay
+        // merges them into one packet, and every row records its sequence.
+        // An envelope goes out even when there is nothing to normalize, as a
+        // trade whose side cannot be inferred leaves: a consumer watching
+        // publisher_sequence for lost messages has to see every number.
+        let sequence_number = self.live.add(
+            event.ts_event_ns,
+            event.ts_recv_ns,
+            event.source_sequence,
+            live_updates,
+        );
         // The writer thread builds the row: this thread reads the next
         // message once it returns.
+        // Held until the envelope is published (`flush_live`): queueing
+        // it wakes the writer thread, which the live stream must not wait on.
         self.writer
-            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
+            .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
+        Ok(())
     }
 
     fn live_updates_for_event(&mut self, event: &DatabentoEvent) -> Vec<LiveMarketDataUpdate> {
@@ -546,31 +607,6 @@ impl MarketRuntime {
                 })
                 .unwrap_or_default(),
         }
-    }
-
-    fn publish_live_event(
-        &self,
-        event: &DatabentoEvent,
-        sequence_number: i64,
-        source_sequence: Option<i64>,
-        updates: Vec<LiveMarketDataUpdate>,
-    ) {
-        let meta = LiveEnvelopeMeta::new(
-            algo_mm_venues::databento::VENUE,
-            self.config.symbol.clone(),
-            sequence_number,
-            &self.publisher_session_id,
-            event.ts_event_ns,
-            event.ts_recv_ns,
-        )
-        .with_market_type("equity")
-        .with_source_sequence(source_sequence);
-        // Published even when there is nothing to normalize, as a trade whose
-        // side cannot be inferred leaves: the sequence is the one the archive
-        // row carries, so a consumer watching publisher_sequence for lost
-        // messages has to see every number. An empty envelope parses to no
-        // packet.
-        self.publisher.publish_envelope(meta, updates);
     }
 }
 

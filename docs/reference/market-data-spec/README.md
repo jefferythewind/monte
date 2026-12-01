@@ -48,7 +48,8 @@ Historical replay has two layers:
   venue rows into `MarketDataPacket`s: the `MarketDataUpdate`s that share one
   timestamp. Each parser looks one row ahead to bundle same-timestamp rows into
   one packet, so consumers see them as one atomic unit and run end-of-packet
-  logic once.
+  logic once. A recorder publishes the same rows live as one envelope, so a
+  live strategy gets the same packet.
 - **`HistoricalReplayRun`** owns a run's feed list and time window, and merges
   the per-feed packet streams before handing packets to `MarketDataEngine`.
 

@@ -11,13 +11,14 @@
 //!
 //! Each read also ACKs at once: see [`quick_ack`].
 
+use futures_util::{FutureExt, Stream, StreamExt};
 use std::{
     io,
     os::fd::{AsRawFd, RawFd},
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicI64, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     task::{Context, Poll},
     time::{SystemTime, UNIX_EPOCH},
@@ -29,7 +30,8 @@ use tokio::{
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, client_async_tls_with_config,
     tungstenite::{
-        Error as WsError, client::IntoClientRequest, error::UrlError, protocol::WebSocketConfig,
+        Error as WsError, Message, client::IntoClientRequest, error::UrlError,
+        protocol::WebSocketConfig,
     },
 };
 
@@ -45,13 +47,17 @@ pub(crate) type RecorderWebSocket = WebSocketStream<MaybeTlsStream<ReadStamped<T
 
 /// When a recorder's socket last returned bytes.
 #[derive(Clone)]
-pub(crate) struct ReceiveClock(Arc<AtomicI64>);
+pub(crate) struct ReceiveClock {
+    last_read_ns: Arc<AtomicI64>,
+    /// Set while [`ReadyFrames`] looks for frames: the socket is not read.
+    buffered_only: Arc<AtomicBool>,
+}
 
 impl ReceiveClock {
     /// Unix nanoseconds of the latest socket read that returned bytes: the
     /// receive time of the message `next` just returned.
     pub(crate) fn last_read_ns(&self) -> i64 {
-        self.0.load(Ordering::Relaxed)
+        self.last_read_ns.load(Ordering::Relaxed)
     }
 }
 
@@ -59,6 +65,7 @@ impl ReceiveClock {
 pub(crate) struct ReadStamped<S> {
     inner: S,
     last_read_ns: Arc<AtomicI64>,
+    buffered_only: Arc<AtomicBool>,
     /// Bytes were read since the last [`quick_ack`].
     unacked: bool,
 }
@@ -69,6 +76,11 @@ impl<S: AsyncRead + Unpin + AsRawFd> AsyncRead for ReadStamped<S> {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
+        if self.buffered_only.load(Ordering::Relaxed) {
+            // Only frames already read are wanted: no syscall, and no waker
+            // to register, as `ReadyFrames` polls once and moves on.
+            return Poll::Pending;
+        }
         let filled = buf.filled().len();
         let poll = Pin::new(&mut self.inner).poll_read(cx, buf);
         if buf.filled().len() > filled {
@@ -147,6 +159,77 @@ fn now_ns() -> i64 {
         .map_or(0, |elapsed| elapsed.as_nanos().min(i64::MAX as u128) as i64)
 }
 
+/// Most frames [`ReadyFrames`] hands out before the recorder goes back to its
+/// other work (timers, config refreshes, shutdown) on a feed that never runs
+/// dry. The recorder publishes what it has gathered first, so a long burst
+/// is published in pieces rather than held.
+pub(crate) const MAX_READY_FRAMES: usize = 256;
+
+/// The frames a recorder can take after one it waited for without reading
+/// the socket again: the rest of the read that completed it, already in the
+/// websocket's and TLS's buffers, so all stamped with that read's time.
+///
+/// A recorder handles each one, then publishes once none is left, so the
+/// frames of one socket read go out as one envelope per market (see
+/// `live_publish::LiveBatcher`), as replay merges them into one packet.
+/// Looking costs no syscall, so a read of one frame publishes as soon as it
+/// did before.
+pub(crate) struct ReadyFrames {
+    taken: usize,
+}
+
+/// A frame [`ReadyFrames`] handed out.
+pub(crate) struct ReadyFrame {
+    /// What `next` returned for it.
+    pub message: Option<Result<Message, WsError>>,
+    /// When the read that completed it returned: its receive time.
+    pub received_ns: i64,
+}
+
+impl ReadyFrames {
+    pub(crate) fn new() -> Self {
+        Self { taken: 0 }
+    }
+
+    /// The next frame of the read, if any is left; `None` once none is, or
+    /// after [`MAX_READY_FRAMES`].
+    pub(crate) fn next<S>(&mut self, ws: &mut S, clock: &ReceiveClock) -> Option<ReadyFrame>
+    where
+        S: Stream<Item = Result<Message, WsError>> + Unpin,
+    {
+        if self.taken >= MAX_READY_FRAMES {
+            return None;
+        }
+        // Polling `next` is cancel safe: a frame not yet complete stays in
+        // the stream's buffer for the next poll.
+        let message = {
+            let _guard = BufferedOnly::set(clock);
+            ws.next().now_or_never()?
+        };
+        self.taken += 1;
+        Some(ReadyFrame {
+            message,
+            received_ns: clock.last_read_ns(),
+        })
+    }
+}
+
+/// Keeps the socket unread while it lives.
+struct BufferedOnly<'a>(&'a AtomicBool);
+
+impl<'a> BufferedOnly<'a> {
+    fn set(clock: &'a ReceiveClock) -> Self {
+        clock.buffered_only.store(true, Ordering::Relaxed);
+        Self(&clock.buffered_only)
+    }
+}
+
+impl Drop for BufferedOnly<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
 /// Connect a recorder's websocket, with a [`WEBSOCKET_READ_BUFFER_BYTES`]
 /// read buffer, and return the clock its messages are stamped with. Every
 /// recorder connects through this.
@@ -174,14 +257,22 @@ where
     // A recorder writes only subscribes and pongs; send them at once.
     socket.set_nodelay(true)?;
     let last_read_ns = Arc::new(AtomicI64::new(now_ns()));
+    let buffered_only = Arc::new(AtomicBool::new(false));
     let stream = ReadStamped {
         inner: socket,
         last_read_ns: Arc::clone(&last_read_ns),
+        buffered_only: Arc::clone(&buffered_only),
         unacked: false,
     };
     let config = WebSocketConfig::default().read_buffer_size(WEBSOCKET_READ_BUFFER_BYTES);
     let (ws, _) = client_async_tls_with_config(request, stream, Some(config), None).await?;
-    Ok((ws, ReceiveClock(last_read_ns)))
+    Ok((
+        ws,
+        ReceiveClock {
+            last_read_ns,
+            buffered_only,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -190,6 +281,53 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     use std::time::Duration;
     use tokio_tungstenite::tungstenite::Message;
+
+    /// After a frame it waited for, a recorder takes the rest of that read
+    /// without waiting, stamped alike, and stops once it is used up, even
+    /// with a later read's bytes waiting on the socket.
+    #[tokio::test]
+    async fn ready_frames_are_the_rest_of_the_read() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            // One write, so one read takes all three.
+            for text in ["one", "two", "three"] {
+                socket.feed(Message::Text(text.into())).await.unwrap();
+            }
+            socket.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            socket.send(Message::Text("four".into())).await.unwrap();
+            socket.next().await;
+        });
+        let (mut ws, clock) = connect_websocket(url).await.unwrap();
+
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Text("one".into())
+        );
+        let one = clock.last_read_ns();
+        let mut ready = ReadyFrames::new();
+        for text in ["two", "three"] {
+            let frame = ready.next(&mut ws, &clock).expect("read with one");
+            assert_eq!(frame.message.unwrap().unwrap(), Message::Text(text.into()));
+            assert_eq!(frame.received_ns, one);
+        }
+        assert!(ready.next(&mut ws, &clock).is_none(), "the read is used up");
+        // Four arrives in a later read, which `ReadyFrames` leaves to the
+        // recorder's wait: it never reads the socket.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(ready.next(&mut ws, &clock).is_none(), "four is not read yet");
+
+        assert_eq!(
+            ws.next().await.unwrap().unwrap(),
+            Message::Text("four".into())
+        );
+        assert!(clock.last_read_ns() > one);
+        ws.close(None).await.unwrap();
+        server.await.unwrap();
+    }
 
     /// Messages that arrive in one read share its time, however late the
     /// recorder gets to the second; one sent later is stamped later.

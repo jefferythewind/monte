@@ -18,13 +18,13 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, LevelPayload, TradeExtra};
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
 };
 use crate::recorder_common::{
     AvroCodecChoice, IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns,
     optional_long_value,
 };
-use crate::recorder_websocket::connect_websocket;
+use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use anyhow::{Context, Result, anyhow, bail};
@@ -67,8 +67,9 @@ pub async fn run_from_env() -> Result<()> {
     ));
     let mut app = App::new(config, schema)?;
     let result = app.run_loop().await;
+    let flush_result = app.flush_live();
     let close_result = app.close_writers();
-    result.and(close_result)
+    result.and(flush_result).and(close_result)
 }
 
 struct App {
@@ -157,29 +158,41 @@ impl App {
                     }
                 } => break,
                 message = ws.next() => {
-                    let Some(message) = message else {
-                        bail!("Kraken websocket closed");
-                    };
-                    last_message = Instant::now();
-                    let received_timestamp_ns = receive_clock.last_read_ns();
-                    match message.context("Kraken websocket error")? {
-                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
-                        Message::Binary(bytes) => {
-                            let text = std::str::from_utf8(&bytes)
-                                .context("Kraken websocket binary message is not UTF-8")?;
-                            self.handle_text(text, received_timestamp_ns)?;
+                    // Take every frame that is ready before publishing, so the
+                    // frames of one socket read go out as one envelope per market.
+                    let mut ready = ReadyFrames::new();
+                    let mut frame = (message, receive_clock.last_read_ns());
+                    loop {
+                        let (message, received_timestamp_ns) = frame;
+                        let Some(message) = message else {
+                            bail!("Kraken websocket closed");
+                        };
+                        last_message = Instant::now();
+                        match message.context("Kraken websocket error")? {
+                            Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
+                            Message::Binary(bytes) => {
+                                let text = std::str::from_utf8(&bytes)
+                                    .context("Kraken websocket binary message is not UTF-8")?;
+                                self.handle_text(text, received_timestamp_ns)?;
+                            }
+                            Message::Ping(payload) => {
+                                ws.send(Message::Pong(payload)).await.context("failed to send Kraken pong")?;
+                            }
+                            Message::Close(frame) => {
+                                bail!("Kraken websocket closed by the venue: {frame:?}")
+                            }
+                            Message::Pong(_) | Message::Frame(_) => {}
                         }
-                        Message::Ping(payload) => {
-                            ws.send(Message::Pong(payload)).await.context("failed to send Kraken pong")?;
-                        }
-                        Message::Close(frame) => {
-                            bail!("Kraken websocket closed by the venue: {frame:?}")
-                        }
-                        Message::Pong(_) | Message::Frame(_) => {}
+                        self.resubscribe_lost_books(&mut ws).await?;
+                        let Some(next) = ready.next(&mut ws, &receive_clock) else {
+                            break;
+                        };
+                        frame = (next.message, next.received_ns);
                     }
-                    self.resubscribe_lost_books(&mut ws).await?;
                 }
             }
+            // Publish what the frames, timers and snapshots just handled gathered.
+            self.flush_live()?;
         }
 
         Ok(())
@@ -260,20 +273,21 @@ impl App {
         self.markets.insert(
             market.pair.clone(),
             MarketRuntime {
-                live_header: LiveEnvelopeHeader::for_market(
-                    "KRAKEN",
-                    &market.symbol,
-                    Some("spot"),
-                    &self.publisher_session_id,
+                live: LiveBatcher::new(
+                    self.publisher.clone(),
+                    LiveEnvelopeHeader::for_market(
+                        "KRAKEN",
+                        &market.symbol,
+                        Some("spot"),
+                        &self.publisher_session_id,
+                    ),
                 ),
                 book: Book::new(market.precision, self.book_depth),
                 synced: false,
                 consecutive_mismatches: 0,
                 next_image_ns: None,
                 config: market,
-                publisher: self.publisher.clone(),
                 writer,
-                sequence_number: 0,
             },
         );
         Ok(())
@@ -295,6 +309,16 @@ impl App {
     fn close_expired_writers(&mut self, now_ns: i64) -> Result<()> {
         for market in self.markets.values_mut() {
             market.writer.close_expired(now_ns)?;
+        }
+        Ok(())
+    }
+
+    /// Publishes every market's gathered live envelope, then queues the
+    /// archive rows held for it.
+    fn flush_live(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.live.flush();
+            market.writer.release()?;
         }
         Ok(())
     }
@@ -438,10 +462,9 @@ struct MarketRuntime {
     consecutive_mismatches: u32,
     /// When the next minute image is due, once the book has a snapshot.
     next_image_ns: Option<i64>,
-    publisher: BestEffortNatsPublisher,
-    live_header: LiveEnvelopeHeader,
+    /// The live envelope the events of the current socket read gather in.
+    live: LiveBatcher,
     writer: BackgroundAvroWriter,
-    sequence_number: i64,
 }
 
 impl MarketRuntime {
@@ -452,8 +475,6 @@ impl MarketRuntime {
         source_sequence: Option<i64>,
         payload: KrakenPayload,
     ) -> Result<()> {
-        let sequence_number = self.sequence_number;
-        self.sequence_number += 1;
         let event = KrakenEvent {
             timestamp_ns,
             received_timestamp_ns,
@@ -462,21 +483,24 @@ impl MarketRuntime {
             symbol: self.config.symbol.clone(),
             payload,
         };
-        let fields = LiveEnvelopeFields::new(
-            sequence_number,
+        let updates = event.payload.live_updates(TRADE_SIDE);
+        // Batch for the live stream first: it should not wait on the archive
+        // row. Every row of one envelope records its sequence number.
+        let sequence_number = self.live.add(
             event.timestamp_ns,
             event.received_timestamp_ns,
-        )
-        .with_source_sequence(event.source_sequence);
-        let updates = event.payload.live_updates(TRADE_SIDE);
-        // Publish first: the live stream should not wait on the archive row.
-        self.publisher.publish(&self.live_header, fields, &updates);
+            event.source_sequence,
+            updates,
+        );
         // Files segment on receive time, the clock a live strategy ran on.
         // The writer thread builds the row: this thread reads the next
         // message once it returns.
-        self.writer.append_with(received_timestamp_ns, move || {
+        // Held until the envelope is published (`flush_live`): queueing
+        // it wakes the writer thread, which the live stream must not wait on.
+        self.writer.hold_with(received_timestamp_ns, move || {
             event.to_avro(sequence_number)
-        })
+        });
+        Ok(())
     }
 }
 

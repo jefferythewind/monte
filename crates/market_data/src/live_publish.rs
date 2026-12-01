@@ -1176,8 +1176,11 @@ mod tests {
 #[path = "live_priority_tests.rs"]
 mod priority_tests;
 
+mod batch;
 mod nats;
 mod wire;
+
+pub(crate) use batch::LiveBatcher;
 
 #[cfg(test)]
 mod encode_bench;

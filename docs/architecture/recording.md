@@ -182,13 +182,27 @@ data can be re-fetched, so a reconnect loses nothing.
 
 ## The Live Stream
 
-A recorder with `MARKET_DATA_NATS_URL` (or `NATS_URL`) set publishes each
-normalized message as an envelope on Core NATS, subject
-`md.<venue>.<instrument>.default` (lowercased). The envelope's format and
+A recorder with `MARKET_DATA_NATS_URL` (or `NATS_URL`) set publishes its
+normalized messages as envelopes on Core NATS, subject
+`md.<venue>.<instrument>.default` (lowercased): one envelope per market per
+socket read. The envelope's format and
 consumers are in [Live Deployment Design](live-deployment-design.md).
 
 - Every update must come off the live stream exactly as replay builds it
   from the segment, so research and production see the same data.
+- Replay merges the rows of one receive time into one packet, and a
+  websocket recorder stamps every frame of one socket read with that read's
+  time. So a recorder takes every frame that is ready (`ReadyFrames`), adds
+  each event to its market's envelope (`LiveBatcher`), and publishes once
+  nothing more is ready: a live strategy then runs one cycle for the read,
+  as replay does, instead of one per frame on a partly applied state.
+  Looking for the rest of the read makes no syscall, and the events' archive
+  rows are held (`BackgroundAvroWriter::hold_with`) and queued only after
+  the envelope is published, so waking the writer thread never delays it.
+  In the recorder latency benchmarks this added about 3 us to receive to
+  publish at the median and lowered the p99.
+- Each archive row records the `publisher_sequence` of the envelope that
+  carried it, so the rows of one envelope share it.
 - Each envelope carries a `publisher_sequence` per instrument. A consumer
   reads a hole in the sequence as lost messages and holds its feed invalid;
   see [Feed Validity](feed-validity.md). A recorder therefore publishes every

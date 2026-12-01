@@ -346,7 +346,6 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
 #[test]
 fn live_stream_subject_matches_the_strategy_subscription() {
     use crate::live_consume::market_data_subject_for_instrument;
-    use crate::live_publish::market_data_subject;
     use algo_mm_core::InstrumentId;
     let root = env::temp_dir().join(format!(
         "hellotrade-subject-test-{}-{}",
@@ -354,9 +353,7 @@ fn live_stream_subject_matches_the_strategy_subscription() {
         now_ns()
     ));
     let recording = Recording::new(&fixture_markets(), root.clone(), 900, true, now_ns()).unwrap();
-    let meta = recording.markets["BTC"].live_meta("session", 1);
-    assert_eq!(meta.instrument, "BTCUSDCP");
-    let published = market_data_subject(&meta.exchange, &meta.instrument, &meta.channel);
+    let published = recording.markets["BTC"].live.subject();
     assert_eq!(published, "md.hellotrade.btcusdcp.default");
     assert_eq!(
         published,

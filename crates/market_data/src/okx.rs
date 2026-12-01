@@ -2,7 +2,7 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
@@ -11,7 +11,7 @@ use crate::recorder_common::{
     parse_segment_duration_env, raw_field, raw_str, rest_client, run_seconds_env,
     timestamp_ms_to_ns,
 };
-use crate::recorder_websocket::connect_websocket;
+use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use algo_mm_venues::okx;
@@ -82,12 +82,14 @@ impl CategoryApp {
                         market.inst_id.clone(),
                         MarketRuntime {
                             config: market.clone(),
-                            publisher: publisher.clone(),
-                            live_header: LiveEnvelopeHeader::for_market(
-                                okx::VENUE,
-                                &market.instrument_symbol,
-                                Some(market.category.as_str()),
-                                &publisher_session_id,
+                            live: LiveBatcher::new(
+                                publisher.clone(),
+                                LiveEnvelopeHeader::for_market(
+                                    okx::VENUE,
+                                    &market.instrument_symbol,
+                                    Some(market.category.as_str()),
+                                    &publisher_session_id,
+                                ),
                             ),
                             writer: new_background(
                                 schema,
@@ -97,7 +99,6 @@ impl CategoryApp {
                                 recording_start_ns,
                                 config.segment_duration,
                             )?,
-                            sequence_number: 0,
                         },
                     ))
                 })
@@ -125,8 +126,9 @@ impl CategoryApp {
 
     async fn run(mut self) -> Result<()> {
         let result = self.run_loop().await;
+        let flush_result = self.flush_live();
         let close_result = self.close_writers();
-        result.and(close_result)
+        result.and(flush_result).and(close_result)
     }
 
     async fn run_loop(&mut self) -> Result<()> {
@@ -189,28 +191,40 @@ impl CategoryApp {
                         .context("failed to send OKX ping")?;
                 }
                 message = ws.next() => {
-                    let Some(message) = message else {
-                        bail!("OKX websocket closed for {}", self.category.as_str());
-                    };
-                    let received_timestamp_ns = receive_clock.last_read_ns();
-                    match message.context("OKX websocket error")? {
-                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
-                        Message::Binary(bytes) => {
-                            let text = std::str::from_utf8(&bytes)
-                                .context("OKX websocket binary message is not UTF-8")?;
-                            self.handle_text(text, received_timestamp_ns)?;
+                    // Take every frame that is ready before publishing, so the
+                    // frames of one socket read go out as one envelope per market.
+                    let mut ready = ReadyFrames::new();
+                    let mut frame = (message, receive_clock.last_read_ns());
+                    loop {
+                        let (message, received_timestamp_ns) = frame;
+                        let Some(message) = message else {
+                            bail!("OKX websocket closed for {}", self.category.as_str());
+                        };
+                        match message.context("OKX websocket error")? {
+                            Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
+                            Message::Binary(bytes) => {
+                                let text = std::str::from_utf8(&bytes)
+                                    .context("OKX websocket binary message is not UTF-8")?;
+                                self.handle_text(text, received_timestamp_ns)?;
+                            }
+                            Message::Ping(payload) => {
+                                ws.send(Message::Pong(payload)).await.context("failed to send OKX pong")?;
+                            }
+                            Message::Close(frame) => bail!(
+                                "OKX {} websocket closed by the venue: {frame:?}",
+                                self.category.as_str()
+                            ),
+                            Message::Pong(_) | Message::Frame(_) => {}
                         }
-                        Message::Ping(payload) => {
-                            ws.send(Message::Pong(payload)).await.context("failed to send OKX pong")?;
-                        }
-                        Message::Close(frame) => bail!(
-                            "OKX {} websocket closed by the venue: {frame:?}",
-                            self.category.as_str()
-                        ),
-                        Message::Pong(_) | Message::Frame(_) => {}
+                        let Some(next) = ready.next(&mut ws, &receive_clock) else {
+                            break;
+                        };
+                        frame = (next.message, next.received_ns);
                     }
                 }
             }
+            // Publish what the frames, timers and snapshots just handled gathered.
+            self.flush_live()?;
         }
 
         Ok(())
@@ -275,12 +289,14 @@ impl CategoryApp {
             market.inst_id.clone(),
             MarketRuntime {
                 config: market.clone(),
-                publisher: self.publisher.clone(),
-                live_header: LiveEnvelopeHeader::for_market(
-                    okx::VENUE,
-                    &market.instrument_symbol,
-                    Some(market.category.as_str()),
-                    &self.publisher_session_id,
+                live: LiveBatcher::new(
+                    self.publisher.clone(),
+                    LiveEnvelopeHeader::for_market(
+                        okx::VENUE,
+                        &market.instrument_symbol,
+                        Some(market.category.as_str()),
+                        &self.publisher_session_id,
+                    ),
                 ),
                 writer: new_background(
                     self.schema,
@@ -290,7 +306,6 @@ impl CategoryApp {
                     recording_start_ns,
                     config.segment_duration,
                 )?,
-                sequence_number: 0,
             },
         );
         Ok(())
@@ -299,6 +314,16 @@ impl CategoryApp {
     fn close_expired_writers(&mut self, now_ns: i64) -> Result<()> {
         for market in self.markets.values_mut() {
             market.writer.close_expired(now_ns)?;
+        }
+        Ok(())
+    }
+
+    /// Publishes every market's gathered live envelope, then queues the
+    /// archive rows held for it.
+    fn flush_live(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.live.flush();
+            market.writer.release()?;
         }
         Ok(())
     }
@@ -403,35 +428,36 @@ impl CategoryApp {
 
 struct MarketRuntime {
     config: MarketConfig,
-    publisher: BestEffortNatsPublisher,
-    live_header: LiveEnvelopeHeader,
+    /// The live envelope the events of the current socket read gather in.
+    live: LiveBatcher,
     writer: BackgroundAvroWriter,
-    sequence_number: i64,
 }
 
 impl MarketRuntime {
     fn append_event(&mut self, event: OkxEvent) -> Result<()> {
-        let sequence_number = self.sequence_number;
-        self.sequence_number += 1;
-        // Publish first: the live stream should not wait on the archive.
-        self.publish_live_event(&event, sequence_number);
+        // Batch for the live stream first: it should not wait on the archive.
+        let sequence_number = self.publish_live_event(&event);
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
         // The writer thread builds the row: this thread reads the next
         // message once it returns.
+        // Held until the envelope is published (`flush_live`): queueing
+        // it wakes the writer thread, which the live stream must not wait on.
         self.writer
-            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
+            .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
+        Ok(())
     }
 
-    fn publish_live_event(&self, event: &OkxEvent, sequence_number: i64) {
-        let fields = LiveEnvelopeFields::new(
-            sequence_number,
+    /// Adds `event` to the live envelope of its socket read and returns the
+    /// envelope's sequence number, which its archive row records.
+    fn publish_live_event(&mut self, event: &OkxEvent) -> i64 {
+        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
+        self.live.add(
             event.timestamp_ns,
             event.received_timestamp_ns,
+            event.source_sequence,
+            updates,
         )
-        .with_source_sequence(event.source_sequence);
-        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
-        self.publisher.publish(&self.live_header, fields, &updates);
     }
 }
 

@@ -209,7 +209,7 @@ Which clock each venue's timestamps come from:
 | --- | --- | --- |
 | Entry point | `VenueEventLoop::run_replay` over packets from `HistoricalReplayRun` | `VenueEventLoop::process_live_packet`, one packet per call |
 | Packet time | Packet timestamp from the segment | The time this process received the packet; it stands in for the packet timestamp everywhere the strategy reads time (`now_ns`, strategy cycles). The first packet starts the clocks |
-| Same-timestamp packets | Grouped before that timestamp's clock event | Not grouped; one packet per call |
+| Same-timestamp packets | Grouped before that timestamp's clock event | Not grouped; one packet per call. A recorder publishes the rows of one receive time as one envelope per market, so one instrument's rows reach the strategy as the one packet replay builds |
 | Clock events | Emitted between packets in timestamp order | Fired on the wall clock via `VenueEventLoop::process_live_clock`, one per call, only when no packet is waiting, so packets always go first. Each runs at the time it fired |
 | Deadlines | Run in time order with packets and clock events | Scheduled by the live runtime alongside clock events and the cycle a released feed hold is owed |
 | Execution | Exchange simulator, or none | Live venue adapter, or shadow |

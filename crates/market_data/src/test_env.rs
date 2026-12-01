@@ -149,6 +149,72 @@ pub(crate) async fn scripted_socket(reads: usize, messages: Vec<JsonValue>) -> V
     serve_socket(1, reads, messages).await
 }
 
+/// A websocket that reads `reads` client messages (its subscriptions), waits
+/// for the recorder's NATS connection to settle, then sends each batch of
+/// `batches` in one write, so one socket read takes the whole batch, and
+/// closes. Batches are 100 ms apart, so each is read on its own.
+pub(crate) async fn batched_socket(reads: usize, batches: Vec<Vec<JsonValue>>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        for _ in 0..reads {
+            socket.next().await;
+        }
+        for batch in batches {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            for message in batch {
+                socket
+                    .feed(Message::Text(message.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+            socket.flush().await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let _ = socket.send(Message::Close(None)).await;
+        while socket.next().await.is_some() {}
+    });
+    url
+}
+
+/// A NATS server that keeps every payload published to it, in order.
+pub(crate) fn capturing_nats() -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("nats://{}", listener.local_addr().unwrap());
+    let payloads = Arc::new(Mutex::new(Vec::new()));
+    let kept = payloads.clone();
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        writer.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            if line.starts_with("PING") {
+                let _ = writer.write_all(b"PONG\r\n");
+            }
+            let Some(rest) = line.strip_prefix("PUB ") else {
+                continue;
+            };
+            let length: usize = rest.split_whitespace().last().unwrap().parse().unwrap();
+            let mut payload = vec![0; length + 2];
+            if reader.read_exact(&mut payload).is_err() {
+                return;
+            }
+            payload.truncate(length);
+            kept.lock().unwrap().push(payload);
+        }
+    });
+    (url, payloads)
+}
+
 /// A websocket that holds every connection open and silent, as a healthy
 /// but quiet feed is.
 pub(crate) async fn silent_socket() -> VenueSocket {

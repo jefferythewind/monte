@@ -7,8 +7,10 @@
 - **A trade's side is the aggressor's.** A buy trades against asks, a sell
   against bids; a source that reports the maker side is flipped in
   normalization. A flipped side is a common bug.
-- **Events atomic in the source stay in one packet,** and replaying the same
-  segments is deterministic.
+- **Events atomic in the source stay in one packet,** live as in replay, and
+  replaying the same segments is deterministic. A recorder publishes the
+  frames of one socket read as one envelope per market, the packet replay
+  builds from their shared receive time.
 - **A locked or crossed book is usually a parser bug.** Once both sides are
   initialized, `best_bid < best_ask` must hold; a venue that can publish one
   needs a documented exception.
@@ -44,7 +46,7 @@ A normalized feed is correct when:
   against bids); sources that report maker side are flipped in normalization;
 - packets keep the venue's ordering boundary: events atomic in the source (one
   chain transaction, or one message with a trade and book change) stay in one
-  `MarketDataPacket`;
+  `MarketDataPacket`, live and in replay;
 - replaying the same segments through `MarketDataEngine` is deterministic.
 
 ## Hard Invariants

@@ -1,0 +1,248 @@
+//! One market's live envelopes, one per socket read.
+//!
+//! Replay merges the rows a recorder stamped with one receive time into one
+//! packet (`replay::collect_packets`), and a strategy runs one cycle per
+//! packet. A recorder stamps every frame of one socket read with that read's
+//! time, so the frames of one read, such as the trades of a sweep, are one
+//! strategy cycle in replay. Publishing them one envelope each made them
+//! several cycles live, each on a partly applied state the recorder already
+//! knew was out of date. [`LiveBatcher`] gathers a market's events of one
+//! receive time into one envelope instead, so live packets are the packets
+//! replay builds.
+//!
+//! A recorder adds each event as it normalizes it and flushes once its
+//! socket has nothing more ready (see `recorder_websocket::ReadyFrames`), so
+//! an envelope waits only for the frames already read with it.
+
+use super::{
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, LiveMarketDataUpdate,
+};
+
+/// Gathers one market's events into live envelopes, one per receive time.
+pub(crate) struct LiveBatcher {
+    publisher: BestEffortNatsPublisher,
+    header: LiveEnvelopeHeader,
+    next_sequence: i64,
+    pending: Option<PendingEnvelope>,
+}
+
+struct PendingEnvelope {
+    sequence: i64,
+    event_ts_ns: i64,
+    received_ts_ns: i64,
+    source_sequence: Option<i64>,
+    updates: Vec<LiveMarketDataUpdate>,
+}
+
+impl LiveBatcher {
+    pub(crate) fn new(publisher: BestEffortNatsPublisher, header: LiveEnvelopeHeader) -> Self {
+        Self {
+            publisher,
+            header,
+            next_sequence: 0,
+            pending: None,
+        }
+    }
+
+    /// Adds one event's updates to the envelope of its receive time, first
+    /// publishing the pending envelope if it holds another receive time.
+    /// Returns the envelope's publisher sequence, which the event's archive
+    /// row records: every row of one envelope shares it.
+    ///
+    /// The envelope's event time and source sequence are those of its latest
+    /// event. An event with no updates still joins it, so every sequence
+    /// number is published.
+    pub(crate) fn add(
+        &mut self,
+        event_ts_ns: i64,
+        received_ts_ns: i64,
+        source_sequence: Option<i64>,
+        updates: Vec<LiveMarketDataUpdate>,
+    ) -> i64 {
+        self.sequence_for(received_ts_ns);
+        let pending = self
+            .pending
+            .as_mut()
+            .expect("sequence_for opened the envelope");
+        pending.event_ts_ns = event_ts_ns;
+        pending.source_sequence = source_sequence;
+        // A consumer folds a run of book deltas into one level batch. Two
+        // events' deltas are two batches in replay, so a status between them
+        // keeps them apart: it parses to nothing but ends the run.
+        if is_book_delta(pending.updates.last()) && is_book_delta(updates.first()) {
+            pending.updates.push(LiveMarketDataUpdate::Status {
+                message: EVENT_BOUNDARY.to_owned(),
+            });
+        }
+        if pending.updates.is_empty() {
+            // Most envelopes hold one event: keep its list rather than copy it.
+            pending.updates = updates;
+        } else {
+            pending.updates.extend(updates);
+        }
+        pending.sequence
+    }
+
+    /// The sequence number of the envelope an event received at
+    /// `received_ts_ns` joins, opening it, and first publishing the pending
+    /// envelope if it holds another receive time. For a recorder that numbers
+    /// an event before it has its updates; [`Self::add`] then adds them.
+    pub(crate) fn sequence_for(&mut self, received_ts_ns: i64) -> i64 {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.received_ts_ns != received_ts_ns)
+        {
+            self.flush();
+        }
+        let next_sequence = &mut self.next_sequence;
+        self.pending
+            .get_or_insert_with(|| {
+                let sequence = *next_sequence;
+                *next_sequence += 1;
+                PendingEnvelope {
+                    sequence,
+                    event_ts_ns: received_ts_ns,
+                    received_ts_ns,
+                    source_sequence: None,
+                    updates: Vec::new(),
+                }
+            })
+            .sequence
+    }
+
+    /// Publishes the pending envelope, if any.
+    pub(crate) fn flush(&mut self) {
+        let Some(pending) = self.pending.take() else {
+            return;
+        };
+        let fields = LiveEnvelopeFields::new(
+            pending.sequence,
+            pending.event_ts_ns,
+            pending.received_ts_ns,
+        )
+        .with_source_sequence(pending.source_sequence);
+        self.publisher
+            .publish(&self.header, fields, &pending.updates);
+    }
+
+    /// The subject the envelopes go to.
+    #[cfg(test)]
+    pub(crate) fn subject(&self) -> &str {
+        &self.header.subject
+    }
+
+    /// How many envelopes this market has numbered, the pending one included.
+    #[cfg(test)]
+    pub(crate) fn sequences_taken(&self) -> i64 {
+        self.next_sequence
+    }
+
+    #[cfg(test)]
+    fn pending_updates(&self) -> Option<&[LiveMarketDataUpdate]> {
+        self.pending
+            .as_ref()
+            .map(|pending| pending.updates.as_slice())
+    }
+}
+
+/// The status that separates two events' book deltas in one envelope.
+const EVENT_BOUNDARY: &str = "event";
+
+fn is_book_delta(update: Option<&LiveMarketDataUpdate>) -> bool {
+    matches!(update, Some(LiveMarketDataUpdate::BookDelta { .. }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::live_publish::LiveSide;
+
+    fn batcher() -> LiveBatcher {
+        LiveBatcher::new(
+            BestEffortNatsPublisher::disabled(),
+            LiveEnvelopeHeader::for_market("BINANCE", "BTCUSDT", None, "test"),
+        )
+    }
+
+    fn delta(price: f64) -> LiveMarketDataUpdate {
+        LiveMarketDataUpdate::BookDelta {
+            side: LiveSide::Buy,
+            price,
+            qty_before: None,
+            qty_after: 1.0,
+            level: None,
+        }
+    }
+
+    fn trade(price: f64) -> LiveMarketDataUpdate {
+        LiveMarketDataUpdate::Trade {
+            side: LiveSide::Sell,
+            price,
+            quantity: 1.0,
+            trade_id: None,
+        }
+    }
+
+    /// Events of one receive time share an envelope and its sequence; the
+    /// next receive time opens the next envelope.
+    #[test]
+    fn one_receive_time_is_one_envelope() {
+        let mut live = batcher();
+        assert_eq!(live.add(1, 100, None, vec![trade(1.0)]), 0);
+        assert_eq!(live.add(2, 100, None, vec![trade(2.0)]), 0);
+        assert_eq!(live.pending_updates().unwrap().len(), 2);
+        assert_eq!(live.add(3, 200, None, vec![trade(3.0)]), 1);
+        assert_eq!(live.pending_updates().unwrap().len(), 1);
+        live.flush();
+        assert!(live.pending_updates().is_none());
+        assert_eq!(live.add(4, 200, None, vec![trade(4.0)]), 2);
+    }
+
+    /// A recorder that numbers an event before normalizing it gets the
+    /// sequence its updates then join.
+    #[test]
+    fn sequence_for_names_the_envelope_add_joins() {
+        let mut live = batcher();
+        assert_eq!(live.sequence_for(100), 0);
+        assert_eq!(live.add(1, 100, None, vec![trade(1.0)]), 0);
+        assert_eq!(live.sequence_for(100), 0);
+        assert_eq!(live.sequence_for(200), 1);
+        assert_eq!(live.add(2, 200, None, vec![trade(2.0)]), 1);
+    }
+
+    /// An event with nothing to publish still takes its envelope's sequence,
+    /// and an envelope of only such events still goes out.
+    #[test]
+    fn an_event_with_no_updates_keeps_its_sequence() {
+        let mut live = batcher();
+        assert_eq!(live.add(1, 100, None, Vec::new()), 0);
+        assert_eq!(live.pending_updates().unwrap().len(), 0);
+        assert_eq!(live.add(2, 200, None, Vec::new()), 1);
+    }
+
+    /// Two events' deltas stay two level batches: a status separates them.
+    /// One event's deltas, and deltas after a trade, need none.
+    #[test]
+    fn a_status_separates_two_events_deltas() {
+        let mut live = batcher();
+        live.add(1, 100, None, vec![delta(1.0), delta(2.0)]);
+        live.add(2, 100, None, vec![delta(3.0)]);
+        live.add(3, 100, None, vec![trade(3.0)]);
+        live.add(4, 100, None, vec![delta(4.0)]);
+        let boundary = LiveMarketDataUpdate::Status {
+            message: EVENT_BOUNDARY.to_owned(),
+        };
+        assert_eq!(
+            live.pending_updates().unwrap(),
+            [
+                delta(1.0),
+                delta(2.0),
+                boundary,
+                delta(3.0),
+                trade(3.0),
+                delta(4.0)
+            ]
+        );
+    }
+}

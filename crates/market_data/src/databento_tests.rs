@@ -401,9 +401,10 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
     let mut runtime = MarketRuntime {
         writer: new_background(schema, Codec::Null, root.clone(), &market, 0, None).unwrap(),
         config: market,
-        publisher: BestEffortNatsPublisher::disabled(),
-        publisher_session_id: "test".to_owned(),
-        sequence_number: 0,
+        live: LiveBatcher::new(
+            BestEffortNatsPublisher::disabled(),
+            LiveEnvelopeHeader::for_market("DATABENTO", "ANT", None, "test"),
+        ),
         side_inferer: DatabentoTradeSideInferer::default(),
     };
     let trade = |publisher_id: i32, price: f64| DatabentoEvent {
@@ -446,7 +447,11 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
         side_of(&runtime.live_updates_for_event(&trade(81, 87.53))),
         Some(Side::Buy.into())
     );
-    assert!(runtime.live_updates_for_event(&trade(82, 90.085)).is_empty());
+    assert!(
+        runtime
+            .live_updates_for_event(&trade(82, 90.085))
+            .is_empty()
+    );
     assert_eq!(
         side_of(&runtime.live_updates_for_event(&trade(81, 87.535))),
         Some(Side::Buy.into())

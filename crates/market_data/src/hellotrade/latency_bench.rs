@@ -42,6 +42,9 @@ fn hellotrade_recorder_latency() {
                 None => start_ns + due.as_nanos() as i64,
             };
             recording.on_message(message.clone(), received_ns).unwrap();
+            // Each message is a read of its own: the live loop publishes it
+            // before waiting for the next.
+            recording.flush_live().unwrap();
             if (index + 1) % FLUSH_EVERY == 0 {
                 recording.close_expired(now_ns()).unwrap();
             }

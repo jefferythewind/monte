@@ -227,7 +227,7 @@ Reading the log lines:
 - They name the live envelope whose updates crossed (or uncrossed) the book,
   as the envelope names itself, so the message can be found on the live
   stream or in the archive, where the recorder writes the same counter as
-  `sequenceNumber`.
+  `sequenceNumber` on every row the envelope carried.
 - The pair brackets the envelopes to read back: the one that broke the book
   and the one that happened to correct it.
 - The sequence counts from zero per publisher session, so it names an

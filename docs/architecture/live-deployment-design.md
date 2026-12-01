@@ -147,7 +147,8 @@ Fields:
   framing. `published_ts_ns` is taken as the
   envelope is written to the NATS socket, after it is serialized, so
   `published_ts_ns - received_ts_ns` covers all of a websocket recorder's
-  work on the message. It is the envelope's last field, appended to the
+  work on the message, including the frames read with it that share its
+  envelope. It is the envelope's last field, appended to the
   serialized rest at write time. An on-chain recorder stamps a block only
   once it has fetched and applied it, so its fetch is not counted (see
   [Timestamps](../concepts/timestamps.md#recording-on-chain-receive-time)).

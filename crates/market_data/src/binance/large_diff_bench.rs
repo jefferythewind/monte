@@ -12,6 +12,7 @@ use super::local_book::LocalBook;
 use super::recorder_tests::with_binance_vars;
 use super::*;
 use crate::latency_bench::{bench_vars, fake_nats, paced_socket};
+use crate::live_publish::LiveEnvelopeFields;
 use crate::test_env::run_until_done;
 use rand::{Rng, SeedableRng, rngs::StdRng};
 use std::{hint::black_box, time::Instant};

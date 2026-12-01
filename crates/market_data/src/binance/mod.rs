@@ -5,7 +5,7 @@ use crate::level_events::{
     levels_from_string_pairs,
 };
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
@@ -13,7 +13,7 @@ use crate::recorder_common::{
     market_data_root_env, normalize_symbol, now_timestamp_ns, optional_long_value, optional_value,
     parse_decimal_f64, parse_segment_duration_env, run_seconds_env, timestamp_ms_to_ns,
 };
-use crate::recorder_websocket::connect_websocket;
+use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_core::Side;
 use algo_mm_venues::binance;
@@ -154,12 +154,14 @@ impl CategoryApp {
                     Ok((
                         market.symbol.clone(),
                         MarketRuntime {
-                            publisher: publisher.clone(),
-                            live_header: LiveEnvelopeHeader::for_market(
-                                binance::VENUE,
-                                &market.instrument_symbol,
-                                Some(market.category.as_str()),
-                                &publisher_session_id,
+                            live: LiveBatcher::new(
+                                publisher.clone(),
+                                LiveEnvelopeHeader::for_market(
+                                    binance::VENUE,
+                                    &market.instrument_symbol,
+                                    Some(market.category.as_str()),
+                                    &publisher_session_id,
+                                ),
                             ),
                             writer: new_background(
                                 schema,
@@ -169,7 +171,6 @@ impl CategoryApp {
                                 recording_start_ns,
                                 config.segment_duration,
                             )?,
-                            sequence_number: 0,
                         },
                     ))
                 })
@@ -220,8 +221,9 @@ impl CategoryApp {
 
     async fn run(mut self) -> Result<()> {
         let result = self.run_loop().await;
+        let flush_result = self.flush_live();
         let close_result = self.close_writers();
-        result.and(close_result)
+        result.and(flush_result).and(close_result)
     }
 
     async fn run_loop(&mut self) -> Result<()> {
@@ -269,28 +271,40 @@ impl CategoryApp {
                     }
                 } => break,
                 message = ws.next() => {
-                    let Some(message) = message else {
-                        bail!("Binance websocket closed for {}", self.category.as_str());
-                    };
-                    let received_timestamp_ns = receive_clock.last_read_ns();
-                    match message.context("Binance websocket error")? {
-                        Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
-                        Message::Binary(bytes) => {
-                            let text = std::str::from_utf8(&bytes)
-                                .context("Binance websocket binary message is not UTF-8")?;
-                            self.handle_text(text, received_timestamp_ns)?;
+                    // Take every frame that is ready before publishing, so the
+                    // frames of one socket read go out as one envelope per market.
+                    let mut ready = ReadyFrames::new();
+                    let mut frame = (message, receive_clock.last_read_ns());
+                    loop {
+                        let (message, received_timestamp_ns) = frame;
+                        let Some(message) = message else {
+                            bail!("Binance websocket closed for {}", self.category.as_str());
+                        };
+                        match message.context("Binance websocket error")? {
+                            Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
+                            Message::Binary(bytes) => {
+                                let text = std::str::from_utf8(&bytes)
+                                    .context("Binance websocket binary message is not UTF-8")?;
+                                self.handle_text(text, received_timestamp_ns)?;
+                            }
+                            Message::Ping(payload) => {
+                                ws.send(Message::Pong(payload)).await.context("failed to send Binance pong")?;
+                            }
+                            Message::Close(frame) => bail!(
+                                "Binance {} websocket closed by the venue: {frame:?}",
+                                self.category.as_str()
+                            ),
+                            Message::Pong(_) | Message::Frame(_) => {}
                         }
-                        Message::Ping(payload) => {
-                            ws.send(Message::Pong(payload)).await.context("failed to send Binance pong")?;
-                        }
-                        Message::Close(frame) => bail!(
-                            "Binance {} websocket closed by the venue: {frame:?}",
-                            self.category.as_str()
-                        ),
-                        Message::Pong(_) | Message::Frame(_) => {}
+                        let Some(next) = ready.next(&mut ws, &receive_clock) else {
+                            break;
+                        };
+                        frame = (next.message, next.received_ns);
                     }
                 }
             }
+            // Publish what the frames, timers and snapshots just handled gathered.
+            self.flush_live()?;
         }
 
         Ok(())
@@ -355,12 +369,14 @@ impl CategoryApp {
         self.markets.insert(
             market.symbol.clone(),
             MarketRuntime {
-                publisher: self.publisher.clone(),
-                live_header: LiveEnvelopeHeader::for_market(
-                    binance::VENUE,
-                    &market.instrument_symbol,
-                    Some(market.category.as_str()),
-                    &self.publisher_session_id,
+                live: LiveBatcher::new(
+                    self.publisher.clone(),
+                    LiveEnvelopeHeader::for_market(
+                        binance::VENUE,
+                        &market.instrument_symbol,
+                        Some(market.category.as_str()),
+                        &self.publisher_session_id,
+                    ),
                 ),
                 writer: new_background(
                     self.schema,
@@ -370,7 +386,6 @@ impl CategoryApp {
                     recording_start_ns,
                     config.segment_duration,
                 )?,
-                sequence_number: 0,
             },
         );
         if let Some(book) = DiffBook::for_stream(self.book_stream, self.category) {
@@ -391,6 +406,16 @@ impl CategoryApp {
     fn close_expired_writers(&mut self, now_ns: i64) -> Result<()> {
         for market in self.markets.values_mut() {
             market.writer.close_expired(now_ns)?;
+        }
+        Ok(())
+    }
+
+    /// Publishes every market's gathered live envelope, then queues the
+    /// archive rows held for it.
+    fn flush_live(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.live.flush();
+            market.writer.release()?;
         }
         Ok(())
     }
@@ -530,10 +555,9 @@ impl CategoryApp {
 }
 
 struct MarketRuntime {
-    publisher: BestEffortNatsPublisher,
-    live_header: LiveEnvelopeHeader,
+    /// The live envelope the events of the current socket read gather in.
+    live: LiveBatcher,
     writer: BackgroundAvroWriter,
-    sequence_number: i64,
 }
 
 impl MarketRuntime {
@@ -542,21 +566,18 @@ impl MarketRuntime {
         self.archive(event, sequence_number)
     }
 
-    /// Number `event` and publish it, before anything else is done with it:
-    /// the live stream should not wait on the local book or the archive.
-    /// Returns its sequence number, which [`Self::archive`] takes.
+    /// Add `event` to the live envelope of its socket read, before anything
+    /// else is done with it: the live stream should not wait on the local
+    /// book or the archive. Returns the envelope's sequence number, which
+    /// [`Self::archive`] takes.
     fn publish(&mut self, event: &BinanceEvent) -> i64 {
-        let sequence_number = self.sequence_number;
-        self.sequence_number += 1;
-        let fields = LiveEnvelopeFields::new(
-            sequence_number,
+        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
+        self.live.add(
             event.timestamp_ns,
             event.received_timestamp_ns,
+            event.source_sequence,
+            updates,
         )
-        .with_source_sequence(event.source_sequence);
-        let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
-        self.publisher.publish(&self.live_header, fields, &updates);
-        sequence_number
     }
 
     /// Queue `event`'s archive row. The writer thread builds it: a large
@@ -565,8 +586,11 @@ impl MarketRuntime {
     fn archive(&mut self, event: BinanceEvent, sequence_number: i64) -> Result<()> {
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
+        // Held until the envelope is published (`flush_live`): queueing
+        // it wakes the writer thread, which the live stream must not wait on.
         self.writer
-            .append_with(timestamp_ns, move || event.to_avro(sequence_number))
+            .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
+        Ok(())
     }
 }
 

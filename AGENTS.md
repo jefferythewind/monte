@@ -123,6 +123,13 @@
 - Add the venue to `BASE_UNIT_VENUES` or `CONTRACT_SIZED_VENUES` in
   `crates/market_data/src/instrument_metadata.rs`; a venue in neither cannot
   replay or be consumed live.
+- Publish the frames of one socket read as one envelope per market, as
+  replay merges their rows into one packet: add each event to the market's
+  `LiveBatcher`, hold its archive row with `BackgroundAvroWriter::hold_with`,
+  take the rest of the read with `ReadyFrames`, and flush every market
+  (publish, then release the held rows) once nothing is left. A websocket recorder that
+  publishes per frame gives a live strategy one cycle per frame where replay
+  gives one.
 - Every `publisher_sequence` a recorder takes must reach the live stream. A
   recorder that numbers a message and then does not publish it leaves a hole
   the strategy reads as lost messages, which holds its feed invalid; publish

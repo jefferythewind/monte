@@ -11,10 +11,11 @@ mod latency_bench;
 use crate::avro_files::live_segment_start_for;
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveEnvelopeMeta, LiveMarketDataUpdate,
-    live_updates_from_market_data_updates, new_publisher_session_id,
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveEnvelopeMeta,
+    LiveMarketDataUpdate, live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use crate::recorded_instruments::load_recorded;
+use crate::recorder_websocket::ReadyFrames;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use algo_mm_venues::hellotrade::HelloTradeNetwork;
 use algo_mm_venues::hellotrade::market::{self, InstrumentListing, MarketDefinition};
@@ -36,7 +37,6 @@ use tokio_tungstenite::tungstenite::Message;
 
 struct MarketRuntime {
     instrument: String,
-    symbol: String,
     state: MarketState,
     /// The archive, written on its own thread so compression and flushes
     /// never hold up the feed.
@@ -45,7 +45,8 @@ struct MarketRuntime {
     segment_start_ns: Option<i64>,
     /// The latest book, which opens each new segment.
     last_book: Option<Event>,
-    sequence: i64,
+    /// The live envelope the events of the current socket read gather in.
+    live: LiveBatcher,
 }
 impl MarketRuntime {
     fn new(
@@ -55,6 +56,7 @@ impl MarketRuntime {
         codec: Codec,
         recording_start_ns: i64,
         segment_seconds: i64,
+        live: LiveBatcher,
     ) -> Result<Self> {
         ensure!(segment_seconds > 0, "invalid segment duration");
         let metadata = [
@@ -69,7 +71,6 @@ impl MarketRuntime {
         .to_vec();
         Ok(Self {
             instrument: format!("HELLOTRADE.{}", market.symbol),
-            symbol: market.symbol.clone(),
             state: MarketState::default(),
             writer: RotatingAvroWriter::spawn(
                 "hellotrade-avro-writer",
@@ -86,7 +87,7 @@ impl MarketRuntime {
             )?,
             segment_start_ns: None,
             last_book: None,
-            sequence: 0,
+            live,
         })
     }
 
@@ -102,29 +103,16 @@ impl MarketRuntime {
             let mut seed = book.clone();
             seed.timestamp_ns = start;
             seed.checkpoint = true;
-            self.writer.append(start, seed.to_avro())?;
+            self.writer.hold(start, seed.to_avro());
         }
         // Files segment on receive time, the clock a live strategy ran on.
-        self.writer.append(event.timestamp_ns, event.to_avro())?;
+        // Held until the envelope is published (`flush_live`): queueing
+        // it wakes the writer thread, which the live stream must not wait on.
+        self.writer.hold(event.timestamp_ns, event.to_avro());
         if matches!(event.payload, Payload::Book { .. }) {
             self.last_book = Some(event);
         }
         Ok(())
-    }
-
-    /// Envelope metadata for the live stream. The instrument is the bare
-    /// symbol, as for every other venue, so the subject is
-    /// `md.hellotrade.<symbol>.default`, the one strategies subscribe to.
-    fn live_meta(&self, session: &str, timestamp_ns: i64) -> LiveEnvelopeMeta {
-        LiveEnvelopeMeta::new(
-            "HELLOTRADE",
-            &self.symbol,
-            self.sequence,
-            session,
-            timestamp_ns,
-            timestamp_ns,
-        )
-        .with_market_type("perp")
     }
 }
 struct Recording {
@@ -132,7 +120,6 @@ struct Recording {
     /// Where the first segment starts; later ones are UTC-aligned.
     recording_start_ns: i64,
     segment_ns: i64,
-    publisher: BestEffortNatsPublisher,
     session: String,
     last_receive_ns: i64,
     messages: u64,
@@ -245,6 +232,12 @@ impl Recording {
             "../../schemas/hellotrade_market_event.avsc"
         ))?));
         let codec = crate::recorder_common::AvroCodecChoice::from_env()?.codec();
+        let publisher = if offline {
+            BestEffortNatsPublisher::disabled()
+        } else {
+            BestEffortNatsPublisher::from_env("hellotrade-market-data-writer")
+        };
+        let session = new_publisher_session_id("hellotrade");
         let mut markets = HashMap::new();
         for market in markets_to_record {
             markets.insert(
@@ -256,6 +249,16 @@ impl Recording {
                     codec,
                     recording_start_ns,
                     segment_seconds,
+                    // The instrument is the bare symbol, as for every other
+                    // venue, so the subject is `md.hellotrade.<symbol>.default`,
+                    // the one strategies subscribe to.
+                    LiveBatcher::new(
+                        publisher.clone(),
+                        LiveEnvelopeHeader::new(
+                            &LiveEnvelopeMeta::new("HELLOTRADE", &market.symbol, 0, &session, 0, 0)
+                                .with_market_type("perp"),
+                        ),
+                    ),
                 )?,
             );
         }
@@ -265,12 +268,7 @@ impl Recording {
             segment_ns: segment_seconds
                 .checked_mul(1_000_000_000)
                 .context("segment duration overflow")?,
-            publisher: if offline {
-                BestEffortNatsPublisher::disabled()
-            } else {
-                BestEffortNatsPublisher::from_env("hellotrade-market-data-writer")
-            },
-            session: new_publisher_session_id("hellotrade"),
+            session,
             last_receive_ns: 0,
             messages: 0,
         })
@@ -294,9 +292,12 @@ impl Recording {
         };
         let receive_ns = received_ns.max(self.last_receive_ns);
         self.last_receive_ns = receive_ns;
+        // Numbered by the live envelope it joins: every event of one socket
+        // read goes out in one envelope, and its archive row records it.
+        let sequence = market.live.sequence_for(receive_ns);
         let event = market
             .state
-            .parse(&message, receive_ns, market.sequence, &self.session)?;
+            .parse(&message, receive_ns, sequence, &self.session)?;
         let updates = match event.updates(&market.instrument) {
             Ok(updates) => live_updates_from_market_data_updates(updates),
             Err(error) => {
@@ -318,21 +319,30 @@ impl Recording {
                 "HelloTrade {symbol}: trade archived without inferred side; omitted from normalized feed"
             );
         }
-        // Published even when there is nothing to normalize, as the instrument
+        // Added even when there is nothing to normalize, as the instrument
         // and snapshot-boundary messages are: the sequence is the one the
         // archive row carries, so a consumer watching publisher_sequence for
         // lost messages has to see every number. An empty envelope parses to
         // no packet.
         //
-        // Published before it is archived, so the live stream never waits
-        // on the archive.
-        self.publisher
-            .publish_envelope(market.live_meta(&self.session, event.timestamp_ns), updates);
+        // Added before it is archived, so the live stream never waits on
+        // the archive.
+        market
+            .live
+            .add(event.timestamp_ns, event.timestamp_ns, None, updates);
         // Every message is archived, including snapshot boundaries and
         // cancellation messages.
         market.archive(event, self.recording_start_ns, self.segment_ns)?;
-        market.sequence += 1;
         self.messages += 1;
+        Ok(())
+    }
+    /// Publishes every market's gathered live envelope, then queues the
+    /// archive rows held for it.
+    fn flush_live(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.live.flush();
+            market.writer.release()?;
+        }
         Ok(())
     }
     fn close_expired(&mut self, now: i64) -> Result<()> {
@@ -482,18 +492,29 @@ async fn run_live(
                 }
             },
             frame=ws.next()=>{
-                let frame=frame.context("HelloTrade websocket closed")??;
+                // Take every frame that is ready before publishing, so the
+                // frames of one socket read go out as one envelope per market.
+                let mut ready=ReadyFrames::new();
                 // Stamped before the parse, so receive-to-publish counts it.
-                let received_ns=receive_clock.last_read_ns();
-                last_message=Instant::now();
-                match frame {
-                    Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,received_ns)?,
-                    Message::Ping(payload)=>ws.send(Message::Pong(payload)).await?,
-                    Message::Close(_)=>bail!("HelloTrade websocket closed; reconnect required"),
-                    _=>{},
+                let mut next=(frame,receive_clock.last_read_ns());
+                loop {
+                    let (frame,received_ns)=next;
+                    let frame=frame.context("HelloTrade websocket closed")??;
+                    last_message=Instant::now();
+                    match frame {
+                        Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,received_ns)?,
+                        Message::Ping(payload)=>ws.send(Message::Pong(payload)).await?,
+                        Message::Close(_)=>bail!("HelloTrade websocket closed; reconnect required"),
+                        _=>{},
+                    }
+                    let Some(ready_frame)=ready.next(&mut ws,&receive_clock) else { break };
+                    next=(ready_frame.message,ready_frame.received_ns);
                 }
             }
         }
+        // Publish what the frames and timers just handled gathered.
+        recording.flush_live()?;
     }
+    recording.flush_live()?;
     Ok(())
 }
