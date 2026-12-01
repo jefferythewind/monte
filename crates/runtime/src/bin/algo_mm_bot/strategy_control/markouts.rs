@@ -1,5 +1,6 @@
 use algo_mm_core::{InstrumentId, Side, Timestamp};
 use algo_mm_execution::OrderEvent;
+use algo_mm_runtime::markout_mark;
 use algo_mm_strategy::{StrategyEngine, StrategyEngineOrderEventCycle};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -26,14 +27,14 @@ pub(crate) const MARKOUT_TIMER_INTERVAL_NS: Timestamp = NANOS_PER_SECOND / 10;
 /// How late a mark may be and still be this horizon's markout: a quarter of
 /// the horizon, so the drift a late mark adds stays a small part of what the
 /// column means, and never less than a couple of timer ticks, so ordinary
-/// jitter drops nothing. A fill the PnL mark was invalid through goes
+/// jitter drops nothing. A fill the markout mark was invalid through goes
 /// uncounted past this rather than being marked at whatever the price is when
 /// the mark comes back, which would put minutes of drift in the 1s column.
 fn mark_tolerance_ns(horizon_ns: Timestamp) -> Timestamp {
     (horizon_ns / 4).max(2 * MARKOUT_TIMER_INTERVAL_NS)
 }
 
-/// Every fill this session marked to its instrument's PnL mark signal a fixed
+/// Every fill this session marked to its instrument's markout mark a fixed
 /// time after it, summed in the quote currency at each horizon, with the fees
 /// of the fills each horizon counted beside it. A fill counts
 /// toward a horizon only once that much time has passed since it, and only if
@@ -133,7 +134,7 @@ impl FillMarkouts {
         if let Some(order) = engine.order_manager.live_order(internal_order_id) {
             // One mark lookup per fill, so the 0s horizon is the mark the fill
             // was applied against rather than one up to a timer tick later.
-            let mark = pnl_mark(engine, &order.instrument);
+            let mark = markout_mark(engine, &order.instrument);
             self.record_fill(
                 now_ns,
                 order.instrument.clone(),
@@ -147,7 +148,7 @@ impl FillMarkouts {
     }
 
     /// `mark_at_fill` scores the 0s horizon now. Without one, because the
-    /// PnL mark is invalid, the fill waits for the timer like the others.
+    /// markout mark is invalid, the fill waits for the timer like the others.
     pub(crate) fn record_fill(
         &mut self,
         timestamp_ns: Timestamp,
@@ -191,11 +192,11 @@ impl FillMarkouts {
     }
 
     /// Mark every fill whose horizon has passed by `now_ns` to the engine's
-    /// current PnL marks. The `MARKOUT_TIMER_TOKEN` tick calls it, so a fill
+    /// current markout marks. The `MARKOUT_TIMER_TOKEN` tick calls it, so a fill
     /// is marked to the value in effect at the first tick at or after its
     /// horizon, and no packet pays for scoring.
     pub(crate) fn mark_to_engine(&mut self, now_ns: Timestamp, engine: &StrategyEngine) {
-        self.mark(now_ns, |instrument| pnl_mark(engine, instrument));
+        self.mark(now_ns, |instrument| markout_mark(engine, instrument));
     }
 
     /// A fill whose mark is invalid waits, holding the fills behind it on the
@@ -206,7 +207,7 @@ impl FillMarkouts {
     ///
     /// The mark is read once per instrument that has a fill due, not once per
     /// fill, so draining a backlog costs one lookup rather than one each.
-    fn mark(&mut self, now_ns: Timestamp, pnl_mark: impl Fn(&InstrumentId) -> Option<f64>) {
+    fn mark(&mut self, now_ns: Timestamp, markout_mark: impl Fn(&InstrumentId) -> Option<f64>) {
         if now_ns < self.next_due_ns {
             return;
         }
@@ -226,7 +227,7 @@ impl FillMarkouts {
                         horizon.pending.pop_front();
                         continue;
                     }
-                    let Some(mark) = *mark.get_or_insert_with(|| pnl_mark(instrument)) else {
+                    let Some(mark) = *mark.get_or_insert_with(|| markout_mark(instrument)) else {
                         break;
                     };
                     horizon.markout_quote += fill.signed_quantity * (mark - fill.price);
@@ -281,9 +282,12 @@ impl FillMarkouts {
     }
 }
 
-fn pnl_mark(engine: &StrategyEngine, instrument: &InstrumentId) -> Option<f64> {
-    let signal_id = engine.pnl_mark_signals.get(instrument)?;
-    let snapshot = engine.market_data.signal_snapshot(signal_id)?;
+/// The instrument's markout mark: its microprice without our own orders,
+/// not its PnL mark signal; see [`markout_mark`].
+fn markout_mark(engine: &StrategyEngine, instrument: &InstrumentId) -> Option<f64> {
+    let snapshot = engine
+        .market_data
+        .signal_snapshot(&markout_mark::signal_id(instrument))?;
     snapshot.is_valid.then(|| snapshot.value.as_f64()).flatten()
 }
 
@@ -497,7 +501,7 @@ mod tests {
         assert!(round_to_cents(-0.001).is_sign_positive());
     }
 
-    /// A fill the PnL mark was invalid through goes uncounted at the horizons
+    /// A fill the markout mark was invalid through goes uncounted at the horizons
     /// whose tolerance ran out, rather than being marked at whatever the
     /// price is when the mark comes back. The longer horizons wait longer, so
     /// they still count it.

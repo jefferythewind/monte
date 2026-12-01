@@ -19,6 +19,7 @@ pub mod crystal;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod lighter;
+pub mod markout_mark;
 mod onchain;
 pub mod order_rules;
 pub mod output_access;
@@ -433,7 +434,9 @@ pub fn build_strategy_engine_with_prod_strategy_id(
 /// The strategy engine, starting at `starting_positions` (unlisted
 /// instruments start flat), with each venue's `order_rules` for its
 /// instrument (unlisted instruments have none). Live, both come from the
-/// venues at startup; see [`venue_position`] and [`order_rules`].
+/// venues at startup; see [`venue_position`] and [`order_rules`]. Its
+/// signals include each traded instrument's markout mark; see
+/// [`markout_mark`].
 pub fn build_strategy_engine_starting_at(
     config: &RuntimeConfig,
     signal_registry: &SignalRegistry,
@@ -448,7 +451,7 @@ pub fn build_strategy_engine_starting_at(
         options = options.with_order_rules(instrument, rules);
     }
     Ok(StrategyEngine::from_config(
-        &config.strategy,
+        &markout_mark::with_markout_mark_signals(&config.strategy),
         &options,
         signal_registry,
     )?)

@@ -322,6 +322,102 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
     );
 }
 
+/// A fill is marked to its instrument's microprice without our own orders,
+/// not to the PnL mark: here a midpoint, which our own quotes on the top
+/// levels would hold at our quotes' middle.
+#[test]
+fn markouts_mark_to_the_microprice_without_our_own_orders() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    let submitted = venue.state().submitted.clone();
+    venue.state().events = submitted
+        .iter()
+        .enumerate()
+        .map(|(index, id)| OrderEvent::Accepted {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: id.clone(),
+            venue_order_id: VenueOrderId::from(format!("venue-{index}")),
+            transaction_hash: None,
+        })
+        .collect();
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+    let orders = runtime.runner.engine.order_manager.orders();
+    let resting = |side| {
+        submitted
+            .iter()
+            .map(|id| orders[id].clone())
+            .find(|order| order.side == side && order.status == OrderStatus::Resting)
+            .expect("a resting quote on each side")
+    };
+    let bid = resting(algo_mm_core::Side::Buy);
+    let ask = resting(algo_mm_core::Side::Sell);
+
+    // Our quotes go alone onto the top level of each side, over the seeded
+    // 2400 x 1 and 2401 x 1, which move out to 2399 x 1 and 2402 x 3. A
+    // change, not a snapshot: the feed is already seeded. Without our quotes
+    // the microprice is (2399 * 3 + 2402 * 1) / 4.
+    let now = now_timestamp_ns();
+    let level = |side, price, before, after| {
+        algo_mm_engine::MarketDataUpdate::book_update(
+            "KURU2.XAUT0USDC",
+            algo_mm_feed::BookUpdate::new(now, side, price, before, after),
+        )
+    };
+    let packet = MarketDataPacket::new(vec![
+        level(algo_mm_core::Side::Buy, 2400.0, 1.0, 0.0),
+        level(algo_mm_core::Side::Buy, 2399.0, 0.0, 1.0),
+        level(
+            algo_mm_core::Side::Buy,
+            bid.price,
+            0.0,
+            bid.remaining_quantity,
+        ),
+        level(algo_mm_core::Side::Sell, 2401.0, 1.0, 0.0),
+        level(algo_mm_core::Side::Sell, 2402.0, 0.0, 3.0),
+        level(
+            algo_mm_core::Side::Sell,
+            ask.price,
+            0.0,
+            ask.remaining_quantity,
+        ),
+    ]);
+    runtime
+        .on_market_data_packet(packet, now, ActionLifecycleTimestamps::default(), None)
+        .unwrap();
+    assert_eq!(
+        runtime.runner.engine.order_manager.orders()[&bid.internal_order_id].status,
+        OrderStatus::Resting,
+        "the bid still rests to be filled"
+    );
+
+    venue.state().events = vec![OrderEvent::Filled {
+        timestamp: now_timestamp_ns(),
+        internal_order_id: bid.internal_order_id.clone(),
+        fill_id: "fill-0".to_owned(),
+        liquidity: algo_mm_execution::FillLiquidity::Passive,
+        side: algo_mm_core::Side::Buy,
+        price: bid.price,
+        quantity: bid.remaining_quantity,
+        fee_quote: 0.0,
+        transaction_hash: None,
+        left_book: false,
+    }];
+    between_messages(&mut runtime, &comms, &mut stats).unwrap();
+
+    let microprice = (2399.0 * 3.0 + 2402.0) / 4.0;
+    let expected = bid.remaining_quantity * (microprice - bid.price);
+    let at_fill = runtime.fill_markouts.snapshots()[0].markout_quote;
+    assert_eq!(at_fill, (expected * 100.0).round() / 100.0 + 0.0);
+    let midpoint = (bid.price + ask.price) / 2.0;
+    assert_ne!(
+        at_fill,
+        (bid.remaining_quantity * (midpoint - bid.price) * 100.0).round() / 100.0,
+        "not marked to the midpoint with our quotes in it"
+    );
+}
+
 #[test]
 fn a_failed_shutdown_sweep_keeps_the_cancels_summary() {
     let summary = || Ok("live graceful shutdown reason=signal open_orders=0 fills=3".to_owned());

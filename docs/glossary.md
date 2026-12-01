@@ -377,10 +377,12 @@ telemetry, and accepting control commands, but not trading.
     receipt polling keep the name.
 - **Fill**: an execution of one of our orders. **Trade**: a market trade print,
   ours or anyone's.
-- **Markout**: a fill marked to its instrument's PnL mark signal a fixed time
+- **Markout**: a fill marked to its instrument's markout mark a fixed time
   (the horizon) after it, in the quote currency: `signed quantity × (mark − fill
   price)`, positive when the market moved our way. The 0s horizon marks it to
-  the mark in effect when the fill is applied.
+  the mark in effect when the fill is applied. **Markout mark**: the
+  instrument's `Microprice` with `exclude_own_orders`, not its PnL mark signal
+  or a midpoint.
 - **Quote**: the quote currency only (`quote_pnl`, `fee_quote`). Resting orders
   are orders.
 - **Wallet**: the on-chain account a strategy trades from. **Private key**: the

@@ -248,6 +248,21 @@
   `docs/operations/live-strategies.md` and
   `docs/reference/config-schema.md`.
 
+## Markouts
+
+- Markouts are a common way to compare and select strategies, configs, and
+  fill rules, so every markout must use the same mark: the instrument's
+  `Microprice` with `exclude_own_orders: true` (the markout mark in
+  `docs/glossary.md`). This holds live, in simulation analysis, and in
+  one-off research scripts. Do not mark to a midpoint, which reads a fill on
+  the book's thin side as a loss before the market moves, nor to the
+  strategy's PnL mark signal, which is often a midpoint.
+- Replayed books never show our own orders, so offline a plain `Microprice`
+  gives the same value; set `exclude_own_orders` anyway, so the same code is
+  right live.
+- A markout number computed against any other mark is not comparable with the
+  rest; say so wherever it is reported.
+
 ## Signal And Venue Parser Changes
 
 - Before modifying a signal or venue parser, check whether the repo already has

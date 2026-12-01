@@ -170,9 +170,14 @@ refreshing the page resets all EMAs.
 
 **MO 1s** through **MO 16s** are the strategy's markouts at 1, 2, 4, 8, and
 16 seconds since the strategy process started: each fill marked to its instrument's
-`pnl_mark_signal` that long after the strategy process applied it, as
+markout mark that long after the strategy process applied it, as
 `signed quantity × (mark − fill price)`, summed in the quote currency, less the
-fees of the fills in it. A fill counts toward a horizon only once that much time has
+fees of the fills in it. The markout mark is the instrument's `Microprice` with
+`exclude_own_orders`, whatever the strategy's `pnl_mark_signal` is: a midpoint
+reads a fill on the book's thin side as a loss before the market moves, and
+with our own quotes left in the book the mark leans toward whichever side we
+were just filled on. The strategy process adds that signal itself, one per
+instrument its Actors trade, as `Microprice:markout_mark_<instrument>`. A fill counts toward a horizon only once that much time has
 passed, so a fill 3 seconds old is in **MO 1s** and **MO 2s** but not yet in
 **MO 4s**. A timer clock scores them every 100 ms, which the live loop fires on
 the wall clock and only when no packet is waiting, so a packet never pays for
