@@ -373,13 +373,26 @@ impl EnvelopeBody {
     }
 
     /// The envelope's payload, stamped `published_ts_ns`.
-    #[cfg(test)]
     fn stamped(&self, published_ts_ns: u64) -> Vec<u8> {
         let mut frame = Vec::new();
         self.write_frame("s", published_ts_ns, &mut frame);
         let start = frame.windows(2).position(|w| w == b"\r\n").unwrap() + 2;
         frame[start..frame.len() - 2].to_vec()
     }
+}
+
+/// An envelope's payload exactly as a recorder publishes it.
+pub fn encode_envelope_payload(
+    meta: &LiveEnvelopeMeta,
+    updates: &[LiveMarketDataUpdate],
+    published_ts_ns: u64,
+) -> serde_json::Result<Vec<u8>> {
+    let body = EnvelopeBody::encode(
+        &LiveEnvelopeHeader::new(meta),
+        &LiveEnvelopeFields::from(meta),
+        updates,
+    )?;
+    Ok(body.stamped(published_ts_ns))
 }
 
 /// Room for a typical envelope, so encoding one rarely grows its buffer.

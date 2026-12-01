@@ -85,17 +85,43 @@ pub(super) fn run_live<V: LiveVenue>(
              loop's wake ({error})"
         );
     }
-    let mut stats = ShadowLiveStats::default();
     let comms = start_strategy_comms(config, prod_strategy_id, &settings, &output)?;
-    runtime.strategy_log.attach(&comms);
+    drive_live(&mut runtime, &mut client, &comms, &settings, &startup_line)
+}
+
+pub(super) trait LiveFeed {
+    fn has_pending_data(&mut self) -> anyhow::Result<bool>;
+
+    fn next_message(&mut self, timeout: Duration, busy_poll: bool) -> anyhow::Result<LiveRead>;
+}
+
+impl LiveFeed for NatsClient {
+    fn has_pending_data(&mut self) -> anyhow::Result<bool> {
+        NatsClient::has_pending_data(self)
+    }
+
+    fn next_message(&mut self, timeout: Duration, busy_poll: bool) -> anyhow::Result<LiveRead> {
+        next_live_message(self, timeout, busy_poll)
+    }
+}
+
+pub(super) fn drive_live<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    feed: &mut impl LiveFeed,
+    comms: &strategy_control::StrategyComms,
+    settings: &ShadowLiveSettings,
+    startup_line: &str,
+) -> Result<String, CliError> {
+    let mut stats = ShadowLiveStats::default();
+    runtime.strategy_log.attach(comms);
     runtime
         .strategy_log
         .info(now_timestamp_ns(), format!("started {startup_line}"));
-    runtime.publish_status_force(&comms, now_timestamp_ns());
+    runtime.publish_status_force(comms, now_timestamp_ns());
     pin_loop_thread(settings.pin_cpu)?;
 
-    shut_down_on_panic(&mut runtime, &mut stats, |runtime, stats| {
-        live_loop(runtime, &mut client, &comms, stats, &settings)
+    shut_down_on_panic(runtime, &mut stats, |runtime, stats| {
+        live_loop(runtime, &mut *feed, comms, stats, settings)
     })
 }
 
@@ -130,7 +156,7 @@ fn panic_message(payload: &(dyn Any + Send)) -> &str {
 /// error after one, unless the cancel-reject policy stops it at once.
 fn live_loop<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
-    client: &mut NatsClient,
+    feed: &mut impl LiveFeed,
     comms: &strategy_control::StrategyComms,
     stats: &mut ShadowLiveStats,
     settings: &ShadowLiveSettings,
@@ -147,7 +173,7 @@ fn live_loop<V: LiveVenue>(
         // waiting: packets always go first.
         let now = now_timestamp_ns();
         let event_runs = live_event_due(runtime.next_timed_event_ns(), now)
-            && match client.has_pending_data() {
+            && match feed.has_pending_data() {
                 Ok(waiting) => !waiting,
                 Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
             };
@@ -167,7 +193,7 @@ fn live_loop<V: LiveVenue>(
 
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
         stats.busy.finish(&mut stats.busy_timings);
-        let message = match next_live_message(client, timeout, settings.busy_poll) {
+        let message = match feed.next_message(timeout, settings.busy_poll) {
             Ok(LiveRead::Message(message)) => message,
             Ok(LiveRead::VenueWoke) => {
                 stats.busy.begin(
@@ -434,7 +460,7 @@ fn cancel_open_orders_for_shutdown<V: LiveVenue>(
         "live graceful shutdown requested ({reason}); canceling open orders for up to {}s",
         grace.as_secs()
     );
-    let deadline = Instant::now() + grace;
+    let deadline = instant_now() + grace;
     let mut first_error: Option<String> = None;
     let mut last_logged: Option<String> = None;
     loop {
@@ -463,7 +489,7 @@ fn cancel_open_orders_for_shutdown<V: LiveVenue>(
         };
 
         let open_orders = runtime.open_order_count();
-        if open_orders == 0 || venue_down || Instant::now() >= deadline {
+        if open_orders == 0 || venue_down || instant_now() >= deadline {
             let summary = format!(
                 "live graceful shutdown reason={reason} open_orders={open_orders} {}",
                 stats.status_line(runtime.post_trade_metrics())
@@ -474,7 +500,7 @@ fn cancel_open_orders_for_shutdown<V: LiveVenue>(
             };
         }
 
-        thread::sleep(SHUTDOWN_POLL_INTERVAL);
+        algo_mm_core::clock::sleep(SHUTDOWN_POLL_INTERVAL);
     }
 }
 
@@ -607,7 +633,7 @@ impl CancelRejectPolicy {
             } => {
                 self.filled_unconfirmed_since
                     .entry(internal_order_id.clone())
-                    .or_insert_with(Instant::now);
+                    .or_insert_with(instant_now);
             }
             OrderEvent::CancelRejected {
                 internal_order_id, ..
@@ -1216,7 +1242,7 @@ impl<V: LiveVenue> LiveRuntime<V> {
     fn take_cancel_reject_shutdown_reason(&mut self) -> Option<String> {
         let orders = &self.runner.engine.order_manager;
         self.cancel_reject_policy
-            .check_filled_unconfirmed(Instant::now(), |internal_order_id| {
+            .check_filled_unconfirmed(instant_now(), |internal_order_id| {
                 orders.live_order(internal_order_id).is_some_and(|order| {
                     order.status == algo_mm_execution::OrderStatus::PendingFill
                 })

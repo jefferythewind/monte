@@ -31,7 +31,7 @@ const CANCEL_ROUNDS: usize = 3;
 const SETTLE_AFTER_CANCEL: Duration = Duration::from_secs(1);
 
 /// A venue's view of the orders its account rests at startup.
-pub(crate) trait RestingAtStartup {
+pub trait RestingAtStartup {
     /// What the venue needs to cancel one order, printed in the startup log.
     type Order: Debug;
 
@@ -47,7 +47,7 @@ pub(crate) trait RestingAtStartup {
 
 /// Cancel everything the account rests in the strategy's market and confirm
 /// none is left, or refuse to start. Returns how many cancels were sent.
-pub(crate) fn cancel_resting_at_startup<V: RestingAtStartup>(
+pub fn cancel_resting_at_startup<V: RestingAtStartup>(
     venue: &mut V,
     venue_name: &str,
 ) -> Result<usize, ExecutionError> {
@@ -87,7 +87,7 @@ fn cancel_and_confirm<V: RestingAtStartup>(
             .cancel(&orders)
             .map_err(|error| left_resting(venue_name, moment, &orders, error.message()))?;
         cancelled += orders.len();
-        std::thread::sleep(settle);
+        algo_mm_core::clock::sleep(settle);
     }
     let left = venue.resting_orders()?;
     if left.is_empty() {

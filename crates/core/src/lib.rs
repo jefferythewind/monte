@@ -1,4 +1,5 @@
 pub mod build_info;
+pub mod clock;
 pub mod fees;
 pub mod strategy_subjects;
 pub mod venue_capabilities;
@@ -216,6 +217,9 @@ pub struct ResponseLifecycleTimestamps {
 }
 
 pub fn wall_timestamp_ns() -> Timestamp {
+    if let Some(now_ns) = clock::simulated_now_ns() {
+        return now_ns;
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("system clock is before Unix epoch")

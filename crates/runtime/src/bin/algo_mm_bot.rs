@@ -1,4 +1,5 @@
 use algo_mm_config::{RuntimeConfig, VenueConfig};
+use algo_mm_core::clock::instant_now;
 use algo_mm_core::{ActionLifecycleTimestamps, InstrumentId, InternalOrderId, VenueOrderId};
 use algo_mm_engine::{
     ClockTick, EventLoopClockConfig, EventLoopHandler, MarketDataEngine, MarketDataPacket,
@@ -49,8 +50,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[path = "algo_mm_bot/envelope_timing.rs"]
 mod envelope_timing;
@@ -830,11 +830,7 @@ fn earliest_ns(times: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
 }
 
 fn now_timestamp_ns() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos()
-        .min(u128::from(u64::MAX)) as u64
+    algo_mm_core::wall_timestamp_ns()
 }
 
 fn action_lifecycle_from_envelope(
@@ -925,11 +921,13 @@ fn publish_status_snapshot(
     last_status_publish: &mut Option<Instant>,
 ) {
     comms.telemetry.publish(snapshot);
-    *last_status_publish = Some(Instant::now());
+    *last_status_publish = Some(instant_now());
 }
 
 fn status_publish_due(last_status_publish: Option<Instant>) -> bool {
-    last_status_publish.is_none_or(|instant| instant.elapsed() >= STRATEGY_STATUS_INTERVAL)
+    last_status_publish.is_none_or(|instant| {
+        instant_now().saturating_duration_since(instant) >= STRATEGY_STATUS_INTERVAL
+    })
 }
 
 fn market_cycles_change_order_state(cycles: &[StrategyEngineCycle]) -> bool {

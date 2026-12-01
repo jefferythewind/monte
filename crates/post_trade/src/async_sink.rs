@@ -56,6 +56,16 @@ where
         })
     }
 
+    /// Drops and counts every record, with no writer thread.
+    pub fn disconnected() -> Self {
+        Self {
+            sender: None,
+            worker: None,
+            counters: Arc::default(),
+            _sink: std::marker::PhantomData,
+        }
+    }
+
     pub fn metrics(&self) -> AsyncPostTradeMetrics {
         AsyncPostTradeMetrics {
             enqueued: self.counters.enqueued.load(Ordering::Relaxed),

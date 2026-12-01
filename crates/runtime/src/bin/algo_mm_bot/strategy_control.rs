@@ -161,6 +161,13 @@ impl StrategyComms {
             },
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn control_sender(&mut self) -> SyncSender<PendingControlCommand> {
+        let (control_tx, control_rx) = mpsc::sync_channel(CONTROL_QUEUE_CAPACITY);
+        self.control_rx = control_rx;
+        control_tx
+    }
 }
 
 impl StrategyTelemetryHandle {
