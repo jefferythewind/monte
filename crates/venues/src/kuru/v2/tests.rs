@@ -1175,12 +1175,15 @@ fn a_relayed_quote_is_a_signed_intent_answered_from_its_receipt() {
                 "status": "0x1",
                 "blockNumber": "0x10",
                 "effectiveGasPrice": "0x64",
-                "logs": [{
-                    "address": MARKET,
-                    "topics": [log.topic0],
-                    "data": hex_data(&log.data),
-                    "logIndex": "0x1",
-                }],
+                "logs": [
+                    wallet_log(1, LOST_LAST_NONCE + 1, &["rests"]),
+                    {
+                        "address": MARKET,
+                        "topics": [log.topic0],
+                        "data": hex_data(&log.data),
+                        "logIndex": "0x1",
+                    },
+                ],
             }}),
         ),
         (
@@ -1193,7 +1196,7 @@ fn a_relayed_quote_is_a_signed_intent_answered_from_its_receipt() {
         .with_chain_id(143)
         .with_fees(100, 2);
     let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
-    tx_client.kuru2_relays = vec![Kuru2Relay::for_test(relay_url, 3, 0)];
+    tx_client.kuru2_relays = vec![Kuru2Relay::for_test(relay_url, 3, LOST_LAST_NONCE)];
     let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
 
     client
@@ -1228,8 +1231,8 @@ fn a_relayed_quote_is_a_signed_intent_answered_from_its_receipt() {
 }
 
 /// Two quotes sent through Kuru Relay by `relays`, with the receipt poller
-/// answering `rpc` (receipts with no logs: each quote is rejected as having
-/// no result). Returns when Relay has had both sends and both are answered,
+/// answering `rpc` (receipts with only wallet logs: each quote is rejected
+/// as having no result). Returns when Relay has had both sends and both are answered,
 /// with the time between the two sends.
 fn two_relayed_quotes(
     relays: impl FnOnce(String) -> Vec<Kuru2Relay>,
@@ -1270,11 +1273,37 @@ fn two_relayed_quotes(
     received[1].at - received[0].at
 }
 
-fn empty_receipt() -> serde_json::Value {
-    serde_json::json!({"result": {"transactionHash": "0xa1", "status": "0x1", "blockNumber": "0x10", "logs": []}})
+/// A successful receipt with `logs` and no market records.
+fn receipt_with(logs: Vec<serde_json::Value>) -> serde_json::Value {
+    serde_json::json!({"result": {"transactionHash": "0xa1", "status": "0x1", "blockNumber": "0x10", "logs": logs}})
 }
 
-fn receipt_script(pending_polls: usize) -> Vec<(&'static str, serde_json::Value)> {
+/// The log the trading wallet of key `key` writes when it runs intent
+/// `nonce` for the orders `ids`, as a receipt's JSON log.
+fn wallet_log(key: u8, nonce: u64, ids: &[&str]) -> serde_json::Value {
+    let wallet = crate::evm::signer::EvmLocalSigner::from_private_key_hex(&format!("{key:064x}"))
+        .unwrap()
+        .address_hex();
+    let ids: Vec<InternalOrderId> = ids.iter().map(|id| InternalOrderId::from(*id)).collect();
+    let ids: Vec<&InternalOrderId> = ids.iter().collect();
+    serde_json::json!({
+        "address": wallet,
+        "topics": [super::lost_intent::WALLET_INTENT_RAN_TOPIC0],
+        "data": format!(
+            "0x{}{}{nonce:064x}",
+            "00".repeat(32),
+            hex::encode(client_order_id_word(&ids)),
+        ),
+        "logIndex": "0x0",
+    })
+}
+
+/// Receipt polls for two quotes: `pending_polls` with no receipt yet, then
+/// two receipts that each carry `wallet_logs`.
+fn receipt_script(
+    pending_polls: usize,
+    wallet_logs: Vec<serde_json::Value>,
+) -> Vec<(&'static str, serde_json::Value)> {
     let mut script = vec![
         (
             "eth_getTransactionReceipt",
@@ -1283,7 +1312,10 @@ fn receipt_script(pending_polls: usize) -> Vec<(&'static str, serde_json::Value)
         pending_polls
     ];
     for _ in 0..2 {
-        script.push(("eth_getTransactionReceipt", empty_receipt()));
+        script.push((
+            "eth_getTransactionReceipt",
+            receipt_with(wallet_logs.clone()),
+        ));
         script.push((
             "eth_getBlockByNumber",
             serde_json::json!({"result": {"timestamp": "0x1"}}),
@@ -1297,24 +1329,39 @@ fn receipt_script(pending_polls: usize) -> Vec<(&'static str, serde_json::Value)
 #[test]
 fn one_key_keeps_one_intent_in_flight() {
     let gap = two_relayed_quotes(
-        |url| vec![Kuru2Relay::for_test_key(url, 1, 3, 0, true)],
-        receipt_script(4),
+        |url| vec![Kuru2Relay::for_test_key(url, 1, 3, LOST_LAST_NONCE, true)],
+        receipt_script(
+            4,
+            vec![
+                wallet_log(1, LOST_LAST_NONCE + 1, &["first"]),
+                wallet_log(1, LOST_LAST_NONCE + 2, &["second"]),
+            ],
+        ),
     );
     assert!(gap >= std::time::Duration::from_millis(150), "{gap:?}");
 }
 
 /// Two keys: the second quote goes out on the other key at once, while the
-/// first is still unconfirmed for a second or so.
+/// first is still unconfirmed for a second or so. Either key can take either
+/// quote, so each receipt carries every log the two could write.
 #[test]
 fn two_keys_keep_two_intents_in_flight() {
     let gap = two_relayed_quotes(
         |url| {
             vec![
-                Kuru2Relay::for_test_key(url.clone(), 1, 3, 0, true),
-                Kuru2Relay::for_test_key(url, 2, 3, 0, true),
+                Kuru2Relay::for_test_key(url.clone(), 1, 3, LOST_LAST_NONCE, true),
+                Kuru2Relay::for_test_key(url, 2, 3, LOST_LAST_NONCE, true),
             ]
         },
-        receipt_script(40),
+        receipt_script(
+            40,
+            [1, 2]
+                .into_iter()
+                .flat_map(|key| {
+                    ["first", "second"].map(|id| wallet_log(key, LOST_LAST_NONCE + 1, &[id]))
+                })
+                .collect(),
+        ),
     );
     assert!(gap < std::time::Duration::from_millis(500), "{gap:?}");
 }
@@ -1552,7 +1599,15 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
         broadcast(&format!("0x{}", "b1".repeat(32))),
     ]);
     let mut rpc = slot_reads(Some((0, 900)));
-    rpc.push(("eth_getTransactionReceipt", empty_receipt()));
+    // The sweep's cancel is the intent after the lost one.
+    rpc.push((
+        "eth_getTransactionReceipt",
+        receipt_with(vec![wallet_log(
+            1,
+            LOST_LAST_NONCE + 2,
+            &["shutdown-cancel"],
+        )]),
+    ));
     rpc.push((
         "eth_getBlockByNumber",
         json!({"result": {"timestamp": "0x1"}}),
@@ -1570,7 +1625,7 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
         .with_fees(100, 2);
     let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
     tx_client.kuru2_relays = vec![
-        Kuru2Relay::for_test_key(relay_url, 1, 3, 0, true)
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
             .with_deadline(Duration::ZERO)
             .with_rpc(lost_rpc_url),
     ];
@@ -1800,7 +1855,7 @@ fn a_lost_relay_reply_whose_intent_ran_is_answered_from_its_receipt() {
 
     let nonce = LOST_LAST_NONCE + 1;
     let tx_hash = format!("0x{}", "fe".repeat(32));
-    let wallet_log = json!({
+    let logged = json!({
         "topics": ["0xb297136c1c3bba76101123d6e6d6fcb9e67b1a074c9d04a9e8079c12d0d715b1"],
         "data": format!(
             "0x{}{}{nonce:064x}",
@@ -1823,19 +1878,22 @@ fn a_lost_relay_reply_whose_intent_ran_is_answered_from_its_receipt() {
     let (events, health, context, _) = quote_with_lost_relay_reply(vec![
         finalized_past_deadline(),
         ("eth_call", last_seen_nonce(nonce)),
-        ("eth_getLogs", json!({"result": [wallet_log]})),
+        ("eth_getLogs", json!({"result": [logged]})),
         (
             "eth_getTransactionReceipt",
             json!({"result": {
                 "transactionHash": tx_hash,
                 "status": "0x1",
                 "blockNumber": "0x1f0",
-                "logs": [{
-                    "address": MARKET,
-                    "topics": [book.topic0],
-                    "data": hex_data(&book.data),
-                    "logIndex": "0x1",
-                }],
+                "logs": [
+                    wallet_log(1, nonce, &["lost"]),
+                    {
+                        "address": MARKET,
+                        "topics": [book.topic0],
+                        "data": hex_data(&book.data),
+                        "logIndex": "0x1",
+                    },
+                ],
             }}),
         ),
         (
@@ -1872,4 +1930,338 @@ fn a_lost_relay_reply_that_the_chain_cannot_settle_is_fatal() {
     let error = health.unwrap_err().to_string();
     assert!(error.contains("TRANSPORT"), "{error}");
     assert!(error.contains("could not tell whether it ran"), "{error}");
+}
+
+/// `log` as a receipt's JSON log.
+fn json_log(log: &KuruTransactionLog) -> serde_json::Value {
+    serde_json::json!({
+        "address": log.address,
+        "topics": [log.topic0],
+        "data": format!("0x{}", hex::encode(&log.data)),
+        "logIndex": log.log_index,
+    })
+}
+
+/// A successful receipt of `tx_hash` with `logs`, and the read of its
+/// block's time.
+fn receipt_reads(
+    tx_hash: &str,
+    logs: Vec<serde_json::Value>,
+) -> [(&'static str, serde_json::Value); 2] {
+    use serde_json::json;
+    [
+        (
+            "eth_getTransactionReceipt",
+            json!({"result": {
+                "transactionHash": tx_hash,
+                "status": "0x1",
+                "blockNumber": "0x1f0",
+                "logs": logs,
+            }}),
+        ),
+        (
+            "eth_getBlockByNumber",
+            json!({"result": {"timestamp": "0x1"}}),
+        ),
+    ]
+}
+
+/// Another account's order resting in the market, as operation 0 of a
+/// transaction that is not ours.
+fn foreign_resting_log() -> serde_json::Value {
+    json_log(&book_log(&[Book {
+        user: ACCOUNT + 1,
+        slot: 0,
+        live: true,
+        is_buy: true,
+        outcome: 2,
+        price: 2_060_000,
+        size: 1000 * MON,
+        order_id: 777,
+        op: 0,
+    }]))
+}
+
+/// A quote whose Relay reply names `named`, with `rpc` answering both the
+/// receipt poller and the worker's chain reads. Returns the client's answers
+/// and its health once they arrive.
+fn quote_with_relay_naming(
+    named: &str,
+    rpc: Vec<(&'static str, serde_json::Value)>,
+) -> (
+    Vec<KuruOrderEvent>,
+    Result<(), KuruClientError>,
+    Arc<Kuru2Context>,
+) {
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+
+    let (relay_url, relay_server) = mock_relay(vec![broadcast(named)]);
+    let (rpc_url, rpc_server) = mock_rpc(rpc);
+    let context = context(&[]);
+    let config = KuruRpcTransactionClientConfig::new(rpc_url.clone(), format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
+    // A deadline of now: settling waits only the block-time margin.
+    tx_client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+            .with_deadline(Duration::ZERO)
+            .with_rpc(rpc_url),
+    ];
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
+
+    client
+        .submit_limit(limit("quote", Side::Buy, 0.0206, 1000.0))
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let mut events = Vec::new();
+    let health = loop {
+        events.extend(client.poll_events());
+        let health = client.check_health();
+        if !events.is_empty() || health.is_err() {
+            break health;
+        }
+        assert!(std::time::Instant::now() < deadline, "no answer");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    relay_server.join().unwrap();
+    rpc_server.join().unwrap();
+    (events, health, context)
+}
+
+/// The wallet logs only an intent it runs, by its key, nonce, and
+/// `clientOrderId`; a log differing in any of them is another intent's.
+#[test]
+fn a_receipt_shows_an_intent_run_only_by_its_wallet_log() {
+    use super::relay::tests::WALLET;
+
+    let intent = SentIntent {
+        wallet: WALLET.to_owned(),
+        header: intent::IntentHeader {
+            account_id: ACCOUNT,
+            market: [0; 20],
+            auth_nonce: 3,
+            nonce: 41,
+            deadline: 0,
+            client_order_id: client_order_id_word(&[&InternalOrderId::from("quote")]),
+        },
+    };
+    let log = |key: u8, nonce: u64, id: &str| {
+        let json = wallet_log(key, nonce, &[id]);
+        KuruTransactionLog {
+            address: json["address"].as_str().unwrap().to_owned(),
+            topic0: json["topics"][0].as_str().unwrap().to_owned(),
+            data: decode_hex_data(json["data"].as_str().unwrap()).unwrap(),
+            log_index: None,
+        }
+    };
+    let ran = |logs: Vec<KuruTransactionLog>| ran_in(&receipt(true, logs), &intent);
+
+    assert!(ran(vec![resting_buy_log(300), log(1, 41, "quote")]));
+    assert!(!ran(vec![resting_buy_log(300)]));
+    assert!(!ran(vec![log(2, 41, "quote")]));
+    assert!(!ran(vec![log(1, 42, "quote")]));
+    assert!(!ran(vec![log(1, 41, "other")]));
+    let mut other_event = log(1, 41, "quote");
+    other_event.topic0 = receipt::RELAYED_INTENT_SUCCEEDED_TOPIC0.to_owned();
+    assert!(!ran(vec![other_event]));
+}
+
+/// Relay names a transaction that did not run the intent, here another
+/// account's order resting in the market. Its records are not read as the
+/// quote's: once the intent has expired, the chain shows the transaction
+/// that ran it, and that one answers the quote.
+#[test]
+fn a_relay_transaction_that_did_not_run_the_intent_is_settled_from_the_chain() {
+    use serde_json::json;
+
+    let named = format!("0x{}", "d1".repeat(32));
+    let ran = format!("0x{}", "d2".repeat(32));
+    let nonce = LOST_LAST_NONCE + 1;
+    let logged = json!({
+        "data": wallet_log(1, nonce, &["quote"])["data"],
+        "transactionHash": ran,
+    });
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![foreign_resting_log()]).into();
+    rpc.extend([
+        finalized_past_deadline(),
+        ("eth_call", last_seen_nonce(nonce)),
+        ("eth_getLogs", json!({"result": [logged]})),
+    ]);
+    rpc.extend(receipt_reads(
+        &ran,
+        vec![
+            wallet_log(1, nonce, &["quote"]),
+            json_log(&resting_buy_log(300)),
+        ],
+    ));
+
+    let (events, health, context) = quote_with_relay_naming(&named, rpc);
+
+    health.unwrap();
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Accepted { internal_order_id, venue_order_id, transaction_hash, .. }]
+            if internal_order_id.as_str() == "quote"
+                && venue_order_id.as_str() == "300"
+                && transaction_hash.as_deref() == Some(ran.as_str())
+    ));
+    assert_eq!(context.slots().order_in(0), Some(300));
+}
+
+/// Relay names a transaction that succeeded without running the intent, and
+/// the intent never ran: Relay misreported it, so the strategy stops rather
+/// than answer the quote from that transaction.
+#[test]
+fn a_relay_transaction_that_succeeded_without_the_intent_is_fatal() {
+    let named = format!("0x{}", "d3".repeat(32));
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![foreign_resting_log()]).into();
+    rpc.extend([
+        finalized_past_deadline(),
+        ("eth_call", last_seen_nonce(LOST_LAST_NONCE)),
+    ]);
+
+    let (events, health, _) = quote_with_relay_naming(&named, rpc);
+
+    assert!(events.is_empty(), "{events:?}");
+    let error = health.unwrap_err().to_string();
+    assert!(error.contains(&named), "{error}");
+    assert!(
+        error.contains("succeeded, and the intent expired without running"),
+        "{error}"
+    );
+}
+
+/// An intent Relay's wrapper caught leaves no wallet log, since it rolled
+/// back. Once it has expired unrun, the failure stands, and the quote is
+/// rejected with its reason from the same receipt.
+#[test]
+fn a_relayed_failure_stands_once_the_intent_has_expired_unrun() {
+    let named = format!("0x{}", "d4".repeat(32));
+    let failure = json_log(&relayed_failure_log(&function_selector(
+        "InsufficientBalance()",
+    )));
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![failure.clone()]).into();
+    rpc.extend([
+        finalized_past_deadline(),
+        ("eth_call", last_seen_nonce(LOST_LAST_NONCE)),
+    ]);
+    rpc.extend(receipt_reads(&named, vec![failure]));
+
+    let (events, health, context) = quote_with_relay_naming(&named, rpc);
+
+    health.unwrap();
+    assert!(matches!(
+        &events[..],
+        [KuruOrderEvent::Rejected { internal_order_id, reason, .. }]
+            if internal_order_id.as_str() == "quote"
+                && reason.message() == "intent failed: InsufficientBalance()"
+    ));
+    assert_eq!(context.free_slots(), usize::from(slots::MAX_SLOTS));
+}
+
+/// A startup or shutdown cancel whose transaction shows neither its intent
+/// run nor a failure is not answered by it: the call fails.
+#[test]
+fn a_relayed_startup_cancel_in_a_transaction_without_its_intent_fails() {
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+
+    let tx_hash = format!("0x{}", "c2".repeat(32));
+    let (relay_url, relay_server) = mock_relay(vec![broadcast(&tx_hash)]);
+    let (rpc_url, rpc_server) =
+        mock_rpc(receipt_reads(&tx_hash, vec![foreign_resting_log()]).into());
+    let config = KuruRpcTransactionClientConfig::new(rpc_url, format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut client = KuruRpcTransactionClient::try_new(config).unwrap();
+    client.kuru2_relays = vec![Kuru2Relay::for_test_key(
+        relay_url,
+        1,
+        3,
+        LOST_LAST_NONCE,
+        true,
+    )];
+
+    let error = client
+        .relay_startup_call(
+            &WalletIntent::Replace { ops: vec![[0; 32]] },
+            [1; 32],
+            "startup cancel",
+        )
+        .unwrap_err();
+
+    assert_eq!(
+        error.message(),
+        format!(
+            "startup cancel {tx_hash} does not show intent nonce {} run",
+            LOST_LAST_NONCE + 1
+        )
+    );
+    rpc_server.join().unwrap();
+    relay_server.join().unwrap();
+}
+
+/// One transaction answers one call. A hash already polled for one call
+/// cannot answer another too: that is fatal, and the first call is still
+/// polled.
+#[test]
+fn a_transaction_already_polled_for_another_call_is_fatal() {
+    let context = context(&[]);
+    let params = params(&context);
+    let (event_tx, _event_rx) = live_wake::channel();
+    let (action_timing_tx, _action_timing_rx) = live_wake::channel();
+    let (fatal_tx, fatal_rx) = live_wake::channel();
+    let tracker = SubmittedTracker {
+        params: &params,
+        event_tx: &event_tx,
+        action_timing_tx: &action_timing_tx,
+        fatal_tx: &fatal_tx,
+    };
+    let submitted = |id: &str| {
+        let (settled_tx, settled_rx) = std::sync::mpsc::channel();
+        let submitted = SubmittedKuruTransaction {
+            tx_hash: format!("0x{}", "e1".repeat(32)),
+            pending: PendingKuruTransaction {
+                internal_order_id: InternalOrderId::from(id),
+                action: KuruOnchainAction::SubmitLimit,
+                side: Some(Side::Buy),
+                batch: Vec::new(),
+                kuru2: None,
+            },
+            action_timing: ActionLifecycleTimestamps::default(),
+            gas_limit: 0,
+            settled: SettleSignal(Some(settled_tx)),
+            never_ran: None,
+            nonce: None,
+            intent: None,
+            timed: false,
+        };
+        (submitted, settled_rx)
+    };
+    let mut pending_by_hash = BTreeMap::new();
+    let mut pending_hashes = VecDeque::new();
+
+    let (first, first_settled) = submitted("first");
+    tracker.track(first, &mut pending_by_hash, &mut pending_hashes);
+    let (second, second_settled) = submitted("second");
+    tracker.track(second, &mut pending_by_hash, &mut pending_hashes);
+
+    let error = fatal_rx.try_recv().unwrap().to_string();
+    assert!(error.contains("already polled for another call"), "{error}");
+    assert!(error.contains("second"), "{error}");
+    assert_eq!(second_settled.try_recv(), Ok(Settled::Answered));
+    assert!(first_settled.try_recv().is_err());
+    assert_eq!(pending_hashes.len(), 1);
+    assert_eq!(
+        pending_by_hash
+            .values()
+            .next()
+            .unwrap()
+            .pending
+            .internal_order_id
+            .as_str(),
+        "first"
+    );
 }

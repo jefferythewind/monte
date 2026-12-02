@@ -160,6 +160,31 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 
 ## Reading Receipts
 
+- **A receipt answers a call only if it shows the intent run.** Relay names
+  the transaction (`txHash`, or the `candidateTxHash` of
+  `BROADCAST_RESULT_UNKNOWN`), and nothing in its reply ties it to the
+  intent. The trading wallet logs each intent it runs, with
+  `(market, clientOrderId, nonce)` as data (topic `0xb297136c…`, from the
+  trading key's address). A receipt with that log for the intent's nonce and
+  `clientOrderId` is read as below. Any other receipt answers nothing, and
+  the key's worker settles the call from the chain as for a
+  [lost reply](#lost-replies), once the intent has expired:
+  - The intent ran in another transaction: that one's receipt answers the
+    call.
+  - It never ran, and the named transaction reverted or Relay's wrapper
+    caught an intent in it: the failure stands, and that receipt answers the
+    call (below).
+  - It never ran, and the named transaction succeeded: Relay misreported the
+    transaction. That is fatal.
+  - A failing intent rolls its wallet log back with it, so every failure
+    takes this path. Its rejects arrive once the intent has expired, usually
+    about 12 s after the send, and the key sends nothing meanwhile. Until
+    then the signed intent could still land, so a failure is not final
+    sooner.
+- Relay's transaction hashes must be `0x` and 32 bytes of hex. Any other
+  hash names no transaction: a `BROADCAST` reply with one, or an unknown
+  result whose candidate is one, is a lost reply. A hash already polled for
+  another call is fatal, since one transaction answers one call.
 - The market tags each op's terminal result with its op index in the
   `BookUpdatesPacked` or `TradesPacked` record (see Kuru's
   [OrderBook indexing](https://docs.kuru.io/indexing/order-book.md)).
@@ -203,13 +228,15 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | Relay refuses with `RATE_LIMITED` or another retryable code | Resends the same signed intent under a new request ID, up to 3 times, within its deadline |
 | The connection to Relay could not be set up (`CONNECT`: TCP or TLS failed, so Relay saw nothing) | Resends the same signed intent under a new request ID after 100 ms, up to 3 times, within its deadline |
 | Relay says the token is invalid | Logs in again once and resends |
-| Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction |
+| Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction; as a lost reply without a well-formed candidate |
 | No reply after the request may have been sent (`TRANSPORT`: timeout, dropped connection, unreadable reply; or a non-JSON error, `HTTP_ERROR`) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
 | Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
 | No receipt within 30 s | Fatal; the key's worker moves on |
+| A receipt that does not show the intent run | Settled from the chain once the intent has expired ([Reading Receipts](#reading-receipts)); fatal if the named transaction succeeded without it |
+| A transaction hash already polled for another call | Fatal |
 | A receipt with more than one wrapper outcome event | Fatal; no events from it |
 | `StaleAuthorizationEpoch`, reverted or caught by Relay's wrapper | Fatal with a restart message |
-| Any other intent failure caught by Relay's wrapper | Every leg rejected with `intent failed: <error>` |
+| Any other intent failure caught by Relay's wrapper | Every leg rejected with `intent failed: <error>`, once the intent has expired unrun |
 
 ## Lost Replies
 
@@ -261,7 +288,9 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   3. Cancel every occupied slot with the first key and read the slots again,
      as startup does (up to three rounds). Logs read `resting at shutdown`.
      A cancel Relay's wrapper caught fails the sweep (and startup) with its
-     reason, such as `shutdown cancel 0x…: intent failed: <error>`.
+     reason, such as `shutdown cancel 0x…: intent failed: <error>`. So does
+     a transaction that shows neither the cancel's intent run nor a failure
+     (`does not show intent nonce N run`).
 - The wait is at most `KURU_RELAY_DEADLINE_SECS` (10 s) past the last
   signature, and usually less, since the shutdown cancels take time too.
 - A process killed without a graceful shutdown skips the sweep; the next

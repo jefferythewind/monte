@@ -155,6 +155,8 @@ impl KuruSendOutcomes {
                 settled: SettleSignal::default(),
                 never_ran: None,
                 nonce: Some(nonce),
+                intent: None,
+                timed: false,
             })
             .is_err()
         {

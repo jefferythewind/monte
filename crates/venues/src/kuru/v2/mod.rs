@@ -31,9 +31,13 @@ mod startup;
 mod wallet;
 
 pub(super) use intent::WalletIntent;
+pub(super) use lost_intent::ran_in;
 pub use receipt::fill_id;
-pub(super) use receipt::{bundled_intents, events_for_never_ran, events_from_receipt};
+pub(super) use receipt::{
+    bundled_intents, events_for_never_ran, events_from_receipt, relayed_intent_failure,
+};
 pub(crate) use relay_send::Kuru2Relay;
+pub(super) use relay_send::SentIntent;
 pub(super) use relay_send::spawn as spawn_relay_sender;
 pub(super) use shutdown::Kuru2Sweep;
 pub use startup::{

@@ -710,6 +710,12 @@ struct SubmittedKuruTransaction {
     never_ran: Option<String>,
     /// A direct send's sender and nonce; `None` through Relay.
     nonce: Option<SentNonce>,
+    /// A Relay send's intent: its receipt answers the call only if it shows
+    /// the intent run. `None` for a direct send, and for a transaction the
+    /// chain already showed to be the call's answer.
+    intent: Option<v2::SentIntent>,
+    /// Its action timing is already sent, as for a call tracked again.
+    timed: bool,
 }
 
 /// Which account nonce a direct send used, so the poller can tell whether it
@@ -732,6 +738,7 @@ struct PendingSubmittedKuruTransaction {
     nonce: Option<SentNonce>,
     gas_limit: u64,
     settled: SettleSignal,
+    intent: Option<v2::SentIntent>,
 }
 
 impl PendingSubmittedKuruTransaction {
@@ -740,26 +747,46 @@ impl PendingSubmittedKuruTransaction {
         Self {
             pending: submitted.pending,
             action_timing: submitted.action_timing,
-            action_timing_sent: false,
+            action_timing_sent: submitted.timed,
             poll_deadline: now + KURU_RECEIPT_POLL_TIMEOUT,
             last_deadline: now + KURU_RECEIPT_POLL_TIMEOUT + KURU_RECEIPT_UNUSED_NONCE_TIMEOUT,
             nonce: submitted.nonce,
             gas_limit: submitted.gas_limit,
             settled: submitted.settled,
+            intent: submitted.intent,
         }
     }
 }
 
-/// Told when the receipt poller is done with a transaction: its receipt was
-/// read, or it gave up. A KURU2 Relay worker waits on it before its key sends
-/// again, since that key's next intent must not land first.
+/// Told when the receipt poller is done with a transaction. A KURU2 Relay
+/// worker waits on it before its key sends again, since that key's next
+/// intent must not land first.
 #[derive(Clone, Debug, Default)]
-struct SettleSignal(Option<mpsc::Sender<()>>);
+struct SettleSignal(Option<mpsc::Sender<Settled>>);
+
+/// How the receipt poller finished with a transaction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Settled {
+    /// It answered the call from the receipt, or gave up on it.
+    Answered,
+    /// The receipt of `tx_hash`, which Relay named, does not show the call's
+    /// intent run, so it answered nothing. `failed`: the transaction
+    /// reverted, or Relay's wrapper caught an intent in it.
+    NotRun { tx_hash: String, failed: bool },
+}
 
 impl SettleSignal {
     fn notify(&self) {
+        self.send(Settled::Answered);
+    }
+
+    fn not_run(&self, tx_hash: String, failed: bool) {
+        self.send(Settled::NotRun { tx_hash, failed });
+    }
+
+    fn send(&self, settled: Settled) {
         if let Some(sender) = &self.0 {
-            let _ = sender.send(());
+            let _ = sender.send(settled);
         }
     }
 }
@@ -1039,6 +1066,7 @@ fn run_kuru_receipt_worker(
         params: &params,
         event_tx: &event_tx,
         action_timing_tx: &action_timing_tx,
+        fatal_tx: &fatal_tx,
     };
     loop {
         drain_submitted_kuru_transactions(
@@ -1090,6 +1118,22 @@ fn run_kuru_receipt_worker(
             match client.transaction_receipt(&tx_hash, receipt_poll_start_ts) {
                 Ok(Some(receipt)) => {
                     if let Some(pending) = pending_by_hash.remove(&tx_hash) {
+                        // Relay names the transaction; only the wallet's log
+                        // of the intent ties it to this call. Without it, the
+                        // Relay worker settles the call from the chain.
+                        if let Some(intent) = &pending.intent
+                            && !v2::ran_in(&receipt, intent)
+                        {
+                            eprintln!(
+                                "KURU2 receipt {tx_hash} does not show intent nonce {} run; \
+                                 settling it from the chain",
+                                intent.header.nonce
+                            );
+                            let failed =
+                                !receipt.success || v2::relayed_intent_failure(&receipt).is_some();
+                            pending.settled.not_run(tx_hash, failed);
+                            continue;
+                        }
                         client
                             .gas_spent
                             .charge(pending.gas_limit, receipt.effective_gas_price.as_deref());
@@ -1208,6 +1252,7 @@ struct SubmittedTracker<'a> {
     params: &'a KuruOrderBookParams,
     event_tx: &'a WakingSender<TimedKuruOrderEvent>,
     action_timing_tx: &'a WakingSender<TimedActionLifecycle>,
+    fatal_tx: &'a WakingSender<KuruClientError>,
 }
 
 impl SubmittedTracker<'_> {
@@ -1220,6 +1265,16 @@ impl SubmittedTracker<'_> {
         pending_hashes: &mut VecDeque<String>,
     ) {
         let Some(reason) = &submitted.never_ran else {
+            // One transaction answers one call: a hash already polled for
+            // another cannot answer this one too.
+            if pending_by_hash.contains_key(&submitted.tx_hash) {
+                let _ = self.fatal_tx.send(KuruClientError::new(format!(
+                    "Kuru transaction {} for {} is already polled for another call",
+                    submitted.tx_hash, submitted.pending.internal_order_id
+                )));
+                submitted.settled.notify();
+                return;
+            }
             pending_hashes.push_back(submitted.tx_hash.clone());
             pending_by_hash.insert(
                 submitted.tx_hash.clone(),
@@ -1227,7 +1282,8 @@ impl SubmittedTracker<'_> {
             );
             return;
         };
-        for internal_order_id in submitted.pending.internal_order_ids() {
+        let timings = (!submitted.timed).then(|| submitted.pending.internal_order_ids());
+        for internal_order_id in timings.into_iter().flatten() {
             let _ = self.action_timing_tx.send(TimedActionLifecycle::new(
                 internal_order_id,
                 submitted.action_timing,
@@ -2105,6 +2161,7 @@ mod tests {
             nonce: None,
             gas_limit: 0,
             settled: SettleSignal::default(),
+            intent: None,
         }
     }
 

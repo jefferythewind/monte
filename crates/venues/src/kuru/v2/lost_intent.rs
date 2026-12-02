@@ -26,6 +26,7 @@
 //! sweep cleans up.
 
 use super::intent::IntentHeader;
+use super::relay_send::SentIntent;
 use super::shutdown::BLOCK_TIME_MARGIN;
 use super::*;
 use crate::evm::abi::function_selector;
@@ -36,7 +37,7 @@ use serde_json::Value;
 /// `(market, clientOrderId, nonce)` as data. Read from mainnet receipts
 /// (e.g. `0x8a276bc9…` from wallet `0xa25a1d29…`); the event is not in the
 /// ABI this crate carries.
-const WALLET_INTENT_RAN_TOPIC0: &str =
+pub(super) const WALLET_INTENT_RAN_TOPIC0: &str =
     "0xb297136c1c3bba76101123d6e6d6fcb9e67b1a074c9d04a9e8079c12d0d715b1";
 
 /// Blocks per `eth_getLogs` call, and how many calls back from the anchor
@@ -158,10 +159,28 @@ fn finalized_block_past(
 /// The transaction of `log`, if it is the wallet's log of `header`'s intent.
 fn intent_log_tx(log: &Value, header: &IntentHeader) -> Option<String> {
     let data = decode_hex_data(log["data"].as_str()?).ok()?;
-    let ours = data.get(32..64)? == header.client_order_id.as_slice()
-        && data.get(64..96).and_then(word_to_u128)? == u128::from(header.nonce);
-    ours.then(|| log["transactionHash"].as_str().map(str::to_owned))
+    names_intent(&data, header)
+        .then(|| log["transactionHash"].as_str().map(str::to_owned))
         .flatten()
+}
+
+/// Whether a wallet log's `(market, clientOrderId, nonce)` data names
+/// `header`'s intent.
+fn names_intent(data: &[u8], header: &IntentHeader) -> bool {
+    data.get(32..64) == Some(header.client_order_id.as_slice())
+        && data.get(64..96).and_then(word_to_u128) == Some(u128::from(header.nonce))
+}
+
+/// Whether `receipt`'s transaction ran `intent`: its wallet logged the
+/// intent's nonce and `clientOrderId`. The wallet logs only an intent that
+/// runs, so a transaction in which the intent failed, or which never carried
+/// it, has no such log.
+pub(in crate::kuru) fn ran_in(receipt: &KuruTransactionReceipt, intent: &SentIntent) -> bool {
+    receipt.logs.iter().any(|log| {
+        log.address.eq_ignore_ascii_case(&intent.wallet)
+            && log.topic0.eq_ignore_ascii_case(WALLET_INTENT_RAN_TOPIC0)
+            && names_intent(&log.data, &intent.header)
+    })
 }
 
 #[cfg(test)]

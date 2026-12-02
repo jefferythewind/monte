@@ -265,7 +265,7 @@ impl RelayClient {
             "authorization7702": authorization7702,
         });
         let reply = self.post("/relay", token.as_deref(), &body)?;
-        let tx_hash = reply["txHash"].as_str().map(str::to_owned);
+        let tx_hash = tx_hash(&reply["txHash"]);
         match (reply["status"].as_str(), tx_hash) {
             (Some("BROADCAST"), Some(tx_hash)) => Ok(Submitted::Broadcast { tx_hash }),
             _ => Err(RelayError::transport(format!(
@@ -306,18 +306,22 @@ impl RelayClient {
             http_status: Some(status.as_u16()),
             retryable: value["retryable"].as_bool().unwrap_or(false),
             retry_after: value["retryAfterMs"].as_u64().map(Duration::from_millis),
-            candidate_tx_hash: value["candidateTxHash"].as_str().map(str::to_owned),
+            candidate_tx_hash: tx_hash(&value["candidateTxHash"]),
         })
     }
 }
 
 impl RelayError {
-    /// No answer from Relay itself once the request may have reached it: a
-    /// failure after the connection was set up (`TRANSPORT`), or an error
-    /// without Relay's JSON body (`HTTP_ERROR`, such as a proxy's 502).
-    /// Relay may have broadcast the intent.
+    /// No usable answer from Relay once the request may have reached it: a
+    /// failure after the connection was set up (`TRANSPORT`), an error
+    /// without Relay's JSON body (`HTTP_ERROR`, such as a proxy's 502), or a
+    /// `BROADCAST_RESULT_UNKNOWN` with no well-formed candidate hash. Relay
+    /// may have broadcast the intent.
     pub(crate) fn reply_lost(&self) -> bool {
-        matches!(self.code.as_str(), "TRANSPORT" | "HTTP_ERROR")
+        matches!(
+            self.code.as_str(),
+            "TRANSPORT" | "HTTP_ERROR" | "BROADCAST_RESULT_UNKNOWN"
+        )
     }
 
     /// The candidate transaction of an `UNKNOWN` result: it may have been
@@ -328,6 +332,15 @@ impl RelayError {
             .flatten()
             .map(|tx_hash| Submitted::Unknown { tx_hash })
     }
+}
+
+/// A transaction hash from Relay's reply, if it is one: `0x` and 32 bytes of
+/// hex. Anything else names no transaction to poll.
+fn tx_hash(value: &Value) -> Option<String> {
+    let hash = value.as_str()?;
+    let digits = hash.strip_prefix("0x")?;
+    (digits.len() == 64 && digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| hash.to_owned())
 }
 
 /// `error` and each of its sources, joined by `: `, so a log line shows the
@@ -542,6 +555,11 @@ pub(crate) mod tests {
         ]
     }
 
+    /// A well-formed transaction hash: `byte` repeated 32 times.
+    pub(crate) fn hash(byte: &str) -> String {
+        format!("0x{}", byte.repeat(32))
+    }
+
     pub(crate) fn broadcast(tx_hash: &str) -> (&'static str, u16, Value) {
         (
             "/relay",
@@ -553,16 +571,16 @@ pub(crate) mod tests {
     #[test]
     fn logs_in_scoped_to_the_account_then_submits_with_the_token() {
         let mut script = login_script("2099-01-01T00:00:00Z");
-        script.push(broadcast("0xaa"));
-        script.push(broadcast("0xbb"));
+        script.push(broadcast(&hash("aa")));
+        script.push(broadcast(&hash("bb")));
         let (url, server) = mock_relay(script);
         let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
 
         let first = client.submit("wallet.execute_batch", &json!({})).unwrap();
         let second = client.submit("wallet.execute_batch", &json!({})).unwrap();
 
-        assert_eq!(first.tx_hash(), "0xaa");
-        assert_eq!(second.tx_hash(), "0xbb");
+        assert_eq!(first.tx_hash(), hash("aa"));
+        assert_eq!(second.tx_hash(), hash("bb"));
         let received = server.join().unwrap();
         assert_eq!(received[0].body, json!({"wallet": WALLET}));
         assert_eq!(received[1].body["uid"], "77");
@@ -592,7 +610,7 @@ pub(crate) mod tests {
         let soon = chrono::Utc::now() + chrono::Duration::seconds(30);
         let mut script = login_script(&soon.to_rfc3339());
         script.extend(login_script("2099-01-01T00:00:00Z"));
-        script.push(broadcast("0xaa"));
+        script.push(broadcast(&hash("aa")));
         let (url, server) = mock_relay(script);
         let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
 
@@ -613,7 +631,7 @@ pub(crate) mod tests {
         script.push((
             "/relay",
             503,
-            json!({"requestId": null, "status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "retryAfterMs": null, "candidateTxHash": "0xcc"}),
+            json!({"requestId": null, "status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "retryAfterMs": null, "candidateTxHash": hash("cc")}),
         ));
         let (url, server) = mock_relay(script);
         let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
@@ -632,9 +650,45 @@ pub(crate) mod tests {
         assert_eq!(
             unknown.unknown_broadcast(),
             Some(Submitted::Unknown {
-                tx_hash: "0xcc".into()
+                tx_hash: hash("cc")
             })
         );
+        server.join().unwrap();
+    }
+
+    /// A hash that is not 32 bytes of hex names no transaction. A broadcast
+    /// with one is a reply that tells nothing, as is an unknown result whose
+    /// candidate is one: either way Relay may have sent the intent.
+    #[test]
+    fn a_malformed_transaction_hash_is_a_lost_reply() {
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        for bad in [
+            "0xaa".to_owned(),
+            "aa".repeat(32),
+            format!("0x{}", "zz".repeat(32)),
+        ] {
+            script.push(broadcast(&bad));
+        }
+        script.push((
+            "/relay",
+            503,
+            json!({"requestId": null, "status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "retryAfterMs": null, "candidateTxHash": "0xcc"}),
+        ));
+        let (url, server) = mock_relay(script);
+        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
+
+        for _ in 0..3 {
+            let error = client
+                .submit("wallet.execute_batch", &json!({}))
+                .unwrap_err();
+            assert_eq!(error.code, "TRANSPORT");
+            assert!(error.reply_lost());
+        }
+        let unknown = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert_eq!(unknown.unknown_broadcast(), None);
+        assert!(unknown.reply_lost());
         server.join().unwrap();
     }
 

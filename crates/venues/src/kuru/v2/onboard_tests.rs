@@ -1,4 +1,4 @@
-use super::super::relay::tests::{WALLET, broadcast, login_script, mock_relay};
+use super::super::relay::tests::{WALLET, broadcast, hash, login_script, mock_relay};
 use super::*;
 use crate::evm::hex::parse_address;
 use crate::mock_rpc::mock_rpc;
@@ -114,7 +114,7 @@ fn a_fresh_key_is_delegated_and_granted_in_one_relay_request() {
         ("eth_call", word(5)),
     ]);
     let mut script = login_script("2099-01-01T00:00:00Z");
-    script.push(broadcast("0xaa"));
+    script.push(broadcast(&hash("aa")));
     let (relay_url, relay_server) = mock_relay(script);
     let onboarding =
         Onboarding::new(&rpc_url, Some(relay_url), Some(143), &key(2), &key(1)).unwrap();
@@ -136,7 +136,7 @@ fn a_fresh_key_is_delegated_and_granted_in_one_relay_request() {
     assert_eq!(
         outcome,
         OnboardOutcome {
-            tx_hash: "0xaa".into(),
+            tx_hash: hash("aa"),
             authorization_epoch: 5,
         }
     );
