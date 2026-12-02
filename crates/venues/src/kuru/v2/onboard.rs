@@ -17,7 +17,7 @@
 //! so any strategy already trading this root must restart afterwards. With one
 //! root per strategy that is only the strategy being onboarded.
 
-use super::relay::{RelayClient, base_url, now_ms};
+use super::relay::{Login, RelayClient, base_url, now_ms};
 use super::wallet::{AccountCoreReader, Delegation, Deployment, TRADE_PERMISSION};
 use super::*;
 use crate::evm::abi::{Word, address_word, uint_word};
@@ -176,8 +176,13 @@ impl Onboarding {
             Value::Null
         };
         // Wallet-only login: a scoped one needs the TRADE this grants.
-        let mut relay = RelayClient::new(self.relay_url.clone(), self.trader.clone(), None)
-            .map_err(|error| KuruClientError::new(error.to_string()))?;
+        let mut relay = RelayClient::new(
+            self.relay_url.clone(),
+            self.trader.clone(),
+            plan.account_id,
+            Login::Wallet,
+        )
+        .map_err(|error| KuruClientError::new(error.to_string()))?;
         let submitted = relay
             .submit_with_authorization(
                 "account_core.authorize_account_signer_by_sig",

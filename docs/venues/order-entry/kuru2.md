@@ -4,8 +4,8 @@
   calls on the market contract, resting orders in a per-account set of 62
   slots.
 - **Orders go through Kuru Relay by default** (`order_entry: relay`): a
-  trading key signs each call as an EIP-712 intent, and Relay broadcasts it
-  and pays the gas. `direct` sends the strategy key's own transactions, which
+  trading key signs each call as an EIP-712 intent and sends it on Relay's
+  websocket, and Relay broadcasts it and pays the gas. Only login is REST. `direct` sends the strategy key's own transactions, which
   pay their own gas.
 - **Each strategy needs its own root account, an owner key, and a separate
   trading key.** The owner key funds the account and grants, off the trading
@@ -211,7 +211,7 @@ In `secrets.env`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | `relay` only. Extra trading keys for the same account, comma-separated, each onboarded like the first. Each adds one call in flight; useful up to about the number of order groups the strategy updates independently. |
-| `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. |
+| `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. The websocket is the same host over `wss`. |
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid. |
 | `KURU_CHAIN_ID` | From the RPC (`eth_chainId`) | Chain to sign for; also picks the Relay URL and Kuru deployment. |
 | `KURU_RECEIPT_POLL_LIMIT` | 256 | Most pending receipts polled per round. |

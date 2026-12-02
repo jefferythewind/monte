@@ -148,7 +148,11 @@ fn a_fresh_key_is_delegated_and_granted_in_one_relay_request() {
         send["method"],
         "account_core.authorize_account_signer_by_sig"
     );
-    assert_eq!(send["wallet"], WALLET);
+    // The socket is opened for the account the grant is for.
+    assert_eq!(
+        received[2].upgrade.as_deref(),
+        Some("/relay/ws?account_id=12")
+    );
     assert_eq!(send["payload"]["nonce"], "4");
     assert_eq!(send["authorization7702"]["nonce"], "7");
     assert_eq!(send["authorization7702"]["authority"], WALLET);

@@ -1593,9 +1593,10 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
             .collect()
     }
 
-    // A 502 that is not Relay's JSON: the request may have been broadcast.
+    // The connection drops before Relay's reply: the intent may have been
+    // broadcast.
     let (relay_url, relay_server) = mock_relay(vec![
-        ("/relay", 502, json!(null)),
+        ("/relay", 0, json!(null)),
         broadcast(&format!("0x{}", "b1".repeat(32))),
     ]);
     let mut rpc = slot_reads(Some((0, 900)));
@@ -1643,7 +1644,8 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
         std::thread::sleep(Duration::from_millis(5));
     };
     assert!(
-        fatal.message().contains("HTTP_ERROR")
+        fatal.message().contains("TRANSPORT")
+            && fatal.message().contains("before the reply")
             && fatal.message().contains("could not tell whether it ran"),
         "{}",
         fatal.message()

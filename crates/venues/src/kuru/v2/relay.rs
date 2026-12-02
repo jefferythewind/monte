@@ -1,15 +1,17 @@
-//! Kuru Relay's REST API (<https://docs.kuru.io/api/relay/rest>): log the
-//! trading EOA in, then submit signed wallet intents, which Relay broadcasts
-//! with its own gas.
+//! Kuru Relay (<https://docs.kuru.io/api/relay/rest>): log the trading EOA
+//! in, then submit signed wallet intents over Relay's websocket
+//! ([`super::relay_socket`]), which Relay broadcasts with its own gas.
 //!
-//! Login signs Relay's challenge with `personal_sign` and exchanges it for a
-//! JWT scoped to the traded account (`uid`). An unscoped token gets the
-//! wallet-only quota of one request a second; a scoped one gets the account's
-//! 250. The token is renewed before it expires and never logged.
+//! Login is REST, the only way Relay offers: it signs Relay's challenge with
+//! `personal_sign` and exchanges it for a JWT scoped to the traded account
+//! (`uid`). An unscoped token gets the wallet-only quota of one request a
+//! second; a scoped one gets the account's 250. The token opens the socket,
+//! is renewed before it expires, and is never logged.
 //!
 //! `BROADCAST` only means Relay scheduled the transaction; the caller polls
 //! its receipt like any other send.
 
+use super::relay_socket::{RelaySocket, socket_url};
 use crate::evm::EvmError;
 use crate::evm::eip712::personal_message_digest;
 use crate::evm::signer::EvmLocalSigner;
@@ -55,7 +57,7 @@ pub(crate) struct RelayError {
 }
 
 impl RelayError {
-    fn transport(message: String) -> Self {
+    pub(super) fn transport(message: String) -> Self {
         Self {
             code: "TRANSPORT".to_owned(),
             message,
@@ -66,33 +68,30 @@ impl RelayError {
         }
     }
 
-    /// A failed `send` to `path`, with the error's whole cause chain.
+    /// A failure before anything reached Relay (`CONNECT`): retryable, since
+    /// Relay saw nothing.
     ///
-    /// Only a connect failure (`CONNECT`) is retryable: the TCP or TLS
-    /// connection was never set up, so Relay saw nothing. Every other failure
-    /// (a timeout, a reset once connected) may come after Relay received the
-    /// intent and broadcast it. Relay does not deduplicate intents, so a
-    /// resend could broadcast a second copy, and whichever lands second fails
-    /// with `NonceTooLow`; if that is the copy we poll, an order that rests
-    /// reads as rejected. Those stay fatal `TRANSPORT` errors.
-    ///
-    /// A pooled connection found closed before the request is written needs
-    /// no retry here: hyper-util (`retry_canceled_requests`, on by default and
-    /// left on by reqwest) resends it on a fresh connection. One that fails
-    /// after the request was written ("connection closed before message
-    /// completed") is ambiguous and stays fatal. Relay's front end closed an
-    /// idle connection cleanly after 400 s when measured (2026-11), well past
-    /// the pool's 90 s idle limit, so a server-side idle close should not
-    /// reach that case; [`TCP_KEEPALIVE`] covers a middlebox that drops one
-    /// silently.
+    /// Every other failure of a submission (a timeout, a close once sent) may
+    /// come after Relay received the intent and broadcast it. Relay does not
+    /// deduplicate intents, so a resend could broadcast a second copy, and
+    /// whichever lands second fails with `NonceTooLow`; if that is the copy
+    /// we poll, an order that rests reads as rejected. Those stay fatal
+    /// `TRANSPORT` errors.
+    pub(super) fn connect(message: String) -> Self {
+        Self {
+            code: "CONNECT".to_owned(),
+            retryable: true,
+            ..Self::transport(message)
+        }
+    }
+
+    /// A failed login `send` to `path`, with the error's whole cause chain.
+    /// A login sends nothing on chain, but only a connection that was never
+    /// set up is retried, as for a submission.
     fn from_send(path: &str, error: &reqwest::Error) -> Self {
         let message = format!("{path}: {}", error_chain(error));
         if error.is_connect() {
-            Self {
-                code: "CONNECT".to_owned(),
-                retryable: true,
-                ..Self::transport(message)
-            }
+            Self::connect(message)
         } else {
             Self::transport(message)
         }
@@ -143,23 +142,46 @@ struct Session {
     expires_at: SystemTime,
 }
 
+/// Whether the token is scoped to the account the socket is opened for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Login {
+    /// Scoped (`uid`), for the account's quota.
+    Account,
+    /// Wallet-only, as onboarding must before the EOA has `TRADE` on the
+    /// account.
+    Wallet,
+}
+
+/// A key's socket. A clone opens its own, as the shutdown sweep's does.
+#[derive(Default)]
+struct SocketSlot(Option<RelaySocket>);
+
+impl Clone for SocketSlot {
+    fn clone(&self) -> Self {
+        Self(None)
+    }
+}
+
 /// A logged-in trading EOA.
 #[derive(Clone)]
 pub(crate) struct RelayClient {
     http: reqwest::blocking::Client,
     base_url: String,
     signer: EvmLocalSigner,
-    /// The account the token is scoped to (`uid`). `None` logs in wallet-only,
-    /// as onboarding must before the EOA has `TRADE` on any account.
-    account_id: Option<u64>,
+    /// The traded account: the socket's `account_id`, and with
+    /// [`Login::Account`] the token's `uid`.
+    account_id: u64,
+    login: Login,
     session: Option<Session>,
+    socket: SocketSlot,
 }
 
 impl RelayClient {
     pub(crate) fn new(
         base_url: String,
         signer: EvmLocalSigner,
-        account_id: Option<u64>,
+        account_id: u64,
+        login: Login,
     ) -> Result<Self, RelayError> {
         let http = reqwest::blocking::Client::builder()
             .timeout(HTTP_TIMEOUT)
@@ -171,7 +193,9 @@ impl RelayClient {
             base_url,
             signer,
             account_id,
+            login,
             session: None,
+            socket: SocketSlot::default(),
         })
     }
 
@@ -200,9 +224,11 @@ impl RelayClient {
         self
     }
 
-    /// Forget the token, so the next send logs in again.
+    /// Forget the token and its socket, so the next send logs in again and
+    /// opens a socket on the new token.
     pub(crate) fn drop_session(&mut self) {
         self.session = None;
+        self.socket = SocketSlot::default();
     }
 
     fn login(&mut self) -> Result<(), RelayError> {
@@ -222,8 +248,8 @@ impl RelayClient {
             "challengeId": field(&challenge, "challengeId")?,
             "signature": format!("0x{}", hex::encode(signature)),
         });
-        if let Some(account_id) = self.account_id {
-            exchange["uid"] = json!(account_id.to_string());
+        if self.login == Login::Account {
+            exchange["uid"] = json!(self.account_id.to_string());
         }
         let token = self.post("/auth/token", None, &exchange)?;
         if !field(&token, "wallet")?.eq_ignore_ascii_case(&wallet) {
@@ -239,7 +265,7 @@ impl RelayClient {
         Ok(())
     }
 
-    /// `POST /relay`: submit `payload` as `method` under a new request ID.
+    /// Submit `payload` as `method` on the socket, under a new message ID.
     pub(crate) fn submit(
         &mut self,
         method: &str,
@@ -255,28 +281,49 @@ impl RelayClient {
         payload: &Value,
         authorization7702: Value,
     ) -> Result<Submitted, RelayError> {
-        self.ensure_session()?;
-        let token = self.session.as_ref().map(|session| session.token.clone());
-        let body = json!({
-            "requestId": uuid_v7(now_ms(), rand::random()),
+        let token = self.token()?;
+        // The socket's JWT names the wallet, so unlike REST there is no
+        // `wallet`, and Relay assigns the `requestId`.
+        let message = json!({
+            "id": uuid_v7(now_ms(), rand::random()),
             "method": method,
-            "wallet": self.signer.address_hex(),
             "payload": payload,
             "authorization7702": authorization7702,
         });
-        let reply = self.post("/relay", token.as_deref(), &body)?;
-        let tx_hash = tx_hash(&reply["txHash"]);
-        match (reply["status"].as_str(), tx_hash) {
-            (Some("BROADCAST"), Some(tx_hash)) => Ok(Submitted::Broadcast { tx_hash }),
-            _ => Err(RelayError::transport(format!(
-                "unexpected Relay response: {reply}"
-            ))),
-        }
+        let reply = self.socket()?.request(&token, message)?;
+        submitted(&reply)
     }
 
-    /// POST JSON, turning any refusal into a [`RelayError`]. That includes an
-    /// `UNKNOWN` result, whose candidate hash
-    /// [`RelayError::unknown_broadcast`] recovers for the caller to poll.
+    /// Between intents: renew the token if it is due, and keep the socket
+    /// open on it ([`RelaySocket::keep_alive`]).
+    pub(crate) fn keep_alive(&mut self) -> Result<(), RelayError> {
+        let token = self.token()?;
+        self.socket()?.keep_alive(&token)
+    }
+
+    /// The current token, logging in first if it is due.
+    fn token(&mut self) -> Result<String, RelayError> {
+        self.ensure_session()?;
+        self.session
+            .as_ref()
+            .map(|session| session.token.clone())
+            .ok_or_else(|| RelayError::transport("Relay login left no token".to_owned()))
+    }
+
+    fn socket(&mut self) -> Result<&mut RelaySocket, RelayError> {
+        if self.socket.0.is_none() {
+            let url = socket_url(&self.base_url, self.account_id);
+            self.socket.0 = Some(RelaySocket::new(url)?);
+        }
+        Ok(self.socket.0.as_mut().expect("socket was just set"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn socket_is_open(&self) -> bool {
+        self.socket.0.as_ref().is_some_and(RelaySocket::is_open)
+    }
+
+    /// POST a login request, turning any refusal into a [`RelayError`].
     fn post(&self, path: &str, token: Option<&str>, body: &Value) -> Result<Value, RelayError> {
         let mut request = self
             .http
@@ -311,10 +358,38 @@ impl RelayClient {
     }
 }
 
+/// Relay's reply to a submission. A refusal is a [`RelayError`], including
+/// an `UNKNOWN` result, whose candidate hash [`RelayError::unknown_broadcast`]
+/// recovers for the caller to poll.
+fn submitted(reply: &Value) -> Result<Submitted, RelayError> {
+    let status = reply["status"].as_str();
+    if let (Some("BROADCAST"), Some(tx_hash)) = (status, tx_hash(&reply["txHash"])) {
+        return Ok(Submitted::Broadcast { tx_hash });
+    }
+    let code = match (status, reply["code"].as_str()) {
+        (Some("REJECTED" | "UNKNOWN"), Some(code)) => code,
+        (Some("UNKNOWN"), None) => "BROADCAST_RESULT_UNKNOWN",
+        _ => {
+            return Err(RelayError::transport(format!(
+                "unexpected Relay response: {reply}"
+            )));
+        }
+    };
+    Err(RelayError {
+        code: code.to_owned(),
+        message: reply["message"].as_str().unwrap_or_default().to_owned(),
+        http_status: None,
+        retryable: reply["retryable"].as_bool().unwrap_or(false),
+        retry_after: reply["retryAfterMs"].as_u64().map(Duration::from_millis),
+        // The REST reply's `candidateTxHash` is the socket reply's `txHash`.
+        candidate_tx_hash: tx_hash(&reply["candidateTxHash"]).or_else(|| tx_hash(&reply["txHash"])),
+    })
+}
+
 impl RelayError {
     /// No usable answer from Relay once the request may have reached it: a
-    /// failure after the connection was set up (`TRANSPORT`), an error
-    /// without Relay's JSON body (`HTTP_ERROR`, such as a proxy's 502), or a
+    /// failure once the message may have been sent (`TRANSPORT`), an error
+    /// without Relay's JSON body (`HTTP_ERROR`, from a login), or a
     /// `BROADCAST_RESULT_UNKNOWN` with no well-formed candidate hash. Relay
     /// may have broadcast the intent.
     pub(crate) fn reply_lost(&self) -> bool {
@@ -394,145 +469,14 @@ fn uuid_v7(now_ms: u64, random: [u8; 16]) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    pub(crate) use super::super::relay_mock::{dropping_relay, mock_relay};
     use super::*;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
-    use std::thread::JoinHandle;
     use std::time::Instant;
-
-    /// One request a mock Relay received.
-    #[derive(Debug)]
-    pub(crate) struct Received {
-        pub at: Instant,
-        pub authorization: Option<String>,
-        pub body: Value,
-    }
-
-    /// Answer each `(path, status, reply)` in order, one connection per
-    /// request, and return what was received. A string `reply` is sent raw,
-    /// not as JSON, like a proxy's error page.
-    pub(crate) fn mock_relay(
-        script: Vec<(&'static str, u16, Value)>,
-    ) -> (String, JoinHandle<Vec<Received>>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let handle = std::thread::spawn(move || {
-            let mut received = Vec::new();
-            for (path, status, reply) in script {
-                let deadline = Instant::now() + Duration::from_secs(10);
-                let (mut stream, _) = loop {
-                    match listener.accept() {
-                        Ok(connection) => break connection,
-                        Err(e)
-                            if e.kind() == std::io::ErrorKind::WouldBlock
-                                && Instant::now() < deadline =>
-                        {
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
-                        Err(e) => panic!("mock Relay did not receive {path}: {e}"),
-                    }
-                };
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(5)))
-                    .unwrap();
-                let mut request = Vec::new();
-                while !request.ends_with(b"\r\n\r\n") {
-                    let mut byte = [0];
-                    stream.read_exact(&mut byte).unwrap();
-                    request.push(byte[0]);
-                }
-                let headers = String::from_utf8(request).unwrap();
-                let header = |name: &str| {
-                    headers.lines().find_map(|line| {
-                        let (key, value) = line.split_once(':')?;
-                        key.eq_ignore_ascii_case(name)
-                            .then(|| value.trim().to_owned())
-                    })
-                };
-                let length: usize = header("content-length").unwrap().parse().unwrap();
-                let mut body = vec![0; length];
-                stream.read_exact(&mut body).unwrap();
-                let request_path = headers
-                    .lines()
-                    .next()
-                    .unwrap()
-                    .split(' ')
-                    .nth(1)
-                    .unwrap()
-                    .to_owned();
-                assert_eq!(request_path, path);
-                received.push(Received {
-                    at: Instant::now(),
-                    authorization: header("authorization"),
-                    body: serde_json::from_slice(&body).unwrap(),
-                });
-                let body = match reply {
-                    Value::String(text) => text,
-                    reply => reply.to_string(),
-                };
-                write!(
-                    stream,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n\
-                     Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
-            }
-            received
-        });
-        (url, handle)
-    }
 
     /// A URL nothing listens on, so every connect is refused. Port 1 is
     /// outside the ephemeral range, so unlike a freed ephemeral port it
     /// cannot be handed to another test's mock.
     pub(crate) const UNBOUND_URL: &str = "http://127.0.0.1:1";
-
-    /// Read each request in full and close its connection without answering,
-    /// as when a connection is reset after the request was sent. Waits up to
-    /// 10 s for the first connection, then counts any that follow within
-    /// 300 ms, three times the default retry wait. Returns the count.
-    pub(crate) fn dropping_relay() -> (String, JoinHandle<usize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let handle = std::thread::spawn(move || {
-            let mut deadline = Instant::now() + Duration::from_secs(10);
-            let mut connections = 0;
-            while Instant::now() < deadline {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                };
-                connections += 1;
-                // A client that gives up mid-request only ends this one.
-                let _ = read_request(&mut stream);
-                deadline = Instant::now() + Duration::from_millis(300);
-            }
-            connections
-        });
-        (url, handle)
-    }
-
-    /// Read one request's headers and body from `stream`.
-    fn read_request(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
-        stream.set_nonblocking(false)?;
-        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            let mut byte = [0];
-            stream.read_exact(&mut byte)?;
-            request.push(byte[0]);
-        }
-        let length = String::from_utf8_lossy(&request)
-            .to_ascii_lowercase()
-            .lines()
-            .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
-            .unwrap_or(0);
-        stream.read_exact(&mut vec![0; length])
-    }
 
     pub(crate) fn signer() -> EvmLocalSigner {
         EvmLocalSigner::from_private_key_hex(&format!("{:064x}", 1)).unwrap()
@@ -541,6 +485,14 @@ pub(crate) mod tests {
     pub(crate) const WALLET: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
 
     pub(crate) fn login_script(expires_at: &str) -> Vec<(&'static str, u16, Value)> {
+        login_script_with(expires_at, "jwt-1")
+    }
+
+    /// A login that issues `token`.
+    pub(crate) fn login_script_with(
+        expires_at: &str,
+        token: &str,
+    ) -> Vec<(&'static str, u16, Value)> {
         vec![
             (
                 "/auth/challenge",
@@ -550,7 +502,7 @@ pub(crate) mod tests {
             (
                 "/auth/token",
                 200,
-                json!({"accessToken": "jwt-1", "tokenType": "Bearer", "expiresAt": expires_at, "wallet": WALLET}),
+                json!({"accessToken": token, "tokenType": "Bearer", "expiresAt": expires_at, "wallet": WALLET}),
             ),
         ]
     }
@@ -560,21 +512,31 @@ pub(crate) mod tests {
         format!("0x{}", byte.repeat(32))
     }
 
+    /// Relay's socket reply scheduling `tx_hash`.
     pub(crate) fn broadcast(tx_hash: &str) -> (&'static str, u16, Value) {
         (
             "/relay",
             200,
-            json!({"requestId": "x", "status": "BROADCAST", "txHash": tx_hash, "sponsorAddress": WALLET, "sponsorNonce": "1", "transactionType": "DYNAMIC_FEE"}),
+            json!({"status": "BROADCAST", "requestId": "018f5ef2-88a1-7b41-a826-4b679010f87f", "txHash": tx_hash, "sponsorAddress": WALLET, "sponsorNonce": "1", "transactionType": "DYNAMIC_FEE", "retryable": false}),
+        )
+    }
+
+    /// Relay's socket reply refusing a submission with `code`.
+    pub(crate) fn rejected(code: &str, retryable: bool) -> (&'static str, u16, Value) {
+        (
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": code, "message": "no", "retryable": retryable}),
         )
     }
 
     #[test]
-    fn logs_in_scoped_to_the_account_then_submits_with_the_token() {
+    fn logs_in_over_rest_then_submits_on_one_socket() {
         let mut script = login_script("2099-01-01T00:00:00Z");
         script.push(broadcast(&hash("aa")));
         script.push(broadcast(&hash("bb")));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
 
         let first = client.submit("wallet.execute_batch", &json!({})).unwrap();
         let second = client.submit("wallet.execute_batch", &json!({})).unwrap();
@@ -582,6 +544,7 @@ pub(crate) mod tests {
         assert_eq!(first.tx_hash(), hash("aa"));
         assert_eq!(second.tx_hash(), hash("bb"));
         let received = server.join().unwrap();
+        assert_eq!(received[0].path, "/auth/challenge");
         assert_eq!(received[0].body, json!({"wallet": WALLET}));
         assert_eq!(received[1].body["uid"], "77");
         assert_eq!(
@@ -595,29 +558,93 @@ pub(crate) mod tests {
             received[1].body["signature"],
             format!("0x{}", hex::encode(signature))
         );
-        // One login serves both sends.
+        // One login and one socket serve both sends.
         for send in &received[2..] {
+            assert_eq!(send.path, "/relay");
+            assert_eq!(send.socket, Some(0));
+            assert_eq!(send.upgrade.as_deref(), Some("/relay/ws?account_id=77"));
             assert_eq!(send.authorization.as_deref(), Some("Bearer jwt-1"));
-            assert_eq!(send.body["wallet"], WALLET);
             assert_eq!(send.body["method"], "wallet.execute_batch");
             assert_eq!(send.body["authorization7702"], Value::Null);
+            // The socket's token names the wallet; Relay assigns the request ID.
+            assert_eq!(send.body.get("wallet"), None);
+            assert_eq!(send.body.get("requestId"), None);
         }
-        assert_ne!(received[2].body["requestId"], received[3].body["requestId"]);
+        assert_ne!(received[2].body["id"], received[3].body["id"]);
     }
 
     #[test]
-    fn a_token_near_expiry_is_renewed_before_the_send() {
+    fn a_renewed_token_opens_a_new_socket() {
         let soon = chrono::Utc::now() + chrono::Duration::seconds(30);
-        let mut script = login_script(&soon.to_rfc3339());
-        script.extend(login_script("2099-01-01T00:00:00Z"));
+        let mut script = login_script_with(&soon.to_rfc3339(), "jwt-1");
         script.push(broadcast(&hash("aa")));
+        script.extend(login_script_with("2099-01-01T00:00:00Z", "jwt-2"));
+        script.push(broadcast(&hash("bb")));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
 
-        client.ensure_session().unwrap();
+        client.submit("wallet.execute_batch", &json!({})).unwrap();
         client.submit("wallet.execute_batch", &json!({})).unwrap();
 
-        assert_eq!(server.join().unwrap().len(), 5);
+        let received = server.join().unwrap();
+        assert_eq!(received[2].socket, Some(0));
+        assert_eq!(received[2].authorization.as_deref(), Some("Bearer jwt-1"));
+        assert_eq!(received[5].socket, Some(1));
+        assert_eq!(received[5].authorization.as_deref(), Some("Bearer jwt-2"));
+    }
+
+    #[test]
+    fn a_socket_relay_closed_between_intents_is_replaced_before_the_send() {
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push(broadcast(&hash("aa")));
+        script.push(("close", 0, Value::Null));
+        script.push(broadcast(&hash("bb")));
+        let (url, server) = mock_relay(script);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
+
+        client.submit("wallet.execute_batch", &json!({})).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        let second = client.submit("wallet.execute_batch", &json!({})).unwrap();
+
+        assert_eq!(second.tx_hash(), hash("bb"));
+        let received = server.join().unwrap();
+        assert_eq!(received[3].socket, Some(1));
+    }
+
+    #[test]
+    fn outcomes_and_other_messages_before_the_reply_are_skipped() {
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push((
+            "/relay",
+            200,
+            json!([
+                {"type": "transaction.outcome", "id": "earlier", "status": "CONFIRMED", "txHash": hash("99")},
+                {"id": "someone-else", "status": "BROADCAST", "txHash": hash("98"), "retryable": false},
+                "not json",
+                {"status": "BROADCAST", "txHash": hash("aa"), "retryable": false},
+            ]),
+        ));
+        let (url, server) = mock_relay(script);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
+
+        let submitted = client.submit("wallet.execute_batch", &json!({})).unwrap();
+
+        assert_eq!(submitted.tx_hash(), hash("aa"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn keep_alive_logs_in_and_opens_the_socket() {
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push(broadcast(&hash("aa")));
+        let (url, server) = mock_relay(script);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
+
+        client.keep_alive().unwrap();
+        assert!(client.socket_is_open());
+        client.submit("wallet.execute_batch", &json!({})).unwrap();
+
+        assert_eq!(server.join().unwrap()[2].socket, Some(0));
     }
 
     #[test]
@@ -625,16 +652,16 @@ pub(crate) mod tests {
         let mut script = login_script("2099-01-01T00:00:00Z");
         script.push((
             "/relay",
-            429,
-            json!({"requestId": null, "status": "REJECTED", "code": "RATE_LIMITED", "message": "slow down", "retryable": true, "retryAfterMs": 250, "candidateTxHash": null}),
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow down", "retryable": true, "retryAfterMs": 250}),
         ));
         script.push((
             "/relay",
-            503,
-            json!({"requestId": null, "status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "retryAfterMs": null, "candidateTxHash": hash("cc")}),
+            200,
+            json!({"status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "txHash": hash("cc")}),
         ));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
 
         let limited = client
             .submit("wallet.execute_batch", &json!({}))
@@ -643,6 +670,7 @@ pub(crate) mod tests {
         assert!(limited.retryable);
         assert_eq!(limited.retry_after, Some(Duration::from_millis(250)));
         assert_eq!(limited.unknown_broadcast(), None);
+        assert!(!limited.reply_lost());
 
         let unknown = client
             .submit("wallet.execute_batch", &json!({}))
@@ -658,7 +686,8 @@ pub(crate) mod tests {
 
     /// A hash that is not 32 bytes of hex names no transaction. A broadcast
     /// with one is a reply that tells nothing, as is an unknown result whose
-    /// candidate is one: either way Relay may have sent the intent.
+    /// candidate is one, or that has none: either way Relay may have sent the
+    /// intent.
     #[test]
     fn a_malformed_transaction_hash_is_a_lost_reply() {
         let mut script = login_script("2099-01-01T00:00:00Z");
@@ -671,11 +700,16 @@ pub(crate) mod tests {
         }
         script.push((
             "/relay",
-            503,
-            json!({"requestId": null, "status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "message": "?", "retryable": false, "retryAfterMs": null, "candidateTxHash": "0xcc"}),
+            200,
+            json!({"status": "UNKNOWN", "code": "BROADCAST_RESULT_UNKNOWN", "retryable": false, "txHash": "0xcc"}),
+        ));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "UNKNOWN", "retryable": false}),
         ));
         let (url, server) = mock_relay(script);
-        let mut client = RelayClient::new(url, signer(), Some(77)).unwrap();
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
 
         for _ in 0..3 {
             let error = client
@@ -684,17 +718,19 @@ pub(crate) mod tests {
             assert_eq!(error.code, "TRANSPORT");
             assert!(error.reply_lost());
         }
-        let unknown = client
-            .submit("wallet.execute_batch", &json!({}))
-            .unwrap_err();
-        assert_eq!(unknown.unknown_broadcast(), None);
-        assert!(unknown.reply_lost());
+        for _ in 0..2 {
+            let unknown = client
+                .submit("wallet.execute_batch", &json!({}))
+                .unwrap_err();
+            assert_eq!(unknown.unknown_broadcast(), None);
+            assert!(unknown.reply_lost());
+        }
         server.join().unwrap();
     }
 
     #[test]
     fn a_refused_connection_is_a_retryable_connect_error_with_its_cause() {
-        let mut client = RelayClient::new(UNBOUND_URL.to_owned(), signer(), Some(77))
+        let mut client = RelayClient::new(UNBOUND_URL.to_owned(), signer(), 77, Login::Account)
             .unwrap()
             .with_test_session();
 
@@ -705,25 +741,59 @@ pub(crate) mod tests {
         assert_eq!(error.code, "CONNECT");
         assert!(error.retryable);
         assert_eq!(error.http_status, None);
-        assert!(error.message.starts_with("/relay: "), "{error}");
-        // reqwest's summary alone does not name the cause; the chain does.
+        assert!(error.message.starts_with("/relay/ws: "), "{error}");
         assert!(error.message.contains("Connection refused"), "{error}");
     }
 
     #[test]
-    fn a_connection_closed_after_the_request_is_a_fatal_transport_error() {
-        let (url, server) = dropping_relay();
-        let mut client = RelayClient::new(url, signer(), Some(77))
+    fn a_refused_upgrade_sent_nothing() {
+        let (url, server) = mock_relay(vec![
+            ("/relay/ws", 401, json!({"code": "AUTHENTICATION_FAILED"})),
+            ("/relay/ws", 502, json!("<html>bad gateway</html>")),
+        ]);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account)
             .unwrap()
             .with_test_session();
 
+        let refused = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert!(refused.is_authentication(), "{refused}");
+        assert_eq!(refused.http_status, Some(401));
+        assert!(!refused.reply_lost());
+
+        let gateway = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert_eq!(gateway.code, "CONNECT");
+        assert!(gateway.retryable);
+        assert_eq!(gateway.http_status, Some(502));
+        assert!(gateway.message.contains("bad gateway"), "{gateway}");
+        let received = server.join().unwrap();
+        assert_eq!(
+            received[0].authorization.as_deref(),
+            Some("Bearer jwt-test")
+        );
+    }
+
+    #[test]
+    fn a_connection_dropped_after_the_message_is_a_fatal_transport_error() {
+        let (url, server) = dropping_relay();
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account)
+            .unwrap()
+            .with_test_session();
+
+        let started = Instant::now();
         let error = client
             .submit("wallet.execute_batch", &json!({}))
             .unwrap_err();
 
         assert_eq!(error.code, "TRANSPORT");
         assert!(!error.retryable);
-        assert!(error.message.contains("connection closed"), "{error}");
+        assert!(error.reply_lost());
+        assert!(error.message.contains("before the reply"), "{error}");
+        // Found when the connection ends, not at the reply timeout.
+        assert!(started.elapsed() < super::super::relay_socket::REPLY_TIMEOUT);
         assert_eq!(server.join().unwrap(), 1);
     }
 

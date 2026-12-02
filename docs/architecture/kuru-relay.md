@@ -41,9 +41,23 @@ Running a strategy (onboarding, config, env vars):
 - Each KURU2 call is signed by a **trading key** as an EIP-712 intent
   (`KuruTradingWallet` domain, version 2, the key itself as
   `verifyingContract`).
-- The venue posts the intent to Relay's `POST /relay`. Relay checks it, pays
+- The venue sends the intent on Relay's websocket. Relay checks it, pays
   the gas, and broadcasts a transaction that calls the trading key's wallet,
-  which calls the market.
+  which calls the market. Each trading key has its own socket,
+  `/relay/ws?account_id=<account>`, opened with its token in the upgrade's
+  `Authorization` header. Relay asked for the socket rather than REST for
+  everything but login: logging in (`/auth/challenge`, `/auth/token`) is
+  REST only, and its token is what opens the socket.
+- Each intent is a message with an `id` of the venue's choosing; Relay's
+  reply carries the same `id`. Relay later sends a `transaction.outcome` on
+  the same socket, which the venue reads and drops: the receipt poller
+  answers every call, as for a direct send.
+- The socket is opened at startup, so a refusal stops the start. While a
+  key is idle, every 5 s it renews a token that is due, opens a new socket
+  on the new token, and pings a socket quiet for 15 s, replacing one that
+  does not answer within 10 s. Relay does not document heartbeats, or what
+  an open socket does once its token expires, hence both. A socket Relay
+  closed between intents is replaced before the next one is sent.
 - Relay answers `BROADCAST` with a transaction hash. That only means the
   transaction was scheduled. The venue's receipt poller reads the receipt
   from `RPC_URL` exactly as it reads a direct send's.
@@ -73,7 +87,8 @@ Running a strategy (onboarding, config, env vars):
 - The venue locks the account and every trading key at startup, so two
   strategies cannot share either.
 - `kuru2_onboard` grants a key and installs its delegation in one Relay
-  request.
+  message, on a socket for the account the grant is for. The key cannot
+  trade the account yet, so it logs in wallet-only (no `uid`).
 
 ## Intent Nonces And Ordering
 
@@ -231,11 +246,11 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 
 | Case | What the venue does |
 | --- | --- |
-| Relay refuses with `RATE_LIMITED` or another retryable code | Resends the same signed intent under a new request ID, up to 3 times, within its deadline |
-| The connection to Relay could not be set up (`CONNECT`: TCP or TLS failed, so Relay saw nothing) | Resends the same signed intent under a new request ID after 100 ms, up to 3 times, within its deadline |
-| Relay says the token is invalid | Logs in again once and resends |
+| Relay refuses with `RATE_LIMITED` or another retryable code | Signs the intent again under a new nonce (Relay refuses a nonce on a socket that is not above the last) and resends it, up to 3 times, within the first intent's deadline |
+| The socket could not be opened or was found closed before the intent was written (`CONNECT`: TCP, TLS, or the upgrade failed, so Relay saw nothing) | Signs it again and resends after 100 ms, up to 3 times, within the first intent's deadline |
+| Relay says the token is invalid, in a reply or by refusing the upgrade (HTTP 401) | Logs in again once, opens a socket on the new token, and resends |
 | Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction; as a lost reply without a well-formed candidate |
-| No reply after the request may have been sent (`TRANSPORT`: timeout, dropped connection, unreadable reply; or a non-JSON error, `HTTP_ERROR`) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
+| No reply after the intent may have been sent (`TRANSPORT`: no reply within 5 s, or the socket closed or failed first) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
 | Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
 | No receipt within 30 s | Fatal; the key's worker moves on |
 | A failed receipt that does not show the intent | Answered at once; checked on the chain once the intent has expired, fatal if it ran after all, a warning if three reads fail ([Reading Receipts](#reading-receipts)) |
@@ -318,7 +333,7 @@ In `secrets.env`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | Comma-separated extra trading keys for the same account |
-| `KURU_RELAY_URL` | By chain | Relay base URL (mainnet for 143, testnet for 10143) |
+| `KURU_RELAY_URL` | By chain | Relay base URL (mainnet for 143, testnet for 10143); the socket is the same host over `wss` |
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid |
 
 ## Code Map
@@ -330,7 +345,8 @@ In `secrets.env`:
 | `receipt.rs` | Reads a receipt into each leg's events |
 | `own_orders.rs` | Names our resting orders a receipt removes without cancelling them |
 | `intent.rs` | EIP-712 intents and their Relay payloads |
-| `relay.rs` | Relay REST client and login |
+| `relay.rs` | Relay login (REST) and submissions |
+| `relay_socket.rs` | Each key's Relay websocket |
 | `relay_send.rs` | One worker per trading key, one intent in flight each |
 | `lost_intent.rs` | Settles an intent whose Relay reply was lost from the chain |
 | `shutdown.rs` | The signing gate and the shutdown sweep |

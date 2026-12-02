@@ -24,7 +24,10 @@ pub mod onboard;
 mod own_orders;
 mod receipt;
 mod relay;
+#[cfg(test)]
+mod relay_mock;
 mod relay_send;
+mod relay_socket;
 mod shutdown;
 pub mod slots;
 mod startup;

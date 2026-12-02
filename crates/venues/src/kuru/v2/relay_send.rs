@@ -20,7 +20,7 @@
 use super::intent::{IntentHeader, WalletIntent};
 use super::lost_intent::{LostIntent, intent_ran, ran_in, resolve_lost_intent};
 use super::receipt::relayed_intent_failure;
-use super::relay::{RelayClient, RelayError, Submitted, base_url, now_ms};
+use super::relay::{Login, RelayClient, RelayError, Submitted, base_url, now_ms};
 use super::shutdown::{SIGNING_CLOSED, SigningGate};
 use super::wallet::{AccountCoreReader, Delegation, Deployment};
 use super::*;
@@ -36,8 +36,8 @@ const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
 /// retried, and the longest wait honored between tries.
 const MAX_RETRIES: usize = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(2);
-/// How often an idle sender checks its token, so a renewal does not land on
-/// the next order's path.
+/// How often an idle sender checks its token and socket, so a renewal or a
+/// reconnect does not land on the next order's path.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
 /// Per chain read when settling a lost reply. Its key sends nothing until the
 /// reads finish, so a hung node must fail fast rather than at reqwest's 30 s.
@@ -112,9 +112,10 @@ impl Kuru2Relay {
             .map_err(KuruClientError::new)?;
         let deadline = optional_env_u64("KURU_RELAY_DEADLINE_SECS")?
             .map_or(DEFAULT_DEADLINE, Duration::from_secs);
-        let mut client =
-            RelayClient::new(url, signer, Some(context.account_id)).map_err(relay_error)?;
-        client.ensure_session().map_err(relay_error)?;
+        let mut client = RelayClient::new(url, signer, context.account_id, Login::Account)
+            .map_err(relay_error)?;
+        // Log in and open the socket now, so a refusal stops the start.
+        client.keep_alive().map_err(relay_error)?;
         Ok(Self {
             client,
             chain_id: tx_client.chain_id,
@@ -155,39 +156,42 @@ impl Kuru2Relay {
     }
 
     /// Sign `intent` and submit it, retrying what Relay calls retryable and a
-    /// connection that was never set up (`CONNECT`). A retry resends the same
-    /// signed intent: Relay refused it or never saw it, so nothing went out
-    /// under it. Any failure after the request may have reached Relay is
-    /// returned, since a resend could broadcast it twice.
+    /// socket that never took the message (`CONNECT`). Each try signs the
+    /// intent afresh under a new nonce, since Relay refuses a nonce on a
+    /// connection that is not above the last it saw there: Relay refused the
+    /// earlier one or never saw it, so nothing went out under it. Any failure
+    /// after the message may have reached Relay is returned, since a resend
+    /// could broadcast it twice.
     pub(crate) fn submit(
         &mut self,
         intent: &WalletIntent,
         client_order_id: [u8; 32],
     ) -> Result<Submitted, RelayError> {
-        self.signed = None;
-        let header = IntentHeader {
-            account_id: self.account_id,
-            market: self.market,
-            auth_nonce: self.auth_nonce,
-            nonce: self.next_nonce(),
-            deadline: (now_ms() / 1000) + self.deadline.as_secs(),
-            client_order_id,
-        };
-        if !self.gate.admit(header.nonce, header.deadline) {
-            return Err(RelayError {
-                code: SIGNING_CLOSED.to_owned(),
-                message: "the shutdown sweep has stopped signing".to_owned(),
-                http_status: None,
-                retryable: false,
-                retry_after: None,
-                candidate_tx_hash: None,
-            });
-        }
-        let payload = intent.signed_payload(self.client.signer(), self.chain_id, &header)?;
-        self.signed = Some(header.clone());
         let mut renewed = false;
         let mut retries = 0;
+        let started = now_ms() / 1000;
         loop {
+            self.signed = None;
+            let header = IntentHeader {
+                account_id: self.account_id,
+                market: self.market,
+                auth_nonce: self.auth_nonce,
+                nonce: self.next_nonce(),
+                deadline: (now_ms() / 1000) + self.deadline.as_secs(),
+                client_order_id,
+            };
+            if !self.gate.admit(header.nonce, header.deadline) {
+                return Err(RelayError {
+                    code: SIGNING_CLOSED.to_owned(),
+                    message: "the shutdown sweep has stopped signing".to_owned(),
+                    http_status: None,
+                    retryable: false,
+                    retry_after: None,
+                    candidate_tx_hash: None,
+                });
+            }
+            let payload = intent.signed_payload(self.client.signer(), self.chain_id, &header)?;
+            self.signed = Some(header);
             match self.client.submit(intent.relay_method(), &payload) {
                 Ok(submitted) => return Ok(submitted),
                 Err(error) => {
@@ -200,7 +204,8 @@ impl Kuru2Relay {
                         self.client.drop_session();
                         continue;
                     }
-                    let expired = now_ms() / 1000 >= header.deadline;
+                    // A call this old is stale, as its first intent would be.
+                    let expired = now_ms() / 1000 >= started + self.deadline.as_secs();
                     if !error.retryable || retries >= MAX_RETRIES || expired {
                         return Err(error);
                     }
@@ -218,8 +223,8 @@ impl Kuru2Relay {
     }
 
     fn keep_session(&mut self) {
-        if let Err(error) = self.client.ensure_session() {
-            eprintln!("KURU2 Relay login failed while idle: {error}");
+        if let Err(error) = self.client.keep_alive() {
+            eprintln!("KURU2 Relay login or socket failed while idle: {error}");
         }
     }
 }
@@ -637,7 +642,7 @@ impl Kuru2Relay {
     ) -> Self {
         let signer = EvmLocalSigner::from_private_key_hex(&format!("{key:064x}")).unwrap();
         let rpc = JsonRpc::new(url.clone(), None).unwrap();
-        let mut client = RelayClient::new(url, signer, Some(7)).unwrap();
+        let mut client = RelayClient::new(url, signer, 7, Login::Account).unwrap();
         if logged_in {
             client = client.with_test_session();
         }
@@ -675,7 +680,9 @@ impl Kuru2Relay {
 
 #[cfg(test)]
 mod tests {
-    use super::super::relay::tests::{UNBOUND_URL, broadcast, hash, login_script, mock_relay};
+    use super::super::relay::tests::{
+        UNBOUND_URL, broadcast, hash, login_script, mock_relay, rejected,
+    };
     use super::*;
 
     fn intent() -> WalletIntent {
@@ -695,12 +702,12 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_limited_intent_is_resent_unchanged_under_a_new_request_id() {
+    fn a_rate_limited_intent_is_signed_again_under_a_new_nonce() {
         let mut script = login_script("2099-01-01T00:00:00Z");
         script.push((
             "/relay",
-            429,
-            json!({"requestId": null, "status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10, "candidateTxHash": null}),
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10}),
         ));
         script.push(broadcast(&hash("aa")));
         let (url, server) = mock_relay(script);
@@ -711,25 +718,58 @@ mod tests {
         assert_eq!(submitted.tx_hash(), hash("aa"));
         let received = server.join().unwrap();
         let (first, second) = (&received[2].body, &received[3].body);
-        assert_eq!(first["payload"], second["payload"]);
-        assert_ne!(first["requestId"], second["requestId"]);
-        let header = &first["payload"]["header"];
+        assert_ne!(first["id"], second["id"]);
+        // Relay refuses a nonce on a socket that is not above the last.
+        let nonce = |body: &serde_json::Value| -> u64 {
+            body["payload"]["header"]["nonce"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap()
+        };
+        assert!(nonce(second) > nonce(first));
+        assert_ne!(
+            first["payload"]["signature"],
+            second["payload"]["signature"]
+        );
+        assert_eq!(
+            first["payload"]["packedOps"],
+            second["payload"]["packedOps"]
+        );
+        assert_eq!(received[2].socket, received[3].socket);
+        let header = &second["payload"]["header"];
         assert_eq!(header["accountId"], "7");
         assert_eq!(header["authNonce"], "3");
         assert_eq!(header["clientOrderId"], format!("0x{}", "ab".repeat(32)));
-        let nonce: u64 = header["nonce"].as_str().unwrap().parse().unwrap();
         let deadline: u64 = header["deadline"].as_str().unwrap().parse().unwrap();
-        assert_eq!(deadline, nonce / 1000 + DEFAULT_DEADLINE.as_secs());
+        assert_eq!(deadline, nonce(second) / 1000 + DEFAULT_DEADLINE.as_secs());
+        // The lost-reply check reads the intent that was last sent.
+        assert_eq!(relay.signed.as_ref().unwrap().nonce, nonce(second));
     }
 
     #[test]
     fn a_refused_token_logs_in_again_once() {
         let mut script = login_script("2099-01-01T00:00:00Z");
-        let refused = (
-            "/relay",
-            401,
-            json!({"code": "AUTHENTICATION_FAILED", "message": "expired", "retryable": false}),
-        );
+        script.push(rejected("AUTHENTICATION_FAILED", false));
+        script.extend(login_script("2099-01-01T00:00:00Z"));
+        script.push(rejected("AUTHENTICATION_FAILED", false));
+        let (url, server) = mock_relay(script);
+        let mut relay = Kuru2Relay::for_test(url, 3, 0);
+
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+
+        assert!(error.is_authentication());
+        let received = server.join().unwrap();
+        assert_eq!(received.len(), 6);
+        // The new token gets a socket of its own.
+        assert_eq!(received[2].socket, Some(0));
+        assert_eq!(received[5].socket, Some(1));
+    }
+
+    #[test]
+    fn an_upgrade_refusing_the_token_logs_in_again_once() {
+        let refused = ("/relay/ws", 401, json!({"code": "AUTHENTICATION_FAILED"}));
+        let mut script = login_script("2099-01-01T00:00:00Z");
         script.push(refused.clone());
         script.extend(login_script("2099-01-01T00:00:00Z"));
         script.push(refused);
@@ -739,24 +779,20 @@ mod tests {
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
 
         assert!(error.is_authentication());
+        assert!(!error.reply_lost());
         assert_eq!(server.join().unwrap().len(), 6);
     }
 
     #[test]
     fn a_refusal_that_is_not_retryable_is_returned_at_once() {
         let mut script = login_script("2099-01-01T00:00:00Z");
-        script.push((
-            "/relay",
-            400,
-            json!({"requestId": null, "status": "REJECTED", "code": "INVALID_SIGNATURE", "message": "bad", "retryable": false, "retryAfterMs": null, "candidateTxHash": null}),
-        ));
+        script.push(rejected("INVALID_SIGNATURE", false));
         let (url, server) = mock_relay(script);
         let mut relay = Kuru2Relay::for_test(url, 3, 0);
 
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
 
         assert_eq!(error.code, "INVALID_SIGNATURE");
-        assert_eq!(error.http_status, Some(400));
         server.join().unwrap();
         // Relay answered, so nothing went out: fatal at once, no chain reads.
         let started = Instant::now();
@@ -780,16 +816,16 @@ mod tests {
     }
 
     #[test]
-    fn a_non_json_bad_gateway_is_not_resent() {
-        let (url, server) = mock_relay(vec![("/relay", 502, json!("<html>bad gateway</html>"))]);
+    fn a_bad_gateway_on_the_upgrade_is_resent() {
+        let (url, server) = mock_relay(vec![
+            ("/relay/ws", 502, json!("<html>bad gateway</html>")),
+            broadcast(&hash("aa")),
+        ]);
         let mut relay = Kuru2Relay::for_test_key(url, 1, 3, 0, true);
 
-        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+        let submitted = relay.submit(&intent(), [0xab; 32]).unwrap();
 
-        assert_eq!(error.code, "HTTP_ERROR");
-        assert_eq!(error.http_status, Some(502));
-        assert!(!error.retryable);
-        assert_eq!(error.message, "<html>bad gateway</html>");
-        assert_eq!(server.join().unwrap().len(), 1);
+        assert_eq!(submitted.tx_hash(), hash("aa"));
+        assert_eq!(server.join().unwrap().len(), 2);
     }
 }
