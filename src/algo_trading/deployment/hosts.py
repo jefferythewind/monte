@@ -13,6 +13,7 @@ from typing import Any, Callable
 from algo_trading.deployment import staging
 from algo_trading.deployment.market_stats_job import install_market_stats_job_commands
 from algo_trading.deployment.nats_server import nats_server_command
+from algo_trading.deployment.needrestart import needrestart_exclusion_command
 from algo_trading.deployment import control_repo
 from algo_trading.deployment import cpu_isolation
 from algo_trading.deployment.services import DeploymentConfig, colo_errors
@@ -572,6 +573,7 @@ def _bootstrap_command(
         _service_user_home_command(become, services_config),
         _repo_owner_command(host_config, services_config, repo_path),
         _as_service_user(services_config, _rustup_command(host_config.rust_toolchain)),
+        needrestart_exclusion_command(become),
     ]
     if host_config.install_services:
         commands.append(nats_server_command(become))

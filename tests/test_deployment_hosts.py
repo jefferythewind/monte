@@ -157,6 +157,19 @@ class DeploymentHostsTests(unittest.TestCase):
         )
         self.assertIn("/data/catalog", bootstrap)
         self.assertIn("/data/algo-mm-segment-spool", bootstrap)
+        # Package upgrades never restart algo-mm services: a strategy would come
+        # back up Stopped, and a recorder would split its segments.
+        self.assertIn(
+            "if [ -d /etc/needrestart/conf.d ]; then printf %s "
+            + shlex.quote(
+                "# Never restart algo-mm services automatically after package upgrades.\n"
+                "# Strategies come back up Stopped, and recording splits segments mid-window;\n"
+                "# restart what a rebuild replaced yourself instead.\n"
+                "$nrconf{override_rc}->{qr(^algo-mm-)} = 0;\n"
+            )
+            + " | tee /etc/needrestart/conf.d/algo-mm.conf >/dev/null; fi",
+            bootstrap,
+        )
         # NATS carries the live stream. Its GOMAXPROCS drop-in is written only
         # where there is none, and its config only while it is the package's
         # stock file, so a re-run never restarts a running server.

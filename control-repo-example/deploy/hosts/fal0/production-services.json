@@ -83,6 +83,10 @@
         },
         {
           "category": "spot",
+          "symbol": "MONUSDT"
+        },
+        {
+          "category": "spot",
           "symbol": "SOLUSDT"
         },
         {
