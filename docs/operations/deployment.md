@@ -26,6 +26,7 @@ turns a host's configs into a plan it prints, or runs with `--execute`.
   - [Recorded instruments](#recorded-instruments)
   - [What the helper installs](#what-the-helper-installs)
   - [What root installs](#what-root-installs)
+  - [Automatic restarts](#automatic-restarts)
   - [LiveViewer](#liveviewer)
   - [CPU weights](#cpu-weights)
   - [CPU isolation](#cpu-isolation)
@@ -233,7 +234,9 @@ Rebuild it like a prod host; see [Pull and rebuild](#pull-and-rebuild).
 ## Update a Host
 
 - **Only a restart changes the commit a service runs.** A rebuild replaces
-  the binaries; each service logs `git_commit=` when it starts.
+  the binaries; each service logs `git_commit=` when it starts. Nothing
+  restarts them for you, package upgrades included; see
+  [Automatic restarts](#automatic-restarts).
 - **Changing what a recorder records** takes editing its `instruments`,
   committing it in the control repo, re-running the helper with `--execute`,
   and restarting that unit, except on
@@ -442,6 +445,7 @@ Each recorder entry lists the instruments that unit records under
 | `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage copies and historical fetch | Always enabled; they fail without a real `rclone_remote` |
 | `algo-mm-hourly-market-stats.timer` | Hourly statistics on the Data Dashboard | When `market_stats_job.enabled`, and the host config's `market_stats_job` is unset or true; see [Market Stats](market-stats.md#deployment) |
 | `algo-mm-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
+| `/etc/needrestart/conf.d/algo-mm.conf` | Keeping package upgrades from restarting `algo-mm-*` services | Yes, where needrestart is installed; see [Automatic restarts](#automatic-restarts) |
 
 - The minimum to record is the env file, the recorders, and spool ingestion.
   The Data Dashboard shows locally finalized segments, so coverage does not
@@ -479,6 +483,29 @@ user can write. The helper (`src/algo_trading/deployment/staging.py`):
 A run that fails partway still removes both staging directories, best
 effort, after the step that failed. Only a run that is killed outright, or
 loses its SSH connection, can leave one behind.
+
+### Automatic restarts
+
+Ubuntu's unattended upgrades run needrestart, which restarts every service
+whose binary or libraries changed. A rebuild replaces the `algo-mm` binaries
+in place, so without an exclusion the next upgrade window (06:00 to 07:00
+UTC) restarts every `algo-mm` service still on an old binary:
+
+- a strategy comes back up `Stopped` (its initial mode), and quotes nothing
+  until someone sets its mode;
+- a recorder ends its open segments and starts new ones mid-window.
+
+The helper therefore writes `/etc/needrestart/conf.d/algo-mm.conf`, which
+maps every `algo-mm-*` unit to "do not restart":
+
+```perl
+$nrconf{override_rc}->{qr(^algo-mm-)} = 0;
+```
+
+- needrestart then lists those units under "Service restarts being deferred".
+  Check with `sudo needrestart -r l`, which lists without restarting.
+- Restart what a rebuild replaced yourself, at a time you choose: recorders
+  at a window boundary, strategies when they can be set back to their mode.
 
 ### LiveViewer
 
