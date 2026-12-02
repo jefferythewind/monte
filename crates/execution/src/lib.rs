@@ -28,6 +28,7 @@ pub use request::{
 };
 pub use venue::{
     ExecutionVenue, Gateway, RecordingExecutionVenue, TimedActionLifecycle, TimedOrderEvent,
+    VenueTime,
 };
 
 #[cfg(test)]

@@ -12,6 +12,20 @@ use std::collections::{BTreeMap, VecDeque};
 pub struct TimedOrderEvent {
     pub event: OrderEvent,
     pub timing: ResponseLifecycleTimestamps,
+    /// The venue's time for this response comes later, as a [`VenueTime`]
+    /// from [`ExecutionVenue::poll_venue_times`]; its record waits for it.
+    /// The event itself is applied at once.
+    pub venue_ts_follows: bool,
+}
+
+/// The venue's time for a response already reported without it, or `None`
+/// once it is known none will come. A venue sends exactly one for each
+/// response it reported with `venue_ts_follows`, before any later event of
+/// the same order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VenueTime {
+    pub internal_order_id: InternalOrderId,
+    pub venue_ts: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -31,14 +45,15 @@ impl TimedActionLifecycle {
 
 impl TimedOrderEvent {
     pub fn new(event: OrderEvent, timing: ResponseLifecycleTimestamps) -> Self {
-        Self { event, timing }
+        Self {
+            event,
+            timing,
+            venue_ts_follows: false,
+        }
     }
 
     pub fn untimed(event: OrderEvent) -> Self {
-        Self {
-            event,
-            timing: ResponseLifecycleTimestamps::default(),
-        }
+        Self::new(event, ResponseLifecycleTimestamps::default())
     }
 }
 
@@ -72,6 +87,10 @@ pub trait ExecutionVenue {
         false
     }
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
+        Vec::new()
+    }
+    /// Venue times for responses reported with `venue_ts_follows`.
+    fn poll_venue_times(&mut self) -> Vec<VenueTime> {
         Vec::new()
     }
     fn check_health(&mut self) -> Result<(), ExecutionError> {

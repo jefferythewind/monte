@@ -241,7 +241,7 @@ fn venue_times_come_from_the_venues_messages_or_none() {
     );
     assert!(matches!(
         open.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts }]
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts, .. }]
             if *timestamp == 1_790_000_000_500_000_000 && *venue_ts == Some(*timestamp)
     ));
     let mut trade = trade_json(1, index, 77, Side::Buy, "500.0", true);
@@ -249,7 +249,7 @@ fn venue_times_come_from_the_venues_messages_or_none() {
     let filled = venue_events(&mut orders, trades(vec![trade]));
     assert!(matches!(
         filled.as_slice(),
-        [VenueEvent { event: OrderEvent::Filled { timestamp, .. }, venue_ts: None }]
+        [VenueEvent { event: OrderEvent::Filled { timestamp, .. }, venue_ts: None, .. }]
             if *timestamp == NOW
     ));
     let mut cancelled = order_json(index, 77, "canceled", "2500.0", "500.0");
@@ -260,7 +260,7 @@ fn venue_times_come_from_the_venues_messages_or_none() {
     let ended = venue_events(&mut orders, update(cancelled));
     assert!(matches!(
         ended.as_slice(),
-        [VenueEvent { event: OrderEvent::Expired { timestamp, .. }, venue_ts: None }]
+        [VenueEvent { event: OrderEvent::Expired { timestamp, .. }, venue_ts: None, .. }]
             if *timestamp == NOW
     ));
 }

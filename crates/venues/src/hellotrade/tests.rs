@@ -353,7 +353,7 @@ fn a_report_without_its_time_is_stamped_on_our_clock() {
     let reaction = orders.on_message(&added, NOW).unwrap();
     assert!(matches!(
         reaction.events.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts: None }]
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts: None, .. }]
             if *timestamp == NOW
     ));
 }
@@ -493,7 +493,7 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
     // A report's events carry its `eventTimestamp` as the venue's time.
     assert!(matches!(
         reaction.events.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts }]
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts, .. }]
             if *timestamp == 1_790_000_001_000_000_000 && *venue_ts == Some(*timestamp)
     ));
     assert!(matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["traderOrderId"] == late));
@@ -512,7 +512,7 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
     // An error reply has no venue time.
     assert!(matches!(
         reaction.events.as_slice(),
-        [VenueEvent { event: OrderEvent::Rejected { internal_order_id, reason, .. }, venue_ts: None }]
+        [VenueEvent { event: OrderEvent::Rejected { internal_order_id, reason, .. }, venue_ts: None, .. }]
             if internal_order_id.as_str() == "o2"
                 && matches!(reason, RejectReason::VenueError(text) if text.contains("4100"))
     ));

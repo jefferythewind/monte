@@ -59,6 +59,7 @@ use super::units::OrderUnits;
 use super::wire::Wire;
 use crate::worker::{Stamp, VenueEvent};
 use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
+use algo_mm_execution::VenueTime;
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
 };
@@ -114,9 +115,9 @@ struct Ending {
     at: Stamp,
 }
 
-/// How long an order the post's reply acknowledged waits for the venue's
-/// `open` update before it is accepted on our clock. The update, which
-/// carries the venue's time, follows the reply on the same socket.
+/// How long after the post's reply, which accepts the order on our clock,
+/// the venue's `open` update has to bring the accept's venue time. The
+/// update follows the reply on the same socket.
 pub(crate) const ACCEPT_WAIT_NS: Timestamp = 200 * 1_000_000;
 
 #[derive(Debug)]
@@ -134,9 +135,9 @@ struct Order {
     /// The placement, or the modify carrying it, has been posted.
     placement_sent: bool,
     accepted: bool,
-    /// When the post's reply acknowledged the order, while its accept waits
-    /// for the venue's `open` update; see [`ACCEPT_WAIT_NS`].
-    reply_acked: Option<Timestamp>,
+    /// When the post's reply accepted the order, while the accept's venue
+    /// time waits for the venue's `open` update; see [`ACCEPT_WAIT_NS`].
+    venue_time_due: Option<Timestamp>,
     cancel: CancelState,
     /// The cancel in flight was sent before the placement was acknowledged,
     /// and has not been sent again.
@@ -206,6 +207,9 @@ pub(crate) struct HyperliquidOrders {
     seen_fills: HashSet<u64>,
     /// Fills for an `oid` not yet known, while a placement is unacknowledged.
     parked_fills: Vec<Value>,
+    /// Venue times for accepts already reported, for the worker to send
+    /// ahead of the events they come with.
+    venue_times: Vec<VenueTime>,
     /// The account's signed position, in lots: as read at startup, then moved
     /// by every fill counted.
     position: i128,
@@ -236,6 +240,7 @@ impl HyperliquidOrders {
             next_post_id: 1,
             seen_fills: HashSet::new(),
             parked_fills: Vec::new(),
+            venue_times: Vec::new(),
             position: 0,
         }
     }
@@ -324,7 +329,7 @@ impl HyperliquidOrders {
                 placing: true,
                 placement_sent: false,
                 accepted: false,
-                reply_acked: None,
+                venue_time_due: None,
                 cancel: CancelState::None,
                 cancel_early: false,
                 filled: 0,
@@ -557,9 +562,9 @@ impl HyperliquidOrders {
     }
 
     /// The venue has the order, as `oid`: accept it, release a cancel waiting
-    /// on the placement, and count fills that waited for its `oid`. An
-    /// acknowledgment on our clock, the post's reply, holds the accept for
-    /// the venue's `open` update and its time, up to [`ACCEPT_WAIT_NS`].
+    /// on the placement, and count fills that waited for its `oid`. Accepted
+    /// on our clock, by the post's reply, the accept's venue time follows
+    /// with the venue's `open` update, up to [`ACCEPT_WAIT_NS`] later.
     fn acknowledge(
         &mut self,
         cloid: Cloid,
@@ -585,21 +590,26 @@ impl HyperliquidOrders {
             Some(_) => {}
         }
         if !order.accepted {
-            match at {
-                Stamp::Venue(timestamp) => {
-                    order.accepted = true;
-                    order.reply_acked = None;
-                    events.push(VenueEvent::venue(OrderEvent::Accepted {
-                        timestamp,
-                        internal_order_id: order.internal_order_id.clone(),
-                        venue_order_id: oid.to_string().into(),
-                        transaction_hash: None,
-                    }));
-                }
+            order.accepted = true;
+            let accepted = OrderEvent::Accepted {
+                timestamp: at.timestamp(),
+                internal_order_id: order.internal_order_id.clone(),
+                venue_order_id: oid.to_string().into(),
+                transaction_hash: None,
+            };
+            events.push(match at {
+                Stamp::Venue(_) => VenueEvent::venue(accepted),
                 Stamp::Local(timestamp) => {
-                    order.reply_acked.get_or_insert(timestamp);
+                    order.venue_time_due = Some(timestamp);
+                    VenueEvent::venue_time_follows(accepted)
                 }
-            }
+            });
+        } else if let (Stamp::Venue(timestamp), Some(_)) = (at, order.venue_time_due) {
+            order.venue_time_due = None;
+            self.venue_times.push(VenueTime {
+                internal_order_id: order.internal_order_id.clone(),
+                venue_ts: Some(timestamp),
+            });
         }
         if order.placing {
             order.placing = false;
@@ -618,61 +628,65 @@ impl HyperliquidOrders {
         Ok(())
     }
 
-    /// Accept, on our clock, an order whose accept still waits for the
-    /// venue's `open` update: the update has not come, and something else
-    /// about the order, a fill or its end, is about to be reported.
-    fn release_accept(&mut self, cloid: Cloid, events: &mut Vec<VenueEvent>) {
+    /// Give up on the venue time of an order's accept: something else about
+    /// the order, a fill or its end, is about to be reported, and the
+    /// accept's `open` update has not come.
+    fn release_venue_time(&mut self, cloid: Cloid) {
         let Some(order) = self.orders.get_mut(&cloid) else {
             return;
         };
-        let (Some(oid), Some(timestamp)) = (order.oid, order.reply_acked.take()) else {
-            return;
-        };
-        if order.accepted {
-            return;
+        if order.venue_time_due.take().is_some() {
+            self.venue_times.push(VenueTime {
+                internal_order_id: order.internal_order_id.clone(),
+                venue_ts: None,
+            });
         }
-        order.accepted = true;
-        events.push(VenueEvent::local(OrderEvent::Accepted {
-            timestamp,
-            internal_order_id: order.internal_order_id.clone(),
-            venue_order_id: oid.to_string().into(),
-            transaction_hash: None,
-        }));
     }
 
-    /// Accept, on our clock, every order whose `open` update has not come
-    /// within [`ACCEPT_WAIT_NS`] of its reply.
-    pub(crate) fn release_waiting_accepts(&mut self, now: Timestamp) -> Vec<VenueEvent> {
+    /// Give up on the venue time of every accept whose `open` update has
+    /// not come within [`ACCEPT_WAIT_NS`] of its reply.
+    pub(crate) fn release_due_venue_times(&mut self, now: Timestamp) {
         let due: Vec<Cloid> = self
             .orders
             .iter()
             .filter(|(_, order)| {
                 order
-                    .reply_acked
+                    .venue_time_due
                     .is_some_and(|acked| now.saturating_sub(acked) >= ACCEPT_WAIT_NS)
             })
             .map(|(cloid, _)| *cloid)
             .collect();
-        let mut events = Vec::new();
         for cloid in due {
-            self.release_accept(cloid, &mut events);
+            self.release_venue_time(cloid);
         }
-        events
     }
 
-    /// When the earliest accept waiting for its `open` update is due, if any.
+    /// Give up on every accept's venue time: the venue is stopping.
+    pub(crate) fn release_all_venue_times(&mut self) {
+        let waiting: Vec<Cloid> = self
+            .orders
+            .iter()
+            .filter(|(_, order)| order.venue_time_due.is_some())
+            .map(|(cloid, _)| *cloid)
+            .collect();
+        for cloid in waiting {
+            self.release_venue_time(cloid);
+        }
+    }
+
+    /// When the earliest accept waiting for its venue time gives up, if any.
     pub(crate) fn next_accept_due(&self) -> Option<Timestamp> {
         self.orders
             .values()
-            .filter_map(|order| order.reply_acked)
+            .filter_map(|order| order.venue_time_due)
             .min()
             .map(|acked| acked + ACCEPT_WAIT_NS)
     }
 
-    /// Whether the venue acknowledged the order, whether or not its accept
-    /// has been reported yet.
-    fn acknowledged(order: &Order) -> bool {
-        order.accepted || order.reply_acked.is_some()
+    /// The venue times found since the last call, to send ahead of the
+    /// events that came with them.
+    pub(crate) fn take_venue_times(&mut self) -> Vec<VenueTime> {
+        std::mem::take(&mut self.venue_times)
     }
 
     /// The venue refused the placement.
@@ -686,7 +700,7 @@ impl HyperliquidOrders {
         let Some(order) = self.orders.get(&cloid) else {
             return Ok(());
         };
-        if Self::acknowledged(order) {
+        if order.accepted {
             return Err(fatal(format!(
                 "Hyperliquid rejected order {} after accepting it: {reason}",
                 order.internal_order_id
@@ -774,8 +788,8 @@ impl HyperliquidOrders {
             )));
         }
         // Only an `open` update times the accept. One that ends the order
-        // shows the venue had it, but its time is the end's, so an accept
-        // still waiting goes out on our clock ahead of the end.
+        // shows the venue had it, but its time is the end's: an accept it
+        // brings is on our clock, and one waiting for its time gives up.
         self.acknowledge(cloid, oid, Stamp::Local(now), now, events)?;
         if let Some(order) = self.orders.get_mut(&cloid) {
             order.ending = Some(Ending {
@@ -812,7 +826,7 @@ impl HyperliquidOrders {
             )));
         }
         let requested = order.cancel != CancelState::None;
-        self.release_accept(cloid, events);
+        self.release_venue_time(cloid);
         let order = self.remove(cloid);
         match ending.kind {
             // The fills ended it.
@@ -908,7 +922,7 @@ impl HyperliquidOrders {
         self.seen_fills.insert(tid);
         let internal_order_id = order.internal_order_id.clone();
         let filled_all = order.filled == order.quantity;
-        self.release_accept(cloid, events);
+        self.release_venue_time(cloid);
         self.position += match side {
             Side::Buy => i128::from(lots),
             Side::Sell => -i128::from(lots),

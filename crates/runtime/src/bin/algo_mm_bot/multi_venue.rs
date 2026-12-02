@@ -254,6 +254,12 @@ impl ExecutionVenue for MultiLiveVenue {
             .collect()
     }
 
+    fn poll_venue_times(&mut self) -> Vec<algo_mm_execution::VenueTime> {
+        self.venues_mut()
+            .flat_map(|slot| slot.venue().poll_venue_times())
+            .collect()
+    }
+
     /// Every venue's health, naming the one that failed. During shutdown a
     /// failed venue is set aside instead, so the others can still be drained.
     fn check_health(&mut self) -> Result<(), ExecutionError> {

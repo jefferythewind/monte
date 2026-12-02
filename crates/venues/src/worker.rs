@@ -21,7 +21,8 @@ use algo_mm_core::{
 };
 use algo_mm_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
-    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, live_wake,
+    ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent, VenueTime,
+    live_wake,
 };
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
@@ -129,13 +130,20 @@ impl CommandQueue for tokio::sync::mpsc::Sender<WorkerCommand> {
 pub struct VenueEvent {
     pub event: OrderEvent,
     pub venue_ts: Option<Timestamp>,
+    /// The venue's time for the event comes later, as a [`VenueTime`] the
+    /// worker reports with [`WorkerOutput::venue_time`].
+    pub venue_ts_follows: bool,
 }
 
 impl VenueEvent {
     /// `event`, whose timestamp is the venue's own time.
     pub fn venue(event: OrderEvent) -> Self {
         let venue_ts = Some(event.timestamp());
-        Self { event, venue_ts }
+        Self {
+            event,
+            venue_ts,
+            venue_ts_follows: false,
+        }
     }
 
     /// `event`, stamped with our clock: the venue gave no time for it.
@@ -143,6 +151,17 @@ impl VenueEvent {
         Self {
             event,
             venue_ts: None,
+            venue_ts_follows: false,
+        }
+    }
+
+    /// `event`, stamped with our clock, whose venue time the venue sends in
+    /// a later message: the worker owes a [`VenueTime`] for it.
+    pub fn venue_time_follows(event: OrderEvent) -> Self {
+        Self {
+            event,
+            venue_ts: None,
+            venue_ts_follows: true,
         }
     }
 }
@@ -196,6 +215,7 @@ impl Stamp {
 pub(crate) struct WorkerOutput {
     events: Sender<TimedOrderEvent>,
     timings: Sender<TimedActionLifecycle>,
+    venue_times: Sender<VenueTime>,
     fatal: Sender<ExecutionError>,
     stopped: bool,
 }
@@ -227,7 +247,23 @@ impl WorkerOutput {
         let _ = self.events.send(TimedOrderEvent {
             event: event.event,
             timing,
+            venue_ts_follows: event.venue_ts_follows,
         });
+    }
+
+    /// Report the venue's time for a response reported with
+    /// `venue_ts_follows`, or `None` once none will come. Each such
+    /// response gets exactly one, before any later event of its order.
+    pub(crate) fn venue_time(
+        &self,
+        internal_order_id: InternalOrderId,
+        venue_ts: Option<Timestamp>,
+    ) {
+        let _ = self.venue_times.send(VenueTime {
+            internal_order_id,
+            venue_ts,
+        });
+        live_wake::wake();
     }
 
     /// Report when the request for `internal_order_id` went out. Every
@@ -345,6 +381,7 @@ pub struct WorkerVenue {
     commands: Option<Box<dyn CommandQueue>>,
     events: Receiver<TimedOrderEvent>,
     timings: Receiver<TimedActionLifecycle>,
+    venue_times: Receiver<VenueTime>,
     fatal: Receiver<ExecutionError>,
     health: Option<ExecutionError>,
     /// What the worker's sends have spent on gas; zero on a venue without gas.
@@ -363,10 +400,12 @@ impl WorkerVenue {
     ) -> Result<Self, ExecutionError> {
         let (event_tx, events) = mpsc::channel();
         let (timing_tx, timings) = mpsc::channel();
+        let (venue_time_tx, venue_times) = mpsc::channel();
         let (fatal_tx, fatal) = mpsc::channel();
         let output = WorkerOutput {
             events: event_tx,
             timings: timing_tx,
+            venue_times: venue_time_tx,
             fatal: fatal_tx,
             stopped: false,
         };
@@ -379,6 +418,7 @@ impl WorkerVenue {
             commands: Some(Box::new(commands)),
             events,
             timings,
+            venue_times,
             fatal,
             health: None,
             gas_spent: GasSpent::default(),
@@ -455,6 +495,10 @@ impl ExecutionVenue for WorkerVenue {
 
     fn poll_action_lifecycle_timestamps(&mut self) -> Vec<TimedActionLifecycle> {
         self.timings.try_iter().collect()
+    }
+
+    fn poll_venue_times(&mut self) -> Vec<VenueTime> {
+        self.venue_times.try_iter().collect()
     }
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {

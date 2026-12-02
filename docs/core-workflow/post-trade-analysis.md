@@ -77,6 +77,9 @@ audit trail of the action-response model.
   it helps debugging and reconciliation.
 - Only applied responses change order state or wake Actors; stale ones trigger
   no new decisions.
+- A response whose venue time comes in a later message, as a Hyperliquid
+  accept's does, is applied at once, but its row is written once the time
+  comes, and always before the next row of its order.
 
 Each response row includes:
 

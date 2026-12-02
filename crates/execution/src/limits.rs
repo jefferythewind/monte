@@ -164,6 +164,10 @@ impl<V: ExecutionVenue> ExecutionVenue for GuardedExecutionVenue<V> {
         self.inner.poll_action_lifecycle_timestamps()
     }
 
+    fn poll_venue_times(&mut self) -> Vec<crate::VenueTime> {
+        self.inner.poll_venue_times()
+    }
+
     fn check_health(&mut self) -> Result<(), ExecutionError> {
         self.inner.check_health()
     }

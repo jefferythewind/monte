@@ -334,3 +334,140 @@ fn a_poll_with_no_events_reads_timings_once() {
     );
     assert_eq!(runner.venue.timing_reads, 2);
 }
+
+/// A venue that reports accepts' venue times after the accepts.
+#[derive(Default)]
+struct VenueTimesVenue {
+    times: Vec<algo_mm_execution::VenueTime>,
+}
+
+impl ExecutionVenue for VenueTimesVenue {
+    fn submit(&mut self, _: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!()
+    }
+    fn cancel(&mut self, _: CancelOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!()
+    }
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        Vec::new()
+    }
+    fn poll_venue_times(&mut self) -> Vec<algo_mm_execution::VenueTime> {
+        std::mem::take(&mut self.times)
+    }
+}
+
+/// Keeps each response written, with its timing.
+#[derive(Default)]
+struct ResponseSink {
+    responses: Vec<(OrderEvent, ResponseLifecycleTimestamps)>,
+}
+
+impl PostTradeSink for ResponseSink {
+    type Error = std::convert::Infallible;
+
+    fn write_record(&mut self, _: PostTradeRecord) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn write_order_response_with_timing(
+        &mut self,
+        event: &OrderEvent,
+        _: Option<&algo_mm_post_trade::FillRecord>,
+        _: u64,
+        _: Option<BboRecord>,
+        timing: ResponseLifecycleTimestamps,
+    ) -> Result<(), Self::Error> {
+        self.responses.push((event.clone(), timing));
+        Ok(())
+    }
+}
+
+fn response_cycle(event: OrderEvent) -> StrategyEngineOrderEventCycle {
+    StrategyEngineOrderEventCycle {
+        response_order_event: Some(event.clone()),
+        applied_order_event: Some(event),
+        metrics: None,
+        response_bbo: None,
+        order_intents: Vec::new(),
+        order_requests: Vec::new(),
+        action_records: Vec::new(),
+        fill_record: None,
+    }
+}
+
+fn accepted(id: &str) -> OrderEvent {
+    OrderEvent::Accepted {
+        timestamp: 1,
+        internal_order_id: id.into(),
+        venue_order_id: "77".into(),
+        transaction_hash: None,
+    }
+}
+
+/// An accept whose venue time follows is applied at once, but its record
+/// waits for the venue time, and is written with it.
+#[test]
+fn an_accept_record_waits_for_its_venue_time() {
+    let mut runner = StrategyRunner::new(
+        engine(),
+        VenueTimesVenue::default(),
+        ResponseSink::default(),
+    );
+    runner
+        .handle_order_event_cycle_outputs_with_timing(
+            &response_cycle(accepted("a")),
+            ResponseLifecycleTimestamps::default(),
+            true,
+        )
+        .unwrap();
+    assert!(runner.post_trade_sink.responses.is_empty());
+    runner.venue.times.push(algo_mm_execution::VenueTime {
+        internal_order_id: "a".into(),
+        venue_ts: Some(5),
+    });
+    runner.poll_venue().unwrap();
+    assert!(runner.pending_venue_time_responses.is_empty());
+    assert!(matches!(
+        runner.post_trade_sink.responses.as_slice(),
+        [(OrderEvent::Accepted { .. }, timing)] if timing.venue_ts == Some(5)
+    ));
+}
+
+/// An order's records stay in order: an accept still waiting for its venue
+/// time is written, without one, before a later response of its order.
+#[test]
+fn a_waiting_accept_record_goes_before_its_orders_next_response() {
+    let mut runner = StrategyRunner::new(
+        engine(),
+        VenueTimesVenue::default(),
+        ResponseSink::default(),
+    );
+    runner
+        .handle_order_event_cycle_outputs_with_timing(
+            &response_cycle(accepted("a")),
+            ResponseLifecycleTimestamps::default(),
+            true,
+        )
+        .unwrap();
+    let cancelled = OrderEvent::CancelAccepted {
+        timestamp: 2,
+        internal_order_id: "a".into(),
+        transaction_hash: None,
+    };
+    runner
+        .handle_order_event_cycle_outputs_with_timing(
+            &response_cycle(cancelled),
+            ResponseLifecycleTimestamps {
+                venue_ts: Some(2),
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    assert!(matches!(
+        runner.post_trade_sink.responses.as_slice(),
+        [(OrderEvent::Accepted { .. }, accept_timing), (OrderEvent::CancelAccepted { .. }, _)]
+            if accept_timing.venue_ts.is_none()
+    ));
+    assert!(runner.pending_venue_time_responses.is_empty());
+}

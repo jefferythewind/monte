@@ -247,7 +247,7 @@ fn chain_events_carry_their_block_time_and_api_refusals_none() {
     assert!(
         matches!(
             &accepted[..],
-            [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts }]
+            [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts, .. }]
                 if *venue_ts == Some(*timestamp)
         ),
         "{accepted:?}"
@@ -270,7 +270,8 @@ fn chain_events_carry_their_block_time_and_api_refusals_none() {
             &refused[..],
             [VenueEvent {
                 event: OrderEvent::Rejected { .. },
-                venue_ts: None
+                venue_ts: None,
+                ..
             }]
         ),
         "{refused:?}"

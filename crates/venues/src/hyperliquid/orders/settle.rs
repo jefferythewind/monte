@@ -120,7 +120,7 @@ impl HyperliquidOrders {
         now: Timestamp,
     ) -> Result<OrderEvent, ExecutionError> {
         let order = &self.orders[&cloid];
-        if Self::acknowledged(order) {
+        if order.accepted {
             return Err(fatal(format!(
                 "Hyperliquid order {} is still unsettled after the cancel-all",
                 order.internal_order_id

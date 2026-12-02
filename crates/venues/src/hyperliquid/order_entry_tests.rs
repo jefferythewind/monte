@@ -6,6 +6,7 @@ use super::signing::HyperliquidSigner;
 use super::units::OrderUnits;
 use crate::worker::VenueEvent;
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
+use algo_mm_execution::VenueTime;
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectKind, RejectReason,
     ReplaceOrderRequest, SubmitOrderRequest,
@@ -130,40 +131,8 @@ fn resting(orders: &mut HyperliquidOrders, id: &str, quantity: f64, oid: u64) {
         .submit(&submit(id, Side::Buy, 60_000.0, quantity), NOW)
         .unwrap();
     let post = posts(orders).remove(0);
-    let accepted = acknowledge(orders, &post, oid, &format!("{quantity}"));
+    let accepted = events(orders, reply(&post, json!([{"resting": {"oid": oid}}])));
     assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
-}
-
-/// The cloid of the first order `post` places.
-fn posted_cloid(post: &Value) -> Cloid {
-    let text = action(post)["orders"][0]["c"].as_str().unwrap();
-    Cloid::from_str_radix(text.trim_start_matches("0x"), 16).unwrap()
-}
-
-/// Reply to the modify `post` with its new order, the `n`th, resting as
-/// `oid`, which holds the accept, then send the new order's `open` update:
-/// the accept's events.
-fn acknowledge_modify(
-    orders: &mut HyperliquidOrders,
-    post: &Value,
-    oid: u64,
-    n: u64,
-) -> Vec<OrderEvent> {
-    let resting = json!([{"resting": {"oid": oid, "cloid": cloid_text(cloid(n))}}]);
-    assert!(events(orders, reply(post, resting)).is_empty());
-    events(orders, update(cloid(n), oid, "open", "0.003", "0.003"))
-}
-
-/// Reply to `post`'s placement as resting with `oid`, which holds its
-/// accept, then send the venue's `open` update: the accept's events.
-fn acknowledge(
-    orders: &mut HyperliquidOrders,
-    post: &Value,
-    oid: u64,
-    size: &str,
-) -> Vec<OrderEvent> {
-    assert!(events(orders, reply(post, json!([{"resting": {"oid": oid}}]))).is_empty());
-    events(orders, update(posted_cloid(post), oid, "open", size, size))
 }
 
 fn replace(old: &str, new: &str, price: f64) -> ReplaceOrderRequest {
@@ -204,8 +173,8 @@ fn cancel_accepted(id: &str) -> OrderEvent {
 }
 
 /// A replace is one `batchModify` entry: the old order by cloid, the new one
-/// under its own. The new order's `open` update accepts it, on the venue's
-/// time, and the old order's update ends it as cancelled.
+/// under its own. Its reply accepts the new order, and the old order's update
+/// ends it as cancelled.
 #[test]
 fn a_replace_is_one_modify_that_cancels_the_old_order_and_rests_the_new() {
     let mut orders = orders();
@@ -221,16 +190,15 @@ fn a_replace_is_one_modify_that_cancels_the_old_order_and_rests_the_new() {
                       "t": {"limit": {"tif": "Alo"}}, "c": cloid_text(cloid(2))},
         }]})
     );
-    // The reply holds the new order's accept for its `open` update.
+    let accepted = events(
+        &mut orders,
+        reply(
+            &posts[0],
+            json!([{"resting": {"oid": 78, "cloid": cloid_text(cloid(2))}}]),
+        ),
+    );
     assert!(
-        events(
-            &mut orders,
-            reply(
-                &posts[0],
-                json!([{"resting": {"oid": 78, "cloid": cloid_text(cloid(2))}}]),
-            ),
-        )
-        .is_empty()
+        matches!(accepted.as_slice(), [OrderEvent::Accepted { internal_order_id, .. }] if internal_order_id.as_str() == "o2")
     );
     assert_eq!(
         events(
@@ -239,14 +207,6 @@ fn a_replace_is_one_modify_that_cancels_the_old_order_and_rests_the_new() {
         ),
         vec![cancel_accepted("o1")]
     );
-    let accepted = venue_events(&mut orders, update(cloid(2), 78, "open", "0.003", "0.003"));
-    assert!(matches!(
-        accepted.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { internal_order_id, timestamp, .. }, venue_ts }]
-            if internal_order_id.as_str() == "o2"
-                && *timestamp == 1_790_000_000_500_000_000
-                && *venue_ts == Some(*timestamp)
-    ));
 }
 
 /// A new order the venue refuses after cancelling the old one, such as a
@@ -335,6 +295,8 @@ fn a_modify_can_name_the_new_order_of_an_unanswered_modify() {
         orders.replace(&replace("o2", "o3", 60_002.0), NOW).unwrap();
         let second = posts(&mut orders).remove(0);
         assert_eq!(action(&second)["modifies"][0]["oid"], cloid_text(cloid(2)));
+        let resting_as =
+            |oid: u64, n: u64| json!([{"resting": {"oid": oid, "cloid": cloid_text(cloid(n))}}]);
         let accepted = |events: Vec<OrderEvent>| {
             events
                 .iter()
@@ -358,16 +320,16 @@ fn a_modify_can_name_the_new_order_of_an_unanswered_modify() {
                 ]
             );
             assert_eq!(
-                accepted(acknowledge_modify(&mut orders, &first, 78, 2)),
+                accepted(events(&mut orders, reply(&first, resting_as(78, 2)))),
                 ["o2"]
             );
         } else {
             assert_eq!(
-                accepted(acknowledge_modify(&mut orders, &first, 78, 2)),
+                accepted(events(&mut orders, reply(&first, resting_as(78, 2)))),
                 ["o2"]
             );
             assert_eq!(
-                accepted(acknowledge_modify(&mut orders, &second, 79, 3)),
+                accepted(events(&mut orders, reply(&second, resting_as(79, 3)))),
                 ["o3"]
             );
             assert_eq!(
@@ -516,8 +478,6 @@ fn orders_off_the_venue_grid_are_refused() {
     assert!(!orders.has_queued());
 }
 
-/// A fill that comes before the order's `open` update accepts it first, on
-/// our clock, since the venue's time for the accept has not come.
 #[test]
 fn a_resting_order_fills_and_ends_with_its_last_fill() {
     let mut orders = orders();
@@ -525,21 +485,22 @@ fn a_resting_order_fills_and_ends_with_its_last_fill() {
         .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
         .unwrap();
     let post = posts(&mut orders).remove(0);
-    assert!(events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}]))).is_empty());
-    let filled = venue_events(
+    let accepted = events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}])));
+    assert!(matches!(
+        accepted.as_slice(),
+        [OrderEvent::Accepted { internal_order_id, venue_order_id, .. }]
+            if internal_order_id.as_str() == "o1" && venue_order_id.as_str() == "77"
+    ));
+    let filled = events(
         &mut orders,
         fills(vec![fill_json(77, 1, "B", "0.001", false)]),
     );
     assert!(matches!(
         filled.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { internal_order_id, venue_order_id, timestamp: accepted_at, .. }, venue_ts: None },
-         VenueEvent { event: OrderEvent::Filled { fill_id, liquidity: FillLiquidity::Passive, side: Side::Buy,
-                              price, quantity, fee_quote, left_book: false, timestamp, .. }, venue_ts }]
-            if internal_order_id.as_str() == "o1" && venue_order_id.as_str() == "77"
-               && *accepted_at == NOW
-               && fill_id == "1" && *price == 60_000.0 && *quantity == 0.001
+        [OrderEvent::Filled { fill_id, liquidity: FillLiquidity::Passive, side: Side::Buy,
+                              price, quantity, fee_quote, left_book: false, timestamp, .. }]
+            if fill_id == "1" && *price == 60_000.0 && *quantity == 0.001
                && *fee_quote == -0.0012 && *timestamp == 1_790_000_000_400_000_000
-               && *venue_ts == Some(*timestamp)
     ));
     assert_eq!(orders.position(), 100);
     // A fill both streams report counts once.
@@ -603,23 +564,19 @@ fn a_cancel_goes_out_by_cloid_before_the_placement_is_acknowledged() {
         CancelAction::Deferred
     );
     assert!(posts(&mut orders).is_empty());
-    assert!(events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}]))).is_empty());
+    let accepted = events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}])));
+    assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
     assert!(events(&mut orders, reply(&cancels[0], json!(["success"]))).is_empty());
     // Nothing more to send: the cancel was not held for the acknowledgment.
     assert!(posts(&mut orders).is_empty());
-    // The order ended before its `open` update came: it is accepted on our
-    // clock, at its reply, then cancelled on the venue's.
-    let ended = venue_events(
+    let ended = events(
         &mut orders,
         update(cloid(1), 77, "canceled", "0.003", "0.003"),
     );
     assert!(matches!(
         ended.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { timestamp: accepted_at, .. }, venue_ts: None },
-         VenueEvent { event: OrderEvent::CancelAccepted { internal_order_id, timestamp, .. }, venue_ts }]
-            if *accepted_at == NOW
-               && internal_order_id.as_str() == "o1" && *timestamp == 1_790_000_000_500_000_000
-               && *venue_ts == Some(*timestamp)
+        [OrderEvent::CancelAccepted { internal_order_id, timestamp, .. }]
+            if internal_order_id.as_str() == "o1" && *timestamp == 1_790_000_000_500_000_000
     ));
     assert!(matches!(
         orders.cancel(&cancel("o1", Side::Buy)),
@@ -683,10 +640,7 @@ fn an_early_cancel_refused_as_never_placed_is_sent_again_at_the_acknowledgment()
     );
     assert!(matches!(
         ended.as_slice(),
-        [
-            OrderEvent::Accepted { .. },
-            OrderEvent::CancelAccepted { .. }
-        ]
+        [OrderEvent::CancelAccepted { .. }]
     ));
 
     // Acknowledged before the refusal arrives, it goes again at once; refused
@@ -707,10 +661,7 @@ fn an_early_cancel_refused_as_never_placed_is_sent_again_at_the_acknowledgment()
         &mut orders,
         fills(vec![fill_json(78, 4, "B", "0.003", false)]),
     );
-    assert!(matches!(
-        filled.as_slice(),
-        [OrderEvent::Accepted { .. }, OrderEvent::Filled { .. }]
-    ));
+    assert!(matches!(filled.as_slice(), [OrderEvent::Filled { .. }]));
     assert!(!orders.has_open_orders());
 }
 
@@ -1005,70 +956,110 @@ fn an_order_filled_on_arrival_ends_with_its_fills() {
     orders.submit(&gtc, NOW).unwrap();
     let post = posts(&mut orders).remove(0);
     let status = json!([{"filled": {"totalSz": "0.002", "avgPx": "60000.0", "oid": 77}}]);
-    assert!(events(&mut orders, reply(&post, status)).is_empty());
     assert!(matches!(
-        events(
-            &mut orders,
-            fills(vec![fill_json(77, 1, "B", "0.002", true)]),
-        )
-        .as_slice(),
-        [OrderEvent::Accepted { .. }, OrderEvent::Filled { .. }]
+        events(&mut orders, reply(&post, status)).as_slice(),
+        [OrderEvent::Accepted { .. }]
     ));
+    events(
+        &mut orders,
+        fills(vec![fill_json(77, 1, "B", "0.002", true)]),
+    );
     assert!(!orders.has_open_orders());
 }
 
-/// The post's reply holds the accept for the venue's `open` update, which
-/// carries the venue's time; one that does not come within
-/// `ACCEPT_WAIT_NS` lets the accept go on our clock, at the reply.
+/// The post's reply accepts the order at once, on our clock; the venue's
+/// `open` update then brings the accept's venue time, as a `VenueTime`.
 #[test]
-fn an_accept_waits_for_the_venues_open_update() {
+fn the_open_update_brings_the_accepts_venue_time() {
     let mut orders = orders();
     orders
         .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
         .unwrap();
     let post = posts(&mut orders).remove(0);
-    assert!(events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}]))).is_empty());
-    assert_eq!(orders.next_accept_due(), Some(NOW + ACCEPT_WAIT_NS));
-    assert!(
-        orders
-            .release_waiting_accepts(NOW + ACCEPT_WAIT_NS - 1)
-            .is_empty()
-    );
-    let released = orders.release_waiting_accepts(NOW + ACCEPT_WAIT_NS);
+    let accepted = venue_events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}])));
     assert!(matches!(
-        released.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { internal_order_id, timestamp, .. }, venue_ts: None }]
-            if internal_order_id.as_str() == "o1" && *timestamp == NOW
+        accepted.as_slice(),
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts: None, venue_ts_follows: true }]
+            if *timestamp == NOW
     ));
-    assert_eq!(orders.next_accept_due(), None);
-    // The update that comes late accepts nothing again.
+    assert_eq!(orders.next_accept_due(), Some(NOW + ACCEPT_WAIT_NS));
+    assert!(orders.take_venue_times().is_empty());
     assert!(events(&mut orders, update(cloid(1), 77, "open", "0.003", "0.003")).is_empty());
+    assert_eq!(
+        orders.take_venue_times(),
+        [VenueTime {
+            internal_order_id: "o1".into(),
+            venue_ts: Some(1_790_000_000_500_000_000),
+        }]
+    );
+    assert_eq!(orders.next_accept_due(), None);
 }
 
-/// A venue message without its time is answered on our clock, with no venue
-/// time, rather than at the epoch.
+/// An accept whose `open` update has not come gets no venue time: once
+/// something else about the order is reported, or `ACCEPT_WAIT_NS` after
+/// its reply.
 #[test]
-fn a_message_without_the_venues_time_is_stamped_on_our_clock() {
+fn an_accept_without_its_open_update_gets_no_venue_time() {
+    let no_time = |id: &str| VenueTime {
+        internal_order_id: id.into(),
+        venue_ts: None,
+    };
+    let mut filled_first = orders();
+    resting(&mut filled_first, "o1", 0.003, 77);
+    let filled = venue_events(
+        &mut filled_first,
+        fills(vec![fill_json(77, 1, "B", "0.001", false)]),
+    );
+    assert!(matches!(
+        filled.as_slice(),
+        [VenueEvent { event: OrderEvent::Filled { timestamp, .. }, venue_ts, venue_ts_follows: false }]
+            if *venue_ts == Some(*timestamp)
+    ));
+    assert_eq!(filled_first.take_venue_times(), [no_time("o1")]);
+
+    let mut waited = orders();
+    resting(&mut waited, "o2", 0.003, 78);
+    waited.release_due_venue_times(NOW + ACCEPT_WAIT_NS - 1);
+    assert!(waited.take_venue_times().is_empty());
+    waited.release_due_venue_times(NOW + ACCEPT_WAIT_NS);
+    assert_eq!(waited.take_venue_times(), [no_time("o2")]);
+    // The update that comes late times nothing.
+    assert!(events(&mut waited, update(cloid(1), 78, "open", "0.003", "0.003")).is_empty());
+    assert!(waited.take_venue_times().is_empty());
+}
+
+/// An `open` update ahead of the post's reply accepts the order on the
+/// venue's time, and no venue time follows.
+#[test]
+fn an_open_update_before_the_reply_accepts_on_the_venues_time() {
     let mut orders = orders();
     orders
         .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
         .unwrap();
-    posts(&mut orders);
-    let mut open = update(cloid(1), 77, "open", "0.003", "0.003");
-    open["data"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("statusTimestamp");
-    // An update without a time does not time the accept, which waits.
-    assert!(venue_events(&mut orders, open).is_empty());
+    let post = posts(&mut orders).remove(0);
+    let accepted = venue_events(&mut orders, update(cloid(1), 77, "open", "0.003", "0.003"));
+    assert!(matches!(
+        accepted.as_slice(),
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts, venue_ts_follows: false }]
+            if *timestamp == 1_790_000_000_500_000_000 && *venue_ts == Some(*timestamp)
+    ));
+    assert!(events(&mut orders, reply(&post, json!([{"resting": {"oid": 77}}]))).is_empty());
+    assert_eq!(orders.next_accept_due(), None);
+}
+
+/// A venue message without its time is stamped on our clock, with no venue
+/// time, rather than at the epoch.
+#[test]
+fn a_fill_without_the_venues_time_is_stamped_on_our_clock() {
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
     let mut fill = fill_json(77, 1, "B", "0.001", false);
     fill.as_object_mut().unwrap().remove("time");
     let filled = venue_events(&mut orders, fills(vec![fill]));
     assert!(matches!(
         filled.as_slice(),
-        [VenueEvent { event: OrderEvent::Accepted { timestamp: accepted_at, .. }, venue_ts: None },
-         VenueEvent { event: OrderEvent::Filled { timestamp, .. }, venue_ts: None }]
-            if *accepted_at == NOW && *timestamp == NOW
+        [VenueEvent { event: OrderEvent::Filled { timestamp, .. }, venue_ts: None, .. }]
+            if *timestamp == NOW
     ));
 }
 

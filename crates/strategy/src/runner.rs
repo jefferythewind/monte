@@ -8,9 +8,10 @@ use algo_mm_execution::{
     ExecutionError, ExecutionVenue, OrderEvent, OrderManagerError, OrderRequest, TimedOrderEvent,
 };
 use algo_mm_feed::{BookUpdate, TradeUpdate};
-use algo_mm_post_trade::{ActionRecord, ActionTriggerType, PostTradeSink};
+use algo_mm_post_trade::{ActionRecord, ActionTriggerType, BboRecord, PostTradeSink};
 use algo_mm_signals::{SignalNotification, SignalSnapshot};
 use std::collections::{BTreeMap, VecDeque};
+use std::time::{Duration, Instant};
 
 pub struct StrategyRunner<V, S> {
     pub engine: StrategyEngine,
@@ -24,7 +25,23 @@ pub struct StrategyRunner<V, S> {
     /// a cancel can wait beside the submit of the same order, and the venue
     /// times an order's requests in the order it sends them.
     pending_action_records: BTreeMap<InternalOrderId, VecDeque<ActionRecord>>,
+    /// Accept records waiting for the venue time the venue sends after the
+    /// accept itself (`TimedOrderEvent::venue_ts_follows`).
+    pending_venue_time_responses: BTreeMap<InternalOrderId, PendingResponse>,
 }
+
+/// A response record waiting for its venue time.
+struct PendingResponse {
+    event: OrderEvent,
+    bbo: Option<BboRecord>,
+    timing: ResponseLifecycleTimestamps,
+    since: Instant,
+}
+
+/// How long a response record waits for its venue time before it is
+/// written without one. The venue sends each within a fraction of a second;
+/// this only keeps a record from being lost if it never does.
+const VENUE_TIME_WAIT_LIMIT: Duration = Duration::from_secs(2);
 
 /// How a cycle's requests go to the venue.
 #[derive(Clone, Copy)]
@@ -70,6 +87,7 @@ where
             latest_market_data_source_ts_seen: None,
             latest_market_data_receive_ts_seen: None,
             pending_action_records: BTreeMap::new(),
+            pending_venue_time_responses: BTreeMap::new(),
         }
     }
 
@@ -355,7 +373,12 @@ where
         for group in self.seen_together(timed_events) {
             let (events, timings): (Vec<_>, Vec<_>) = group
                 .into_iter()
-                .map(|timed_event| (timed_event.event, timed_event.timing))
+                .map(|timed_event| {
+                    (
+                        timed_event.event,
+                        (timed_event.timing, timed_event.venue_ts_follows),
+                    )
+                })
                 .unzip();
             let group_cycles = match context {
                 Some((fair_values, books)) => {
@@ -364,9 +387,9 @@ where
                 }
                 None => self.engine.on_order_events(events)?,
             };
-            for (cycle, timing) in group_cycles.iter().zip(timings) {
+            for (cycle, (timing, venue_ts_follows)) in group_cycles.iter().zip(timings) {
                 let timing = self.complete_response_timing(timing);
-                self.handle_order_event_cycle_outputs_with_timing(cycle, timing)?;
+                self.handle_order_event_cycle_outputs_with_timing(cycle, timing, venue_ts_follows)?;
             }
             cycles.extend(group_cycles);
         }
@@ -416,6 +439,7 @@ where
         // Before the health check: a venue that has failed can still have
         // timed requests whose records are waiting.
         self.write_ready_deferred_action_records()?;
+        self.write_venue_timed_responses()?;
         self.venue.check_health()?;
         let mut cycles = Vec::new();
         let timed_events = self.venue.poll_with_timing();
@@ -427,6 +451,7 @@ where
             self.write_ready_deferred_action_records()?;
             cycles = self.on_timed_order_events(timed_events, context)?;
             self.write_ready_deferred_action_records()?;
+            self.write_venue_timed_responses()?;
         }
         self.venue.check_health()?;
         Ok(cycles)
@@ -445,14 +470,31 @@ where
         cycle: &StrategyEngineOrderEventCycle,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
         let timing = self.complete_response_timing(ResponseLifecycleTimestamps::default());
-        self.handle_order_event_cycle_outputs_with_timing(cycle, timing)
+        self.handle_order_event_cycle_outputs_with_timing(cycle, timing, false)
     }
 
     fn handle_order_event_cycle_outputs_with_timing(
         &mut self,
         cycle: &StrategyEngineOrderEventCycle,
         response_timing: ResponseLifecycleTimestamps,
+        venue_ts_follows: bool,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
+        // An order's records stay in order: one waiting for its venue time
+        // is written before any later response of the same order, with the
+        // time if it has come and without it if not.
+        if let Some(event) = cycle.response_order_event.as_ref()
+            && self
+                .pending_venue_time_responses
+                .contains_key(event.internal_order_id())
+        {
+            self.write_venue_timed_responses()?;
+            if let Some(pending) = self
+                .pending_venue_time_responses
+                .remove(event.internal_order_id())
+            {
+                self.write_pending_response(pending)?;
+            }
+        }
         let timed_fill_record = cycle.fill_record.as_ref().map(|record| {
             let mut record = record.clone();
             record.response_lifecycle_timestamps = response_timing;
@@ -463,7 +505,20 @@ where
                 .write_fill(fill_record.clone())
                 .map_err(StrategyRunnerError::PostTrade)?;
         }
-        if let Some(event) = cycle.response_order_event.as_ref() {
+        if let Some(event) = cycle.response_order_event.as_ref()
+            && venue_ts_follows
+            && matches!(event, OrderEvent::Accepted { .. })
+        {
+            self.pending_venue_time_responses.insert(
+                event.internal_order_id().clone(),
+                PendingResponse {
+                    event: event.clone(),
+                    bbo: cycle.response_bbo,
+                    timing: response_timing,
+                    since: Instant::now(),
+                },
+            );
+        } else if let Some(event) = cycle.response_order_event.as_ref() {
             self.post_trade_sink
                 .write_order_response_with_timing(
                     event,
@@ -575,6 +630,50 @@ where
             ready_records.push(record);
         }
         self.write_action_records(&ready_records)
+    }
+
+    /// Write each waiting response record whose venue time has come, and any
+    /// that has waited past [`VENUE_TIME_WAIT_LIMIT`], without one.
+    fn write_venue_timed_responses(&mut self) -> Result<(), StrategyRunnerError<S::Error>> {
+        for time in self.venue.poll_venue_times() {
+            if let Some(mut pending) = self
+                .pending_venue_time_responses
+                .remove(&time.internal_order_id)
+            {
+                pending.timing.venue_ts = time.venue_ts;
+                self.write_pending_response(pending)?;
+            }
+        }
+        if self.pending_venue_time_responses.is_empty() {
+            return Ok(());
+        }
+        let expired: Vec<InternalOrderId> = self
+            .pending_venue_time_responses
+            .iter()
+            .filter(|(_, pending)| pending.since.elapsed() >= VENUE_TIME_WAIT_LIMIT)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in expired {
+            if let Some(pending) = self.pending_venue_time_responses.remove(&id) {
+                self.write_pending_response(pending)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn write_pending_response(
+        &mut self,
+        pending: PendingResponse,
+    ) -> Result<(), StrategyRunnerError<S::Error>> {
+        self.post_trade_sink
+            .write_order_response_with_timing(
+                &pending.event,
+                None,
+                self.engine.prod_strategy_id,
+                pending.bbo,
+                pending.timing,
+            )
+            .map_err(StrategyRunnerError::PostTrade)
     }
 
     fn complete_response_timing(
