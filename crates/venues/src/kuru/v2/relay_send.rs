@@ -256,13 +256,23 @@ struct Unverified {
     named: String,
 }
 
+/// How many times the check of a failed intent reads the chain before it
+/// gives up, and how long it waits between tries.
+const VERIFY_TRIES: usize = 3;
+const VERIFY_RETRY_WAIT: Duration = Duration::from_secs(1);
+
 /// Check each intent answered as failed once it has expired. Until then
 /// Relay could still land the signed intent, so the answer is not final, but
 /// waiting for that would hold the key for the intent's whole deadline. The
 /// key sends on instead: once a later intent of it runs, the wallet refuses
-/// this one's nonce. An intent that ran after all is a fatal, since its
-/// orders may rest with nothing tracking them, and so is a check that cannot
-/// tell.
+/// this one's nonce.
+///
+/// An intent that ran after all is a fatal, since its orders may rest with
+/// nothing tracking them. A check whose reads keep failing logs a warning and
+/// trading goes on: a missed order needs Relay to misreport a failure and the
+/// reads to fail as well, and stopping on every failed read would stop the
+/// strategy far more often than that. Such an order still leaves its slot when
+/// the slot's next placement replaces it, and at the shutdown sweep.
 fn run_verifier(
     rpc: JsonRpc,
     unverified: mpsc::Receiver<Unverified>,
@@ -270,21 +280,32 @@ fn run_verifier(
 ) {
     for Unverified { intent, named } in unverified {
         let nonce = intent.header.nonce;
-        let fatal = |detail: String| {
-            KuruClientError::new(format!(
-                "KURU2 intent nonce {nonce} was answered as failed from {named}, {detail}"
-            ))
+        let mut tries = 0;
+        let ran = loop {
+            tries += 1;
+            match intent_ran(&rpc, &intent.wallet, &intent.header) {
+                Err(error) if tries < VERIFY_TRIES => {
+                    eprintln!(
+                        "KURU2: checking failed intent nonce {nonce} ({tries}/{VERIFY_TRIES}): \
+                         {error}"
+                    );
+                    thread::sleep(VERIFY_RETRY_WAIT);
+                }
+                ran => break ran,
+            }
         };
-        match intent_ran(&rpc, &intent.wallet, &intent.header) {
+        match ran {
             Ok(None) => {}
             Ok(Some(tx_hash)) => {
-                let _ = fatal_tx.send(fatal(format!("but ran in {tx_hash}")));
-            }
-            Err(error) => {
-                let _ = fatal_tx.send(fatal(format!(
-                    "and the chain cannot tell whether it ran: {error}"
+                let _ = fatal_tx.send(KuruClientError::new(format!(
+                    "KURU2 intent nonce {nonce} was answered as failed from {named}, but ran \
+                     in {tx_hash}"
                 )));
             }
+            Err(error) => eprintln!(
+                "WARNING: KURU2 intent nonce {nonce} was answered as failed from {named}, and \
+                 the chain cannot tell whether it ran ({error}); trading on"
+            ),
         }
     }
 }

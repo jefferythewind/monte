@@ -175,9 +175,13 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
     checks the chain once it has passed, on a thread of its own: the wallet
     log of the intent's nonce and `clientOrderId` in the blocks up to the
     first finalized block past the deadline. Finding it is fatal, since the
-    intent ran after all and its orders may rest with nothing tracking them;
-    so is a check that cannot tell. Once a later intent of the key runs, the
-    wallet refuses this one's nonce, so sending on also closes the window.
+    intent ran after all and its orders may rest with nothing tracking them.
+    A check whose reads fail three times logs a warning, and trading goes
+    on: a missed order needs Relay to misreport a failure and the reads to
+    fail together, and it still leaves its slot when the slot's next
+    placement replaces it, or at the shutdown sweep. Once a later intent of
+    the key runs, the wallet refuses this one's nonce, so sending on also
+    closes the window.
   - **A successful receipt without the log** answers nothing. The key's
     worker settles the call from the chain as for a
     [lost reply](#lost-replies), once the intent has expired: if the intent
@@ -234,7 +238,7 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | No reply after the request may have been sent (`TRANSPORT`: timeout, dropped connection, unreadable reply; or a non-JSON error, `HTTP_ERROR`) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
 | Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
 | No receipt within 30 s | Fatal; the key's worker moves on |
-| A failed receipt that does not show the intent | Answered at once; checked on the chain once the intent has expired, fatal if it ran after all ([Reading Receipts](#reading-receipts)) |
+| A failed receipt that does not show the intent | Answered at once; checked on the chain once the intent has expired, fatal if it ran after all, a warning if three reads fail ([Reading Receipts](#reading-receipts)) |
 | A successful receipt that does not show the intent run | Settled from the chain once the intent has expired; fatal if the intent never ran |
 | A transaction hash already polled for another call | Fatal |
 | A receipt with more than one wrapper outcome event | Fatal; no events from it |

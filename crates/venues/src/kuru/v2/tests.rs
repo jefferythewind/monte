@@ -2259,6 +2259,35 @@ fn a_relayed_failure_whose_intent_ran_after_all_is_fatal() {
     assert!(error.contains(&format!("but ran in {ran}")), "{error}");
 }
 
+/// The check of a failed intent cannot read the chain: it tries again, then
+/// warns, and trading goes on.
+#[test]
+fn a_relayed_failure_the_chain_cannot_check_is_not_fatal() {
+    use serde_json::json;
+
+    let named = format!("0x{}", "d8".repeat(32));
+    let failure = json_log(&relayed_failure_log(&function_selector(
+        "InsufficientBalance()",
+    )));
+    let unavailable = (
+        "eth_getBlockByNumber",
+        json!({"error": {"code": -32000, "message": "upstream unavailable"}}),
+    );
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![failure]).into();
+    rpc.extend([unavailable.clone(), unavailable.clone(), unavailable]);
+
+    let RelayNamingRun {
+        events,
+        health,
+        mut client,
+        ..
+    } = quote_with_relay_naming(&named, rpc);
+
+    health.unwrap();
+    assert!(matches!(&events[..], [KuruOrderEvent::Rejected { .. }]));
+    health_after_checks(&mut client).unwrap();
+}
+
 /// A later intent of the same key used a higher nonce, so the wallet's last
 /// nonce is past this one's: with no log of this one, it never ran.
 #[test]
