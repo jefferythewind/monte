@@ -7,6 +7,7 @@ use super::signing::tests::{TEST_KEY, TEST_PUBLIC_KEY};
 use super::tx::TxContext;
 use super::units::MarketUnits;
 use super::units::tests::mon;
+use crate::worker::VenueEvent;
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectKind, RejectReason,
@@ -107,7 +108,10 @@ fn accepted(batch: &OutgoingBatch) -> SendReply {
 
 /// Send `batch` and have the API server take it.
 fn send(orders: &mut LighterOrders, batch: &OutgoingBatch) {
-    assert_eq!(orders.on_send_reply(accepted(batch), NOW).unwrap(), vec![]);
+    assert_eq!(
+        plain(orders.on_send_reply(accepted(batch), NOW).unwrap()),
+        vec![]
+    );
 }
 
 fn order_json(
@@ -169,7 +173,16 @@ fn tx_outcome(hash: &str, status: i64, error: &str) -> Value {
 }
 
 fn events(orders: &mut LighterOrders, message: Value) -> Vec<OrderEvent> {
+    plain(orders.on_message(&message, NOW).unwrap())
+}
+
+/// The events of `message`, each with its venue time, if any.
+fn venue_events(orders: &mut LighterOrders, message: Value) -> Vec<VenueEvent> {
     orders.on_message(&message, NOW).unwrap()
+}
+
+fn plain(events: Vec<VenueEvent>) -> Vec<OrderEvent> {
+    events.into_iter().map(|event| event.event).collect()
 }
 
 /// Submit `id` for 2500 MON at 0.0098, send it, and have the venue rest it
@@ -208,6 +221,50 @@ const VENUE_TIME: Timestamp = 1_790_000_000_500_000_000;
 /// price and size, post-only, expiring in 28 days, under the key's next
 /// nonce. The venue's update accepts it, a trade fills it, and the update
 /// that it filled ends it once the trade has counted.
+/// An order update carries its `transaction_time` as the venue's time, and a
+/// trade its `timestamp`; one without its time is stamped on our clock, with
+/// no venue time, rather than at the epoch or on our clock passed off as the
+/// venue's.
+#[test]
+fn venue_times_come_from_the_venues_messages_or_none() {
+    let mut orders = orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
+        .unwrap();
+    let batch = take(&mut orders);
+    send(&mut orders, &batch);
+    let placed: Value = serde_json::from_str(&batch.txs[0].tx_info).unwrap();
+    let index = placed["ClientOrderIndex"].as_i64().unwrap();
+    let open = venue_events(
+        &mut orders,
+        update(order_json(index, 77, "open", "2500.0", "0.0")),
+    );
+    assert!(matches!(
+        open.as_slice(),
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts }]
+            if *timestamp == 1_790_000_000_500_000_000 && *venue_ts == Some(*timestamp)
+    ));
+    let mut trade = trade_json(1, index, 77, Side::Buy, "500.0", true);
+    trade.as_object_mut().unwrap().remove("timestamp");
+    let filled = venue_events(&mut orders, trades(vec![trade]));
+    assert!(matches!(
+        filled.as_slice(),
+        [VenueEvent { event: OrderEvent::Filled { timestamp, .. }, venue_ts: None }]
+            if *timestamp == NOW
+    ));
+    let mut cancelled = order_json(index, 77, "canceled", "2500.0", "500.0");
+    cancelled
+        .as_object_mut()
+        .unwrap()
+        .remove("transaction_time");
+    let ended = venue_events(&mut orders, update(cancelled));
+    assert!(matches!(
+        ended.as_slice(),
+        [VenueEvent { event: OrderEvent::Expired { timestamp, .. }, venue_ts: None }]
+            if *timestamp == NOW
+    ));
+}
+
 #[test]
 fn an_order_goes_out_rests_fills_and_ends() {
     let mut orders = orders();
@@ -484,15 +541,17 @@ fn a_refused_cancel_all_rejects_each_cancel_it_covered() {
     assert!(orders.cancel_all(&[cancel("o1"), cancel("o2")]).is_empty());
     let batch = take(&mut orders);
     assert_eq!(txs(&batch).len(), 1);
-    let mut events = orders
-        .on_send_reply(
-            SendReply::Refused {
-                code: Some(23000),
-                message: "too many requests".to_owned(),
-            },
-            NOW,
-        )
-        .unwrap();
+    let mut events = plain(
+        orders
+            .on_send_reply(
+                SendReply::Refused {
+                    code: Some(23000),
+                    message: "too many requests".to_owned(),
+                },
+                NOW,
+            )
+            .unwrap(),
+    );
     events.sort_by_key(|event| format!("{event:?}"));
     assert!(
         matches!(
@@ -537,15 +596,17 @@ fn a_refused_batch_rejects_its_orders_and_gives_back_its_nonces() {
         .unwrap();
     orders.cancel(&cancel("o1"));
     let batch = take(&mut orders);
-    let refused = orders
-        .on_send_reply(
-            SendReply::Refused {
-                code: Some(21739),
-                message: "not enough margin to create the order".into(),
-            },
-            NOW,
-        )
-        .unwrap();
+    let refused = plain(
+        orders
+            .on_send_reply(
+                SendReply::Refused {
+                    code: Some(21739),
+                    message: "not enough margin to create the order".into(),
+                },
+                NOW,
+            )
+            .unwrap(),
+    );
     assert_eq!(refused.len(), 2);
     assert!(
         matches!(&refused[0], OrderEvent::CancelRejected { internal_order_id, reason: RejectReason::VenueError(_), .. } if internal_order_id.as_str() == "o1")
@@ -559,15 +620,17 @@ fn a_refused_batch_rejects_its_orders_and_gives_back_its_nonces() {
     let again = take(&mut orders);
     assert_eq!(txs(&again)[0].1["Index"], first);
     assert_eq!(txs(&again)[0].1["Nonce"], 41);
-    let refused = orders
-        .on_send_reply(
-            SendReply::Refused {
-                code: Some(21104),
-                message: "invalid nonce".into(),
-            },
-            NOW,
-        )
-        .unwrap();
+    let refused = plain(
+        orders
+            .on_send_reply(
+                SendReply::Refused {
+                    code: Some(21104),
+                    message: "invalid nonce".into(),
+                },
+                NOW,
+            )
+            .unwrap(),
+    );
     assert!(matches!(
         &refused[0],
         OrderEvent::CancelRejected {
@@ -614,15 +677,17 @@ fn a_rate_limited_send_rejects_as_rate_limited() {
         .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
         .unwrap();
     let batch = take(&mut orders);
-    let events = orders
-        .on_send_reply(
-            SendReply::Refused {
-                code: Some(super::orders::RATE_LIMITED),
-                message: "429 Too Many Requests".to_owned(),
-            },
-            NOW,
-        )
-        .unwrap();
+    let events = plain(
+        orders
+            .on_send_reply(
+                SendReply::Refused {
+                    code: Some(super::orders::RATE_LIMITED),
+                    message: "429 Too Many Requests".to_owned(),
+                },
+                NOW,
+            )
+            .unwrap(),
+    );
     assert!(
         matches!(
             events.as_slice(),
@@ -922,29 +987,36 @@ fn a_lost_connection_rejects_what_never_went_out_and_settles_the_rest() {
     assert_eq!(*kind, 16);
     assert_eq!(info["L2TxAttributes"], json!({"5": MARKET}));
     send(&mut orders, &cancel_all);
-    let settled = orders
-        .apply_orders(
-            &[order_json(
-                first,
-                281_474_976_710_700,
-                "canceled",
-                "2500.0",
-                "500.0",
-            )],
-            NOW,
-        )
-        .unwrap();
+    let settled = plain(
+        orders
+            .apply_orders(
+                &[order_json(
+                    first,
+                    281_474_976_710_700,
+                    "canceled",
+                    "2500.0",
+                    "500.0",
+                )],
+                NOW,
+            )
+            .unwrap(),
+    );
     assert_eq!(settled, vec![]);
-    let settled = orders
-        .apply_trades(&[trade_json(
-            8,
-            first,
-            281_474_976_710_700,
-            Side::Buy,
-            "500.0",
-            true,
-        )])
-        .unwrap();
+    let settled = plain(
+        orders
+            .apply_trades(
+                &[trade_json(
+                    8,
+                    first,
+                    281_474_976_710_700,
+                    Side::Buy,
+                    "500.0",
+                    true,
+                )],
+                NOW,
+            )
+            .unwrap(),
+    );
     assert!(
         matches!(
             settled.as_slice(),

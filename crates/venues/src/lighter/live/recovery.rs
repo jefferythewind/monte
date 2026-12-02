@@ -142,7 +142,7 @@ impl Session {
             }
             if let Some(since) = since {
                 match self.rest.trades_since(market, since, &token).await {
-                    Ok(trades) => match self.orders.apply_trades(&trades) {
+                    Ok(trades) => match self.orders.apply_trades(&trades, now_timestamp_ns()) {
                         Ok(events) => self.output.emit_all(events),
                         Err(error) => return Err(Interrupt::Failed(error)),
                     },

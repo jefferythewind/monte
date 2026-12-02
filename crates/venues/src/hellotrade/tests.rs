@@ -6,6 +6,7 @@ use super::live::{
 };
 use super::orders::{CancelAction, HelloTradeOrders};
 use super::signing::{HelloTradeSigner, OrderFields};
+use crate::worker::VenueEvent;
 use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionVenue, FeeBps, FillLiquidity, OrderEvent, OrderRequest,
@@ -132,7 +133,13 @@ fn placed(orders: &mut HelloTradeOrders, id: &str) -> u64 {
 }
 
 fn events(orders: &mut HelloTradeOrders, message: Value) -> Vec<OrderEvent> {
-    orders.on_message(&message, NOW).unwrap().events
+    orders
+        .on_message(&message, NOW)
+        .unwrap()
+        .events
+        .into_iter()
+        .map(|event| event.event)
+        .collect()
 }
 
 #[test]
@@ -335,6 +342,22 @@ fn a_first_fill_also_accepts_the_order() {
     ));
 }
 
+/// A report without its `eventTimestamp` is stamped on our clock, with no
+/// venue time, rather than at the epoch.
+#[test]
+fn a_report_without_its_time_is_stamped_on_our_clock() {
+    let mut orders = orders();
+    let id = placed(&mut orders, "o1");
+    let mut added = report("Add", id, json!({}));
+    added.as_object_mut().unwrap().remove("eventTimestamp");
+    let reaction = orders.on_message(&added, NOW).unwrap();
+    assert!(matches!(
+        reaction.events.as_slice(),
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts: None }]
+            if *timestamp == NOW
+    ));
+}
+
 #[test]
 fn cancels_name_the_trader_order_id_and_end_on_the_report() {
     let mut orders = orders();
@@ -467,9 +490,11 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
     let reaction = orders
         .on_message(&report("Add", late, json!({})), NOW)
         .unwrap();
+    // A report's events carry its `eventTimestamp` as the venue's time.
     assert!(matches!(
         reaction.events.as_slice(),
-        [OrderEvent::Accepted { .. }]
+        [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts }]
+            if *timestamp == 1_790_000_001_000_000_000 && *venue_ts == Some(*timestamp)
     ));
     assert!(matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["traderOrderId"] == late));
 
@@ -484,9 +509,10 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
     let error = json!({"type": "error", "code": 4100, "message": "Insufficient margin", "traderOrderId": id + 2});
     let reaction = orders.on_message(&error, NOW).unwrap();
     assert!(reaction.send.is_empty());
+    // An error reply has no venue time.
     assert!(matches!(
         reaction.events.as_slice(),
-        [OrderEvent::Rejected { internal_order_id, reason, .. }]
+        [VenueEvent { event: OrderEvent::Rejected { internal_order_id, reason, .. }, venue_ts: None }]
             if internal_order_id.as_str() == "o2"
                 && matches!(reason, RejectReason::VenueError(text) if text.contains("4100"))
     ));

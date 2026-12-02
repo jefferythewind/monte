@@ -5,9 +5,9 @@ use super::{ChainTransport, PerplExecutionVenue};
 use crate::evm::gas_spent::GasSpent;
 use crate::evm::live::{PolledVenue, spawn_live_venue};
 use crate::evm::transport::SendWaker;
-use crate::worker::WorkerVenue;
+use crate::worker::{VenueEvent, WorkerVenue};
 use algo_mm_core::InternalOrderId;
-use algo_mm_execution::{ExecutionError, OrderEvent, TimedActionLifecycle};
+use algo_mm_execution::{ExecutionError, TimedActionLifecycle};
 
 pub use crate::evm::live::LiveSettings as PerplLiveSettings;
 
@@ -26,8 +26,8 @@ where
 }
 
 impl<T: ChainTransport> PolledVenue for PerplExecutionVenue<T> {
-    fn try_poll(&mut self) -> Result<Vec<OrderEvent>, ExecutionError> {
-        PerplExecutionVenue::try_poll(self)
+    fn try_poll(&mut self) -> Result<Vec<VenueEvent>, ExecutionError> {
+        PerplExecutionVenue::try_poll_timed(self)
     }
 
     fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {

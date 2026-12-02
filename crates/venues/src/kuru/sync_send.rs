@@ -109,9 +109,13 @@ impl KuruSendOutcomes {
                     action_timing.send_start_ts.unwrap_or_default(),
                     action_timing.send_done_ts.unwrap_or_default(),
                 );
-                let receipt = receipt.into_kuru_receipt(submit_start, submit_done, None);
+                // The node puts the block's time on each log; a receipt
+                // without logs, or a node that leaves it out, has none.
+                let block_ts = receipt.log_block_timestamp_ns().ok().flatten();
+                let receipt = receipt.into_kuru_receipt(submit_start, submit_done, block_ts);
                 let timing = ResponseLifecycleTimestamps {
                     answer_observed_ts: Some(submit_done),
+                    venue_ts: block_ts,
                     ..ResponseLifecycleTimestamps::default()
                 };
                 let events = revert::annotate_reverted_events(
@@ -302,9 +306,32 @@ mod tests {
         // receipts map to events is `v2`'s, tested there.
         assert!(matches!(event.event, KuruOrderEvent::CancelRejected { .. }));
         assert!(event.timing.answer_observed_ts.is_some());
-        assert_eq!(event.timing.chain_block_ts, None);
+        assert_eq!(event.timing.venue_ts, None);
         assert_eq!(client.poll_action_lifecycle_timestamps().len(), 1);
         assert_eq!(client.gas_spent().wei(), u128::from(cancel_gas()) * 100);
+        server.join().unwrap();
+    }
+
+    /// A sync send's events carry the block's time as their venue time,
+    /// read from the `blockTimestamp` the node puts on the receipt's logs.
+    #[test]
+    fn sync_send_events_carry_the_blocks_time() {
+        let mut with_log = receipt("0x1");
+        with_log["result"]["logs"] = json!([{
+            "address": "0x0000000000000000000000000000000000000009",
+            "topics": [], "data": "0x", "logIndex": "0x0",
+            "blockTimestamp": "0x6a",
+        }]);
+        let (url, server) = mock_rpc(vec![
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            ("eth_sendRawTransactionSync", with_log),
+        ]);
+        let mut client = client(&url);
+
+        cancel(&mut client);
+        let event = wait_for_events(&mut client, 1).remove(0);
+
+        assert_eq!(event.timing.venue_ts, Some(0x6a * 1_000_000_000));
         server.join().unwrap();
     }
 

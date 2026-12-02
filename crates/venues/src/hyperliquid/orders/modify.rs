@@ -7,6 +7,7 @@ use super::{
     MODIFY_TARGET_GONE, Post, cloid_text, text,
 };
 use crate::hyperliquid::wire::Wire;
+use crate::worker::{Stamp, VenueEvent};
 use algo_mm_core::{OrderType, TimeInForce, Timestamp};
 use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason, ReplaceOrderRequest};
 use serde_json::Value;
@@ -99,14 +100,14 @@ impl HyperliquidOrders {
         child: Cloid,
         status: &Value,
         now: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let Some(error) = status.get("error") else {
             return self.on_place_status(child, status, now, events);
         };
         let reason = text(error);
         if let Some(placement) = reason.strip_prefix(MODIFY_PLACEMENT_FAILED) {
-            return self.reject(child, placement, now, events);
+            return self.reject(child, placement, Stamp::Local(now), events);
         }
         let parent_open = self
             .orders
@@ -117,17 +118,17 @@ impl HyperliquidOrders {
         }
         if let Some(order) = self.orders.get_mut(&parent) {
             order.cancel = CancelState::None;
-            events.push(OrderEvent::CancelRejected {
+            events.push(VenueEvent::local(OrderEvent::CancelRejected {
                 timestamp: now,
                 internal_order_id: order.internal_order_id.clone(),
                 reason: RejectReason::BatchRolledBack,
                 transaction_hash: None,
-            });
+            }));
         }
         if reason.contains(MODIFY_TARGET_GONE) {
             self.reject_with(child, RejectReason::ReplacedOrderGone, now, events)
         } else {
-            self.reject(child, &reason, now, events)
+            self.reject(child, &reason, Stamp::Local(now), events)
         }
     }
 
@@ -137,18 +138,18 @@ impl HyperliquidOrders {
         cloid: Cloid,
         reason: RejectReason,
         timestamp: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         if !self.orders.contains_key(&cloid) {
             return Ok(());
         }
         let order = self.remove(cloid);
-        events.push(OrderEvent::Rejected {
+        events.push(VenueEvent::local(OrderEvent::Rejected {
             timestamp,
             internal_order_id: order.internal_order_id,
             reason,
             transaction_hash: None,
-        });
+        }));
         Ok(())
     }
 }

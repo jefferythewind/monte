@@ -80,7 +80,12 @@ audit trail of the action-response model.
 
 Each response row includes:
 
-- Timestamp.
+- Timestamp: the time the Strategy orders the response by. Live, it is the
+  venue's own time where the message that answered gave one, and otherwise
+  when the venue worker had the answer, so it mixes clocks; `venue_ts` holds
+  the venue's time alone (see
+  [Latency Timestamps](#latency-timestamps)). In simulation it is when the
+  Strategy receives the response.
 - Response type: `accepted`, `rejected`, `cancel_accepted`, `cancel_rejected`,
   `expired`, or `fill`. A modify is answered by the old order's cancel response
   and the new order's accept or reject.
@@ -131,7 +136,7 @@ epoch, and live and shadow-live runs fill them; simulation leaves them empty.
 | 8 | The send returns | `send_done_ts` | Venue sender |
 | 9 | Receipt polling starts | `receipt_poll_start_ts` | Venue receipt poller |
 | 10 | The venue's answer is observed | `answer_observed_ts` in `responses.csv` | Venue client or worker |
-| 11 | Block holding the answer (whole seconds) | `chain_block_ts` in `responses.csv` | Chain |
+| 11 | The venue's own time for the answer: the time in its message off chain, the block's on chain (whole seconds); empty where it gave none | `venue_ts` in `responses.csv` | Venue or chain |
 | 12 | Strategy applies the answer | `response_apply_ts` in `responses.csv` | Strategy |
 
 Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
@@ -153,12 +158,12 @@ Columns 4 to 9 are in `actions.csv`. Where #1 to #3 come from is in
 
 | Venue | Send (#7, #8) | Answer (#9, #10, #11) |
 | --- | --- | --- |
-| KURU2 through Relay | Relay call start and its answer, which carries the transaction hash | Every order is polled: all three |
-| KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8; a send that returns no receipt falls back to polling, which sets all three |
-| Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | #10 only: when the venue worker had the answer (the send's return, or the log poll that found a fill) |
-| HelloTrade | The message's write to the websocket, once signed; a cancel waiting for its order's placement reply starts once that comes | #10 only: when the venue worker had the answer (an API reply or execution report) |
-| Hyperliquid | The post's write to the websocket, once signed; a replace is timed under its new order | #10 only: when the venue worker had the answer (a post reply, order update, or fill) |
-| Lighter | The batch's `sendTx` or `sendTxBatch` start, once signed, and the API server's reply; a request waiting behind the batch in flight starts with the next | #10 only: when the venue worker had the answer (an order update, trade, or transaction outcome) |
+| KURU2 through Relay | Relay call start and its answer, which carries the transaction hash | Every order is polled: all three, #11 the receipt's block time |
+| KURU2 direct | `eth_sendRawTransactionSync` start and its receipt | #10 equals #8, and #11 is the block time on the receipt's logs; a send that returns no receipt falls back to polling, which sets all three |
+| Crystal, Perpl | `eth_sendRawTransactionSync` start and its receipt | #10: when the venue worker had the answer (the send's return, or the log poll that found a fill). #11: the block time of what a receipt shows; none for a refusal before the chain |
+| HelloTrade | The message's write to the websocket, once signed; a cancel waiting for its order's placement reply starts once that comes | #10: when the venue worker had the answer (an API reply or execution report). #11: an execution report's `eventTimestamp`; none for an error reply, or for what recovery settles over REST |
+| Hyperliquid | The post's write to the websocket, once signed; a replace is timed under its new order | #10: when the venue worker had the answer (a post reply, order update, or fill). #11: a fill's `time` or an order update's `statusTimestamp`; none for a post reply. See [Hyperliquid timestamps](../venues/order-entry/hyperliquid.md#timestamps) |
+| Lighter | The batch's `sendTx` or `sendTxBatch` start, once signed, and the API server's reply; a request waiting behind the batch in flight starts with the next | #10: when the venue worker had the answer (an order update, trade, or transaction outcome). #11: an order update's `transaction_time` or a trade's `timestamp`; none for a refused transaction |
 
 On a websocket venue #8 is when the write returned, not the venue's answer:
 the answer is #10. A request nothing was sent for, such as one refused

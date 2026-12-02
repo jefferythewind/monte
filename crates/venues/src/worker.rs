@@ -120,6 +120,78 @@ impl CommandQueue for tokio::sync::mpsc::Sender<WorkerCommand> {
     }
 }
 
+/// An order event and the venue's own time for it, where the venue gave
+/// one: the time in its message off chain, the block's time on chain. It
+/// becomes the response's `venue_ts`, which never holds our clock. An event
+/// built from a plain `OrderEvent` has none: a local refusal, a lost
+/// connection, a state read back over REST without a time.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VenueEvent {
+    pub event: OrderEvent,
+    pub venue_ts: Option<Timestamp>,
+}
+
+impl VenueEvent {
+    /// `event`, whose timestamp is the venue's own time.
+    pub fn venue(event: OrderEvent) -> Self {
+        let venue_ts = Some(event.timestamp());
+        Self { event, venue_ts }
+    }
+
+    /// `event`, stamped with our clock: the venue gave no time for it.
+    pub fn local(event: OrderEvent) -> Self {
+        Self {
+            event,
+            venue_ts: None,
+        }
+    }
+}
+
+impl From<OrderEvent> for VenueEvent {
+    fn from(event: OrderEvent) -> Self {
+        Self::local(event)
+    }
+}
+
+/// When the venue did something: its own time, where its message gave one,
+/// or else ours when the message came. Only the venue's goes into a
+/// response's `venue_ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stamp {
+    Venue(Timestamp),
+    Local(Timestamp),
+}
+
+impl Stamp {
+    /// The venue's time in milliseconds, `ms`, or ours, `now`, if it gave
+    /// none.
+    pub(crate) fn from_ms(ms: Option<u64>, now: Timestamp) -> Self {
+        ms.filter(|&ms| ms > 0)
+            .map_or(Self::Local(now), |ms| Self::Venue(ms * 1_000_000))
+    }
+
+    /// The venue's time in microseconds, `us`, or ours, `now`, if it gave
+    /// none.
+    pub(crate) fn from_us(us: Option<u64>, now: Timestamp) -> Self {
+        us.filter(|&us| us > 0)
+            .map_or(Self::Local(now), |us| Self::Venue(us * 1_000))
+    }
+
+    pub(crate) fn timestamp(self) -> Timestamp {
+        match self {
+            Self::Venue(timestamp) | Self::Local(timestamp) => timestamp,
+        }
+    }
+
+    /// `event`, stamped with this time, as a [`VenueEvent`].
+    pub(crate) fn event(self, event: OrderEvent) -> VenueEvent {
+        match self {
+            Self::Venue(_) => VenueEvent::venue(event),
+            Self::Local(_) => VenueEvent::local(event),
+        }
+    }
+}
+
 /// What a worker reports back to the strategy thread.
 pub(crate) struct WorkerOutput {
     events: Sender<TimedOrderEvent>,
@@ -130,27 +202,32 @@ pub(crate) struct WorkerOutput {
 
 impl WorkerOutput {
     /// Report `event`, stamped with now as the moment the venue's answer was
-    /// seen: a sync send's return, a log poll's find, an API reply.
-    pub(crate) fn emit(&self, event: OrderEvent) {
-        self.send_event(event, now_timestamp_ns());
+    /// seen: a sync send's return, a log poll's find, an API reply. A plain
+    /// `OrderEvent` carries no venue time; see [`VenueEvent`].
+    pub(crate) fn emit(&self, event: impl Into<VenueEvent>) {
+        self.send_event(event.into(), now_timestamp_ns());
         live_wake::wake();
     }
 
     /// Report `events`, all seen now, with one wake.
-    pub(crate) fn emit_all(&self, events: impl IntoIterator<Item = OrderEvent>) {
+    pub(crate) fn emit_all<E: Into<VenueEvent>>(&self, events: impl IntoIterator<Item = E>) {
         let observed = now_timestamp_ns();
         for event in events {
-            self.send_event(event, observed);
+            self.send_event(event.into(), observed);
         }
         live_wake::wake();
     }
 
-    fn send_event(&self, event: OrderEvent, observed: Timestamp) {
+    fn send_event(&self, event: VenueEvent, observed: Timestamp) {
         let timing = ResponseLifecycleTimestamps {
             answer_observed_ts: Some(observed),
+            venue_ts: event.venue_ts,
             ..ResponseLifecycleTimestamps::default()
         };
-        let _ = self.events.send(TimedOrderEvent { event, timing });
+        let _ = self.events.send(TimedOrderEvent {
+            event: event.event,
+            timing,
+        });
     }
 
     /// Report when the request for `internal_order_id` went out. Every

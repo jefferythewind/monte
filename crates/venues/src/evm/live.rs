@@ -20,11 +20,11 @@
 use super::gas_spent::GasSpent;
 use super::transport::SendWaker;
 use crate::worker::{
-    COMMAND_CAPACITY, CommandQueue, QueueError, WorkerCommand, WorkerOutput, WorkerVenue,
-    now_timestamp_ns,
+    COMMAND_CAPACITY, CommandQueue, QueueError, VenueEvent, WorkerCommand, WorkerOutput,
+    WorkerVenue, now_timestamp_ns,
 };
 use algo_mm_core::InternalOrderId;
-use algo_mm_execution::{ExecutionError, ExecutionVenue, OrderEvent, TimedActionLifecycle};
+use algo_mm_execution::{ExecutionError, ExecutionVenue, TimedActionLifecycle};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -59,7 +59,8 @@ pub trait PolledVenue: ExecutionVenue {
     /// Poll without treating a transport failure as fatal. The transport
     /// leaves its block cursor in place when a poll fails, so the next poll
     /// rereads the same blocks.
-    fn try_poll(&mut self) -> Result<Vec<OrderEvent>, ExecutionError>;
+    /// Events from the chain carry its block's time as their venue time.
+    fn try_poll(&mut self) -> Result<Vec<VenueEvent>, ExecutionError>;
     /// When each sent action's call started and returned.
     fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle>;
     /// The order was resting and has since left the book with nothing pending

@@ -2,6 +2,7 @@
 //! and fills may never arrive: the order state's side of recovery.
 
 use super::{CancelState, Cloid, HyperliquidOrders, fatal};
+use crate::worker::VenueEvent;
 use algo_mm_core::Timestamp;
 use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
 use serde_json::Value;
@@ -81,20 +82,25 @@ impl HyperliquidOrders {
     pub(crate) fn apply_fills(
         &mut self,
         fills: &[Value],
-    ) -> Result<Vec<OrderEvent>, ExecutionError> {
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let mut events = Vec::new();
         for fill in fills {
-            self.apply_fill(fill, &mut events)?;
+            self.apply_fill(fill, now, &mut events)?;
         }
         Ok(events)
     }
 
     /// Apply an `orderStatus` reply for an open order: it accepts or ends the
     /// order as an update would. `unknownOid` says nothing yet.
-    pub(crate) fn settle(&mut self, reply: &Value) -> Result<Vec<OrderEvent>, ExecutionError> {
+    pub(crate) fn settle(
+        &mut self,
+        reply: &Value,
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let mut events = Vec::new();
         match reply["status"].as_str() {
-            Some("order") => self.on_order_update(&reply["order"], &mut events)?,
+            Some("order") => self.on_order_update(&reply["order"], now, &mut events)?,
             Some("unknownOid") => {}
             _ => {
                 return Err(fatal(format!(
@@ -114,7 +120,7 @@ impl HyperliquidOrders {
         now: Timestamp,
     ) -> Result<OrderEvent, ExecutionError> {
         let order = &self.orders[&cloid];
-        if order.accepted {
+        if Self::acknowledged(order) {
             return Err(fatal(format!(
                 "Hyperliquid order {} is still unsettled after the cancel-all",
                 order.internal_order_id

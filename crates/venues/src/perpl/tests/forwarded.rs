@@ -5,6 +5,7 @@
 use super::*;
 use crate::perpl::forward::{ForwardReport, ForwardedOrder, OrderForwarder, RATE_LIMITED};
 use crate::perpl::venue::Forwarding;
+use crate::worker::VenueEvent;
 use algo_mm_execution::RejectReason;
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -219,6 +220,61 @@ fn a_refusal_before_the_chain_rejects_with_its_reason() {
         reason: 13,
     });
     assert!(venue.poll().is_empty());
+}
+
+/// What a receipt shows carries its block's time as the venue's time; a
+/// refusal the API reports before the chain carries none.
+#[test]
+fn chain_events_carry_their_block_time_and_api_refusals_none() {
+    let (mut venue, fake) = forwarded_venue(HashSet::new());
+    venue.submit(submit(Side::Buy)).unwrap();
+    let rq = fake.last().rq;
+    venue.transport_mut().receipts.push_back(forwarder_receipt(
+        1,
+        vec![
+            request_log(ACCOUNT, rq, 0, 0, PRICE, LOT, 0),
+            placed_log(ORDER_ID, LOT, 1),
+            batch_completed_log(2),
+        ],
+    ));
+    fake.report(ForwardReport::Order {
+        rq,
+        oid: API_OID,
+        status: 2,
+        reason: 35,
+    });
+    let accepted = venue.try_poll_timed().unwrap();
+    assert!(
+        matches!(
+            &accepted[..],
+            [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts }]
+                if *venue_ts == Some(*timestamp)
+        ),
+        "{accepted:?}"
+    );
+    venue
+        .submit(SubmitOrderRequest {
+            internal_order_id: InternalOrderId::from("second"),
+            ..submit(Side::Buy)
+        })
+        .unwrap();
+    fake.report(ForwardReport::Order {
+        rq: fake.last().rq,
+        oid: 0,
+        status: 7,
+        reason: 13,
+    });
+    let refused = venue.try_poll_timed().unwrap();
+    assert!(
+        matches!(
+            &refused[..],
+            [VenueEvent {
+                event: OrderEvent::Rejected { .. },
+                venue_ts: None
+            }]
+        ),
+        "{refused:?}"
+    );
 }
 
 #[test]

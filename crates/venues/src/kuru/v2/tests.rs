@@ -514,7 +514,7 @@ fn receipt(success: bool, logs: Vec<KuruTransactionLog>) -> KuruTransactionRecei
         tx_hash: "0xfeed".to_owned(),
         timestamp: 5,
         receipt_poll_start_ts: 4,
-        chain_block_ts: None,
+        block_ts: None,
         success,
         logs,
         effective_gas_price: None,

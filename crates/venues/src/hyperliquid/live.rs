@@ -45,7 +45,7 @@ use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::Instant;
+use tokio::time::{Instant, sleep};
 use tokio_tungstenite::tungstenite::Message;
 
 const VENUE: &str = "Hyperliquid";
@@ -221,7 +221,22 @@ impl Session {
             self.untimed.settle(&self.output, |internal_order_id| {
                 orders.is_queued(internal_order_id)
             });
+            // Accepts whose `open` update has not come in time go out on our
+            // clock.
+            let now = now_timestamp_ns();
+            let released = self.orders.release_waiting_accepts(now);
+            if !released.is_empty() {
+                self.output.emit_all(released);
+            }
+            let accept_due = self.orders.next_accept_due();
+            let accept_wait = async move {
+                match accept_due {
+                    Some(due) => sleep(Duration::from_nanos(due.saturating_sub(now))).await,
+                    None => std::future::pending().await,
+                }
+            };
             tokio::select! {
+                () = accept_wait => {}
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame).await {
                         return end;

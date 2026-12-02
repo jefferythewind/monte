@@ -40,6 +40,7 @@ mod updates;
 use super::signing::LighterSigner;
 use super::tx::{SignedTx, TimeInForce, Tx, TxContext};
 use super::units::MarketUnits;
+use crate::worker::{Stamp, VenueEvent};
 use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, Timestamp};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, OrderEvent, RejectReason, SubmitOrderRequest,
@@ -90,7 +91,7 @@ struct Ending {
     /// How much the venue says the order filled before it ended, in size
     /// units.
     venue_filled: u64,
-    timestamp: Timestamp,
+    at: Stamp,
 }
 
 #[derive(Debug)]
@@ -604,7 +605,7 @@ impl LighterOrders {
         &mut self,
         reply: SendReply,
         now: Timestamp,
-    ) -> Result<Vec<OrderEvent>, ExecutionError> {
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let Some(batch) = self.in_flight.take() else {
             return Ok(Vec::new());
         };
@@ -654,18 +655,18 @@ impl LighterOrders {
         entry: Carried,
         reason: RejectReason,
         timestamp: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) {
         match entry {
             Carried::Place(index) => {
                 if self.orders.get(&index).is_some_and(|order| !order.accepted) {
                     let order = self.remove(index);
-                    events.push(OrderEvent::Rejected {
+                    events.push(VenueEvent::local(OrderEvent::Rejected {
                         timestamp,
                         internal_order_id: order.internal_order_id,
                         reason,
                         transaction_hash: None,
-                    });
+                    }));
                 }
             }
             Carried::Cancel(index) => {
@@ -673,12 +674,12 @@ impl LighterOrders {
                     && order.ending.is_none()
                 {
                     order.cancel = CancelState::None;
-                    events.push(OrderEvent::CancelRejected {
+                    events.push(VenueEvent::local(OrderEvent::CancelRejected {
                         timestamp,
                         internal_order_id: order.internal_order_id.clone(),
                         reason,
                         transaction_hash: None,
-                    });
+                    }));
                 }
             }
             // Each order the strategy's cancel-all covered keeps resting.
@@ -690,12 +691,12 @@ impl LighterOrders {
                     {
                         order.cancel = CancelState::None;
                         order.in_cancel_all = false;
-                        events.push(OrderEvent::CancelRejected {
+                        events.push(VenueEvent::local(OrderEvent::CancelRejected {
                             timestamp,
                             internal_order_id: order.internal_order_id.clone(),
                             reason: reason.clone(),
                             transaction_hash: None,
-                        });
+                        }));
                     }
                 }
             }

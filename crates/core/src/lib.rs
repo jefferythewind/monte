@@ -204,7 +204,12 @@ pub struct ResponseLifecycleTimestamps {
     /// The venue's answer is seen. Formerly `receipt_observed_ts`.
     #[serde(alias = "receipt_observed_ts")]
     pub answer_observed_ts: Option<Timestamp>,
-    pub chain_block_ts: Option<Timestamp>,
+    /// The venue's own time for the answer, where it gave one: the time in
+    /// the venue's message off chain, the block's time on chain. Never our
+    /// clock; `None` for an answer the venue gave no time for, such as a
+    /// local refusal. Formerly `chain_block_ts`.
+    #[serde(alias = "chain_block_ts")]
+    pub venue_ts: Option<Timestamp>,
     pub response_apply_ts: Option<Timestamp>,
     pub latest_market_data_source_ts_seen: Option<Timestamp>,
     pub latest_market_data_receive_ts_seen: Option<Timestamp>,
@@ -405,8 +410,9 @@ mod lifecycle_timestamp_tests {
         assert_eq!(action.send_start_ts, Some(7));
         assert_eq!(action.send_done_ts, Some(9));
         let response: ResponseLifecycleTimestamps =
-            serde_json::from_str(r#"{"receipt_observed_ts": 11}"#).unwrap();
+            serde_json::from_str(r#"{"receipt_observed_ts": 11, "chain_block_ts": 10}"#).unwrap();
         assert_eq!(response.answer_observed_ts, Some(11));
+        assert_eq!(response.venue_ts, Some(10));
         let written = serde_json::to_string(&action).unwrap();
         assert!(written.contains("\"send_start_ts\":7"), "{written}");
     }

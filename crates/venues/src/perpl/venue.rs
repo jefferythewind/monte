@@ -4,6 +4,7 @@ use super::{
     ChainReceipt, ChainTransport, PerplCall, PerplMarketParams, Result, error, invalid_order,
     not_live,
 };
+use crate::worker::VenueEvent;
 use algo_mm_core::{InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, RejectReason,
@@ -230,6 +231,17 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
     /// failures in a row to tolerate. A receipt that cannot be reconciled still
     /// stops the venue, since its state can no longer be trusted.
     pub fn try_poll(&mut self) -> Result<Vec<OrderEvent>> {
+        Ok(self
+            .try_poll_timed()?
+            .into_iter()
+            .map(|event| event.event)
+            .collect())
+    }
+
+    /// [`Self::try_poll`], each event with the venue's time where it has
+    /// one: the block's, for what a receipt shows. Refusals before the chain
+    /// and orders settled off the API's reports are on our clock.
+    pub(crate) fn try_poll_timed(&mut self) -> Result<Vec<VenueEvent>> {
         if self.health.is_some() {
             return Ok(Vec::new());
         }
@@ -246,7 +258,7 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
             match apply(&mut staged, &self.context(), receipt) {
                 Ok(new) => {
                     self.state = staged;
-                    events.extend(new);
+                    events.extend(new.into_iter().map(VenueEvent::venue));
                 }
                 Err(e) => {
                     self.health = Some(e);
@@ -258,10 +270,14 @@ impl<T: ChainTransport> PerplExecutionVenue<T> {
         // settling waiting cancels and changes needs. A request the chain
         // already settled ignores its refusal.
         if self.health.is_none() {
-            events.extend(self.apply_forward_reports());
+            events.extend(
+                self.apply_forward_reports()
+                    .into_iter()
+                    .map(VenueEvent::local),
+            );
         }
         if self.health.is_none() {
-            events.extend(self.settle_forwarded());
+            events.extend(self.settle_forwarded().into_iter().map(VenueEvent::local));
         }
         Ok(events)
     }

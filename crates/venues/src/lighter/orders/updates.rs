@@ -4,6 +4,7 @@
 use super::{
     CancelState, Carried, ClientIndex, EndKind, Ending, FEE_RATE_SCALE, LighterOrders, fatal,
 };
+use crate::worker::{Stamp, VenueEvent};
 use algo_mm_core::{Side, Timestamp};
 use algo_mm_execution::{ExecutionError, FillLiquidity, OrderEvent, RejectReason};
 use serde_json::Value;
@@ -16,7 +17,7 @@ impl LighterOrders {
         &mut self,
         message: &Value,
         now: Timestamp,
-    ) -> Result<Vec<OrderEvent>, ExecutionError> {
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let mut events = Vec::new();
         let kind = message["type"].as_str().unwrap_or_default();
         let channel = message["channel"].as_str().unwrap_or_default();
@@ -39,7 +40,7 @@ impl LighterOrders {
                     .into_iter()
                     .flatten()
                 {
-                    self.apply_trade(trade, &mut events)?;
+                    self.apply_trade(trade, now, &mut events)?;
                 }
             }
         } else if channel.starts_with("account_tx") {
@@ -51,7 +52,7 @@ impl LighterOrders {
     }
 
     /// One transaction's outcome from `account_tx`.
-    pub(super) fn on_tx(&mut self, tx: &Value, now: Timestamp, events: &mut Vec<OrderEvent>) {
+    pub(super) fn on_tx(&mut self, tx: &Value, now: Timestamp, events: &mut Vec<VenueEvent>) {
         let Some(hash) = tx["hash"].as_str() else {
             return;
         };
@@ -98,7 +99,7 @@ impl LighterOrders {
         &mut self,
         update: &Value,
         now: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let Some(index) = update["client_order_index"].as_i64() else {
             return Ok(());
@@ -108,12 +109,12 @@ impl LighterOrders {
             return Ok(());
         }
         let status = update["status"].as_str().unwrap_or_default();
-        let timestamp = update["transaction_time"]
-            .as_u64()
-            .map_or(now, |micros| micros * 1_000);
+        // The venue's time, in microseconds; an update without it is
+        // stamped on our clock and carries no venue time.
+        let at = Stamp::from_us(update["transaction_time"].as_u64(), now);
         let order_index = update["order_index"].as_i64();
         let kind = match status {
-            "open" => return self.acknowledge(index, order_index, timestamp, events),
+            "open" => return self.acknowledge(index, order_index, at, events),
             "filled" => EndKind::Filled,
             "canceled-liquidation" => {
                 return Err(fatal(format!(
@@ -127,7 +128,7 @@ impl LighterOrders {
             | "canceled-reduce-only"
                 if !self.orders[&index].accepted && self.orders[&index].filled == 0 =>
             {
-                return self.reject_order(index, status, timestamp, events);
+                return self.reject_order(index, status, at, events);
             }
             status if status == "canceled" || status.starts_with("canceled-") => EndKind::Cancelled,
             // In progress, pending, or a trigger state: nothing yet.
@@ -148,12 +149,12 @@ impl LighterOrders {
                 self.units.signed_quantity_text(i128::from(quantity))
             )));
         }
-        self.acknowledge(index, order_index, timestamp, events)?;
+        self.acknowledge(index, order_index, at, events)?;
         if let Some(order) = self.orders.get_mut(&index) {
             order.ending = Some(Ending {
                 kind,
                 venue_filled: filled,
-                timestamp,
+                at,
             });
         }
         self.try_finish(index, events)
@@ -164,8 +165,8 @@ impl LighterOrders {
         &mut self,
         index: ClientIndex,
         order_index: Option<i64>,
-        timestamp: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        at: Stamp,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let Some(order) = self.orders.get_mut(&index) else {
             return Ok(());
@@ -182,15 +183,17 @@ impl LighterOrders {
         }
         if !order.accepted {
             order.accepted = true;
-            events.push(OrderEvent::Accepted {
-                timestamp,
-                internal_order_id: order.internal_order_id.clone(),
-                venue_order_id: order
-                    .order_index
-                    .map_or_else(|| index.to_string(), |venue| venue.to_string())
-                    .into(),
-                transaction_hash: None,
-            });
+            events.push(
+                at.event(OrderEvent::Accepted {
+                    timestamp: at.timestamp(),
+                    internal_order_id: order.internal_order_id.clone(),
+                    venue_order_id: order
+                        .order_index
+                        .map_or_else(|| index.to_string(), |venue| venue.to_string())
+                        .into(),
+                    transaction_hash: None,
+                }),
+            );
         }
         Ok(())
     }
@@ -199,8 +202,8 @@ impl LighterOrders {
         &mut self,
         index: ClientIndex,
         status: &str,
-        timestamp: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        at: Stamp,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let order = self.remove(index);
         let reason = if status == "canceled-post-only" {
@@ -209,12 +212,12 @@ impl LighterOrders {
             // Margin, balance, or a position rule.
             RejectReason::VenueError(format!("Lighter: {status}"))
         };
-        events.push(OrderEvent::Rejected {
-            timestamp,
+        events.push(at.event(OrderEvent::Rejected {
+            timestamp: at.timestamp(),
             internal_order_id: order.internal_order_id,
             reason,
             transaction_hash: None,
-        });
+        }));
         Ok(())
     }
 
@@ -223,7 +226,7 @@ impl LighterOrders {
     pub(super) fn try_finish(
         &mut self,
         index: ClientIndex,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let Some(order) = self.orders.get(&index) else {
             return Ok(());
@@ -257,19 +260,19 @@ impl LighterOrders {
             }
             // Anything we did not ask for, such as an IOC's remainder or
             // self-trade prevention, left the book on the venue's own.
-            EndKind::Cancelled => events.push(if requested {
+            EndKind::Cancelled => events.push(ending.at.event(if requested {
                 OrderEvent::CancelAccepted {
-                    timestamp: ending.timestamp,
+                    timestamp: ending.at.timestamp(),
                     internal_order_id: order.internal_order_id,
                     transaction_hash: None,
                 }
             } else {
                 OrderEvent::Expired {
-                    timestamp: ending.timestamp,
+                    timestamp: ending.at.timestamp(),
                     internal_order_id: order.internal_order_id,
                     transaction_hash: None,
                 }
-            }),
+            })),
         }
         Ok(())
     }
@@ -278,7 +281,8 @@ impl LighterOrders {
     pub(super) fn apply_trade(
         &mut self,
         trade: &Value,
-        events: &mut Vec<OrderEvent>,
+        now: Timestamp,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         if trade["market_id"].as_i64() != Some(self.units.market_index) {
             return Ok(());
@@ -318,8 +322,8 @@ impl LighterOrders {
                 "Lighter filled an order this strategy did not place: {trade}"
             )));
         };
-        let timestamp = trade["timestamp"].as_u64().map_or(0, |ms| ms * 1_000_000);
-        self.acknowledge(index, trade[order_field].as_i64(), timestamp, events)?;
+        let at = Stamp::from_ms(trade["timestamp"].as_u64(), now);
+        self.acknowledge(index, trade[order_field].as_i64(), at, events)?;
         let order = self
             .orders
             .get_mut(&index)
@@ -358,8 +362,8 @@ impl LighterOrders {
             None => None,
         }
         .unwrap_or(0);
-        events.push(OrderEvent::Filled {
-            timestamp,
+        events.push(at.event(OrderEvent::Filled {
+            timestamp: at.timestamp(),
             internal_order_id: order.internal_order_id.clone(),
             fill_id: trade_id.to_string(),
             liquidity: match maker {
@@ -373,7 +377,7 @@ impl LighterOrders {
             fee_quote: fee_rate as f64 / FEE_RATE_SCALE * price * quantity,
             transaction_hash: None,
             left_book: false,
-        });
+        }));
         if order.filled == order.quantity {
             self.remove(index);
             return Ok(());

@@ -50,7 +50,7 @@ pub(crate) const ACTIONS_CSV_HEADER: &[&str] = &[
 pub(crate) const RESPONSES_CSV_HEADER: &[&str] = &[
     "timestamp",
     "answer_observed_ts",
-    "chain_block_ts",
+    "venue_ts",
     "response_apply_ts",
     "latest_market_data_source_ts_seen",
     "latest_market_data_receive_ts_seen",
@@ -633,7 +633,7 @@ fn write_response_lifecycle_timestamps(
     timestamps: ResponseLifecycleTimestamps,
 ) -> io::Result<()> {
     row.field_option_display(timestamps.answer_observed_ts)?;
-    row.field_option_display(timestamps.chain_block_ts)?;
+    row.field_option_display(timestamps.venue_ts)?;
     row.field_option_display(timestamps.response_apply_ts)?;
     row.field_option_display(timestamps.latest_market_data_source_ts_seen)?;
     row.field_option_display(timestamps.latest_market_data_receive_ts_seen)
@@ -1047,9 +1047,7 @@ mod tests {
         let (actions, responses) = writer.into_strings();
         assert!(actions.contains("timestamp,source_event_ts,feed_receive_ts,packet_publish_ts"));
         assert!(actions.contains("100,,,,,,,,,,Strategy:s,42,Quoter:q,Quoter,normal,submit"));
-        assert!(
-            responses.contains("timestamp,answer_observed_ts,chain_block_ts,response_apply_ts")
-        );
+        assert!(responses.contains("timestamp,answer_observed_ts,venue_ts,response_apply_ts"));
         assert!(
             responses
                 .contains("101,,,,,,accepted,,Strategy:s,42,Quoter:q,Quoter,1,venue-1,,0xsubmit")
@@ -1262,7 +1260,7 @@ mod tests {
                 bbo: None,
                 timing: ResponseLifecycleTimestamps {
                     answer_observed_ts: Some(10),
-                    chain_block_ts: Some(11),
+                    venue_ts: Some(11),
                     response_apply_ts: Some(12),
                     latest_market_data_source_ts_seen: Some(13),
                     latest_market_data_receive_ts_seen: Some(14),

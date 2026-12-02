@@ -668,7 +668,8 @@ pub struct KuruTransactionReceipt {
     pub tx_hash: String,
     pub timestamp: Timestamp,
     pub receipt_poll_start_ts: Timestamp,
-    pub chain_block_ts: Option<Timestamp>,
+    /// The time of the block holding the transaction.
+    pub block_ts: Option<Timestamp>,
     pub success: bool,
     pub logs: Vec<KuruTransactionLog>,
     /// Wei per gas the transaction paid, as the receipt reports it.
@@ -1094,7 +1095,7 @@ fn run_kuru_receipt_worker(
                             .charge(pending.gas_limit, receipt.effective_gas_price.as_deref());
                         let timing = ResponseLifecycleTimestamps {
                             answer_observed_ts: Some(receipt.timestamp),
-                            chain_block_ts: receipt.chain_block_ts,
+                            venue_ts: receipt.block_ts,
                             ..ResponseLifecycleTimestamps::default()
                         };
                         // A receipt whose records cannot be attributed
@@ -1522,14 +1523,14 @@ impl KuruRpcReceiptClient {
         let answer_observed_ts = now_timestamp_ns();
         // The events wait on this, so read the block time from the logs where
         // the node puts it there: a block lookup is a second round trip.
-        let chain_block_ts = match receipt.log_block_timestamp_ns()? {
+        let block_ts = match receipt.log_block_timestamp_ns()? {
             Some(ts) => Some(ts),
             None => self.block_timestamp_ns(receipt.block_number.as_deref())?,
         };
         Ok(Some(receipt.into_kuru_receipt(
             receipt_poll_start_ts,
             answer_observed_ts,
-            chain_block_ts,
+            block_ts,
         )))
     }
 
@@ -1586,13 +1587,13 @@ impl KuruRpcTransactionReceipt {
         self,
         receipt_poll_start_ts: Timestamp,
         answer_observed_ts: Timestamp,
-        chain_block_ts: Option<Timestamp>,
+        block_ts: Option<Timestamp>,
     ) -> KuruTransactionReceipt {
         KuruTransactionReceipt {
             tx_hash: self.transaction_hash,
             timestamp: answer_observed_ts,
             receipt_poll_start_ts,
-            chain_block_ts,
+            block_ts,
             success: self.status == "0x1",
             effective_gas_price: self.effective_gas_price,
             logs: self
@@ -2766,9 +2767,9 @@ mod tests {
             KuruRpcReceiptClient::new(JsonRpc::new(url, None).unwrap(), 1, GasSpent::default());
 
         let from_logs = client.transaction_receipt("0xa1", 7).unwrap().unwrap();
-        assert_eq!(from_logs.chain_block_ts, Some(1_795_565_004_000_000_000));
+        assert_eq!(from_logs.block_ts, Some(1_795_565_004_000_000_000));
         let looked_up = client.transaction_receipt("0xa1", 7).unwrap().unwrap();
-        assert_eq!(looked_up.chain_block_ts, Some(2_000_000_000));
+        assert_eq!(looked_up.block_ts, Some(2_000_000_000));
         // Had the first receipt looked its block up, the script would be off
         // by one call and the server would have failed its method check.
         assert_eq!(server.join().unwrap().len(), 3);

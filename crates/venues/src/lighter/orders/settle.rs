@@ -3,6 +3,7 @@
 //! recovery.
 
 use super::{CancelState, ClientIndex, LighterOrders, fatal};
+use crate::worker::VenueEvent;
 use algo_mm_core::Timestamp;
 use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
 use serde_json::Value;
@@ -71,7 +72,7 @@ impl LighterOrders {
         &mut self,
         orders: &[Value],
         now: Timestamp,
-    ) -> Result<Vec<OrderEvent>, ExecutionError> {
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let mut events = Vec::new();
         for order in orders {
             if order["market_index"].as_i64() == Some(self.units.market_index) {
@@ -85,10 +86,11 @@ impl LighterOrders {
     pub(crate) fn apply_trades(
         &mut self,
         trades: &[Value],
-    ) -> Result<Vec<OrderEvent>, ExecutionError> {
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let mut events = Vec::new();
         for trade in trades {
-            self.apply_trade(trade, &mut events)?;
+            self.apply_trade(trade, now, &mut events)?;
         }
         Ok(events)
     }

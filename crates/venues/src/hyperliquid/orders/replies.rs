@@ -5,6 +5,7 @@ use super::{
     Batch, CancelState, Cloid, EndKind, Ending, HyperliquidOrders, IOC_MISSED, ORDER_GONE, fatal,
     text,
 };
+use crate::worker::{Stamp, VenueEvent};
 use algo_mm_core::Timestamp;
 use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
 use serde_json::Value;
@@ -14,7 +15,7 @@ impl HyperliquidOrders {
         &mut self,
         data: &Value,
         now: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let Some(batch) = data["id"]
             .as_u64()
@@ -86,7 +87,7 @@ impl HyperliquidOrders {
         cloid: Cloid,
         status: &Value,
         now: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         if let Some(error) = status.get("error") {
             let reason = text(error);
@@ -98,11 +99,11 @@ impl HyperliquidOrders {
                 order.ending.get_or_insert(Ending {
                     kind: EndKind::Cancelled,
                     venue_filled: 0,
-                    timestamp: now,
+                    at: Stamp::Local(now),
                 });
                 return self.try_finish(cloid, events);
             }
-            return self.reject(cloid, &reason, now, events);
+            return self.reject(cloid, &reason, Stamp::Local(now), events);
         }
         let (oid, filled) = match (status.get("resting"), status.get("filled")) {
             (Some(resting), _) => (resting["oid"].as_u64(), None),
@@ -114,7 +115,7 @@ impl HyperliquidOrders {
                 "Hyperliquid placement status not understood: {status}"
             )));
         };
-        self.acknowledge(cloid, oid, now, events)?;
+        self.acknowledge(cloid, oid, Stamp::Local(now), now, events)?;
         // An order filled on arrival ends once its fills arrive; an IOC that
         // filled only in part ends there too, its remainder dropped.
         if let (Some(filled), Some(order)) = (filled, self.orders.get_mut(&cloid)) {
@@ -132,7 +133,7 @@ impl HyperliquidOrders {
             order.ending.get_or_insert(Ending {
                 kind,
                 venue_filled: total,
-                timestamp: now,
+                at: Stamp::Local(now),
             });
             self.try_finish(cloid, events)?;
         }
@@ -144,7 +145,7 @@ impl HyperliquidOrders {
         cloid: Cloid,
         status: &Value,
         now: Timestamp,
-        events: &mut Vec<OrderEvent>,
+        events: &mut Vec<VenueEvent>,
     ) {
         let Some(order) = self.orders.get_mut(&cloid) else {
             return;
@@ -175,11 +176,11 @@ impl HyperliquidOrders {
         }
         order.cancel_early = false;
         order.cancel = CancelState::None;
-        events.push(OrderEvent::CancelRejected {
+        events.push(VenueEvent::local(OrderEvent::CancelRejected {
             timestamp: now,
             internal_order_id: order.internal_order_id.clone(),
             reason: RejectReason::VenueError(format!("Hyperliquid: {reason}")),
             transaction_hash: None,
-        });
+        }));
     }
 }

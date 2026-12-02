@@ -5,9 +5,9 @@ use super::{ChainTransport, CrystalExecutionVenue};
 use crate::evm::gas_spent::GasSpent;
 use crate::evm::live::{PolledVenue, spawn_live_venue};
 use crate::evm::transport::SendWaker;
-use crate::worker::WorkerVenue;
+use crate::worker::{VenueEvent, WorkerVenue};
 use algo_mm_core::InternalOrderId;
-use algo_mm_execution::{ExecutionError, OrderEvent, TimedActionLifecycle};
+use algo_mm_execution::{ExecutionError, TimedActionLifecycle};
 
 pub use crate::evm::live::LiveSettings as CrystalLiveSettings;
 
@@ -26,8 +26,12 @@ where
 }
 
 impl<T: ChainTransport> PolledVenue for CrystalExecutionVenue<T> {
-    fn try_poll(&mut self) -> Result<Vec<OrderEvent>, ExecutionError> {
-        CrystalExecutionVenue::try_poll(self)
+    /// Every event is a receipt's, on its block's time.
+    fn try_poll(&mut self) -> Result<Vec<VenueEvent>, ExecutionError> {
+        Ok(CrystalExecutionVenue::try_poll(self)?
+            .into_iter()
+            .map(VenueEvent::venue)
+            .collect())
     }
 
     fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {

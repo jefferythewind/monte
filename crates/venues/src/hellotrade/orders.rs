@@ -25,6 +25,7 @@ mod settle;
 
 use super::instrument::OrderUnits;
 use super::signing::{HelloTradeSigner, NonceClock, OrderFields};
+use crate::worker::VenueEvent;
 use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
 use algo_mm_execution::{
     ExecutionError, FeeBps, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
@@ -80,7 +81,8 @@ struct Order {
 /// What a venue message implies: order events, and requests now due.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Reaction {
-    pub events: Vec<OrderEvent>,
+    /// Each with the venue's time, where its message gave one.
+    pub events: Vec<VenueEvent>,
     /// Each with the order it is for.
     pub send: Vec<(InternalOrderId, Value)>,
 }
@@ -416,12 +418,14 @@ impl HelloTradeOrders {
                     .get_mut(&trader_order_id)
                     .expect("order is open");
                 order.cancel = CancelState::None;
-                reaction.events.push(OrderEvent::CancelRejected {
-                    timestamp: now,
-                    internal_order_id: order.internal_order_id.clone(),
-                    reason: RejectReason::InvalidOrder(reason),
-                    transaction_hash: None,
-                });
+                reaction
+                    .events
+                    .push(VenueEvent::local(OrderEvent::CancelRejected {
+                        timestamp: now,
+                        internal_order_id: order.internal_order_id.clone(),
+                        reason: RejectReason::InvalidOrder(reason),
+                        transaction_hash: None,
+                    }));
             }
         }
     }
@@ -456,23 +460,27 @@ impl HelloTradeOrders {
         };
         if order.placing {
             let order = self.remove(trader_order_id);
-            reaction.events.push(OrderEvent::Rejected {
-                timestamp: now,
-                internal_order_id: order.internal_order_id,
-                reason,
-                transaction_hash: None,
-            });
+            reaction
+                .events
+                .push(VenueEvent::local(OrderEvent::Rejected {
+                    timestamp: now,
+                    internal_order_id: order.internal_order_id,
+                    reason,
+                    transaction_hash: None,
+                }));
         } else if matches!(order.cancel, CancelState::Sent) {
             order.cancel = CancelState::None;
             // A cancel that raced a fill finds nothing; the fill's report
             // ends the order.
             if code != ORDER_NOT_FOUND {
-                reaction.events.push(OrderEvent::CancelRejected {
-                    timestamp: now,
-                    internal_order_id: order.internal_order_id.clone(),
-                    reason,
-                    transaction_hash: None,
-                });
+                reaction
+                    .events
+                    .push(VenueEvent::local(OrderEvent::CancelRejected {
+                        timestamp: now,
+                        internal_order_id: order.internal_order_id.clone(),
+                        reason,
+                        transaction_hash: None,
+                    }));
             }
         }
         Ok(())
@@ -518,7 +526,12 @@ impl HelloTradeOrders {
             }
             return Ok(());
         };
-        let timestamp = report["eventTimestamp"].as_u64().unwrap_or_default();
+        // The venue's time, in nanoseconds; a report without it is stamped
+        // on our clock and carries no venue time.
+        let (timestamp, at) = match report["eventTimestamp"].as_u64().filter(|&ts| ts > 0) {
+            Some(timestamp) => (timestamp, VenueEvent::venue as fn(OrderEvent) -> VenueEvent),
+            None => (now, VenueEvent::local as fn(OrderEvent) -> VenueEvent),
+        };
         let venue_order_id = report["orderId"].as_u64();
         let order = self
             .orders
@@ -529,14 +542,14 @@ impl HelloTradeOrders {
             && report["cancelReason"].as_str() == Some("PostOnly")
         {
             let order = self.remove(trader_order_id);
-            reaction.events.push(OrderEvent::Rejected {
+            reaction.events.push(at(OrderEvent::Rejected {
                 timestamp,
                 internal_order_id: order.internal_order_id,
                 reason: RejectReason::PostOnlyWouldCross(
                     "post-only order would have crossed".to_owned(),
                 ),
                 transaction_hash: None,
-            });
+            }));
             return Ok(());
         }
         if !order.accepted {
@@ -546,12 +559,12 @@ impl HelloTradeOrders {
                 )));
             };
             order.accepted = true;
-            reaction.events.push(OrderEvent::Accepted {
+            reaction.events.push(at(OrderEvent::Accepted {
                 timestamp,
                 internal_order_id: order.internal_order_id.clone(),
                 venue_order_id: venue_order_id.to_string().into(),
                 transaction_hash: None,
-            });
+            }));
         }
         match kind {
             "Executed" => {
@@ -572,7 +585,7 @@ impl HelloTradeOrders {
                 order.filled += lots;
                 order.filled_notional += price * quantity;
                 self.position += signed(*side, lots);
-                reaction.events.push(fill);
+                reaction.events.push(at(fill));
                 if decimal(report, "remainingOpenQuantity")? <= 0.0 {
                     self.remove(trader_order_id);
                 }
@@ -582,7 +595,7 @@ impl HelloTradeOrders {
                 let order = self.remove(trader_order_id);
                 // Anything we did not ask for, such as self-trade prevention
                 // or a reduce-only resize, left the book on the venue's own.
-                reaction.events.push(if requested {
+                reaction.events.push(at(if requested {
                     OrderEvent::CancelAccepted {
                         timestamp,
                         internal_order_id: order.internal_order_id,
@@ -594,7 +607,7 @@ impl HelloTradeOrders {
                         internal_order_id: order.internal_order_id,
                         transaction_hash: None,
                     }
-                });
+                }));
             }
             _ => {}
         }
