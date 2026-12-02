@@ -122,10 +122,7 @@ impl Clone for SignalContext {
 }
 
 impl SignalContext {
-    pub(crate) fn new(
-        signal_indices: SignalIndices,
-        snapshots: Vec<SignalSnapshot>,
-    ) -> Self {
+    pub(crate) fn new(signal_indices: SignalIndices, snapshots: Vec<SignalSnapshot>) -> Self {
         Self {
             signal_indices,
             snapshots,

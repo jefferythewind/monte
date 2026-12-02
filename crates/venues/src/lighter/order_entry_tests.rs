@@ -930,12 +930,20 @@ fn what_the_order_state_cannot_explain_is_fatal() {
         .unwrap_err();
     assert!(stranger.to_string().contains("did not place"), "{stranger}");
 
-    let mut liquidation = trade_json(2, first, 281_474_976_710_700, Side::Buy, "1.0", true);
+    // Taking in a liquidation is the account being liquidated; a deleverage
+    // is fatal on either side.
+    let mut liquidation = trade_json(2, first, 281_474_976_710_700, Side::Buy, "1.0", false);
     liquidation["type"] = json!("liquidation");
     let error = orders
         .on_message(&trades(vec![liquidation]), NOW)
         .unwrap_err();
     assert!(error.to_string().contains("liquidation"), "{error}");
+    let mut deleverage = trade_json(2, first, 281_474_976_710_700, Side::Buy, "1.0", true);
+    deleverage["type"] = json!("deleverage");
+    let error = orders
+        .on_message(&trades(vec![deleverage]), NOW)
+        .unwrap_err();
+    assert!(error.to_string().contains("deleverage"), "{error}");
 
     let error = orders
         .on_message(
@@ -961,6 +969,36 @@ fn what_the_order_state_cannot_explain_is_fatal() {
     let snapshot = json!({"type": "subscribed/account_all_trades", "channel": "account_all_trades:12345",
                           "trades": {MARKET.to_string(): [trade_json(4, 1, 1, Side::Buy, "1.0", true)]}});
     assert_eq!(events(&mut orders, snapshot), vec![]);
+}
+
+/// Another account's liquidation that fills our resting order is an ordinary
+/// passive fill, and one on an order this run did not place is still fatal.
+#[test]
+fn another_accounts_liquidation_filling_our_order_is_an_ordinary_fill() {
+    let mut orders = orders();
+    let first = resting(&mut orders, "o1", 281_474_976_710_700);
+    let mut liquidation = trade_json(2, first, 281_474_976_710_700, Side::Buy, "1000.0", true);
+    liquidation["type"] = json!("liquidation");
+    liquidation["ask_client_id"] = json!(0);
+    liquidation["taker_fee"] = json!(10_000);
+    let filled = events(&mut orders, trades(vec![liquidation]));
+    assert!(
+        matches!(
+            filled.as_slice(),
+            [OrderEvent::Filled {
+                liquidity: FillLiquidity::Passive,
+                side: Side::Buy,
+                ..
+            }]
+        ),
+        "{filled:?}"
+    );
+    assert_eq!(orders.position(), 10_000);
+
+    let mut stranger = trade_json(3, 42, 281_474_976_710_999, Side::Buy, "1.0", true);
+    stranger["type"] = json!("liquidation");
+    let error = orders.on_message(&trades(vec![stranger]), NOW).unwrap_err();
+    assert!(error.to_string().contains("did not place"), "{error}");
 }
 
 /// A lost connection rejects what never went out, and leaves what was sent

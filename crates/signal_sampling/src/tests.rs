@@ -1136,6 +1136,10 @@ fn numbers_keep_fifteen_significant_digits_without_arithmetic_noise() {
         (f64::INFINITY, "inf"),
     ];
     for (value, expected) in cases {
-        assert_eq!(format_signal_value(&SignalValue::Number(value)), expected, "{value:?}");
+        assert_eq!(
+            format_signal_value(&SignalValue::Number(value)),
+            expected,
+            "{value:?}"
+        );
     }
 }

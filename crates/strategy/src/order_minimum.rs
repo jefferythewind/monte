@@ -58,7 +58,12 @@ const RECOVERY_MARGIN: f64 = 0.01;
 /// `rules`' minimum, given whether it was last time: a below order counts as
 /// recovered only with [`RECOVERY_MARGIN`] to spare. `None` when there is
 /// nothing to value.
-fn below_minimum(rules: &OrderSizeRules, quantity: f64, price: f64, was_below: bool) -> Option<bool> {
+fn below_minimum(
+    rules: &OrderSizeRules,
+    quantity: f64,
+    price: f64,
+    was_below: bool,
+) -> Option<bool> {
     if !(price.is_finite() && price > 0.0) {
         return None;
     }
@@ -105,9 +110,12 @@ pub(crate) fn order_minimum_notices(
             .and_then(|id| valid_number(fair_values, id))
             .unwrap_or(fair_value);
         let price = fair_value.min(bid_fair_value) * (1.0 - BID_MARGIN);
-        let Some(below) =
-            below_minimum(&slot.order_rules, slot.order_quantity, price, slot.below_minimum)
-        else {
+        let Some(below) = below_minimum(
+            &slot.order_rules,
+            slot.order_quantity,
+            price,
+            slot.below_minimum,
+        ) else {
             continue;
         };
         if below != slot.below_minimum {
@@ -208,7 +216,8 @@ mod tests {
         assert!(!notices[0].below);
 
         // A lower bid-side fair value is where the bid rests.
-        let mut sided = vec![slot("Quoter:q2").with_side_valuations(Some(bid_fair_value.clone()), None)];
+        let mut sided =
+            vec![slot("Quoter:q2").with_side_valuations(Some(bid_fair_value.clone()), None)];
         let mut values = at(0.0110, true);
         values.insert(
             bid_fair_value.clone(),
@@ -247,7 +256,11 @@ mod tests {
             "Quoter:q1: an order of 1000 VENUE.BASEQUOTE at 0.009 is worth 9.0000, under the venue's \
              minimum of 10; the Actor sends no order until the price rises or its quantity is raised"
         );
-        let back = OrderMinimumNotice { below: false, price: 0.011, ..notice };
+        let back = OrderMinimumNotice {
+            below: false,
+            price: 0.011,
+            ..notice
+        };
         assert_eq!(
             back.message(),
             "Quoter:q1: an order of 1000 VENUE.BASEQUOTE at 0.011 is worth 11.0000, at least the \

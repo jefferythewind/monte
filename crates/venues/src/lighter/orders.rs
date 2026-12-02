@@ -28,7 +28,8 @@
 //! - `account_all_trades`: fills. A trade names our client order index, so
 //!   it always finds its order, acknowledged or not. A trade for an index
 //!   this run did not issue is fatal, and so is one liquidating or
-//!   deleveraging the account.
+//!   deleveraging the account. A liquidation that fills our resting order
+//!   liquidates another account, and is an ordinary fill.
 //!
 //! A post-only order that would cross is cancelled by the matching engine
 //! (`canceled-post-only`): a rejection. An IOC that matched nothing, or only

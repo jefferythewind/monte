@@ -300,8 +300,17 @@ impl LighterOrders {
             (true, false) => Side::Buy,
             (false, true) => Side::Sell,
         };
+        // Whether we were the maker; unknown when the venue leaves it out.
+        let maker = trade["is_maker_ask"]
+            .as_bool()
+            .map(|maker_ask| maker_ask == ask);
+        // A liquidation's orders are the liquidated account's, and they take.
+        // One that fills our resting order liquidates someone else: it is an
+        // ordinary fill, still checked below against the orders this run
+        // placed. Taking in one, or any deleverage, is fatal.
         let kind = trade["type"].as_str().unwrap_or("trade");
-        if kind != "trade" {
+        let ordinary = kind == "trade" || (kind == "liquidation" && maker == Some(true));
+        if !ordinary {
             return Err(fatal(format!("Lighter {kind} of the account: {trade}")));
         }
         let Some(trade_id) = trade["trade_id"].as_i64() else {
@@ -353,9 +362,6 @@ impl LighterOrders {
         };
         let price = decimal(trade, "price")?;
         let quantity = self.units.quantity_value(lots);
-        let maker = trade["is_maker_ask"]
-            .as_bool()
-            .map(|maker_ask| maker_ask == ask);
         let fee_rate = match maker {
             Some(true) => trade["maker_fee"].as_i64(),
             Some(false) => trade["taker_fee"].as_i64(),

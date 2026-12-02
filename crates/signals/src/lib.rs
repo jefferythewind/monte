@@ -31,9 +31,9 @@ mod pending;
 mod profile;
 mod signals;
 
+use context::SignalIndices;
 pub use context::{Dependency, SignalContext, SignalSnapshot, SignalUpdate, SignalValue};
 pub use own_orders::{OwnLevel, OwnRestingOrders};
-use context::SignalIndices;
 use profile::SignalEventKind;
 #[cfg(feature = "profiling")]
 pub use profile::{SignalEventPhaseProfile, SignalGraphProfile, SignalProfile, TimedCounter};

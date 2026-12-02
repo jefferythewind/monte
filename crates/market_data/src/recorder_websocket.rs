@@ -318,7 +318,10 @@ mod tests {
         // Four arrives in a later read, which `ReadyFrames` leaves to the
         // recorder's wait: it never reads the socket.
         tokio::time::sleep(Duration::from_millis(150)).await;
-        assert!(ready.next(&mut ws, &clock).is_none(), "four is not read yet");
+        assert!(
+            ready.next(&mut ws, &clock).is_none(),
+            "four is not read yet"
+        );
 
         assert_eq!(
             ws.next().await.unwrap().unwrap(),

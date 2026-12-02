@@ -102,7 +102,11 @@ impl FeedSilence {
         self.feeds
             .values()
             .filter(|feed| !feed.silent)
-            .map(|feed| feed.last_heard_ns.saturating_add(feed.limit_ns).saturating_add(1))
+            .map(|feed| {
+                feed.last_heard_ns
+                    .saturating_add(feed.limit_ns)
+                    .saturating_add(1)
+            })
             .min()
     }
 

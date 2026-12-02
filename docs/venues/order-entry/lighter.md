@@ -23,7 +23,8 @@
   10 USDC an order.
 - **A lost connection, or a send whose reply never came, is recovered;
   anything that may leave the position wrong is fatal:** a fill the strategy
-  did not place, a liquidation or deleverage of the account, or a position
+  did not place, a liquidation or deleverage of the account (a fill against
+  another account's liquidation is an ordinary fill), or a position
   the fills do not explain after a reconnect. An order on another market
   stops startup.
 
@@ -110,7 +111,8 @@ Market data: [Lighter Market Data](../market-data/lighter.md).
 - **Starting position** is read from the account; see
   [Position At Startup](../../operations/live-strategies.md#position-at-startup).
 - **Fatal**: a fill the strategy did not place, a liquidation or deleverage
-  of the account, or a position the trades do not add up to; see
+  of the account (a fill against another account's liquidation is an
+  ordinary fill), or a position the trades do not add up to; see
   [Failures and Recovery](#failures-and-recovery).
 
 ## Startup and Shutdown
@@ -161,7 +163,8 @@ Shutdown:
     price) consumed its nonce and rejects its order.
   - Rate limits: HTTP 429 is `rate_limited`, which backs the strategy off.
 - **Fatal**, since the position may no longer match the venue: a fill the
-  strategy did not place, a liquidation or deleverage of the account, an
+  strategy did not place, a liquidation or deleverage of the account (a
+  fill against another account's liquidation is an ordinary fill), an
   update or trade the order state cannot explain, a websocket error, our
   signature refused, a recovery that cannot settle an acknowledged order, or
   a position the trades do not add up to.

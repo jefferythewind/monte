@@ -329,9 +329,11 @@ impl EventClockLookaheadState {
                 &mut queues.by_length.last_mut().expect("just pushed").1
             }
         };
-        debug_assert!(queue.back().is_none_or(|last| {
-            last.event_clock_target() <= instance.event_clock_target()
-        }));
+        debug_assert!(
+            queue
+                .back()
+                .is_none_or(|last| { last.event_clock_target() <= instance.event_clock_target() })
+        );
         queue.push_back(instance);
     }
 
