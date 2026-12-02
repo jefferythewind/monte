@@ -83,7 +83,9 @@ fn cancel_and_confirm<V: RestingAtStartup>(
             "{venue_name}: cancelling {} orders resting at {moment}: {orders:?}",
             orders.len()
         );
-        venue.cancel(&orders)?;
+        venue
+            .cancel(&orders)
+            .map_err(|error| left_resting(venue_name, moment, &orders, error.message()))?;
         cancelled += orders.len();
         std::thread::sleep(settle);
     }
@@ -92,11 +94,34 @@ fn cancel_and_confirm<V: RestingAtStartup>(
         eprintln!("{venue_name}: no orders rest after {cancelled} {moment} cancels");
         return Ok(cancelled);
     }
-    Err(ExecutionError::new(format!(
-        "{venue_name}: {} orders still rest after {CANCEL_ROUNDS} rounds of {moment} cancels: \
-         {left:?}",
-        left.len()
-    )))
+    Err(left_resting(
+        venue_name,
+        moment,
+        &left,
+        &format!("still resting after {CANCEL_ROUNDS} rounds of {moment} cancels"),
+    ))
+}
+
+/// Warn, on a line of its own, that `orders` may still rest with nothing
+/// managing them, and return the error naming them. The run's final error
+/// line is long and the order list is printed lines before it, so without
+/// this an operator can miss that an order was left on the book.
+fn left_resting<O: Debug>(
+    venue_name: &str,
+    moment: &str,
+    orders: &[O],
+    cause: &str,
+) -> ExecutionError {
+    eprintln!(
+        "{venue_name}: WARNING: {} orders may still rest with nothing managing them; \
+         check the account and cancel them by hand ({moment} cancels failed: {cause}): \
+         {orders:?}",
+        orders.len()
+    );
+    ExecutionError::new(format!(
+        "{venue_name}: {cause}; {} orders may still rest: {orders:?}",
+        orders.len()
+    ))
 }
 
 #[cfg(test)]
@@ -186,11 +211,9 @@ mod tests {
         let mut venue = FakeVenue::resting(&[3]);
         venue.reappear = vec![7];
         let error = cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap_err();
-        assert!(
-            error
-                .message()
-                .contains("1 orders still rest after 3 rounds"),
-            "{error:?}"
+        assert_eq!(
+            error.message(),
+            "Test: still resting after 3 rounds of startup cancels; 1 orders may still rest: [7]"
         );
         assert_eq!(venue.cancels.len(), CANCEL_ROUNDS);
     }
@@ -200,6 +223,9 @@ mod tests {
         let mut venue = FakeVenue::resting(&[3]);
         venue.cancel_error = Some("send refused");
         let error = cancel_and_confirm(&mut venue, "Test", "startup", Duration::ZERO).unwrap_err();
-        assert_eq!(error.message(), "send refused");
+        assert_eq!(
+            error.message(),
+            "Test: send refused; 1 orders may still rest: [3]"
+        );
     }
 }
