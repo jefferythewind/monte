@@ -499,6 +499,103 @@ fn pipelined_modifies_chain_on_a_venue_that_allows_them() {
     );
 }
 
+/// Once the order a chain of pipelined modifies started from fills, every
+/// modify in the chain is bound to fail: the first names a filled order, and
+/// each later one names an order that never rests. The chain is not extended,
+/// and once its rejects arrive the side is empty for a fresh submit.
+#[test]
+fn a_pipelined_chain_on_a_filled_order_is_not_extended() {
+    let instrument = "HYPERLIQUID.MONUSDCP";
+    let mut manager = live_bid_on(instrument);
+    let [parent, first, second, third] =
+        [1, 2, 3, 4].map(|n| InternalOrderId::from(format!("Strategy:test|Quoter:q1|buy|{n}")));
+    manager
+        .apply_intents([modify_bid_on(instrument, 99.4)], 120)
+        .unwrap();
+    manager
+        .apply_intents([modify_bid_on(instrument, 99.3)], 121)
+        .unwrap();
+    assert_eq!(status(&manager, &second), OrderStatus::PendingSubmit);
+
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 125,
+            internal_order_id: parent.clone(),
+            fill_id: "fill-1".into(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 99.5,
+            quantity: 10.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+    assert_eq!(status(&manager, &parent), OrderStatus::Filled);
+    assert!(
+        manager
+            .apply_intents([modify_bid_on(instrument, 99.2)], 126)
+            .unwrap()
+            .is_empty(),
+        "a modify chained on a filled order was sent"
+    );
+    assert!(!manager.orders().contains_key(&third));
+
+    for (child, of) in [(&first, &parent), (&second, &first)] {
+        manager
+            .apply_order_event(
+                Replacement {
+                    parent: of.clone(),
+                    child: child.clone(),
+                }
+                .parent_gone(130, None),
+            )
+            .unwrap();
+    }
+    assert!(
+        manager
+            .resting_orders_for(&ActorId::from("Quoter:q1"), &InstrumentId::from(instrument))
+            .is_empty()
+    );
+}
+
+/// A chain whose modify was refused is not extended either: the refused
+/// order never rests, so a modify naming it fails too.
+#[test]
+fn a_pipelined_chain_on_a_rejected_order_is_not_extended() {
+    let instrument = "HYPERLIQUID.MONUSDCP";
+    let mut manager = live_bid_on(instrument);
+    let [parent, first, second] =
+        [1, 2, 3].map(|n| InternalOrderId::from(format!("Strategy:test|Quoter:q1|buy|{n}")));
+    manager
+        .apply_intents([modify_bid_on(instrument, 99.4)], 120)
+        .unwrap();
+    manager
+        .apply_intents([modify_bid_on(instrument, 99.3)], 121)
+        .unwrap();
+
+    // The first modify fails after cancelling the parent: neither rests.
+    for event in (Replacement {
+        parent: parent.clone(),
+        child: first.clone(),
+    })
+    .canceled_without_child(
+        130,
+        RejectReason::PostOnlyWouldCross("crosses".to_owned()),
+        None,
+    ) {
+        manager.apply_order_event(event).unwrap();
+    }
+    assert_eq!(status(&manager, &second), OrderStatus::PendingSubmit);
+    assert!(
+        manager
+            .apply_intents([modify_bid_on(instrument, 99.2)], 131)
+            .unwrap()
+            .is_empty(),
+        "a modify chained on a rejected order was sent"
+    );
+}
+
 /// Elsewhere a modify waits for its answer, even where a pending order could
 /// be cancelled, and nowhere does a modify name a fresh unacknowledged submit.
 #[test]

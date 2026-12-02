@@ -2193,11 +2193,12 @@ class StrategySimulationTests(unittest.TestCase):
         block's trades. The Quoter reprices with modifies, which Hyperliquid
         lets it send before the last one is answered.
 
-        11 fills on a $1 tick, 17 submits and 58 modifies. Seven submits
+        11 fills on a $1 tick, 17 submits and 56 modifies. Seven submits
         reach the book after the price has moved through them and are
-        rejected as post-only crossings. Seven modifies name an order that
+        rejected as post-only crossings. Four modifies name an order that
         filled before the modify arrived, or the new order of such a modify,
-        and are rejected because it already left the book. Three post-only
+        and are rejected because it already left the book; once the fill is
+        known, the chain is not extended. Three post-only
         sells rejected from 02:30:53.426 to 02:30:54.572 hold the sell side for
         the rest of the minute. No modify crosses in this minute; the
         simulator's unit tests cover one.
@@ -2207,7 +2208,7 @@ class StrategySimulationTests(unittest.TestCase):
         )
         self.assertEqual(stats["num_fills"], 11)
         self.assertAlmostEqual(stats["pass_volume"], 0.01)
-        self.assertEqual(stats["num_submit_rejects"], 14)
+        self.assertEqual(stats["num_submit_rejects"], 11)
         details = Counter(
             row["response_detail"] for row in responses if row["response_type"] == "rejected"
         )
@@ -2215,7 +2216,7 @@ class StrategySimulationTests(unittest.TestCase):
             details,
             {
                 "post_only_would_cross_resting_liquidity": 7,
-                "replaced order already left the book": 7,
+                "replaced order already left the book": 4,
             },
         )
 

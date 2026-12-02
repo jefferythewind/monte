@@ -657,15 +657,49 @@ impl OrderManager {
     /// On a venue that pipelines modifies (the venue capability table), the
     /// new order of a modify can be modified again before the venue answers:
     /// the venue applies the second modify to whichever order the first one
-    /// left. Any other order must be resting.
+    /// left, as long as that chain still leads to an order on the book (see
+    /// [`Self::chain_reaches_the_book`]). Any other order must be resting.
     fn is_replaceable(&self, order: &LiveOrder) -> bool {
         let modifiable = order.is_modifiable()
             || (order.status == OrderStatus::PendingSubmit
-                && order.parent_internal_order_id.is_some()
                 && order.order_type == OrderType::Limit
                 && order.time_in_force == TimeInForce::Gtc
-                && venue_capabilities_for_instrument(&order.instrument).pipelines_modifies());
+                && venue_capabilities_for_instrument(&order.instrument).pipelines_modifies()
+                && self.chain_reaches_the_book(order));
         modifiable && self.is_cancelable(order)
+    }
+
+    /// Whether the unanswered modifies `order` ends still lead to an order on
+    /// the book: walking up through parents the venue has not answered, the
+    /// first answered one is still resting (with its own modify in flight, or
+    /// not).
+    ///
+    /// Once that order has filled, been rejected, or otherwise left the book,
+    /// the modify naming it fails, and so does every modify chained on that
+    /// one: each names an order that never rests. Modifying the newest of
+    /// them again only adds another reject, and in a fast market an Actor
+    /// requoting on every update can extend such a chain until the strategy
+    /// stops on its reject limit. So the chain is left to fail; once its
+    /// rejects arrive the Actor has no order and submits a fresh one.
+    fn chain_reaches_the_book(&self, order: &LiveOrder) -> bool {
+        let mut parent = order.parent_internal_order_id.as_ref();
+        while let Some(internal_order_id) = parent {
+            let Some(ancestor) = self.orders.get(internal_order_id) else {
+                return false;
+            };
+            match ancestor.status {
+                OrderStatus::PendingSubmit | OrderStatus::PendingSubmitAndCancel => {
+                    parent = ancestor.parent_internal_order_id.as_ref();
+                }
+                OrderStatus::Resting | OrderStatus::PendingCancel => return true,
+                OrderStatus::Filled
+                | OrderStatus::PendingFill
+                | OrderStatus::Canceled
+                | OrderStatus::Rejected
+                | OrderStatus::Expired => return false,
+            }
+        }
+        false
     }
 
     fn is_cancelable(&self, order: &LiveOrder) -> bool {

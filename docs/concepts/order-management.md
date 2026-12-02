@@ -244,6 +244,14 @@ modify's answer ends it.
   order ID (`client_order_ids`).
 - Only a modify's own new order is pipelined. A fresh submit still waits for
   its ack before it can be modified.
+- A chain is extended only while it still leads to an order on the book:
+  walking up through unanswered modifies, the first answered order must be
+  resting. Once it has filled, been rejected, or otherwise left the book,
+  every modify in the chain will fail (`replaced order already left the
+  book`), so none is chained on them. The Actor's modify does nothing until
+  the rejects arrive, then the side is empty and it submits afresh. Without
+  this, an Actor requoting on every update in a fast market kept a doomed
+  chain growing until the submit reject policy stopped the strategy.
 - Hyperliquid can apply modifies sent together out of order. Each order has
   its own cloid, so a modify that overtakes the one it names is refused and
   rolls back rather than leaving an older price resting. The simulator applies
