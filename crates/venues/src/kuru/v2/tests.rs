@@ -1982,17 +1982,24 @@ fn foreign_resting_log() -> serde_json::Value {
     }]))
 }
 
-/// A quote whose Relay reply names `named`, with `rpc` answering both the
-/// receipt poller and the worker's chain reads. Returns the client's answers
-/// and its health once they arrive.
+/// What [`quote_with_relay_naming`] saw.
+struct RelayNamingRun {
+    /// The client's first answers, and its health when they arrived.
+    events: Vec<KuruOrderEvent>,
+    health: Result<(), KuruClientError>,
+    /// How long after the send the answers arrived.
+    answered_after: Duration,
+    context: Arc<Kuru2Context>,
+    client: KuruAsyncExecutionClient,
+}
+
+/// A quote whose Relay reply names `named`, with `rpc` answering the receipt
+/// poller and the chain reads after it. Returns once `rpc` has served every
+/// read.
 fn quote_with_relay_naming(
     named: &str,
     rpc: Vec<(&'static str, serde_json::Value)>,
-) -> (
-    Vec<KuruOrderEvent>,
-    Result<(), KuruClientError>,
-    Arc<Kuru2Context>,
-) {
+) -> RelayNamingRun {
     use super::relay::tests::{broadcast, mock_relay};
     use crate::mock_rpc::mock_rpc;
 
@@ -2011,10 +2018,11 @@ fn quote_with_relay_naming(
     ];
     let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
 
+    let sent = std::time::Instant::now();
     client
         .submit_limit(limit("quote", Side::Buy, 0.0206, 1000.0))
         .unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    let deadline = sent + Duration::from_secs(15);
     let mut events = Vec::new();
     let health = loop {
         events.extend(client.poll_events());
@@ -2025,9 +2033,42 @@ fn quote_with_relay_naming(
         assert!(std::time::Instant::now() < deadline, "no answer");
         std::thread::sleep(Duration::from_millis(5));
     };
+    let answered_after = sent.elapsed();
     relay_server.join().unwrap();
     rpc_server.join().unwrap();
-    (events, health, context)
+    RelayNamingRun {
+        events,
+        health,
+        answered_after,
+        context,
+        client,
+    }
+}
+
+/// The node's finalized block, stamped a little after a deadline of now, so
+/// a check of whether an intent ran finds it near the deadline.
+fn finalized_just_past_deadline() -> (&'static str, serde_json::Value) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    (
+        "eth_getBlockByNumber",
+        serde_json::json!({"result": {"number": LOST_ANCHOR, "timestamp": format!("0x{:x}", now + 5)}}),
+    )
+}
+
+/// `client`'s health once the checks after its answers have had time to
+/// report.
+fn health_after_checks(client: &mut KuruAsyncExecutionClient) -> Result<(), KuruClientError> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    loop {
+        let health = client.check_health();
+        if health.is_err() || std::time::Instant::now() >= deadline {
+            return health;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// The wallet logs only an intent it runs, by its key, nonce, and
@@ -2097,7 +2138,12 @@ fn a_relay_transaction_that_did_not_run_the_intent_is_settled_from_the_chain() {
         ],
     ));
 
-    let (events, health, context) = quote_with_relay_naming(&named, rpc);
+    let RelayNamingRun {
+        events,
+        health,
+        context,
+        ..
+    } = quote_with_relay_naming(&named, rpc);
 
     health.unwrap();
     assert!(matches!(
@@ -2122,7 +2168,7 @@ fn a_relay_transaction_that_succeeded_without_the_intent_is_fatal() {
         ("eth_call", last_seen_nonce(LOST_LAST_NONCE)),
     ]);
 
-    let (events, health, _) = quote_with_relay_naming(&named, rpc);
+    let RelayNamingRun { events, health, .. } = quote_with_relay_naming(&named, rpc);
 
     assert!(events.is_empty(), "{events:?}");
     let error = health.unwrap_err().to_string();
@@ -2134,22 +2180,27 @@ fn a_relay_transaction_that_succeeded_without_the_intent_is_fatal() {
 }
 
 /// An intent Relay's wrapper caught leaves no wallet log, since it rolled
-/// back. Once it has expired unrun, the failure stands, and the quote is
-/// rejected with its reason from the same receipt.
+/// back. The quote is rejected with its reason at once, so the key sends on;
+/// once the intent has expired, the chain shows it never ran.
 #[test]
-fn a_relayed_failure_stands_once_the_intent_has_expired_unrun() {
+fn a_relayed_failure_is_answered_at_once_and_checked_once_expired() {
     let named = format!("0x{}", "d4".repeat(32));
     let failure = json_log(&relayed_failure_log(&function_selector(
         "InsufficientBalance()",
     )));
-    let mut rpc: Vec<_> = receipt_reads(&named, vec![failure.clone()]).into();
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![failure]).into();
     rpc.extend([
-        finalized_past_deadline(),
+        finalized_just_past_deadline(),
         ("eth_call", last_seen_nonce(LOST_LAST_NONCE)),
     ]);
-    rpc.extend(receipt_reads(&named, vec![failure]));
 
-    let (events, health, context) = quote_with_relay_naming(&named, rpc);
+    let RelayNamingRun {
+        events,
+        health,
+        answered_after,
+        context,
+        mut client,
+    } = quote_with_relay_naming(&named, rpc);
 
     health.unwrap();
     assert!(matches!(
@@ -2159,6 +2210,84 @@ fn a_relayed_failure_stands_once_the_intent_has_expired_unrun() {
                 && reason.message() == "intent failed: InsufficientBalance()"
     ));
     assert_eq!(context.free_slots(), usize::from(slots::MAX_SLOTS));
+    // Answered before the intent's deadline and block-time margin passed;
+    // the check read the chain only after.
+    assert!(
+        answered_after < super::shutdown::BLOCK_TIME_MARGIN,
+        "{answered_after:?}"
+    );
+    health_after_checks(&mut client).unwrap();
+}
+
+/// A quote answered as failed whose intent ran after all, here in another
+/// transaction Relay landed: its order may rest untracked, so it is fatal.
+#[test]
+fn a_relayed_failure_whose_intent_ran_after_all_is_fatal() {
+    use serde_json::json;
+
+    let named = format!("0x{}", "d5".repeat(32));
+    let ran = format!("0x{}", "d6".repeat(32));
+    let nonce = LOST_LAST_NONCE + 1;
+    let failure = json_log(&relayed_failure_log(&function_selector(
+        "InsufficientBalance()",
+    )));
+    let logged = json!({
+        "data": wallet_log(1, nonce, &["quote"])["data"],
+        "transactionHash": ran,
+    });
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![failure]).into();
+    rpc.extend([
+        finalized_just_past_deadline(),
+        ("eth_call", last_seen_nonce(nonce)),
+        ("eth_getLogs", json!({"result": [logged]})),
+    ]);
+
+    let RelayNamingRun {
+        events,
+        health,
+        mut client,
+        ..
+    } = quote_with_relay_naming(&named, rpc);
+
+    health.unwrap();
+    assert!(matches!(&events[..], [KuruOrderEvent::Rejected { .. }]));
+    let error = health_after_checks(&mut client).unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("answered as failed from {named}")),
+        "{error}"
+    );
+    assert!(error.contains(&format!("but ran in {ran}")), "{error}");
+}
+
+/// A later intent of the same key used a higher nonce, so the wallet's last
+/// nonce is past this one's: with no log of this one, it never ran.
+#[test]
+fn a_relayed_failure_checked_after_later_intents_ran_never_ran() {
+    use serde_json::json;
+
+    let named = format!("0x{}", "d7".repeat(32));
+    let failure = json_log(&relayed_failure_log(&function_selector(
+        "InsufficientBalance()",
+    )));
+    let mut rpc: Vec<_> = receipt_reads(&named, vec![failure]).into();
+    rpc.extend([
+        finalized_just_past_deadline(),
+        ("eth_call", last_seen_nonce(LOST_LAST_NONCE + 5)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+
+    let RelayNamingRun {
+        events,
+        health,
+        mut client,
+        ..
+    } = quote_with_relay_naming(&named, rpc);
+
+    health.unwrap();
+    assert!(matches!(&events[..], [KuruOrderEvent::Rejected { .. }]));
+    health_after_checks(&mut client).unwrap();
 }
 
 /// A startup or shutdown cancel whose transaction shows neither its intent

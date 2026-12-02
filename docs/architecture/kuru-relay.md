@@ -160,27 +160,29 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 
 ## Reading Receipts
 
-- **A receipt answers a call only if it shows the intent run.** Relay names
-  the transaction (`txHash`, or the `candidateTxHash` of
-  `BROADCAST_RESULT_UNKNOWN`), and nothing in its reply ties it to the
-  intent. The trading wallet logs each intent it runs, with
+- **A receipt answers a call only if it shows the intent run, or its
+  failure.** Relay names the transaction (`txHash`, or the
+  `candidateTxHash` of `BROADCAST_RESULT_UNKNOWN`), and nothing in its reply
+  ties it to the intent. The trading wallet logs each intent it runs, with
   `(market, clientOrderId, nonce)` as data (topic `0xb297136c…`, from the
   trading key's address). A receipt with that log for the intent's nonce and
-  `clientOrderId` is read as below. Any other receipt answers nothing, and
-  the key's worker settles the call from the chain as for a
-  [lost reply](#lost-replies), once the intent has expired:
-  - The intent ran in another transaction: that one's receipt answers the
-    call.
-  - It never ran, and the named transaction reverted or Relay's wrapper
-    caught an intent in it: the failure stands, and that receipt answers the
-    call (below).
-  - It never ran, and the named transaction succeeded: Relay misreported the
-    transaction. That is fatal.
-  - A failing intent rolls its wallet log back with it, so every failure
-    takes this path. Its rejects arrive once the intent has expired, usually
-    about 12 s after the send, and the key sends nothing meanwhile. Until
-    then the signed intent could still land, so a failure is not final
-    sooner.
+  `clientOrderId` is read as below. The check reads the receipt the poller
+  already has, so it adds no request and no wait.
+  - **A failure has no such log**, since a failing intent rolls its log back
+    with it. A receipt that reverted, or in which Relay's wrapper caught an
+    intent, answers the call at once (below), and the key sends on. Until
+    the intent's deadline the signed intent could still land, so the venue
+    checks the chain once it has passed, on a thread of its own: the wallet
+    log of the intent's nonce and `clientOrderId` in the blocks up to the
+    first finalized block past the deadline. Finding it is fatal, since the
+    intent ran after all and its orders may rest with nothing tracking them;
+    so is a check that cannot tell. Once a later intent of the key runs, the
+    wallet refuses this one's nonce, so sending on also closes the window.
+  - **A successful receipt without the log** answers nothing. The key's
+    worker settles the call from the chain as for a
+    [lost reply](#lost-replies), once the intent has expired: if the intent
+    ran in another transaction, that one's receipt answers the call;
+    otherwise Relay misreported the transaction, which is fatal.
 - Relay's transaction hashes must be `0x` and 32 bytes of hex. Any other
   hash names no transaction: a `BROADCAST` reply with one, or an unknown
   result whose candidate is one, is a lost reply. A hash already polled for
@@ -232,11 +234,12 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | No reply after the request may have been sent (`TRANSPORT`: timeout, dropped connection, unreadable reply; or a non-JSON error, `HTTP_ERROR`) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
 | Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
 | No receipt within 30 s | Fatal; the key's worker moves on |
-| A receipt that does not show the intent run | Settled from the chain once the intent has expired ([Reading Receipts](#reading-receipts)); fatal if the named transaction succeeded without it |
+| A failed receipt that does not show the intent | Answered at once; checked on the chain once the intent has expired, fatal if it ran after all ([Reading Receipts](#reading-receipts)) |
+| A successful receipt that does not show the intent run | Settled from the chain once the intent has expired; fatal if the intent never ran |
 | A transaction hash already polled for another call | Fatal |
 | A receipt with more than one wrapper outcome event | Fatal; no events from it |
 | `StaleAuthorizationEpoch`, reverted or caught by Relay's wrapper | Fatal with a restart message |
-| Any other intent failure caught by Relay's wrapper | Every leg rejected with `intent failed: <error>`, once the intent has expired unrun |
+| Any other intent failure caught by Relay's wrapper | Every leg rejected with `intent failed: <error>` |
 
 ## Lost Replies
 

@@ -51,6 +51,9 @@ const LOG_WINDOWS: u64 = 3;
 const CHAIN_CATCH_UP: Duration = Duration::from_secs(10);
 /// How often to read the finalized block while waiting for it.
 const CATCH_UP_POLL: Duration = Duration::from_millis(500);
+/// How far past an intent's deadline the finalized block may be when
+/// checking whether it ran: well inside what the log windows reach back.
+const MAX_CHECK_LAG: Duration = Duration::from_secs(60);
 
 /// What became of an intent whose Relay reply was lost.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,13 +71,44 @@ pub(super) fn resolve_lost_intent(
     wallet: &str,
     header: &IntentHeader,
 ) -> Result<LostIntent, KuruClientError> {
-    // Only so the first read usually finds the chain past the deadline; the
-    // reads themselves check that it is.
+    wait_out_deadline(header);
+    read_lost_intent(rpc, wallet, header, CHAIN_CATCH_UP)
+}
+
+/// Wait until `header`'s intent can no longer land, then read whether it ran:
+/// the transaction its wallet logged it in, or `None`. Unlike a lost reply,
+/// the key may have run later intents meanwhile, so a used nonce with no log
+/// of this intent means it never ran.
+pub(super) fn intent_ran(
+    rpc: &JsonRpc,
+    wallet: &str,
+    header: &IntentHeader,
+) -> Result<Option<String>, KuruClientError> {
+    wait_out_deadline(header);
+    let (anchor, timestamp) = finalized_block_past(rpc, header.deadline, CHAIN_CATCH_UP)?;
+    // The log search reaches back a fixed number of blocks from the anchor,
+    // so the anchor must be near the deadline for it to cover every block
+    // the intent could have run in.
+    if timestamp > header.deadline + MAX_CHECK_LAG.as_secs() {
+        return Err(KuruClientError::new(format!(
+            "the node's finalized block {anchor} (timestamp {timestamp}) is too far past the \
+             intent deadline {} to search its logs",
+            header.deadline
+        )));
+    }
+    if last_seen_nonce(rpc, wallet, anchor)? < u128::from(header.nonce) {
+        return Ok(None);
+    }
+    intent_log_before(rpc, wallet, header, anchor)
+}
+
+/// Only so the first read usually finds the chain past `header`'s deadline;
+/// the reads themselves check that it is.
+fn wait_out_deadline(header: &IntentHeader) {
     let quiet_at = UNIX_EPOCH + Duration::from_secs(header.deadline) + BLOCK_TIME_MARGIN;
     if let Ok(wait) = quiet_at.duration_since(SystemTime::now()) {
         thread::sleep(wait);
     }
-    read_lost_intent(rpc, wallet, header, CHAIN_CATCH_UP)
 }
 
 /// [`resolve_lost_intent`] once the deadline has passed, waiting up to
@@ -85,16 +119,42 @@ fn read_lost_intent(
     header: &IntentHeader,
     catch_up: Duration,
 ) -> Result<LostIntent, KuruClientError> {
-    let anchor = finalized_block_past(rpc, header.deadline, catch_up)?;
-    let at = format!("0x{anchor:x}");
-    let last_seen = rpc
-        .eth_call_at(wallet, &function_selector("lastSeenOrderNonce()"), &at)?
-        .get(..32)
-        .and_then(word_to_u128)
-        .ok_or_else(|| KuruClientError::new("KURU2 lastSeenOrderNonce is missing"))?;
+    let (anchor, _) = finalized_block_past(rpc, header.deadline, catch_up)?;
+    let last_seen = last_seen_nonce(rpc, wallet, anchor)?;
     if last_seen < u128::from(header.nonce) {
         return Ok(LostIntent::NeverRan);
     }
+    match intent_log_before(rpc, wallet, header, anchor)? {
+        Some(tx_hash) => Ok(LostIntent::Ran { tx_hash }),
+        None => Err(KuruClientError::new(format!(
+            "wallet {wallet} used nonce {} (last seen {last_seen}) but no intent log of it was \
+             found in the {} blocks to {anchor}",
+            header.nonce,
+            LOG_WINDOWS * LOG_WINDOW_BLOCKS
+        ))),
+    }
+}
+
+/// The wallet's `lastSeenOrderNonce` at block `anchor`.
+fn last_seen_nonce(rpc: &JsonRpc, wallet: &str, anchor: u64) -> Result<u128, KuruClientError> {
+    rpc.eth_call_at(
+        wallet,
+        &function_selector("lastSeenOrderNonce()"),
+        &format!("0x{anchor:x}"),
+    )?
+    .get(..32)
+    .and_then(word_to_u128)
+    .ok_or_else(|| KuruClientError::new("KURU2 lastSeenOrderNonce is missing"))
+}
+
+/// The transaction of the wallet's log of `header`'s intent, searched in the
+/// blocks up to `anchor`.
+fn intent_log_before(
+    rpc: &JsonRpc,
+    wallet: &str,
+    header: &IntentHeader,
+    anchor: u64,
+) -> Result<Option<String>, KuruClientError> {
     for window in 0..LOG_WINDOWS {
         let to_block = anchor.saturating_sub(window * LOG_WINDOW_BLOCKS);
         let from_block = to_block.saturating_sub(LOG_WINDOW_BLOCKS - 1);
@@ -108,18 +168,13 @@ fn read_lost_intent(
             }]),
         )?;
         if let Some(tx_hash) = logs.iter().find_map(|log| intent_log_tx(log, header)) {
-            return Ok(LostIntent::Ran { tx_hash });
+            return Ok(Some(tx_hash));
         }
         if from_block == 0 {
             break;
         }
     }
-    Err(KuruClientError::new(format!(
-        "wallet {wallet} used nonce {} (last seen {last_seen}) but no intent log of it was \
-         found in the {} blocks to {anchor}",
-        header.nonce,
-        LOG_WINDOWS * LOG_WINDOW_BLOCKS
-    )))
+    Ok(None)
 }
 
 #[derive(Deserialize)]
@@ -128,14 +183,14 @@ struct BlockHead {
     timestamp: String,
 }
 
-/// The number of the node's finalized block once its timestamp is past
+/// The number and timestamp of the node's finalized block once its timestamp is past
 /// `deadline`, reading it again until `catch_up` has passed. Strictly past:
 /// a block stamped at the deadline could still have run the intent.
 fn finalized_block_past(
     rpc: &JsonRpc,
     deadline: u64,
     catch_up: Duration,
-) -> Result<u64, KuruClientError> {
+) -> Result<(u64, u64), KuruClientError> {
     let give_up = Instant::now() + catch_up;
     loop {
         let head: BlockHead = rpc.call("eth_getBlockByNumber", json!(["finalized", false]))?;
@@ -144,7 +199,7 @@ fn finalized_block_past(
             parse_hex_u64(&head.timestamp)?,
         );
         if timestamp > deadline {
-            return Ok(number);
+            return Ok((number, timestamp));
         }
         if Instant::now() >= give_up {
             return Err(KuruClientError::new(format!(

@@ -18,7 +18,7 @@
 //! shutdown sweep ([`super::shutdown`]) cancels whatever it left resting.
 
 use super::intent::{IntentHeader, WalletIntent};
-use super::lost_intent::{LostIntent, ran_in, resolve_lost_intent};
+use super::lost_intent::{LostIntent, intent_ran, ran_in, resolve_lost_intent};
 use super::receipt::relayed_intent_failure;
 use super::relay::{RelayClient, RelayError, Submitted, base_url, now_ms};
 use super::shutdown::{SIGNING_CLOSED, SigningGate};
@@ -244,10 +244,49 @@ pub(in crate::kuru) struct SentIntent {
 /// What the receipt poller is to answer a call from.
 struct Track {
     tx_hash: String,
-    /// Checked against the receipt; `None` once the chain has settled
-    /// which transaction answers the call.
+    /// Checked against the receipt.
     intent: Option<SentIntent>,
     never_ran: Option<String>,
+}
+
+/// An intent answered as failed from `named`'s receipt, which does not show
+/// it: a failing intent rolls back its wallet log.
+struct Unverified {
+    intent: SentIntent,
+    named: String,
+}
+
+/// Check each intent answered as failed once it has expired. Until then
+/// Relay could still land the signed intent, so the answer is not final, but
+/// waiting for that would hold the key for the intent's whole deadline. The
+/// key sends on instead: once a later intent of it runs, the wallet refuses
+/// this one's nonce. An intent that ran after all is a fatal, since its
+/// orders may rest with nothing tracking them, and so is a check that cannot
+/// tell.
+fn run_verifier(
+    rpc: JsonRpc,
+    unverified: mpsc::Receiver<Unverified>,
+    fatal_tx: WakingSender<KuruClientError>,
+) {
+    for Unverified { intent, named } in unverified {
+        let nonce = intent.header.nonce;
+        let fatal = |detail: String| {
+            KuruClientError::new(format!(
+                "KURU2 intent nonce {nonce} was answered as failed from {named}, {detail}"
+            ))
+        };
+        match intent_ran(&rpc, &intent.wallet, &intent.header) {
+            Ok(None) => {}
+            Ok(Some(tx_hash)) => {
+                let _ = fatal_tx.send(fatal(format!("but ran in {tx_hash}")));
+            }
+            Err(error) => {
+                let _ = fatal_tx.send(fatal(format!(
+                    "and the chain cannot tell whether it ran: {error}"
+                )));
+            }
+        }
+    }
 }
 
 /// What a call sent through Relay came to.
@@ -306,23 +345,16 @@ impl Kuru2Relay {
         })
     }
 
-    /// After the receipt of `named`, which Relay named for `intent`, did not
-    /// show the intent run: wait out its deadline and read from the chain
-    /// what became of it, as for a lost reply. Until the deadline has passed,
-    /// a signed intent can still land, so nothing short of that settles it.
+    /// After the receipt of `named`, which Relay named for `intent`, succeeded
+    /// without showing the intent run: wait out its deadline and read from
+    /// the chain what became of it, as for a lost reply. Until the deadline
+    /// has passed, a signed intent can still land, so nothing short of that
+    /// settles it.
     ///
     /// - It ran in another transaction: that one answers the call.
-    /// - It never ran, and `named` failed (reverted, or Relay's wrapper caught
-    ///   the intent): the failure stands, and `named`'s receipt answers the
-    ///   call as a failure.
-    /// - Anything else is a fatal: Relay named a transaction that succeeded
-    ///   without running the intent, or the chain cannot tell.
-    fn settle_not_run(
-        &self,
-        intent: &SentIntent,
-        named: &str,
-        failed: bool,
-    ) -> Result<Track, KuruClientError> {
+    /// - Anything else is a fatal: it never ran, so Relay named a transaction
+    ///   that did not carry it, or the chain cannot tell.
+    fn settle_not_run(&self, intent: &SentIntent, named: &str) -> Result<Track, KuruClientError> {
         let nonce = intent.header.nonce;
         eprintln!("KURU2 Relay: reading the chain for intent nonce {nonce} once it expires");
         let fatal = |detail: String| {
@@ -341,11 +373,6 @@ impl Kuru2Relay {
                 })
             }
             Ok(LostIntent::Ran { .. }) => Err(fatal("the chain says it ran there".to_owned())),
-            Ok(LostIntent::NeverRan) if failed => Ok(Track {
-                tx_hash: named.to_owned(),
-                intent: None,
-                never_ran: None,
-            }),
             Ok(LostIntent::NeverRan) => Err(fatal(
                 "that transaction succeeded, and the intent expired without running".to_owned(),
             )),
@@ -363,18 +390,31 @@ pub(in crate::kuru) fn spawn(
     fatal_tx: WakingSender<KuruClientError>,
 ) -> JoinHandle<()> {
     let queue = Arc::new(Mutex::new(command_rx));
+    let (verify_tx, verify_rx) = mpsc::channel();
+    let verifier = relays.first().map(|relay| {
+        let (rpc, fatal_tx) = (relay.rpc.clone(), fatal_tx.clone());
+        thread::Builder::new()
+            .name("kuru2-relay-verify".to_owned())
+            .spawn(move || run_verifier(rpc, verify_rx, fatal_tx))
+            .expect("failed to spawn KURU2 Relay verifier")
+    });
     let mut workers: Vec<JoinHandle<()>> = relays
         .into_iter()
         .enumerate()
         .map(|(index, relay)| {
-            let (queue, submitted_tx, fatal_tx) =
-                (queue.clone(), submitted_tx.clone(), fatal_tx.clone());
+            let (queue, submitted_tx, verify_tx, fatal_tx) = (
+                queue.clone(),
+                submitted_tx.clone(),
+                verify_tx.clone(),
+                fatal_tx.clone(),
+            );
             thread::Builder::new()
                 .name(format!("kuru2-relay-{index}"))
-                .spawn(move || run_worker(relay, &queue, &submitted_tx, &fatal_tx))
+                .spawn(move || run_worker(relay, &queue, &submitted_tx, &verify_tx, &fatal_tx))
                 .expect("failed to spawn KURU2 Relay send worker")
         })
         .collect();
+    workers.extend(verifier);
     // The client holds one handle; it outlives the workers it stands for.
     thread::Builder::new()
         .name("kuru2-relay-pool".to_owned())
@@ -390,6 +430,7 @@ fn run_worker(
     mut relay: Kuru2Relay,
     queue: &Mutex<mpsc::Receiver<KuruAsyncSendCommand>>,
     submitted_tx: &mpsc::Sender<SubmittedKuruTransaction>,
+    verify_tx: &mpsc::Sender<Unverified>,
     fatal_tx: &WakingSender<KuruClientError>,
 ) {
     loop {
@@ -478,13 +519,21 @@ fn run_worker(
             // One in flight per key: wait until the poller has answered the
             // call or given up on it (and reported a fatal), or until the
             // chain has settled a receipt that did not show the intent run.
-            let Ok(Settled::NotRun { tx_hash, failed }) = settled_rx.recv() else {
+            let (settled, Some(intent)) = (settled_rx.recv(), &track.intent) else {
                 break;
             };
-            let Some(intent) = &track.intent else {
-                break;
+            let tx_hash = match settled {
+                Ok(Settled::NotRun { tx_hash }) => tx_hash,
+                Ok(Settled::FailedUnverified { tx_hash }) => {
+                    let _ = verify_tx.send(Unverified {
+                        intent: intent.clone(),
+                        named: tx_hash,
+                    });
+                    break;
+                }
+                Ok(Settled::Answered) | Err(_) => break,
             };
-            match relay.settle_not_run(intent, &tx_hash, failed) {
+            match relay.settle_not_run(intent, &tx_hash) {
                 Ok(next) => track = next,
                 Err(fatal) => {
                     let _ = fatal_tx.send(fatal);

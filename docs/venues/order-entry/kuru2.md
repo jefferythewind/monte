@@ -136,9 +136,10 @@ Market data: [KURU2 Market Data](../market-data/kuru2.md).
   and, for every case, [Failures](../../architecture/kuru-relay.md#failures).
 - **A receipt answers a call only if it shows the intent run**: the trading
   wallet's log of the intent's nonce and `clientOrderId`. Relay names the
-  transaction, so one without that log is settled from the chain as a lost
-  reply is. An intent that failed leaves no log, so its rejects arrive once
-  it has expired, about 12 s after the send. See
+  transaction, so a successful one without that log is settled from the
+  chain as a lost reply is. A failed intent leaves no log: its rejects
+  arrive at once, and the chain is checked once the intent has expired,
+  which is fatal if it ran after all. See
   [Reading Receipts](../../architecture/kuru-relay.md#reading-receipts).
 - **A grant or revocation on the root** stops a running strategy with a
   restart message (`StaleAuthorizationEpoch`); see
@@ -196,7 +197,8 @@ old `KURU2_ORDER_ENTRY` environment variable is still set.
 - **`relay`** (default): each call is an EIP-712 intent a trading key signs as
   a `KuruTradingWallet`, submitted to Kuru Relay, which pays the gas.
   - Each `BROADCAST` transaction's receipt is polled from `RPC_URL`, as a
-    direct send's is, and answers the call only if it shows the intent run.
+    direct send's is, and answers the call only if it shows the intent run
+    or its failure.
   - Each trading key keeps one call in flight, since Relay does not keep one
     wallet's transactions in order. More keys allow more calls in flight.
 - **`direct`**: the strategy key sends its own transactions to the market and

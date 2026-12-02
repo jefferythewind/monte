@@ -769,19 +769,19 @@ struct SettleSignal(Option<mpsc::Sender<Settled>>);
 enum Settled {
     /// It answered the call from the receipt, or gave up on it.
     Answered,
-    /// The receipt of `tx_hash`, which Relay named, does not show the call's
-    /// intent run, so it answered nothing. `failed`: the transaction
-    /// reverted, or Relay's wrapper caught an intent in it.
-    NotRun { tx_hash: String, failed: bool },
+    /// It answered the call as failed from the receipt of `tx_hash`, which
+    /// reverted or in which Relay's wrapper caught an intent, but which does
+    /// not show the call's intent: a failing intent rolls back its wallet
+    /// log. That the intent never ran is known only once it has expired.
+    FailedUnverified { tx_hash: String },
+    /// The receipt of `tx_hash`, which Relay named, succeeded without showing
+    /// the call's intent run, so it answered nothing.
+    NotRun { tx_hash: String },
 }
 
 impl SettleSignal {
     fn notify(&self) {
         self.send(Settled::Answered);
-    }
-
-    fn not_run(&self, tx_hash: String, failed: bool) {
-        self.send(Settled::NotRun { tx_hash, failed });
     }
 
     fn send(&self, settled: Settled) {
@@ -1119,20 +1119,28 @@ fn run_kuru_receipt_worker(
                 Ok(Some(receipt)) => {
                     if let Some(pending) = pending_by_hash.remove(&tx_hash) {
                         // Relay names the transaction; only the wallet's log
-                        // of the intent ties it to this call. Without it, the
-                        // Relay worker settles the call from the chain.
+                        // of the intent ties it to this call. A failure has
+                        // none, so it is answered now and checked once its
+                        // intent has expired; a success without it answers
+                        // nothing, and the Relay worker settles the call.
+                        let mut settled = Settled::Answered;
                         if let Some(intent) = &pending.intent
                             && !v2::ran_in(&receipt, intent)
                         {
-                            eprintln!(
-                                "KURU2 receipt {tx_hash} does not show intent nonce {} run; \
-                                 settling it from the chain",
-                                intent.header.nonce
-                            );
                             let failed =
                                 !receipt.success || v2::relayed_intent_failure(&receipt).is_some();
-                            pending.settled.not_run(tx_hash, failed);
-                            continue;
+                            if !failed {
+                                eprintln!(
+                                    "KURU2 receipt {tx_hash} succeeded without intent nonce {}; \
+                                     settling it from the chain",
+                                    intent.header.nonce
+                                );
+                                pending.settled.send(Settled::NotRun { tx_hash });
+                                continue;
+                            }
+                            settled = Settled::FailedUnverified {
+                                tx_hash: tx_hash.clone(),
+                            };
                         }
                         client
                             .gas_spent
@@ -1167,7 +1175,7 @@ fn run_kuru_receipt_worker(
                                 return;
                             }
                         }
-                        pending.settled.notify();
+                        pending.settled.send(settled);
                     }
                 }
                 Ok(None) => retry_or_expire(
