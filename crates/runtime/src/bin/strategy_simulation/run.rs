@@ -1,3 +1,4 @@
+use crate::gas::{Gas, add_gas_to_summary};
 #[cfg(feature = "profiling")]
 use crate::output::SimulationOutputCounts;
 #[cfg(feature = "profiling")]
@@ -195,9 +196,9 @@ fn run_single_simulation(
     ensure_feeds_seeded("the strategy", handler.runner.engine.unseeded_feeds())?;
 
     #[cfg(feature = "profiling")]
-    let summary = summarize_single_case(&mut handler, &case.output, &mut profile)?;
+    let summary = summarize_single_case(&mut handler, &case.output, &spec.gas, &mut profile)?;
     #[cfg(not(feature = "profiling"))]
-    let summary = summarize_single_case(&mut handler, &case.output)?;
+    let summary = summarize_single_case(&mut handler, &case.output, &spec.gas)?;
 
     #[cfg(feature = "profiling")]
     if profile.enabled() {
@@ -376,9 +377,10 @@ fn run_multi_simulation(
     let mut summaries = BTreeMap::new();
     for (case_spec, case) in spec.strategy_cases.iter().zip(handler.cases.iter_mut()) {
         #[cfg(feature = "profiling")]
-        let summary = summarize_multi_case(case, case_spec, &final_fair_values, &mut profile)?;
+        let summary =
+            summarize_multi_case(case, case_spec, &final_fair_values, &spec.gas, &mut profile)?;
         #[cfg(not(feature = "profiling"))]
-        let summary = summarize_multi_case(case, case_spec, &final_fair_values)?;
+        let summary = summarize_multi_case(case, case_spec, &final_fair_values, &spec.gas)?;
         summaries.insert(case.name.clone(), summary);
     }
 
@@ -401,6 +403,7 @@ fn run_multi_simulation(
 fn summarize_single_case(
     handler: &mut SimulationReplayHandler,
     output: &crate::spec::OutputSpec,
+    gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {
     let simulator_submitted_orders = handler.runner.venue.submitted_order_count();
@@ -441,10 +444,16 @@ fn summarize_single_case(
         handler.last_metrics,
     )?;
 
-    let summary = handler
+    let mut summary = handler
         .runner
         .post_trade_sink
         .summary(&handler.runner.engine, &ending_mark_prices)?;
+    add_gas_to_summary(
+        &mut summary,
+        gas,
+        handler.runner.venue.gas(),
+        &ending_mark_prices,
+    )?;
     #[cfg(feature = "profiling")]
     record_profile_counter(&mut profile.summary_generation, summary_start);
     Ok(summary)
@@ -454,6 +463,7 @@ fn summarize_multi_case(
     case: &mut SimulationStrategyCase,
     case_spec: &SimulationStrategyCaseSpec,
     final_fair_values: &BTreeMap<SignalId, algo_mm_signals::SignalSnapshot>,
+    gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {
     let simulator_submitted_orders = case.runner.venue.submitted_order_count();
@@ -495,10 +505,16 @@ fn summarize_multi_case(
         case.last_metrics,
     )?;
 
-    let summary = case
+    let mut summary = case
         .runner
         .post_trade_sink
         .summary(&case.runner.engine, &ending_mark_prices)?;
+    add_gas_to_summary(
+        &mut summary,
+        gas,
+        case.runner.venue.gas(),
+        &ending_mark_prices,
+    )?;
     #[cfg(feature = "profiling")]
     record_profile_counter(&mut profile.summary_generation, summary_start);
     Ok(summary)
@@ -603,8 +619,11 @@ fn runtime_options(
 }
 
 fn simulator_from_spec(spec: &SimulationSpec) -> Result<MultiInstrumentOrderBookExchangeSimulator> {
-    MultiInstrumentOrderBookExchangeSimulator::new(simulator_configs(spec))
-        .map_err(anyhow::Error::from)
+    let mut simulator = MultiInstrumentOrderBookExchangeSimulator::new(simulator_configs(spec))?;
+    for (instrument, gas) in &spec.gas {
+        simulator = simulator.with_gas_limits(instrument.clone(), gas.limits())?;
+    }
+    Ok(simulator)
 }
 
 fn simulator_configs(

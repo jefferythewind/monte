@@ -20,7 +20,8 @@
 - **Each simulated instrument cancels like its live venue:** a Kuru, KURU2,
   or Perpl order waits for its ack before it can be canceled.
 - **Simulated fills pay the instrument's fees** (its venue's lowest-volume
-  tier unless `fees_bps` overrides it) but no gas.
+  tier unless `fees_bps` overrides it); gas only for KURU2 instruments in the
+  spec's `gas`.
 - **Batch cases share replay and Signals** but each has its own simulator, so
   cases never take each other's liquidity.
 
@@ -306,7 +307,9 @@ Fills are driven by market data:
 - A fully filled order is removed from the simulator, along with its pending
   cancels.
 - A passive fill pays the instrument's maker fee and any other fill its taker
-  fee, in bps of the fill's notional. The simulator charges no gas.
+  fee, in bps of the fill's notional. Gas is charged per call, not per fill,
+  and only for KURU2 instruments in the spec's `gas`
+  ([Gas](../reference/config-schema.md#gas)).
 
 ## Batch And Multi-Instrument Simulation
 

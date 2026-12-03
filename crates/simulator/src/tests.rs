@@ -7,8 +7,8 @@ use algo_mm_core::{
 use algo_mm_engine::{BookSnapshot, KuruTradeOrderUpdate, MarketDataUpdate, PerplSourceEventType};
 use algo_mm_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, Gateway, GenericCancel, GenericOrder,
-    GenericReplace, ORDER_ALREADY_FILLED_REASON, OrderEvent, REPLACED_ORDER_GONE_REASON,
-    ReplaceOrderRequest, SubmitOrderRequest,
+    GenericReplace, ORDER_ALREADY_FILLED_REASON, OrderEvent, OrderRequest,
+    REPLACED_ORDER_GONE_REASON, ReplaceOrderRequest, SubmitOrderRequest,
 };
 use algo_mm_feed::{
     BookOrder, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
@@ -475,6 +475,47 @@ fn response_latency_is_only_for_venue_time_and_fill_delta_only_for_receive_time(
             .on_venue_time(3)
             .validate()
             .is_ok()
+    );
+}
+
+#[test]
+fn a_metered_instrument_pays_gas_for_its_own_requests_in_each_batch() {
+    let kuru = InstrumentId::from("KURU1.MONUSDC");
+    let mut simulator = MultiInstrumentOrderBookExchangeSimulator::new(vec![
+        (kuru.clone(), OrderBookExchangeSimulatorConfig::new(0, 0)),
+        (
+            InstrumentId::from("PERPL.MONAUSDP"),
+            OrderBookExchangeSimulatorConfig::new(0, 0),
+        ),
+    ])
+    .unwrap()
+    // One call per request, its limit 100 per request in the batch.
+    .with_gas_limits(
+        kuru.clone(),
+        Box::new(|requests| vec![100 * requests.len() as u64; requests.len()]),
+    )
+    .unwrap();
+
+    simulator
+        .send_batch(&[
+            OrderRequest::Submit(submit_request("kuru-1", "KURU1.MONUSDC", Side::Buy)),
+            OrderRequest::Submit(submit_request("perpl-1", "PERPL.MONAUSDP", Side::Sell)),
+            OrderRequest::Submit(submit_request("kuru-2", "KURU1.MONUSDC", Side::Sell)),
+        ])
+        .unwrap();
+
+    // The Perpl request is neither metered nor counted toward Kuru's batch.
+    assert_eq!(simulator.gas()[&kuru], SimulatedGas { calls: 2, gas: 400 });
+    assert_eq!(simulator.gas().len(), 1);
+    assert_eq!(simulator.submitted_order_count(), 3);
+    assert!(
+        MultiInstrumentOrderBookExchangeSimulator::new(vec![(
+            kuru,
+            OrderBookExchangeSimulatorConfig::new(0, 0)
+        )])
+        .unwrap()
+        .with_gas_limits(InstrumentId::from("PERPL.MONAUSDP"), Box::new(|_| vec![]))
+        .is_err()
     );
 }
 

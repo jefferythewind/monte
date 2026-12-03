@@ -5,13 +5,26 @@ use crate::{
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_engine::MarketDataPacket;
 use algo_mm_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, ReplaceOrderRequest,
-    SubmitOrderRequest,
+    BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
+    ReplaceOrderRequest, SubmitOrderRequest,
 };
 use std::collections::BTreeMap;
 
+/// The gas limit of each transaction a venue sends for one instrument's
+/// requests in one `send_batch`, for a venue whose transactions pay gas.
+pub type GasLimits = Box<dyn Fn(&[OrderRequest]) -> Vec<u64> + Send + Sync>;
+
+/// The transactions sent for one instrument and the gas their limits total.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SimulatedGas {
+    pub calls: u64,
+    pub gas: u64,
+}
+
 pub struct MultiInstrumentOrderBookExchangeSimulator {
     simulators: BTreeMap<InstrumentId, OrderBookExchangeSimulator>,
+    gas_limits: BTreeMap<InstrumentId, GasLimits>,
+    gas: BTreeMap<InstrumentId, SimulatedGas>,
 }
 
 impl MultiInstrumentOrderBookExchangeSimulator {
@@ -48,7 +61,48 @@ impl MultiInstrumentOrderBookExchangeSimulator {
                 "multi-instrument simulator requires at least one instrument",
             ));
         }
-        Ok(Self { simulators })
+        Ok(Self {
+            simulators,
+            gas_limits: BTreeMap::new(),
+            gas: BTreeMap::new(),
+        })
+    }
+
+    /// Meter the gas of `instrument`'s sends with `limits`.
+    pub fn with_gas_limits(
+        mut self,
+        instrument: InstrumentId,
+        limits: GasLimits,
+    ) -> Result<Self, ExecutionError> {
+        self.simulator_for_mut(&instrument)?;
+        self.gas.insert(instrument.clone(), SimulatedGas::default());
+        self.gas_limits.insert(instrument, limits);
+        Ok(self)
+    }
+
+    /// The gas each metered instrument's sends have paid so far.
+    pub fn gas(&self) -> &BTreeMap<InstrumentId, SimulatedGas> {
+        &self.gas
+    }
+
+    /// Charge each metered instrument for its requests in one `send_batch`,
+    /// as its venue would split them into transactions.
+    fn meter_gas(&mut self, requests: &[OrderRequest]) {
+        for (instrument, limits) in &self.gas_limits {
+            let own: Vec<OrderRequest> = requests
+                .iter()
+                .filter(|request| request.instrument() == instrument)
+                .cloned()
+                .collect();
+            if own.is_empty() {
+                continue;
+            }
+            let spent = self.gas.entry(instrument.clone()).or_default();
+            for limit in limits(&own) {
+                spent.calls += 1;
+                spent.gas += limit;
+            }
+        }
     }
 
     pub fn advance_to(&mut self, timestamp: Timestamp) {
@@ -176,5 +230,24 @@ impl ExecutionVenue for MultiInstrumentOrderBookExchangeSimulator {
 
     fn events_seen_at_their_timestamp(&self) -> bool {
         true
+    }
+
+    /// Each request on its own, as the default does, after charging the gas
+    /// the live venue's transactions for them would pay.
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        if !self.gas_limits.is_empty() {
+            self.meter_gas(requests);
+        }
+        let mut sent_internal_order_ids = Vec::new();
+        for request in requests {
+            if let Err(error) = self.send(request.clone()) {
+                return Err(BatchSendError {
+                    error,
+                    sent_internal_order_ids,
+                });
+            }
+            sent_internal_order_ids.push(request.internal_order_id().clone());
+        }
+        Ok(())
     }
 }

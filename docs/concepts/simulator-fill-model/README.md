@@ -195,9 +195,11 @@ Simulator rejection reason IDs:
   per instrument in `MultiInstrumentOrderBookExchangeSimulator`.
 - **GTC limit and IOC orders only.** Other order shapes, and modifies to
   anything but a GTC limit order, return an `ExecutionError`.
-- **Fees but no gas.** A passive fill pays the maker fee and any other fill
-  the taker fee, in bps of notional; see `fees_bps` in the
-  [config schema](../../reference/config-schema.md).
+- **Fees, and gas only where the spec lists it.** A passive fill pays the
+  maker fee and any other fill the taker fee, in bps of notional; see
+  `fees_bps` in the [config schema](../../reference/config-schema.md). A KURU2
+  instrument in the spec's `gas` pays each call's gas limit, reported apart
+  from `pnl` as `pnl_after_gas`; see [Gas](../../reference/config-schema.md#gas).
 - **Simulated orders never match each other.**
 - **Exact same-price queueing needs stable source order IDs.** On a level
   venue it is an [estimate](level-venues.md).

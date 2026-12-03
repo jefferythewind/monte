@@ -35,6 +35,7 @@ INSTRUMENT_KEYED_FIELDS = frozenset(
         "size_steps",
         "min_order_notionals",
         "fees_bps",
+        "gas",
         "starting_positions",
         "feed_settings",
         "pnl_mark_signal",

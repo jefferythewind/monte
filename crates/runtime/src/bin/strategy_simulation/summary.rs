@@ -7,6 +7,7 @@ use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+use crate::gas::InstrumentGas;
 use crate::records::SimulationResponseRecord;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -22,6 +23,12 @@ pub(crate) enum SimulationRunSummary {
 pub(crate) struct SimulationSummary {
     pub(crate) pnl: f64,
     pub(crate) closed_usd: f64,
+    /// Gas, in quote, of the instruments the spec's `gas` lists; with it,
+    /// the PnL net of it. Neither is written when the spec lists none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) gas_quote: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pnl_after_gas: Option<f64>,
     pub(crate) instr_stats: BTreeMap<InstrumentId, InstrumentStats>,
 }
 
@@ -41,6 +48,8 @@ pub(crate) struct InstrumentStats {
     pub(crate) min_position: f64,
     pub(crate) max_position: f64,
     pub(crate) ending_mark_price: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) gas: Option<InstrumentGas>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -203,6 +212,7 @@ fn finish_summary(
                 min_position: builder.min_position,
                 max_position: builder.max_position,
                 ending_mark_price,
+                gas: None,
             },
         );
     }
@@ -210,6 +220,8 @@ fn finish_summary(
     Ok(SimulationSummary {
         pnl,
         closed_usd: pnl - ending_mark_value,
+        gas_quote: None,
+        pnl_after_gas: None,
         instr_stats,
     })
 }

@@ -1,5 +1,6 @@
 mod cli;
 mod csv;
+mod gas;
 mod handler;
 mod lookahead;
 mod output;

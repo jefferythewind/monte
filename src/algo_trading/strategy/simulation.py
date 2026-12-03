@@ -249,6 +249,10 @@ class StrategySimulationBatch:
     #: 0, "taker": 1}}``. A side left out keeps the default; an instrument with
     #: no default must give both.
     fees_bps: Mapping[str, Mapping[str, int | float]] = field(default_factory=dict)
+    #: Gas to charge each listed KURU2 instrument's calls, as with ``direct``
+    #: order entry: ``{"KURU2.MONUSDC": {"priority_fee_gwei": 2}}``. Unlisted
+    #: instruments pay none. See the config schema's Gas section.
+    gas: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -279,6 +283,8 @@ class StrategySimulationBatch:
             payload["fees_bps"] = {
                 instrument: dict(fees) for instrument, fees in self.fees_bps.items()
             }
+        if self.gas:
+            payload["gas"] = {instrument: dict(gas) for instrument, gas in self.gas.items()}
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return canonicalize_payload(payload)
@@ -361,6 +367,10 @@ class StrategySimulation:
     #: 0, "taker": 1}}``. A side left out keeps the default; an instrument with
     #: no default must give both.
     fees_bps: Mapping[str, Mapping[str, int | float]] = field(default_factory=dict)
+    #: Gas to charge each listed KURU2 instrument's calls, as with ``direct``
+    #: order entry: ``{"KURU2.MONUSDC": {"priority_fee_gwei": 2}}``. Unlisted
+    #: instruments pay none. See the config schema's Gas section.
+    gas: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     #: Where the run starts, per instrument; unlisted instruments start flat.
     #: Simulation-only: a live run starts from the account.
     starting_positions: Mapping[str, int | float] = field(default_factory=dict)
@@ -392,6 +402,8 @@ class StrategySimulation:
             payload["fees_bps"] = {
                 instrument: dict(fees) for instrument, fees in self.fees_bps.items()
             }
+        if self.gas:
+            payload["gas"] = {instrument: dict(gas) for instrument, gas in self.gas.items()}
         if self.starting_positions:
             payload["starting_positions"] = dict(self.starting_positions)
         return canonicalize_payload(payload)

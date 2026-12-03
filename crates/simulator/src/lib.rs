@@ -19,7 +19,7 @@ pub use config::{
     DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, OrderBookExchangeSimulatorConfig,
     OrderBookExchangeSimulatorConfigError, SimulatorClock, SimulatorTimeline,
 };
-pub use multi::MultiInstrumentOrderBookExchangeSimulator;
+pub use multi::{GasLimits, MultiInstrumentOrderBookExchangeSimulator, SimulatedGas};
 pub use orders::{
     SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedOrder, SimulatedReplaceRequest,
 };

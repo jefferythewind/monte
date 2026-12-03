@@ -209,6 +209,14 @@ class StrategySimulationTests(unittest.TestCase):
         priced = replace(simulation, fees_bps={"KURU.MONUSDC": {"taker": 0.5}})
         self.assertEqual(priced.to_dict()["fees_bps"], {"KURU1.MONUSDC": {"taker": 0.5}})
 
+    def test_simulation_gas_belongs_to_the_spec(self) -> None:
+        simulation = self._simulation(SimulationOutput(Path("/tmp")))
+        self.assertNotIn("gas", simulation.to_dict())
+        gassed = replace(simulation, gas={"KURU2.MONUSDC": {"priority_fee_gwei": 2}})
+        self.assertEqual(
+            gassed.to_dict()["gas"], {"KURU2.MONUSDC": {"priority_fee_gwei": 2}}
+        )
+
     def test_fee_overrides_replace_an_instrument_s_default_fees(self) -> None:
         """At zero fees the aggressor fixture pays nothing, and makes what it
         made before fills paid fees: what its 2 bps taker fee costs is all
@@ -1483,6 +1491,121 @@ class StrategySimulationTests(unittest.TestCase):
                 {row["fair_value_is_valid"] for row in state_rows},
                 {"true"},
             )
+
+    def _run_kuru2_gas_simulation(
+        self, tmp_path: Path, *, modify: bool, gas: dict[str, Any] | None
+    ) -> tuple[dict[str, Any], list[dict[str, str]]]:
+        """A Quoter on the KURU2 fixture, quoting the book's own midpoint."""
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+        quoter: dict[str, Any] = {
+            "baseline_edge_bps": 2,
+            "id": "Quoter:gas",
+            "instrument": "KURU2.MONUSDC",
+            "iterations_max": 10,
+            "iterations_widen": 10,
+            "price_change_mode": "modify" if modify else "cancel_and_submit",
+            "prop_maintain": 0.0,
+            "prop_skew_entry": 0.0,
+            "prop_skew_exit": 0.0,
+            "quantity": 1500,
+            "type": "Quoter",
+            "valuation": "Midpoint:kuru2",
+        }
+        if modify:
+            quoter["post_only"] = True
+        strategy = {
+            "actors": [quoter],
+            "feeds": [{"instrument": "KURU2.MONUSDC"}],
+            "pnl_mark_signal": "Midpoint:kuru2",
+            "pnl_monitor_params": {"drawdown_reduce": 4000, "drawdown_shutdown": 5000},
+            "signals": [
+                {"id": "Midpoint:kuru2", "instrument": "KURU2.MONUSDC", "type": "Midpoint"}
+            ],
+        }
+        (tmp_path / "strategy.json").write_text(json.dumps(strategy), encoding="utf-8")
+        config: dict[str, Any] = {
+            "default_tick_size": 1e-06,
+            "init_ns": 1_792_421_100_000_000_000,
+            "start_ns": 1_792_421_220_000_000_000,
+            "end_ns": 1_792_421_820_000_000_000,
+            "instruments": ["KURU2.MONUSDC"],
+            "market_data_root": str(self.FIXTURES / "market_data"),
+            "simulator": {
+                "instrument": "KURU2.MONUSDC",
+                "submit_latency_to_md_ms": 400,
+                "cancel_latency_to_md_ms": 400,
+                "fill_delta_vs_md_ms": 0,
+            },
+            "strategy_path": "strategy.json",
+            "tick_sizes": {"KURU2.MONUSDC": 1e-06},
+            "output": {"actions_csv": str(tmp_path / "actions.csv")},
+        }
+        if gas is not None:
+            config["gas"] = gas
+        config_path = tmp_path / "simulation.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        completed = run_strategy_simulation_binary(config_path, self.REPO_ROOT, cargo=cargo)
+        self.assertEqual(
+            completed.returncode,
+            0,
+            f"strategy simulation failed\nstdout:\n{completed.stdout}\n"
+            f"stderr:\n{completed.stderr}",
+        )
+        with (tmp_path / "actions.csv").open() as handle:
+            actions = list(csv.DictReader(handle))
+        return json.loads(completed.stdout), actions
+
+    def test_kuru2_gas_charges_each_call_its_limit(self) -> None:
+        """Each KURU2 call pays its gas limit at base fee plus tip, valued at
+        the ending mark, apart from `pnl`. Cancel-and-submit sends every
+        request alone (420,000 + 100,000 gas); a post-only modify sends its
+        cancel and place as one packed call (420,000 + 2 x 100,000)."""
+        gwei = 102e-9  # MON per gas at a 100 gwei base fee and a 2 gwei tip
+        gas = {"KURU2.MONUSDC": {"priority_fee_gwei": 2}}
+        with TemporaryDirectory() as tmp:
+            plain, _ = self._run_kuru2_gas_simulation(Path(tmp), modify=False, gas=None)
+        self.assertNotIn("gas_quote", plain)
+        self.assertNotIn("pnl_after_gas", plain)
+        self.assertNotIn("gas", plain["instr_stats"]["KURU2.MONUSDC"])
+
+        for modify in (False, True):
+            with self.subTest(modify=modify), TemporaryDirectory() as tmp:
+                summary, actions = self._run_kuru2_gas_simulation(
+                    Path(tmp), modify=modify, gas=gas
+                )
+                stats = summary["instr_stats"]["KURU2.MONUSDC"]
+                counts = Counter(row["action_type"] for row in actions)
+                if modify:
+                    self.assertGreater(counts["modify"], 100)
+                    calls = counts["modify"] + counts["submit"] + counts["cancel"]
+                    limits = (
+                        620_000 * counts["modify"]
+                        + 520_000 * (counts["submit"] + counts["cancel"])
+                    )
+                else:
+                    self.assertEqual(counts["modify"], 0)
+                    calls = counts["submit"] + counts["cancel"]
+                    limits = 520_000 * calls
+                self.assertEqual(stats["gas"]["calls"], calls)
+                self.assertEqual(stats["gas"]["gas"], limits)
+                self.assertAlmostEqual(stats["gas"]["gas_mon"], limits * gwei)
+                self.assertAlmostEqual(
+                    stats["gas"]["gas_quote"],
+                    limits * gwei * stats["ending_mark_price"],
+                )
+                self.assertAlmostEqual(summary["gas_quote"], stats["gas"]["gas_quote"])
+                self.assertAlmostEqual(
+                    summary["pnl_after_gas"], summary["pnl"] - summary["gas_quote"]
+                )
+                if not modify:
+                    # Gas leaves trading alone: the ungassed run's fills and PnL.
+                    self.assertEqual(
+                        stats["num_fills"],
+                        plain["instr_stats"]["KURU2.MONUSDC"]["num_fills"],
+                    )
+                    self.assertEqual(summary["pnl"], plain["pnl"])
 
     def test_kuru_monusdc_20260628_multi_strategy_simulation_matches_fixtures(
         self,
