@@ -3,11 +3,12 @@
 //!
 //! It is lazy: whenever it is called, it first catches up to the simulated
 //! clock, applying the strategy's requests and the market's events in time
-//! order. A request takes effect `latency_ms` after it was sent, in the
-//! order requests were sent, as one signer's transactions land; a slow one
-//! holds up those behind it. The strategy hears of each outcome `report_ms`
-//! after it happened, in order, as from one order-update stream. Submits can be
-//! rejected and cancels refused, at the plan's rates.
+//! order. A request takes effect `latency_ms` after it was sent. Requests
+//! naming the same order land in the order sent, as Hyperliquid's cancels
+//! land behind their orders; others land independently, so a slow one
+//! delays only itself and what names its orders. The strategy hears of each
+//! outcome `report_ms` after it happened, in order, as from one order-update
+//! stream. Submits can be rejected and cancels refused, at the plan's rates.
 //!
 //! Matching: an order that crosses the public book fills at once, in full,
 //! at the best price (a post-only one is rejected instead). A resting order
@@ -63,7 +64,8 @@ pub(super) struct Venue {
     /// Requests in flight, by when they land, then send order, with the
     /// process that sent each.
     arrivals: BTreeMap<(u64, u64), (usize, Request)>,
-    last_arrival_ns: u64,
+    /// When the last request naming each order lands.
+    landing_ns: BTreeMap<Key, u64>,
     resting: BTreeMap<Key, Resting>,
     filled: BTreeSet<Key>,
     /// Outcomes on their way to the process they belong to, by when they
@@ -94,7 +96,7 @@ impl Venue {
             best_bid: None,
             best_ask: None,
             arrivals: BTreeMap::new(),
-            last_arrival_ns: 0,
+            landing_ns: BTreeMap::new(),
             resting: BTreeMap::new(),
             filled: BTreeSet::new(),
             reports: BTreeMap::new(),
@@ -173,9 +175,22 @@ impl Venue {
                 slow_ns / 1_000_000
             ));
         }
-        // In the order sent, as one signer's transactions land.
-        let arrival_ns = arrival_ns.max(self.last_arrival_ns);
-        self.last_arrival_ns = arrival_ns;
+        let named = match &request {
+            Request::Submit(submit) => vec![submit.internal_order_id.clone()],
+            Request::Cancel(id) => vec![id.clone()],
+            Request::Replace(replace) => {
+                let replacement = replace.replacement();
+                vec![replacement.parent.clone(), replacement.child.clone()]
+            }
+        };
+        let named: Vec<Key> = named.into_iter().map(|id| (process, id)).collect();
+        let arrival_ns = named
+            .iter()
+            .filter_map(|key| self.landing_ns.get(key))
+            .fold(arrival_ns, |at, landing| at.max(*landing));
+        for key in named {
+            self.landing_ns.insert(key, arrival_ns);
+        }
         self.arrivals
             .insert((arrival_ns, self.sequence), (process, request));
     }
@@ -200,7 +215,10 @@ impl Venue {
                 .push(format!("{} startup_cancel {process}:{id}", Self::now_ns()));
             self.send(*process, Request::Cancel(id.clone()));
         }
-        self.last_arrival_ns
+        self.arrivals
+            .keys()
+            .next_back()
+            .map_or(Self::now_ns(), |(at_ns, _)| *at_ns)
     }
 
     // The market.

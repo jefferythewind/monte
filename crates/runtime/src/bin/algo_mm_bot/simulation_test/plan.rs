@@ -123,8 +123,8 @@ pub(super) struct RecorderRestart {
     pub(super) at_ms: u64,
 }
 
-/// How the simulated venue answers. Requests land in the order they were
-/// sent, as one signer's transactions do.
+/// How the simulated venue answers. Requests naming the same order land in
+/// the order they were sent.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct VenuePlan {
@@ -141,9 +141,8 @@ pub(super) struct VenuePlan {
     /// Chance the venue refuses to cancel a resting order.
     #[serde(default)]
     pub(super) cancel_fail_rate: f64,
-    /// Chance a request is slow, as a transaction waiting through a
-    /// congested block, landing `slow_ms` later than its latency. It holds
-    /// up every request sent after it.
+    /// Chance a request is slow, landing `slow_ms` later than its latency.
+    /// It holds up later requests naming the same order.
     #[serde(default)]
     pub(super) slow_rate: f64,
     #[serde(default)]
