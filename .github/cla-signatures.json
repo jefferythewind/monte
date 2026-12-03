@@ -50,6 +50,17 @@
       "source_comment_url": "https://github.com/monad-xyz/algo-trading/pull/292#issuecomment-7057120197"
     },
     {
+      "login": "mf-kscott",
+      "cla_sha256": "59a2f3aa950a368dc2a8d3853b28a993980b210af897e2fbf1181438749e7b24",
+      "capacity": "individual",
+      "entity_name": null,
+      "agreement_path": "CLA.md",
+      "signed_at": "2026-12-03T22:39:22Z",
+      "source_pr": 531,
+      "source_comment_id": 7394508565,
+      "source_comment_url": "https://github.com/monad-crypto/algo-trading/pull/531#issuecomment-7394508565"
+    },
+    {
       "login": "mf-marcus",
       "cla_sha256": "59a2f3aa950a368dc2a8d3853b28a993980b210af897e2fbf1181438749e7b24",
       "capacity": "entity",
