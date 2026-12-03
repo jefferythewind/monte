@@ -4,11 +4,10 @@
 use super::rng::Rng;
 use serde::{Deserialize, Serialize};
 
-/// The instrument the strategy trades.
-pub(super) const TRADED: &str = "KURU2.MONUSDC";
-/// What a `modify` Quoter trades instead: its config must name a venue with
-/// a native modify, which the simulated venue then stands in for.
-pub(super) const TRADED_WITH_MODIFY: &str = "CRYSTAL.MONUSDC";
+/// The instrument the strategy trades. Its venue's book arrives as whole
+/// snapshots, as the simulated market publishes it, and the venue has a
+/// native modify, so every `price_change_mode` trades it.
+pub(super) const TRADED: &str = "HYPERLIQUID.MONUSDCP";
 /// The reference instrument a valuation may read.
 pub(super) const REFERENCE: &str = "COINBASE.MONUSD";
 pub(super) const TICK_SIZE: f64 = 0.000_001;
@@ -199,15 +198,6 @@ impl Default for RestartPlan {
 }
 
 impl Plan {
-    /// The instrument the strategy trades.
-    pub(super) fn traded(&self) -> &'static str {
-        if self.strategy.price_change_mode == "modify" {
-            TRADED_WITH_MODIFY
-        } else {
-            TRADED
-        }
-    }
-
     pub(super) fn from_seed(seed: u64) -> Self {
         // Each field draws from its own stream, so a new draw shifts no
         // other field.
@@ -329,9 +319,7 @@ impl Plan {
                 prop_skew_exit: at("strategy.prop_skew_exit").pick(&[0.0, 0.15, 0.5]),
                 prop_maintain: at("strategy.prop_maintain").pick(&[0.0, 0.1, 0.5]),
                 price_change_mode: price_change_mode.to_owned(),
-                // A `modify` Quoter trades on Crystal, which rests only
-                // post-only orders.
-                post_only: price_change_mode == "modify" || at("strategy.post_only").bool(0.5),
+                post_only: at("strategy.post_only").bool(0.5),
             },
             control,
             crashes_at_ms: times("crashes", 2),

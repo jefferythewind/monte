@@ -12,7 +12,7 @@
 //! and starts from it, `Stopped` until an operator resumes it.
 
 use super::feed::{Crashed, SimFeed};
-use super::plan::Plan;
+use super::plan::{Plan, TRADED};
 use super::venue::{Key, SimVenue, Venue};
 use super::*;
 use algo_mm_core::clock::SimulatedClock;
@@ -45,7 +45,7 @@ const MAX_PROCESSES: usize = 64;
 pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
     let clock = Rc::new(SimulatedClock::install(plan.run.start_ns));
     let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
-    let traded = InstrumentId::from(plan.traded());
+    let traded = InstrumentId::from(TRADED);
     let market = Rc::new(market::generate(plan));
     let venue = Rc::new(RefCell::new(Venue::new(plan, Rc::clone(&market))));
     let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock));

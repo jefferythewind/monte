@@ -41,7 +41,7 @@ mod venue;
 mod world;
 
 pub(super) use feed::Crashed;
-use plan::{Plan, REFERENCE, TICK_SIZE};
+use plan::{Plan, REFERENCE, TICK_SIZE, TRADED};
 
 #[test]
 #[ignore = "run one plan with SEED or PLAN and --ignored"]
@@ -123,26 +123,14 @@ fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
 /// A Quoter on the traded instrument, valued off the plan's instrument.
 fn runtime_config(plan: &Plan) -> RuntimeConfig {
     let strategy = &plan.strategy;
-    let traded = plan.traded();
-    // A modify needs a venue with a native one, which the simulated venue
-    // then stands in for.
-    let venue = if strategy.price_change_mode == "modify" {
-        serde_json::json!({
-            "type": "Crystal",
-            "instrument": traded,
-            "tick_size": TICK_SIZE,
-            "market_address": "0xmarket",
-            "deposited_balances": true
-        })
-    } else {
-        serde_json::json!({
-            "type": "Kuru2",
-            "instrument": traded,
-            "tick_size": TICK_SIZE,
-            "market_address": "0xmarket",
-            "order_entry": "direct"
-        })
-    };
+    let traded = TRADED;
+    let venue = serde_json::json!({
+        "type": "Hyperliquid",
+        "instrument": traded,
+        "tick_size": TICK_SIZE,
+        "native_id": "MON",
+        "leverage": 1
+    });
     let config = serde_json::json!({
         "strategy_id": "Strategy:simulation",
         "venue": venue,

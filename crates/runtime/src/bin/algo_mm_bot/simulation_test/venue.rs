@@ -20,7 +20,7 @@
 //! only of its own.
 
 use super::market::{MarketEvent, MarketEventKind};
-use super::plan::{Plan, VenuePlan};
+use super::plan::{Plan, TRADED, VenuePlan};
 use super::rng::Rng;
 use super::*;
 use algo_mm_core::{Side, TimeInForce};
@@ -82,7 +82,7 @@ impl Venue {
     pub(super) fn new(plan: &Plan, market: Rc<Vec<MarketEvent>>) -> Self {
         let rng = |name: &str| Rng::new(plan.seed, &format!("venue:{name}"));
         Self {
-            traded: plan.traded(),
+            traded: TRADED,
             plan: plan.venue.clone(),
             latency_rng: rng("latency"),
             report_rng: rng("report"),

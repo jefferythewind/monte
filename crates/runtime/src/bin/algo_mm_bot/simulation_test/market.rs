@@ -2,7 +2,7 @@
 //! and can jump, and each instrument's public book and trades around it. Decided by the
 //! plan alone, before the run starts, so the strategy cannot change it.
 
-use super::plan::{BookPlan, Plan, REFERENCE, TICK_SIZE};
+use super::plan::{BookPlan, Plan, REFERENCE, TICK_SIZE, TRADED};
 use super::rng::Rng;
 use algo_mm_core::Side;
 
@@ -37,11 +37,7 @@ pub(super) fn generate(plan: &Plan) -> Vec<MarketEvent> {
     let mut walk = Rng::new(plan.seed, "market:walk");
     let mut timing = Rng::new(plan.seed, "market:timing");
     let mut books = [
-        (
-            plan.traded(),
-            &market.traded,
-            Rng::new(plan.seed, "market:traded"),
-        ),
+        (TRADED, &market.traded, Rng::new(plan.seed, "market:traded")),
         (
             REFERENCE,
             &market.reference,
