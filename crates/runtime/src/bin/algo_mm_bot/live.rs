@@ -4,6 +4,8 @@
 //! whatever the venue. A venue plugs in through [`LiveVenue`].
 
 use super::*;
+use std::any::Any;
+use std::panic::{self, AssertUnwindSafe};
 
 /// What the live loop needs from a venue beyond [`ExecutionVenue`].
 pub(super) trait LiveVenue: ExecutionVenue + Sized {
@@ -92,11 +94,52 @@ pub(super) fn run_live<V: LiveVenue>(
     runtime.publish_status_force(&comms, now_timestamp_ns());
     pin_loop_thread(settings.pin_cpu)?;
 
+    shut_down_on_panic(&mut runtime, &mut stats, |runtime, stats| {
+        live_loop(runtime, &mut client, &comms, stats, &settings)
+    })
+}
+
+/// Run `run`, and if it panics, stop through the graceful shutdown as any
+/// fatal error does: an unwind straight out of the process would leave the
+/// quotes resting at their last prices with nothing managing them. The
+/// runtime may be half-updated by then, but it can still request cancels,
+/// and the venue sweep backs them up.
+fn shut_down_on_panic<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+    run: impl FnOnce(&mut LiveRuntime<V>, &mut ShadowLiveStats) -> Result<String, CliError>,
+) -> Result<String, CliError> {
+    panic::catch_unwind(AssertUnwindSafe(|| run(&mut *runtime, &mut *stats))).unwrap_or_else(
+        |payload| {
+            let error = CliError::Live(format!("panic: {}", panic_message(payload.as_ref())));
+            Err(stop_after_error(runtime, stats, "panic", error))
+        },
+    )
+}
+
+/// The text a panic was raised with.
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string panic payload")
+}
+
+/// The loop itself: returns only through a graceful shutdown, or with an
+/// error after one, unless the cancel-reject policy stops it at once.
+fn live_loop<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    client: &mut NatsClient,
+    comms: &strategy_control::StrategyComms,
+    stats: &mut ShadowLiveStats,
+    settings: &ShadowLiveSettings,
+) -> Result<String, CliError> {
     loop {
         if shutdown_requested() {
-            return graceful_shutdown(&mut runtime, &mut stats, "signal");
+            return graceful_shutdown(runtime, stats, "signal");
         }
-        if let Some(summary) = between_messages(&mut runtime, &comms, &mut stats)? {
+        if let Some(summary) = between_messages(runtime, comms, stats)? {
             return Ok(summary);
         }
 
@@ -106,23 +149,17 @@ pub(super) fn run_live<V: LiveVenue>(
         let event_runs = live_event_due(runtime.next_timed_event_ns(), now)
             && match client.has_pending_data() {
                 Ok(waiting) => !waiting,
-                Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),
+                Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
             };
         if event_runs {
             let cycles = match runtime.on_timed_event(now) {
                 Ok(cycles) => cycles,
                 Err(error) => {
-                    return Err(stop_after_error(
-                        &mut runtime,
-                        &mut stats,
-                        "time_clock_error",
-                        error,
-                    ));
+                    return Err(stop_after_error(runtime, stats, "time_clock_error", error));
                 }
             };
             stats.busy.ran_clock_event();
-            if let Some(summary) = after_strategy_cycles(&mut runtime, &comms, &mut stats, &cycles)?
-            {
+            if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
                 return Ok(summary);
             }
             continue;
@@ -130,7 +167,7 @@ pub(super) fn run_live<V: LiveVenue>(
 
         let timeout = live_poll_timeout(runtime.next_wakeup_ns(), now);
         stats.busy.finish(&mut stats.busy_timings);
-        let message = match next_live_message(&mut client, timeout, settings.busy_poll) {
+        let message = match next_live_message(client, timeout, settings.busy_poll) {
             Ok(LiveRead::Message(message)) => message,
             Ok(LiveRead::VenueWoke) => {
                 stats.busy.begin(
@@ -149,9 +186,9 @@ pub(super) fn run_live<V: LiveVenue>(
                 continue;
             }
             Err(_) if shutdown_requested() => {
-                return graceful_shutdown(&mut runtime, &mut stats, "signal");
+                return graceful_shutdown(runtime, stats, "signal");
             }
-            Err(error) => return Err(stop_after_feed_error(&mut runtime, &mut stats, error)),
+            Err(error) => return Err(stop_after_feed_error(runtime, stats, error)),
         };
         let packet_receive_ts = now_timestamp_ns();
         let received_at = Instant::now();
@@ -177,17 +214,10 @@ pub(super) fn run_live<V: LiveVenue>(
                 let cycles = match runtime.on_envelope(envelope, packet_receive_ts) {
                     Ok(cycles) => cycles,
                     Err(error) => {
-                        return Err(stop_after_error(
-                            &mut runtime,
-                            &mut stats,
-                            "market_data_error",
-                            error,
-                        ));
+                        return Err(stop_after_error(runtime, stats, "market_data_error", error));
                     }
                 };
-                if let Some(summary) =
-                    after_strategy_cycles(&mut runtime, &comms, &mut stats, &cycles)?
-                {
+                if let Some(summary) = after_strategy_cycles(runtime, comms, stats, &cycles)? {
                     return Ok(summary);
                 }
                 stats
@@ -226,12 +256,12 @@ pub(super) fn run_live<V: LiveVenue>(
             .max_messages
             .is_some_and(|max_messages| stats.messages >= max_messages)
         {
-            runtime.publish_status_force(&comms, now_timestamp_ns());
-            return graceful_shutdown(&mut runtime, &mut stats, "max_messages");
+            runtime.publish_status_force(comms, now_timestamp_ns());
+            return graceful_shutdown(runtime, stats, "max_messages");
         }
 
         if shutdown_requested() {
-            return graceful_shutdown(&mut runtime, &mut stats, "signal");
+            return graceful_shutdown(runtime, stats, "signal");
         }
     }
 }
@@ -335,7 +365,17 @@ fn graceful_shutdown<V: LiveVenue>(
     reason: &str,
 ) -> Result<String, CliError> {
     runtime.runner.venue.begin_shutdown();
-    let result = cancel_open_orders_for_shutdown(runtime, stats, reason);
+    // A panic in the cancels, such as from state a panic in the loop left
+    // half-updated, must still reach the sweep.
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        cancel_open_orders_for_shutdown(runtime, stats, reason)
+    }))
+    .unwrap_or_else(|payload| {
+        Err(CliError::Live(format!(
+            "shutdown cancels panicked: {}",
+            panic_message(payload.as_ref())
+        )))
+    });
     // A venue that failed during the cancels fails the shutdown, though the
     // others' cancels went out.
     let result = match (result, runtime.runner.venue.shutdown_summary()) {
@@ -377,6 +417,13 @@ fn shutdown_outcome(
     }
 }
 
+/// Cancel every open order until none is open or the grace runs out. A
+/// failed round does not end it: the next takes the venue's replies the
+/// failure left, and cancels orders acknowledged since. The first error is
+/// returned once it ends. It ends at once only when the venue reports itself
+/// unhealthy, since it then takes no cancels and returns no events; the venue
+/// sweep comes next either way. With several venues, one that fails is set
+/// aside instead (`MultiLiveVenue::begin_shutdown`).
 fn cancel_open_orders_for_shutdown<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
     stats: &mut ShadowLiveStats,
@@ -388,27 +435,58 @@ fn cancel_open_orders_for_shutdown<V: LiveVenue>(
         grace.as_secs()
     );
     let deadline = Instant::now() + grace;
+    let mut first_error: Option<String> = None;
+    let mut last_logged: Option<String> = None;
     loop {
         if let Some(reason) = runtime.cancel_reject_stop_reason() {
             return Err(CliError::Live(reason));
         }
-        let cycle = runtime.request_shutdown_cancels(now_timestamp_ns())?;
-        stats.record_market_cycles(std::slice::from_ref(&cycle));
-        drain_venue(runtime, stats)?;
+        let round = shutdown_cancel_round(runtime, stats);
         if let Some(reason) = runtime.cancel_reject_stop_reason() {
             return Err(CliError::Live(reason));
         }
+        let venue_down = match round {
+            Ok(()) => false,
+            Err(error) => {
+                let error = error.to_string();
+                // The same error again next round adds nothing to the log.
+                if last_logged.as_deref() != Some(error.as_str()) {
+                    eprintln!("live graceful shutdown ({reason}): {error}");
+                    runtime
+                        .strategy_log
+                        .error(now_timestamp_ns(), format!("shutdown cancels: {error}"));
+                    last_logged = Some(error.clone());
+                }
+                first_error.get_or_insert(error);
+                runtime.runner.venue.check_health().is_err()
+            }
+        };
 
         let open_orders = runtime.open_order_count();
-        if open_orders == 0 || Instant::now() >= deadline {
-            return Ok(format!(
+        if open_orders == 0 || venue_down || Instant::now() >= deadline {
+            let summary = format!(
                 "live graceful shutdown reason={reason} open_orders={open_orders} {}",
                 stats.status_line(runtime.post_trade_metrics())
-            ));
+            );
+            return match first_error {
+                None => Ok(summary),
+                Some(error) => Err(CliError::Live(format!("{error}; {summary}"))),
+            };
         }
 
         thread::sleep(SHUTDOWN_POLL_INTERVAL);
     }
+}
+
+/// Request cancels for every cancelable order and take the venue's replies.
+fn shutdown_cancel_round<V: LiveVenue>(
+    runtime: &mut LiveRuntime<V>,
+    stats: &mut ShadowLiveStats,
+) -> Result<(), CliError> {
+    let cycle = runtime.request_shutdown_cancels(now_timestamp_ns())?;
+    stats.record_market_cycles(std::slice::from_ref(&cycle));
+    drain_venue(runtime, stats)?;
+    Ok(())
 }
 
 fn maybe_handle_cancel_reject_policy<V: LiveVenue>(

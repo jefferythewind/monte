@@ -13,7 +13,11 @@ struct ThreadedVenueState {
     submitted: Vec<InternalOrderId>,
     canceled: Vec<InternalOrderId>,
     events: Vec<OrderEvent>,
+    /// Returned by the next poll on its own, ahead of `events`.
+    first_poll: Vec<OrderEvent>,
     failure: Option<ExecutionError>,
+    panic_on_cancel: bool,
+    sweeps: usize,
 }
 
 impl ThreadedVenue {
@@ -30,6 +34,9 @@ impl ExecutionVenue for ThreadedVenue {
 
     /// Every cancel succeeds at once, as a venue's acknowledgement.
     fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
+        // Read apart from the lock below, so the panic does not poison it.
+        let panics = self.state().panic_on_cancel;
+        assert!(!panics, "cancel panicked");
         let mut state = self.state();
         state.events.push(OrderEvent::CancelAccepted {
             timestamp: now_timestamp_ns(),
@@ -41,7 +48,11 @@ impl ExecutionVenue for ThreadedVenue {
     }
 
     fn poll(&mut self) -> Vec<OrderEvent> {
-        std::mem::take(&mut self.state().events)
+        let mut state = self.state();
+        if !state.first_poll.is_empty() {
+            return std::mem::take(&mut state.first_poll);
+        }
+        std::mem::take(&mut state.events)
     }
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {
@@ -63,6 +74,11 @@ impl LiveVenue for ThreadedVenue {
         _packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         Ok(Vec::new())
+    }
+
+    fn sweep_after_shutdown(&mut self) -> Result<Option<String>, CliError> {
+        self.state().sweeps += 1;
+        Ok(None)
     }
 }
 
@@ -186,6 +202,149 @@ fn a_lost_nats_connection_cancels_resting_orders_before_the_run_stops() {
             && message.contains("reason=nats_error open_orders=0"),
         "{message}"
     );
+}
+
+/// Acknowledge every order `venue` has been sent, so they rest.
+fn acknowledge_submits(
+    venue: &ThreadedVenue,
+    runtime: &mut LiveRuntime<ThreadedVenue>,
+    comms: &strategy_control::StrategyComms,
+    stats: &mut ShadowLiveStats,
+) -> Vec<InternalOrderId> {
+    let submitted = venue.state().submitted.clone();
+    venue.state().events = submitted
+        .iter()
+        .enumerate()
+        .map(|(index, id)| OrderEvent::Accepted {
+            timestamp: now_timestamp_ns(),
+            internal_order_id: id.clone(),
+            venue_order_id: VenueOrderId::from(format!("venue-{index}")),
+            transaction_hash: None,
+        })
+        .collect();
+    between_messages(runtime, comms, stats).unwrap();
+    assert_eq!(runtime.open_order_count(), submitted.len(), "quotes rest");
+    submitted
+}
+
+/// A panic in the loop stops the run through the graceful shutdown, as a
+/// fatal error does: every resting quote is canceled and the venue swept,
+/// rather than left at its last price with nothing managing it.
+#[test]
+fn a_panic_cancels_resting_orders_and_sweeps_before_the_run_stops() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    let submitted = acknowledge_submits(&venue, &mut runtime, &comms, &mut stats);
+
+    let error = shut_down_on_panic(&mut runtime, &mut stats, |_, _| {
+        panic!("index out of bounds")
+    })
+    .unwrap_err();
+
+    let mut canceled = venue.state().canceled.clone();
+    canceled.sort();
+    let mut expected = submitted;
+    expected.sort();
+    assert_eq!(canceled, expected, "every resting quote is canceled");
+    assert_eq!(runtime.open_order_count(), 0);
+    assert_eq!(venue.state().sweeps, 1);
+    let message = error.to_string();
+    assert!(
+        message.contains("panic: index out of bounds")
+            && message.contains("graceful shutdown completed")
+            && message.contains("reason=panic open_orders=0"),
+        "{message}"
+    );
+}
+
+/// A run that ends without a panic passes its result through untouched.
+#[test]
+fn a_run_without_a_panic_keeps_its_result() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let mut stats = ShadowLiveStats::default();
+
+    let result = shut_down_on_panic(&mut runtime, &mut stats, |_, _| Ok("done".to_owned()));
+
+    assert_eq!(result.unwrap(), "done");
+    assert!(venue.state().canceled.is_empty());
+    assert_eq!(venue.state().sweeps, 0);
+}
+
+/// A panic in the shutdown's own cancels still reaches the venue sweep, the
+/// backstop for what they left resting.
+#[test]
+fn a_panic_in_the_shutdown_cancels_still_sweeps() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    acknowledge_submits(&venue, &mut runtime, &comms, &mut stats);
+    venue.state().panic_on_cancel = true;
+
+    let error = graceful_shutdown(&mut runtime, &mut stats, "signal").unwrap_err();
+
+    assert!(
+        error
+            .to_string()
+            .contains("shutdown cancels panicked: cancel panicked"),
+        "{error}"
+    );
+    assert_eq!(venue.state().sweeps, 1);
+}
+
+/// A failed round of shutdown cancels does not end the shutdown: the next
+/// round takes the replies still waiting, so the orders end canceled, and
+/// the error is still reported.
+#[test]
+fn shutdown_cancels_continue_past_a_failed_round() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    runtime.shutdown_grace = Duration::from_secs(5);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    acknowledge_submits(&venue, &mut runtime, &comms, &mut stats);
+    venue.state().first_poll = vec![OrderEvent::CancelAccepted {
+        timestamp: now_timestamp_ns(),
+        internal_order_id: InternalOrderId::from("not-an-order-of-ours"),
+        transaction_hash: None,
+    }];
+
+    let error = graceful_shutdown(&mut runtime, &mut stats, "signal").unwrap_err();
+
+    assert_eq!(runtime.open_order_count(), 0, "every quote ends canceled");
+    assert_eq!(venue.state().sweeps, 1);
+    let message = error.to_string();
+    assert!(
+        message.contains("not-an-order-of-ours") && message.contains("open_orders=0"),
+        "{message}"
+    );
+}
+
+/// A venue that reports itself unhealthy takes no cancels and returns no
+/// events, so the shutdown goes straight to the sweep rather than wait out
+/// its grace.
+#[test]
+fn an_unhealthy_venue_goes_straight_to_the_sweep() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    runtime.shutdown_grace = Duration::from_secs(30);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    acknowledge_submits(&venue, &mut runtime, &comms, &mut stats);
+    venue.state().failure = Some(ExecutionError::new("rpc down"));
+
+    let started = Instant::now();
+    let error = graceful_shutdown(&mut runtime, &mut stats, "venue_error").unwrap_err();
+
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "did not wait out the grace"
+    );
+    assert_eq!(venue.state().sweeps, 1);
+    assert!(error.to_string().contains("rpc down"), "{error}");
 }
 
 /// A run that ends logs its mode changes on the way out: the shutdown's own

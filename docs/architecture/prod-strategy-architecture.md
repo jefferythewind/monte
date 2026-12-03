@@ -496,8 +496,8 @@ These stop the strategy on first occurrence, through graceful shutdown:
 - a failed control command;
 - a failure of the execution health channel.
 
-SIGINT and SIGTERM also shut down gracefully. A NATS read error ends the
-process without graceful shutdown.
+SIGINT, SIGTERM, a NATS read error, and a panic in the live loop also shut
+down gracefully.
 
 ### Graceful Shutdown
 
@@ -509,8 +509,11 @@ process without graceful shutdown.
 - Grace: `5s` on Kuru and KURU2; Crystal (`30s`), Perpl (`30s`), HelloTrade
   (`10s`), Hyperliquid (`10s`), and Lighter (`10s`) take it from
   `shutdown_grace_secs`.
-- Ends when no orders are open or the grace runs out. Orders still open stay
-  on the book.
+- A failed round does not end it; the first error is reported at the end.
+  It ends at once if the venue reports itself unhealthy.
+- Ends when no orders are open or the grace runs out.
+- The venue's shutdown sweep then runs even if the cancels failed or
+  panicked. Orders still open after it stay on the book.
 - A new process does not learn about orders from an earlier run. KURU2,
   Crystal, Perpl, HelloTrade, Hyperliquid, and Lighter cancel them at startup
   ([Orders Resting At Startup](../operations/live-strategies.md#orders-resting-at-startup)).
