@@ -14,12 +14,16 @@
 //!   way to it;
 //! - after the last process shuts down, nothing rests at the venue.
 //!
-//! It runs one plan at a time, named by `SEED` or `PLAN` (exactly one),
-//! and only when asked: `cargo test` and CI skip it.
+//! It runs only when asked, so `cargo test` and CI skip it. Set exactly one
+//! of `SEED`, `SEEDS` or `PLAN`.
 //!
 //! ```sh
 //! # One seed's plan; a failure prints the plan:
 //! SEED=0x2a cargo test -p algo-mm-runtime --bin algo_mm_bot simulation_test -- --ignored --nocapture
+//! # Every seed in a range, end excluded, in one process; a failure is
+//! # printed as it happens, and the run fails at the end if any did.
+//! # `--release` runs 6-8x faster, which pays for its build past a few seeds:
+//! SEEDS=1..1000 cargo test --release -p algo-mm-runtime --bin algo_mm_bot simulation_test -- --ignored --nocapture
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
 //! # in `crates/runtime`, so give an absolute path or one relative to it:
 //! PLAN=plan.json cargo test -p algo-mm-runtime --bin algo_mm_bot simulation_test -- --ignored --nocapture
@@ -44,21 +48,57 @@ pub(super) use feed::Crashed;
 use plan::{Plan, REFERENCE, TICK_SIZE, TRADED};
 
 #[test]
-#[ignore = "run one plan with SEED or PLAN and --ignored"]
+#[ignore = "run with SEED, SEEDS or PLAN and --ignored"]
 fn simulation_test() {
-    let plan = match (env::var("SEED"), env::var("PLAN")) {
-        (Ok(seed), Err(_)) => Plan::from_seed(parse_seed(&seed)),
-        (Err(_), Ok(path)) => load_plan(Path::new(&path)),
-        _ => panic!("set exactly one of SEED (a seed, decimal or 0x hex) or PLAN (a plan file)"),
-    };
     let determinism = env::var_os("CHECK_DETERMINISM").is_some();
-    if let Err(problems) = check(&plan, determinism) {
+    match (env::var("SEED"), env::var("SEEDS"), env::var("PLAN")) {
+        (Ok(seed), Err(_), Err(_)) => run_plan(&Plan::from_seed(parse_seed(&seed)), determinism),
+        (Err(_), Ok(seeds), Err(_)) => sweep(&seeds, determinism),
+        (Err(_), Err(_), Ok(path)) => run_plan(&load_plan(Path::new(&path)), determinism),
+        _ => panic!(
+            "set exactly one of SEED (a seed, decimal or 0x hex), SEEDS (a range, such as \
+             1..1000) or PLAN (a plan file)"
+        ),
+    }
+}
+
+fn run_plan(plan: &Plan, determinism: bool) {
+    if let Err(problems) = check(plan, determinism) {
         panic!(
             "SEED={:#x} failed: {problems}\nplan:\n{}",
             plan.seed,
-            serde_json::to_string_pretty(&plan).expect("a plan serializes")
+            serde_json::to_string_pretty(plan).expect("a plan serializes")
         );
     }
+}
+
+/// Every seed in `seeds`, `START..END`. A run that panics fails like any
+/// other, and the sweep goes on.
+fn sweep(seeds: &str, determinism: bool) {
+    let (start, end) = seeds
+        .split_once("..")
+        .map(|(start, end)| (parse_seed(start), parse_seed(end)))
+        .unwrap_or_else(|| panic!("SEEDS={seeds}: expected START..END"));
+    let mut failed = Vec::new();
+    for seed in start..end {
+        let plan = Plan::from_seed(seed);
+        let result =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&plan, determinism)))
+                .unwrap_or_else(|payload| {
+                    Err(format!("panicked: {}", panic_message(payload.as_ref())))
+                });
+        if let Err(problems) = result {
+            println!("SEED={seed:#x} failed: {problems}");
+            failed.push(format!("{seed:#x}"));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} of {} seeds failed: {}",
+        failed.len(),
+        end.saturating_sub(start),
+        failed.join(", ")
+    );
 }
 
 fn load_plan(path: &Path) -> Plan {
