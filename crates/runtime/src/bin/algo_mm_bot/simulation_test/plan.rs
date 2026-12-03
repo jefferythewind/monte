@@ -138,9 +138,6 @@ pub(super) struct VenuePlan {
     /// Chance the venue rejects a submit.
     #[serde(default)]
     pub(super) reject_rate: f64,
-    /// Chance the venue refuses to cancel a resting order.
-    #[serde(default)]
-    pub(super) cancel_fail_rate: f64,
     /// Chance a request is slow, landing `slow_ms` later than its latency.
     /// It holds up later requests naming the same order.
     #[serde(default)]
@@ -304,7 +301,6 @@ impl Plan {
                 ]),
                 report_ms: at("venue.report_ms").pick(&[(0, 0), (0, 0), (0, 20), (0, 500)]),
                 reject_rate: at("venue.reject_rate").pick(&[0.0, 0.0, 0.01, 0.2]),
-                cancel_fail_rate: at("venue.cancel_fail_rate").pick(&[0.0, 0.0, 0.01, 0.2]),
                 slow_rate: at("venue.slow_rate").pick(&[0.0, 0.0, 0.002, 0.02]),
                 slow_ms: at("venue.slow_ms").pick(&[(500, 3_000), (2_000, 9_500)]),
             },

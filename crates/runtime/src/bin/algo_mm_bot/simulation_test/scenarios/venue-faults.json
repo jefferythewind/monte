@@ -1,5 +1,5 @@
 {
-  "description": "A Quoter in `modify` mode on a venue that is slow and unreliable: requests take 20 ms to 1 s, reports up to 300 ms more, a few submits are rejected and cancels refused, and the odd request lands seconds late, holding up those behind it.",
+  "description": "A Quoter in `modify` mode on a venue that is slow and unreliable: requests take 20 ms to 1 s, reports up to 300 ms more, a few submits are rejected, and the odd request lands seconds late, holding up later requests for the same order.",
   "seed": 3,
   "run": {
     "start_ns": 1800000000000000000,
@@ -54,7 +54,6 @@
       300
     ],
     "reject_rate": 0.05,
-    "cancel_fail_rate": 0.05,
     "slow_rate": 0.01,
     "slow_ms": [
       1000,

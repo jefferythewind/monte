@@ -8,7 +8,8 @@
 //! land behind their orders; others land independently, so a slow one
 //! delays only itself and what names its orders. The strategy hears of each
 //! outcome `report_ms` after it happened, in order, as from one order-update
-//! stream. Submits can be rejected and cancels refused, at the plan's rates.
+//! stream. Submits can be rejected at the plan's rate. A cancel of a live
+//! order always succeeds, as on Hyperliquid.
 //!
 //! Matching: an order that crosses the public book fills at once, in full,
 //! at the best price (a post-only one is rejected instead). A resting order
@@ -55,7 +56,6 @@ pub(super) struct Venue {
     latency_rng: Rng,
     report_rng: Rng,
     reject_rng: Rng,
-    cancel_fail_rng: Rng,
     slow_rng: Rng,
     market: Rc<Vec<MarketEvent>>,
     market_cursor: usize,
@@ -89,7 +89,6 @@ impl Venue {
             latency_rng: rng("latency"),
             report_rng: rng("report"),
             reject_rng: rng("reject"),
-            cancel_fail_rng: rng("cancel_fail"),
             slow_rng: rng("slow"),
             market,
             market_cursor: 0,
@@ -432,9 +431,7 @@ impl Venue {
         let (process, id) = key.clone();
         self.log.push(format!("{at_ns} cancel {process}:{id}"));
         let resting = self.resting.contains_key(&key);
-        let reason = if resting && self.cancel_fail_rng.bool(self.plan.cancel_fail_rate) {
-            RejectReason::Reverted("transaction reverted".to_owned())
-        } else if resting {
+        let reason = if resting {
             self.resting.remove(&key);
             self.log
                 .push(format!("{at_ns} cancel_accepted {process}:{id}"));
@@ -478,9 +475,7 @@ impl Venue {
             return self.report(at_ns, process, replacement.parent_gone(at_ns, None));
         }
         // A fault reverts the whole request: the parent still rests.
-        if self.cancel_fail_rng.bool(self.plan.cancel_fail_rate)
-            || self.reject_rng.bool(self.plan.reject_rate)
-        {
+        if self.reject_rng.bool(self.plan.reject_rate) {
             self.log
                 .push(format!("{at_ns} replace_rejected {process}:{child}"));
             for event in replacement.rejected(
