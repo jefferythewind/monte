@@ -42,10 +42,51 @@ pub fn recorded_size_rules(
     market_data_root: &Path,
     instrument: &str,
 ) -> Result<Option<RecordedSizeRules>> {
+    let Some((stream, dir, found, read)) = recorded(market_data_root, instrument)? else {
+        return Ok(None);
+    };
+    let market = match &found {
+        RecordedMarket::Definition(definition) => definition,
+        RecordedMarket::Legacy(legacy) => &legacy.market,
+    };
+    read(market)
+        .with_context(|| format!("{instrument}'s market in {stream}/{dir}"))
+        .map(Some)
+}
+
+/// The base asset `instrument`'s recorded definition names, such as `MON`.
+/// `None` for a market with no recording, or recorded before its venue wrote
+/// definitions: a `legacy-market.json` sidecar does not name it.
+pub fn recorded_base_asset(market_data_root: &Path, instrument: &str) -> Result<Option<String>> {
+    Ok(recorded(market_data_root, instrument)?.and_then(|(_, _, found, _)| base_asset(&found)))
+}
+
+fn base_asset(found: &RecordedMarket<Value, Value>) -> Option<String> {
+    match found {
+        RecordedMarket::Definition(definition) => definition["base"].as_str().map(str::to_owned),
+        RecordedMarket::Legacy(_) => None,
+    }
+}
+
+type ReadRules = fn(&Value) -> Result<RecordedSizeRules>;
+
+/// A recorded market: its stream, its market directory, what it says, and how
+/// its size rules are read.
+type Recorded = (
+    &'static str,
+    String,
+    RecordedMarket<Value, Value>,
+    ReadRules,
+);
+
+/// `instrument`'s recorded market, with its stream, market directory, and how
+/// its size rules are read; `None` for a venue without one here, or an
+/// instrument with no recording.
+fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded>> {
     let Some((venue, symbol)) = instrument.split_once('.') else {
         return Ok(None);
     };
-    let (stream, read): (&str, fn(&Value) -> Result<RecordedSizeRules>) = match venue {
+    let (stream, read): (&str, ReadRules) = match venue {
         "KURU2" => ("kuru2/incremental", kuru2_rules),
         "PERPL" => ("perpl/order_events", perpl_rules),
         "KURU1" | "KURU" => ("kuru/incremental", kuru_rules),
@@ -57,18 +98,10 @@ pub fn recorded_size_rules(
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
     let recorded_name = format!("{}.{symbol}", algo_mm_core::persisted_venue(venue));
-    let Some((dir, found)) =
+    Ok(
         recorded_market::<Value, Value>(&market_data_root.join(stream), &recorded_name)?
-    else {
-        return Ok(None);
-    };
-    let market = match &found {
-        RecordedMarket::Definition(definition) => definition,
-        RecordedMarket::Legacy(legacy) => &legacy.market,
-    };
-    read(market)
-        .with_context(|| format!("{instrument}'s market in {stream}/{dir}"))
-        .map(Some)
+            .map(|(dir, found)| (stream, dir, found, read)),
+    )
 }
 
 /// `size_precision` raw units per base unit, and `min_quote_notional` quote
@@ -266,6 +299,20 @@ mod tests {
                 min_quantity: None,
             })
         );
+    }
+
+    #[test]
+    fn a_definition_names_its_base_asset_and_a_sidecar_none() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/market_data");
+        let definition = json!({"instrument": "KURU2.MONUSDC", "base": "MON"});
+        assert_eq!(
+            base_asset(&RecordedMarket::Definition(definition)).as_deref(),
+            Some("MON")
+        );
+        // The checked-in KURU2 header predates `base`; Perpl's is a sidecar.
+        assert_eq!(recorded_base_asset(&root, "KURU2.MONUSDC").unwrap(), None);
+        assert_eq!(recorded_base_asset(&root, "PERPL.MONAUSDP").unwrap(), None);
+        assert_eq!(recorded_base_asset(&root, "KURU2.NONEUSDC").unwrap(), None);
     }
 
     #[test]

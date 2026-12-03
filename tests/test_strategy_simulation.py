@@ -1557,13 +1557,22 @@ class StrategySimulationTests(unittest.TestCase):
             actions = list(csv.DictReader(handle))
         return json.loads(completed.stdout), actions
 
+    def test_kuru2_gas_needs_what_prices_mon_without_a_recorded_base(self) -> None:
+        with TemporaryDirectory() as tmp, self.assertRaises(AssertionError) as raised:
+            self._run_kuru2_gas_simulation(
+                Path(tmp), modify=False, gas={"KURU2.MONUSDC": {}}
+            )
+        self.assertIn("set mark_instrument or mon_price", str(raised.exception))
+
     def test_kuru2_gas_charges_each_call_its_limit(self) -> None:
         """Each KURU2 call pays its gas limit at base fee plus tip, valued at
         the ending mark, apart from `pnl`. Cancel-and-submit sends every
         request alone (420,000 + 100,000 gas); a post-only modify sends its
         cancel and place as one packed call (420,000 + 2 x 100,000)."""
         gwei = 102e-9  # MON per gas at a 100 gwei base fee and a 2 gwei tip
-        gas = {"KURU2.MONUSDC": {"priority_fee_gwei": 2}}
+        # The fixture's recording predates naming its base asset, so what
+        # prices MON is given.
+        gas = {"KURU2.MONUSDC": {"priority_fee_gwei": 2, "mark_instrument": "KURU2.MONUSDC"}}
         with TemporaryDirectory() as tmp:
             plain, _ = self._run_kuru2_gas_simulation(Path(tmp), modify=False, gas=None)
         self.assertNotIn("gas_quote", plain)
@@ -1579,6 +1588,14 @@ class StrategySimulationTests(unittest.TestCase):
                 counts = Counter(row["action_type"] for row in actions)
                 if modify:
                     self.assertGreater(counts["modify"], 100)
+                    # The limits below assume no IOC, which sends its cycle's
+                    # requests alone, and no modify sharing its call with
+                    # another order on its side of the cycle.
+                    self.assertEqual(counts["ioc_submit"], 0)
+                    per_call = Counter((row["timestamp"], row["side"]) for row in actions)
+                    for row in actions:
+                        if row["action_type"] == "modify":
+                            self.assertEqual(per_call[(row["timestamp"], row["side"])], 1)
                     calls = counts["modify"] + counts["submit"] + counts["cancel"]
                     limits = (
                         620_000 * counts["modify"]

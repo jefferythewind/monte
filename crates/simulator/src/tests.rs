@@ -508,6 +508,17 @@ fn a_metered_instrument_pays_gas_for_its_own_requests_in_each_batch() {
     assert_eq!(simulator.gas()[&kuru], SimulatedGas { calls: 2, gas: 400 });
     assert_eq!(simulator.gas().len(), 1);
     assert_eq!(simulator.submitted_order_count(), 3);
+
+    // A send that fails ends the batch: only what was sent pays.
+    let error = simulator
+        .send_batch(&[
+            OrderRequest::Submit(submit_request("kuru-3", "KURU1.MONUSDC", Side::Buy)),
+            OrderRequest::Submit(submit_request("lost", "OKX.MONUSDT", Side::Buy)),
+            OrderRequest::Submit(submit_request("kuru-4", "KURU1.MONUSDC", Side::Buy)),
+        ])
+        .unwrap_err();
+    assert_eq!(error.sent_internal_order_ids.len(), 1);
+    assert_eq!(simulator.gas()[&kuru], SimulatedGas { calls: 3, gas: 500 });
     assert!(
         MultiInstrumentOrderBookExchangeSimulator::new(vec![(
             kuru,

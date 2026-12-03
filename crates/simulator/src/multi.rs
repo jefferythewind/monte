@@ -86,19 +86,32 @@ impl MultiInstrumentOrderBookExchangeSimulator {
     }
 
     /// Charge each metered instrument for its requests in one `send_batch`,
-    /// as its venue would split them into transactions.
+    /// as its venue would split them into transactions. A batch of one
+    /// instrument's requests, the usual case, is metered without a copy.
     fn meter_gas(&mut self, requests: &[OrderRequest]) {
         for (instrument, limits) in &self.gas_limits {
-            let own: Vec<OrderRequest> = requests
+            let filtered: Vec<OrderRequest>;
+            let own = if requests
                 .iter()
-                .filter(|request| request.instrument() == instrument)
-                .cloned()
-                .collect();
+                .all(|request| request.instrument() == instrument)
+            {
+                requests
+            } else {
+                filtered = requests
+                    .iter()
+                    .filter(|request| request.instrument() == instrument)
+                    .cloned()
+                    .collect();
+                &filtered
+            };
             if own.is_empty() {
                 continue;
             }
-            let spent = self.gas.entry(instrument.clone()).or_default();
-            for limit in limits(&own) {
+            let spent = self
+                .gas
+                .get_mut(instrument)
+                .expect("every metered instrument has a total");
+            for limit in limits(own) {
                 spent.calls += 1;
                 spent.gas += limit;
             }
@@ -232,22 +245,27 @@ impl ExecutionVenue for MultiInstrumentOrderBookExchangeSimulator {
         true
     }
 
-    /// Each request on its own, as the default does, after charging the gas
-    /// the live venue's transactions for them would pay.
+    /// Each request on its own, as the default does, then the gas the live
+    /// venue's transactions for the requests sent would pay.
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
-        if !self.gas_limits.is_empty() {
-            self.meter_gas(requests);
-        }
         let mut sent_internal_order_ids = Vec::new();
+        let mut failed = None;
         for request in requests {
             if let Err(error) = self.send(request.clone()) {
-                return Err(BatchSendError {
-                    error,
-                    sent_internal_order_ids,
-                });
+                failed = Some(error);
+                break;
             }
             sent_internal_order_ids.push(request.internal_order_id().clone());
         }
-        Ok(())
+        if !self.gas_limits.is_empty() {
+            self.meter_gas(&requests[..sent_internal_order_ids.len()]);
+        }
+        match failed {
+            Some(error) => Err(BatchSendError {
+                error,
+                sent_internal_order_ids,
+            }),
+            None => Ok(()),
+        }
     }
 }

@@ -3,7 +3,7 @@ use algo_mm_config::StrategyConfig;
 use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use algo_mm_core::{InstrumentId, Timestamp};
 use algo_mm_execution::FeeBps;
-use algo_mm_market_data::replay::recorded_size_rules;
+use algo_mm_market_data::replay::{recorded_base_asset, recorded_size_rules};
 use algo_mm_simulator::{OrderBookExchangeSimulator, SimulatorClock, supports_venue_time};
 use algo_mm_strategy::OrderSizeRules;
 use algo_mm_venues::fees::default_fee_bps;
@@ -152,7 +152,10 @@ impl SimulationSpec {
             .iter()
             .map(|simulator| &simulator.instrument)
             .collect();
-        let gas = resolve_gas(&simulated, &raw.gas)?;
+        let gas = resolve_gas(&simulated, &raw.gas, |instrument| {
+            recorded_base_asset(&spec.market_data_root, instrument.as_str())
+                .with_context(|| format!("failed to read {instrument}'s recorded base asset"))
+        })?;
         Ok(Self {
             order_rules,
             fees,

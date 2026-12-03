@@ -236,15 +236,16 @@ A simulated instrument also takes its minimum order quantity from its recording 
 ### Gas
 
 Each call pays its gas limit times `base_fee_gwei + priority_fee_gwei`, in
-MON, valued at `mark_instrument`'s ending PnL mark. Requests are split into
-calls as live KURU2 order entry splits them.
+MON, valued at `mark_instrument`'s ending PnL mark or at `mon_price`. Requests
+are split into calls as live KURU2 order entry splits them.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `base_fee_gwei` | 100 | Base fee. |
 | `priority_fee_gwei` | 0 | Tip. |
 | `packed_base`, `packed_per_op`, `ioc` | 420,000, 100,000, 600,000 | Gas limits, as in the venue config's `gas`. |
-| `mark_instrument` | the instrument | Instrument whose PnL mark prices MON. |
+| `mark_instrument` | the instrument, if its recorded base is MON | Instrument whose PnL mark prices MON. Required otherwise, unless `mon_price` is set. |
+| `mon_price` | none | Fixed MON price in quote, in place of `mark_instrument`. |
 
 Simulator timing fields:
 

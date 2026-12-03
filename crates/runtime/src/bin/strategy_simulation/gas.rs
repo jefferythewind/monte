@@ -36,10 +36,20 @@ pub(crate) struct GasSpec {
     packed_per_op: Option<u64>,
     #[serde(default)]
     ioc: Option<u64>,
-    /// The instrument whose PnL mark prices MON in quote; the instrument
-    /// itself when not given, which suits a MON-based market.
+    /// The instrument whose ending PnL mark prices MON in quote. Defaults to
+    /// the instrument itself when its recorded base asset is MON.
     #[serde(default)]
     mark_instrument: Option<InstrumentId>,
+    /// A fixed MON price in quote, in place of `mark_instrument`.
+    #[serde(default)]
+    mon_price: Option<f64>,
+}
+
+/// What prices a MON of gas in quote.
+#[derive(Clone, Debug, PartialEq)]
+enum MonPrice {
+    Mark(InstrumentId),
+    Fixed(f64),
 }
 
 /// How one simulated instrument's sends pay gas.
@@ -47,7 +57,7 @@ pub(crate) struct GasSpec {
 pub(crate) struct Gas {
     limits: Kuru2Gas,
     price_gwei: f64,
-    mark_instrument: InstrumentId,
+    mon_price: MonPrice,
 }
 
 impl Gas {
@@ -67,10 +77,13 @@ impl Gas {
     }
 }
 
-/// Every `gas` entry, checked against the simulated instruments.
+/// Every `gas` entry, checked against the simulated instruments. `base_asset`
+/// gives an instrument's recorded base asset, which must be MON for its own
+/// mark to price MON.
 pub(crate) fn resolve_gas(
     simulated: &BTreeSet<&InstrumentId>,
     specs: &BTreeMap<InstrumentId, GasSpec>,
+    base_asset: impl Fn(&InstrumentId) -> Result<Option<String>>,
 ) -> Result<BTreeMap<InstrumentId, Gas>> {
     specs
         .iter()
@@ -92,13 +105,25 @@ pub(crate) fn resolve_gas(
                 }
             }
             let defaults = Kuru2Gas::default();
-            let mark_instrument = spec
-                .mark_instrument
-                .clone()
-                .unwrap_or_else(|| instrument.clone());
-            if !simulated.contains(&mark_instrument) {
-                bail!("gas.{instrument}.mark_instrument {mark_instrument} is not simulated");
-            }
+            let mon_price = match (&spec.mark_instrument, spec.mon_price) {
+                (Some(_), Some(_)) => {
+                    bail!("gas.{instrument}: set mark_instrument or mon_price, not both")
+                }
+                (Some(mark), None) => MonPrice::Mark(mark.clone()),
+                (None, Some(price)) if price.is_finite() && price > 0.0 => MonPrice::Fixed(price),
+                (None, Some(price)) => {
+                    bail!("gas.{instrument}.mon_price must be positive and finite, not {price}")
+                }
+                (None, None) => {
+                    if base_asset(instrument)?.as_deref() != Some("MON") {
+                        bail!(
+                            "gas.{instrument}: its recording does not name MON as its base, \
+                             so its mark cannot price gas; set mark_instrument or mon_price"
+                        );
+                    }
+                    MonPrice::Mark(instrument.clone())
+                }
+            };
             Ok((
                 instrument.clone(),
                 Gas {
@@ -108,11 +133,31 @@ pub(crate) fn resolve_gas(
                         ioc: spec.ioc.unwrap_or(defaults.ioc),
                     },
                     price_gwei: base_fee + priority_fee,
-                    mark_instrument,
+                    mon_price,
                 },
             ))
         })
         .collect()
+}
+
+/// Fail before replay when an instrument's gas is priced by the mark of an
+/// instrument the strategy does not mark, which the summary would need.
+pub(crate) fn check_gas_marks<'a>(
+    gas: &BTreeMap<InstrumentId, Gas>,
+    marked: impl IntoIterator<Item = &'a InstrumentId>,
+) -> Result<()> {
+    let marked: BTreeSet<&InstrumentId> = marked.into_iter().collect();
+    for (instrument, gas) in gas {
+        if let MonPrice::Mark(mark) = &gas.mon_price
+            && !marked.contains(mark)
+        {
+            bail!(
+                "gas.{instrument}: the strategy has no PnL mark for {mark} to price MON; \
+                 set mark_instrument to a marked instrument, or mon_price"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// One instrument's gas in a summary.
@@ -137,15 +182,13 @@ pub(crate) fn add_gas_to_summary(
     let mut total_quote = 0.0;
     for (instrument, gas) in gas {
         let spent = spent.get(instrument).copied().unwrap_or_default();
-        let mark = ending_mark_prices
-            .get(&gas.mark_instrument)
-            .copied()
-            .with_context(|| {
-                format!(
-                    "gas.{instrument}: no ending PnL mark for {} to value MON",
-                    gas.mark_instrument
-                )
-            })?;
+        let mark = match &gas.mon_price {
+            MonPrice::Fixed(price) => *price,
+            MonPrice::Mark(mark) => ending_mark_prices
+                .get(mark)
+                .copied()
+                .with_context(|| format!("gas.{instrument}: no ending PnL mark for {mark}"))?,
+        };
         let gas_mon = gas.mon(spent.gas);
         let gas_quote = gas_mon * mark;
         total_quote += gas_quote;
@@ -167,34 +210,108 @@ pub(crate) fn add_gas_to_summary(
 mod tests {
     use super::*;
 
-    fn kuru2() -> InstrumentId {
-        InstrumentId::from("KURU2.MONUSDC")
+    fn mon_base(_: &InstrumentId) -> Result<Option<String>> {
+        Ok(Some("MON".to_owned()))
+    }
+
+    fn eth_base(_: &InstrumentId) -> Result<Option<String>> {
+        Ok(Some("ETH".to_owned()))
+    }
+
+    fn resolve_one(
+        instrument: &str,
+        spec: GasSpec,
+        base_asset: fn(&InstrumentId) -> Result<Option<String>>,
+    ) -> Result<Gas> {
+        let instrument = InstrumentId::from(instrument);
+        let simulated = BTreeSet::from([&instrument]);
+        let mut gas = resolve_gas(
+            &simulated,
+            &BTreeMap::from([(instrument.clone(), spec)]),
+            base_asset,
+        )?;
+        Ok(gas.remove(&instrument).unwrap())
     }
 
     #[test]
     fn a_call_costs_its_limit_at_the_gas_price() {
-        let kuru2 = kuru2();
-        let simulated = BTreeSet::from([&kuru2]);
         let spec = GasSpec {
             priority_fee_gwei: Some(2.0),
             ..GasSpec::default()
         };
-        let gas = resolve_gas(&simulated, &BTreeMap::from([(kuru2.clone(), spec)])).unwrap();
+        let gas = resolve_one("KURU2.MONUSDC", spec, mon_base).unwrap();
         // A one-order packed call at 102 gwei: what testnet and mainnet
         // charged every direct call in November 2026.
-        assert!((gas[&kuru2].mon(520_000) - 0.05304).abs() < 1e-12);
+        assert!((gas.mon(520_000) - 0.05304).abs() < 1e-12);
+        assert_eq!(
+            gas.mon_price,
+            MonPrice::Mark(InstrumentId::from("KURU2.MONUSDC"))
+        );
+    }
+
+    #[test]
+    fn a_market_not_based_on_mon_must_say_what_prices_mon() {
+        let error = resolve_one("KURU2.WETHUSDC", GasSpec::default(), eth_base).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("set mark_instrument or mon_price")
+        );
+        // A recording that names no base asset is refused the same way.
+        let error = resolve_one("KURU2.MONUSDC", GasSpec::default(), |_| Ok(None)).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("set mark_instrument or mon_price")
+        );
+
+        let fixed = GasSpec {
+            mon_price: Some(0.02),
+            ..GasSpec::default()
+        };
+        let gas = resolve_one("KURU2.WETHUSDC", fixed, eth_base).unwrap();
+        assert_eq!(gas.mon_price, MonPrice::Fixed(0.02));
+        let both = GasSpec {
+            mon_price: Some(0.02),
+            mark_instrument: Some(InstrumentId::from("KURU2.MONUSDC")),
+            ..GasSpec::default()
+        };
+        assert!(resolve_one("KURU2.WETHUSDC", both, eth_base).is_err());
+    }
+
+    #[test]
+    fn a_mark_instrument_the_strategy_does_not_mark_fails_before_replay() {
+        let spec = GasSpec {
+            mark_instrument: Some(InstrumentId::from("KURU2.MONUSDC")),
+            ..GasSpec::default()
+        };
+        let weth = InstrumentId::from("KURU2.WETHUSDC");
+        let gas = BTreeMap::from([(
+            weth.clone(),
+            resolve_one("KURU2.WETHUSDC", spec, eth_base).unwrap(),
+        )]);
+        let error = check_gas_marks(&gas, [&weth]).unwrap_err();
+        assert!(error.to_string().contains("no PnL mark for KURU2.MONUSDC"));
+        let mon = InstrumentId::from("KURU2.MONUSDC");
+        check_gas_marks(&gas, [&weth, &mon]).unwrap();
     }
 
     #[test]
     fn gas_is_refused_off_kuru2_and_off_the_simulated_instruments() {
         let hyperliquid = InstrumentId::from("HYPERLIQUID.MON");
         let simulated = BTreeSet::from([&hyperliquid]);
-        let error =
-            resolve_gas(&simulated, &BTreeMap::from([(kuru2(), GasSpec::default())])).unwrap_err();
+        let kuru2 = InstrumentId::from("KURU2.MONUSDC");
+        let error = resolve_gas(
+            &simulated,
+            &BTreeMap::from([(kuru2, GasSpec::default())]),
+            mon_base,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains("not a simulated instrument"));
         let error = resolve_gas(
             &simulated,
             &BTreeMap::from([(hyperliquid.clone(), GasSpec::default())]),
+            mon_base,
         )
         .unwrap_err();
         assert!(error.to_string().contains("only for KURU2"));

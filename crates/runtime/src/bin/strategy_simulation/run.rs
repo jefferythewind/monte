@@ -1,4 +1,4 @@
-use crate::gas::{Gas, add_gas_to_summary};
+use crate::gas::{Gas, add_gas_to_summary, check_gas_marks};
 #[cfg(feature = "profiling")]
 use crate::output::SimulationOutputCounts;
 #[cfg(feature = "profiling")]
@@ -102,7 +102,7 @@ fn run_single_simulation(
     };
 
     let timelines = simulator_timelines(spec);
-    let mut simulator = simulator_from_spec(spec)?;
+    let mut simulator = simulator_from_spec(spec, &engine)?;
     simulator.set_log_retention(false);
     let post_trade_sink = SimulationPostTradeSink::create(&case.output, &engine)
         .with_context(|| "failed to open simulation post-trade CSV logs")?;
@@ -258,7 +258,7 @@ fn run_multi_simulation(
             engine.set_profiling_enabled(profile.enabled());
             engine
         };
-        let mut simulator = simulator_from_spec(spec)?;
+        let mut simulator = simulator_from_spec(spec, &engine)?;
         simulator.set_log_retention(false);
         let post_trade_sink = SimulationPostTradeSink::create(&case.output, &engine)
             .with_context(|| format!("failed to open post-trade CSV logs for {}", case.name))?;
@@ -618,7 +618,13 @@ fn runtime_options(
     options
 }
 
-fn simulator_from_spec(spec: &SimulationSpec) -> Result<MultiInstrumentOrderBookExchangeSimulator> {
+/// The simulator for a case whose strategy is `engine`, which must mark every
+/// instrument a `gas` entry prices MON by.
+fn simulator_from_spec(
+    spec: &SimulationSpec,
+    engine: &StrategyEngine,
+) -> Result<MultiInstrumentOrderBookExchangeSimulator> {
+    check_gas_marks(&spec.gas, engine.pnl_mark_signals.keys())?;
     let mut simulator = MultiInstrumentOrderBookExchangeSimulator::new(simulator_configs(spec))?;
     for (instrument, gas) in &spec.gas {
         simulator = simulator.with_gas_limits(instrument.clone(), gas.limits())?;
