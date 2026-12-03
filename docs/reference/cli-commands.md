@@ -146,7 +146,7 @@ Outputs (each CSV only when the spec's `output` gives its path):
 - `states.csv`: one row per strategy mode change, with PnL, drawdown, and
   fair value validity.
 - stdout JSON: single-case runs have top-level `pnl`, `closed_usd`, and
-  `instr_stats` (with a spec's `gas`, also `gas_quote` and `pnl_after_gas`); batch runs have a top-level `strategies` map keyed by case
+  `instr_stats`; batch runs have a top-level `strategies` map keyed by case
   name. An `output` `summary_json` path also writes it to a file.
 
 The Python `StrategySimulation` and `StrategySimulationBatch` helpers are
