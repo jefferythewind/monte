@@ -28,6 +28,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod batch;
+pub use batch::{Kuru2Call, plan_calls};
 #[cfg(test)]
 mod batch_send_tests;
 pub mod definition;
@@ -1899,31 +1900,13 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
     /// Kuru has no modify: a replace goes out as its cancel and its submit,
     /// batched into one packed call when both can be.
     fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
-        let requests = &split_replaces(requests);
         let mut sent_internal_order_ids = Vec::new();
         let result = (|| {
-            // Cycles that can trade must retain the strategy's exact order.
-            if !requests.iter().all(batch::can_batch) {
-                for request in requests {
-                    self.send(request.clone())?;
-                    sent_internal_order_ids.push(request.internal_order_id().clone());
-                }
-                return Ok(());
-            }
-            let mut sides = Vec::new();
-            for request in requests {
-                if !sides.contains(&request.side()) {
-                    sides.push(request.side());
-                }
-            }
-            for side in sides {
-                let side_requests: Vec<OrderRequest> = requests
-                    .iter()
-                    .filter(|request| request.side() == side)
-                    .cloned()
-                    .collect();
-                match batch::batchable(&side_requests, &self.market).map_err(request_error)? {
-                    Some((cancels, submits)) => {
+            for call in batch::plan_calls(requests) {
+                match call {
+                    batch::Kuru2Call::Packed(side_requests) => {
+                        let (cancels, submits) = batch::batch_parts(&side_requests, &self.market)
+                            .map_err(request_error)?;
                         if let Err(error) = self.client.batch_update(cancels, submits) {
                             sent_internal_order_ids.extend(error.sent_internal_order_ids);
                             return Err(client_error(error.error));
@@ -1934,12 +1917,10 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruExecutionVenue<C> {
                                 .map(|request| request.internal_order_id().clone()),
                         );
                     }
-                    None => {
-                        for request in side_requests {
-                            let id = request.internal_order_id().clone();
-                            self.send(request)?;
-                            sent_internal_order_ids.push(id);
-                        }
+                    batch::Kuru2Call::Single(request) => {
+                        let id = request.internal_order_id().clone();
+                        self.send(request)?;
+                        sent_internal_order_ids.push(id);
                     }
                 }
             }

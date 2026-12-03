@@ -148,6 +148,22 @@ impl Kuru2Gas {
     fn packed(&self, ops: usize) -> u64 {
         self.packed_base + self.packed_per_op * ops as u64
     }
+
+    /// The gas limit of `call`, which Monad charges in full. A packed call is
+    /// priced per order it carries, as [`packed_transaction`] prices it; an
+    /// IOC by its own limit. Requests the venue answers without a send, such
+    /// as a cancel of an order that never rested, still count here.
+    pub fn call_limit(&self, call: &super::Kuru2Call) -> u64 {
+        match call {
+            super::Kuru2Call::Packed(requests) => self.packed(requests.len()),
+            super::Kuru2Call::Single(OrderRequest::Submit(submit))
+                if submit.order_type == OrderType::Ioc =>
+            {
+                self.ioc
+            }
+            super::Kuru2Call::Single(_) => self.packed(1),
+        }
+    }
 }
 
 /// One KURU2 market as this process trades it. Shared between the strategy
