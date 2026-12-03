@@ -33,6 +33,8 @@ pub mod slots;
 mod startup;
 mod wallet;
 
+#[cfg(test)]
+pub(super) use intent::IntentHeader;
 pub(super) use intent::WalletIntent;
 pub(super) use lost_intent::ran_in;
 pub use receipt::fill_id;

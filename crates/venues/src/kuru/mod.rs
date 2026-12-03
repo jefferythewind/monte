@@ -777,6 +777,10 @@ enum Settled {
     /// The receipt of `tx_hash`, which Relay named, succeeded without showing
     /// the call's intent run, so it answered nothing.
     NotRun { tx_hash: String },
+    /// `tx_hash`, which Relay named, had no receipt by its deadline: Relay
+    /// may have broadcast it and seen it dropped or replaced. The Relay
+    /// worker settles the call from the chain.
+    NoReceipt { tx_hash: String },
 }
 
 impl SettleSignal {
@@ -1207,6 +1211,11 @@ fn run_kuru_receipt_worker(
 /// Requeue a transaction that has no receipt yet, or drop it and report a fatal
 /// once it is past its deadline. Polling forever would hide a dead endpoint.
 ///
+/// A Relay send past its deadline is handed back to its key's worker instead
+/// ([`Settled::NoReceipt`]), which reads from the chain whether its intent
+/// ran: Relay's `BROADCAST` only means scheduled, and a transaction it
+/// scheduled can be dropped or replaced without ever landing.
+///
 /// A direct send whose nonce the account has not used yet (`nonce_unused`,
 /// read from the chain; `None` when that read fails) can still land: its
 /// deadline moves on by `KURU_RECEIPT_POLL_TIMEOUT`, up to its last deadline.
@@ -1239,6 +1248,17 @@ fn retry_or_expire(
             nonce.nonce
         );
         pending_hashes.push_back(tx_hash);
+        return;
+    }
+    if let Some(intent) = &pending.intent {
+        eprintln!(
+            "KURU2 Relay transaction {tx_hash} has no receipt after {KURU_RECEIPT_POLL_TIMEOUT:?}; \
+             settling intent nonce {} from the chain",
+            intent.header.nonce
+        );
+        if let Some(pending) = pending_by_hash.remove(&tx_hash) {
+            pending.settled.send(Settled::NoReceipt { tx_hash });
+        }
         return;
     }
     let internal_order_id = pending_by_hash
@@ -2275,15 +2295,37 @@ mod tests {
                     .contains("unconfirmed")
             );
         }
+    }
 
-        // A Relay send has no nonce of ours: reported at its deadline.
+    /// A Relay send past its deadline is not a fatal: its key's worker is told
+    /// to settle it from the chain, since Relay can schedule a transaction
+    /// that is dropped or replaced and never lands.
+    #[test]
+    fn a_relay_send_without_a_receipt_is_handed_back_to_be_settled_from_the_chain() {
+        let (fatal_tx, fatal_rx) = live_wake::channel();
+        let (settled_tx, settled_rx) = mpsc::channel();
+        let mut pending_by_hash = BTreeMap::new();
+        let mut pending_hashes = VecDeque::new();
         pending_by_hash.insert(
             "0xaa".to_owned(),
             PendingSubmittedKuruTransaction {
                 last_deadline: Instant::now() + Duration::from_secs(300),
+                settled: SettleSignal(Some(settled_tx)),
+                intent: Some(v2::SentIntent {
+                    wallet: "0x01".to_owned(),
+                    header: v2::IntentHeader {
+                        account_id: 7,
+                        market: [0; 20],
+                        auth_nonce: 3,
+                        nonce: 41,
+                        deadline: 0,
+                        client_order_id: [0; 32],
+                    },
+                }),
                 ..expiring_pending(Instant::now())
             },
         );
+
         retry_or_expire(
             "0xaa".to_owned(),
             None,
@@ -2292,7 +2334,16 @@ mod tests {
             &mut pending_hashes,
             &fatal_tx,
         );
-        assert!(fatal_rx.try_recv().is_ok());
+
+        assert!(pending_hashes.is_empty());
+        assert!(pending_by_hash.is_empty());
+        assert!(fatal_rx.try_recv().is_err());
+        assert_eq!(
+            settled_rx.try_recv().unwrap(),
+            Settled::NoReceipt {
+                tx_hash: "0xaa".to_owned()
+            }
+        );
     }
 
     #[derive(Default)]

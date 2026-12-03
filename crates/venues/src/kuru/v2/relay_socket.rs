@@ -5,9 +5,11 @@
 //! Relay answers it with one message carrying the same `id`, then later
 //! sends the transaction's `transaction.outcome` on the same connection.
 //!
-//! The venue reads outcomes from the chain, as it always has, so outcome
-//! messages are read and dropped. A key keeps one intent in flight, so at
-//! most a few outcomes are ever pending, far below Relay's 64 per connection.
+//! The venue answers each call from the chain, as it always has, so an
+//! outcome message changes nothing; each one but `CONFIRMED` is logged, so a
+//! transaction Relay reverted, replaced, or lost track of shows in the
+//! journal. A key keeps one intent in flight, so at most a few outcomes are
+//! ever pending, far below Relay's 64 per connection.
 //!
 //! Relay does not document heartbeats, close codes, or what an open socket
 //! does once its JWT expires. So the client pings an idle socket and replaces
@@ -205,12 +207,49 @@ async fn drain(open: &mut Live) -> bool {
     }
 }
 
-/// Note `message` arriving. False if it closes the connection. An outcome or
-/// a stale reply needs nothing: the receipt poller answers each intent.
+/// Note `message` arriving, logging an outcome other than `CONFIRMED`. False
+/// if it closes the connection. A stale reply needs nothing: the receipt
+/// poller answers each intent.
 fn heard(open: &mut Live, message: &Message) -> bool {
     open.last_heard = Instant::now();
     open.ping_sent = None;
+    if let Message::Text(text) = message
+        && let Some(line) = outcome_line(text)
+    {
+        eprintln!("{line}");
+    }
     !matches!(message, Message::Close(_))
+}
+
+/// The log line for a `transaction.outcome` message, unless it is
+/// `CONFIRMED`: Relay sends one for every transaction it scheduled, and the
+/// others name the transactions that did not land as sent.
+fn outcome_line(text: &str) -> Option<String> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    if value["type"].as_str() != Some("transaction.outcome") {
+        return None;
+    }
+    let status = value["status"].as_str().unwrap_or("?");
+    if status == "CONFIRMED" {
+        return None;
+    }
+    let field = |name: &str| value[name].as_str().unwrap_or("-").to_owned();
+    let mut line = format!(
+        "KURU2 Relay outcome {status} for message {}: request {} tx {}",
+        field("id"),
+        field("requestId"),
+        field("txHash"),
+    );
+    if let Some(replacement) = value["replacementTxHash"].as_str() {
+        line.push_str(&format!(" replaced by {replacement}"));
+    }
+    if let Some(block) = value["blockNumber"].as_str() {
+        line.push_str(&format!(" in block {block}"));
+    }
+    if value["revert"].is_object() {
+        line.push_str(&format!(" revert {}", value["revert"]));
+    }
+    Some(line)
 }
 
 async fn read_reply(open: &mut Live, id: &str) -> Result<Value, RelayError> {
@@ -288,6 +327,46 @@ async fn open_socket(url: &str, token: &str) -> Result<Live, RelayError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outcomes_other_than_confirmed_are_logged() {
+        let outcome = |status: &str, extra: &str| {
+            format!(
+                r#"{{"type":"transaction.outcome","id":"m1","requestId":"r1","status":"{status}","txHash":"0xaa"{extra}}}"#
+            )
+        };
+        assert_eq!(
+            outcome_line(&outcome("CONFIRMED", r#","blockNumber":"5""#)),
+            None
+        );
+        assert_eq!(
+            outcome_line(&outcome(
+                "REPLACED",
+                r#","replacementTxHash":"0xbb","blockNumber":"7""#
+            ))
+            .unwrap(),
+            "KURU2 Relay outcome REPLACED for message m1: request r1 tx 0xaa replaced by 0xbb in block 7"
+        );
+        assert_eq!(
+            outcome_line(&outcome("UNKNOWN", "")).unwrap(),
+            "KURU2 Relay outcome UNKNOWN for message m1: request r1 tx 0xaa"
+        );
+        let reverted = outcome_line(&outcome(
+            "REVERTED",
+            r#","revert":{"source":"trace","name":"Error"}"#,
+        ))
+        .unwrap();
+        assert!(
+            reverted.contains("REVERTED") && reverted.contains(r#""source":"trace""#),
+            "{reverted}"
+        );
+        // Replies and anything not JSON are not outcomes.
+        assert_eq!(
+            outcome_line(r#"{"id":"m1","status":"BROADCAST","txHash":"0xaa"}"#),
+            None
+        );
+        assert_eq!(outcome_line("not json"), None);
+    }
 
     #[test]
     fn the_socket_url_follows_the_rest_base() {

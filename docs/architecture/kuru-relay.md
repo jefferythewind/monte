@@ -50,7 +50,8 @@ Running a strategy (onboarding, config, env vars):
   REST only, and its token is what opens the socket.
 - Each intent is a message with an `id` of the venue's choosing; Relay's
   reply carries the same `id`. Relay later sends a `transaction.outcome` on
-  the same socket, which the venue reads and drops: the receipt poller
+  the same socket. The venue logs each one but `CONFIRMED` (`REVERTED`,
+  `REPLACED`, `UNKNOWN`) and acts on none of them: the receipt poller
   answers every call, as for a direct send.
 - The socket is opened at startup, so a refusal stops the start. While a
   key is idle, every 5 s it renews a token that is due, opens a new socket
@@ -105,8 +106,9 @@ Running a strategy (onboarding, config, env vars):
   contract whose outer transaction succeeds while logging that the intent
   failed ([Reading Receipts](#reading-receipts)).
 - **Fix: one intent in flight per trading key.** A key's worker submits, then
-  waits until the receipt poller has the transaction's receipt (or has given
-  up on it after 30 s) before it takes another call.
+  waits until the receipt poller has the transaction's receipt (or, after
+  30 s without one, the chain has settled whether its intent ran) before it
+  takes another call.
 - With one key, that bounds the update rate at one call per Relay round trip
   plus inclusion. One call can still carry a whole ladder: up to 62 slot ops.
 
@@ -252,7 +254,7 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 | Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction; as a lost reply without a well-formed candidate |
 | No reply after the intent may have been sent (`TRANSPORT`: no reply within 5 s, or the socket closed or failed first) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
 | Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
-| No receipt within 30 s | Fatal; the key's worker moves on |
+| No receipt within 30 s | Relay scheduled the transaction, but it was dropped or replaced, or has yet to land. The key's worker reads from the chain whether the intent ran, as for a lost reply: if it ran (in that transaction or another), that receipt answers the call; if it never ran, every leg is rejected and trading goes on. Fatal only if the chain cannot tell |
 | A failed receipt that does not show the intent | Answered at once; checked on the chain once the intent has expired, fatal if it ran after all, a warning if three reads fail ([Reading Receipts](#reading-receipts)) |
 | A successful receipt that does not show the intent run | Settled from the chain once the intent has expired; fatal if the intent never ran |
 | A transaction hash already polled for another call | Fatal |
