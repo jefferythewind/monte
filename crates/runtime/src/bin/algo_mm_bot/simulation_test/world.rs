@@ -12,6 +12,7 @@
 //! and starts from it, `Stopped` until an operator resumes it.
 
 use super::feed::{Crashed, SimFeed};
+use super::log::Log;
 use super::plan::{Plan, TRADED};
 use super::venue::{Key, SimVenue, Venue};
 use super::*;
@@ -34,24 +35,28 @@ pub(super) struct Run {
     pub(super) fills: usize,
     /// Simulated time from the run's start to its end.
     pub(super) simulated_ns: u64,
-    /// Everything that happened, in a form two runs of the same plan must
-    /// agree on.
-    pub(super) record: Vec<String>,
+    /// The simulator's log, which two runs of the same plan must agree on.
+    pub(super) log: Vec<String>,
 }
 
 /// A bound on restarts, so a plan that never lets a process start ends.
 const MAX_PROCESSES: usize = 64;
 
-pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
+/// Run `plan`; with `print`, print the simulator's log as it happens.
+pub(super) fn run(plan: &Plan, config: &RuntimeConfig, print: bool) -> Run {
     let clock = Rc::new(SimulatedClock::install(plan.run.start_ns));
+    let log = Rc::new(Log::new(plan.run.start_ns, print));
     let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
     let traded = InstrumentId::from(TRADED);
     let market = Rc::new(market::generate(plan));
-    let venue = Rc::new(RefCell::new(Venue::new(plan, Rc::clone(&market))));
-    let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock));
+    let venue = Rc::new(RefCell::new(Venue::new(
+        plan,
+        Rc::clone(&market),
+        Rc::clone(&log),
+    )));
+    let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock), Rc::clone(&log));
     let mut crashes = plan.crashes_at_ms.iter().map(|at_ms| ms(*at_ms)).peekable();
     let restart_delay_ns = plan.restart.delay_ms * 1_000_000;
-    let mut record = Vec::new();
 
     let mut process = 0;
     let strategy_position = loop {
@@ -61,27 +66,30 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         );
         if process > 0 {
             clock.advance_to(clock.now_ns() + restart_delay_ns);
+            feed.log_faults_by(clock.now_ns());
         }
         let position = match start_up(&venue) {
             Ok(position) => position,
             Err(error) => {
-                record.push(format!(
-                    "{} process {process} startup refused: {error}",
-                    clock.now_ns()
-                ));
+                log.line(
+                    clock.now_ns(),
+                    format!("process {process} startup refused: {error}"),
+                );
                 process += 1;
                 continue;
             }
         };
         let ready_ns = clock.now_ns();
-        record.push(format!(
-            "{ready_ns} process {process} starts at position {position}"
-        ));
+        log.line(
+            ready_ns,
+            format!("process {process} starts at position {position}"),
+        );
         let remaining = feed.begin_process(process);
         if remaining == 0 && plan.feed.disconnect_at_ms.is_none() {
-            record.push(format!(
-                "{ready_ns} process {process} ended: no market data left"
-            ));
+            log.line(
+                ready_ns,
+                format!("process {process} ended: no market data left"),
+            );
             break position;
         }
 
@@ -138,7 +146,7 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         }));
         let outcome = match result {
             Err(payload) if payload.is::<Crashed>() => {
-                record.push(format!("{} process {process} crashed", clock.now_ns()));
+                log.line(clock.now_ns(), format!("process {process} crashed"));
                 process += 1;
                 continue;
             }
@@ -148,10 +156,10 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         };
         // Less the loop's statistics, some timed on the real clock.
         let outcome = outcome.split(" shadow-live ").next().unwrap_or_default();
-        record.push(format!(
-            "{} process {process} ended: {outcome}",
-            clock.now_ns()
-        ));
+        log.line(
+            clock.now_ns(),
+            format!("process {process} ended: {outcome}"),
+        );
         break runtime
             .runner
             .engine
@@ -161,9 +169,6 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
 
     let mut venue = venue.borrow_mut();
     venue.catch_up();
-    record.extend(feed.log);
-    record.extend(feed.operator.log);
-    record.extend(venue.log.iter().cloned());
     Run {
         strategy_position,
         venue_position: venue.position - venue.unreported_quantity(process),
@@ -171,7 +176,7 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         processes: process + 1,
         fills: venue.fills,
         simulated_ns: clock.now_ns() - plan.run.start_ns,
-        record,
+        log: log.take(),
     }
 }
 

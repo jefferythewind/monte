@@ -8,6 +8,7 @@
 //! lost, garbled, crossed, delayed, or lag, recorders restart, and the NATS
 //! connection can fail.
 
+use super::log::Log;
 use super::market::{MarketEvent, MarketEventKind};
 use super::plan::Plan;
 use super::rng::Rng;
@@ -22,29 +23,40 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 
+/// Each item with when it happens, in time order.
+type Timed<T> = Vec<(u64, T)>;
+
 /// The unwind payload of a simulated kill.
 pub(in super::super) struct Crashed;
 
 pub(super) struct SimFeed {
     /// Each message with when it reaches the loop, in delivery order.
-    messages: Vec<(u64, NatsMessage)>,
+    messages: Timed<NatsMessage>,
     cursor: usize,
     disconnect_ns: Option<u64>,
     clock: Rc<SimulatedClock>,
     /// When the current process dies, if it does.
     pub(super) crash_ns: Option<u64>,
     pub(super) operator: Operator,
-    /// The faults that happened, for the run record.
-    pub(super) log: Vec<String>,
+    /// The faults, by when each message was published; logged once the
+    /// clock reaches them.
+    faults: Timed<String>,
+    logged_faults: usize,
+    log: Rc<Log>,
 }
 
 impl SimFeed {
-    pub(super) fn new(plan: &Plan, market: &[MarketEvent], clock: Rc<SimulatedClock>) -> Self {
+    pub(super) fn new(
+        plan: &Plan,
+        market: &[MarketEvent],
+        clock: Rc<SimulatedClock>,
+        log: Rc<Log>,
+    ) -> Self {
         let disconnect_ns = plan
             .feed
             .disconnect_at_ms
             .map(|at_ms| plan.run.start_ns + at_ms * 1_000_000);
-        let (mut messages, log) = schedule(plan, market);
+        let (mut messages, faults) = schedule(plan, market);
         messages.retain(|(at_ns, _)| disconnect_ns.is_none_or(|disconnect| *at_ns < disconnect));
         Self {
             messages,
@@ -52,8 +64,26 @@ impl SimFeed {
             disconnect_ns,
             clock,
             crash_ns: None,
-            operator: Operator::new(plan),
+            operator: Operator::new(plan, Rc::clone(&log)),
+            faults,
+            logged_faults: 0,
             log,
+        }
+    }
+
+    /// Move the clock to `at_ns`, logging the faults it passes.
+    fn advance_to(&mut self, at_ns: u64) {
+        self.clock.advance_to(at_ns);
+        self.log_faults_by(at_ns);
+    }
+
+    pub(super) fn log_faults_by(&mut self, at_ns: u64) {
+        for (fault_ns, fault) in &self.faults[self.logged_faults..] {
+            if *fault_ns > at_ns {
+                break;
+            }
+            self.log.line(*fault_ns, fault);
+            self.logged_faults += 1;
         }
     }
 
@@ -66,9 +96,10 @@ impl SimFeed {
             .take_while(|(at_ns, _)| *at_ns < now)
             .count();
         if missed > 0 {
-            self.log.push(format!(
-                "{now} feed process {process} subscribes, after {missed} messages it missed"
-            ));
+            self.log.line(
+                now,
+                format!("feed process {process} subscribes, after {missed} messages it missed"),
+            );
         }
         self.cursor += missed;
         self.messages.len() - self.cursor
@@ -78,7 +109,7 @@ impl SimFeed {
     /// loop without the panic hook, so nothing a real kill skips runs.
     fn crash_by(&mut self, until_ns: u64) {
         if let Some(at_ns) = self.crash_ns.filter(|at_ns| *at_ns <= until_ns) {
-            self.clock.advance_to(at_ns.max(self.clock.now_ns()));
+            self.advance_to(at_ns.max(self.clock.now_ns()));
             self.crash_ns = None;
             std::panic::resume_unwind(Box::new(Crashed));
         }
@@ -117,24 +148,25 @@ impl LiveFeed for SimFeed {
         let next = self.next_at().filter(|at_ns| *at_ns <= deadline);
         self.crash_by(next.unwrap_or(deadline));
         if let Some(at_ns) = next {
-            self.clock.advance_to(at_ns);
+            self.advance_to(at_ns);
             self.operator.hand_over(at_ns);
             self.cursor += 1;
             return Ok(LiveRead::Message(self.messages[self.cursor - 1].1.clone()));
         }
         if let Some(at_ns) = self.disconnect_ns.filter(|at_ns| *at_ns <= deadline) {
-            self.clock.advance_to(at_ns);
+            self.advance_to(at_ns);
             anyhow::bail!("simulated NATS disconnect");
         }
-        self.clock.advance_to(deadline);
+        self.advance_to(deadline);
         self.operator.hand_over(deadline);
         Ok(LiveRead::Idle)
     }
 }
 
 /// Each market event as the envelope a recorder would publish for it, with
-/// the plan's faults applied, in delivery order; and a log of the faults.
-fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Vec<String>) {
+/// the plan's faults applied, in delivery order; and the faults, by when
+/// each happened.
+fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Timed<NatsMessage>, Timed<String>) {
     let faults = &plan.feed;
     let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
     let mut rngs: BTreeMap<&str, Rng> = BTreeMap::new();
@@ -161,18 +193,18 @@ fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Ve
             .count() as u64;
         let (current, next, last_at) = numbering.entry(instrument).or_insert((0, 0, 0));
         if *current != session {
-            log.push(format!(
-                "{} feed recorder restart {instrument} session={session}",
-                event.at_ns
+            log.push((
+                event.at_ns,
+                format!("feed recorder restart {instrument} session={session}"),
             ));
             (*current, *next) = (session, 0);
         }
         let sequence = *next;
         *next += 1;
         let fault = |name: &str| {
-            format!(
-                "{} feed {name} {instrument} sequence={sequence}",
-                event.at_ns
+            (
+                event.at_ns,
+                format!("feed {name} {instrument} sequence={sequence}"),
             )
         };
         if lost {
@@ -227,6 +259,7 @@ fn schedule(plan: &Plan, market: &[MarketEvent]) -> (Vec<(u64, NatsMessage)>, Ve
         *at_ns = (*at_ns).max(last + 1);
         last = *at_ns;
     }
+    log.sort_by_key(|(at_ns, _)| *at_ns);
     (messages, log)
 }
 
@@ -295,12 +328,11 @@ pub(super) struct Operator {
         serde_json::Value,
         Receiver<strategy_control::StrategyControlResponse>,
     )>,
-    /// Each command and its answer, for the run record.
-    pub(super) log: Vec<String>,
+    log: Rc<Log>,
 }
 
 impl Operator {
-    fn new(plan: &Plan) -> Self {
+    fn new(plan: &Plan, log: Rc<Log>) -> Self {
         Self {
             sender: None,
             waiting: plan
@@ -312,7 +344,7 @@ impl Operator {
                 })
                 .collect(),
             in_flight: None,
-            log: Vec::new(),
+            log,
         }
     }
 
@@ -327,9 +359,11 @@ impl Operator {
             Err(TryRecvError::Empty) if now < handed_ns + RESPONSE_TIMEOUT_NS => return,
             Err(_) => "timed out".to_owned(),
         };
-        self.log.push(format!(
-            "{handed_ns} control {command} answered at {now}: {answer}"
-        ));
+        let after_ms = (now - handed_ns) / 1_000_000;
+        self.log.line(
+            now,
+            format!("control {command} answered after {after_ms}ms: {answer}"),
+        );
         self.in_flight = None;
     }
 
@@ -345,7 +379,7 @@ impl Operator {
                 Ok(parsed) => parsed,
                 Err(error) => {
                     self.log
-                        .push(format!("{now} control {command} refused: {error}"));
+                        .line(now, format!("control {command} refused: {error}"));
                     continue;
                 }
             };
@@ -359,7 +393,7 @@ impl Operator {
                 .is_err()
             {
                 self.log
-                    .push(format!("{now} control {command} refused: queue full"));
+                    .line(now, format!("control {command} refused: queue full"));
                 continue;
             }
             self.in_flight = Some((now, command, response_rx));
@@ -375,16 +409,14 @@ impl Operator {
         now: u64,
         resume: Option<(u64, serde_json::Value)>,
     ) {
-        if let Some((handed_ns, command, _)) = self.in_flight.take() {
-            self.log.push(format!(
-                "{handed_ns} control {command} lost: the process died"
-            ));
+        if let Some((_, command, _)) = self.in_flight.take() {
+            self.log
+                .line(now, format!("control {command} lost: the process died"));
         }
         while self.waiting.front().is_some_and(|(at_ns, _)| *at_ns < now) {
-            let (at_ns, command) = self.waiting.pop_front().expect("a waiting command");
-            self.log.push(format!(
-                "{at_ns} control {command} lost: no process running"
-            ));
+            let (_, command) = self.waiting.pop_front().expect("a waiting command");
+            self.log
+                .line(now, format!("control {command} lost: no process ran"));
         }
         if let Some(resume) = resume {
             let index = self

@@ -21,6 +21,7 @@
 //! a new process numbers its orders from 1 again, and tells each process
 //! only of its own.
 
+use super::log::Log;
 use super::market::{MarketEvent, MarketEventKind};
 use super::plan::{Plan, TRADED, VenuePlan};
 use super::rng::Rng;
@@ -76,12 +77,11 @@ pub(super) struct Venue {
     /// Signed: buys add, sells subtract.
     pub(super) position: f64,
     pub(super) fills: usize,
-    /// Every request and outcome, in order.
-    pub(super) log: Vec<String>,
+    log: Rc<Log>,
 }
 
 impl Venue {
-    pub(super) fn new(plan: &Plan, market: Rc<Vec<MarketEvent>>) -> Self {
+    pub(super) fn new(plan: &Plan, market: Rc<Vec<MarketEvent>>, log: Rc<Log>) -> Self {
         let rng = |name: &str| Rng::new(plan.seed, &format!("venue:{name}"));
         Self {
             traded: TRADED,
@@ -103,7 +103,7 @@ impl Venue {
             sequence: 0,
             position: 0.0,
             fills: 0,
-            log: Vec::new(),
+            log,
         }
     }
 
@@ -169,10 +169,10 @@ impl Venue {
         let mut arrival_ns = now + latency_ns;
         if slow {
             arrival_ns += slow_ns;
-            self.log.push(format!(
-                "{now} slow request lands {}ms late",
-                slow_ns / 1_000_000
-            ));
+            self.log.line(
+                now,
+                format!("venue slow request lands {}ms late", slow_ns / 1_000_000),
+            );
         }
         let named = match &request {
             Request::Submit(submit) => vec![submit.internal_order_id.clone()],
@@ -210,8 +210,10 @@ impl Venue {
     /// Their outcomes go to the process that sent each order, which is dead.
     pub(super) fn startup_cancels(&mut self, orders: &[Key]) -> u64 {
         for (process, id) in orders {
-            self.log
-                .push(format!("{} startup_cancel {process}:{id}", Self::now_ns()));
+            self.log.line(
+                Self::now_ns(),
+                format!("venue startup_cancel {process}:{id}"),
+            );
             self.send(*process, Request::Cancel(id.clone()));
         }
         self.arrivals
@@ -318,9 +320,10 @@ impl Venue {
     ) {
         self.position += signed(side, quantity);
         self.fills += 1;
-        self.log.push(format!(
-            "{at_ns} fill {process}:{id} {side:?} {price} {quantity} {liquidity:?}"
-        ));
+        self.log.line(
+            at_ns,
+            format!("venue fill {process}:{id} {side:?} {price} {quantity} {liquidity:?}"),
+        );
         self.report(
             at_ns,
             *process,
@@ -361,10 +364,13 @@ impl Venue {
     }
 
     fn log_submit(&mut self, at_ns: u64, (process, id): &Key, submit: &SubmitOrderRequest) {
-        self.log.push(format!(
-            "{at_ns} submit {process}:{id} {:?} {} {} post_only={}",
-            submit.side, submit.price, submit.quantity, submit.post_only
-        ));
+        self.log.line(
+            at_ns,
+            format!(
+                "venue submit {process}:{id} {:?} {} {} post_only={}",
+                submit.side, submit.price, submit.quantity, submit.post_only
+            ),
+        );
     }
 
     fn apply_submit(&mut self, at_ns: u64, key: Key, submit: SubmitOrderRequest) {
@@ -381,7 +387,8 @@ impl Venue {
             );
         }
         self.sequence += 1;
-        self.log.push(format!("{at_ns} accepted {process}:{id}"));
+        self.log
+            .line(at_ns, format!("venue accepted {process}:{id}"));
         self.report(
             at_ns,
             process,
@@ -405,7 +412,8 @@ impl Venue {
             );
         }
         if submit.time_in_force == TimeInForce::Ioc {
-            self.log.push(format!("{at_ns} expired {process}:{id}"));
+            self.log
+                .line(at_ns, format!("venue expired {process}:{id}"));
             return self.report(
                 at_ns,
                 process,
@@ -429,12 +437,12 @@ impl Venue {
 
     fn apply_cancel(&mut self, at_ns: u64, key: Key) {
         let (process, id) = key.clone();
-        self.log.push(format!("{at_ns} cancel {process}:{id}"));
+        self.log.line(at_ns, format!("venue cancel {process}:{id}"));
         let resting = self.resting.contains_key(&key);
         let reason = if resting {
             self.resting.remove(&key);
             self.log
-                .push(format!("{at_ns} cancel_accepted {process}:{id}"));
+                .line(at_ns, format!("venue cancel_accepted {process}:{id}"));
             return self.report(
                 at_ns,
                 process,
@@ -449,9 +457,10 @@ impl Venue {
         } else {
             RejectReason::OrderNotLive("order not live".to_owned())
         };
-        self.log.push(format!(
-            "{at_ns} cancel_rejected {process}:{id} reason={reason}"
-        ));
+        self.log.line(
+            at_ns,
+            format!("venue cancel_rejected {process}:{id} reason={reason}"),
+        );
         self.report(
             at_ns,
             process,
@@ -467,9 +476,10 @@ impl Venue {
     fn apply_replace(&mut self, at_ns: u64, process: usize, replace: ReplaceOrderRequest) {
         let replacement = replace.replacement();
         let (parent, child) = (&replacement.parent, &replacement.child);
-        self.log.push(format!(
-            "{at_ns} replace {process}:{parent} with {process}:{child}"
-        ));
+        self.log.line(
+            at_ns,
+            format!("venue replace {process}:{parent} with {process}:{child}"),
+        );
         let parent_key = (process, parent.clone());
         if !self.resting.contains_key(&parent_key) {
             return self.report(at_ns, process, replacement.parent_gone(at_ns, None));
@@ -477,7 +487,7 @@ impl Venue {
         // A fault reverts the whole request: the parent still rests.
         if self.reject_rng.bool(self.plan.reject_rate) {
             self.log
-                .push(format!("{at_ns} replace_rejected {process}:{child}"));
+                .line(at_ns, format!("venue replace_rejected {process}:{child}"));
             for event in replacement.rejected(
                 at_ns,
                 RejectReason::Reverted("transaction reverted".to_owned()),
@@ -503,8 +513,10 @@ impl Venue {
     }
 
     fn reject(&mut self, at_ns: u64, (process, id): &Key, reason: RejectReason) {
-        self.log
-            .push(format!("{at_ns} rejected {process}:{id} reason={reason}"));
+        self.log.line(
+            at_ns,
+            format!("venue rejected {process}:{id} reason={reason}"),
+        );
         self.report(
             at_ns,
             *process,

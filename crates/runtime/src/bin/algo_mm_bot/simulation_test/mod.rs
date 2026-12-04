@@ -27,6 +27,9 @@
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
 //! # in `crates/runtime`, so give an absolute path or one relative to it:
 //! PLAN=plan.json cargo test -p algo-mm-runtime --bin algo_mm_bot simulation_test -- --ignored --nocapture
+//! # Print the simulator's log, each line stamped with simulated seconds,
+//! # between the bot's own lines:
+//! SIM_LOG=1 SEED=0x2a cargo test -p algo-mm-runtime --bin algo_mm_bot simulation_test -- --ignored --nocapture
 //! # Also run it a second time and check both runs agree:
 //! CHECK_DETERMINISM=1 SEED=0x2a cargo test -p algo-mm-runtime --bin algo_mm_bot simulation_test -- --ignored
 //! ```
@@ -38,6 +41,7 @@
 use super::*;
 
 mod feed;
+mod log;
 mod market;
 mod plan;
 mod rng;
@@ -51,10 +55,13 @@ use plan::{Plan, REFERENCE, TICK_SIZE, TRADED};
 #[ignore = "run with SEED, SEEDS or PLAN and --ignored"]
 fn simulation_test() {
     let determinism = env::var_os("CHECK_DETERMINISM").is_some();
+    let print = env::var_os("SIM_LOG").is_some();
     match (env::var("SEED"), env::var("SEEDS"), env::var("PLAN")) {
-        (Ok(seed), Err(_), Err(_)) => run_plan(&Plan::from_seed(parse_seed(&seed)), determinism),
-        (Err(_), Ok(seeds), Err(_)) => sweep(&seeds, determinism),
-        (Err(_), Err(_), Ok(path)) => run_plan(&load_plan(Path::new(&path)), determinism),
+        (Ok(seed), Err(_), Err(_)) => {
+            run_plan(&Plan::from_seed(parse_seed(&seed)), determinism, print)
+        }
+        (Err(_), Ok(seeds), Err(_)) => sweep(&seeds, determinism, print),
+        (Err(_), Err(_), Ok(path)) => run_plan(&load_plan(Path::new(&path)), determinism, print),
         _ => panic!(
             "set exactly one of SEED (a seed, decimal or 0x hex), SEEDS (a range, such as \
              1..1000) or PLAN (a plan file)"
@@ -62,10 +69,10 @@ fn simulation_test() {
     }
 }
 
-fn run_plan(plan: &Plan, determinism: bool) {
-    if let Err(problems) = check(plan, determinism) {
+fn run_plan(plan: &Plan, determinism: bool, print: bool) {
+    if let Err(problems) = check(plan, determinism, print) {
         panic!(
-            "SEED={:#x} failed: {problems}\nplan:\n{}",
+            "SEED={:#x} failed: {problems}\nSIM_LOG=1 prints the simulator's log.\nplan:\n{}",
             plan.seed,
             serde_json::to_string_pretty(plan).expect("a plan serializes")
         );
@@ -74,7 +81,7 @@ fn run_plan(plan: &Plan, determinism: bool) {
 
 /// Every seed in `seeds`, `START..END`. A run that panics fails like any
 /// other, and the sweep goes on.
-fn sweep(seeds: &str, determinism: bool) {
+fn sweep(seeds: &str, determinism: bool, print: bool) {
     let (start, end) = seeds
         .split_once("..")
         .map(|(start, end)| (parse_seed(start), parse_seed(end)))
@@ -82,11 +89,10 @@ fn sweep(seeds: &str, determinism: bool) {
     let mut failed = Vec::new();
     for seed in start..end {
         let plan = Plan::from_seed(seed);
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&plan, determinism)))
-                .unwrap_or_else(|payload| {
-                    Err(format!("panicked: {}", panic_message(payload.as_ref())))
-                });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            check(&plan, determinism, print)
+        }))
+        .unwrap_or_else(|payload| Err(format!("panicked: {}", panic_message(payload.as_ref()))));
         if let Err(problems) = result {
             println!("SEED={seed:#x} failed: {problems}");
             failed.push(format!("{seed:#x}"));
@@ -116,11 +122,11 @@ fn parse_seed(text: &str) -> u64 {
 }
 
 /// Run `plan` and check it against the venue; with `determinism`, run it
-/// again and check both runs agree.
-fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
+/// again and check both runs agree. With `print`, print the first run's log.
+fn check(plan: &Plan, determinism: bool, print: bool) -> Result<(), String> {
     let config = runtime_config(plan);
     let started = std::time::Instant::now();
-    let run = world::run(plan, &config);
+    let run = world::run(plan, &config, print);
     println!(
         "SEED={:#x} position={} crashes={} fills={} simulated={:.1}s wall={:.2}s",
         plan.seed,
@@ -142,14 +148,14 @@ fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
         problems.push(format!("{} orders rest after shutdown", run.resting));
     }
     if determinism {
-        let again = world::run(plan, &config);
-        if let Some(line) = (0..run.record.len().max(again.record.len()))
-            .find(|line| run.record.get(*line) != again.record.get(*line))
+        let again = world::run(plan, &config, false);
+        if let Some(line) = (0..run.log.len().max(again.log.len()))
+            .find(|line| run.log.get(*line) != again.log.get(*line))
         {
             problems.push(format!(
-                "nondeterministic: the runs differ first at record line {line}: {:?} vs {:?}",
-                run.record.get(line),
-                again.record.get(line)
+                "nondeterministic: the runs differ first at log line {line}: {:?} vs {:?}",
+                run.log.get(line),
+                again.log.get(line)
             ));
         }
     }
