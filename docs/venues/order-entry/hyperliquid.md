@@ -16,8 +16,15 @@
   Every order and cancel counts, batched or not. Startup logs how much is
   spent. A quoter that requotes far more than it trades will run out.
 - **No local pacing.** Requests over Hyperliquid's limits come back as
-  rejections that count toward the reject policies. A `modify` Quoter spends
-  one action per reprice where `cancel_and_submit` spends two.
+  `rate_limited` rejections, which back the strategy off the venue: submits
+  muted, or cancels delayed, for growing waits, then `Stopped` mode; see
+  [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
+  That covers the address budget ("Too many cumulative requests sent") and
+  the congestion limit: while Hyperliquid's L1 is congested, an account may
+  use only its previous day's maker share of block space ("L1 is congested.
+  Rate limited based on master account maker share."), which a burst of
+  reprices in a fast market can hit. A `modify` Quoter spends one action per
+  reprice where `cancel_and_submit` spends two.
 - **Orders under 10 USDC, or off the tick, fail fast** and count as local
   checks: three in a row stop the strategy.
 - **A lost connection is recovered; anything that may leave the position
@@ -165,7 +172,10 @@ Shutdown:
   placement landed after the cancel.
 - **Dropping the venue with orders still open** cancels them the same way.
 - **Rate limits**: no local pacing; a request over the address budget or
-  other limits is a rejection counted toward the reject policies.
+  the congestion limit is a `rate_limited` rejection that backs the strategy
+  off the venue, as in the introduction. Hyperliquid has no code for them,
+  so the adapter matches their text (`is_rate_limited`); any other refusal
+  is a `venue_error`, counted toward the reject policies.
 - **A signature that would reuse an earlier one's `r`** is never sent and
   stops the venue; see [Nonces](#nonces).
 

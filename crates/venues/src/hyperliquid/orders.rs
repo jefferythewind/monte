@@ -87,6 +87,21 @@ const MODIFY_TARGET_GONE: &str = "Cannot modify canceled or filled order";
 /// but whose new order it refused; the reason follows.
 const MODIFY_PLACEMENT_FAILED: &str = "Error placing new order during modify: ";
 
+/// Whether the venue refused a request over one of its rate limits, so the
+/// strategy's rate-limit backoff, not a reject policy, handles it:
+///
+/// - While its L1 is congested, an address may use only its previous day's
+///   maker share of block space: "L1 is congested. Rate limited based on
+///   master account maker share." (seen live).
+/// - An address's cumulative request budget, one request per USDC traded:
+///   "Too many cumulative requests sent ..." (from the venue's API; not yet
+///   seen live).
+///
+/// See [rate limits](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/rate-limits-and-user-limits).
+pub(crate) fn is_rate_limited(reason: &str) -> bool {
+    reason.contains("Rate limited") || reason.starts_with("Too many cumulative requests")
+}
+
 pub(crate) type Cloid = u128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -716,8 +731,10 @@ impl HyperliquidOrders {
             RejectReason::InvalidPrice(text)
         } else if reason.starts_with(BELOW_MINIMUM_VALUE) || reason == "minTradeNtlRejected" {
             RejectReason::BelowMinimumValue(text)
+        } else if is_rate_limited(reason) {
+            RejectReason::RateLimited(text)
         } else {
-            // Insufficient margin, a rate limit, or any other refusal.
+            // Insufficient margin, or any other refusal.
             RejectReason::VenueError(text)
         };
         events.push(at.event(OrderEvent::Rejected {

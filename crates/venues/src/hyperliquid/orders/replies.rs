@@ -3,7 +3,7 @@
 
 use super::{
     Batch, CancelState, Cloid, EndKind, Ending, HyperliquidOrders, IOC_MISSED, ORDER_GONE, fatal,
-    text,
+    is_rate_limited, text,
 };
 use crate::worker::{Stamp, VenueEvent};
 use algo_mm_core::Timestamp;
@@ -179,7 +179,11 @@ impl HyperliquidOrders {
         events.push(VenueEvent::local(OrderEvent::CancelRejected {
             timestamp: now,
             internal_order_id: order.internal_order_id.clone(),
-            reason: RejectReason::VenueError(format!("Hyperliquid: {reason}")),
+            reason: if is_rate_limited(&reason) {
+                RejectReason::RateLimited(format!("Hyperliquid: {reason}"))
+            } else {
+                RejectReason::VenueError(format!("Hyperliquid: {reason}"))
+            },
             transaction_hash: None,
         }));
     }

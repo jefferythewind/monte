@@ -387,7 +387,7 @@ fn replaces_are_refused_or_rolled_back_when_they_cannot_apply() {
     let events = events(&mut orders, refused);
     assert_eq!(events[0], rolled_back("o1"));
     assert!(
-        matches!(&events[1], OrderEvent::Rejected { internal_order_id, reason: RejectReason::VenueError(_), .. } if internal_order_id.as_str() == "o2")
+        matches!(&events[1], OrderEvent::Rejected { internal_order_id, reason: RejectReason::RateLimited(_), .. } if internal_order_id.as_str() == "o2")
     );
 }
 
@@ -889,6 +889,71 @@ fn an_error_for_the_whole_batch_rejects_every_order_in_it() {
     assert!(matches!(
         events(&mut orders, error).as_slice(),
         [OrderEvent::Rejected { reason, .. }] if reason == "Hyperliquid: rate limited"
+    ));
+}
+
+/// The venue's rate limits are `RateLimited`, so the strategy backs off the
+/// venue rather than counting them toward a reject policy and stopping:
+/// placements, modifies, and cancels alike.
+#[test]
+fn rate_limit_refusals_are_rate_limited() {
+    const CONGESTED: &str = "L1 is congested. Rate limited based on master account maker share.";
+    let mut orders = orders();
+    for id in ["o1", "o2"] {
+        orders
+            .submit(&submit(id, Side::Buy, 60_000.0, 0.001), NOW)
+            .unwrap();
+    }
+    let post = posts(&mut orders).remove(0);
+    let failed = json!({"channel": "post", "data": {"id": post["id"], "response": {
+        "type": "action", "payload": {"status": "err", "response": CONGESTED},
+    }}});
+    let refused = events(&mut orders, failed);
+    assert_eq!(refused.len(), 2);
+    assert!(refused.iter().all(|event| matches!(
+        event,
+        OrderEvent::Rejected { reason: RejectReason::RateLimited(text), .. }
+            if text == &format!("Hyperliquid: {CONGESTED}")
+    )));
+
+    orders
+        .submit(&submit("o3", Side::Buy, 60_000.0, 0.001), NOW)
+        .unwrap();
+    let post = posts(&mut orders).remove(0);
+    let budget = "Too many cumulative requests sent (10001 > 10000) for cumulative volume \
+                  traded $0.00. Place taker orders to free up 1 request per USDC traded.";
+    assert!(matches!(
+        events(&mut orders, reply(&post, json!([{"error": budget}]))).as_slice(),
+        [OrderEvent::Rejected {
+            reason: RejectReason::RateLimited(_),
+            ..
+        }]
+    ));
+
+    // A modify refused whole: the old order stays, the new one is refused.
+    resting(&mut orders, "o5", 0.003, 80);
+    orders.replace(&replace("o5", "o6", 60_100.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    assert_eq!(
+        events(&mut orders, modify_error(&post, CONGESTED)),
+        vec![
+            rolled_back("o5"),
+            rejected(
+                "o6",
+                RejectReason::RateLimited(format!("Hyperliquid: {CONGESTED}"))
+            ),
+        ]
+    );
+
+    resting(&mut orders, "o4", 0.003, 79);
+    orders.cancel(&cancel("o4", Side::Buy));
+    let post = posts(&mut orders).remove(0);
+    assert!(matches!(
+        events(&mut orders, reply(&post, json!([{"error": CONGESTED}]))).as_slice(),
+        [OrderEvent::CancelRejected {
+            reason: RejectReason::RateLimited(_),
+            ..
+        }]
     ));
 }
 
