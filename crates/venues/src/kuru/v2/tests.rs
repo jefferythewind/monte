@@ -2485,6 +2485,7 @@ fn a_relay_transaction_without_a_receipt_whose_intent_never_ran_is_rejected() {
 
     assert_eq!(track.tx_hash, "");
     assert_eq!(track.intent, None);
+    assert!(!track.ran_here);
     assert_eq!(
         track.never_ran.as_deref(),
         Some(relay_send::NO_RECEIPT_REASON)
@@ -2512,6 +2513,7 @@ fn a_relay_transaction_without_a_receipt_whose_intent_ran_is_polled_where_it_ran
         .unwrap();
 
         assert_eq!(&track.tx_hash, ran);
+        assert!(track.ran_here);
         assert_eq!(
             track.intent.map(|intent| intent.header.nonce),
             Some(LOST_LAST_NONCE + 1)
@@ -2539,4 +2541,75 @@ fn a_relay_transaction_without_a_receipt_the_chain_cannot_settle_is_fatal() {
     assert!(error.contains(&named), "{error}");
     assert!(error.contains("has no receipt"), "{error}");
     assert!(error.contains("could not tell whether it ran"), "{error}");
+}
+
+/// The chain showed the intent run in the transaction Relay named, yet the
+/// poller still reads no receipt for it: a fatal, rather than settling from
+/// the chain again and polling the same transaction forever.
+#[test]
+fn a_relay_transaction_the_chain_ran_whose_receipt_cannot_be_read_is_fatal() {
+    use super::super::{KuruAsyncSendCommand, Settled};
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use std::sync::mpsc;
+
+    let named = format!("0x{}", "e5".repeat(32));
+    let (relay_url, relay_server) = mock_relay(vec![broadcast(&named)]);
+    let (rpc_url, rpc_server) = mock_rpc(vec![
+        finalized_past_deadline(),
+        ("eth_call", last_seen_nonce(LOST_LAST_NONCE + 1)),
+        (
+            "eth_getLogs",
+            serde_json::json!({"result": [logged_in(&named)]}),
+        ),
+    ]);
+    let relay = Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+        .with_deadline(Duration::ZERO)
+        .with_rpc(rpc_url);
+    let context = context(&[]);
+    let request = packed_transaction(
+        &params(&context),
+        &context,
+        &[],
+        &[limit("quote", Side::Buy, 0.0206, 1000.0)],
+        &mut Vec::new(),
+    )
+    .unwrap()
+    .unwrap();
+    let (command_tx, command_rx) = mpsc::channel();
+    let (submitted_tx, submitted_rx) = mpsc::channel();
+    let (fatal_tx, fatal_rx) = algo_mm_execution::live_wake::channel();
+    let pool = relay_send::spawn(vec![relay], command_rx, submitted_tx, fatal_tx);
+    command_tx
+        .send(KuruAsyncSendCommand::Send(Box::new(request)))
+        .unwrap();
+    let wait = Duration::from_secs(10);
+
+    // No receipt by the deadline: the chain shows the intent ran in the
+    // named transaction, so the worker polls it again.
+    let first = submitted_rx.recv_timeout(wait).unwrap();
+    assert_eq!(first.tx_hash, named);
+    first.settled.send(Settled::NoReceipt {
+        tx_hash: named.clone(),
+        detail: "no receipt".to_owned(),
+    });
+    let again = submitted_rx.recv_timeout(wait).unwrap();
+    assert_eq!(again.tx_hash, named);
+    assert!(fatal_rx.try_recv().is_err());
+
+    // Still no receipt: fatal, with why the poll failed.
+    again.settled.send(Settled::NoReceipt {
+        tx_hash: named.clone(),
+        detail: "malformed receipt".to_owned(),
+    });
+    let error = fatal_rx.recv_timeout(wait).unwrap().to_string();
+    assert!(error.contains(&named), "{error}");
+    assert!(error.contains("receipt cannot be read"), "{error}");
+    assert!(error.contains("malformed receipt"), "{error}");
+    assert!(submitted_rx.try_recv().is_err());
+
+    command_tx.send(KuruAsyncSendCommand::Shutdown).unwrap();
+    pool.join().unwrap();
+    relay_server.join().unwrap();
+    rpc_server.join().unwrap();
 }

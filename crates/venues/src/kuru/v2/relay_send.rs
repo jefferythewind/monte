@@ -265,6 +265,20 @@ pub(super) struct Track {
     /// Checked against the receipt.
     pub(super) intent: Option<SentIntent>,
     pub(super) never_ran: Option<String>,
+    /// The chain showed `intent` run in `tx_hash`, from a finalized block,
+    /// so its receipt exists. If the poller still cannot read it, that is a
+    /// fatal: settling again would find the same transaction and poll it
+    /// forever.
+    pub(super) ran_here: bool,
+}
+
+/// The fatal for an intent the chain showed run in `tx_hash`, whose receipt
+/// the poller still could not read (`detail`).
+fn unreadable_receipt(nonce: u64, tx_hash: &str, detail: &str) -> KuruClientError {
+    KuruClientError::new(format!(
+        "KURU2 Relay intent nonce {nonce} ran in {tx_hash}, but its receipt cannot be read: \
+         {detail}"
+    ))
 }
 
 /// An intent answered as failed from `named`'s receipt, which does not show
@@ -418,6 +432,7 @@ impl Kuru2Relay {
             tx_hash,
             intent: Some(intent.clone()),
             never_ran: None,
+            ran_here: true,
         };
         match (
             resolve_lost_intent(&self.rpc, &intent.wallet, &intent.header),
@@ -442,6 +457,7 @@ impl Kuru2Relay {
                     tx_hash: String::new(),
                     intent: None,
                     never_ran: Some(NO_RECEIPT_REASON.to_owned()),
+                    ran_here: false,
                 })
             }
             (Ok(LostIntent::NeverRan), Unanswered::NotRun) => Err(fatal(
@@ -558,11 +574,13 @@ fn run_worker(
                 tx_hash,
                 intent: sent_intent,
                 never_ran: None,
+                ran_here: false,
             },
             Sent::NeverRan => Track {
                 tx_hash: String::new(),
                 intent: None,
                 never_ran: Some(NEVER_RAN_REASON.to_owned()),
+                ran_here: false,
             },
         };
         let mut timed = false;
@@ -588,14 +606,24 @@ fn run_worker(
             }
             timed = true;
             // One in flight per key: wait until the poller has answered the
-            // call or given up on it (and reported a fatal), or until the
-            // chain has settled a receipt that did not show the intent run.
+            // call, or until the chain has settled a transaction that did not
+            // show the intent run or had no receipt.
             let (settled, Some(intent)) = (settled_rx.recv(), &track.intent) else {
                 break;
             };
             let (tx_hash, why) = match settled {
                 Ok(Settled::NotRun { tx_hash }) => (tx_hash, Unanswered::NotRun),
-                Ok(Settled::NoReceipt { tx_hash }) => (tx_hash, Unanswered::NoReceipt),
+                Ok(Settled::NoReceipt { tx_hash, detail }) => {
+                    if track.ran_here {
+                        let _ = fatal_tx.send(unreadable_receipt(
+                            intent.header.nonce,
+                            &tx_hash,
+                            &detail,
+                        ));
+                        break;
+                    }
+                    (tx_hash, Unanswered::NoReceipt)
+                }
                 Ok(Settled::FailedUnverified { tx_hash }) => {
                     let _ = verify_tx.send(Unverified {
                         intent: intent.clone(),

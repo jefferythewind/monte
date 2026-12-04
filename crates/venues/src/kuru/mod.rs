@@ -779,8 +779,9 @@ enum Settled {
     NotRun { tx_hash: String },
     /// `tx_hash`, which Relay named, had no receipt by its deadline: Relay
     /// may have broadcast it and seen it dropped or replaced. The Relay
-    /// worker settles the call from the chain.
-    NoReceipt { tx_hash: String },
+    /// worker settles the call from the chain. `detail` says why the last
+    /// poll found no receipt.
+    NoReceipt { tx_hash: String, detail: String },
 }
 
 impl SettleSignal {
@@ -1250,14 +1251,15 @@ fn retry_or_expire(
         pending_hashes.push_back(tx_hash);
         return;
     }
+    let detail = error.map_or_else(|| "no receipt".to_owned(), |error| error.to_string());
     if let Some(intent) = &pending.intent {
         eprintln!(
-            "KURU2 Relay transaction {tx_hash} has no receipt after {KURU_RECEIPT_POLL_TIMEOUT:?}; \
-             settling intent nonce {} from the chain",
+            "KURU2 Relay transaction {tx_hash} has no receipt after {KURU_RECEIPT_POLL_TIMEOUT:?} \
+             ({detail}); settling intent nonce {} from the chain",
             intent.header.nonce
         );
         if let Some(pending) = pending_by_hash.remove(&tx_hash) {
-            pending.settled.send(Settled::NoReceipt { tx_hash });
+            pending.settled.send(Settled::NoReceipt { tx_hash, detail });
         }
         return;
     }
@@ -1268,7 +1270,6 @@ fn retry_or_expire(
             pending.pending.internal_order_id.to_string()
         })
         .unwrap_or_else(|| "unknown order".to_owned());
-    let detail = error.map_or_else(|| "no receipt".to_owned(), |error| error.to_string());
     let _ = fatal_tx.send(KuruClientError::new(format!(
         "Kuru transaction {tx_hash} for {internal_order_id} unconfirmed after \
          {KURU_RECEIPT_POLL_TIMEOUT:?}: {detail}"
@@ -2341,7 +2342,8 @@ mod tests {
         assert_eq!(
             settled_rx.try_recv().unwrap(),
             Settled::NoReceipt {
-                tx_hash: "0xaa".to_owned()
+                tx_hash: "0xaa".to_owned(),
+                detail: "no receipt".to_owned(),
             }
         );
     }
