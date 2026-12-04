@@ -197,11 +197,14 @@ fn runtime_config(plan: &Plan) -> RuntimeConfig {
             }],
             "feeds": [{"instrument": traded}, {"instrument": REFERENCE}],
             "pnl_mark_signal": "Midpoint:fair",
-            // Out of reach, so drawdown never stops the strategy unless an
-            // operator lowers them.
+            // Drawdown limits out of reach, so drawdown never stops the
+            // strategy unless an operator lowers them. A short resume delay:
+            // with the 10 s default, the pause at startup and after each
+            // feed fault outlasts many plans, so they never quote.
             "pnl_monitor_params": {
                 "drawdown_reduce": 1e12,
-                "drawdown_shutdown": 1e12
+                "drawdown_shutdown": 1e12,
+                "pnl_mark_resume_delay_seconds": 0.5
             }
         }
     });
