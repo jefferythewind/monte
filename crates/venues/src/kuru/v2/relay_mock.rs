@@ -25,6 +25,8 @@ pub(crate) struct Received {
     pub upgrade: Option<String>,
     /// Which socket a message came on, counting from 0 in order of opening.
     pub socket: Option<usize>,
+    /// When that socket finished its upgrade handshake, for a socket message.
+    pub socket_opened_at: Option<Instant>,
     pub body: Value,
 }
 
@@ -43,6 +45,7 @@ pub(crate) type Step = (&'static str, u16, Value);
 struct Open {
     ws: WebSocket<TcpStream>,
     index: usize,
+    opened_at: Instant,
     upgrade: String,
     authorization: Option<String>,
 }
@@ -89,6 +92,7 @@ pub(crate) fn mock_relay(script: Vec<Step>) -> (String, JoinHandle<Vec<Received>
                         authorization,
                         upgrade: None,
                         socket: None,
+                        socket_opened_at: None,
                         body: Value::Null,
                     });
                 }
@@ -118,6 +122,7 @@ pub(crate) fn mock_relay(script: Vec<Step>) -> (String, JoinHandle<Vec<Received>
                         authorization: open.authorization.clone(),
                         upgrade: Some(open.upgrade.clone()),
                         socket: Some(index),
+                        socket_opened_at: Some(open.opened_at),
                         body: message.clone(),
                     });
                     let frames = match reply {
@@ -146,6 +151,7 @@ pub(crate) fn mock_relay(script: Vec<Step>) -> (String, JoinHandle<Vec<Received>
                         authorization,
                         upgrade: None,
                         socket: None,
+                        socket_opened_at: None,
                         body: serde_json::from_slice(&body).unwrap(),
                     });
                     let body = reply_text(&reply);
@@ -233,6 +239,7 @@ fn upgrade(stream: TcpStream, index: usize) -> Open {
     Open {
         ws,
         index,
+        opened_at: Instant::now(),
         upgrade,
         authorization,
     }

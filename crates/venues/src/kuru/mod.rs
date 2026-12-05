@@ -678,7 +678,12 @@ pub struct KuruTransactionReceipt {
 }
 
 const KURU_ASYNC_COMMAND_QUEUE_CAPACITY: usize = 4096;
-const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Poll newly tracked transactions faster during the initial confirmation
+/// window, then fall back to `KURU_ASYNC_RECEIPT_POLL_INTERVAL` so slow or
+/// stuck hashes do not multiply RPC traffic.
+const KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL: Duration = Duration::from_millis(15);
+const KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW: Duration = Duration::from_millis(300);
 /// How long a transaction may sit unconfirmed before the poller gives up on it.
 /// A send that never lands must surface: without this the poller would retry it
 /// forever while `check_health` stayed green.
@@ -732,6 +737,10 @@ struct PendingSubmittedKuruTransaction {
     pending: PendingKuruTransaction,
     action_timing: ActionLifecycleTimestamps,
     action_timing_sent: bool,
+    /// When polling started for this transaction, for the fast-poll window.
+    tracked_at: Instant,
+    /// Whether an RPC error polling this receipt has already been logged.
+    logged_poll_error: bool,
     /// When to stop polling and report the transaction as unconfirmed.
     poll_deadline: Instant,
     /// Past this, it is reported however things stand.
@@ -749,6 +758,8 @@ impl PendingSubmittedKuruTransaction {
             pending: submitted.pending,
             action_timing: submitted.action_timing,
             action_timing_sent: submitted.timed,
+            tracked_at: now,
+            logged_poll_error: false,
             poll_deadline: now + KURU_RECEIPT_POLL_TIMEOUT,
             last_deadline: now + KURU_RECEIPT_POLL_TIMEOUT + KURU_RECEIPT_UNUSED_NONCE_TIMEOUT,
             nonce: submitted.nonce,
@@ -1193,7 +1204,12 @@ fn run_kuru_receipt_worker(
                     &fatal_tx,
                 ),
                 Err(error) => {
-                    eprintln!("failed to poll Kuru receipt for {tx_hash}: {error}");
+                    if let Some(pending) = pending_by_hash.get_mut(&tx_hash)
+                        && !pending.logged_poll_error
+                    {
+                        pending.logged_poll_error = true;
+                        eprintln!("failed to poll Kuru receipt for {tx_hash}: {error}");
+                    }
                     retry_or_expire(
                         tx_hash,
                         Some(error),
@@ -1206,7 +1222,26 @@ fn run_kuru_receipt_worker(
             }
         }
 
-        thread::sleep(KURU_ASYNC_RECEIPT_POLL_INTERVAL);
+        if !pending_hashes.is_empty() {
+            thread::sleep(receipt_poll_sleep_interval(
+                &pending_by_hash,
+                Instant::now(),
+            ));
+        }
+    }
+}
+
+fn receipt_poll_sleep_interval(
+    pending_by_hash: &BTreeMap<String, PendingSubmittedKuruTransaction>,
+    now: Instant,
+) -> Duration {
+    let has_fresh_pending = pending_by_hash.values().any(|pending| {
+        now.saturating_duration_since(pending.tracked_at) < KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW
+    });
+    if has_fresh_pending {
+        KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
+    } else {
+        KURU_ASYNC_RECEIPT_POLL_INTERVAL
     }
 }
 
@@ -2166,6 +2201,8 @@ mod tests {
             },
             action_timing: ActionLifecycleTimestamps::default(),
             action_timing_sent: false,
+            tracked_at: Instant::now(),
+            logged_poll_error: false,
             poll_deadline: deadline,
             last_deadline: deadline,
             nonce: None,
@@ -2872,5 +2909,62 @@ mod tests {
         // Had the first receipt looked its block up, the script would be off
         // by one call and the server would have failed its method check.
         assert_eq!(server.join().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn receipt_poll_interval_slows_after_fast_window() {
+        let now = Instant::now();
+        let make_pending = |tracked_at: Instant| PendingSubmittedKuruTransaction {
+            pending: PendingKuruTransaction {
+                internal_order_id: InternalOrderId::from("o1"),
+                action: KuruOnchainAction::SubmitLimit,
+                side: Some(Side::Buy),
+                batch: Vec::new(),
+                kuru2: None,
+            },
+            action_timing: ActionLifecycleTimestamps::default(),
+            action_timing_sent: false,
+            tracked_at,
+            logged_poll_error: false,
+            poll_deadline: tracked_at + KURU_RECEIPT_POLL_TIMEOUT,
+            last_deadline: tracked_at
+                + KURU_RECEIPT_POLL_TIMEOUT
+                + KURU_RECEIPT_UNUSED_NONCE_TIMEOUT,
+            nonce: None,
+            gas_limit: 0,
+            settled: SettleSignal::default(),
+            intent: None,
+        };
+
+        let mut pending = BTreeMap::new();
+        pending.insert("0x1".to_owned(), make_pending(now));
+        assert_eq!(
+            receipt_poll_sleep_interval(&pending, now),
+            KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
+        );
+        assert_eq!(
+            receipt_poll_sleep_interval(
+                &pending,
+                now + KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW - Duration::from_millis(1)
+            ),
+            KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
+        );
+        assert_eq!(
+            receipt_poll_sleep_interval(&pending, now + KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW),
+            KURU_ASYNC_RECEIPT_POLL_INTERVAL
+        );
+
+        // A freshly tracked second hash brings the loop back to the fast interval.
+        pending.insert(
+            "0x2".to_owned(),
+            make_pending(now + KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW),
+        );
+        assert_eq!(
+            receipt_poll_sleep_interval(
+                &pending,
+                now + KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW + Duration::from_millis(10)
+            ),
+            KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
+        );
     }
 }
