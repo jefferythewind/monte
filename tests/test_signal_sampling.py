@@ -1329,10 +1329,11 @@ output_path.write_text("timestamp,value\\n1,2\\n")
 
             self.assert_matches_fixture(output_path.read_text(), fixture_stem)
             # The receive time of the L2Update whose exchange time is
-            # 1782225377212742000, 103ms earlier. Live and replay both stamp
+            # 1782225376789117000, 74ms earlier. Live and replay both stamp
             # off-chain packets with receive time, so a timestamp seen on the
             # live stream has to appear in the sample table.
-            self.assertIn("1782225377316172000", output_path.read_text())
+            self.assertIn("1782225376863303000", output_path.read_text())
+            self.assertNotIn("1782225376789117000", output_path.read_text())
 
     def test_coinbase_monusd_bbo_csv_signal_sampling_uses_rust_engine(self) -> None:
         instrument = "COINBASE.MONUSD"

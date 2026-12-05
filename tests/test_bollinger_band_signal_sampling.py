@@ -1,4 +1,4 @@
-"""Sample `BollingerBand` on real Binance MON/USDT perpetual data.
+"""Sample `BollingerBand` on synthetic Binance MON/USDT perpetual data.
 
 The bands are the textbook setup on one-second bars: the midpoint sampled by
 `TimeClock(1)`, `length=20`, `num_std=2`. The input is the midpoint in ticks

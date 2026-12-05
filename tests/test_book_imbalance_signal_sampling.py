@@ -1,6 +1,6 @@
 """Sample top-of-book imbalance, microprice, and trade flow imbalance.
 
-Runs on real Binance MON/USDT perpetual data. `TopOfBookImbalanceFitSignal`
+Runs on synthetic Binance MON/USDT perpetual data. `TopOfBookImbalanceFitSignal`
 and `MicropriceFitSignal` read the best level; `TradeFlowImbalanceFitSignal`
 averages trade side weighted by quantity, bias-corrected, with a half-life of
 50,000 MON of traded volume. Prices print in ticks of 0.00001, since sample tables print six

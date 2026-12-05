@@ -96,7 +96,7 @@ fn simple_strategy_replays_coinbase_valuation_and_kuru_orders() -> Result<()> {
     );
     assert_eq!(
         submitted_prices.iter().take(2).copied().collect::<Vec<_>>(),
-        vec![(Side::Buy, 0.021015), (Side::Sell, 0.021025)]
+        vec![(Side::Buy, 0.021016), (Side::Sell, 0.021026)]
     );
     Ok(())
 }

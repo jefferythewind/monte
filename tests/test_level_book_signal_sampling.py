@@ -57,9 +57,9 @@ CASES = [
         '2026-06-04T18:00:00 GMT', '2026-06-04T18:30:00 GMT', '2026-06-04T18:31:00 GMT',
     ),
     (
-        'coinbase_monusd_level_book_2026-06-28_150000_150500',
+        'coinbase_monusd_level_book_2026-06-28_150000_150600',
         'COINBASE.MONUSD',
-        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:05:00 GMT',
+        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:06:00 GMT',
     ),
     # The recorder verifies every book message against Kraken's checksum and
     # images its book every minute. With no warmup, replay seeds from the

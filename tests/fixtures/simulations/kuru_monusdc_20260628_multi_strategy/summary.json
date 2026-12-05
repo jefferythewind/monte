@@ -1,114 +1,114 @@
 {
   "strategies": {
     "edge_3": {
-      "closed_usd": 1896.0532816657783,
+      "closed_usd": 2063.694168602,
       "instr_stats": {
         "KURU1.MONUSDC": {
-          "aggr_volume": 56606.0,
+          "aggr_volume": 109719.0,
           "ending_mark_price": 0.018821,
-          "ending_position": -100891.178817,
+          "ending_position": -109719.0,
           "max_position": 0.0,
-          "min_position": -100891.178817,
-          "num_cancel_attempts": 101,
+          "min_position": -109719.0,
+          "num_cancel_attempts": 189,
           "num_cancel_rejects": 0,
-          "num_cancel_successes": 100,
-          "num_fills": 13,
-          "num_submit_attempts": 112,
+          "num_cancel_successes": 189,
+          "num_fills": 12,
+          "num_submit_attempts": 199,
           "num_submit_rejects": 0,
-          "num_submit_successes": 111,
-          "pass_volume": 44285.17881700001,
-          "volume": 100891.178817
+          "num_submit_successes": 199,
+          "pass_volume": 0.0,
+          "volume": 109719.0
         }
       },
-      "pnl": -2.8195948489790226
+      "pnl": -1.3271303980000084
     },
     "edge_3_clone": {
-      "closed_usd": 1896.0532816657783,
+      "closed_usd": 2063.694168602,
       "instr_stats": {
         "KURU1.MONUSDC": {
-          "aggr_volume": 56606.0,
+          "aggr_volume": 109719.0,
           "ending_mark_price": 0.018821,
-          "ending_position": -100891.178817,
+          "ending_position": -109719.0,
           "max_position": 0.0,
-          "min_position": -100891.178817,
-          "num_cancel_attempts": 101,
+          "min_position": -109719.0,
+          "num_cancel_attempts": 189,
           "num_cancel_rejects": 0,
-          "num_cancel_successes": 100,
-          "num_fills": 13,
-          "num_submit_attempts": 112,
+          "num_cancel_successes": 189,
+          "num_fills": 12,
+          "num_submit_attempts": 199,
           "num_submit_rejects": 0,
-          "num_submit_successes": 111,
-          "pass_volume": 44285.17881700001,
-          "volume": 100891.178817
+          "num_submit_successes": 199,
+          "pass_volume": 0.0,
+          "volume": 109719.0
         }
       },
-      "pnl": -2.8195948489790226
+      "pnl": -1.3271303980000084
     },
     "edge_3_prop_improve_0_2": {
-      "closed_usd": 2020.1572351497787,
+      "closed_usd": 2063.694168602,
       "instr_stats": {
         "KURU1.MONUSDC": {
-          "aggr_volume": 73211.0,
+          "aggr_volume": 109719.0,
           "ending_mark_price": 0.018821,
-          "ending_position": -107496.178817,
+          "ending_position": -109719.0,
           "max_position": 0.0,
-          "min_position": -107496.178817,
-          "num_cancel_attempts": 84,
+          "min_position": -109719.0,
+          "num_cancel_attempts": 143,
           "num_cancel_rejects": 0,
-          "num_cancel_successes": 83,
-          "num_fills": 14,
-          "num_submit_attempts": 95,
+          "num_cancel_successes": 142,
+          "num_fills": 12,
+          "num_submit_attempts": 153,
           "num_submit_rejects": 0,
-          "num_submit_successes": 94,
-          "pass_volume": 34285.17881700001,
-          "volume": 107496.178817
+          "num_submit_successes": 152,
+          "pass_volume": 0.0,
+          "volume": 109719.0
         }
       },
-      "pnl": -3.0283463649784608
+      "pnl": -1.3271303980000084
     },
     "edge_3_submit_then_cancel": {
-      "closed_usd": 1896.0720776657781,
+      "closed_usd": 2063.694168602,
       "instr_stats": {
         "KURU1.MONUSDC": {
-          "aggr_volume": 46606.0,
+          "aggr_volume": 109719.0,
           "ending_mark_price": 0.018821,
-          "ending_position": -100891.178817,
+          "ending_position": -109719.0,
           "max_position": 0.0,
-          "min_position": -100891.178817,
-          "num_cancel_attempts": 101,
+          "min_position": -109719.0,
+          "num_cancel_attempts": 189,
           "num_cancel_rejects": 0,
-          "num_cancel_successes": 100,
-          "num_fills": 13,
-          "num_submit_attempts": 112,
+          "num_cancel_successes": 188,
+          "num_fills": 12,
+          "num_submit_attempts": 199,
           "num_submit_rejects": 0,
-          "num_submit_successes": 111,
-          "pass_volume": 54285.178817,
-          "volume": 100891.178817
+          "num_submit_successes": 199,
+          "pass_volume": 0.0,
+          "volume": 109719.0
         }
       },
-      "pnl": -2.800798848979184
+      "pnl": -1.3271303980000084
     },
     "edge_5": {
-      "closed_usd": 1612.5589261956025,
+      "closed_usd": 1899.3600493566619,
       "instr_stats": {
         "KURU1.MONUSDC": {
-          "aggr_volume": 66577.0,
+          "aggr_volume": 90611.674312,
           "ending_mark_price": 0.018821,
-          "ending_position": -85728.550583,
+          "ending_position": -101017.124541,
           "max_position": 0.0,
-          "min_position": -85728.550583,
-          "num_cancel_attempts": 152,
+          "min_position": -101017.124541,
+          "num_cancel_attempts": 254,
           "num_cancel_rejects": 0,
-          "num_cancel_successes": 150,
+          "num_cancel_successes": 253,
           "num_fills": 12,
-          "num_submit_attempts": 160,
+          "num_submit_attempts": 264,
           "num_submit_rejects": 0,
-          "num_submit_successes": 158,
-          "pass_volume": 19151.550583,
-          "volume": 85728.550583
+          "num_submit_successes": 263,
+          "pass_volume": 10405.450229,
+          "volume": 101017.124541
         }
       },
-      "pnl": -0.9381243270406685
+      "pnl": -1.8832516294992274
     }
   }
 }

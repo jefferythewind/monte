@@ -28,9 +28,9 @@ FIXTURES = Path(__file__).parent / 'fixtures'
 # (fixture stem, instrument, init, start, end)
 CASES = [
     (
-        'coinbase_monusd_bbo_change_lookahead_2026-06-28_150000_150500',
+        'coinbase_monusd_bbo_change_lookahead_2026-06-28_150000_150600',
         'COINBASE.MONUSD',
-        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:05:00 GMT',
+        '2026-06-28T14:45:00 GMT', '2026-06-28T15:00:00 GMT', '2026-06-28T15:06:00 GMT',
     ),
     (
         'kuru_monusdc_bbo_change_lookahead_2026-06-28_150000_152000',

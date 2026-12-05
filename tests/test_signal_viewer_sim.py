@@ -143,14 +143,14 @@ class SignalViewerSimTests(unittest.TestCase):
         rows = simulation_fill_rows(request, limit=2)
 
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["timestamp_ns"], 1_782_658_895_000_000_000)
-        self.assertEqual(rows[0]["timestamp_iso"], "2026-06-28T15:01:35.000000000Z")
+        self.assertEqual(rows[0]["timestamp_ns"], 1_782_658_855_534_970_038)
+        self.assertEqual(rows[0]["timestamp_iso"], "2026-06-28T15:00:55.534970038Z")
         self.assertEqual(rows[0]["response_type"], "fill")
-        self.assertEqual(rows[0]["internal_order_id"], "33")
+        self.assertEqual(rows[0]["internal_order_id"], "30")
         self.assertEqual(rows[0]["fill_id"], "sim-fill-1")
         # A simulated fill has no transaction behind it.
         self.assertEqual(rows[0]["transaction_hash"], "")
-        self.assertEqual(rows[1]["internal_order_id"], "45")
+        self.assertEqual(rows[1]["internal_order_id"], "32")
 
     def test_list_fills_cli_prints_json_and_exits_without_server(self) -> None:
         buffer = StringIO()
@@ -170,7 +170,7 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         payload = json.loads(buffer.getvalue())
         self.assertEqual(len(payload["fills"]), 1)
-        self.assertEqual(payload["fills"][0]["internal_order_id"], "33")
+        self.assertEqual(payload["fills"][0]["internal_order_id"], "30")
         self.assertNotIn("actions", payload)
 
     def test_focus_window_around_action_uses_original_start_as_warmup(self) -> None:
@@ -200,13 +200,13 @@ class SignalViewerSimTests(unittest.TestCase):
 
         focused = focus_simulation_viewer_request(
             request,
-            around_fill="33",
+            around_fill="30",
             before="1s",
             after="250ms",
         )
 
-        self.assertEqual(focused.start, 1_782_658_894_000_000_000)
-        self.assertEqual(focused.end, 1_782_658_895_250_000_000)
+        self.assertEqual(focused.start, 1_782_658_854_534_970_038)
+        self.assertEqual(focused.end, 1_782_658_855_784_970_038)
         self.assertEqual(focused.init, request.start)
 
     def _copied_run(self, root: Path, csvs: tuple[str, ...]) -> Path:

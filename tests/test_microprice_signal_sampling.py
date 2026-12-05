@@ -1,4 +1,4 @@
-"""Sample `Microprice` on real Hyperliquid MON perpetual data.
+"""Sample `Microprice` on synthetic Hyperliquid MON perpetual data.
 
 Rows come from every book packet and every trade over the fixture's 74
 seconds. Prices print in ticks of 0.000001, since sample tables print six
