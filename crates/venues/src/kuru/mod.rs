@@ -678,7 +678,7 @@ pub struct KuruTransactionReceipt {
 }
 
 const KURU_ASYNC_COMMAND_QUEUE_CAPACITY: usize = 4096;
-const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(15);
 /// How long a transaction may sit unconfirmed before the poller gives up on it.
 /// A send that never lands must surface: without this the poller would retry it
 /// forever while `check_health` stayed green.

@@ -520,7 +520,14 @@ fn run_worker(
     verify_tx: &mpsc::Sender<Unverified>,
     fatal_tx: &WakingSender<KuruClientError>,
 ) {
+    let mut last_keep_session = Instant::now();
     loop {
+        if last_keep_session.elapsed() >= IDLE_CHECK {
+            // Renew JWT/WS proactively between orders so active keys never hit
+            // synchronous login + TLS reconnect on an order's critical path.
+            relay.keep_session();
+            last_keep_session = Instant::now();
+        }
         // Held only while idle: a worker waiting on its receipt lets the
         // others take calls.
         let next = queue
@@ -534,6 +541,7 @@ fn run_worker(
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 relay.keep_session();
+                last_keep_session = Instant::now();
                 continue;
             }
         };

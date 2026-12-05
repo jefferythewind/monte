@@ -1325,7 +1325,7 @@ fn receipt_script(
 }
 
 /// One key: its second intent waits for the first one's receipt, so the two
-/// cannot land out of nonce order. Four empty polls, 50 ms apart, come first.
+/// cannot land out of nonce order. Four empty polls, 15 ms apart, come first.
 #[test]
 fn one_key_keeps_one_intent_in_flight() {
     let gap = two_relayed_quotes(
@@ -1338,7 +1338,7 @@ fn one_key_keeps_one_intent_in_flight() {
             ],
         ),
     );
-    assert!(gap >= std::time::Duration::from_millis(150), "{gap:?}");
+    assert!(gap >= std::time::Duration::from_millis(45), "{gap:?}");
 }
 
 /// Two keys: the second quote goes out on the other key at once, while the
