@@ -117,6 +117,37 @@ impl SubmitRejectPolicy {
         }
     }
 
+    /// Active side blocks at `timestamp`, keyed by `(actor_id, instrument)` as
+    /// `[buy_blocked, sell_blocked]`.
+    pub fn blocked_sides(&self, timestamp: Timestamp) -> BTreeMap<(ActorId, InstrumentId), [bool; 2]> {
+        let mut blocked: BTreeMap<(ActorId, InstrumentId), [bool; 2]> = BTreeMap::new();
+        for (key, until) in &self.side_blocked_until {
+            if timestamp < *until
+                && let Some(slot) = blocked
+                    .entry((key.actor_id.clone(), key.instrument.clone()))
+                    .or_default()
+                    .get_mut(key.side as usize)
+            {
+                *slot = true;
+            }
+        }
+        blocked
+    }
+
+    /// Drop side blocks whose cooldown has ended by `timestamp`. Returns
+    /// `true` if at least one side block was released.
+    pub fn release_side_blocks(&mut self, timestamp: Timestamp) -> bool {
+        let before = self.side_blocked_until.len();
+        self.side_blocked_until.retain(|_, until| timestamp < *until);
+        self.side_blocked_until.len() < before
+    }
+
+    /// The earliest active side-block expiry, so the engine can schedule a
+    /// cycle when a blocked side is free to quote again.
+    pub fn next_deadline_ns(&self) -> Option<Timestamp> {
+        self.side_blocked_until.values().copied().min()
+    }
+
     pub fn allows_intent(&mut self, intent: &OrderIntent, timestamp: Timestamp) -> bool {
         if let OrderIntent::ModifyLimit {
             actor_id,

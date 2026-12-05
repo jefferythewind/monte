@@ -17,7 +17,7 @@ use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::tungstenite::{self, Message, Utf8Bytes};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async_with_config};
 
 pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -203,7 +203,7 @@ pub(crate) async fn post_json(
 
 pub(crate) async fn connect(url: &str) -> Result<Socket, String> {
     let (socket, _) = within(CONNECT_TIMEOUT, url, async {
-        connect_async(url).await.map_err(|error| {
+        connect_async_with_config(url, None, true).await.map_err(|error| {
             // A refused upgrade says why in its body, e.g. that trading is
             // not available from this host's region.
             let body = match &error {

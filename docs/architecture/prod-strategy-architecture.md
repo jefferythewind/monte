@@ -147,9 +147,9 @@ Book seeding for order-by-order feeds:
 | Status publisher | Serialize and publish telemetry; append the strategy log file. | Each queued message: a status at most every 250 ms unless forced, and a log batch per runtime step. While disconnected, each message tries one reconnect; on failure the message is dropped and the thread pauses 500 ms. |
 | Control listener | Forward operator commands to the main thread. | Each command. On a dropped connection, retries every 1 s until reconnected. |
 | Kuru signer | Kuru, and KURU2 with `order_entry` `direct`: assign nonces and sign. | Each order request. |
-| KURU2 Relay workers (`kuru2-relay-<n>`) | KURU2 through Kuru Relay, one per trading key: take the next call from a shared queue, sign it as that key's intent, submit it, hand the `BROADCAST` hash to the receipt poller, and wait for its receipt before taking another (see [Kuru Relay order entry](kuru-relay.md)). | Each order request; while idle, checks every 5 s and renews the Relay token 2 min before expiry. |
+| KURU2 Relay workers (`kuru2-relay-<n>`) | KURU2 through Kuru Relay, one per trading key: take the next call from a shared queue, sign it as that key's intent, submit it, hand the `BROADCAST` hash to the receipt poller, and wait for its receipt before taking another (see [Kuru Relay order entry](kuru-relay.md)). | Each order request; checks every 5 s while idle and between orders once 5 s has passed, renewing the Relay token 2 min before expiry and reopening its socket. |
 | Send workers | On-chain venues: send transactions concurrently and decode synchronous receipts. | One per transaction, alive at most 22 s (send, one resend, slack). At most 256 at once; a refusal at that ceiling is a fatal execution error. |
-| Receipt poller | Kuru and KURU2: resolve sends that returned no receipt, and every Relay broadcast. | Every 50 ms while a send is unresolved; gives up after 30 s, or for a direct send whose nonce is still unused, after up to 5.5 min. |
+| Receipt poller | Kuru and KURU2: resolve sends that returned no receipt, and every Relay broadcast. | Every 15 ms for the first 300 ms after a send is tracked, then every 50 ms while unresolved; gives up after 30 s, or for a direct send whose nonce is still unused, after up to 5.5 min. |
 | Order-entry worker (`<venue>-oe`) | Crystal, Perpl, HelloTrade, Hyperliquid, Lighter: run the venue's order-entry client, so the main thread only enqueues requests and drains events. Crystal and Perpl sign here and poll the chain for this account's order events. Market data does not pass through it. | Each request. Crystal and Perpl also poll every 250 ms, at once after a send or a read's answer, and every 25 ms while behind. HelloTrade reads its websocket and heartbeats every 10 s; Hyperliquid reads its websocket, flushes queued requests as batched actions, and pings every 20 s; Lighter reads its websocket, sends queued requests as signed batches over REST, and pings every 20 s. |
 | Chain reader (`<venue>-reads`) | Crystal and Perpl: make the order-entry worker's polling reads (head, block headers, logs, receipts), so a request never waits behind a poll's round trips to the node. A poll runs until its first read not yet answered, then again with each answer. | Each read a poll asks for. |
 | Gas-price worker | On-chain venues: refresh the cached gas price, unless both fees are fixed. | 1 s between fetches. |
@@ -412,11 +412,14 @@ reject/resubmit loop:
 
 | Rejects | Within | Effect |
 | --- | --- | --- |
-| 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s. |
-| 3 for one actor, instrument, and side | 10 s | That side is blocked for 30 s. |
+| 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s; a held modify cancels the side's resting order. |
+| 3 for one actor, instrument, and side | 10 s | Submits on that side are blocked for 30 s; Quoters cancel stale resting orders on that side while blocked and re-quote when the block ends. |
 | 6 for one actor and instrument, not counting expected rejects | 10 s | The strategy moves to `Stopped`. |
 | A run of one kind on one actor's side, with no submit on that side accepted since: 3 local check, 50 expected, 25 unexpected, or 10 unknown outcome | — | The strategy moves to `Stopped`. |
 
+- The end of a side block runs a cycle that evaluates every Actor (trigger
+  `submit_reject_cooldown`), so a quiet book does not leave the side
+  unquoted.
 - Submit rejects never end the process: after a stop it keeps running and
   cancels its orders until an operator sets a mode.
 - Counted: submit legs of a reverted packed call, and the new order of a

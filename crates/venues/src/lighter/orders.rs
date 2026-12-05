@@ -162,11 +162,13 @@ impl OutgoingBatch {
     }
 }
 
-/// The batch awaiting its reply.
+/// The batch awaiting its reply. Each entry stays `Some` until either
+/// `on_send_reply` moves it into `executing` or an early `account_tx` frame
+/// settles it first.
 #[derive(Debug)]
 struct InFlight {
     first_nonce: i64,
-    entries: Vec<(String, Carried)>,
+    entries: Vec<(String, Option<Carried>)>,
 }
 
 /// How the API server answered a batch.
@@ -562,7 +564,7 @@ impl LighterOrders {
                     requests.push(self.orders[&index].internal_order_id.clone());
                 }
             }
-            entries.push((signed.hash.clone(), entry));
+            entries.push((signed.hash.clone(), Some(entry)));
             txs.push(signed);
         }
         self.next_nonce = Some(first_nonce + txs.len() as i64);
@@ -601,6 +603,23 @@ impl LighterOrders {
         }
     }
 
+    /// Take a transaction's `Carried` entry from `executing`, or from
+    /// `in_flight` if its `account_tx` outcome arrived before the HTTP reply.
+    fn take_tracked_tx(&mut self, hash: &str) -> Option<Carried> {
+        if let Some(entry) = self.executing.remove(hash) {
+            return Some(entry);
+        }
+        self.in_flight
+            .as_mut()
+            .and_then(|in_flight| {
+                in_flight
+                    .entries
+                    .iter_mut()
+                    .find(|(ours, _)| ours == hash)
+                    .and_then(|(_, entry)| entry.take())
+            })
+    }
+
     /// The reply to the batch in flight. An error is fatal.
     pub(crate) fn on_send_reply(
         &mut self,
@@ -627,7 +646,12 @@ impl LighterOrders {
                         "Lighter hashed our transactions differently: {body}"
                     )));
                 }
-                self.executing.extend(batch.entries);
+                self.executing.extend(
+                    batch
+                        .entries
+                        .into_iter()
+                        .filter_map(|(hash, entry)| entry.map(|entry| (hash, entry))),
+                );
             }
             SendReply::Refused { code, message } => {
                 if code == Some(INVALID_SIGNATURE) {
@@ -642,7 +666,9 @@ impl LighterOrders {
                 };
                 let reason = refusal_reason(code, &message);
                 for (_, entry) in batch.entries {
-                    self.refuse(entry, reason.clone(), now, &mut events);
+                    if let Some(entry) = entry {
+                        self.refuse(entry, reason.clone(), now, &mut events);
+                    }
                 }
             }
         }

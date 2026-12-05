@@ -127,9 +127,23 @@ pub struct ActorContext<'a> {
     /// are muted for now. An order the Actor would reprice is cancelled
     /// instead, so it does not rest at a price the strategy moved away from.
     pub submits_muted: bool,
+    /// Per-side submit muting (`[buy, sell]`) set while the submit-reject
+    /// policy blocks that side. Read through [`Self::submits_muted_on`], which
+    /// also includes venue-wide `submits_muted`.
+    pub side_submits_muted: [bool; 2],
 }
 
 impl ActorContext<'_> {
+    /// Whether new submits on `side` are muted — either venue-wide by
+    /// rate-limit backoff or for this Actor's side by the submit-reject
+    /// policy.
+    pub fn submits_muted_on(&self, side: Side) -> bool {
+        let side_muted = match side {
+            Side::Buy => self.side_submits_muted[0],
+            Side::Sell => self.side_submits_muted[1],
+        };
+        self.submits_muted || side_muted
+    }
     pub fn fair_value_number(&self) -> Option<f64> {
         if !self.fair_value.is_valid {
             return None;
@@ -559,6 +573,32 @@ mod tests {
             sample_actor_params("Quoter:q1"),
             0.5,
             QuoterPriceChangeMode::CancelAndSubmit,
+            true,
+        );
+        let mut context = ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![resting_order(Side::Buy, 99.97, 1000.0)],
+        );
+        context.book = Cow::Owned(crossed_book());
+
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            vec![OrderIntent::Cancel {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Buy,
+            }]
+        );
+    }
+
+    #[test]
+    fn post_only_submit_then_cancel_quoter_cancels_when_reprice_would_cross() {
+        let quoter = Quoter::with_price_change_mode_and_post_only(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
             true,
         );
         let mut context = ctx(
@@ -1168,6 +1208,44 @@ mod tests {
         }
     }
 
+    /// While the submit-reject policy blocks one side, the Quoter cancels
+    /// what it would reprice on that side in every price change mode, and
+    /// the other side reprices as if nothing were blocked.
+    #[test]
+    fn a_side_blocked_quoter_cancels_only_that_side() {
+        for mode in [
+            QuoterPriceChangeMode::CancelThenSubmit,
+            QuoterPriceChangeMode::CancelAndSubmit,
+            QuoterPriceChangeMode::SubmitThenCancel,
+            QuoterPriceChangeMode::Modify,
+        ] {
+            let quoter =
+                Quoter::with_price_change_mode(sample_actor_params("Quoter:q1"), 0.5, mode);
+            // Both quotes on the wrong side of a fair value of 100.
+            let bid = resting_order(Side::Buy, 100.01, 1000.0);
+            let ask = resting_order(Side::Sell, 99.99, 1000.0);
+            let orders = vec![bid.clone(), ask.clone()];
+            let unblocked = ctx(0.0, StrategyMode::Normal, true, orders.clone());
+            let mut blocked = unblocked.clone();
+            blocked.side_submits_muted = [true, false];
+
+            let intents = quoter.on_signal_update(&blocked);
+            let unblocked_sell =
+                intents_on_side(&quoter.on_signal_update(&unblocked), Side::Sell, &orders);
+            assert!(!unblocked_sell.is_empty(), "{mode:?}");
+            assert_eq!(
+                intents_on_side(&intents, Side::Buy, &orders),
+                vec![cancel_order(&bid)],
+                "{mode:?}"
+            );
+            assert_eq!(
+                intents_on_side(&intents, Side::Sell, &orders),
+                unblocked_sell,
+                "{mode:?}"
+            );
+        }
+    }
+
     #[test]
     fn quoter_waits_for_pending_submit_before_repricing() {
         let quoter = sample_quoter();
@@ -1736,6 +1814,25 @@ mod tests {
         let buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
         let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
         context.submits_muted = true;
+        assert_eq!(
+            side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
+            vec![cancel_order(&buys[2])]
+        );
+    }
+
+    /// A ladder whose side the submit-reject policy blocks cancels its stale
+    /// level now and keeps the others, as a muted one does.
+    #[test]
+    fn a_side_blocked_quoter_ladder_cancels_stale_levels_without_submitting() {
+        let quoter = Quoter::with_price_change_mode(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+        )
+        .with_levels(3, Some(0.05));
+        let buys = level_orders(Side::Buy, &[1998.0, 1997.0, 1996.0]);
+        let mut context = ctx(0.0, StrategyMode::Normal, true, buys.clone());
+        context.side_submits_muted = [true, false];
         assert_eq!(
             side_intents(&quoter.on_signal_update(&context), Side::Buy, &buys),
             vec![cancel_order(&buys[2])]
@@ -2348,6 +2445,30 @@ mod tests {
             .collect()
     }
 
+    /// Every intent on `side`: submits, modifies, and cancels of that side,
+    /// including cancels of `orders` resting on it.
+    fn intents_on_side(
+        intents: &[OrderIntent],
+        side: Side,
+        orders: &[RestingOrder],
+    ) -> Vec<OrderIntent> {
+        intents
+            .iter()
+            .filter(|intent| match intent {
+                OrderIntent::SubmitLimit { side: s, .. }
+                | OrderIntent::ModifyLimit { side: s, .. }
+                | OrderIntent::Cancel { side: s, .. } => *s == side,
+                OrderIntent::CancelOrder {
+                    internal_order_id, ..
+                } => orders.iter().any(|order| {
+                    order.side == side && order.internal_order_id == *internal_order_id
+                }),
+                _ => false,
+            })
+            .cloned()
+            .collect()
+    }
+
     /// The intents for one side: its submits, and cancels of its orders.
     fn side_intents(
         intents: &[OrderIntent],
@@ -2406,6 +2527,7 @@ mod tests {
             resting_orders: Cow::Owned(resting_orders),
             in_flight_ioc: InFlightIoc::default(),
             submits_muted: false,
+            side_submits_muted: [false, false],
         }
     }
 }

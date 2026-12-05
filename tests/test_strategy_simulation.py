@@ -2229,25 +2229,25 @@ class StrategySimulationTests(unittest.TestCase):
         """BYBIT.BTCUSDT, a level venue that sends changes to its levels after
         the trades that move them.
 
-        12 fills, 11 orders filled in full (0.011 BTC). Its 15 post-only
+        16 fills, 13 orders filled in full (0.013 BTC). Its 16 post-only
         crosses hold sides but never stop the strategy: expected rejects stop
         it only by their own run.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdt", "BYBIT.BTCUSDT")
-        self.assertEqual(stats["num_fills"], 12)
-        self.assertAlmostEqual(stats["pass_volume"], 0.011)
-        self.assertEqual(stats["num_submit_rejects"], 15)
+        self.assertEqual(stats["num_fills"], 16)
+        self.assertAlmostEqual(stats["pass_volume"], 0.013)
+        self.assertEqual(stats["num_submit_rejects"], 16)
         (first,) = self.fills_at(responses, "79587.6")
         self.assertEqual((first["side"], first["quantity"]), ("sell", "0.001"))
 
     def test_bybit_btcusdtp_simulation_matches_fixtures(self) -> None:
         """BYBIT.BTCUSDTP, Bybit's BTC perpetual. Its book is dense enough
-        that our orders sometimes join behind shown quantity. 15 fills at
-        0.25 bp (0.015 BTC) and 9 post-only crosses.
+        that our orders sometimes join behind shown quantity. 16 fills at
+        0.25 bp (0.016 BTC) and 9 post-only crosses.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdtp", "BYBIT.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 15)
-        self.assertAlmostEqual(stats["pass_volume"], 0.015)
+        self.assertEqual(stats["num_fills"], 16)
+        self.assertAlmostEqual(stats["pass_volume"], 0.016)
         self.assertEqual(stats["num_submit_rejects"], 9)
 
     def test_bybit_btcusdtp_venue_time_simulation_matches_fixtures(self) -> None:

@@ -101,6 +101,9 @@ pub enum ActionTriggerType {
     /// again, or sent the cancels it held back, with nothing else to run a
     /// cycle.
     RateLimitBackoff,
+    /// A submit-reject side block ended, so the strategy priced again with
+    /// nothing else to run a cycle.
+    SubmitRejectCooldown,
     Accepted,
     Rejected,
     CancelAccepted,

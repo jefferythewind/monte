@@ -1325,7 +1325,8 @@ fn receipt_script(
 }
 
 /// One key: its second intent waits for the first one's receipt, so the two
-/// cannot land out of nonce order. Four empty polls, 50 ms apart, come first.
+/// cannot land out of nonce order. Four empty polls, 15 ms apart during the
+/// initial fast-poll window, come first.
 #[test]
 fn one_key_keeps_one_intent_in_flight() {
     let gap = two_relayed_quotes(
@@ -1338,7 +1339,125 @@ fn one_key_keeps_one_intent_in_flight() {
             ],
         ),
     );
-    assert!(gap >= std::time::Duration::from_millis(150), "{gap:?}");
+    assert!(gap >= std::time::Duration::from_millis(45), "{gap:?}");
+}
+
+/// An active Relay worker that never goes idle for `IDLE_CHECK` (5 s) still
+/// renews a token nearing expiry and reopens its socket in `run_worker`'s
+/// check between orders, rather than inside `submit` on the next order's path.
+#[test]
+fn relay_worker_renews_token_and_socket_between_orders() {
+    use super::relay::tests::{broadcast, hash, login_script_with, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    // 4 s above TOKEN_RENEW_MARGIN (120 s): fresh for orders 1..4 (sent in the
+    // first ~2.5 s), then due for renewal once order 4 settles past IDLE_CHECK.
+    let expires_soon = chrono::Utc::now() + chrono::Duration::seconds(124);
+    let mut relay_script = login_script_with(&expires_soon.to_rfc3339(), "jwt-1");
+    for byte in ["b1", "b2", "b3", "b4"] {
+        relay_script.push(broadcast(&hash(byte)));
+    }
+    relay_script.extend(login_script_with("2099-01-01T00:00:00Z", "jwt-2"));
+    relay_script.push(broadcast(&hash("b5")));
+    let (relay_url, relay_server) = mock_relay(relay_script);
+
+    let mut rpc_script = Vec::new();
+    for (i, id) in ["o1", "o2", "o3"].into_iter().enumerate() {
+        rpc_script.push((
+            "eth_getTransactionReceipt",
+            receipt_with(vec![wallet_log(1, LOST_LAST_NONCE + 1 + i as u64, &[id])]),
+        ));
+        rpc_script.push((
+            "eth_getBlockByNumber",
+            json!({"result": {"timestamp": "0x1"}}),
+        ));
+    }
+    // Order 4 stays pending across the 5 s IDLE_CHECK boundary (~3 s: 20 fast
+    // polls at 15 ms + 55 steady polls at 50 ms) while never letting the worker
+    // hit recv_timeout(IDLE_CHECK).
+    rpc_script.extend(std::iter::repeat_n(
+        ("eth_getTransactionReceipt", json!({"result": null})),
+        75,
+    ));
+    rpc_script.push((
+        "eth_getTransactionReceipt",
+        receipt_with(vec![wallet_log(1, LOST_LAST_NONCE + 4, &["o4"])]),
+    ));
+    rpc_script.push((
+        "eth_getBlockByNumber",
+        json!({"result": {"timestamp": "0x1"}}),
+    ));
+    rpc_script.push((
+        "eth_getTransactionReceipt",
+        receipt_with(vec![wallet_log(1, LOST_LAST_NONCE + 5, &["o5"])]),
+    ));
+    rpc_script.push((
+        "eth_getBlockByNumber",
+        json!({"result": {"timestamp": "0x1"}}),
+    ));
+    let (rpc_url, rpc_server) = mock_rpc(rpc_script);
+
+    let context = context(&[]);
+    let config = KuruRpcTransactionClientConfig::new(rpc_url, format!("{:064x}", 1))
+        .with_chain_id(143)
+        .with_fees(100, 2);
+    let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
+    tx_client.kuru2_relays = vec![Kuru2Relay::for_test(relay_url, 3, LOST_LAST_NONCE)];
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
+
+    let send_and_wait = |client: &mut KuruAsyncExecutionClient, id: &str, price: f64| {
+        client
+            .submit_limit(limit(id, Side::Buy, price, 1000.0))
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            client.check_health().unwrap();
+            if !client.poll_events().is_empty() {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "no answer for {id}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+
+    send_and_wait(&mut client, "o1", 0.0206);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    send_and_wait(&mut client, "o2", 0.0205);
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    send_and_wait(&mut client, "o3", 0.0204);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    send_and_wait(&mut client, "o4", 0.0203);
+
+    // Order 4 settled past IDLE_CHECK. Pause briefly (far below IDLE_CHECK)
+    // so run_worker's between-orders check finishes login + socket reopen
+    // before order 5 is even submitted.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let before_fifth = std::time::Instant::now();
+    send_and_wait(&mut client, "o5", 0.0202);
+
+    rpc_server.join().unwrap();
+    let received = relay_server.join().unwrap();
+    assert_eq!(received.len(), 9);
+    for send in &received[2..6] {
+        assert_eq!(send.path, "/relay");
+        assert_eq!(send.socket, Some(0));
+        assert_eq!(send.authorization.as_deref(), Some("Bearer jwt-1"));
+    }
+    assert_eq!(received[6].path, "/auth/challenge");
+    assert_eq!(received[7].path, "/auth/token");
+    assert!(
+        received[6].at < before_fifth && received[7].at < before_fifth,
+        "token renewal should run in run_worker between orders, not inside submit"
+    );
+    assert_eq!(received[8].path, "/relay");
+    assert_eq!(received[8].socket, Some(1));
+    assert_eq!(received[8].authorization.as_deref(), Some("Bearer jwt-2"));
+    assert!(
+        received[8].socket_opened_at.unwrap() < before_fifth,
+        "socket should reopen in run_worker between orders, not inside submit"
+    );
+    assert!(received[8].at >= before_fifth);
 }
 
 /// Two keys: the second quote goes out on the other key at once, while the

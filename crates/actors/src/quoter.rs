@@ -333,7 +333,7 @@ impl Quoter {
     ) {
         // A new order cannot go out, and the old one is at a price the
         // strategy has moved away from, so it goes.
-        if ctx.submits_muted {
+        if ctx.submits_muted_on(side) {
             self.cancel_side(ctx, side, intents);
             return;
         }
@@ -354,7 +354,15 @@ impl Quoter {
                 self.submit_limit_side(ctx, side, desired_price, desired_quantity, intents);
             }
             QuoterPriceChangeMode::SubmitThenCancel => {
-                self.submit_limit_side(ctx, side, desired_price, desired_quantity, intents);
+                if self.post_only && post_only_price_crosses_book(ctx, side, desired_price) {
+                    intents.push(OrderIntent::Cancel {
+                        actor_id: self.params.id.clone(),
+                        instrument: self.params.instrument.clone(),
+                        side,
+                    });
+                } else {
+                    self.submit_limit_side(ctx, side, desired_price, desired_quantity, intents);
+                }
             }
             QuoterPriceChangeMode::Modify => {
                 if self.post_only && post_only_price_crosses_book(ctx, side, desired_price) {

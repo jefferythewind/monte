@@ -193,6 +193,9 @@ pub struct StrategyRuntime {
     /// Venues whose submits the rate-limit backoff mutes, which the engine
     /// sets before each cycle's Actors run.
     pub(crate) submit_muted_venues: BTreeSet<String>,
+    /// Sides (`[buy, sell]`) of each Actor and instrument the submit-reject
+    /// policy blocks, which the engine sets before each cycle's Actors run.
+    pub(crate) submit_muted_sides: BTreeMap<(ActorId, InstrumentId), [bool; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -331,6 +334,7 @@ impl StrategyRuntime {
             starting_positions_by_instrument: BTreeMap::new(),
             global_position_projectors: BTreeMap::new(),
             submit_muted_venues: BTreeSet::new(),
+            submit_muted_sides: BTreeMap::new(),
         }
     }
 
@@ -691,6 +695,11 @@ impl StrategyRuntime {
                 submits_muted: self
                     .submit_muted_venues
                     .contains(crate::rate_limit_backoff::venue_of(&slot.instrument)),
+                side_submits_muted: self
+                    .submit_muted_sides
+                    .get(&(slot.actor.id().clone(), slot.instrument.clone()))
+                    .copied()
+                    .unwrap_or([false, false]),
             };
 
             for intent in actor_intents(slot, &ctx) {

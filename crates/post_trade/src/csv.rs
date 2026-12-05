@@ -890,6 +890,7 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
         ActionTriggerType::TradingHours => "trading_hours",
         ActionTriggerType::FeedHoldReleased => "feed_hold_released",
         ActionTriggerType::RateLimitBackoff => "rate_limit_backoff",
+        ActionTriggerType::SubmitRejectCooldown => "submit_reject_cooldown",
         ActionTriggerType::Accepted => "accepted",
         ActionTriggerType::Rejected => "rejected",
         ActionTriggerType::CancelAccepted => "cancel_accepted",

@@ -7,13 +7,13 @@
       "ending_position": -0.002,
       "max_position": 0.0,
       "min_position": -0.005,
-      "num_cancel_attempts": 75,
+      "num_cancel_attempts": 76,
       "num_cancel_rejects": 1,
-      "num_cancel_successes": 70,
+      "num_cancel_successes": 71,
       "num_fills": 12,
-      "num_submit_attempts": 91,
+      "num_submit_attempts": 92,
       "num_submit_rejects": 9,
-      "num_submit_successes": 82,
+      "num_submit_successes": 83,
       "pass_volume": 0.01,
       "volume": 0.01
     }
