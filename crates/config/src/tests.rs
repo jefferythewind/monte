@@ -1441,7 +1441,7 @@ fn perpl_leverage_is_whole_hundredths() {
 #[test]
 fn parses_a_forwarded_perpl_venue() {
     let venue = format!(
-        "{PERPL_VENUE},\n    \"order_entry\": \"forwarded\",\n    \"account_address\": \"0xE5693Fe61566eabf7acce860847eb04f03443600\""
+        "{PERPL_VENUE},\n    \"order_entry\": \"forwarded\",\n    \"account_address\": \"0x1234567890ABCDEF1234567890abcdef12345678\""
     );
     let config = RuntimeConfig::from_json(&perpl_runtime_json(&venue)).unwrap();
     let perpl = config.venues[0].as_perpl().unwrap();
@@ -1453,7 +1453,7 @@ fn parses_a_forwarded_perpl_venue() {
     assert!(!config.venues[0].signs_with_key());
 
     let venue = format!(
-        "{PERPL_VENUE},\n    \"order_entry\": \"forwarded\",\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\",\n    \"api_key_env\": \"P_KEY\",\n    \"api_secret_env\": \"P_SECRET\",\n    \"network\": \"testnet\""
+        "{PERPL_VENUE},\n    \"order_entry\": \"forwarded\",\n    \"account_address\": \"0x1234567890abcdef1234567890abcdef12345678\",\n    \"api_key_env\": \"P_KEY\",\n    \"api_secret_env\": \"P_SECRET\",\n    \"network\": \"testnet\""
     );
     let config = RuntimeConfig::from_json(&perpl_runtime_json(&venue)).unwrap();
     let perpl = config.venues[0].as_perpl().unwrap();
@@ -1486,19 +1486,19 @@ fn a_forwarded_perpl_venue_needs_its_account_and_no_wallet_key() {
         ),
         (
             format!(
-                "{forwarded},\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\",\n    \"private_key_env\": \"PERPL_KEY\""
+                "{forwarded},\n    \"account_address\": \"0x1234567890abcdef1234567890abcdef12345678\",\n    \"private_key_env\": \"PERPL_KEY\""
             ),
             "venue.private_key_env: not used with order_entry forwarded",
         ),
         (
             format!(
-                "{forwarded},\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\",\n    \"api_key_env\": \"1BAD\""
+                "{forwarded},\n    \"account_address\": \"0x1234567890abcdef1234567890abcdef12345678\",\n    \"api_key_env\": \"1BAD\""
             ),
             "venue.api_key_env: must name an environment variable",
         ),
         (
             format!(
-                "{PERPL_VENUE},\n    \"account_address\": \"0xe5693fe61566eabf7acce860847eb04f03443600\""
+                "{PERPL_VENUE},\n    \"account_address\": \"0x1234567890abcdef1234567890abcdef12345678\""
             ),
             "venue.account_address: only used with order_entry forwarded",
         ),

@@ -71,14 +71,14 @@ fn requests_take_the_api_shape() {
         },
         7,
         1,
-        5548,
+        4242,
         None,
         1000,
         126_283_933,
     );
     assert_eq!(
         place.frame(),
-        json!({"mt": 22, "rq": 7, "mkt": 1, "acc": 5548, "t": 1, "p": 534_285, "s": 20, "fl": 1, "lv": 1000, "lb": 126_283_933})
+        json!({"mt": 22, "rq": 7, "mkt": 1, "acc": 4242, "t": 1, "p": 534_285, "s": 20, "fl": 1, "lv": 1000, "lb": 126_283_933})
     );
     let ioc = ForwardedOrder::new(
         &PerplCall::Ioc {
@@ -170,13 +170,13 @@ fn refusals_name_their_reason() {
 /// Shapes from mainnet frames (2026-11-28).
 #[test]
 fn reads_snapshots_and_updates() {
-    let snapshot = json!({"mt": 19, "sid": 10, "sn": 126_282_717, "addr": "0xE5693Fe61566eabf7acce860847eb04f03443600",
-        "as": [{"mt": 0, "in": 1, "id": 5548, "fr": false, "fw": false, "ft": 0, "lfr": 0, "b": "39116772"}]});
+    let snapshot = json!({"mt": 19, "sid": 10, "sn": 126_282_717, "addr": "0x1234567890ABCDEF1234567890abcdef12345678",
+        "as": [{"mt": 0, "in": 1, "id": 4242, "fr": false, "fw": false, "ft": 0, "lfr": 0, "b": "39116772"}]});
     assert_eq!(
         wallet_snapshot(&snapshot).unwrap(),
         socket::WalletSnapshot {
-            address: "0xe5693fe61566eabf7acce860847eb04f03443600".to_owned(),
-            account_id: 5548,
+            address: "0x1234567890abcdef1234567890abcdef12345678".to_owned(),
+            account_id: 4242,
             forwarding: false,
             last_forwarded: 0,
         }
@@ -191,9 +191,9 @@ fn reads_snapshots_and_updates() {
             reason: 35
         })
     );
-    let open = json!({"mt": 23, "d": [{"oid": 1, "mkt": 1, "acc": 5548}, {"oid": 2, "mkt": 10, "acc": 9}]});
+    let open = json!({"mt": 23, "d": [{"oid": 1, "mkt": 1, "acc": 4242}, {"oid": 2, "mkt": 10, "acc": 9}]});
     assert_eq!(
-        parse_open_orders(&open, 5548).unwrap(),
+        parse_open_orders(&open, 4242).unwrap(),
         vec![startup::OpenOrder { oid: 1, market: 1 }]
     );
 }
@@ -342,7 +342,7 @@ fn api(url: &str) -> PerplApiConfig {
 }
 
 fn snapshot() -> serde_json::Value {
-    json!({"mt": 19, "addr": "0xAB", "as": [{"id": 5548, "fw": true, "lfr": 41}]})
+    json!({"mt": 19, "addr": "0xAB", "as": [{"id": 4242, "fw": true, "lfr": 41}]})
 }
 
 fn wait_reports(
@@ -372,7 +372,7 @@ fn signs_in_sends_requests_and_reports_updates() {
             wallet.forwarding,
             wallet.last_forwarded
         ),
-        ("0xab", 5548, true, 41)
+        ("0xab", 4242, true, 41)
     );
     assert_eq!(forwarder.head_block(), 610);
     let woken = Arc::new(Mutex::new(0));
@@ -386,7 +386,7 @@ fn signs_in_sends_requests_and_reports_updates() {
         },
         42,
         1,
-        5548,
+        4242,
         None,
         1000,
         630,
@@ -438,7 +438,7 @@ fn a_command_status_refusal_fails_the_request_it_answers() {
             },
             rq,
             1,
-            5548,
+            4242,
             None,
             1000,
             630,
