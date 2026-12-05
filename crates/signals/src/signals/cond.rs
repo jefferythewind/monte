@@ -71,7 +71,7 @@ impl Signal for CondSignal {
 
 impl CondSignal {
     fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let Some(condition) = ctx.valid_number(&self.condition) else {
+        let Some(condition) = ctx.valid_finite_number(&self.condition) else {
             return self.set_number_and_validity(None);
         };
         let selected = if condition != 0.0 {
@@ -79,7 +79,7 @@ impl CondSignal {
         } else {
             &self.signal_if_false
         };
-        self.set_number_and_validity(ctx.valid_number(selected))
+        self.set_number_and_validity(ctx.valid_finite_number(selected))
     }
 }
 

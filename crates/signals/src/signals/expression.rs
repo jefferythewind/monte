@@ -150,10 +150,11 @@ impl Signal for ExpressionSignal {
 
 impl ExpressionSignal {
     fn recompute(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        match self.expression.eval(ctx, &self.inputs) {
-            Some(value) => self.set_number_and_validity(Some(value)),
-            None => self.set_number_and_validity(None),
-        }
+        let value = self
+            .expression
+            .eval(ctx, &self.inputs)
+            .filter(|value| value.is_finite());
+        self.set_number_and_validity(value)
     }
 }
 
@@ -171,7 +172,7 @@ impl Expr {
     fn eval(&self, ctx: &SignalContext, dependencies: &[Dependency]) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
-            Self::Var(index) => ctx.valid_number(dependencies.get(*index)?),
+            Self::Var(index) => ctx.valid_finite_number(dependencies.get(*index)?),
             Self::Neg(expr) => Some(-expr.eval(ctx, dependencies)?),
             Self::Not(expr) => Some(if expr.eval(ctx, dependencies)? == 0.0 {
                 1.0
@@ -227,6 +228,9 @@ impl Expr {
                 Function::Sign => Some(sign_value(args.first()?.eval(ctx, dependencies)?)),
                 Function::If => {
                     let condition = args.first()?.eval(ctx, dependencies)?;
+                    if !condition.is_finite() {
+                        return None;
+                    }
                     if condition != 0.0 {
                         args.get(1)?.eval(ctx, dependencies)
                     } else {

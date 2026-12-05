@@ -68,7 +68,16 @@ impl Signal for VolumeClockedEmaSignal {
     }
 
     fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_volume_clocked(ctx)
+        if !self.is_valid {
+            return self.update_if_volume_clocked(ctx);
+        }
+        if ctx.valid_finite_number(&self.weight).is_some()
+            && (ctx.valid_finite_number(&self.input).is_none()
+                || ctx.valid_finite_number(&self.half_life).is_none())
+        {
+            return self.update_if_volume_clocked(ctx);
+        }
+        SignalUpdate::none()
     }
 
     fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -306,6 +315,80 @@ mod tests {
         .unwrap();
 
         assert!(!runtime.is_valid(&SignalId::from("VolumeClockedEMA:a")));
+    }
+
+    #[test]
+    fn value_and_validity_change_together_applies_trade_weight_once() {
+        // `Cond` becomes valid on the same trade packet where `weight` fires,
+        // so both `on_signal_update` and `on_signal_valid_update` run; the
+        // trade's volume must be applied only once.
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:quantity",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("quantity".to_owned())),
+                    ],
+                ),
+                signal_config("Invalid:off", "Invalid", vec![]),
+                signal_config(
+                    "Cond:trade_price",
+                    "Cond",
+                    vec![
+                        (
+                            "condition",
+                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                        ),
+                        (
+                            "signal_if_true",
+                            Value::String("TradeAttrImpulse:price".to_owned()),
+                        ),
+                        ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:half_life",
+                    "Constant",
+                    vec![("value", Value::from(10.0))],
+                ),
+                signal_config(
+                    "VolumeClockedEMA:trade_price",
+                    "VolumeClockedEMA",
+                    vec![
+                        ("input", Value::String("Cond:trade_price".to_owned())),
+                        (
+                            "weight",
+                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                        ),
+                        ("half_life", Value::String("Constant:half_life".to_owned())),
+                        ("bias_corrected", Value::Bool(true)),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        // First trade: 100.0 with weight 10.0 (one half-life -> weight_sum = 0.5).
+        apply_trade(&mut runtime, 1, 100.0, 10.0);
+        runtime.on_after_packet();
+        // Second trade: 200.0 with weight 10.0.
+        // Applied once: (0.5 * 50 + 0.5 * 200) / 0.75 = 166.6667.
+        // Double-applied: (0.5 * 75 + 0.5 * 200) / 0.875 = 157.1429.
+        apply_trade(&mut runtime, 2, 200.0, 10.0);
+        runtime.on_after_packet();
+
+        assert_signal_number_close(&runtime, "VolumeClockedEMA:trade_price", 125.0 / 0.75);
     }
 
     fn volume_clocked_runtime(half_life: f64) -> SignalGraph {

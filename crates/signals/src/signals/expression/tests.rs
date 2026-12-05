@@ -296,6 +296,52 @@ fn rejects_expression_signal_with_invalid_syntax() {
 }
 
 #[test]
+fn non_finite_results_invalidate_expression_and_if_condition() {
+    let runtime = SignalGraph::from_configs(
+        &[
+            signal_config("Constant:zero", "Constant", vec![("value", Value::from(0.0))]),
+            signal_config("Constant:one", "Constant", vec![("value", Value::from(1.0))]),
+            signal_config(
+                "Expression:nan",
+                "Expression",
+                vec![
+                    ("expression", Value::String("s0 / s0".to_owned())),
+                    ("signals", Value::Array(vec![Value::String("Constant:zero".to_owned())])),
+                ],
+            ),
+            signal_config(
+                "Expression:inf",
+                "Expression",
+                vec![
+                    ("expression", Value::String("s1 / s0".to_owned())),
+                    (
+                        "signals",
+                        Value::Array(vec![
+                            Value::String("Constant:zero".to_owned()),
+                            Value::String("Constant:one".to_owned()),
+                        ]),
+                    ),
+                ],
+            ),
+            signal_config(
+                "Expression:if_nan",
+                "Expression",
+                vec![
+                    ("expression", Value::String("if(s0 / s0, 1, 2)".to_owned())),
+                    ("signals", Value::Array(vec![Value::String("Constant:zero".to_owned())])),
+                ],
+            ),
+        ],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+
+    assert!(!runtime.is_valid(&SignalId::from("Expression:nan")));
+    assert!(!runtime.is_valid(&SignalId::from("Expression:inf")));
+    assert!(!runtime.is_valid(&SignalId::from("Expression:if_nan")));
+}
+
+#[test]
 fn rejects_functions_with_wrong_argument_count() {
     let cases = [
         ("abs(1, 2)", "abs requires exactly one argument"),
