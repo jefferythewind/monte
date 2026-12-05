@@ -385,41 +385,41 @@ impl HyperliquidOrders {
 
     /// Remove an unsent order (from `queued_places` or `queued_modifies`)
     /// locally. If it was the child of a queued modify, its parent still needs
-    /// to be cancelled: recursively locally if unsent, or via `queued_cancels`
-    /// if already sent and not yet ending.
+    /// to be cancelled: locally too if unsent, or via `queued_cancels` if
+    /// already sent and not yet ending.
     fn cancel_unsent(&mut self, mut target: Cloid) -> Vec<InternalOrderId> {
         let mut cancelled = Vec::new();
         loop {
             if let Some(pos) = self.queued_places.iter().position(|&c| c == target) {
                 self.queued_places.remove(pos);
-                let order = self.remove(target);
-                cancelled.push(order.internal_order_id);
-                break;
+                cancelled.push(self.remove(target).internal_order_id);
+                return cancelled;
             }
-            if let Some(pos) = self
+            // An order not yet sent waits in one of the two queues; anywhere
+            // else, nothing would ever answer its cancel.
+            let modify = self
                 .queued_modifies
                 .iter()
-                .position(|&(_, child)| child == target)
-            {
-                let (parent, _) = self.queued_modifies.remove(pos);
-                let order = self.remove(target);
-                cancelled.push(order.internal_order_id);
-                let Some(parent_order) = self.orders.get_mut(&parent) else {
-                    break;
-                };
-                if !parent_order.placement_sent {
-                    target = parent;
-                    continue;
-                }
-                if parent_order.ending.is_none() {
-                    parent_order.cancel = CancelState::Queued;
-                    self.queued_cancels.push(parent);
-                }
-                break;
+                .position(|&(_, child)| child == target);
+            debug_assert!(modify.is_some(), "an unsent order is in no queue");
+            let Some(pos) = modify else {
+                return cancelled;
+            };
+            let (parent, _) = self.queued_modifies.remove(pos);
+            cancelled.push(self.remove(target).internal_order_id);
+            let Some(parent_order) = self.orders.get_mut(&parent) else {
+                return cancelled;
+            };
+            if !parent_order.placement_sent {
+                target = parent;
+                continue;
             }
-            break;
+            if parent_order.ending.is_none() {
+                parent_order.cancel = CancelState::Queued;
+                self.queued_cancels.push(parent);
+            }
+            return cancelled;
         }
-        cancelled
     }
 
     /// Whether a flush has anything to send.

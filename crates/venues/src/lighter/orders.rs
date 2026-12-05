@@ -11,7 +11,9 @@
 //! Requests queue until the session flushes them as one batch (`sendTxBatch`,
 //! at most 50 transactions), cancels first, each transaction taking the API
 //! key's next transaction nonce. One batch is in flight at a time, so the
-//! venue receives the nonces in order. The batch's reply says only whether
+//! venue receives the nonces in order. A cancel, or cancel-all, of an order
+//! still queued removes it locally and accepts the cancel, so neither its
+//! placement nor its cancel is signed or sent. The batch's reply says only whether
 //! the API server took it: a refusal consumes no nonce, so the next batch
 //! reuses them. What each transaction did comes later, on three channels in
 //! no guaranteed order between them:

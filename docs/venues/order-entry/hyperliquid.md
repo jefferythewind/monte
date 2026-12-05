@@ -54,8 +54,10 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
   before sending it (the run's start time, then a counter), and cancels name
   it (`cancelByCloid`). So a cancel goes out at once, without waiting for
   Hyperliquid to acknowledge the order: one round trip instead of two. It
-  never goes out before its order's placement (a cancel requested before the
-  placement is sent follows it in the same flush). On testnet, 80 of 80
+  never goes out before its order's placement: a cancel requested before the
+  placement is sent removes the order locally and is accepted at once, with
+  nothing sent. Cancelling the new order of an unsent modify cancels the old
+  order instead (locally too, if it was never sent). On testnet, 80 of 80
   cancels sent right behind their order landed after it. In case one lands
   first, a cancel sent before the acknowledgment and refused as never
   placed, while the order has not ended, is sent once more, at the

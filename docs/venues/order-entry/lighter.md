@@ -54,8 +54,11 @@ Market data: [Lighter Market Data](../market-data/lighter.md).
 - **Batching**: requests queued together go out as one `sendTxBatch` (at
   most 50 transactions), cancels first, each transaction with the key's next
   nonce. One batch is in flight at a time, so the nonces reach Lighter in
-  order, and requests that arrive meanwhile wait for the next. A batch counts
-  as one request against the account's REST budget.
+  order, and requests that arrive meanwhile wait for the next. A cancel (or
+  the strategy's cancel-all) of an order still waiting removes it locally and
+  is accepted at once: neither the order nor its cancel is sent, which saves
+  nonces and REST budget. A batch counts as one request against the
+  account's REST budget.
 - **Speed bumps**: the whole batch waits for its slowest transaction, and a
   post-only order sent after a cancel waits for it. On Premium neither waits;
   on a Standard account a reprice lands 300 ms after it is sent.
