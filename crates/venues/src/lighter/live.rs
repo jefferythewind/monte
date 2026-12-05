@@ -304,17 +304,53 @@ impl Session {
 
     async fn trade(&mut self) -> SessionEnd {
         let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
+        let mut in_flight_send: Option<(
+            Vec<algo_mm_core::InternalOrderId>,
+            tokio::task::JoinHandle<(
+                OutgoingBatch,
+                algo_mm_core::Timestamp,
+                Result<super::orders::SendReply, String>,
+                Option<algo_mm_core::Timestamp>,
+            )>,
+        )> = None;
         loop {
-            if let Err(end) = self.flush().await {
-                return end;
+            if in_flight_send.is_none() {
+                match self.start_flush().await {
+                    Ok(handle) => in_flight_send = handle,
+                    Err(end) => return end,
+                }
             }
             let orders = &self.orders;
+            let in_flight_ids = in_flight_send
+                .as_ref()
+                .map(|(ids, _)| ids.as_slice())
+                .unwrap_or(&[]);
             self.untimed.settle(&self.output, |internal_order_id| {
-                orders.is_queued(internal_order_id)
+                orders.is_queued(internal_order_id) || in_flight_ids.contains(internal_order_id)
             });
             tokio::select! {
+                joined = async {
+                    match in_flight_send.as_mut() {
+                        Some((_, handle)) => handle.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    in_flight_send = None;
+                    let (batch, started, reply, done) = match joined {
+                        Ok(result) => result,
+                        Err(error) => {
+                            return disconnected(format!("Lighter send task failed: {error}"));
+                        }
+                    };
+                    if let Err(end) = self.finish_send(&batch, started, reply, done) {
+                        return end;
+                    }
+                }
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame) {
+                        if let Some((_, handle)) = in_flight_send.take() {
+                            handle.abort();
+                        }
                         return end;
                     }
                 }
@@ -327,21 +363,35 @@ impl Session {
                             self.on_command(command);
                         }
                     }
-                    None => return SessionEnd::Shutdown,
+                    None => {
+                        if let Some((_, handle)) = in_flight_send.take() {
+                            handle.abort();
+                        }
+                        return SessionEnd::Shutdown;
+                    }
                 },
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
+                        if let Some((_, handle)) = in_flight_send.take() {
+                            handle.abort();
+                        }
                         return disconnected(format!(
                             "Lighter sent nothing for {}s",
                             SILENCE_LIMIT.as_secs()
                         ));
                     }
                     if let Err(error) = self.socket.send(Message::Ping(Vec::new().into())).await {
+                        if let Some((_, handle)) = in_flight_send.take() {
+                            handle.abort();
+                        }
                         return disconnected(format!("Lighter ping failed: {error}"));
                     }
                     if self.opened.elapsed() >= CONNECTION_LIFETIME
                         && let Err(end) = self.renew_connection().await
                     {
+                        if let Some((_, handle)) = in_flight_send.take() {
+                            handle.abort();
+                        }
                         return end;
                     }
                 }
@@ -419,12 +469,25 @@ impl Session {
         Ok(())
     }
 
-    /// Sign and send what the order state has queued, as one batch. The nonce
-    /// is read first if a refusal left it unknown.
-    async fn flush(&mut self) -> Result<(), SessionEnd> {
+    /// Sign and spawn the next queued batch on a background task so WebSocket
+    /// reads and incoming commands are never blocked by the HTTP round trip.
+    async fn start_flush(
+        &mut self,
+    ) -> Result<
+        Option<(
+            Vec<algo_mm_core::InternalOrderId>,
+            tokio::task::JoinHandle<(
+                OutgoingBatch,
+                algo_mm_core::Timestamp,
+                Result<super::orders::SendReply, String>,
+                Option<algo_mm_core::Timestamp>,
+            )>,
+        )>,
+        SessionEnd,
+    > {
         if self.orders.needs_nonce() {
             if !self.orders.has_queued_requests() {
-                return Ok(());
+                return Ok(None);
             }
             match self.rest.next_nonce().await {
                 Ok(nonce) => self.orders.set_next_nonce(nonce),
@@ -434,7 +497,7 @@ impl Session {
             }
         }
         if !self.orders.can_send() {
-            return Ok(());
+            return Ok(None);
         }
         let batch = self
             .orders
@@ -444,18 +507,29 @@ impl Session {
                 connected: true,
             })?;
         let Some(batch) = batch else {
-            return Ok(());
+            return Ok(None);
         };
-        self.send_tracked(&batch).await
+        let ids = batch.requests.clone();
+        let rest = self.rest.clone();
+        let handle = tokio::spawn(async move {
+            // Signing is done: the send time is the request's alone.
+            let started = now_timestamp_ns();
+            let reply = rest.send(&batch).await;
+            let done = reply.is_ok().then(now_timestamp_ns);
+            (batch, started, reply, done)
+        });
+        Ok(Some((ids, handle)))
     }
 
-    /// Send `batch`, which the order state tracks, and apply its reply. A
-    /// send whose outcome is unknown is recovered as a lost connection.
-    async fn send_tracked(&mut self, batch: &OutgoingBatch) -> Result<(), SessionEnd> {
-        // Signing is done: the send time is the request's alone.
-        let started = now_timestamp_ns();
-        let reply = self.rest.send(batch).await;
-        let done = reply.is_ok().then(now_timestamp_ns);
+    /// Apply the reply of a completed tracked send. A send whose outcome is
+    /// unknown is recovered as a lost connection.
+    fn finish_send(
+        &mut self,
+        batch: &OutgoingBatch,
+        started: algo_mm_core::Timestamp,
+        reply: Result<super::orders::SendReply, String>,
+        done: Option<algo_mm_core::Timestamp>,
+    ) -> Result<(), SessionEnd> {
         self.untimed
             .sent(&self.output, &batch.requests, started, done);
         let reply = reply

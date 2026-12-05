@@ -13,6 +13,7 @@ const INACTIVE_ORDERS_PAGE: u32 = 100;
 /// The most trades `trades` returns at once.
 const TRADES_PAGE: u32 = 100;
 
+#[derive(Clone)]
 pub(crate) struct Rest {
     client: reqwest::Client,
     rest_url: String,
@@ -28,6 +29,9 @@ impl Rest {
     ) -> Result<Self, String> {
         let client = reqwest::Client::builder()
             .timeout(READ_TIMEOUT)
+            .tcp_nodelay(true)
+            .tcp_keepalive(Some(Duration::from_secs(30)))
+            .tcp_keepalive_interval(Some(Duration::from_secs(10)))
             .build()
             .map_err(|error| format!("cannot build the Lighter REST client: {error}"))?;
         Ok(Self {

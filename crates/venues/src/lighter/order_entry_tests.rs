@@ -1859,15 +1859,17 @@ fn every_request_is_timed_sent_or_not() {
     assert_eq!(api.expect_send().txs().len(), 2);
 
     let sent = crate::worker::wait_for_timings(&mut venue, 6);
+    // Locally refused requests are answered while o1's HTTP send is still out,
+    // without waiting for the REST round trip to return.
     assert_eq!(
         sent,
         [
+            ("off-tick".to_owned(), false),
+            ("unknown".to_owned(), false),
             ("o1".to_owned(), true),
             ("o2".to_owned(), true),
             ("o2".to_owned(), true),
             ("o2".to_owned(), false),
-            ("off-tick".to_owned(), false),
-            ("unknown".to_owned(), false),
         ]
     );
 }
