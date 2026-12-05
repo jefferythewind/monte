@@ -149,7 +149,12 @@ Transitions:
     holding one leg of a hedge is not flat.
   - A position no reducing order can trade counts as flat: less than one step
     of the venue's size grid, or worth less than its minimum order at the
-    PnL mark.
+    PnL mark. The reason then names each leftover and why, such as
+    `flat in ReducePosition: KURU1.MONUSDC position 1.5 is worth 7.50 at 5,
+    under the minimum order (value 10)`. Such a
+    leftover stays on the account: setting `ReducePosition` again stops at
+    once, and only quoting in `Normal`, or a trade outside the strategy,
+    removes it.
   - Its orders have all ended, cancels and IOCs included, so a late fill
     cannot move a strategy in `Stopped` mode off flat.
   - This includes entering `ReducePosition` while already flat, by drawdown

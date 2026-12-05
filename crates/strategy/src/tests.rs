@@ -350,6 +350,37 @@ fn reduce_position_counts_an_untradable_leftover_as_flat() {
     }
 }
 
+/// A strategy that stops holding a position says what it holds and why no
+/// order can reduce it, so the stop does not read as a missed position.
+#[test]
+fn reduce_position_names_the_leftover_it_counts_as_flat() {
+    let reason = |position: f64| {
+        let mut runtime = reduce_position_runtime();
+        runtime.set_position_for_instrument("KURU1.MONUSDC", position);
+        runtime.stop_reduce_position_when_flat(false, Some(&marks_at(5.0)));
+        runtime
+            .state
+            .take_mode_changes()
+            .iter()
+            .map(ModeChange::message)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        reason(1.5),
+        vec![
+            "strategy mode ReducePosition -> Stopped: flat in ReducePosition: KURU1.MONUSDC \
+             position 1.5 is worth 7.50 at 5, under the minimum order (value 10)"
+        ],
+    );
+    assert_eq!(
+        reason(-0.0004),
+        vec![
+            "strategy mode ReducePosition -> Stopped: flat in ReducePosition: KURU1.MONUSDC \
+             position -0.0004 is under one size step (0.001)"
+        ],
+    );
+}
+
 #[test]
 fn reduce_position_keeps_reducing_a_tradable_position() {
     for position in [2.0, -2.0, 1_000.0] {
