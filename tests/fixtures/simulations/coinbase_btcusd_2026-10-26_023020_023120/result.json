@@ -1,5 +1,5 @@
 {
-  "closed_usd": -4.783133616816016,
+  "closed_usd": -4.783183366816019,
   "instr_stats": {
     "COINBASE.BTCUSD": {
       "aggr_volume": 0.0,
@@ -7,16 +7,16 @@
       "ending_position": 7.999999999995858e-08,
       "max_position": 0.00100008,
       "min_position": -0.00199992,
-      "num_cancel_attempts": 66,
+      "num_cancel_attempts": 67,
       "num_cancel_rejects": 0,
-      "num_cancel_successes": 53,
+      "num_cancel_successes": 54,
       "num_fills": 13,
-      "num_submit_attempts": 76,
+      "num_submit_attempts": 77,
       "num_submit_rejects": 9,
-      "num_submit_successes": 67,
+      "num_submit_successes": 68,
       "pass_volume": 0.012000080000000003,
       "volume": 0.012000080000000003
     }
   },
-  "pnl": -4.776771858816019
+  "pnl": -4.776821608816022
 }

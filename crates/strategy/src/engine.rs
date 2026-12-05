@@ -886,6 +886,11 @@ impl StrategyEngine {
                 .release_after_order_event(timestamp, &self.order_manager);
             self.strategy.submit_muted_venues =
                 self.rate_limit_backoff.submit_muted_venues(timestamp);
+            self.strategy.submit_muted_sides = self
+                .submit_reject_policy
+                .as_ref()
+                .map(|policy| policy.blocked_sides(timestamp))
+                .unwrap_or_default();
             if let OrderEvent::Filled {
                 side,
                 price,
@@ -974,12 +979,21 @@ impl StrategyEngine {
             ..metrics
         });
         let notifications = signal_notifications.as_slice();
-        // A rate-limit wait that ended evaluates every Actor, which the quiet
-        // book of a venue that just refused us need not prompt soon.
+        // A rate-limit wait or submit-reject side block that ended evaluates
+        // every Actor, which a quiet book need not prompt soon.
         let rate_limit_released = self
             .rate_limit_backoff
             .release(timestamp, &self.order_manager);
+        let side_block_released = self
+            .submit_reject_policy
+            .as_mut()
+            .is_some_and(|policy| policy.release_side_blocks(timestamp));
         self.strategy.submit_muted_venues = self.rate_limit_backoff.submit_muted_venues(timestamp);
+        self.strategy.submit_muted_sides = self
+            .submit_reject_policy
+            .as_ref()
+            .map(|policy| policy.blocked_sides(timestamp))
+            .unwrap_or_default();
         let mut crossed_cancels =
             self.cancel_all_on_newly_crossed_feed(timestamp, fair_values, &books)?;
         if feeds_valid {
@@ -995,6 +1009,7 @@ impl StrategyEngine {
         // Signal to move, which a quiet reference feed need not do soon.
         let force_all = force_actor_evaluation
             || rate_limit_released
+            || side_block_released
             || self.strategy.state.mode != prior_mode
             || (feeds_valid && std::mem::take(&mut self.held_for_unseeded_feeds));
         if !feeds_valid
@@ -1465,8 +1480,9 @@ impl StrategyEngine {
             return order_intents;
         };
         // Mirror `RateLimitBackoff::filter_intents`: when a side is blocked or
-        // in cooldown, a `ModifyLimit` must cancel its stale resting order
-        // rather than silently leaving it exposed on the book.
+        // an identical order is in its 5 s hold, a `ModifyLimit` must cancel
+        // its stale resting order rather than silently leaving it exposed on
+        // the book.
         order_intents
             .into_iter()
             .filter_map(|intent| {

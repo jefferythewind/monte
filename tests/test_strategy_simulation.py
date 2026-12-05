@@ -2263,8 +2263,8 @@ class StrategySimulationTests(unittest.TestCase):
         an ask at our bid's price.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdtp", "BYBIT.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 6)
-        self.assertAlmostEqual(stats["pass_volume"], 0.006)
+        self.assertEqual(stats["num_fills"], 7)
+        self.assertAlmostEqual(stats["pass_volume"], 0.007)
         self.assertEqual(stats["num_submit_rejects"], 13)
 
     def test_bybit_btcusdtp_venue_time_simulation_matches_fixtures(self) -> None:
@@ -2289,8 +2289,8 @@ class StrategySimulationTests(unittest.TestCase):
             "BYBIT.BTCUSDTP",
             rejects_cross_the_strategys_book=False,
         )
-        self.assertEqual(stats["num_fills"], 5)
-        self.assertAlmostEqual(stats["pass_volume"], 0.005)
+        self.assertEqual(stats["num_fills"], 6)
+        self.assertAlmostEqual(stats["pass_volume"], 0.006)
         self.assertEqual(stats["num_submit_rejects"], 15)
         fills = [row for row in responses if row["response_type"] == "fill"]
         for fill in fills:
@@ -2401,7 +2401,7 @@ class StrategySimulationTests(unittest.TestCase):
         could fill and reach 0.006 against the 0.005 short limit.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 67)
+        self.assertEqual(stats["num_fills"], 68)
         self.assertAlmostEqual(stats["pass_volume"], 0.020)
         self.assertEqual(stats["num_submit_rejects"], 13)
         for price, quantity in [("79558.8", "0.0002"), ("79556.6", "0.0002")]:

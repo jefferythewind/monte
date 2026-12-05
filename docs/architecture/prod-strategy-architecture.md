@@ -412,8 +412,8 @@ reject/resubmit loop:
 
 | Rejects | Within | Effect |
 | --- | --- | --- |
-| 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s. |
-| 3 for one actor, instrument, and side | 10 s | That side is blocked for 30 s. |
+| 1 | — | The identical intent (actor, instrument, side, order type, price, quantity) is blocked for 5 s; a held modify cancels the side's resting order. |
+| 3 for one actor, instrument, and side | 10 s | Submits on that side are blocked for 30 s; Quoters cancel stale resting orders on that side while blocked and re-quote when the block ends. |
 | 6 for one actor and instrument, not counting expected rejects | 10 s | The strategy moves to `Stopped`. |
 | A run of one kind on one actor's side, with no submit on that side accepted since: 3 local check, 50 expected, 25 unexpected, or 10 unknown outcome | — | The strategy moves to `Stopped`. |
 

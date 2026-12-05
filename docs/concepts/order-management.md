@@ -310,8 +310,8 @@ below):
 
 | Rule | Effect | Counts | Reset by |
 | --- | --- | --- | --- |
-| Hold the identical order | The same submit or modify is held back for 5 s. | Every submit reject except `ReplacedOrderGone` | Time |
-| Block the side | 3 rejects on one Actor's side within 10 s block that side for 30 s. | Every submit reject except `ReplacedOrderGone` | Time |
+| Hold the identical order | The same submit or modify is held back for 5 s; a held modify cancels the side's resting order. | Every submit reject except `ReplacedOrderGone` | Time |
+| Block the side | 3 rejects on one Actor's side within 10 s block submits on that side for 30 s; Quoters cancel stale resting orders on that side while blocked and re-quote when the block ends. | Every submit reject except `ReplacedOrderGone` | Time |
 | Run stop, per kind | Rejects of one kind in a row on one Actor's side stop the strategy: **3 local checks, 50 expected, 25 unexpected, or 10 of unknown outcome.** | Every submit reject, each in its kind's own count | Only a submit accepted on that side |
 | Burst stop | 6 rejects for one Actor and instrument within 10 s stop the strategy. | Local check, unexpected, and unknown-outcome rejects. **Not expected ones.** | Time |
 

@@ -33,6 +33,12 @@ impl StrategyEngine {
                 self.rate_limit_backoff.next_deadline_ns(),
                 ActionTriggerType::RateLimitBackoff,
             ),
+            (
+                self.submit_reject_policy
+                    .as_ref()
+                    .and_then(SubmitRejectPolicy::next_deadline_ns),
+                ActionTriggerType::SubmitRejectCooldown,
+            ),
         ]
         .into_iter()
         .filter_map(|(deadline_ns, trigger)| Some((deadline_ns?, trigger)))

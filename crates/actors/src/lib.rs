@@ -127,9 +127,23 @@ pub struct ActorContext<'a> {
     /// are muted for now. An order the Actor would reprice is cancelled
     /// instead, so it does not rest at a price the strategy moved away from.
     pub submits_muted: bool,
+    /// Per-side submit muting (`[buy, sell]`) set while the submit-reject
+    /// policy blocks that side. Read through [`Self::submits_muted_on`], which
+    /// also includes venue-wide `submits_muted`.
+    pub side_submits_muted: [bool; 2],
 }
 
 impl ActorContext<'_> {
+    /// Whether new submits on `side` are muted — either venue-wide by
+    /// rate-limit backoff or for this Actor's side by the submit-reject
+    /// policy.
+    pub fn submits_muted_on(&self, side: Side) -> bool {
+        let side_muted = match side {
+            Side::Buy => self.side_submits_muted[0],
+            Side::Sell => self.side_submits_muted[1],
+        };
+        self.submits_muted || side_muted
+    }
     pub fn fair_value_number(&self) -> Option<f64> {
         if !self.fair_value.is_valid {
             return None;
@@ -2432,6 +2446,7 @@ mod tests {
             resting_orders: Cow::Owned(resting_orders),
             in_flight_ioc: InFlightIoc::default(),
             submits_muted: false,
+            side_submits_muted: [false, false],
         }
     }
 }

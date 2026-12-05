@@ -333,7 +333,7 @@ impl Quoter {
     ) {
         // A new order cannot go out, and the old one is at a price the
         // strategy has moved away from, so it goes.
-        if ctx.submits_muted {
+        if ctx.submits_muted_on(side) {
             self.cancel_side(ctx, side, intents);
             return;
         }

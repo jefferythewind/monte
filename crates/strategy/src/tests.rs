@@ -3410,10 +3410,13 @@ fn submit_reject_policy_rewrites_blocked_modify_to_cancel() {
         "#,
     )
     .unwrap();
+    // Single reject triggers the 5 s identical-order hold without blocking the
+    // whole side (threshold 3), exercising the filter's ModifyLimit -> Cancel
+    // backstop through the real OrderEvent::Rejected path.
     let options = RuntimeBuildOptions::new(0.01)
         .with_strategy_id("Strategy:engine")
         .with_submit_reject_policy(SubmitRejectPolicyConfig {
-            side_reject_threshold: 1,
+            side_reject_threshold: 3,
             actor_reject_threshold: 10,
             ..SubmitRejectPolicyConfig::minimal_live()
         });
@@ -3424,13 +3427,13 @@ fn submit_reject_policy_rewrites_blocked_modify_to_cancel() {
     engine
         .on_book_update(
             "HYPERLIQUID.MONUSDCP",
-            BookUpdate::new(1_000, Side::Buy, 99.90, 0.0, 10_000.0),
+            BookUpdate::new(1_000, Side::Buy, 99.00, 0.0, 10_000.0),
         )
         .unwrap();
     engine
         .on_book_update(
             "HYPERLIQUID.MONUSDCP",
-            BookUpdate::new(1_100, Side::Sell, 100.10, 0.0, 10_000.0),
+            BookUpdate::new(1_100, Side::Sell, 101.00, 0.0, 10_000.0),
         )
         .unwrap();
     engine
@@ -3462,28 +3465,214 @@ fn submit_reject_policy_rewrites_blocked_modify_to_cancel() {
         })
         .unwrap();
 
-    // Trip the buy-side cooldown with a post-only reject on a buy order.
-    let bid_order = engine.order_manager.orders().get(&bid_id).unwrap().clone();
-    let policy = engine.submit_reject_policy.as_mut().unwrap();
-    let _ = policy.record_rejected_order(
-        &bid_order,
-        &RejectReason::PostOnlyWouldCross("post-only would cross".to_owned()),
-        3_000,
-    );
+    // Fair value drops cleanly to 99.51: Quoter issues a ModifyLimit for the
+    // resting bid.
+    let moved = engine
+        .on_market_data_packet(MarketDataPacket::new(vec![
+            MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                3_100,
+                InstrumentId::from("REF.MONUSDC"),
+                vec![FeedBookLevel::aggregate(99.50, 10_000.0)],
+                vec![FeedBookLevel::aggregate(99.52, 10_000.0)],
+            )),
+        ]))
+        .unwrap();
+    let modify_id = moved
+        .order_requests
+        .iter()
+        .find_map(|r| match r {
+            OrderRequest::Replace(m) if m.submit.side == Side::Buy => {
+                Some(m.submit.internal_order_id.clone())
+            }
+            _ => None,
+        })
+        .expect("expected Replace request on buy side");
 
-    // Fair value drops sharply: the Quoter wants to ModifyLimit the resting
-    // bid lower, which is blocked by the buy-side cooldown, so the policy must
-    // rewrite it into a Cancel rather than leaving the stale bid resting.
+    // Reject the modify through the real order-event path (parent cancel
+    // rejected so it stays resting, child rejected so the identical order
+    // enters its 5 s hold).
+    engine
+        .on_order_events(vec![
+            OrderEvent::CancelRejected {
+                internal_order_id: bid_id.clone(),
+                reason: RejectReason::PostOnlyWouldCross("post-only would cross".to_owned()),
+                timestamp: 3_500,
+                transaction_hash: None,
+            },
+            OrderEvent::Rejected {
+                internal_order_id: modify_id,
+                reason: RejectReason::PostOnlyWouldCross("post-only would cross".to_owned()),
+                timestamp: 3_500,
+                transaction_hash: None,
+            },
+        ])
+        .unwrap();
+
+    // Next signal update (midpoint 99.5125 -> same desired bid 99.49) retries
+    // the same ModifyLimit within the 5 s hold; the policy filter rewrites it
+    // into a Cancel of the stale resting bid.
+    let retried = engine
+        .on_market_data_packet(MarketDataPacket::new(vec![
+            MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                4_000,
+                InstrumentId::from("REF.MONUSDC"),
+                vec![FeedBookLevel::aggregate(99.505, 10_000.0)],
+                vec![FeedBookLevel::aggregate(99.52, 10_000.0)],
+            )),
+        ]))
+        .unwrap();
+    assert!(
+        retried
+            .order_requests
+            .iter()
+            .any(|r| matches!(r, OrderRequest::Cancel(c) if c.internal_order_id == bid_id)),
+        "expected stale bid to be canceled when held ModifyLimit is retried, got {:?}",
+        retried.order_requests
+    );
+}
+
+#[test]
+fn submit_then_cancel_cancels_stale_order_during_side_block_and_requotes_on_deadline() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:engine",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "KURU1.MONUSDC",
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3,
+              "price_change_mode": "submit_then_cancel",
+              "post_only": true
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:fair",
+              "type": "Midpoint",
+              "instrument": "REF.MONUSDC"
+            }
+          ],
+          "feeds": [
+            { "instrument": "KURU1.MONUSDC" },
+            { "instrument": "REF.MONUSDC" }
+          ],
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let side_cooldown_ns = 30_000_000_000;
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_submit_reject_policy(SubmitRejectPolicyConfig {
+            side_reject_threshold: 1,
+            side_cooldown_ns,
+            actor_reject_threshold: 10,
+            ..SubmitRejectPolicyConfig::minimal_live()
+        });
+    let mut engine =
+        StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins()).unwrap();
+    seed_feeds(&mut engine);
+
+    engine
+        .on_book_update(
+            "KURU1.MONUSDC",
+            BookUpdate::new(1_000, Side::Buy, 99.00, 0.0, 10_000.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "KURU1.MONUSDC",
+            BookUpdate::new(1_100, Side::Sell, 101.00, 0.0, 10_000.0),
+        )
+        .unwrap();
     engine
         .on_book_update(
             "REF.MONUSDC",
-            BookUpdate::new(4_000, Side::Buy, 99.50, 0.0, 10_000.0),
+            BookUpdate::new(1_200, Side::Buy, 99.99, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let open = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(2_000, Side::Sell, 100.01, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let bid_id = open
+        .order_requests
+        .iter()
+        .find_map(|r| match r {
+            OrderRequest::Submit(s) if s.side == Side::Buy => Some(s.internal_order_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid-1"),
+            timestamp: 2_500,
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // Fair value drops: submit_then_cancel sends a replacement SubmitLimit
+    // while leaving bid-1 resting.
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(3_000, Side::Buy, 99.50, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let moved = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(3_100, Side::Sell, 99.52, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let replacement_id = moved
+        .order_requests
+        .iter()
+        .find_map(|r| match r {
+            OrderRequest::Submit(s) if s.side == Side::Buy => Some(s.internal_order_id.clone()),
+            _ => None,
+        })
+        .expect("expected replacement SubmitLimit on buy side");
+
+    // Rejecting the replacement trips the buy-side block.
+    let reject_ts = 3_500;
+    engine
+        .on_order_event(OrderEvent::Rejected {
+            internal_order_id: replacement_id,
+            reason: RejectReason::PostOnlyWouldCross("post-only would cross".to_owned()),
+            timestamp: reject_ts,
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // On the next signal move while the buy side is blocked, the Quoter sees
+    // `submits_muted_on(Side::Buy)` and cancels the stale resting bid.
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(3_600, Side::Buy, 99.40, 0.0, 10_000.0),
         )
         .unwrap();
     let adverse = engine
         .on_book_update(
             "REF.MONUSDC",
-            BookUpdate::new(4_100, Side::Sell, 99.52, 0.0, 10_000.0),
+            BookUpdate::new(3_700, Side::Sell, 99.42, 0.0, 10_000.0),
         )
         .unwrap();
     assert!(
@@ -3491,9 +3680,38 @@ fn submit_reject_policy_rewrites_blocked_modify_to_cancel() {
             .order_requests
             .iter()
             .any(|r| matches!(r, OrderRequest::Cancel(c) if c.internal_order_id == bid_id)),
-        "expected stale bid to be canceled when ModifyLimit is blocked, got {:?}",
+        "expected stale bid to be canceled when buy side is blocked, got {:?}",
         adverse.order_requests
     );
+
+    let unblock_ts = reject_ts + side_cooldown_ns;
+    assert_eq!(
+        engine.next_deadline(),
+        Some((unblock_ts, ActionTriggerType::SubmitRejectCooldown))
+    );
+
+    engine
+        .on_order_event(OrderEvent::CancelAccepted {
+            internal_order_id: bid_id,
+            timestamp: 4_000,
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // When the side block ends, the scheduled deadline cycle re-quotes the buy
+    // side without needing another signal update.
+    let resumed = engine
+        .on_deadline(unblock_ts, ActionTriggerType::SubmitRejectCooldown)
+        .unwrap();
+    assert!(
+        resumed
+            .order_requests
+            .iter()
+            .any(|r| matches!(r, OrderRequest::Submit(s) if s.side == Side::Buy)),
+        "expected buy side to re-quote when side block expires, got {:?}",
+        resumed.order_requests
+    );
+    assert_eq!(engine.next_deadline(), None);
 }
 
 #[test]
