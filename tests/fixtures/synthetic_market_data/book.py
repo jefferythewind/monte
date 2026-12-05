@@ -320,6 +320,24 @@ class Book:
 
     # Showing the book.
 
+    def keep_depth(self, wanted: int) -> None:
+        """Hold at least `wanted` levels a side, adding any short past the
+        deepest at the spacing of the deepest hundred. A book that rests at
+        a subscribed depth has more levels below it, which enter the view as
+        those inside it leave. The additions are below the view, so they
+        are not changes."""
+        for side in ("Buy", "Sell"):
+            levels, prices = self.side(side)
+            while len(levels) < wanted:
+                deep = prices[:100] if side == "Buy" else prices[-100:]
+                spacing = max(1.0, (deep[-1] - deep[0]) / max(1, len(deep) - 1))
+                gap = max(1, round(self.rng.expovariate(1 / spacing)))
+                price = prices[0] - gap if side == "Buy" else prices[-1] + gap
+                if price <= 0:
+                    break
+                self.put(side, price, self.fresh_size(max(self.levels)))
+                self.dirty.discard((side, price))
+
     def view(self, depth: int | None) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
         bids = self.bid_prices[::-1] if depth is None else self.bid_prices[: -depth - 1: -1]
         asks = self.ask_prices if depth is None else self.ask_prices[:depth]

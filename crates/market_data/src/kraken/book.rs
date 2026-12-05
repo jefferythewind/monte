@@ -342,8 +342,8 @@ mod tests {
         assert_eq!(book.image().0.len(), 1);
     }
 
-    /// Replay a recorded session as the recorder does, one book a symbol at
-    /// the subscribed depth. Returns the messages verified against Kraken's
+    /// Replay a captured session as the recorder does, one book a symbol at
+    /// the subscribed depth. Returns the messages verified against their
     /// checksum and the levels dropped for falling outside that depth.
     fn verify_session(messages: &str, markets: &[(&str, Precision)]) -> (usize, usize) {
         let mut books = markets
@@ -373,8 +373,10 @@ mod tests {
         (verified, dropped)
     }
 
-    /// The checksum Kraken sent with every book message of a recorded
-    /// session matches the book built from the messages before it.
+    /// The checksum with every book message of a captured session matches
+    /// the book built from the messages before it. The capture is synthetic
+    /// (`tests/fixtures/kraken/README.md`), its checksums computed as
+    /// Kraken's guide specifies.
     #[test]
     fn the_checksum_matches_kraken_over_a_recorded_session() {
         let (verified, dropped) = verify_session(

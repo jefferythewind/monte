@@ -1,5 +1,5 @@
-"""Rewrite the Binance, Bybit, OKX, Coinbase, Hyperliquid, and Lighter
-segments under `tests/fixtures/market_data` with synthetic data.
+"""Rewrite the Binance, Bybit, OKX, Coinbase, Kraken, Hyperliquid, and
+Lighter segments under `tests/fixtures/market_data` with synthetic data.
 
 Recordings from these venues may not be redistributed, so every price,
 size, trade side, hash, and wallet in them is synthetic. What each segment
@@ -21,8 +21,12 @@ a stretch of time; see `segments.py`):
    spread, depth, and sizes `params.json` measured, and its trades take
    shown size from it, on the side the fair price leans toward.
 
+It also rewrites Kraken's raw websocket captures under `tests/fixtures/kraken`
+(`kraken_messages.py`).
+
 Run it from the repository root; it reads only `params.json`, `anchors/`,
-and the segments' skeletons, so rerunning it rewrites the same bytes:
+`change_counts.json`, and the segments' skeletons, which it writes back
+unchanged, so rerunning it rewrites the same bytes:
 
     python3 tests/fixtures/synthetic_market_data/generate.py
 
@@ -44,8 +48,9 @@ import fastavro
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import kraken_messages  # noqa: E402
 from book import Book, from_rank  # noqa: E402
-from segments import MAKER_SIDE_VENUES, MARKET_DATA, SYNTHETIC, VENUE_LAG_NS  # noqa: E402
+from segments import MAKER_SIDE_VENUES, MARKET_DATA, SYNTHETIC, VENUE_LAG_NS, decode_counts  # noqa: E402
 
 GRID_NS = 10_000_000
 # Each instrument's own noise around the window's fair price: its standard
@@ -62,8 +67,12 @@ BOOK_LEAD_NS = {"HYPERLIQUID": 2_000_000, "COINBASE": 90_000_000}
 TRADE_MOVES_NS = 1_000_000_000
 # Venues whose update stream covers only the depth their snapshots show,
 # and venues whose snapshots show the whole book.
-DEPTH_LIMITED_UPDATES = {"BYBIT", "OKX"}
+DEPTH_LIMITED_UPDATES = {"BYBIT", "OKX", "KRAKEN"}
 FULL_BOOK_VENUES = {"COINBASE", "LIGHTER"}
+# Venues whose recordings subscribe to a fixed depth, whatever any one
+# snapshot shows: Kraken's recorder keeps 1000 levels a side and archives
+# the removal of each level that falls below them.
+SUBSCRIBED_DEPTH = {"KRAKEN": 1000}
 SYNC_MARKER = b"synthetic-market"
 
 
@@ -153,7 +162,12 @@ class Run:
         self.rng = random.Random(f"book:{key}:{instrument}")
         self.book = Book(params, self.rng)
         self.snapshot_depth = None if self.venue in FULL_BOOK_VENUES else params["snapshot_depth"] or None
+        self.snapshot_depth = SUBSCRIBED_DEPTH.get(self.venue, self.snapshot_depth)
         self.update_depth = self.snapshot_depth if self.venue in DEPTH_LIMITED_UPDATES else None
+        # A recording whose book filled its subscription keeps levels below
+        # it in reserve (`Book.keep_depth`).
+        at_depth = self.venue in SUBSCRIBED_DEPTH and params["snapshot_depth"] >= SUBSCRIBED_DEPTH[self.venue]
+        self.reserve = int(1.2 * SUBSCRIBED_DEPTH[self.venue]) if at_depth else 0
         self.last_view: tuple[dict[int, int], dict[int, int]] | None = None
         self.seeded = False
         self.book_ts = 0
@@ -190,6 +204,8 @@ class Run:
         self.book.track(fair, max(0.0, (ts - self.track_ts) / 1e9), move)
         self.track_ts = ts
         self.book.churn(churn, fair)
+        if self.reserve:
+            self.book.keep_depth(self.reserve)
 
     def churn_count(self, ts: int) -> int:
         """A Poisson draw of the level changes since the last book row, at
@@ -278,6 +294,17 @@ class Run:
         book.dirty.clear()
         return found
 
+    def pending(self) -> int:
+        """How many levels the next update would change in the view."""
+        bids, asks = self.book.view(self.update_depth)
+        old = self.last_view or ({}, {})
+        return sum(
+            1
+            for new_levels, old_levels in ((dict(bids), old[0]), (dict(asks), old[1]))
+            for price in set(new_levels) | set(old_levels)
+            if new_levels.get(price, 0) != old_levels.get(price, 0)
+        )
+
     def update(self, body: dict) -> dict:
         found = self.changes()
         tries = 0
@@ -350,8 +377,11 @@ class Run:
 
     # The run.
 
-    def rewrite(self, rows: list[dict]) -> list[dict]:
+    def rewrite(self, rows: list[dict], counts: list[int]) -> list[dict]:
+        """Rewrite `rows`, whose updates changed `counts` levels each in the
+        recording."""
         lead = BOOK_LEAD_NS.get(self.venue, 0)
+        recorded_counts = iter(counts)
         # Consecutive trade rows with one exchange time are one taker order.
         groups: list[list[tuple[int, dict]]] = []
         group_of: dict[int, int] = {}
@@ -383,7 +413,7 @@ class Run:
                 # An update changes as many levels as the recorded one did, so
                 # bursts land where they did; other book rows churn at the
                 # recording's rate.
-                recorded = len(body.get("changes") or []) if kind == "L2Update" else None
+                recorded = next(recorded_counts) if kind == "L2Update" else None
                 churn = self.churn_count(ts) if recorded is None else 0
                 self.book_ts = ts
                 first_update = not self.seeded and kind == "L2Update"
@@ -404,7 +434,14 @@ class Run:
                     if self.update_depth:
                         bids, asks = self.book.view(self.update_depth)
                         self.last_view = (dict(bids), dict(asks))
-                if recorded is not None:
+                if recorded is not None and self.reserve:
+                    # At its subscribed depth, most changes push a level out
+                    # of the view, and the archive counts that removal too.
+                    tries = 0
+                    while self.pending() < recorded and tries < 4 * recorded:
+                        self.book.churn(1, self.fair.ticks(ts))
+                        tries += 1
+                elif recorded is not None:
                     wanted = max(1 if first_update else 0, recorded - len(self.book.dirty))
                     self.book.churn(wanted, self.fair.ticks(ts))
                 if lead:
@@ -423,6 +460,46 @@ class Run:
                     body = self.bbo(body)
             out.append({**row, "payload": wrap(name, body)})
         return out
+
+
+class CaptureRun(Run):
+    """A run over a raw websocket capture, which, unlike the recorder's
+    archive, never names a level that only fell below the subscribed depth.
+    Each update marks those removals for the capture writer to leave out."""
+
+    def update(self, body: dict) -> dict:
+        out = super().update(body)
+        out["displaced"] = [
+            (change["side"], change["price"])
+            for change in out["changes"]
+            if change["size"] == 0
+            and round(change["price"] / float(self.params["tick"]))
+            in (self.book.bids if change["side"] == "Buy" else self.book.asks)
+        ]
+        return out
+
+
+def rewrite_captures(params: dict) -> None:
+    captures: dict[str, list[dict]] = {}
+    for key, window in sorted(params.items()):
+        for instrument, measured in sorted(window["instruments"].items()):
+            name = measured.get("capture")
+            if name is None:
+                continue
+            messages = captures.setdefault(name, kraken_messages.read(name))
+            fair = FairPath(key, anchor_series(key))
+            instrument_fair = InstrumentFair(fair, measured, window["anchor"], instrument, f"{key}:{instrument}")
+            run = CaptureRun(key, instrument, measured, instrument_fair)
+            counts = decode_counts(CHANGE_COUNTS[f"kraken/{name}#{measured['symbol']}"])
+            rewritten = run.rewrite(kraken_messages.rows(messages, measured["symbol"]), counts)
+            kraken_messages.Writer(measured["symbol"], measured["tick"], measured["size_step"]).write(
+                messages, rewritten
+            )
+    for name, messages in sorted(captures.items()):
+        path = kraken_messages.KRAKEN / name
+        path.write_text(kraken_messages.dump(messages))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+        print(f"kraken/{name}: {len(messages)} messages ({digest})")
 
 
 def read(path: Path) -> tuple[dict, list[dict]]:
@@ -454,22 +531,30 @@ def anchor_series(key: str) -> list[tuple[int, float]]:
         return [(int(r["timestamp"]), float(r["midpoint"])) for r in csv.DictReader(handle)]
 
 
+CHANGE_COUNTS: dict[str, str] = {}
+
+
 def main() -> None:
     params = json.loads((SYNTHETIC / "params.json").read_text())
+    CHANGE_COUNTS.update(json.loads((SYNTHETIC / "change_counts.json").read_text()))
     for key, window in sorted(params.items()):
         fair = FairPath(key, anchor_series(key))
         for instrument, measured in sorted(window["instruments"].items()):
+            if "capture" in measured:
+                continue
             instrument_fair = InstrumentFair(fair, measured, window["anchor"], instrument, f"{key}:{instrument}")
             run = Run(key, instrument, measured, instrument_fair)
             files = [(MARKET_DATA / rel, *read(MARKET_DATA / rel)) for rel in measured["segments"]]
             rows = [row for _, _, segment_rows in files for row in segment_rows]
-            rewritten = run.rewrite(rows)
+            counts = [n for rel in measured["segments"] for n in decode_counts(CHANGE_COUNTS[rel])]
+            rewritten = run.rewrite(rows, counts)
             offset = 0
             for path, header, segment_rows in files:
                 write(path, header, rewritten[offset: offset + len(segment_rows)])
                 offset += len(segment_rows)
             digest = hashlib.sha256(b"".join(p.read_bytes() for p, _, _ in files)).hexdigest()[:12]
             print(f"{key} {instrument}: {len(rows)} rows in {len(files)} segments ({digest})")
+    rewrite_captures(params)
 
 
 if __name__ == "__main__":

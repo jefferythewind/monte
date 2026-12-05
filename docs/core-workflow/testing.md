@@ -74,6 +74,14 @@ The glossary separates two things that share `tests/fixtures/`:
   `tests/fixtures/hellotrade/messages.jsonl`), and fake RPC servers
   (`tests/perpl_rpc_fixture.py`).
 
+Test data from venues whose data may not be redistributed is synthetic. The
+Binance, Bybit, OKX, Coinbase, Kraken, Hyperliquid, and Lighter segments
+and the Kraken messages come from
+`tests/fixtures/synthetic_market_data/`, and the Databento segments from
+`tests/fixtures/market_data/db/generate_synthetic.py`. A new recording
+from one of these venues goes through the generator (see its docstring);
+never check in the recording itself.
+
 Never edit a fixture by hand; regenerate it and review the diff. Never
 regenerate a fixture to make a test pass without explaining every change.
 

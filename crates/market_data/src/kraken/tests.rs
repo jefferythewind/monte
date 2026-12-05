@@ -98,9 +98,9 @@ fn the_archive_replays_to_the_book_the_recorder_verified() {
             replayed.trades.len(),
             MESSAGES.matches("\"trade_id\"").count()
         );
-        // `{"side":"sell","price":0.9996,"qty":1005.03449260,...}`: a seller
-        // took the bid.
-        assert_eq!(replayed.trades[0], (Side::Sell, 0.9996, 1005.0344926));
+        // `{"side":"buy","price":0.9997,"qty":222.65616526,...}`: a buyer
+        // took the ask.
+        assert_eq!(replayed.trades[0], (Side::Buy, 0.9997, 222.65616526));
     });
     let _ = fs::remove_dir_all(&root);
 }

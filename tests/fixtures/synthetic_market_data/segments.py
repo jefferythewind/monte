@@ -15,7 +15,7 @@ SYNTHETIC = Path(__file__).resolve().parent
 MARKET_DATA = SYNTHETIC.parent / "market_data"
 
 # The venues whose recordings are replaced with synthetic data.
-SYNTHETIC_VENUES = ("binance", "bybit", "okx", "coinbase", "hyperliquid", "lighter")
+SYNTHETIC_VENUES = ("binance", "bybit", "okx", "coinbase", "kraken", "hyperliquid", "lighter")
 # Recordings that stay real, and so anchor any window they share: on-chain
 # venues, whose data is public, first.
 REAL_VENUES = ("kuru", "perpl", "hellotrade")
@@ -30,6 +30,7 @@ SYNTHETIC_ANCHOR_ORDER = (
     ("BYBIT", False),
     ("OKX", False),
     ("COINBASE", False),
+    ("KRAKEN", False),
     ("HYPERLIQUID", True),
     ("LIGHTER", True),
 )
@@ -41,6 +42,7 @@ VENUE_LAG_NS = {
     "BYBIT": 20_000_000,
     "OKX": 40_000_000,
     "COINBASE": 60_000_000,
+    "KRAKEN": 80_000_000,
     "LIGHTER": 120_000_000,
     "HYPERLIQUID": 250_000_000,
     "KURU1": 1_000_000_000,
@@ -183,3 +185,24 @@ def groups(segments: list[SegmentFile]) -> list[Group]:
             current = Group(name, [segment])
             result.append(current)
     return [g for g in result if any(s.synthetic for s in g.segments)]
+
+
+def encode_counts(counts: list[int]) -> str:
+    """Run-length text of a list of counts: `value*run`, or `value` alone."""
+    out = []
+    i = 0
+    while i < len(counts):
+        j = i
+        while j < len(counts) and counts[j] == counts[i]:
+            j += 1
+        out.append(f"{counts[i]}*{j - i}" if j - i > 1 else str(counts[i]))
+        i = j
+    return " ".join(out)
+
+
+def decode_counts(text: str) -> list[int]:
+    counts = []
+    for token in text.split():
+        value, _, run = token.partition("*")
+        counts.extend([int(value)] * int(run or 1))
+    return counts
