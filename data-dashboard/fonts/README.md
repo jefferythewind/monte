@@ -1,10 +1,11 @@
 # Dashboard fonts
 
-- Britti Sans Variable: copied from `monad-exp/ts-project-template`,
-  `apps/frontend-template/src/fonts/britti-sans-variable.woff2`.
-  This is the template's proprietary Monad display font.
 - Inter (400, 500, 600) and Roboto Mono (400, 500): Google Fonts, downloaded
-  from the CSS response for these families on 2026-09-19.
+  from the CSS response for these families on 2026-09-19, under the SIL Open
+  Font License (`Inter-OFL.txt`, `RobotoMono-OFL.txt`). Inter also sets the
+  page heading.
+- Every font here must be under a license that allows redistributing it with
+  this repo, with its license file beside it.
 
 ## Loading
 

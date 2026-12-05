@@ -1,6 +1,5 @@
 /* MDS-2026, adapted from monad-exp/ts-project-template.
    Light product surface. Dark status text uses stronger shades for legibility. */
-@font-face { font-family: "Britti Sans"; src: url("/fonts/britti-sans-variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: Inter; src: url("/fonts/inter-400.ttf") format("truetype"); font-weight: 400; font-display: swap; }
 @font-face { font-family: Inter; src: url("/fonts/inter-500.ttf") format("truetype"); font-weight: 500; font-display: swap; }
 @font-face { font-family: Inter; src: url("/fonts/inter-600.ttf") format("truetype"); font-weight: 600; font-display: swap; }
@@ -59,7 +58,7 @@
   --no-data-ink: var(--grey-600);
   --font-ui: Inter, ui-sans-serif, system-ui, sans-serif;
   --font-data: "Roboto Mono", ui-monospace, monospace;
-  --font-display: "Britti Sans", Inter, sans-serif;
+  --font-display: Inter, sans-serif;
   font-family: var(--font-ui);
 }
 
