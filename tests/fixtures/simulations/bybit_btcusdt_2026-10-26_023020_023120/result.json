@@ -1,22 +1,22 @@
 {
-  "closed_usd": -160.0619564,
+  "closed_usd": -239.73495220000007,
   "instr_stats": {
     "BYBIT.BTCUSDT": {
       "aggr_volume": 0.0,
-      "ending_mark_price": 79627.85,
-      "ending_position": 0.002,
-      "max_position": 0.004,
+      "ending_mark_price": 79627.45,
+      "ending_position": 0.003,
+      "max_position": 0.005,
       "min_position": -0.001,
-      "num_cancel_attempts": 42,
+      "num_cancel_attempts": 40,
       "num_cancel_rejects": 0,
-      "num_cancel_successes": 29,
-      "num_fills": 11,
-      "num_submit_attempts": 53,
-      "num_submit_rejects": 13,
-      "num_submit_successes": 40,
-      "pass_volume": 0.010000000000000002,
-      "volume": 0.010000000000000002
+      "num_cancel_successes": 24,
+      "num_fills": 12,
+      "num_submit_attempts": 51,
+      "num_submit_rejects": 15,
+      "num_submit_successes": 36,
+      "pass_volume": 0.011,
+      "volume": 0.011
     }
   },
-  "pnl": -0.8062563999999952
+  "pnl": -0.8526022000000637
 }

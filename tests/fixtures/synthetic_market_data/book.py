@@ -16,7 +16,7 @@ from bisect import bisect_left, bisect_right, insort
 from decimal import Decimal
 from statistics import NormalDist
 
-from calibrate import EDGES
+from calibrate import EDGES, bucket
 
 # How far past the touch, in ticks, the fair price goes before the book
 # follows it, so a price on a tick's edge does not flicker the book.
@@ -191,23 +191,24 @@ class Book:
         ask_target = bid_target + spread
         if move and abs(fair - mid) > max(0.5, spread / 4) + self.hysteresis:
             if fair > mid:
-                for price in self.ask_prices[: bisect_left(self.ask_prices, ask_target)]:
-                    if len(self.ask_prices) > 1:
-                        self.remove("Sell", price)
-                if ask_target not in self.asks:
+                had_target = ask_target in self.asks
+                if not had_target:
                     self.put("Sell", ask_target, self.fresh_size(0))
-                else:
+                for price in self.ask_prices[: bisect_left(self.ask_prices, ask_target)]:
+                    self.remove("Sell", price)
+                if had_target:
                     self.join_touch("Sell")
                 if self.best_bid < bid_target < self.best_ask:
                     self.fill_between("Buy", self.best_bid, bid_target)
                 self.replenish("Sell")
             else:
+                had_target = bid_target in self.bids
+                if not had_target and bid_target > 0:
+                    self.put("Buy", bid_target, self.fresh_size(0))
                 for price in self.bid_prices[bisect_right(self.bid_prices, bid_target):]:
                     if len(self.bid_prices) > 1:
                         self.remove("Buy", price)
-                if bid_target not in self.bids and bid_target > 0:
-                    self.put("Buy", bid_target, self.fresh_size(0))
-                else:
+                if had_target or bid_target <= 0:
                     self.join_touch("Buy")
                 if self.best_bid < ask_target < self.best_ask:
                     self.fill_between("Sell", self.best_ask, ask_target)
@@ -249,10 +250,10 @@ class Book:
         self.put(side, new, self.fresh_size(0))
         lo, hi = sorted((old, new))
         for price in range(lo + 1, min(hi, lo + 200)):
-            distance = abs(new - price)
-            occupancy = self.level_params(min(distance, 3))["occupancy"]
+            index = bucket(abs(new - price))
+            occupancy = self.level_params(index)["occupancy"]
             if self.rng.random() < occupancy:
-                self.put(side, price, self.fresh_size(min(distance, len(EDGES) - 1)))
+                self.put(side, price, self.fresh_size(index))
 
     def churn(self, count: int, fair: float) -> None:
         """Add, resize, and cancel levels where the recording changed them."""

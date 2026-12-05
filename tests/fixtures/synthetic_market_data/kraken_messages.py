@@ -105,6 +105,7 @@ class Writer:
     keeping the book the recorder would, to checksum each message."""
 
     def __init__(self, symbol: str, tick: str, step: str) -> None:
+        self.symbol = symbol
         self.price_decimals, self.qty_decimals = PRECISION[symbol]
         self.tick = Decimal(tick)
         self.step = Decimal(step)
@@ -148,7 +149,7 @@ class Writer:
             message = messages[row["line"]]
             body = row["payload"]
             if row["eventType"] == "Trade":
-                data = [d for d in message["data"] if "side" in d]
+                data = [d for d in message["data"] if d.get("symbol") == self.symbol and "side" in d]
                 trade = data[sum(1 for r in rewritten[:index] if r["line"] == row["line"])]
                 price, qty = self.level(body["price"], body["size"])
                 trade.update(side=body["side"].lower(), price=Raw(price), qty=Raw(qty))

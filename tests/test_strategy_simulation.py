@@ -1471,12 +1471,12 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU1.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 1105)
-            self.assertEqual(stats["num_cancel_successes"], 1087)
+            self.assertEqual(stats["num_submit_attempts"], 1116)
+            self.assertEqual(stats["num_cancel_successes"], 1096)
             self.assertEqual(stats["num_fills"], 26)
-            self.assertEqual(stats["ending_position"], -112_012.91726999999)
+            self.assertEqual(stats["ending_position"], -102_464.62465099999)
             self.assertEqual(stats["ending_mark_price"], 0.0188635)
-            self.assertAlmostEqual(expected_result["pnl"], -6.346397934887591)
+            self.assertAlmostEqual(expected_result["pnl"], -6.31624467961683)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
@@ -1704,25 +1704,25 @@ class StrategySimulationTests(unittest.TestCase):
                 expected_summary["strategies"]["edge_3"]["instr_stats"]["KURU1.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                199,
+                190,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_prop_improve_0_2"]["instr_stats"][
                     "KURU1.MONUSDC"
                 ]["num_submit_attempts"],
-                153,
+                152,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_3_submit_then_cancel"]["instr_stats"][
                     "KURU1.MONUSDC"
                 ]["num_submit_attempts"],
-                199,
+                191,
             )
             self.assertEqual(
                 expected_summary["strategies"]["edge_5"]["instr_stats"]["KURU1.MONUSDC"][
                     "num_submit_attempts"
                 ],
-                264,
+                321,
             )
             for case_name in [
                 "edge_3",
@@ -1766,7 +1766,7 @@ class StrategySimulationTests(unittest.TestCase):
         The minute is inside a burst of 0.0002 BTC buys. Six print through
         our asks and fill each for the 0.0002 or 0.00021 traded rather than
         its whole size; the first, at 13:56:46.008, prints at 81635.82,
-        through our ask at 81635. No bid fills, and no post-only order is
+        through our ask at 81634.5. No bid fills, and no post-only order is
         rejected in this minute; the simulator's unit tests cover both
         reasons one can be.
         """
@@ -1837,7 +1837,7 @@ class StrategySimulationTests(unittest.TestCase):
                 self.assertIn(ask["quantity"], {"0.0002", "0.00021"})
                 self.assertGreater(float(ask["remaining_quantity"]), 0)
             # On the 0.5 quoting grid, not the 0.1 venue tick.
-            self.assertEqual(asks[0]["price"], "81635")
+            self.assertEqual(asks[0]["price"], "81634.5")
             self.assertEqual([row for row in fills if row["side"] == "buy"], [])
 
     def test_binance_btcusdt_simulation_matches_fixtures(self) -> None:
@@ -2229,30 +2229,25 @@ class StrategySimulationTests(unittest.TestCase):
         """BYBIT.BTCUSDT, a level venue that sends changes to its levels after
         the trades that move them.
 
-        11 fills, 10 orders filled in full. At 02:30:45.410 a sell sweeping
-        down through our bid at 79627.3, which joined at the front of an
-        empty level, fills it in full. Its 13 post-only crosses hold sides
-        but never stop the strategy: expected rejects stop it only by their
-        own run.
+        12 fills, 11 orders filled in full (0.011 BTC). Its 15 post-only
+        crosses hold sides but never stop the strategy: expected rejects stop
+        it only by their own run.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdt", "BYBIT.BTCUSDT")
-        self.assertEqual(stats["num_fills"], 11)
-        self.assertAlmostEqual(stats["pass_volume"], 0.01)
-        self.assertEqual(stats["num_submit_rejects"], 13)
-        (queued,) = self.fills_at(responses, "79627.3")
-        self.assertEqual((queued["side"], queued["quantity"]), ("buy", "0.001"))
+        self.assertEqual(stats["num_fills"], 12)
+        self.assertAlmostEqual(stats["pass_volume"], 0.011)
+        self.assertEqual(stats["num_submit_rejects"], 15)
+        (first,) = self.fills_at(responses, "79587.6")
+        self.assertEqual((first["side"], first["quantity"]), ("sell", "0.001"))
 
     def test_bybit_btcusdtp_simulation_matches_fixtures(self) -> None:
         """BYBIT.BTCUSDTP, Bybit's BTC perpetual. Its book is dense enough
-        that our orders sometimes join behind shown quantity. 19 fills at
-        0.25 bp, nine bids and ten asks. The first two are a buy printing
-        through our ask at 79550.4, which fills it though 1.311 BTC was ahead
-        of it, and, at 02:30:21.866, a change crossing our next ask at
-        79556.4.
+        that our orders sometimes join behind shown quantity. 15 fills at
+        0.25 bp (0.015 BTC) and 9 post-only crosses.
         """
         stats, responses = self.run_level_venue_quoter("bybit_btcusdtp", "BYBIT.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 19)
-        self.assertAlmostEqual(stats["pass_volume"], 0.019)
+        self.assertEqual(stats["num_fills"], 15)
+        self.assertAlmostEqual(stats["pass_volume"], 0.015)
         self.assertEqual(stats["num_submit_rejects"], 9)
 
     def test_bybit_btcusdtp_venue_time_simulation_matches_fixtures(self) -> None:
@@ -2263,11 +2258,11 @@ class StrategySimulationTests(unittest.TestCase):
 
         Bybit stamped this minute's events about 110 ms before the recorder
         received them, so every fill reaches the strategy before the trade
-        that caused it: at Bybit's millisecond plus 5 ms. 11 fills rather
-        than the receive-time fixture's 19, as orders matched on Bybit's
+        that caused it: at Bybit's millisecond plus 5 ms. 20 fills rather
+        than the receive-time fixture's 15, as orders matched on Bybit's
         clock meet the trades at different times.
 
-        That lead shows in the rejects. After six of the fills the Quoter
+        That lead shows in the rejects. After ten of the fills the Quoter
         requotes at once on a book that does not yet show the trade, and
         Bybit rejects the new post-only order 50 ms later against the price
         the trade left: a reject the strategy's own book cannot explain.
@@ -2277,9 +2272,9 @@ class StrategySimulationTests(unittest.TestCase):
             "BYBIT.BTCUSDTP",
             rejects_cross_the_strategys_book=False,
         )
-        self.assertEqual(stats["num_fills"], 11)
-        self.assertAlmostEqual(stats["pass_volume"], 0.011)
-        self.assertEqual(stats["num_submit_rejects"], 11)
+        self.assertEqual(stats["num_fills"], 20)
+        self.assertAlmostEqual(stats["pass_volume"], 0.02)
+        self.assertEqual(stats["num_submit_rejects"], 13)
         fills = [row for row in responses if row["response_type"] == "fill"]
         for fill in fills:
             venue_ns = int(fill["timestamp"]) - 5_000_000
@@ -2292,7 +2287,7 @@ class StrategySimulationTests(unittest.TestCase):
 
         rejects = [row for row in responses if row["response_type"] == "rejected"]
         unexplained = [row for row in rejects if not crosses_the_strategys_book(row)]
-        self.assertEqual(len(unexplained), 6)
+        self.assertEqual(len(unexplained), 10)
         fill_times = {int(fill["timestamp"]) for fill in fills}
         for reject in unexplained:
             self.assertIn(int(reject["timestamp"]) - 50_000_000, fill_times, reject["timestamp"])
@@ -2301,20 +2296,17 @@ class StrategySimulationTests(unittest.TestCase):
         """COINBASE.BTCUSD, a level venue whose changes usually show a trade
         before the trade itself arrives.
 
-        22 fills over 15 orders, 0.015 BTC, every one from a change showing
-        the other side at or through our quotes: the trades that follow find
-        those orders already filled. From 02:30:37.045 three bids in a row,
-        at 79514.52, 79509.85 and 79504.79, fill in full as the changes show
-        the price falling through each, the first two in two parts.
+        15 fills, 0.01431461 BTC, from changes showing the other side at or
+        through our quotes: the trades that follow find those orders already
+        filled.
         """
         stats, responses = self.run_level_venue_quoter("coinbase_btcusd", "COINBASE.BTCUSD")
-        self.assertEqual(stats["num_fills"], 22)
-        self.assertAlmostEqual(stats["pass_volume"], 0.015)
+        self.assertEqual(stats["num_fills"], 15)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01431461)
         self.assertEqual(stats["num_submit_rejects"], 14)
-        for price in ("79514.52", "79509.85"):
-            bid = self.fills_at(responses, price)
-            self.assertEqual([fill["side"] for fill in bid], ["buy", "buy"])
-            self.assertAlmostEqual(sum(float(fill["quantity"]) for fill in bid), 0.001)
+        for price, side in (("79481.72", "sell"), ("79486.53", "sell")):
+            (fill,) = self.fills_at(responses, price)
+            self.assertEqual((fill["side"], fill["quantity"]), (side, "0.001"))
 
     def test_hyperliquid_btcusdcp_simulation_matches_fixtures(self) -> None:
         """HYPERLIQUID.BTCUSDCP, a level venue that sends an image of 20
@@ -2322,23 +2314,22 @@ class StrategySimulationTests(unittest.TestCase):
         block's trades. The Quoter reprices with modifies, which Hyperliquid
         lets it send before the last one is answered.
 
-        13 fills on a $1 tick, 17 submits and 44 modifies. Five submits
-        reach the book after the price has moved through them and are
-        rejected as post-only crossings. Five modifies name an order that
-        filled before the modify arrived, or the new order of such a modify,
-        and are rejected because it already left the book; once the fill is
-        known, the chain is not extended, and the three cancels sent on those
-        fills find no order. From 02:30:53.862 the Quoter is short 0.005, its
-        limit, and quotes only bids for the rest of the minute. No modify
-        crosses in this minute; the simulator's unit tests cover one.
+        12 fills on a $1 tick (0.01 BTC). Five submits reach the book after
+        the price has moved through them and are rejected as post-only
+        crossings. Four modifies name an order that filled before the modify
+        arrived, or the new order of such a modify, and are rejected because
+        it already left the book; once the fill is known, the chain is not
+        extended, and the cancel sent on that fill finds no order. The Quoter
+        reaches its -0.005 short limit and quotes only bids while at it. No
+        modify crosses in this minute; the simulator's unit tests cover one.
         """
         stats, responses = self.run_level_venue_quoter(
             "hyperliquid_btcusdcp", "HYPERLIQUID.BTCUSDCP"
         )
-        self.assertEqual(stats["num_fills"], 13)
-        self.assertAlmostEqual(stats["pass_volume"], 0.011)
-        self.assertEqual(stats["num_submit_rejects"], 10)
-        self.assertEqual(stats["num_cancel_rejects"], 3)
+        self.assertEqual(stats["num_fills"], 12)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01)
+        self.assertEqual(stats["num_submit_rejects"], 9)
+        self.assertEqual(stats["num_cancel_rejects"], 1)
         self.assertEqual(stats["min_position"], -0.005)
         details = Counter(
             row["response_detail"] for row in responses if row["response_type"] == "rejected"
@@ -2347,7 +2338,7 @@ class StrategySimulationTests(unittest.TestCase):
             details,
             {
                 "post_only_would_cross_resting_liquidity": 5,
-                "replaced order already left the book": 5,
+                "replaced order already left the book": 4,
             },
         )
 
@@ -2355,40 +2346,36 @@ class StrategySimulationTests(unittest.TestCase):
     def test_lighter_btcusdcp_simulation_matches_fixtures(self) -> None:
         """LIGHTER.BTCUSDCP, a level venue that sends changes after its
         trades. Its trades are often 0.0002 BTC, so a taker sweeping levels
-        fills our quotes from trades priced at and through them: 13 of the
-        26 fills. One sweep at 02:31:06.878 fills an ask at 79588.9 in five
-        trades. The other 13 come from changes showing the other side at or
-        through our quotes, often several small levels for one order. On
-        Lighter a change that crosses an order whose cancel is in flight
-        fills nothing.
+        fills our quotes in parts: 22 fills, 0.01077 BTC, including four
+        partial fills on a bid at 79565.9. On Lighter a change that crosses
+        an order whose cancel is in flight fills nothing.
         """
         stats, responses = self.run_level_venue_quoter("lighter_btcusdcp", "LIGHTER.BTCUSDCP")
-        self.assertEqual(stats["num_fills"], 26)
-        self.assertAlmostEqual(stats["pass_volume"], 0.01119)
-        self.assertEqual(stats["num_submit_rejects"], 7)
+        self.assertEqual(stats["num_fills"], 22)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01077)
+        self.assertEqual(stats["num_submit_rejects"], 8)
         swept = [
             row
             for row in responses
-            if row["response_type"] == "fill" and abs(float(row["price"]) - 79588.9) < 1e-6
+            if row["response_type"] == "fill" and abs(float(row["price"]) - 79565.9) < 1e-6
         ]
-        self.assertEqual(len(swept), 5)
-        self.assertEqual(swept[-1]["remaining_quantity"], "0")
+        self.assertEqual(len(swept), 4)
+        self.assertAlmostEqual(sum(float(row["quantity"]) for row in swept), 0.00084)
 
     def test_okx_btcusdt_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDT, a level venue that sends changes after its trades.
         Its prints are small, so changes showing the other side through our
-        quotes as the price moves give 20 of its 21 fills, over 12 orders,
-        often in several parts as successive levels cross an order; one
-        trade prints through an ask. A fill usually comes as
-        the price runs through the order, so the Quoter's replacement, sent
-        at once on a book that has not caught up, arrives crossed 50 ms
-        later: all 11 post-only rejects follow a fill. They hold the side but
-        do not stop the strategy, as expected rejects stop it only by their
-        own run.
+        quotes as the price moves give most of its 19 fills (0.013 BTC),
+        often in several parts as successive levels cross an order. A fill
+        usually comes as the price runs through the order, so the Quoter's
+        replacement, sent at once on a book that has not caught up, arrives
+        crossed 50 ms later: all 11 post-only rejects follow a fill. They hold
+        the side but do not stop the strategy, as expected rejects stop it
+        only by their own run.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdt", "OKX.BTCUSDT")
-        self.assertEqual(stats["num_fills"], 21)
-        self.assertAlmostEqual(stats["pass_volume"], 0.012)
+        self.assertEqual(stats["num_fills"], 19)
+        self.assertAlmostEqual(stats["pass_volume"], 0.013)
         self.assertEqual(stats["num_submit_rejects"], 11)
         fill_times = {int(row["timestamp"]) for row in responses if row["response_type"] == "fill"}
         for reject in (row for row in responses if row["response_type"] == "rejected"):
@@ -2396,19 +2383,19 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_okx_btcusdtp_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDTP, OKX's BTC swap, quantities in BTC rather than
-        contracts. 16 fills over 9 orders, often in parts of 0.0001 BTC. An
-        ask at 79560.6 fills in full on a 1.68 BTC trade at its own price,
-        with nothing ahead of it.
-        At 02:30:32.695, short 0.004, the Quoter moves its 0.001 ask; the
-        replacement waits for the old ask's cancel to be confirmed, since both
-        could fill and reach 0.006 against the 0.005 short limit.
+        contracts. 28 fills (0.01 BTC), often in parts of 0.0001 BTC, plus a
+        full 0.001 fill on a bid at 79606.7.
         """
         stats, responses = self.run_level_venue_quoter("okx_btcusdtp", "OKX.BTCUSDTP")
-        self.assertEqual(stats["num_fills"], 16)
-        self.assertAlmostEqual(stats["pass_volume"], 0.009)
+        self.assertEqual(stats["num_fills"], 28)
+        self.assertAlmostEqual(stats["pass_volume"], 0.01)
         self.assertEqual(stats["num_submit_rejects"], 4)
-        (fill,) = self.fills_at(responses, "79560.6")
-        self.assertEqual((fill["side"], fill["quantity"]), ("sell", "0.001"))
+        (fill,) = [
+            row
+            for row in responses
+            if row["response_type"] == "fill" and abs(float(row["price"]) - 79606.7) < 1e-6
+        ]
+        self.assertEqual((fill["side"], fill["quantity"]), ("buy", "0.001"))
 
     def test_kuru_monusdc_20260628_simulation_rejects_cutoff_tail(self) -> None:
         cargo = shutil.which("cargo")

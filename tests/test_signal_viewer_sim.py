@@ -150,7 +150,7 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(rows[0]["fill_id"], "sim-fill-1")
         # A simulated fill has no transaction behind it.
         self.assertEqual(rows[0]["transaction_hash"], "")
-        self.assertEqual(rows[1]["internal_order_id"], "32")
+        self.assertEqual(rows[1]["internal_order_id"], "31")
 
     def test_list_fills_cli_prints_json_and_exits_without_server(self) -> None:
         buffer = StringIO()
