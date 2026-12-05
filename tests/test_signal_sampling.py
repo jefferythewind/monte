@@ -1463,8 +1463,9 @@ output_path.write_text("timestamp,value\\n1,2\\n")
         composite of smaller venues) over the same five seconds: two
         instruments with their own books and prints. Nasdaq Basic's archive
         also holds the FINRA/Nasdaq TRFs' off-exchange prints, some far from
-        the book (90.085 against a mid near 89.45 here); `DB.XNASB.ANT`
-        carries only Nasdaq's own, like its quotes."""
+        the book; `DB.XNASB.ANT` carries only Nasdaq's own, like its quotes.
+        The segments are synthetic, from
+        `tests/fixtures/market_data/db/generate_synthetic.py`."""
         cases = [
             ("DB.XNASB.ANT", "databento_xnasb_ant_bbo_2026-11-23_144500_144505"),
             ("DB.EQUSM.ANT", "databento_equsm_ant_bbo_2026-11-23_144500_144505"),
