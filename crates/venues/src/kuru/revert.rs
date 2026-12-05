@@ -14,7 +14,7 @@ use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
 
 pub(super) const REVERTED_REASON: &str = "transaction reverted";
 /// Bounds how long a reject waits on the trace before it is reported undecoded.
-const TRACE_TIMEOUT: Duration = Duration::from_millis(500);
+const TRACE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Custom errors from the Kuru OrderBook and MarginAccount ABIs (kuru-sdk `abi/`).
 const KURU_ERRORS: &[&str] = &[
@@ -453,6 +453,39 @@ mod tests {
 
     #[test]
     fn annotate_reverted_events_skips_trace_without_bare_revert() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_requests = requests.clone();
+        let server_stop = stop.clone();
+        let server = thread::spawn(move || {
+            while !server_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        server_requests.fetch_add(1, Ordering::SeqCst);
+                        let mut buf = [0u8; 1024];
+                        let _ = stream.read(&mut buf);
+                        let body = r#"{"jsonrpc":"2.0","id":1,"result":{"error":"PostOnlyError()"}}"#;
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
         let receipt = KuruTransactionReceipt {
             tx_hash: "0xdead".to_owned(),
             timestamp: 1,
@@ -468,10 +501,12 @@ mod tests {
             reason: RejectReason::BatchRolledBack,
             transaction_hash: Some("0xdead".to_owned()),
         }];
-        let rpc = JsonRpc::new("http://127.0.0.1:1", Some(Duration::from_secs(5))).unwrap();
-        let started = Instant::now();
+        let rpc = JsonRpc::new(format!("http://{addr}"), Some(Duration::from_secs(5))).unwrap();
         let out = annotate_reverted_events(events.clone(), &receipt, &rpc);
+        stop.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+
         assert_eq!(out, events);
-        assert!(started.elapsed() < Duration::from_millis(50));
+        assert_eq!(requests.load(Ordering::SeqCst), 0);
     }
 }

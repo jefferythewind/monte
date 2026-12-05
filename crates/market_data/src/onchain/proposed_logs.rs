@@ -22,7 +22,7 @@ use std::time::Duration;
 /// finalized head follows about 570 ms after its proposal.
 pub(crate) const RECEIPTS_DEADLINE: Duration = Duration::from_millis(300);
 /// Pause between attempts at a proposal's receipts.
-const RECEIPTS_RETRY: Duration = Duration::from_millis(5);
+const RECEIPTS_RETRY: Duration = Duration::from_millis(25);
 
 /// Set once a head without `logsBloom` has been logged.
 static UNCHECKED_WARNED: AtomicBool = AtomicBool::new(false);

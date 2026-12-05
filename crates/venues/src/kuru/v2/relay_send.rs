@@ -474,8 +474,10 @@ impl Kuru2Relay {
 /// while a worker sleeps, so every idle worker wakes independently on
 /// [`IDLE_CHECK`] to renew its session without starving its peers.
 struct RelayQueue<T> {
+    capacity: usize,
     state: Mutex<QueueState<T>>,
     ready: Condvar,
+    not_full: Condvar,
 }
 
 struct QueueState<T> {
@@ -490,18 +492,27 @@ enum PopResult<T> {
 }
 
 impl<T> RelayQueue<T> {
-    fn new() -> Self {
+    fn new(capacity: usize) -> Self {
+        assert!(capacity > 0, "RelayQueue capacity must be non-zero");
         Self {
+            capacity,
             state: Mutex::new(QueueState {
                 pending: VecDeque::new(),
                 closed: false,
             }),
             ready: Condvar::new(),
+            not_full: Condvar::new(),
         }
     }
 
     fn push(&self, item: T) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        while state.pending.len() >= self.capacity && !state.closed {
+            state = self
+                .not_full
+                .wait(state)
+                .unwrap_or_else(|error| error.into_inner());
+        }
         if !state.closed {
             state.pending.push_back(item);
             self.ready.notify_one();
@@ -512,6 +523,7 @@ impl<T> RelayQueue<T> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state.closed = true;
         self.ready.notify_all();
+        self.not_full.notify_all();
     }
 
     fn pop_timeout(&self, timeout: Duration) -> PopResult<T> {
@@ -519,6 +531,7 @@ impl<T> RelayQueue<T> {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         loop {
             if let Some(item) = state.pending.pop_front() {
+                self.not_full.notify_one();
                 return PopResult::Item(item);
             }
             if state.closed {
@@ -537,6 +550,7 @@ impl<T> RelayQueue<T> {
             state = guard;
             if wait_result.timed_out() {
                 if let Some(item) = state.pending.pop_front() {
+                    self.not_full.notify_one();
                     return PopResult::Item(item);
                 }
                 if state.closed {
@@ -556,7 +570,7 @@ pub(in crate::kuru) fn spawn(
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
     fatal_tx: WakingSender<KuruClientError>,
 ) -> JoinHandle<()> {
-    let queue = Arc::new(RelayQueue::new());
+    let queue = Arc::new(RelayQueue::new(KURU_ASYNC_COMMAND_QUEUE_CAPACITY));
     let dispatcher = {
         let queue = queue.clone();
         thread::Builder::new()
@@ -998,7 +1012,7 @@ mod tests {
 
     #[test]
     fn relay_queue_idle_workers_wake_independently_on_timeout() {
-        let queue = Arc::new(RelayQueue::<usize>::new());
+        let queue = Arc::new(RelayQueue::<usize>::new(16));
         let worker_count = 4usize;
         let timeout = Duration::from_millis(25);
         let target_wakes = 3usize;
@@ -1034,7 +1048,7 @@ mod tests {
 
     #[test]
     fn relay_queue_close_wakes_all_waiting_workers_promptly() {
-        let queue = Arc::new(RelayQueue::<usize>::new());
+        let queue = Arc::new(RelayQueue::<usize>::new(16));
         let workers: Vec<_> = (0..4)
             .map(|_| {
                 let queue = queue.clone();
@@ -1058,7 +1072,7 @@ mod tests {
 
     #[test]
     fn relay_queue_delivers_items_fifo_and_drains_before_closing() {
-        let queue = RelayQueue::new();
+        let queue = RelayQueue::new(16);
         queue.push(1);
         queue.push(2);
         queue.push(3);
@@ -1068,6 +1082,64 @@ mod tests {
         assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Item(2)));
         assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Item(3)));
         assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Closed));
+    }
+
+    #[test]
+    fn relay_queue_blocks_push_when_full_until_pop_or_close() {
+        let queue = Arc::new(RelayQueue::new(1));
+        queue.push(1);
+
+        let (pushed_tx, pushed_rx) = mpsc::channel();
+        let producer = {
+            let queue = queue.clone();
+            thread::spawn(move || {
+                queue.push(2);
+                let _ = pushed_tx.send(());
+            })
+        };
+        assert!(
+            pushed_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "push should block while queue is at capacity"
+        );
+
+        assert!(matches!(
+            queue.pop_timeout(Duration::from_millis(10)),
+            PopResult::Item(1)
+        ));
+        pushed_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        producer.join().unwrap();
+        assert!(matches!(
+            queue.pop_timeout(Duration::from_millis(10)),
+            PopResult::Item(2)
+        ));
+
+        // Refill to capacity and verify close() unblocks a waiting push without enqueuing.
+        queue.push(3);
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let blocked_producer = {
+            let queue = queue.clone();
+            thread::spawn(move || {
+                queue.push(4);
+                let _ = closed_tx.send(());
+            })
+        };
+        assert!(
+            closed_rx.recv_timeout(Duration::from_millis(30)).is_err(),
+            "push should block while queue is full before close"
+        );
+
+        queue.close();
+        closed_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        blocked_producer.join().unwrap();
+
+        assert!(matches!(
+            queue.pop_timeout(Duration::from_millis(10)),
+            PopResult::Item(3)
+        ));
+        assert!(matches!(
+            queue.pop_timeout(Duration::from_millis(10)),
+            PopResult::Closed
+        ));
     }
 
     #[test]

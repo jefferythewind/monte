@@ -1223,21 +1223,10 @@ fn run_kuru_receipt_worker(
         }
 
         if !pending_hashes.is_empty() {
-            let sleep_for = receipt_poll_sleep_interval(&pending_by_hash, Instant::now());
-            if submitted_disconnected {
-                thread::sleep(sleep_for);
-            } else {
-                match submitted_rx.recv_timeout(sleep_for) {
-                    Ok(submitted) => {
-                        tracker.track(submitted, &mut pending_by_hash, &mut pending_hashes);
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => {
-                        submitted_disconnected = true;
-                        thread::sleep(sleep_for);
-                    }
-                }
-            }
+            thread::sleep(receipt_poll_sleep_interval(
+                &pending_by_hash,
+                Instant::now(),
+            ));
         }
     }
 }
@@ -2986,97 +2975,5 @@ mod tests {
             ),
             KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
         );
-    }
-
-    #[test]
-    fn receipt_worker_wakes_immediately_on_new_submission_while_polling() {
-        use crate::mock_rpc::mock_rpc;
-        use serde_json::json;
-
-        let ok_receipt = |tx_hash: &str| {
-            json!({"result": {
-                "transactionHash": tx_hash,
-                "status": "0x1",
-                "blockNumber": "0x10",
-                "logs": [{
-                    "address": "0x01",
-                    "topics": ["0x02"],
-                    "data": "0x",
-                    "logIndex": "0x0",
-                    "blockTimestamp": "0x6b0625cc",
-                }],
-            }})
-        };
-        // First poll for 0x01 returns null (so worker enters recv_timeout), then
-        // 0x02 arrives and wakes the worker before the sleep elapses; both settle.
-        let (url, server) = mock_rpc(vec![
-            ("eth_getTransactionReceipt", json!({"result": null})),
-            ("eth_getTransactionReceipt", ok_receipt("0x01")),
-            ("eth_getTransactionReceipt", ok_receipt("0x02")),
-        ]);
-        let client =
-            KuruRpcReceiptClient::new(JsonRpc::new(url, None).unwrap(), 4, GasSpent::default());
-        let params = test_params(&[]);
-        let (submitted_tx, submitted_rx) = mpsc::channel();
-        let (event_tx, _event_rx) = algo_mm_execution::live_wake::channel();
-        let (timing_tx, timing_rx) = algo_mm_execution::live_wake::channel();
-        let (fatal_tx, fatal_rx) = algo_mm_execution::live_wake::channel();
-        let worker = thread::spawn(move || {
-            run_kuru_receipt_worker(client, params, submitted_rx, event_tx, timing_tx, fatal_tx);
-        });
-
-        let make_submitted = |tx_hash: &str, order_id: &str| {
-            let (settled_tx, settled_rx) = mpsc::channel();
-            let submitted = SubmittedKuruTransaction {
-                tx_hash: tx_hash.to_owned(),
-                pending: PendingKuruTransaction {
-                    internal_order_id: InternalOrderId::from(order_id),
-                    action: KuruOnchainAction::Cancel,
-                    side: None,
-                    batch: Vec::new(),
-                    kuru2: Some(v2::Kuru2Leg::Cancel {
-                        slot: 0,
-                        operation_index: 0,
-                        order_id: 1,
-                    }),
-                },
-                action_timing: ActionLifecycleTimestamps::default(),
-                gas_limit: 0,
-                settled: SettleSignal(Some(settled_tx)),
-                never_ran: None,
-                nonce: None,
-                intent: None,
-                timed: false,
-            };
-            (submitted, settled_rx)
-        };
-
-        let (first, first_settled) = make_submitted("0x01", "o1");
-        submitted_tx.send(first).unwrap();
-        // Wait until the worker has polled 0x01 once and emitted its timing.
-        let _ = timing_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-
-        let (second, second_settled) = make_submitted("0x02", "o2");
-        let sent_second = Instant::now();
-        submitted_tx.send(second).unwrap();
-
-        assert_eq!(
-            first_settled.recv_timeout(Duration::from_secs(2)).unwrap(),
-            Settled::Answered
-        );
-        assert_eq!(
-            second_settled.recv_timeout(Duration::from_secs(2)).unwrap(),
-            Settled::Answered
-        );
-        assert!(
-            sent_second.elapsed() < KURU_ASYNC_RECEIPT_POLL_INTERVAL,
-            "second submission waited for poll sleep: {:?}",
-            sent_second.elapsed()
-        );
-        assert!(fatal_rx.try_recv().is_err());
-
-        drop(submitted_tx);
-        worker.join().unwrap();
-        assert_eq!(server.join().unwrap().len(), 3);
     }
 }
