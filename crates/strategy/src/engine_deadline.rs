@@ -1,17 +1,19 @@
 //! Cycles for time-based transitions that come due with no packet or clock
 //! tick to run one: a paused strategy whose PnL marks have stayed valid for the
 //! resume delay, a trading hours boundary, the end of a rate-limit backoff
-//! wait, or, live, a feed whose hold for lost messages ran out. Each runs one
-//! plain cycle at its deadline; the mode change, the feeds valid again, or the
-//! wait released inside it evaluate every Actor.
+//! wait or of a submit-reject side block, or, live, a feed whose hold for lost
+//! messages ran out. Each runs one plain cycle at its deadline; the mode
+//! change, the feeds valid again, or the wait or block released inside it
+//! evaluate every Actor.
 
 use super::*;
 
 impl StrategyEngine {
     /// When this strategy next needs a cycle with nothing else to run one, or
     /// `None`: the PnL-mark resume of a paused strategy, the next trading
-    /// hours boundary, or the end of a rate-limit backoff wait, whichever is
-    /// first, unless a deadline cycle already ran for it.
+    /// hours boundary, the end of a rate-limit backoff wait, or the end of a
+    /// submit-reject side block, whichever is first, unless a deadline cycle
+    /// already ran for it.
     pub fn next_deadline_ns(&self) -> Option<Timestamp> {
         self.next_deadline().map(|(deadline_ns, _)| deadline_ns)
     }

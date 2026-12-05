@@ -193,6 +193,8 @@ pub struct StrategyRuntime {
     /// Venues whose submits the rate-limit backoff mutes, which the engine
     /// sets before each cycle's Actors run.
     pub(crate) submit_muted_venues: BTreeSet<String>,
+    /// Sides (`[buy, sell]`) of each Actor and instrument the submit-reject
+    /// policy blocks, which the engine sets before each cycle's Actors run.
     pub(crate) submit_muted_sides: BTreeMap<(ActorId, InstrumentId), [bool; 2]>,
 }
 

@@ -417,6 +417,9 @@ reject/resubmit loop:
 | 6 for one actor and instrument, not counting expected rejects | 10 s | The strategy moves to `Stopped`. |
 | A run of one kind on one actor's side, with no submit on that side accepted since: 3 local check, 50 expected, 25 unexpected, or 10 unknown outcome | — | The strategy moves to `Stopped`. |
 
+- The end of a side block runs a cycle that evaluates every Actor (trigger
+  `submit_reject_cooldown`), so a quiet book does not leave the side
+  unquoted.
 - Submit rejects never end the process: after a stop it keeps running and
   cancels its orders until an operator sets a mode.
 - Counted: submit legs of a reverted packed call, and the new order of a
