@@ -77,6 +77,29 @@ const AUTH_LIFETIME_S: i64 = 7 * 60 * 60;
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
 /// A read's auth token is renewed once this old.
 const AUTH_REUSE: Duration = Duration::from_secs(60 * 60);
+/// How long shutdown waits for an in-flight REST send and a final flush of
+/// queued cancels before falling back to `cancel_everything`.
+const SHUTDOWN_SEND_GRACE: Duration = Duration::from_secs(5);
+
+type SendTaskOutput = (
+    OutgoingBatch,
+    Result<SendReply, String>,
+    Option<algo_mm_core::Timestamp>,
+);
+
+/// An in-flight REST batch send. Aborts its background task automatically if
+/// dropped on any exit path.
+struct InFlightSend {
+    requests: Vec<algo_mm_core::InternalOrderId>,
+    started: algo_mm_core::Timestamp,
+    handle: tokio::task::JoinHandle<SendTaskOutput>,
+}
+
+impl Drop for InFlightSend {
+    fn drop(&mut self) {
+        self.handle.abort();
+    }
+}
 
 /// Everything the venue needs to trade one Lighter perp.
 #[derive(Clone)]
@@ -304,15 +327,7 @@ impl Session {
 
     async fn trade(&mut self) -> SessionEnd {
         let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
-        let mut in_flight_send: Option<(
-            Vec<algo_mm_core::InternalOrderId>,
-            tokio::task::JoinHandle<(
-                OutgoingBatch,
-                algo_mm_core::Timestamp,
-                Result<super::orders::SendReply, String>,
-                Option<algo_mm_core::Timestamp>,
-            )>,
-        )> = None;
+        let mut in_flight_send: Option<InFlightSend> = None;
         loop {
             if in_flight_send.is_none() {
                 match self.start_flush().await {
@@ -323,7 +338,7 @@ impl Session {
             let orders = &self.orders;
             let in_flight_ids = in_flight_send
                 .as_ref()
-                .map(|(ids, _)| ids.as_slice())
+                .map(|send| send.requests.as_slice())
                 .unwrap_or(&[]);
             self.untimed.settle(&self.output, |internal_order_id| {
                 orders.is_queued(internal_order_id) || in_flight_ids.contains(internal_order_id)
@@ -331,26 +346,26 @@ impl Session {
             tokio::select! {
                 joined = async {
                     match in_flight_send.as_mut() {
-                        Some((_, handle)) => handle.await,
+                        Some(send) => (&mut send.handle).await,
                         None => std::future::pending().await,
                     }
                 } => {
-                    in_flight_send = None;
-                    let (batch, started, reply, done) = match joined {
+                    let send = in_flight_send.take().expect("in-flight send just completed");
+                    let (batch, reply, done) = match joined {
                         Ok(result) => result,
                         Err(error) => {
+                            self.untimed
+                                .sent(&self.output, &send.requests, send.started, None);
                             return disconnected(format!("Lighter send task failed: {error}"));
                         }
                     };
-                    if let Err(end) = self.finish_send(&batch, started, reply, done) {
+                    if let Err(end) = self.finish_send(&batch, send.started, reply, done) {
                         return end;
                     }
                 }
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame) {
-                        if let Some((_, handle)) = in_flight_send.take() {
-                            handle.abort();
-                        }
+                        self.abort_in_flight(&mut in_flight_send);
                         return end;
                     }
                 }
@@ -364,37 +379,64 @@ impl Session {
                         }
                     }
                     None => {
-                        if let Some((_, handle)) = in_flight_send.take() {
-                            handle.abort();
-                        }
+                        self.drain_on_shutdown(&mut in_flight_send).await;
                         return SessionEnd::Shutdown;
                     }
                 },
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
-                        if let Some((_, handle)) = in_flight_send.take() {
-                            handle.abort();
-                        }
+                        self.abort_in_flight(&mut in_flight_send);
                         return disconnected(format!(
                             "Lighter sent nothing for {}s",
                             SILENCE_LIMIT.as_secs()
                         ));
                     }
                     if let Err(error) = self.socket.send(Message::Ping(Vec::new().into())).await {
-                        if let Some((_, handle)) = in_flight_send.take() {
-                            handle.abort();
-                        }
+                        self.abort_in_flight(&mut in_flight_send);
                         return disconnected(format!("Lighter ping failed: {error}"));
                     }
                     if self.opened.elapsed() >= CONNECTION_LIFETIME
                         && let Err(end) = self.renew_connection().await
                     {
-                        if let Some((_, handle)) = in_flight_send.take() {
-                            handle.abort();
-                        }
+                        self.abort_in_flight(&mut in_flight_send);
                         return end;
                     }
                 }
+            }
+        }
+    }
+
+    fn abort_in_flight(&mut self, in_flight: &mut Option<InFlightSend>) {
+        if let Some(send) = in_flight.take() {
+            self.untimed
+                .sent(&self.output, &send.requests, send.started, None);
+            drop(send);
+        }
+    }
+
+    /// Wait for an in-flight send to finish (bounded by `SHUTDOWN_SEND_GRACE`)
+    /// and flush any queued shutdown cancels before returning to `run()`, so a
+    /// placement already on the wire cannot race `cancel_everything`'s nonce
+    /// and queued shutdown cancels are not dropped.
+    async fn drain_on_shutdown(&mut self, in_flight: &mut Option<InFlightSend>) {
+        if let Some(send) = in_flight.take() {
+            self.await_shutdown_send(send).await;
+        }
+        if let Ok(Some(send)) = self.start_flush().await {
+            self.await_shutdown_send(send).await;
+        }
+        self.untimed.drain(&self.output);
+    }
+
+    async fn await_shutdown_send(&mut self, mut send: InFlightSend) {
+        match tokio::time::timeout(SHUTDOWN_SEND_GRACE, &mut send.handle).await {
+            Ok(Ok((batch, reply, done))) => {
+                let _ = self.finish_send(&batch, send.started, reply, done);
+            }
+            Ok(Err(_)) | Err(_) => {
+                self.untimed
+                    .sent(&self.output, &send.requests, send.started, None);
+                drop(send);
             }
         }
     }
@@ -471,20 +513,7 @@ impl Session {
 
     /// Sign and spawn the next queued batch on a background task so WebSocket
     /// reads and incoming commands are never blocked by the HTTP round trip.
-    async fn start_flush(
-        &mut self,
-    ) -> Result<
-        Option<(
-            Vec<algo_mm_core::InternalOrderId>,
-            tokio::task::JoinHandle<(
-                OutgoingBatch,
-                algo_mm_core::Timestamp,
-                Result<super::orders::SendReply, String>,
-                Option<algo_mm_core::Timestamp>,
-            )>,
-        )>,
-        SessionEnd,
-    > {
+    async fn start_flush(&mut self) -> Result<Option<InFlightSend>, SessionEnd> {
         if self.orders.needs_nonce() {
             if !self.orders.has_queued_requests() {
                 return Ok(None);
@@ -509,16 +538,21 @@ impl Session {
         let Some(batch) = batch else {
             return Ok(None);
         };
-        let ids = batch.requests.clone();
+        let requests = batch.requests.clone();
+        // Signing is done: record send start before spawning so aborted sends
+        // still report their start time.
+        let started = now_timestamp_ns();
         let rest = self.rest.clone();
         let handle = tokio::spawn(async move {
-            // Signing is done: the send time is the request's alone.
-            let started = now_timestamp_ns();
             let reply = rest.send(&batch).await;
             let done = reply.is_ok().then(now_timestamp_ns);
-            (batch, started, reply, done)
+            (batch, reply, done)
         });
-        Ok(Some((ids, handle)))
+        Ok(Some(InFlightSend {
+            requests,
+            started,
+            handle,
+        }))
     }
 
     /// Apply the reply of a completed tracked send. A send whose outcome is

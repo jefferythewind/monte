@@ -62,7 +62,7 @@ impl LighterOrders {
             // Failed before it was applied: no nonce consumed, and every
             // later transaction already sent fails too.
             Some(0) => {
-                let Some(entry) = self.executing.remove(hash) else {
+                let Some(entry) = self.take_tracked_tx(hash) else {
                     return;
                 };
                 self.next_nonce = None;
@@ -71,7 +71,7 @@ impl LighterOrders {
                 self.refuse(entry, reason, now, events);
             }
             Some(2) => {
-                let Some(entry) = self.executing.remove(hash) else {
+                let Some(entry) = self.take_tracked_tx(hash) else {
                     return;
                 };
                 let error = tx["event_info"]

@@ -1874,6 +1874,100 @@ fn every_request_is_timed_sent_or_not() {
     );
 }
 
+/// While a REST send is in flight, `account_tx` can deliver the transaction's
+/// outcome before the HTTP reply returns. Both status 2 (applied error) and
+/// status 0 (dropped, invalidating the cached nonce) must still settle the
+/// order instead of being dropped.
+#[test]
+fn account_tx_arriving_before_send_reply_settles_in_flight_order() {
+    let mut orders = orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
+        .unwrap();
+    let batch1 = take(&mut orders);
+
+    // Status 2 arrives before on_send_reply.
+    let early_reject = events(
+        &mut orders,
+        tx_outcome(&batch1.txs[0].hash, 2, "invalid price"),
+    );
+    assert!(matches!(
+        early_reject.as_slice(),
+        [OrderEvent::Rejected {
+            internal_order_id,
+            reason: RejectReason::InvalidPrice(_),
+            ..
+        }] if internal_order_id.as_str() == "o1"
+    ));
+    assert!(orders.open_orders().is_empty());
+    // The later HTTP Accepted reply does not double-reject or re-insert o1.
+    assert!(
+        orders
+            .on_send_reply(accepted(&batch1), NOW)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(orders.open_orders().is_empty());
+
+    // Status 0 arrives before on_send_reply: rejects the order and clears next_nonce.
+    orders
+        .submit(&submit("o2", Side::Buy, 0.0097, 2500.0), NOW)
+        .unwrap();
+    let batch2 = take(&mut orders);
+    let dropped = events(&mut orders, tx_outcome(&batch2.txs[0].hash, 0, ""));
+    assert!(matches!(
+        dropped.as_slice(),
+        [OrderEvent::Rejected {
+            internal_order_id,
+            reason: RejectReason::VenueError(_),
+            ..
+        }] if internal_order_id.as_str() == "o2"
+    ));
+    assert!(orders.needs_nonce());
+    assert!(
+        orders
+            .on_send_reply(accepted(&batch2), NOW)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(orders.needs_nonce());
+}
+
+/// Closing the command channel while a placement is in flight waits for that
+/// send to finish and flushes queued shutdown cancels before exiting, so the
+/// in-flight placement cannot race `cancel_everything`'s nonce and queued
+/// cancels are not dropped.
+#[test]
+fn shutdown_waits_for_in_flight_send_and_flushes_queued_cancels() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    socket.expect_subscription("account_tx");
+    api.hold_sends();
+
+    venue
+        .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
+        .unwrap();
+    let first = api.expect_send();
+    assert_eq!(first.txs()[0].0, 14);
+    assert_eq!(first.txs()[0].1["Nonce"], 40);
+
+    // Queue a cancel while o1's placement is still in flight, then drop the
+    // venue (closing the command channel) while the HTTP send is still held.
+    venue.cancel(cancel("o1")).unwrap();
+    thread::sleep(Duration::from_millis(50));
+    let dropper = thread::spawn(move || drop(venue));
+    thread::sleep(Duration::from_millis(50));
+    api.release_sends();
+
+    // The worker must finish o1's send and flush the queued cancel (tx_type 15)
+    // with the next nonce (41) before exiting.
+    let second = api.expect_send();
+    assert_eq!(second.txs()[0].0, 15);
+    assert_eq!(second.txs()[0].1["Nonce"], 41);
+    dropper.join().unwrap();
+}
+
 /// Whether Lighter reports each order a market's `CancelAllOrders` removes,
 /// which a graceful shutdown relies on to end each order. Against mainnet
 /// with a funded test account (`LIGHTER_TEST_ACCOUNT`, its API key's private
