@@ -150,16 +150,29 @@ pub(crate) struct HyperliquidLevel {
     pub(crate) num_orders: i64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct SavedBbo {
+    venue_ts: i64,
+    bid: Option<HyperliquidLevel>,
+    ask: Option<HyperliquidLevel>,
+}
+
 /// One market's book as Hyperliquid's messages build it: each `l2Book`
-/// replaces it, and each `bbo` corrects its top. Replay and the recorder's
+/// replaces the book's depth, and each `bbo` updates its top. Because `l2Book`
+/// and `bbo` arrive on separate subscriptions, when an `l2Book` carries an
+/// older venue timestamp than the latest `bbo`, its deeper levels are still
+/// applied while the fresher `bbo` top is preserved; a `bbo` older by venue
+/// timestamp than the latest book update is ignored. Replay and the recorder's
 /// live stream both normalize through it, so a live book changes on every
 /// message a replayed one does.
 #[derive(Default)]
 pub(crate) struct HyperliquidBookState {
     bids: Vec<HyperliquidLevel>,
     asks: Vec<HyperliquidLevel>,
-    has_l2_book: bool,
     last_book_venue_ts: Option<i64>,
+    last_bbo: Option<SavedBbo>,
+    stale_bbo_dropped: u64,
+    l2_book_preserved_bbo_top: u64,
 }
 
 impl HyperliquidBookState {
@@ -185,19 +198,30 @@ impl HyperliquidBookState {
     ) -> Result<Vec<MarketDataUpdate>> {
         match kind {
             HyperliquidRawEventKind::L2Book { bids, asks } => {
-                // `l2Book` and `bbo` arrive on separate subscriptions; once the
-                // book is seeded, ignore an older `l2Book` so it cannot revert
-                // a fresher top of book.
-                if self.has_l2_book
-                    && let (Some(ts), Some(last)) = (venue_timestamp_ns, self.last_book_venue_ts)
-                    && ts < last
-                {
-                    return Ok(Vec::new());
-                }
+                // Always apply `l2Book` levels so depth below the top stays
+                // fresh, but preserve a newer `bbo` top when `l2Book` carries
+                // an older venue timestamp across the two subscriptions.
                 self.bids = bids;
                 self.asks = asks;
                 self.sort();
-                self.has_l2_book = true;
+                if let (Some(ts), Some(saved_bbo)) = (venue_timestamp_ns, self.last_bbo.clone())
+                    && ts < saved_bbo.venue_ts
+                {
+                    self.apply_bbo_level(Side::Buy, saved_bbo.bid);
+                    self.apply_bbo_level(Side::Sell, saved_bbo.ask);
+                    self.l2_book_preserved_bbo_top += 1;
+                    if self.l2_book_preserved_bbo_top == 1
+                        || self.l2_book_preserved_bbo_top.is_multiple_of(1000)
+                    {
+                        eprintln!(
+                            "Hyperliquid {instrument}: preserved newer bbo top (venue_ts={}) \
+                             over older l2Book (venue_ts={ts}); count={}",
+                            saved_bbo.venue_ts, self.l2_book_preserved_bbo_top
+                        );
+                    }
+                } else if venue_timestamp_ns.is_some() {
+                    self.last_bbo = None;
+                }
                 if let Some(ts) = venue_timestamp_ns {
                     self.last_book_venue_ts =
                         Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
@@ -213,11 +237,26 @@ impl HyperliquidBookState {
                 if let (Some(ts), Some(last)) = (venue_timestamp_ns, self.last_book_venue_ts)
                     && ts < last
                 {
+                    self.stale_bbo_dropped += 1;
+                    if self.stale_bbo_dropped == 1 || self.stale_bbo_dropped.is_multiple_of(1000) {
+                        eprintln!(
+                            "Hyperliquid {instrument}: dropped stale bbo (venue_ts={ts} < {last}); \
+                             count={}",
+                            self.stale_bbo_dropped
+                        );
+                    }
                     return Ok(Vec::new());
                 }
                 if let Some(ts) = venue_timestamp_ns {
                     self.last_book_venue_ts =
                         Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
+                    self.last_bbo = Some(SavedBbo {
+                        venue_ts: ts,
+                        bid: bid.clone(),
+                        ask: ask.clone(),
+                    });
+                } else {
+                    self.last_bbo = None;
                 }
                 let bid_changed = self.apply_bbo_level(Side::Buy, bid);
                 let ask_changed = self.apply_bbo_level(Side::Sell, ask);
@@ -625,23 +664,49 @@ mod tests {
             .unwrap();
         assert_eq!(bbo.len(), 1);
 
-        // Stale l2Book generated at venue_ts = 1500 arrives late and is ignored.
-        let stale = book
+        // Stale l2Book generated at venue_ts = 1500 arrives late: its deeper
+        // levels are applied while the fresher bbo top (100.5 / 101.5) is kept
+        // and any stale better levels from the l2Book are stripped.
+        let late = book
             .updates(
                 300,
                 Some(1_500),
                 HyperliquidRawEventKind::L2Book {
-                    bids: vec![level(100.0, 10.0)],
-                    asks: vec![level(101.0, 10.0)],
+                    bids: vec![level(100.6, 8.0), level(100.0, 10.0), level(99.5, 20.0)],
+                    asks: vec![level(101.4, 8.0), level(101.6, 15.0), level(102.0, 25.0)],
                 },
                 inst.clone(),
             )
             .unwrap();
-        assert!(stale.is_empty());
+        assert_eq!(late.len(), 1);
+        assert_eq!(book.l2_book_preserved_bbo_top, 1);
+        assert_eq!(
+            book.bids.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>(),
+            vec![(100.5, 5.0), (100.0, 10.0), (99.5, 20.0)]
+        );
+        assert_eq!(
+            book.asks.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>(),
+            vec![(101.5, 5.0), (101.6, 15.0), (102.0, 25.0)]
+        );
+
+        // Stale bbo older than the latest book venue_ts (2000) is dropped.
+        let stale_bbo = book
+            .updates(
+                350,
+                Some(1_900),
+                HyperliquidRawEventKind::Bbo {
+                    bid: Some(level(99.0, 1.0)),
+                    ask: Some(level(103.0, 1.0)),
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        assert!(stale_bbo.is_empty());
+        assert_eq!(book.stale_bbo_dropped, 1);
         assert_eq!(book.bids[0].price, 100.5);
         assert_eq!(book.asks[0].price, 101.5);
 
-        // Newer l2Book at venue_ts = 2500 applies normally.
+        // Newer l2Book at venue_ts = 2500 replaces both top and depth.
         let newer = book
             .updates(
                 400,
@@ -655,6 +720,109 @@ mod tests {
             .unwrap();
         assert_eq!(newer.len(), 1);
         assert_eq!(book.bids[0].price, 100.8);
+        assert_eq!(book.asks[0].price, 101.2);
+    }
+
+    #[test]
+    fn bbo_before_first_l2_book_keeps_fresher_top_and_takes_depth() {
+        let mut book = HyperliquidBookState::default();
+        let inst = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+        let level = |price, size| HyperliquidLevel {
+            price,
+            size,
+            num_orders: 1,
+        };
+
+        // BBO arrives first at venue_ts = 2000.
+        let bbo = book
+            .updates(
+                100,
+                Some(2_000),
+                HyperliquidRawEventKind::Bbo {
+                    bid: Some(level(100.5, 5.0)),
+                    ask: Some(level(101.5, 5.0)),
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        assert_eq!(bbo.len(), 1);
+
+        // First l2Book arrives with an older venue_ts = 1500: keep bbo top,
+        // take deeper l2Book levels.
+        let first_l2 = book
+            .updates(
+                200,
+                Some(1_500),
+                HyperliquidRawEventKind::L2Book {
+                    bids: vec![level(100.0, 10.0), level(99.5, 20.0)],
+                    asks: vec![level(101.0, 10.0), level(102.0, 20.0)],
+                },
+                inst,
+            )
+            .unwrap();
+        assert_eq!(first_l2.len(), 1);
+        assert_eq!(book.l2_book_preserved_bbo_top, 1);
+        assert_eq!(
+            book.bids.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>(),
+            vec![(100.5, 5.0), (100.0, 10.0), (99.5, 20.0)]
+        );
+        assert_eq!(
+            book.asks.iter().map(|l| (l.price, l.size)).collect::<Vec<_>>(),
+            vec![(101.5, 5.0), (102.0, 20.0)]
+        );
+    }
+
+    #[test]
+    fn untimed_events_apply_alongside_timed_ones() {
+        let mut book = HyperliquidBookState::default();
+        let inst = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+        let level = |price, size| HyperliquidLevel {
+            price,
+            size,
+            num_orders: 1,
+        };
+
+        book.updates(
+            100,
+            Some(2_000),
+            HyperliquidRawEventKind::Bbo {
+                bid: Some(level(100.5, 5.0)),
+                ask: Some(level(101.5, 5.0)),
+            },
+            inst.clone(),
+        )
+        .unwrap();
+
+        // Untimed l2Book applies directly without failing or dropping.
+        let untimed_l2 = book
+            .updates(
+                200,
+                None,
+                HyperliquidRawEventKind::L2Book {
+                    bids: vec![level(100.0, 10.0)],
+                    asks: vec![level(101.0, 10.0)],
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        assert_eq!(untimed_l2.len(), 1);
+        assert_eq!(book.bids[0].price, 100.0);
+
+        // Untimed bbo applies directly even when last_book_venue_ts is set.
+        let untimed_bbo = book
+            .updates(
+                300,
+                None,
+                HyperliquidRawEventKind::Bbo {
+                    bid: Some(level(100.2, 4.0)),
+                    ask: Some(level(101.2, 4.0)),
+                },
+                inst,
+            )
+            .unwrap();
+        assert_eq!(untimed_bbo.len(), 1);
+        assert_eq!(book.bids[0].price, 100.2);
+        assert_eq!(book.asks[0].price, 101.2);
     }
 
     #[test]
