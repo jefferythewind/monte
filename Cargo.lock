@@ -235,6 +235,7 @@ dependencies = [
 name = "algo-mm-venues"
 version = "0.1.0"
 dependencies = [
+ "algo-mm-actors",
  "algo-mm-core",
  "algo-mm-execution",
  "base64",

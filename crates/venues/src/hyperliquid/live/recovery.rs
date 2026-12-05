@@ -30,7 +30,7 @@ use crate::live_session::{
     Interrupt, SessionEnd, Socket, fatal, position_confirmed, read_frame, retry_until, send_text,
 };
 use crate::worker::{WorkerCommand, now_timestamp_ns};
-use algo_mm_execution::{ExecutionError, RejectReason};
+use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -229,11 +229,22 @@ impl Session {
     fn on_recovery_command(&mut self, command: WorkerCommand) {
         let now = now_timestamp_ns();
         match &command {
-            WorkerCommand::Cancel(request) => {
-                if let CancelAction::Refused(reason) = self.orders.cancel(request) {
+            WorkerCommand::Cancel(request) => match self.orders.cancel(request) {
+                CancelAction::Queued | CancelAction::Deferred => {}
+                CancelAction::CancelledLocally(ids) => {
+                    self.output
+                        .emit_all(ids.into_iter().map(|internal_order_id| {
+                            OrderEvent::CancelAccepted {
+                                timestamp: now,
+                                internal_order_id,
+                                transaction_hash: None,
+                            }
+                        }));
+                }
+                CancelAction::Refused(reason) => {
                     self.output.emit_all(command.rejected(now, reason));
                 }
-            }
+            },
             WorkerCommand::CancelAll(cancels) => {
                 for cancel in cancels {
                     self.on_recovery_command(WorkerCommand::Cancel(cancel.clone()));

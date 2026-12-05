@@ -187,6 +187,9 @@ pub(crate) enum CancelAction {
     Queued,
     /// A cancel is already requested.
     Deferred,
+    /// The order had not been sent yet, so it was removed locally without
+    /// hitting the wire.
+    CancelledLocally,
     /// Nothing will be sent: the reason for a cancel rejection.
     Refused(RejectReason),
 }
@@ -366,6 +369,15 @@ impl LighterOrders {
                 request.internal_order_id
             )));
         };
+        if let Some(pos) = self
+            .queued_places
+            .iter()
+            .position(|&queued| queued == index)
+        {
+            self.queued_places.remove(pos);
+            self.remove(index);
+            return CancelAction::CancelledLocally;
+        }
         let order = self
             .orders
             .get_mut(&index)
@@ -381,30 +393,46 @@ impl LighterOrders {
     }
 
     /// The strategy's cancel-all for the market: one `CancelAllOrders` in the
-    /// next batch, after its placements, so in nonce order it reaches every
-    /// order placed before it. Each order of `requests` is marked as having
-    /// its cancel requested, so the update that ends it accepts the cancel.
-    /// Returns the requests refused, with why: an order that is not open.
+    /// next batch for orders already sent. Orders still queued (unsent) are
+    /// removed locally and returned as `CancelAccepted`; orders that are not
+    /// open are returned as `CancelRejected`.
     pub(crate) fn cancel_all(
         &mut self,
         requests: &[CancelOrderRequest],
-    ) -> Vec<(CancelOrderRequest, RejectReason)> {
-        let mut refused = Vec::new();
+        now: Timestamp,
+    ) -> Vec<OrderEvent> {
+        let mut events = Vec::new();
         for request in requests {
-            let Some(order) = self
-                .indexes
-                .get(&request.internal_order_id)
-                .and_then(|index| self.orders.get_mut(index))
-            else {
-                refused.push((
-                    request.clone(),
-                    RejectReason::OrderNotLive(format!(
+            let Some(&index) = self.indexes.get(&request.internal_order_id) else {
+                events.push(OrderEvent::CancelRejected {
+                    timestamp: now,
+                    internal_order_id: request.internal_order_id.clone(),
+                    reason: RejectReason::OrderNotLive(format!(
                         "Lighter order {} is not open",
                         request.internal_order_id
                     )),
-                ));
+                    transaction_hash: None,
+                });
                 continue;
             };
+            if let Some(pos) = self
+                .queued_places
+                .iter()
+                .position(|&queued| queued == index)
+            {
+                self.queued_places.remove(pos);
+                let order = self.remove(index);
+                events.push(OrderEvent::CancelAccepted {
+                    timestamp: now,
+                    internal_order_id: order.internal_order_id,
+                    transaction_hash: None,
+                });
+                continue;
+            }
+            let order = self
+                .orders
+                .get_mut(&index)
+                .expect("indexed orders are open");
             // An order whose own cancel is already sent needs nothing more.
             if order.cancel != CancelState::Sent {
                 order.cancel = CancelState::Queued;
@@ -412,7 +440,7 @@ impl LighterOrders {
                 self.queued_cancel_all = true;
             }
         }
-        refused
+        events
     }
 
     /// Whether a flush has anything to send now: something queued, no batch
@@ -435,9 +463,9 @@ impl LighterOrders {
     }
 
     /// Sign what is queued into one batch, up to [`MAX_BATCH`]: cancels of
-    /// orders already sent, then placements, then cancels of the orders
-    /// placed in this batch, which must follow them. An error is fatal: the
-    /// signer refused to sign.
+    /// orders already sent, then placements, then any market-wide cancel-all.
+    /// Cancels of unsent orders are short-circuited locally before reaching
+    /// here. An error is fatal: the signer refused to sign.
     pub(crate) fn take_batch(&mut self, now: Timestamp) -> Result<Option<OutgoingBatch>, String> {
         if !self.can_send() {
             return Ok(None);
@@ -451,17 +479,12 @@ impl LighterOrders {
                 })
             })
             .collect();
-        let placing: HashSet<ClientIndex> = self.queued_places.iter().copied().collect();
-        let (late, early): (Vec<ClientIndex>, Vec<ClientIndex>) = cancels
-            .into_iter()
-            .partition(|index| placing.contains(index));
-        carried.extend(early.iter().map(|index| Carried::Cancel(*index)));
+        carried.extend(cancels.iter().map(|index| Carried::Cancel(*index)));
         let places: Vec<ClientIndex> = std::mem::take(&mut self.queued_places)
             .into_iter()
             .filter(|index| self.orders.contains_key(index))
             .collect();
         carried.extend(places.iter().map(|index| Carried::Place(*index)));
-        carried.extend(late.iter().map(|index| Carried::Cancel(*index)));
         if std::mem::take(&mut self.queued_cancel_all) {
             carried.push(Carried::CancelAll);
         }
@@ -609,15 +632,13 @@ impl LighterOrders {
         if let Some(entry) = self.executing.remove(hash) {
             return Some(entry);
         }
-        self.in_flight
-            .as_mut()
-            .and_then(|in_flight| {
-                in_flight
-                    .entries
-                    .iter_mut()
-                    .find(|(ours, _)| ours == hash)
-                    .and_then(|(_, entry)| entry.take())
-            })
+        self.in_flight.as_mut().and_then(|in_flight| {
+            in_flight
+                .entries
+                .iter_mut()
+                .find(|(ours, _)| ours == hash)
+                .and_then(|(_, entry)| entry.take())
+        })
     }
 
     /// The reply to the batch in flight. An error is fatal.

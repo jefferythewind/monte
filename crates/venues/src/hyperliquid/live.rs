@@ -40,7 +40,7 @@ use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
 use algo_mm_core::InstrumentId;
-use algo_mm_execution::ExecutionError;
+use algo_mm_execution::{ExecutionError, OrderEvent};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -283,11 +283,22 @@ impl Session {
                     self.output.emit_all(command.rejected(now, reason));
                 }
             }
-            WorkerCommand::Cancel(request) => {
-                if let CancelAction::Refused(reason) = self.orders.cancel(request) {
+            WorkerCommand::Cancel(request) => match self.orders.cancel(request) {
+                CancelAction::Queued | CancelAction::Deferred => {}
+                CancelAction::CancelledLocally(ids) => {
+                    self.output
+                        .emit_all(ids.into_iter().map(|internal_order_id| {
+                            OrderEvent::CancelAccepted {
+                                timestamp: now,
+                                internal_order_id,
+                                transaction_hash: None,
+                            }
+                        }));
+                }
+                CancelAction::Refused(reason) => {
                     self.output.emit_all(command.rejected(now, reason));
                 }
-            }
+            },
             WorkerCommand::Replace(request) => {
                 if let Err(reason) = self.orders.replace(request, now) {
                     self.output.emit_all(command.rejected(now, reason));

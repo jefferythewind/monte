@@ -30,14 +30,13 @@
 //! calls it a rejection, but it is no fault of the order's.
 //!
 //! A cancel goes out at the next flush, even while its order's placement is
-//! unanswered: it names the order by cloid, so it needs no `oid`. It never goes
-//! out before the placement itself: one requested before its placement is sent
-//! follows that placement in the same flush. The venue was not seen to apply a
-//! cancel ahead of the placement sent before it (80 of 80 on testnet), but in
-//! case it does, a cancel sent before the acknowledgment and refused as
-//! [`ORDER_GONE`] while the order has not ended is sent once more, at the
-//! acknowledgment if there is none yet. At most one cancel per order is in
-//! flight.
+//! unanswered: it names the order by cloid, so it needs no `oid`. A cancel
+//! requested before its placement is sent cancels the order locally without
+//! sending either to the venue. The venue was not seen to apply a cancel ahead
+//! of the placement sent before it (80 of 80 on testnet), but in case it does,
+//! a cancel sent before the acknowledgment and refused as [`ORDER_GONE`] while
+//! the order has not ended is sent once more, at the acknowledgment if there
+//! is none yet. At most one cancel per order is in flight.
 //!
 //! A replace is one `batchModify` entry: it names the old order by cloid and
 //! gives the new order its own cloid, so the venue cancels the one and rests
@@ -195,6 +194,9 @@ pub(crate) enum CancelAction {
     Queued,
     /// A cancel already requested for the order decides the outcome.
     Deferred,
+    /// The order (and any unsent ancestors in a queued modify chain) had not
+    /// been sent yet, so they were removed locally without hitting the wire.
+    CancelledLocally(Vec<InternalOrderId>),
     /// Nothing will be sent: the reason for a cancel rejection.
     Refused(RejectReason),
 }
@@ -367,6 +369,9 @@ impl HyperliquidOrders {
             .expect("indexed orders are open");
         match order.cancel {
             CancelState::None => {
+                if !order.placement_sent {
+                    return CancelAction::CancelledLocally(self.cancel_unsent(cloid));
+                }
                 order.cancel = CancelState::Queued;
                 self.queued_cancels.push(cloid);
                 CancelAction::Queued
@@ -376,6 +381,45 @@ impl HyperliquidOrders {
                 CancelAction::Deferred
             }
         }
+    }
+
+    /// Remove an unsent order (from `queued_places` or `queued_modifies`)
+    /// locally. If it was the child of a queued modify, its parent still needs
+    /// to be cancelled: recursively locally if unsent, or via `queued_cancels`
+    /// if already sent and not yet ending.
+    fn cancel_unsent(&mut self, mut target: Cloid) -> Vec<InternalOrderId> {
+        let mut cancelled = Vec::new();
+        loop {
+            if let Some(pos) = self.queued_places.iter().position(|&c| c == target) {
+                self.queued_places.remove(pos);
+                let order = self.remove(target);
+                cancelled.push(order.internal_order_id);
+                break;
+            }
+            if let Some(pos) = self
+                .queued_modifies
+                .iter()
+                .position(|&(_, child)| child == target)
+            {
+                let (parent, _) = self.queued_modifies.remove(pos);
+                let order = self.remove(target);
+                cancelled.push(order.internal_order_id);
+                let Some(parent_order) = self.orders.get_mut(&parent) else {
+                    break;
+                };
+                if !parent_order.placement_sent {
+                    target = parent;
+                    continue;
+                }
+                if parent_order.ending.is_none() {
+                    parent_order.cancel = CancelState::Queued;
+                    self.queued_cancels.push(parent);
+                }
+                break;
+            }
+            break;
+        }
+        cancelled
     }
 
     /// Whether a flush has anything to send.
@@ -396,21 +440,20 @@ impl HyperliquidOrders {
     }
 
     /// Sign the queued requests into websocket posts: cancels of placements
-    /// already sent, modifies, placements, then cancels of the placements
-    /// just sent, so no cancel goes out before its order. Requests past the
+    /// already sent, modifies, then placements. Cancels of unsent placements
+    /// are short-circuited locally before reaching here. Requests past the
     /// in-flight limit wait for replies. An error is fatal: the signer refused
     /// to sign.
     pub(crate) fn take_posts(&mut self, now: Timestamp) -> Result<Vec<Post>, String> {
         let mut posts = Vec::new();
-        let (ready, held): (Vec<Cloid>, Vec<Cloid>) = std::mem::take(&mut self.queued_cancels)
+        let ready: Vec<Cloid> = std::mem::take(&mut self.queued_cancels)
             .into_iter()
             .filter(|cloid| {
                 self.orders
                     .get(cloid)
                     .is_some_and(|order| order.cancel == CancelState::Queued)
             })
-            .partition(|cloid| self.orders[cloid].placement_sent);
-        self.queued_cancels = held;
+            .collect();
         if let Some(post) = self.cancel_post(ready, now)? {
             posts.push(post);
         }
@@ -442,13 +485,6 @@ impl HyperliquidOrders {
                     .placement_sent = true;
             }
             posts.push(self.post(action, Some(Batch::Place(batch)), now)?);
-        }
-        let (ready, held): (Vec<Cloid>, Vec<Cloid>) = std::mem::take(&mut self.queued_cancels)
-            .into_iter()
-            .partition(|cloid| self.orders[cloid].placement_sent);
-        self.queued_cancels = held;
-        if let Some(post) = self.cancel_post(ready, now)? {
-            posts.push(post);
         }
         Ok(posts)
     }

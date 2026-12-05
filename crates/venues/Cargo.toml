@@ -28,3 +28,6 @@ ed25519-dalek.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tokio-tungstenite.workspace = true
 zeroize.workspace = true
+
+[dev-dependencies]
+algo-mm-actors.workspace = true
