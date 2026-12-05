@@ -580,6 +580,32 @@ mod tests {
     }
 
     #[test]
+    fn post_only_submit_then_cancel_quoter_cancels_when_reprice_would_cross() {
+        let quoter = Quoter::with_price_change_mode_and_post_only(
+            sample_actor_params("Quoter:q1"),
+            0.5,
+            QuoterPriceChangeMode::SubmitThenCancel,
+            true,
+        );
+        let mut context = ctx(
+            0.0,
+            StrategyMode::Normal,
+            true,
+            vec![resting_order(Side::Buy, 99.97, 1000.0)],
+        );
+        context.book = Cow::Owned(crossed_book());
+
+        assert_eq!(
+            quoter.on_signal_update(&context),
+            vec![OrderIntent::Cancel {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Buy,
+            }]
+        );
+    }
+
+    #[test]
     fn quoter_skews_when_long() {
         let quoter = sample_quoter();
         let intents = quoter.on_signal_update(&ctx(50_000.0, StrategyMode::Normal, true, vec![]));

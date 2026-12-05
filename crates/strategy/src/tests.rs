@@ -3369,6 +3369,134 @@ fn submit_reject_policy_stop_cancels_the_other_side_at_once() {
 }
 
 #[test]
+fn submit_reject_policy_rewrites_blocked_modify_to_cancel() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:engine",
+              "type": "Quoter",
+              "valuation": "Midpoint:fair",
+              "instrument": "HYPERLIQUID.MONUSDCP",
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3,
+              "price_change_mode": "modify",
+              "post_only": true
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:fair",
+              "type": "Midpoint",
+              "instrument": "REF.MONUSDC"
+            }
+          ],
+          "feeds": [
+            { "instrument": "HYPERLIQUID.MONUSDCP" },
+            { "instrument": "REF.MONUSDC" }
+          ],
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+    let options = RuntimeBuildOptions::new(0.01)
+        .with_strategy_id("Strategy:engine")
+        .with_submit_reject_policy(SubmitRejectPolicyConfig {
+            side_reject_threshold: 1,
+            actor_reject_threshold: 10,
+            ..SubmitRejectPolicyConfig::minimal_live()
+        });
+    let mut engine =
+        StrategyEngine::from_config(&config, &options, &SignalRegistry::with_builtins()).unwrap();
+    seed_feeds(&mut engine);
+
+    engine
+        .on_book_update(
+            "HYPERLIQUID.MONUSDCP",
+            BookUpdate::new(1_000, Side::Buy, 99.90, 0.0, 10_000.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "HYPERLIQUID.MONUSDCP",
+            BookUpdate::new(1_100, Side::Sell, 100.10, 0.0, 10_000.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(1_200, Side::Buy, 99.99, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let open = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(2_000, Side::Sell, 100.01, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let bid_id = open
+        .order_requests
+        .iter()
+        .find_map(|r| match r {
+            OrderRequest::Submit(s) if s.side == Side::Buy => Some(s.internal_order_id.clone()),
+            _ => None,
+        })
+        .unwrap();
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("hl-bid"),
+            timestamp: 2_500,
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // Trip the buy-side cooldown with a post-only reject on a buy order.
+    let bid_order = engine.order_manager.orders().get(&bid_id).unwrap().clone();
+    let policy = engine.submit_reject_policy.as_mut().unwrap();
+    let _ = policy.record_rejected_order(
+        &bid_order,
+        &RejectReason::PostOnlyWouldCross("post-only would cross".to_owned()),
+        3_000,
+    );
+
+    // Fair value drops sharply: the Quoter wants to ModifyLimit the resting
+    // bid lower, which is blocked by the buy-side cooldown, so the policy must
+    // rewrite it into a Cancel rather than leaving the stale bid resting.
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(4_000, Side::Buy, 99.50, 0.0, 10_000.0),
+        )
+        .unwrap();
+    let adverse = engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(4_100, Side::Sell, 99.52, 0.0, 10_000.0),
+        )
+        .unwrap();
+    assert!(
+        adverse
+            .order_requests
+            .iter()
+            .any(|r| matches!(r, OrderRequest::Cancel(c) if c.internal_order_id == bid_id)),
+        "expected stale bid to be canceled when ModifyLimit is blocked, got {:?}",
+        adverse.order_requests
+    );
+}
+
+#[test]
 fn engine_action_records_carry_only_the_actors_instrument_position() {
     let config = StrategyConfig::from_json(
         r#"

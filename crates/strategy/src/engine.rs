@@ -1464,9 +1464,30 @@ impl StrategyEngine {
         let Some(policy) = &mut self.submit_reject_policy else {
             return order_intents;
         };
+        // Mirror `RateLimitBackoff::filter_intents`: when a side is blocked or
+        // in cooldown, a `ModifyLimit` must cancel its stale resting order
+        // rather than silently leaving it exposed on the book.
         order_intents
             .into_iter()
-            .filter(|intent| policy.allows_intent(intent, timestamp))
+            .filter_map(|intent| {
+                if policy.allows_intent(&intent, timestamp) {
+                    Some(intent)
+                } else {
+                    match intent {
+                        OrderIntent::ModifyLimit {
+                            actor_id,
+                            instrument,
+                            side,
+                            ..
+                        } => Some(OrderIntent::Cancel {
+                            actor_id,
+                            instrument,
+                            side,
+                        }),
+                        _ => None,
+                    }
+                }
+            })
             .collect()
     }
 

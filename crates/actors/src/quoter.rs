@@ -354,7 +354,15 @@ impl Quoter {
                 self.submit_limit_side(ctx, side, desired_price, desired_quantity, intents);
             }
             QuoterPriceChangeMode::SubmitThenCancel => {
-                self.submit_limit_side(ctx, side, desired_price, desired_quantity, intents);
+                if self.post_only && post_only_price_crosses_book(ctx, side, desired_price) {
+                    intents.push(OrderIntent::Cancel {
+                        actor_id: self.params.id.clone(),
+                        instrument: self.params.instrument.clone(),
+                        side,
+                    });
+                } else {
+                    self.submit_limit_side(ctx, side, desired_price, desired_quantity, intents);
+                }
             }
             QuoterPriceChangeMode::Modify => {
                 if self.post_only && post_only_price_crosses_book(ctx, side, desired_price) {
