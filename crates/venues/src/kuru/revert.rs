@@ -14,7 +14,7 @@ use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
 
 pub(super) const REVERTED_REASON: &str = "transaction reverted";
 /// Bounds how long a reject waits on the trace before it is reported undecoded.
-const TRACE_TIMEOUT: Duration = Duration::from_secs(2);
+const TRACE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Custom errors from the Kuru OrderBook and MarginAccount ABIs (kuru-sdk `abi/`).
 const KURU_ERRORS: &[&str] = &[
@@ -134,7 +134,7 @@ pub(super) fn annotate_reverted_events(
     receipt: &KuruTransactionReceipt,
     rpc: &JsonRpc,
 ) -> Vec<KuruOrderEvent> {
-    if receipt.success {
+    if receipt.success || !needs_revert_annotation(&events) {
         return events;
     }
     match trace_revert_reason(rpc, &receipt.tx_hash) {
@@ -147,6 +147,15 @@ pub(super) fn annotate_reverted_events(
             events
         }
     }
+}
+
+fn needs_revert_annotation(events: &[KuruOrderEvent]) -> bool {
+    events.iter().any(|event| match event {
+        KuruOrderEvent::Rejected { reason, .. } | KuruOrderEvent::CancelRejected { reason, .. } => {
+            reason.message() == REVERTED_REASON
+        }
+        _ => false,
+    })
 }
 
 /// A fatal for a KURU2 intent that reverted with `StaleAuthorizationEpoch`: a
@@ -214,24 +223,36 @@ const OUT_OF_GAS: &str = "out of gas";
 const BARE_REVERT: &str = "execution reverted";
 
 fn trace_revert_reason(rpc: &JsonRpc, tx_hash: &str) -> Result<String, KuruClientError> {
-    let reason = describe_frame(&trace(rpc, tx_hash, true)?);
+    let deadline = Instant::now() + TRACE_TIMEOUT;
+    let reason = describe_frame(&trace(rpc, tx_hash, true, TRACE_TIMEOUT)?);
     if reason != BARE_REVERT {
         return Ok(reason);
     }
+    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+        return Ok(reason);
+    };
+    if remaining.is_zero() {
+        return Ok(reason);
+    }
     // Only a bare revert pays for the full call tree, which can be large.
-    Ok(match trace(rpc, tx_hash, false) {
+    Ok(match trace(rpc, tx_hash, false, remaining) {
         Ok(frame) if frame.ran_out_of_gas() => format!("{OUT_OF_GAS} in a nested call"),
         _ => reason,
     })
 }
 
-fn trace(rpc: &JsonRpc, tx_hash: &str, only_top_call: bool) -> Result<CallFrame, KuruClientError> {
+fn trace(
+    rpc: &JsonRpc,
+    tx_hash: &str,
+    only_top_call: bool,
+    timeout: Duration,
+) -> Result<CallFrame, KuruClientError> {
     crate::evm::rpc::post_json_rpc_with_timeout(
         rpc.http(),
         rpc.url(),
         "debug_traceTransaction",
         json!([tx_hash, {"tracer": "callTracer", "tracerConfig": {"onlyTopCall": only_top_call}}]),
-        Some(TRACE_TIMEOUT),
+        Some(timeout),
     )?
     .ok_or_else(|| KuruClientError::new("debug_traceTransaction returned no result"))
 }
@@ -428,5 +449,29 @@ mod tests {
                 CANCEL_BATCH_ROLLBACK_REASON.to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn annotate_reverted_events_skips_trace_without_bare_revert() {
+        let receipt = KuruTransactionReceipt {
+            tx_hash: "0xdead".to_owned(),
+            timestamp: 1,
+            receipt_poll_start_ts: 1,
+            block_ts: Some(1),
+            success: false,
+            logs: Vec::new(),
+            effective_gas_price: None,
+        };
+        let events = vec![KuruOrderEvent::CancelRejected {
+            timestamp: 1,
+            internal_order_id: InternalOrderId::from("cancel"),
+            reason: RejectReason::BatchRolledBack,
+            transaction_hash: Some("0xdead".to_owned()),
+        }];
+        let rpc = JsonRpc::new("http://127.0.0.1:1", Some(Duration::from_secs(5))).unwrap();
+        let started = Instant::now();
+        let out = annotate_reverted_events(events.clone(), &receipt, &rpc);
+        assert_eq!(out, events);
+        assert!(started.elapsed() < Duration::from_millis(50));
     }
 }

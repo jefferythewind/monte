@@ -27,7 +27,8 @@ use super::*;
 use crate::evm::abi::encode_call;
 use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views;
-use std::sync::Mutex;
+use std::collections::VecDeque;
+use std::sync::{Condvar, Mutex};
 
 /// Unix seconds an intent stays valid after it is signed. A quote that has not
 /// reached Relay in this long is stale anyway.
@@ -468,6 +469,85 @@ impl Kuru2Relay {
     }
 }
 
+/// Shared work queue for the Relay send workers. Unlike a mutex around
+/// `mpsc::Receiver::recv_timeout`, `Condvar::wait_timeout` releases the lock
+/// while a worker sleeps, so every idle worker wakes independently on
+/// [`IDLE_CHECK`] to renew its session without starving its peers.
+struct RelayQueue<T> {
+    state: Mutex<QueueState<T>>,
+    ready: Condvar,
+}
+
+struct QueueState<T> {
+    pending: VecDeque<T>,
+    closed: bool,
+}
+
+enum PopResult<T> {
+    Item(T),
+    Timeout,
+    Closed,
+}
+
+impl<T> RelayQueue<T> {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(QueueState {
+                pending: VecDeque::new(),
+                closed: false,
+            }),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn push(&self, item: T) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if !state.closed {
+            state.pending.push_back(item);
+            self.ready.notify_one();
+        }
+    }
+
+    fn close(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.closed = true;
+        self.ready.notify_all();
+    }
+
+    fn pop_timeout(&self, timeout: Duration) -> PopResult<T> {
+        let deadline = Instant::now() + timeout;
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        loop {
+            if let Some(item) = state.pending.pop_front() {
+                return PopResult::Item(item);
+            }
+            if state.closed {
+                return PopResult::Closed;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return PopResult::Timeout;
+            };
+            if remaining.is_zero() {
+                return PopResult::Timeout;
+            }
+            let (guard, wait_result) = self
+                .ready
+                .wait_timeout(state, remaining)
+                .unwrap_or_else(|error| error.into_inner());
+            state = guard;
+            if wait_result.timed_out() {
+                if let Some(item) = state.pending.pop_front() {
+                    return PopResult::Item(item);
+                }
+                if state.closed {
+                    return PopResult::Closed;
+                }
+                return PopResult::Timeout;
+            }
+        }
+    }
+}
+
 /// Start one worker per trading key, in place of the direct sender. They
 /// share one queue, so calls go out in the order the strategy sent them.
 pub(in crate::kuru) fn spawn(
@@ -476,7 +556,19 @@ pub(in crate::kuru) fn spawn(
     submitted_tx: mpsc::Sender<SubmittedKuruTransaction>,
     fatal_tx: WakingSender<KuruClientError>,
 ) -> JoinHandle<()> {
-    let queue = Arc::new(Mutex::new(command_rx));
+    let queue = Arc::new(RelayQueue::new());
+    let dispatcher = {
+        let queue = queue.clone();
+        thread::Builder::new()
+            .name("kuru2-relay-dispatch".to_owned())
+            .spawn(move || {
+                while let Ok(KuruAsyncSendCommand::Send(request)) = command_rx.recv() {
+                    queue.push(request);
+                }
+                queue.close();
+            })
+            .expect("failed to spawn KURU2 Relay command dispatcher")
+    };
     let (verify_tx, verify_rx) = mpsc::channel();
     let verifier = relays.first().map(|relay| {
         let (rpc, fatal_tx) = (relay.rpc.clone(), fatal_tx.clone());
@@ -501,6 +593,7 @@ pub(in crate::kuru) fn spawn(
                 .expect("failed to spawn KURU2 Relay send worker")
         })
         .collect();
+    workers.push(dispatcher);
     workers.extend(verifier);
     // The client holds one handle; it outlives the workers it stands for.
     thread::Builder::new()
@@ -515,7 +608,7 @@ pub(in crate::kuru) fn spawn(
 
 fn run_worker(
     mut relay: Kuru2Relay,
-    queue: &Mutex<mpsc::Receiver<KuruAsyncSendCommand>>,
+    queue: &RelayQueue<Box<PendingKuruTransactionRequest>>,
     submitted_tx: &mpsc::Sender<SubmittedKuruTransaction>,
     verify_tx: &mpsc::Sender<Unverified>,
     fatal_tx: &WakingSender<KuruClientError>,
@@ -528,18 +621,10 @@ fn run_worker(
             relay.keep_session();
             last_keep_session = Instant::now();
         }
-        // Held only while idle: a worker waiting on its receipt lets the
-        // others take calls.
-        let next = queue
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .recv_timeout(IDLE_CHECK);
-        let request = match next {
-            Ok(KuruAsyncSendCommand::Send(request)) => request,
-            Ok(KuruAsyncSendCommand::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return;
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
+        let request = match queue.pop_timeout(IDLE_CHECK) {
+            PopResult::Item(request) => request,
+            PopResult::Closed => return,
+            PopResult::Timeout => {
                 relay.keep_session();
                 last_keep_session = Instant::now();
                 continue;
@@ -909,5 +994,101 @@ mod tests {
 
         assert_eq!(submitted.tx_hash(), hash("aa"));
         assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn relay_queue_idle_workers_wake_independently_on_timeout() {
+        let queue = Arc::new(RelayQueue::<usize>::new());
+        let worker_count = 4usize;
+        let timeout = Duration::from_millis(25);
+        let target_wakes = 3usize;
+        let started = Instant::now();
+
+        let workers: Vec<_> = (0..worker_count)
+            .map(|_| {
+                let queue = queue.clone();
+                thread::spawn(move || {
+                    let mut timeouts = 0usize;
+                    while timeouts < target_wakes {
+                        match queue.pop_timeout(timeout) {
+                            PopResult::Timeout => timeouts += 1,
+                            PopResult::Item(_) | PopResult::Closed => break,
+                        }
+                    }
+                    timeouts
+                })
+            })
+            .collect();
+
+        for worker in workers {
+            assert_eq!(worker.join().unwrap(), target_wakes);
+        }
+        // Serialized under one lock across recv_timeout, 4 workers * 3 wakes * 25 ms
+        // would take at least 300 ms; waking independently takes ~75 ms.
+        assert!(
+            started.elapsed() < Duration::from_millis(220),
+            "idle workers appeared serialized: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn relay_queue_close_wakes_all_waiting_workers_promptly() {
+        let queue = Arc::new(RelayQueue::<usize>::new());
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let queue = queue.clone();
+                thread::spawn(move || matches!(queue.pop_timeout(Duration::from_secs(10)), PopResult::Closed))
+            })
+            .collect();
+
+        thread::sleep(Duration::from_millis(20));
+        let started = Instant::now();
+        queue.close();
+
+        for worker in workers {
+            assert!(worker.join().unwrap());
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "close took too long to wake workers: {:?}",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn relay_queue_delivers_items_fifo_and_drains_before_closing() {
+        let queue = RelayQueue::new();
+        queue.push(1);
+        queue.push(2);
+        queue.push(3);
+        queue.close();
+
+        assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Item(1)));
+        assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Item(2)));
+        assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Item(3)));
+        assert!(matches!(queue.pop_timeout(Duration::from_millis(10)), PopResult::Closed));
+    }
+
+    #[test]
+    fn relay_pool_shutdown_wakes_all_idle_workers_without_dropping_sender() {
+        let relays: Vec<Kuru2Relay> = (1..=3)
+            .map(|key| Kuru2Relay::for_test_key(UNBOUND_URL.to_owned(), key, 1, 0, true))
+            .collect();
+        let (command_tx, command_rx) = mpsc::channel();
+        let (submitted_tx, _submitted_rx) = mpsc::channel();
+        let (fatal_tx, _fatal_rx) = algo_mm_execution::live_wake::channel();
+        let pool = spawn(relays, command_rx, submitted_tx, fatal_tx);
+
+        thread::sleep(Duration::from_millis(20));
+        let started = Instant::now();
+        command_tx.send(KuruAsyncSendCommand::Shutdown).unwrap();
+        pool.join().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "pool shutdown waited on idle timeout: {:?}",
+            started.elapsed()
+        );
+        drop(command_tx);
     }
 }

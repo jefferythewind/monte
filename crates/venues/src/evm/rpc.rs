@@ -118,9 +118,12 @@ pub(crate) struct JsonRpc {
     url: String,
 }
 
+/// Keep idle pooled RPC sockets alive behind NATs and load balancers.
+const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
+
 impl JsonRpc {
     pub(crate) fn new(url: impl Into<String>, timeout: Option<Duration>) -> Result<Self, EvmError> {
-        let mut builder = reqwest::blocking::Client::builder();
+        let mut builder = reqwest::blocking::Client::builder().tcp_keepalive(TCP_KEEPALIVE);
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
         }
