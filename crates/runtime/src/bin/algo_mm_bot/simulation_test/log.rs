@@ -6,12 +6,16 @@
 //! where it belongs.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fmt::Display;
 
 pub(super) struct Log {
     start_ns: u64,
     print: bool,
     lines: RefCell<Vec<String>>,
+    /// Lines decided in advance, such as the feed's faults, each logged
+    /// once the log reaches its time.
+    scheduled: RefCell<VecDeque<(u64, String)>>,
 }
 
 impl Log {
@@ -20,10 +24,35 @@ impl Log {
             start_ns,
             print,
             lines: RefCell::default(),
+            scheduled: RefCell::default(),
+        }
+    }
+
+    /// Log each of `lines`, in time order, once the log reaches its time.
+    pub(super) fn schedule(&self, lines: Vec<(u64, String)>) {
+        self.scheduled.borrow_mut().extend(lines);
+    }
+
+    /// Log the scheduled lines due by `at_ns`.
+    pub(super) fn reach(&self, at_ns: u64) {
+        loop {
+            let mut scheduled = self.scheduled.borrow_mut();
+            let Some((due_ns, _)) = scheduled.front().filter(|(due_ns, _)| *due_ns <= at_ns) else {
+                return;
+            };
+            let due_ns = *due_ns;
+            let (_, text) = scheduled.pop_front().expect("a due line");
+            drop(scheduled);
+            self.write(due_ns, text);
         }
     }
 
     pub(super) fn line(&self, at_ns: u64, text: impl Display) {
+        self.reach(at_ns);
+        self.write(at_ns, text);
+    }
+
+    fn write(&self, at_ns: u64, text: impl Display) {
         let seconds = at_ns.saturating_sub(self.start_ns) as f64 / 1e9;
         let line = format!("{seconds:>11.6}s {text}");
         if self.print {

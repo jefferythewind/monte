@@ -54,7 +54,13 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig, print: bool) -> Run {
         Rc::clone(&market),
         Rc::clone(&log),
     )));
-    let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock), Rc::clone(&log));
+    let mut feed = SimFeed::new(
+        plan,
+        &market,
+        Rc::clone(&clock),
+        Rc::clone(&venue),
+        Rc::clone(&log),
+    );
     let mut crashes = plan.crashes_at_ms.iter().map(|at_ms| ms(*at_ms)).peekable();
     let restart_delay_ns = plan.restart.delay_ms * 1_000_000;
 
@@ -66,7 +72,6 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig, print: bool) -> Run {
         );
         if process > 0 {
             clock.advance_to(clock.now_ns() + restart_delay_ns);
-            feed.log_faults_by(clock.now_ns());
         }
         let position = match start_up(&venue) {
             Ok(position) => position,

@@ -12,6 +12,7 @@ use super::log::Log;
 use super::market::{MarketEvent, MarketEventKind};
 use super::plan::Plan;
 use super::rng::Rng;
+use super::venue::Venue;
 use super::*;
 use algo_mm_core::clock::SimulatedClock;
 use algo_mm_engine::{BookSnapshot, MarketDataUpdate};
@@ -19,6 +20,7 @@ use algo_mm_feed::{FeedBookLevel, TradeUpdate};
 use algo_mm_market_data::live_publish::{
     LiveEnvelopeMeta, encode_envelope_payload, live_updates_from_market_data_updates,
 };
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
@@ -38,10 +40,9 @@ pub(super) struct SimFeed {
     /// When the current process dies, if it does.
     pub(super) crash_ns: Option<u64>,
     pub(super) operator: Operator,
-    /// The faults, by when each message was published; logged once the
-    /// clock reaches them.
-    faults: Timed<String>,
-    logged_faults: usize,
+    /// Brought up to date before the faults the clock passes are logged,
+    /// so its lines come first where they are earlier.
+    venue: Rc<RefCell<Venue>>,
     log: Rc<Log>,
 }
 
@@ -50,6 +51,7 @@ impl SimFeed {
         plan: &Plan,
         market: &[MarketEvent],
         clock: Rc<SimulatedClock>,
+        venue: Rc<RefCell<Venue>>,
         log: Rc<Log>,
     ) -> Self {
         let disconnect_ns = plan
@@ -57,6 +59,7 @@ impl SimFeed {
             .disconnect_at_ms
             .map(|at_ms| plan.run.start_ns + at_ms * 1_000_000);
         let (mut messages, faults) = schedule(plan, market);
+        log.schedule(faults);
         messages.retain(|(at_ns, _)| disconnect_ns.is_none_or(|disconnect| *at_ns < disconnect));
         Self {
             messages,
@@ -65,26 +68,17 @@ impl SimFeed {
             clock,
             crash_ns: None,
             operator: Operator::new(plan, Rc::clone(&log)),
-            faults,
-            logged_faults: 0,
+            venue,
             log,
         }
     }
 
-    /// Move the clock to `at_ns`, logging the faults it passes.
+    /// Move the clock to `at_ns`, logging what the venue and the feed's
+    /// faults did by then, in time order.
     fn advance_to(&mut self, at_ns: u64) {
         self.clock.advance_to(at_ns);
-        self.log_faults_by(at_ns);
-    }
-
-    pub(super) fn log_faults_by(&mut self, at_ns: u64) {
-        for (fault_ns, fault) in &self.faults[self.logged_faults..] {
-            if *fault_ns > at_ns {
-                break;
-            }
-            self.log.line(*fault_ns, fault);
-            self.logged_faults += 1;
-        }
+        self.venue.borrow_mut().catch_up();
+        self.log.reach(at_ns);
     }
 
     /// A process subscribes now: what was published while none was
