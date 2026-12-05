@@ -301,7 +301,7 @@ Upload pending segments listed in Postgres:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-db \
-  --remote hetzner:team-market-data \
+  --remote hetzner:your-bucket-name \
   --colo fal \
   --table-name market_data_segments \
   --execute
@@ -319,7 +319,7 @@ PYTHONPATH=src python3 scripts/market_data/metadata_db.py export-manifests \
 
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-manifests \
   --catalog-root /data/algo-mm-catalog/fal \
-  --remote hetzner:team-market-data \
+  --remote hetzner:your-bucket-name \
   --colo fal \
   --execute
 ```
@@ -330,7 +330,7 @@ Legacy manifest-driven upload:
 PYTHONPATH=src python3 scripts/market_data/sync.py upload \
   --market-data-root /data/market_data/fal \
   --catalog-root /data/algo-mm-catalog/fal \
-  --remote hetzner:team-market-data \
+  --remote hetzner:your-bucket-name \
   --colo fal \
   --execute
 ```
@@ -341,7 +341,7 @@ Fetch one catalog partition:
 PYTHONPATH=src python3 scripts/market_data/sync.py fetch-partition \
   --market-data-root /data/market_data/fal \
   --catalog-root /data/algo-mm-catalog/fal \
-  --remote hetzner:team-market-data \
+  --remote hetzner:your-bucket-name \
   --colo fal \
   --partition kuru/MONUSDC/default/2026-06-20 \
   --execute

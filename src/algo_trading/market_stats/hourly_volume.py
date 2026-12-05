@@ -354,7 +354,7 @@ def arg_parser() -> argparse.ArgumentParser:
         "--catalog-root",
         help="the colo's catalog tree, for instrument discovery and prefetch; defaults to $CATALOG_ROOT or /data/algo-mm-catalog/{colo}",
     )
-    parser.add_argument("--remote", help="rclone remote, e.g. hetzner:algo-trading")
+    parser.add_argument("--remote", help="rclone remote, e.g. hetzner:your-bucket-name")
     parser.add_argument(
         "--colo", required=True, help="the colo whose recordings to replay"
     )

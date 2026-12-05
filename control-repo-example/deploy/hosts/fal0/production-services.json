@@ -9,7 +9,7 @@
   "catalog_root": "/data/algo-mm-catalog",
   "segment_spool_root": "/data/algo-mm-segment-spool",
   "avro_codec": "zstandard",
-  "rclone_remote": "hetzner:team-market-data",
+  "rclone_remote": "hetzner:your-bucket-name",
   "rclone_config_path": "/etc/algo-mm/rclone.conf",
   "sync_interval": "5min",
   "manifest_export_on_calendar": "*-*-* 00:45:00 UTC",

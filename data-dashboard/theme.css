@@ -1,4 +1,4 @@
-/* MDS-2026, adapted from monad-exp/ts-project-template.
+/* MDS-2026.
    Light product surface. Dark status text uses stronger shades for legibility. */
 @font-face { font-family: Inter; src: url("/fonts/inter-400.ttf") format("truetype"); font-weight: 400; font-display: swap; }
 @font-face { font-family: Inter; src: url("/fonts/inter-500.ttf") format("truetype"); font-weight: 500; font-display: swap; }

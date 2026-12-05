@@ -34,30 +34,30 @@ test("shows DATA_DASHBOARD_COLO when the page names no colo, else fal", () => {
 test("builds a virtual-hosted Hetzner S3 config", () => {
   const config = buildCatalogConfigFromEnv({
     MARKET_DATA_S3_ENDPOINT: "https://fsn1.your-objectstorage.com",
-    MARKET_DATA_S3_BUCKET: "algo-trading",
+    MARKET_DATA_S3_BUCKET: "your-bucket-name",
     MARKET_DATA_S3_ACCESS_KEY_ID: "key",
     MARKET_DATA_S3_SECRET_ACCESS_KEY: "secret",
     MARKET_DATA_S3_REGION: "fsn1",
   });
 
-  assert.equal(config.endpointUrl, "https://algo-trading.fsn1.your-objectstorage.com");
+  assert.equal(config.endpointUrl, "https://your-bucket-name.fsn1.your-objectstorage.com");
   assert.equal(config.catalogPrefix, "fal/catalog/v1");
-  assert.equal(config.sourceLabel, "algo-trading.fsn1.your-objectstorage.com/fal/catalog/v1");
+  assert.equal(config.sourceLabel, "your-bucket-name.fsn1.your-objectstorage.com/fal/catalog/v1");
   assert.equal(
     s3Url(config, "", { "list-type": "2", prefix: "fal/catalog/v1/" }).toString(),
-    "https://algo-trading.fsn1.your-objectstorage.com/?list-type=2&prefix=fal%2Fcatalog%2Fv1%2F",
+    "https://your-bucket-name.fsn1.your-objectstorage.com/?list-type=2&prefix=fal%2Fcatalog%2Fv1%2F",
   );
 });
 
 test("keeps an endpoint that already includes the bucket host", () => {
   const config = buildCatalogConfigFromEnv({
-    MARKET_DATA_S3_ENDPOINT: "algo-trading.fsn1.your-objectstorage.com",
-    MARKET_DATA_S3_BUCKET: "algo-trading",
+    MARKET_DATA_S3_ENDPOINT: "your-bucket-name.fsn1.your-objectstorage.com",
+    MARKET_DATA_S3_BUCKET: "your-bucket-name",
     MARKET_DATA_S3_ACCESS_KEY_ID: "key",
     MARKET_DATA_S3_SECRET_ACCESS_KEY: "secret",
   });
 
-  assert.equal(config.endpointUrl, "https://algo-trading.fsn1.your-objectstorage.com");
+  assert.equal(config.endpointUrl, "https://your-bucket-name.fsn1.your-objectstorage.com");
 });
 
 test("builds segment metadata config from the shared dashboard database URL", () => {

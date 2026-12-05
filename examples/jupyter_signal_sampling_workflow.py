@@ -10,7 +10,7 @@ client = HistoricalResearchClient(
     # and /data/algo-mm-catalog/fal unless given.
     HistoricalResearchConfig(
         colo="fal",
-        remote="hetzner:team-market-data",
+        remote="hetzner:your-bucket-name",
     )
 )
 

@@ -133,7 +133,7 @@ To prefetch the needed files from object storage first:
 ```sh
 PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
   --date 2026-11-10 \
-  --remote hetzner:team-market-data \
+  --remote hetzner:your-bucket-name \
   --market-data-root /data/market_data \
   --catalog-root /data/algo-mm-catalog \
   --fetch \

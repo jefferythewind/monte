@@ -207,7 +207,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     user="algo",
                     repo_path="/srv/algo-mm",
                     colo="tok",
-                    remote="hetzner:algo-trading",
+                    remote="hetzner:your-bucket-name",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
@@ -263,7 +263,7 @@ class HistoricalResearchTests(unittest.TestCase):
             # A tok job fetches tok's prefixes into tok's trees.
             self.assertIn("--market-data-root /data/market_data/tok", prefetch_run)
             self.assertIn("--catalog-root /data/algo-mm-catalog/tok", prefetch_run)
-            self.assertIn("--remote hetzner:algo-trading --colo tok", prefetch_run)
+            self.assertIn("--remote hetzner:your-bucket-name --colo tok", prefetch_run)
             self.assertIn("RCLONE_CONFIG=/etc/algo-mm/rclone.conf", prefetch_run)
             self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)
             remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
@@ -293,7 +293,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     user="algo",
                     repo_path="/srv/algo-mm",
                     colo="fal",
-                    remote="hetzner:algo-trading",
+                    remote="hetzner:your-bucket-name",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
@@ -459,7 +459,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     user="algo",
                     repo_path="/srv/algo-mm",
                     colo="fal",
-                    remote="hetzner:algo-trading",
+                    remote="hetzner:your-bucket-name",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
@@ -668,7 +668,7 @@ class HistoricalResearchTests(unittest.TestCase):
                     user="algo",
                     repo_path="/srv/algo-mm",
                     colo="fal",
-                    remote="hetzner:algo-trading",
+                    remote="hetzner:your-bucket-name",
                     remote_rclone_config_path="/etc/algo-mm/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
@@ -817,7 +817,7 @@ class HistoricalResearchTests(unittest.TestCase):
 
 class ColoResearchConfigTests(unittest.TestCase):
     def test_a_config_defaults_to_its_colos_trees_and_prefixes(self) -> None:
-        config = HistoricalResearchConfig(colo="tok", remote="hetzner:algo-trading")
+        config = HistoricalResearchConfig(colo="tok", remote="hetzner:your-bucket-name")
 
         self.assertEqual(config.market_data_root, Path("/data/market_data/tok"))
         self.assertEqual(config.catalog_root, Path("/data/algo-mm-catalog/tok"))

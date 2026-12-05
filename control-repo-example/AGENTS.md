@@ -1,7 +1,7 @@
 # Repository Instructions
 
 This is a control repo: the private configuration of one
-[algo-trading](https://github.com/monad-xyz/algo-trading) installation. It
+[algo-trading](https://github.com/monad-crypto/algo-trading) installation. It
 holds no code. algo-trading is the code; this repo says which hosts run it,
 what they record, and which strategies they trade.
 

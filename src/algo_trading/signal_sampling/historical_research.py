@@ -225,7 +225,7 @@ class RemoteHistoricalResearchConfig:
     repo_path: str | Path = "/srv/algo-mm"
     market_data_root: str | Path | None = None
     catalog_root: str | Path | None = None
-    remote: str = "hetzner:algo-trading"
+    remote: str = "hetzner:your-bucket-name"
     remote_rclone_config_path: str | Path = "/etc/algo-mm/rclone.conf"
     remote_output_root: str | Path = "/data/historical_outputs"
     signal_sampling_command: str = "target/release/signal_sampling"
@@ -266,7 +266,7 @@ class RemoteHistoricalResearchConfig:
             catalog_root=colo_root(
                 services_config.get("catalog_root", DEFAULT_CATALOG_BASE), colo
             ),
-            remote=str(services_config.get("rclone_remote", "hetzner:algo-trading")),
+            remote=str(services_config.get("rclone_remote", "hetzner:your-bucket-name")),
             remote_rclone_config_path=str(
                 host_config.get("remote_rclone_config_path", "/etc/algo-mm/rclone.conf")
             ),

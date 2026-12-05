@@ -31,7 +31,7 @@ markets.
 ## 1. Check out the repo
 
 ```sh
-git clone git@github.com:monad-exp/algo-trading.git
+git clone https://github.com/monad-crypto/algo-trading.git
 cd algo-trading
 ```
 

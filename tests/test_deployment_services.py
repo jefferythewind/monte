@@ -50,7 +50,7 @@ class DeploymentServicesTests(unittest.TestCase):
                 "group": "algo",
                 "market_data_root": "/data/market_data",
                 "catalog_root": "/data/catalog",
-                "rclone_remote": "hetzner:team-market-data",
+                "rclone_remote": "hetzner:your-bucket-name",
                 "rclone_config_path": "/etc/algo-mm/rclone.conf",
                 "market_stats_job": {
                     "enabled": True,
@@ -117,7 +117,7 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertNotIn("ingest-spool", upload_script)
             self.assertIn("scripts/market_data/sync.py upload-db", upload_script)
             self.assertIn("scripts/market_data/sync.py upload", upload_script)
-            self.assertIn("REMOTE=hetzner:team-market-data", upload_script)
+            self.assertIn("REMOTE=hetzner:your-bucket-name", upload_script)
             self.assertIn("--closed-only", upload_script)
             self.assertIn("--manifest-first", upload_script)
             self.assertIn("MARKET_DATA_SEGMENTS_DATABASE_URL", upload_script)
@@ -168,7 +168,7 @@ class DeploymentServicesTests(unittest.TestCase):
             )
             self.assertIn("DATE=\"${ALGO_MM_STATS_DATE:-$(date -u -d yesterday +%F)}\"", stats_script)
             self.assertIn("OUTPUT_ROOT=/data/hourly-stats", stats_script)
-            self.assertIn("REMOTE=hetzner:team-market-data", stats_script)
+            self.assertIn("REMOTE=hetzner:your-bucket-name", stats_script)
             self.assertIn("scripts/market_data/hourly_market_stats.py", stats_script)
             self.assertIn("--remote \"$REMOTE\"", stats_script)
             self.assertIn("--fetch", stats_script)
@@ -204,7 +204,7 @@ class DeploymentServicesTests(unittest.TestCase):
             env = (root / "etc" / "algo-mm.env.example").read_text(encoding="utf-8")
             self.assertIn("MARKET_DATA_ROOT=/data/market_data/fal\n", env)
             self.assertIn("MARKET_DATA_NATS_URL=nats://127.0.0.1:4222", env)
-            self.assertIn("ALGO_MM_RCLONE_REMOTE=hetzner:team-market-data", env)
+            self.assertIn("ALGO_MM_RCLONE_REMOTE=hetzner:your-bucket-name", env)
             self.assertIn("MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", env)
             self.assertIn("RCLONE_CONFIG=/etc/algo-mm/rclone.conf", env)
             self.assertIn("MARKET_DATA_SEGMENTS_DATABASE_URL", env)
