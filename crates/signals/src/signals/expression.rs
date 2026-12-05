@@ -15,7 +15,10 @@
 //! - Comparisons emit `1.0` for true and `0.0` for false.
 //! - Unary `!` emits `1.0` when its input is `0.0`, otherwise `0.0`.
 //! - Is valid only when every referenced input signal needed for evaluation is
-//!   valid.
+//!   valid and finite, and every evaluated subexpression and final result is
+//!   finite (`NaN` and `±inf` invalidate the expression, including inside
+//!   comparisons, `!`, `if(...)`, `min(...)`, `max(...)`, `sign(...)`, and
+//!   `clamp(...)`).
 //! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
@@ -170,6 +173,11 @@ impl MutableSignalState for ExpressionSignal {
 
 impl Expr {
     fn eval(&self, ctx: &SignalContext, dependencies: &[Dependency]) -> Option<f64> {
+        self.eval_raw(ctx, dependencies)
+            .filter(|value| value.is_finite())
+    }
+
+    fn eval_raw(&self, ctx: &SignalContext, dependencies: &[Dependency]) -> Option<f64> {
         match self {
             Self::Number(value) => Some(*value),
             Self::Var(index) => ctx.valid_finite_number(dependencies.get(*index)?),
@@ -228,9 +236,6 @@ impl Expr {
                 Function::Sign => Some(sign_value(args.first()?.eval(ctx, dependencies)?)),
                 Function::If => {
                     let condition = args.first()?.eval(ctx, dependencies)?;
-                    if !condition.is_finite() {
-                        return None;
-                    }
                     if condition != 0.0 {
                         args.get(1)?.eval(ctx, dependencies)
                     } else {

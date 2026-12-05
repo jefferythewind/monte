@@ -739,6 +739,9 @@ impl SignalGraph {
         notifications: &mut Vec<SignalNotification>,
         _event_kind: Option<SignalEventKind>,
     ) {
+        if !value_pending.is_empty() || !validity_pending.is_empty() {
+            self.context.advance_propagation_id();
+        }
         // Signal dependency phase. For each node, value callbacks run before
         // validity callbacks, and any mutation marks that node dirty immediately
         // for downstream nodes later in this same topological propagation.

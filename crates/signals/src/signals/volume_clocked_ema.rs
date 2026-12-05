@@ -10,7 +10,12 @@
 //!
 //! Behavior:
 //! - Depends on `input`, `weight`, and `half_life`.
-//! - Updates only when `weight` is valid, finite, and positive.
+//! - Updates only when `weight` is valid, finite, and positive, at most once
+//!   per dependency propagation pass (even when a dependency changes both
+//!   value and validity together).
+//! - Invalidates when `weight` is valid, finite, and negative, or when
+//!   `weight` is positive and `input`, `half_life`, or the updated EMA is
+//!   invalid or non-finite (`NaN`, `±inf`) or `half_life <= 0`.
 //! - Uses `alpha = 1.0 - 2.0^(-weight / half_life)`.
 //! - By default, the first valid positive-weight input initializes the EMA to
 //!   the input, and later updates emit `alpha * input + (1.0 - alpha) *
@@ -44,6 +49,7 @@ struct VolumeClockedEmaSignal {
     input_sum: f64,
     weight_sum: f64,
     dependencies: Vec<SignalId>,
+    last_propagation_id: Option<u64>,
     value: SignalValue,
     is_valid: bool,
 }
@@ -64,20 +70,11 @@ impl Signal for VolumeClockedEmaSignal {
     }
 
     fn on_signal_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        self.update_if_volume_clocked(ctx)
+        self.update_once_per_propagation(ctx)
     }
 
     fn on_signal_valid_update(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.is_valid {
-            return self.update_if_volume_clocked(ctx);
-        }
-        if ctx.valid_finite_number(&self.weight).is_some()
-            && (ctx.valid_finite_number(&self.input).is_none()
-                || ctx.valid_finite_number(&self.half_life).is_none())
-        {
-            return self.update_if_volume_clocked(ctx);
-        }
-        SignalUpdate::none()
+        self.update_once_per_propagation(ctx)
     }
 
     fn on_after_packet_signal_changed(&mut self, ctx: &SignalContext) -> SignalUpdate {
@@ -94,6 +91,15 @@ impl Signal for VolumeClockedEmaSignal {
 }
 
 impl VolumeClockedEmaSignal {
+    fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
+        let propagation_id = ctx.propagation_id();
+        if self.last_propagation_id == Some(propagation_id) {
+            return SignalUpdate::none();
+        }
+        self.last_propagation_id = Some(propagation_id);
+        self.update_if_volume_clocked(ctx)
+    }
+
     fn update_if_volume_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
         let Some(weight) = ctx.valid_finite_number(&self.weight) else {
             return SignalUpdate::none();
@@ -168,6 +174,7 @@ pub(crate) fn build_volume_clocked_ema_signal(
         input_sum: 0.0,
         weight_sum: 0.0,
         dependencies,
+        last_propagation_id: None,
         value: SignalValue::default(),
         is_valid: false,
     }))
@@ -384,7 +391,7 @@ mod tests {
         runtime.on_after_packet();
         // Second trade: 200.0 with weight 10.0.
         // Applied once: (0.5 * 50 + 0.5 * 200) / 0.75 = 166.6667.
-        // Double-applied: (0.5 * 75 + 0.5 * 200) / 0.875 = 157.1429.
+        // Double-applied: 180.0.
         apply_trade(&mut runtime, 2, 200.0, 10.0);
         runtime.on_after_packet();
 
@@ -452,5 +459,184 @@ mod tests {
             &feed,
             TradeUpdate::new(timestamp_ns, Side::Buy, price, size),
         ));
+    }
+
+    #[test]
+    fn repeated_same_size_cond_weight_is_still_applied() {
+        // Repro from PR #549 review: a `Cond` weight goes invalid after each
+        // packet and becomes valid again with the same size, reporting only
+        // `validity_changed` (`on_signal_valid_update`). Every trade must
+        // still be applied.
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:in_price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.B".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Hold:in_price",
+                    "Hold",
+                    vec![
+                        (
+                            "input_signal",
+                            Value::String("TradeAttrImpulse:in_price".to_owned()),
+                        ),
+                        (
+                            "update_signal",
+                            Value::String("TradeAttrImpulse:in_price".to_owned()),
+                        ),
+                    ],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:signed_qty",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("signed_quantity".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:quantity",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("quantity".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Expression:is_buy",
+                    "Expression",
+                    vec![
+                        ("expression", Value::String("s0 > 0".to_owned())),
+                        (
+                            "signals",
+                            Value::Array(vec![Value::String(
+                                "TradeAttrImpulse:signed_qty".to_owned(),
+                            )]),
+                        ),
+                    ],
+                ),
+                signal_config("Invalid:off", "Invalid", vec![]),
+                signal_config(
+                    "Cond:buy_weight",
+                    "Cond",
+                    vec![
+                        (
+                            "condition",
+                            Value::String("Expression:is_buy".to_owned()),
+                        ),
+                        (
+                            "signal_if_true",
+                            Value::String("TradeAttrImpulse:quantity".to_owned()),
+                        ),
+                        ("signal_if_false", Value::String("Invalid:off".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:half_life",
+                    "Constant",
+                    vec![("value", Value::from(5.0))],
+                ),
+                signal_config(
+                    "VolumeClockedEMA:ema",
+                    "VolumeClockedEMA",
+                    vec![
+                        ("input", Value::String("Hold:in_price".to_owned())),
+                        ("weight", Value::String("Cond:buy_weight".to_owned())),
+                        ("half_life", Value::String("Constant:half_life".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        let apply_on = |rt: &mut SignalGraph, inst: &str, ts: u64, price: f64, size: f64| {
+            let mut feed = Feed::new(inst);
+            rt.apply_feed_subscriptions(&mut feed);
+            rt.on_trade_update(&FeedTradeUpdate::new(
+                &feed,
+                TradeUpdate::new(ts, Side::Buy, price, size),
+            ));
+        };
+
+        // Input 100, buy 5 -> EMA initializes to 100.
+        apply_on(&mut runtime, "EX.B", 1, 100.0, 1.0);
+        runtime.on_after_packet();
+        apply_on(&mut runtime, "EX.A", 2, 100.0, 5.0);
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "VolumeClockedEMA:ema", 100.0);
+
+        // Input moves to 200, second buy 5 (same size -> Cond only changes
+        // validity!) -> half_life = 5 -> alpha = 0.5 -> EMA = 150.0.
+        apply_on(&mut runtime, "EX.B", 3, 200.0, 1.0);
+        runtime.on_after_packet();
+        apply_on(&mut runtime, "EX.A", 4, 200.0, 5.0);
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "VolumeClockedEMA:ema", 150.0);
+    }
+
+    #[test]
+    fn negative_weight_becoming_valid_invalidates_ema() {
+        let mut runtime = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "TradeAttrImpulse:price",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("price".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "TradeAttrImpulse:signed_qty",
+                    "TradeAttrImpulse",
+                    vec![
+                        ("instrument", Value::String("EX.A".to_owned())),
+                        ("attr", Value::String("signed_quantity".to_owned())),
+                    ],
+                ),
+                signal_config(
+                    "Constant:half_life",
+                    "Constant",
+                    vec![("value", Value::from(5.0))],
+                ),
+                signal_config(
+                    "VolumeClockedEMA:ema",
+                    "VolumeClockedEMA",
+                    vec![
+                        ("input", Value::String("TradeAttrImpulse:price".to_owned())),
+                        (
+                            "weight",
+                            Value::String("TradeAttrImpulse:signed_qty".to_owned()),
+                        ),
+                        ("half_life", Value::String("Constant:half_life".to_owned())),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .unwrap();
+
+        let mut feed = Feed::new("EX.A");
+        runtime.apply_feed_subscriptions(&mut feed);
+        // Buy trade: signed_qty = +5 -> initializes EMA to 100.
+        runtime.on_trade_update(&FeedTradeUpdate::new(
+            &feed,
+            TradeUpdate::new(1, Side::Buy, 100.0, 5.0),
+        ));
+        runtime.on_after_packet();
+        assert_signal_number_close(&runtime, "VolumeClockedEMA:ema", 100.0);
+
+        // Sell trade: signed_qty = -5 -> negative weight invalidates EMA.
+        runtime.on_trade_update(&FeedTradeUpdate::new(
+            &feed,
+            TradeUpdate::new(2, Side::Sell, 100.0, 5.0),
+        ));
+        assert!(!runtime.is_valid(&SignalId::from("VolumeClockedEMA:ema")));
     }
 }

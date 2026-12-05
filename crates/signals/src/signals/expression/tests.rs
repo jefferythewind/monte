@@ -342,6 +342,98 @@ fn non_finite_results_invalidate_expression_and_if_condition() {
 }
 
 #[test]
+fn nan_and_inf_invalidate_comparisons_not_sign_and_clamp() {
+    let runtime = SignalGraph::from_configs(
+        &[
+            signal_config("Constant:zero", "Constant", vec![("value", Value::from(0.0))]),
+            signal_config(
+                "Expression:cmp_nan",
+                "Expression",
+                vec![
+                    ("expression", Value::String("(s0 / s0) != 0".to_owned())),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
+                ],
+            ),
+            signal_config(
+                "Expression:not_nan",
+                "Expression",
+                vec![
+                    ("expression", Value::String("!(s0 / s0)".to_owned())),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
+                ],
+            ),
+            signal_config(
+                "Expression:sign_nan",
+                "Expression",
+                vec![
+                    ("expression", Value::String("sign(s0 / s0)".to_owned())),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
+                ],
+            ),
+            signal_config(
+                "Expression:clamp_nan",
+                "Expression",
+                vec![
+                    (
+                        "expression",
+                        Value::String("clamp(s0 / s0, 0, 1)".to_owned()),
+                    ),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
+                ],
+            ),
+            signal_config(
+                "Expression:min_inf",
+                "Expression",
+                vec![
+                    ("expression", Value::String("min(1 / s0, 100)".to_owned())),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
+                ],
+            ),
+            // Lazy `if` must still succeed when the untaken branch would divide by zero.
+            signal_config(
+                "Expression:if_lazy",
+                "Expression",
+                vec![
+                    (
+                        "expression",
+                        Value::String("if(s0, s0 / s0, 42)".to_owned()),
+                    ),
+                    (
+                        "signals",
+                        Value::Array(vec![Value::String("Constant:zero".to_owned())]),
+                    ),
+                ],
+            ),
+        ],
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+
+    assert!(!runtime.is_valid(&SignalId::from("Expression:cmp_nan")));
+    assert!(!runtime.is_valid(&SignalId::from("Expression:not_nan")));
+    assert!(!runtime.is_valid(&SignalId::from("Expression:sign_nan")));
+    assert!(!runtime.is_valid(&SignalId::from("Expression:clamp_nan")));
+    assert!(!runtime.is_valid(&SignalId::from("Expression:min_inf")));
+    assert!(runtime.is_valid(&SignalId::from("Expression:if_lazy")));
+    crate::test_support::assert_signal_number_close(&runtime, "Expression:if_lazy", 42.0);
+}
+
+#[test]
 fn rejects_functions_with_wrong_argument_count() {
     let cases = [
         ("abs(1, 2)", "abs requires exactly one argument"),

@@ -103,6 +103,10 @@ pub struct SignalContext {
     /// wall clock. It holds one value from a packet's first update through its
     /// after-packet cleanup. `0` until the first event.
     now_ns: u64,
+    /// Monotonic counter bumped at the start of each dependency propagation
+    /// pass so signals that implement both `on_signal_update` and
+    /// `on_signal_valid_update` can run at most once per propagation pass.
+    propagation_id: u64,
     /// This strategy's orders the venue's book shows, by instrument; see
     /// `SignalGraph::set_own_resting_orders`. Empty outside a live strategy.
     own_resting_orders: BTreeMap<InstrumentId, OwnRestingOrders>,
@@ -115,6 +119,7 @@ impl Clone for SignalContext {
             signal_indices: self.signal_indices.clone(),
             snapshots: self.snapshots.clone(),
             now_ns: self.now_ns,
+            propagation_id: self.propagation_id,
             own_resting_orders: self.own_resting_orders.clone(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
@@ -127,6 +132,7 @@ impl SignalContext {
             signal_indices,
             snapshots,
             now_ns: 0,
+            propagation_id: 0,
             own_resting_orders: BTreeMap::new(),
             book_pricing_cache: RefCell::new(BookPricingCache::default()),
         }
@@ -138,6 +144,14 @@ impl SignalContext {
 
     pub(crate) fn set_now_ns(&mut self, now_ns: u64) {
         self.now_ns = now_ns;
+    }
+
+    pub fn propagation_id(&self) -> u64 {
+        self.propagation_id
+    }
+
+    pub(crate) fn advance_propagation_id(&mut self) {
+        self.propagation_id = self.propagation_id.wrapping_add(1);
     }
 
     /// This strategy's orders the venue's book shows on `instrument`; empty

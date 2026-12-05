@@ -10,7 +10,8 @@
 //! - Recomputes whenever any dependency value or validity changes.
 //! - Emits `signal_if_true` when `condition` is nonzero, otherwise emits
 //!   `signal_if_false`.
-//! - Is valid only when `condition` and the selected branch are valid.
+//! - Is valid only when `condition` is valid and finite, and the selected
+//!   branch is valid (and finite if numeric).
 //! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
