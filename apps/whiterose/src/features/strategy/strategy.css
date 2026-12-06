@@ -1,0 +1,75 @@
+.strategy { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.strategy-layout { margin-top: var(--space-5); }
+.strategy__alerts { display: flex; flex-direction: column; gap: var(--space-2); }
+.books { padding: 0 var(--space-5) var(--space-5); }
+.strategy__sections { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-2); }
+
+.performance, .orders, .controls { display: flex; flex-direction: column; gap: var(--space-4); }
+.orders__pair, .controls__pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--space-4); align-items: start; }
+.chart-pad { padding: 0 var(--space-5) var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
+.footnote { color: var(--color-text-subtle); font-size: var(--text-sm); }
+
+.log-search { width: 200px; max-width: 100%; }
+.log {
+  height: min(60vh, 560px);
+  overflow: auto;
+  padding: var(--space-2) 0 var(--space-3);
+  border-top: 1px solid var(--color-divider);
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+.log__empty { padding: var(--space-8); text-align: center; color: var(--color-text-muted); font-family: var(--font-sans); }
+.log__line { display: flex; gap: var(--space-3); align-items: baseline; padding: 3px var(--space-5); }
+.log__line:hover { background: var(--color-surface-hover); }
+.log__time { color: var(--color-text-subtle); flex: none; }
+.log__text { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
+.log__text em { color: var(--color-text-muted); font-style: normal; }
+.log__line--error { background: var(--color-critical-soft); }
+.log__line--error .log__text { color: var(--color-critical); }
+.log__line--warn .log__text { color: var(--color-warning); }
+.log__line--race .log__text { color: var(--color-text-muted); }
+.log__hash { display: inline-flex; align-items: center; gap: 4px; flex: none; padding: 0 6px; height: 20px; border: 0; border-radius: var(--radius-xs); background: var(--color-surface-active); color: var(--color-text-muted); font: inherit; }
+.log__hash:hover { color: var(--color-text); }
+
+.mode-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: var(--space-3); padding: 0 var(--space-5) var(--space-5); }
+.mode-option {
+  display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+  padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  background: var(--color-surface-sunken); text-align: left;
+  transition: border-color var(--duration-fast), background var(--duration-fast);
+}
+.mode-option:hover:not(:disabled) { border-color: var(--color-border-strong); background: var(--color-surface-hover); }
+.mode-option[aria-checked="true"] { border-color: var(--color-accent); background: var(--color-accent-soft); cursor: default; }
+.mode-option:disabled:not([aria-checked="true"]) { opacity: 0.5; }
+.mode-option__label { font-weight: var(--weight-semibold); }
+.mode-option__text { color: var(--color-text-muted); font-size: var(--text-md); }
+.mode-option--danger:hover:not(:disabled) { border-color: var(--color-critical); }
+
+.limits { display: grid; grid-template-columns: 1fr 1fr auto; gap: var(--space-3); align-items: end; padding: 0 var(--space-5) var(--space-5); }
+.hwm { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-4); padding: 0 var(--space-5) var(--space-5); }
+
+@container main (max-width: 760px) {
+  .limits { grid-template-columns: 1fr; }
+}
+
+.performance__pair { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: var(--space-4); align-items: stretch; }
+.performance__pair--stacked { grid-template-columns: minmax(0, 1fr); }
+@container main (max-width: 900px) { .performance__pair { grid-template-columns: minmax(0, 1fr); } }
+.market-chart { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-5) var(--space-4); }
+
+/* ---- Performance mosaic: PnL as tall as the two markout cards beside it ---- */
+.performance__mosaic {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr);
+  grid-template-areas: "pnl markout" "pnl horizon";
+  gap: var(--space-4);
+}
+.performance__mosaic > .performance__pnl { grid-area: pnl; display: flex; flex-direction: column; }
+.performance__mosaic > .performance__markout { grid-area: markout; }
+.performance__mosaic > .performance__horizon { grid-area: horizon; }
+.chart-pad--fill { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.fill-height { position: relative; flex: 1; min-height: 0; }
+.fill-height__inner { position: absolute; inset: 0; }
+@container main (max-width: 900px) {
+  .performance__mosaic { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pnl" "markout" "horizon"; }
+}

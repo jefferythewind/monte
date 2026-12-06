@@ -1,0 +1,199 @@
+// One strategy, to operate it: its books first (where its orders rest against
+// the market), then its figures, charts, orders, log and controls.
+
+import {
+  Badge, Button, Card, CardHeader, EmptyState, IconButton, PageHeader, Segmented, Stepper, Tabs, cx, type TabItem,
+} from "../../ds/index.ts";
+import * as f from "../../lib/format.ts";
+import { telemetry } from "../../lib/health.ts";
+import {
+  now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
+} from "../../lib/store.ts";
+import type { Strategy } from "../../lib/types.ts";
+import { navigate } from "../../app/router.ts";
+import { LadderCard } from "../books/Ladder.tsx";
+import { ModeTag, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
+import { sortedStrategies } from "../strategies/model.tsx";
+import { StatsCard, StatsStrip } from "./StrategyStats.tsx";
+import { design } from "../../app/design.ts";
+import { PerformanceTab } from "./PerformanceTab.tsx";
+import { OrdersTab } from "./OrdersTab.tsx";
+import { LogTab } from "./LogTab.tsx";
+import { ControlsTab } from "./ControlsTab.tsx";
+import { AlertSlot } from "./AlertSlot.tsx";
+import { MarketChart } from "./MarketChart.tsx";
+import "./strategy.css";
+
+export const STRATEGY_TABS: { value: StrategyTab; label: string }[] = [
+  { value: "performance", label: "Performance" },
+  { value: "orders", label: "Orders" },
+  { value: "log", label: "Log" },
+  { value: "controls", label: "Controls" },
+];
+
+export const MIN_BOOK_LEVELS = 3;
+export const MAX_BOOK_LEVELS = 25;
+
+/** The strategy `step` places away in table order, for previous / next. */
+export function neighbour(id: string, step: number): string | null {
+  const list = sortedStrategies(null);
+  if (!list.length) return null;
+  const index = list.findIndex(s => s.strategy_id === id);
+  return list[Math.min(list.length - 1, Math.max(0, index < 0 ? 0 : index + step))].strategy_id;
+}
+
+function Books({ strategy }: { strategy: Strategy }) {
+  useTopics("books");
+  const traded = new Set(tradedInstruments(strategy));
+  let instruments = strategyInstruments(strategy);
+  const references = instruments.length - traded.size;
+  // Focus only means something with both kinds: the books it trades in are
+  // where its orders rest; the references are context for the price.
+  const mixed = traded.size > 0 && references > 0;
+  const focus = mixed && state.prefs.booksLayout === "focus";
+  if (focus) instruments = instruments.filter(i => traded.has(i)).concat(instruments.filter(i => !traded.has(i)));
+  const subtitle = `${traded.size} traded · ${references} reference`;
+  const stepper = (
+    <>
+      {mixed ? (
+        <Segmented
+          label="Books layout"
+          value={state.prefs.booksLayout}
+          onChange={value => setPref("booksLayout", value)}
+          options={[
+            { value: "focus", label: "Traded first", title: "The traded book wide and complete, references with price and size only" },
+            { value: "even", label: "Even", title: "Every book the same width, with every column" },
+          ]}
+        />
+      ) : null}
+      <Stepper label="Levels" value={state.prefs.bookLevels} min={MIN_BOOK_LEVELS} max={MAX_BOOK_LEVELS} onChange={value => setPref("bookLevels", value)} />
+    </>
+  );
+  const grid = (
+    <div className={cx("ladder-grid books", focus && "books--focus")} style={{ ["--books-cols" as string]: Math.max(1, Math.min(4, traded.size * 2 + references)) }}>
+      {instruments.length === 0 ? <EmptyState icon="book" title="This strategy reports no markets" /> : null}
+      {instruments.map(instrument => (
+        <LadderCard key={instrument} instrument={instrument} levels={state.prefs.bookLevels} role={traded.has(instrument) ? "traded" : "reference"} />
+      ))}
+    </div>
+  );
+  if (design.flatBooks) {
+    return (
+      <section className="books-flat" aria-labelledby="books-title">
+        <header className="books-flat__head">
+          <h2 id="books-title">Books</h2>
+          <span className="muted">{subtitle}</span>
+          <span className="books-flat__actions">{stepper}</span>
+        </header>
+        {grid}
+      </section>
+    );
+  }
+  return (
+    <Card aria-labelledby="books-title">
+      <CardHeader id="books-title" title="Books" subtitle={subtitle} actions={<span className="books__actions">{stepper}</span>} />
+      {grid}
+    </Card>
+  );
+}
+
+function runStart(strategyId: string): number | null {
+  const first = state.history.get(strategyId)?.points?.[0];
+  return first ? Number(first.timestamp_ns) / 1e6 : null;
+}
+
+export function StrategyPage({ id }: { id: string }) {
+  useTopics("strategies", "alerts", "tick", "prefs", "history");
+  const strategy = state.strategies.get(id);
+  if (!strategy) {
+    return (
+      <div className="page">
+        <EmptyState
+          icon="strategy"
+          title={state.strategies.size ? `No strategy called ${f.strategyName(id)}` : "Waiting for strategies…"}
+          action={<Button onClick={() => navigate({ page: "overview" })}>Back to overview</Button>}
+        >
+          {state.strategies.size ? "It may have stopped publishing its status." : null}
+        </EmptyState>
+      </div>
+    );
+  }
+  const tab = state.prefs.strategyTab;
+  const tele = telemetry(strategy, now());
+  const start = runStart(id);
+  const unread = state.unreadErrors.get(id) ?? 0;
+  const tabs: TabItem<StrategyTab>[] = STRATEGY_TABS.map(item => ({
+    ...item,
+    badge: item.value === "log" && unread ? <Badge title={`${unread} unread errors`}>{unread}</Badge> : undefined,
+  }));
+  const prev = neighbour(id, -1);
+  const next = neighbour(id, 1);
+  const order = sortedStrategies(null);
+  const position = order.findIndex(s => s.strategy_id === id);
+  const goPrev = () => prev && navigate({ page: "strategy", id: prev });
+  const goNext = () => next && navigate({ page: "strategy", id: next });
+  // With the side panel open, risk and position live there; the strip keeps the rest.
+  const railOpen = design.rail && !state.prefs.railCollapsed;
+  const omit = design.flatBooks && railOpen ? ["drawdown", "position"] : [];
+
+  // With the side panel folded or off, alerts sit above the books instead.
+  // Always there, so the books never move when an alert fires or clears.
+  const alertsInline = !design.rail || state.prefs.railCollapsed;
+  return (
+    <div className="page page--strategy">
+      <PageHeader
+        eyebrow={<><a href="#/overview">Strategies</a><span className="subtle">/</span><span>{f.strategyName(id)}</span></>}
+        title={
+          <>
+            <SeverityDot severity={severityOf(id)} />
+            {f.strategyName(id)}
+            {design.pager && order.length > 1 ? (
+              <span className="pager">
+                <IconButton morph icon="chevronLeft" size="sm" variant="ghost" label="Previous strategy (K)" disabled={!prev || prev === id} onClick={goPrev} />
+                <span className="pager__count">{position + 1}/{order.length}</span>
+                <IconButton morph icon="chevronRight" size="sm" variant="ghost" label="Next strategy (J)" disabled={!next || next === id} onClick={goNext} />
+              </span>
+            ) : null}
+          </>
+        }
+        subtitle={
+          <>
+            <TelemetryLabel strategy={strategy} />
+            <ModeTag mode={strategy.mode} />
+            <span>Status {tele.ageMs == null ? "never received" : f.age(tele.ageMs)}</span>
+            {start ? <span>Running for {f.duration(now() - start)}</span> : null}
+          </>
+        }
+        actions={
+          <>
+            {design.pager ? null : (
+              <>
+                <IconButton morph icon="chevronUp" label="Previous strategy (K)" disabled={!prev || prev === id} onClick={goPrev} />
+                <IconButton morph icon="chevronDown" label="Next strategy (J)" disabled={!next || next === id} onClick={goNext} />
+              </>
+            )}
+            <Button variant={design.quietControls ? "ghost" : "primary"} icon="sliders" onClick={() => setPref("strategyTab", "controls")}>Controls</Button>
+          </>
+        }
+      />
+      {design.stats === "header" ? <StatsStrip strategy={strategy} omit={omit} /> : null}
+      <div className="strategy-layout">
+        <div className="strategy">
+          {alertsInline ? <AlertSlot strategyId={id} /> : null}
+          {design.priceChart ? <MarketChart strategy={strategy} /> : null}
+          <Books strategy={strategy} />
+          {design.stats === "card" || (design.stats === "rail" && (!design.rail || state.prefs.railCollapsed)) ? <StatsCard strategy={strategy} /> : null}
+          <section className="strategy__sections" aria-label="Strategy sections">
+            <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => setPref("strategyTab", value)} />
+            <div className="strategy__tab" role="tabpanel">
+              {tab === "performance" ? <PerformanceTab strategyId={id} /> : null}
+              {tab === "orders" ? <OrdersTab strategy={strategy} /> : null}
+              {tab === "log" ? <LogTab strategyId={id} /> : null}
+              {tab === "controls" ? <ControlsTab strategy={strategy} /> : null}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
