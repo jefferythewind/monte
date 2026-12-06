@@ -1,0 +1,225 @@
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { cx } from "./cx.ts";
+import { Button } from "./Button.tsx";
+import { Icon, type IconName } from "./Icon.tsx";
+import { Kbd } from "./Status.tsx";
+import "./Overlay.css";
+
+// ---------- Modal ----------
+
+export function Modal({ onClose, children, label, wide, className }: {
+  onClose: () => void;
+  children: ReactNode;
+  label: string;
+  wide?: boolean;
+  className?: string;
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const first = panel.current?.querySelector<HTMLElement>("[data-autofocus], input, button");
+    first?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      previous?.focus?.();
+    };
+  }, [onClose]);
+  return createPortal(
+    <div className="ds-scrim" onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div ref={panel} className={cx("ds-modal", wide && "ds-modal--wide", className)} role="dialog" aria-modal="true" aria-label={label}>
+        {children}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+// ---------- Confirmation ----------
+
+export interface ConfirmOptions {
+  title: string;
+  body: ReactNode;
+  confirmLabel: string;
+  danger?: boolean;
+}
+
+type ConfirmFn = (options: ConfirmOptions) => Promise<boolean>;
+const ConfirmContext = createContext<ConfirmFn>(async () => false);
+
+/** `const confirm = useConfirm(); if (await confirm({...})) ...` */
+export function useConfirm(): ConfirmFn {
+  return useContext(ConfirmContext);
+}
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [request, setRequest] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
+  const confirm = useCallback<ConfirmFn>(options => new Promise(resolve => setRequest({ ...options, resolve })), []);
+  const close = useCallback((ok: boolean) => {
+    setRequest(current => {
+      current?.resolve(ok);
+      return null;
+    });
+  }, []);
+  const cancel = useCallback(() => close(false), [close]);
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {request ? (
+        <Modal onClose={cancel} label={request.title}>
+          <div className="ds-modal__body">
+            <h2 className="ds-modal__title">{request.title}</h2>
+            <div className="ds-modal__text">{request.body}</div>
+          </div>
+          <div className="ds-modal__footer">
+            <Button variant="ghost" onClick={cancel} data-autofocus>Cancel</Button>
+            <Button variant={request.danger ? "danger" : "primary"} onClick={() => close(true)}>{request.confirmLabel}</Button>
+          </div>
+        </Modal>
+      ) : null}
+    </ConfirmContext.Provider>
+  );
+}
+
+// ---------- Toasts ----------
+
+export type ToastKind = "ok" | "error" | "info";
+type ToastFn = (message: string, kind?: ToastKind, ms?: number) => void;
+const ToastContext = createContext<ToastFn>(() => {});
+
+export function useToast(): ToastFn {
+  return useContext(ToastContext);
+}
+
+const TOAST_ICONS: Record<ToastKind, IconName> = { ok: "check", error: "critical", info: "info" };
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [toasts, setToasts] = useState<{ id: number; message: string; kind: ToastKind }[]>([]);
+  const nextId = useRef(0);
+  const toast = useCallback<ToastFn>((message, kind = "info", ms = 4000) => {
+    const id = (nextId.current += 1);
+    setToasts(list => list.concat({ id, message, kind }).slice(-4));
+    setTimeout(() => setToasts(list => list.filter(item => item.id !== id)), ms);
+  }, []);
+  return (
+    <ToastContext.Provider value={toast}>
+      {children}
+      {createPortal(
+        <div className="ds-toasts" aria-live="polite">
+          {toasts.map(item => (
+            <div key={item.id} className={cx("ds-toast", `ds-toast--${item.kind}`)} role={item.kind === "error" ? "alert" : "status"}>
+              <Icon name={TOAST_ICONS[item.kind]} size={16} />
+              {item.message}
+            </div>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </ToastContext.Provider>
+  );
+}
+
+// ---------- Command menu ----------
+
+export interface Command {
+  id: string;
+  group: string;
+  label: string;
+  hint?: string;
+  icon?: IconName;
+  keywords?: string;
+  run: () => void;
+}
+
+export function CommandMenu({ commands, onClose }: { commands: Command[]; onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const matches = useMemo(() => {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    return commands.filter(command => {
+      const text = `${command.label} ${command.group} ${command.keywords ?? ""}`.toLowerCase();
+      return words.every(word => text.includes(word));
+    });
+  }, [commands, query]);
+  useEffect(() => setActive(0), [query]);
+  useEffect(() => {
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: "nearest" });
+  }, [active]);
+
+  const run = (command: Command | undefined) => {
+    if (!command) return;
+    onClose();
+    command.run();
+  };
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActive(i => Math.min(matches.length - 1, i + 1));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive(i => Math.max(0, i - 1));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      run(matches[active]);
+    }
+  };
+
+  let lastGroup = "";
+  return (
+    <Modal onClose={onClose} label="Command menu" className="ds-command">
+      <div className="ds-command__input">
+        <Icon name="search" size={18} />
+        <input
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+          onKeyDown={onKeyDown}
+          placeholder="Search strategies, markets, actions…"
+          aria-label="Search commands"
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="command-list"
+          data-autofocus
+        />
+      </div>
+      <div className="ds-command__list" id="command-list" role="listbox" ref={list}>
+        {matches.length === 0 ? <div className="ds-command__empty">Nothing matches “{query}”</div> : null}
+        {matches.map((command, index) => {
+          const header = command.group !== lastGroup ? <div className="ds-command__group">{command.group}</div> : null;
+          lastGroup = command.group;
+          return (
+            <div key={command.id}>
+              {header}
+              <button
+                type="button"
+                role="option"
+                aria-selected={index === active}
+                className="ds-command__item"
+                onPointerMove={() => setActive(index)}
+                onClick={() => run(command)}
+              >
+                {command.icon ? <Icon name={command.icon} size={16} /> : null}
+                {command.label}
+                {command.hint ? <span className="ds-command__hint">{command.hint}</span> : null}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <div className="ds-command__footer">
+        <span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
+        <span><Kbd>↵</Kbd> open</span>
+        <span><Kbd>esc</Kbd> close</span>
+      </div>
+    </Modal>
+  );
+}

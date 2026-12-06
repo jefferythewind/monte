@@ -15,5 +15,9 @@ export {
 export { Popover, Select, useDismiss, type SelectOption } from "./Popover.tsx";
 export { DataTable, type Column } from "./DataTable.tsx";
 export { TimeChart, Legend, Sparkline, BarChart, type Series, type Band, type Point, type Bar, type Marker } from "./Chart.tsx";
+export {
+  Modal, ConfirmProvider, useConfirm, ToastProvider, useToast, CommandMenu,
+  type Command, type ConfirmOptions, type ToastKind,
+} from "./Overlay.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
 export { useArrivals, FeedList } from "./arrivals.tsx";
