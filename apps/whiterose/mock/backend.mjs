@@ -24,6 +24,10 @@ const UI_SRC = path.join(REPO, "crates/live_viewer/src");
 const BOOK_DEPTH = 50;
 const SSE_UPDATE_INTERVAL_MS = 200;
 const SSE_KEEPALIVE_MS = 15000;
+// A client that stops reading (a suspended tab, a dead socket) would make
+// every write pile up in memory; past this many unsent bytes it is dropped
+// and the browser reconnects to a fresh snapshot.
+const SSE_MAX_BUFFERED_BYTES = 2 * 1024 * 1024;
 const TRADE_FADE_MS = 3000;
 const HISTORY_SAMPLE_INTERVAL_NS = 5_000_000_000;
 const HISTORY_CAPACITY = 5000;
@@ -839,6 +843,14 @@ const sse = (event, value) => `event: ${event}\ndata: ${JSON.stringify(value)}\n
 
 const clients = new Set();
 
+function push(client, data) {
+  if (client.res.writableLength > SSE_MAX_BUFFERED_BYTES) {
+    client.res.destroy();
+    return;
+  }
+  client.res.write(data);
+}
+
 function changed(event) {
   version += 1;
   lastChange = event;
@@ -863,7 +875,7 @@ setInterval(() => {
   for (const [strategyId, lines] of pendingLog) {
     if (lines.length === 0) continue;
     const event = sse("strategy_log", { strategy_id: strategyId, lines });
-    for (const client of clients) client.res.write(event);
+    for (const client of clients) push(client, event);
   }
   pendingLog.clear();
 }, 1000);
@@ -873,10 +885,10 @@ setInterval(() => {
   for (const client of clients) {
     if (client.seen !== version) {
       client.seen = version;
-      client.res.write(sse(lastChange, snapshot()));
+      push(client, sse(lastChange, snapshot()));
       client.lastWrite = now;
     } else if (now - client.lastWrite >= SSE_KEEPALIVE_MS) {
-      client.res.write(": keepalive\n\n");
+      push(client, ": keepalive\n\n");
       client.lastWrite = now;
     }
   }
