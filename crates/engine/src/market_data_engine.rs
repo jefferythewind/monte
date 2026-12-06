@@ -1370,6 +1370,21 @@ impl MarketDataEngine {
             .collect()
     }
 
+    pub fn book_quantity_at(
+        &self,
+        instrument: &InstrumentId,
+        side: algo_mm_core::Side,
+        price: f64,
+    ) -> f64 {
+        self.feeds
+            .get(instrument)
+            .map(|feed| match side {
+                algo_mm_core::Side::Buy => feed.buy_book().quantity_at(price),
+                algo_mm_core::Side::Sell => feed.sell_book().quantity_at(price),
+            })
+            .unwrap_or(0.0)
+    }
+
     /// `aggregate_books` for only the named instruments. A side's levels are
     /// rebuilt whenever it changes, so building a deep book nobody reads costs
     /// more than the reads themselves.

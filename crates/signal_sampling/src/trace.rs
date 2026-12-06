@@ -287,7 +287,7 @@ impl HistoricalSignalTraceRun {
             cycles.clear();
             let timestamp_ns = update.timestamp();
             let update_in_range = timestamp_ns >= self.start_ns && timestamp_ns < self.end_ns;
-            let trace_update = trace_update(&update);
+            let trace_update = trace_update(&update, &self.market_data);
             self.market_data.on_update_into(update, &mut cycles);
             let notifications = trace_cycle_notifications(&cycles);
             if update_in_range {
@@ -477,11 +477,12 @@ impl EventLoopHandler for SignalTraceReplayHandler<'_> {
         Ok(())
     }
 }
-fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
+fn trace_update(update: &MarketDataUpdate, market_data: &MarketDataEngine) -> TraceUpdate {
     let book_update = update.as_book_update();
     let multi_level_book_update = update.as_multi_level_book_update();
     let order_update = update.as_order_book_update();
     let trade_update = update.as_trade_update();
+    let instrument = update.instrument();
     let update_type = if update.as_book_snapshot().is_some() {
         "book_snapshot"
     } else if multi_level_book_update.is_some() {
@@ -498,26 +499,38 @@ fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
         "other"
     };
 
+    let multi_level_updates = multi_level_book_update.map(|update| {
+        let mut prior_qty_in_batch: BTreeMap<(&'static str, u64), f64> = BTreeMap::new();
+        update
+            .updates
+            .iter()
+            .map(|item| {
+                let side = item.side.as_str();
+                let price_key = (side, item.price.to_bits());
+                let qty_before = prior_qty_in_batch
+                    .get(&price_key)
+                    .copied()
+                    .unwrap_or_else(|| market_data.book_quantity_at(instrument, item.side, item.price));
+                prior_qty_in_batch.insert(price_key, item.qty_after);
+                TraceBookLevelUpdate {
+                    side,
+                    price: item.price,
+                    qty_before,
+                    qty_after: item.qty_after,
+                    level: item.level,
+                }
+            })
+            .collect()
+    });
+
     TraceUpdate {
         update_type: update_type.to_owned(),
-        instrument: Some(update.instrument().to_string()),
+        instrument: Some(instrument.to_string()),
         source_event_type: Some(format!("{:?}", update.header.source_event_type)),
         packet_exchanges: None,
         packet_instruments: None,
         update_count: multi_level_book_update.map(|update| update.updates.len()),
-        updates: multi_level_book_update.map(|update| {
-            update
-                .updates
-                .iter()
-                .map(|item| TraceBookLevelUpdate {
-                    side: item.side.as_str(),
-                    price: item.price,
-                    qty_before: item.qty_before,
-                    qty_after: item.qty_after,
-                    level: item.level,
-                })
-                .collect()
-        }),
+        updates: multi_level_updates,
         side: book_update.map(|update| update.side.as_str()),
         price: book_update.map(|update| update.price),
         qty_before: book_update.map(|update| update.qty_before),
