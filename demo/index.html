@@ -14,8 +14,17 @@
   --muted: #697386;
   --bid: #2563eb;
   --ask: #b42318;
+  --valuation: #0f766e;
   --accent: #315c96;
   --accent-soft: #e8f0fb;
+  --signal-0: #315c96;
+  --signal-1: #b42318;
+  --signal-2: #0f766e;
+  --signal-3: #7c3aed;
+  --signal-4: #b45309;
+  --signal-5: #0e7490;
+  --signal-6: #be185d;
+  --signal-7: #4d7c0f;
   --action-submit: #7c3aed;
   --action-cancel: #b45309;
   --action-ioc-submit: #0e7490;
@@ -59,15 +68,24 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0f172a;
+  --bg: #0b1120;
   --panel: #111827;
   --line: #334155;
   --text: #e5e7eb;
-  --muted: #94a3b8;
+  --muted: #a3b1c6;
   --bid: #93c5fd;
   --ask: #fca5a5;
+  --valuation: #2dd4bf;
   --accent: #93c5fd;
   --accent-soft: #1e3a5f;
+  --signal-0: #60a5fa;
+  --signal-1: #f87171;
+  --signal-2: #2dd4bf;
+  --signal-3: #c4b5fd;
+  --signal-4: #fbbf24;
+  --signal-5: #67e8f9;
+  --signal-6: #f472b6;
+  --signal-7: #a3e635;
   --action-submit: #c4b5fd;
   --action-cancel: #fbbf24;
   --action-ioc-submit: #67e8f9;
@@ -85,22 +103,22 @@
   --event-fill-sell: #c084fc;
   --event-fill-sell-soft: rgba(192, 132, 252, 0.15);
   --button-bg: #172033;
-  --chart-bg: #0f172a;
+  --chart-bg: #0d1526;
   --changed-bg: #1e3a5f;
-  --grid: #64748b;
+  --grid: #334155;
   --nav-bg: #172033;
   --nav-line: #334155;
   --nav-shadow: rgba(0, 0, 0, 0.28);
-  --row-bg: #111827;
-  --soft-line: #243247;
+  --row-bg: #172033;
+  --soft-line: #1f2b3e;
   --signal-key-bg: #0f172a;
   --signal-key-line: #334155;
-  --selected-update-bg: #2f2a1a;
-  --selected-update-line: #a98b2e;
-  --selected-update-shadow: rgba(169, 139, 46, 0.16);
-  --updating-bg: #3b3112;
-  --updating-line: #a88722;
-  --updating-shadow: rgba(168, 135, 34, 0.24);
+  --selected-update-bg: #262115;
+  --selected-update-line: #ca8a04;
+  --selected-update-shadow: rgba(234, 179, 8, 0.16);
+  --updating-bg: #242013;
+  --updating-line: #ca8a04;
+  --updating-shadow: rgba(234, 179, 8, 0.22);
   --both-level-bg: rgba(251, 191, 36, 0.14);
   --both-level-line: #fbbf24;
   --both-level-text: #fcd34d;
@@ -1283,15 +1301,24 @@ const TIMELINE_DRAG_THRESHOLD_PX = 3;
 const TIMELINE_MIN_SPAN = 8;
 const TIMELINE_ZOOM_IN_FACTOR = 0.9;
 const TIMELINE_ZOOM_OUT_FACTOR = 1.12;
-const TIMELINE_BID_COLOR = "#2563eb";
-const TIMELINE_ASK_COLOR = "#b42318";
-const TIMELINE_VALUATION_COLOR = "#0f766e";
-const TIMELINE_ACTION_SUBMIT_COLOR = "#7c3aed";
-const TIMELINE_ACTION_CANCEL_COLOR = "#b45309";
-const TIMELINE_ACTION_IOC_SUBMIT_COLOR = "#0e7490";
-const TIMELINE_FILL_COLOR = "#9333ea";
-const TIMELINE_BUY_FILL_COLOR = "#16a34a";
-const signalPalette = ["#315c96", "#b42318", "#0f766e", "#7c3aed", "#b45309", "#0e7490", "#be185d", "#4d7c0f"];
+const TIMELINE_BID_COLOR = "var(--bid)";
+const TIMELINE_ASK_COLOR = "var(--ask)";
+const TIMELINE_VALUATION_COLOR = "var(--valuation)";
+const TIMELINE_ACTION_SUBMIT_COLOR = "var(--action-submit)";
+const TIMELINE_ACTION_CANCEL_COLOR = "var(--action-cancel)";
+const TIMELINE_ACTION_IOC_SUBMIT_COLOR = "var(--action-ioc-submit)";
+const TIMELINE_FILL_COLOR = "var(--fill)";
+const TIMELINE_BUY_FILL_COLOR = "var(--event-fill-buy)";
+const signalPalette = [
+  "var(--signal-0)",
+  "var(--signal-1)",
+  "var(--signal-2)",
+  "var(--signal-3)",
+  "var(--signal-4)",
+  "var(--signal-5)",
+  "var(--signal-6)",
+  "var(--signal-7)",
+];
 
 const $ = (id) => document.getElementById(id);
 
