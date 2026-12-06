@@ -21,3 +21,4 @@ export {
 } from "./Overlay.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
 export { useArrivals, FeedList } from "./arrivals.tsx";
+export { PageHeader, SectionLabel, Stack } from "./Page.tsx";
