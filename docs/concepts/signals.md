@@ -3,9 +3,10 @@
 - **A Signal is a value computed from market data or from other Signals,**
   updated as packets arrive. Signal sampling, simulation, and live trading run
   the same Signals, so what you fit on is what you trade on.
-- **You compose Signals in Python** from library types such as `Midpoint`,
-  `PriceForSize`, `LinearCombination`, and `Expression`; Rust runs them.
-  Write a new Rust Signal only for complex stateful behavior.
+- **You can compose Signals in Python** from library types such as `Midpoint`,
+  `PriceForSize`, `LinearCombination`, and `Expression`, or write a new Signal
+  in Rust; Rust runs both. Composition is usually cleaner when existing
+  building blocks express the idea.
 - **Every Signal has a value and a validity flag.** Invalid means "do not
   use": an Actor whose valuation is invalid places no orders, and signal
   sampling writes a blank cell. Check `is_valid`, never the number.

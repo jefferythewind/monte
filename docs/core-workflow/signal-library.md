@@ -1,8 +1,8 @@
 # Signal Library
 
-- **Compose library Signals before writing a new one.** Most strategy
-  features should be compositions of simple Signals rather than one large
-  custom Signal.
+- **Compose building blocks when they fit, or write a Rust Signal when
+  needed.** Both workflows are first-class; composing simple library Signals is
+  usually cleaner when existing pieces express the idea.
 - **Validity is an output, not a cleaning step.** Actors, PnL mark signals,
   signal sampling, and strategy simulation all see it.
   `Cond(condition, signal, Invalid())` makes a Signal disappear outside a
@@ -15,8 +15,9 @@
   far-away order can dominate `PriceForNotional` or `PriceForSize`. The fit
   signals and signal families default to 25 bps, so their feature names carry
   `_d25`; deep walks may need a wider limit.
-- **Add a Python `FitSignal` for a recurring recipe; a Rust Signal only when
-  composition would hide state or needs custom callback timing.**
+- **Add a Python `FitSignal` for a recurring recipe, or a new Rust Signal**
+  when custom state, callback timing, or logic is cleaner than a large
+  composition.
 
 Catalog: [Signal Types](../reference/signal-types.md). Validity and impulses:
 [Signals](../concepts/signals.md). Implementing one:

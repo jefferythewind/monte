@@ -115,10 +115,11 @@ next to the requested outputs, and runs the `strategy_simulation` binary from
 - Which of the action, response, fill, and state CSVs to write, and where;
   a run writes only the ones it names (see [Outputs](#outputs)).
 
-The example below replays the checked-in `KURU2.MONUSDC` fixture window, which
-holds no reference feed, so its valuation is the traded instrument's own
-midpoint. A real strategy prices off other venues, as the config example
-above does.
+The example below replays the checked-in `KURU2.MONUSDC` fixture window using
+the traded instrument's own midpoint as a minimal valuation. In practice, a
+strategy's valuation can use signals from the traded instrument itself (such as
+book imbalance or trade flow), reference venues (as in the config example
+above), or both.
 
 ```python
 import csv
