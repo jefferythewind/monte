@@ -10,7 +10,7 @@ Signals, simulation, and live execution. Python builds deterministic JSON
 configs, launches the Rust binaries, fits models, and analyzes post-trade
 results.
 
-![LiveViewer showing real-time strategy telemetry, active quotes, and multi-venue order-book ladders across KURU2, Coinbase, Binance, and Hyperliquid](assets/live-viewer.png)
+![LiveViewer showing ladder-aligned live price charts, resting order lifetimes, fill arrows, and multi-venue order-book ladders across Hyperliquid, Lighter, KURU2, Binance, Bybit, Coinbase, and OKX](assets/live-viewer.jpg)
 
 ## Pick Your Path
 
