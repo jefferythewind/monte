@@ -14,3 +14,4 @@ export {
 } from "./Controls.tsx";
 export { Popover, Select, useDismiss, type SelectOption } from "./Popover.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
+export { useArrivals, FeedList } from "./arrivals.tsx";
