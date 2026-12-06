@@ -63,12 +63,13 @@ fitted_nnls                6.46     ...
 | `End Pos` | Ending inventory in **base units** (MON). Positive = long, negative = short, `0` = flat. |
 | `Submits` / `Cancels` | Total order placements and cancellations sent to the simulated exchange. |
 
-**Why did `fitted_nnls` beat `baseline_midpoint`?** `KURU2` is an on-chain order
-book whose prices lag faster centralized exchanges (`Coinbase`, `Binance`,
-`Bybit`). Quoting around `KURU2`'s own midpoint leaves stale bids/asks sitting
-on the book right as the price moves — so faster traders pick them off (adverse
-selection). The fitted valuation combines the faster CEX order books to predict
-where `KURU2` is heading 2 seconds ahead, repricing quotes before they get hit.
+**Why did `fitted_nnls` beat `baseline_midpoint`?** Quoting around a single
+venue's local midpoint ignores price discovery happening across the broader
+market (`Coinbase`, `Binance`, `Bybit`). When broader market prices shift, a
+local-midpoint quote stays stale and gets picked off (adverse selection). The
+fitted valuation combines multi-venue order-book signals to predict where
+`KURU2.MONUSDC` is heading 2 seconds ahead, repricing quotes before they get
+hit.
 
 ### Try a 2-minute tweak
 

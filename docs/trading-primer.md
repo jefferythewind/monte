@@ -94,14 +94,14 @@ around what it thinks the asset is truly worth (**fair value**):
 
 Why isn't market making trivially profitable? **Adverse selection.**
 
-Suppose MON is trading at `$1.0000` on a slower on-chain venue (`KURU2`), while
-suddenly jumping to `$1.0020` on fast centralized venues (`Binance`, `Coinbase`).
-If your bot is still quoting an ask at `$1.0005`, faster traders will instantly
-buy from your stale `$1.0005` ask and immediately be up `$0.0015` — meaning
-**you just lost `$0.0015`**.
+Suppose MON is trading at `$1.0000` on the venue you are quoting, while price
+discovery across deeper reference venues (`Binance`, `Coinbase`) moves to
+`$1.0020`. If your bot is still quoting an ask at `$1.0005`, informed traders
+will instantly buy from your stale `$1.0005` ask and immediately be up `$0.0015`
+— meaning **you just lost `$0.0015`**.
 
 That is why this framework builds a **valuation Signal** (a fair-value model)
-from fast reference venues:
+from multiple reference venues:
 - By watching cross-venue prices, depth, and trades, your valuation predicts
   where the target market is about to move.
 - You cancel or reprice stale quotes *before* getting picked off, and you price
