@@ -1,5 +1,15 @@
 # Perpl
 
+- **Bounded backfills seed from an on-chain book walk** at `START_BLOCK - 1`,
+  so independent block ranges can run in parallel with no prior archive.
+- **Align backfill ranges to 15-minute windows** (first block to last block of
+  each window) so segments join without gaps.
+- **RPC needs archive state and logs:** historical `eth_call` by block number
+  and `eth_getLogs`.
+- **Repairs must never publish to live NATS or the spool:** set
+  `MARKET_DATA_SEGMENT_SPOOL=none` and unset `MARKET_DATA_NATS_URL`,
+  `NATS_URL`, and `NATS_ADDR` before running a repair.
+
 How Perpl backfills run in parallel from an on-chain book walk, and how to
 repair recorded Perpl history. Read [Data Backfill](README.md) first for the
 shared backfill flow.
@@ -157,20 +167,22 @@ How closing orders are handled:
 
 To repair that history:
 
+> **Warning:** Before running any repair, set `MARKET_DATA_SEGMENT_SPOOL=none`
+> and unset `MARKET_DATA_NATS_URL`, `NATS_URL`, and `NATS_ADDR` so the repair
+> never publishes historical events to the live NATS stream or registers
+> unverified files.
+
 1. Run the corrected recorder in a separate root with a separate checkpoint.
    Replay from the first contract logs, or from a verified clean checkpoint.
    Use `WRITE_START_NS` to omit output before the required date, while keeping
    the earlier events for book initialization.
-2. Set `MARKET_DATA_SEGMENT_SPOOL=none`, and unset `MARKET_DATA_NATS_URL`,
-   `NATS_URL`, and `NATS_ADDR` for the repair. Do not publish the test run as
-   live data.
-3. Compare the closing fills, trade quantities, book snapshots, and replay
+2. Compare the closing fills, trade quantities, book snapshots, and replay
    output. Use `tests.test_perpl_position_closed_signal_sampling` for the
    known regression cases.
-4. Back up the old files. Replace affected event and snapshot segments
+3. Back up the old files. Replace affected event and snapshot segments
    together. Remove superseded segment references and update object storage
    and Postgres metadata to match the replacement files.
-5. Bring the repaired checkpoint up to the live recording boundary, then
+4. Bring the repaired checkpoint up to the live recording boundary, then
    switch the recorder to that state. Do not restart from the old,
    contaminated state.
 6. Recompute hourly statistics from the repaired files. Check spread values

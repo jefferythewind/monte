@@ -8,7 +8,7 @@ def _viewer_html(title: str) -> str:
     title_html = html.escape(title)
     order_book_js = _asset_text("order_book.js")
     return f"""<!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -23,8 +23,17 @@ def _viewer_html(title: str) -> str:
   --muted: #697386;
   --bid: #2563eb;
   --ask: #b42318;
+  --valuation: #0f766e;
   --accent: #315c96;
   --accent-soft: #e8f0fb;
+  --signal-0: #315c96;
+  --signal-1: #b42318;
+  --signal-2: #0f766e;
+  --signal-3: #7c3aed;
+  --signal-4: #b45309;
+  --signal-5: #0e7490;
+  --signal-6: #be185d;
+  --signal-7: #4d7c0f;
   --action-submit: #7c3aed;
   --action-cancel: #b45309;
   --action-ioc-submit: #0e7490;
@@ -61,22 +70,31 @@ def _viewer_html(title: str) -> str:
   --both-level-bg: #fff7ed;
   --both-level-line: #f59e0b;
   --both-level-text: #92400e;
-  --book-header-height: 28px;
-  --book-level-height: 24px;
+  --book-header-height: 24px;
+  --book-level-height: 20px;
   --book-visible-levels: 30;
-  --book-viewport-height: 748px;
+  --book-viewport-height: 624px;
 }}
 :root[data-theme="dark"] {{
   color-scheme: dark;
-  --bg: #0f172a;
+  --bg: #0b1120;
   --panel: #111827;
   --line: #334155;
   --text: #e5e7eb;
-  --muted: #94a3b8;
+  --muted: #a3b1c6;
   --bid: #93c5fd;
   --ask: #fca5a5;
+  --valuation: #2dd4bf;
   --accent: #93c5fd;
   --accent-soft: #1e3a5f;
+  --signal-0: #60a5fa;
+  --signal-1: #f87171;
+  --signal-2: #2dd4bf;
+  --signal-3: #c4b5fd;
+  --signal-4: #fbbf24;
+  --signal-5: #67e8f9;
+  --signal-6: #f472b6;
+  --signal-7: #a3e635;
   --action-submit: #c4b5fd;
   --action-cancel: #fbbf24;
   --action-ioc-submit: #67e8f9;
@@ -94,22 +112,22 @@ def _viewer_html(title: str) -> str:
   --event-fill-sell: #c084fc;
   --event-fill-sell-soft: rgba(192, 132, 252, 0.15);
   --button-bg: #172033;
-  --chart-bg: #0f172a;
+  --chart-bg: #0d1526;
   --changed-bg: #1e3a5f;
-  --grid: #64748b;
+  --grid: #334155;
   --nav-bg: #172033;
   --nav-line: #334155;
   --nav-shadow: rgba(0, 0, 0, 0.28);
-  --row-bg: #111827;
-  --soft-line: #243247;
+  --row-bg: #172033;
+  --soft-line: #1f2b3e;
   --signal-key-bg: #0f172a;
   --signal-key-line: #334155;
-  --selected-update-bg: #2f2a1a;
-  --selected-update-line: #a98b2e;
-  --selected-update-shadow: rgba(169, 139, 46, 0.16);
-  --updating-bg: #3b3112;
-  --updating-line: #a88722;
-  --updating-shadow: rgba(168, 135, 34, 0.24);
+  --selected-update-bg: #262115;
+  --selected-update-line: #ca8a04;
+  --selected-update-shadow: rgba(234, 179, 8, 0.16);
+  --updating-bg: #242013;
+  --updating-line: #ca8a04;
+  --updating-shadow: rgba(234, 179, 8, 0.22);
   --both-level-bg: rgba(251, 191, 36, 0.14);
   --both-level-line: #fbbf24;
   --both-level-text: #fcd34d;
@@ -130,61 +148,121 @@ header {{
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   position: sticky;
   top: 0;
   z-index: 2;
 }}
+.header-left {{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}}
 button {{
-  width: 34px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--line);
   background: var(--button-bg);
   color: var(--text);
   border-radius: 6px;
-  font-size: 16px;
+  font-size: 14px;
   cursor: pointer;
 }}
 button:hover {{ border-color: var(--accent); background: var(--accent-soft); }}
 button:disabled {{ opacity: 0.35; cursor: default; }}
-.toolbar {{
-  display: grid;
-  grid-template-columns: auto auto auto;
-  align-items: center;
-  gap: 10px;
-}}
+button:disabled:hover {{ border-color: var(--line); background: var(--button-bg); }}
 .packet-navigator {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}}
+.nav-group {{
+  display: inline-flex;
+  align-items: stretch;
   background: var(--nav-bg);
   border: 1px solid var(--nav-line);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px var(--nav-shadow);
-  padding: 8px 10px;
+  border-radius: 6px;
+  overflow: hidden;
+  height: 28px;
 }}
-.packet-navigator button {{
-  border-color: var(--grid);
-  font-size: 20px;
-  font-weight: 750;
-  height: 38px;
-  width: 46px;
+.nav-divider {{
+  width: 1px;
+  height: 16px;
+  background: var(--line);
 }}
-.packet-navigator .update-step {{
-  font-size: 18px;
-  height: 30px;
-  width: 38px;
+.nav-btn {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0;
+  transition: background 100ms ease, color 100ms ease;
 }}
-.nav-stack {{
-  display: grid;
-  gap: 4px;
+.nav-btn:first-child {{
+  border-right: 1px solid var(--nav-line);
+}}
+.nav-btn:last-child {{
+  border-left: 1px solid var(--nav-line);
+}}
+.nav-btn:hover:not(:disabled) {{
+  background: var(--accent-soft);
+  color: var(--accent);
+}}
+.nav-btn:disabled {{
+  opacity: 0.3;
+  cursor: default;
+}}
+.nav-btn:disabled:hover {{
+  background: transparent;
+  color: var(--text);
+}}
+.nav-readout {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text);
+}}
+.nav-label {{
+  color: var(--muted);
+  font-weight: 500;
+}}
+.nav-count {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 650;
+}}
+.nav-loading {{
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}}
+.nav-update-readout {{
+  min-width: 68px;
 }}
 .status {{ color: var(--muted); white-space: nowrap; }}
 .header-actions {{
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   justify-content: flex-end;
+  flex: 0 0 auto;
 }}
 .theme-toggle {{
   align-items: center;
@@ -194,11 +272,11 @@ button:disabled {{ opacity: 0.35; cursor: default; }}
   color: var(--muted);
   display: inline-flex;
   cursor: pointer;
-  height: 30px;
+  height: 28px;
   justify-content: center;
   padding: 0;
   position: relative;
-  width: 34px;
+  width: 28px;
 }}
 .theme-toggle:hover {{ border-color: var(--accent); background: var(--accent-soft); }}
 .theme-toggle input {{
@@ -212,28 +290,27 @@ button:disabled {{ opacity: 0.35; cursor: default; }}
   background: var(--muted);
   border-radius: 999px;
   display: inline-block;
-  height: 14px;
+  height: 13px;
   position: relative;
-  width: 14px;
+  width: 13px;
 }}
 .moon-icon::after {{
   background: var(--nav-bg);
   border-radius: 999px;
   content: "";
-  height: 13px;
+  height: 12px;
   left: 5px;
   position: absolute;
   top: -1px;
-  width: 13px;
+  width: 12px;
 }}
 .theme-toggle input:checked + .moon-icon {{ background: var(--accent); }}
 .theme-toggle input:focus-visible + .moon-icon {{ outline: 2px solid var(--accent); outline-offset: 3px; }}
 .frame-meta {{
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
-  margin-top: 6px;
 }}
 .frame-timestamp {{
   background: var(--signal-key-bg);
@@ -242,22 +319,22 @@ button:disabled {{ opacity: 0.35; cursor: default; }}
   color: var(--text);
   display: inline-flex;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 650;
-  line-height: 1.25;
+  line-height: 1.2;
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding: 5px 8px;
-  white-space: normal;
+  padding: 4px 8px;
+  white-space: nowrap;
 }}
 main {{
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(320px, max-content) minmax(520px, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(260px, max-content) minmax(460px, 1fr);
+  gap: 8px;
   min-height: 0;
   overflow: hidden;
-  padding: 12px;
+  padding: 8px;
   align-items: stretch;
 }}
 section {{
@@ -270,42 +347,64 @@ section[hidden] {{ display: none; }}
 .order-book-layout {{
   display: grid;
   grid-template-columns: max-content max-content;
-  gap: 12px;
-  align-items: flex-start;
+  gap: 8px;
+  align-items: stretch;
   justify-content: start;
   min-height: 0;
+  height: 100%;
   overflow: auto;
   width: max-content;
-  max-width: min(64vw, calc(100vw - 24px));
-  padding-bottom: 2px;
+  max-width: min(58vw, calc(100vw - 16px));
 }}
 .order-book-group {{
-  display: grid;
-  gap: 7px;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }}
 .book-group-body {{
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }}
 .traded-book-group .book-group-body {{
+  flex: 1 1 auto;
+  min-height: 0;
   grid-auto-columns: max-content;
   grid-auto-flow: column;
+  align-items: stretch;
+}}
+.traded-book-group .order-book-panel {{
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: 100%;
+}}
+.traded-book-group .order-book-panel .book-scroll {{
+  flex: 1 1 auto;
+  height: auto;
+  max-height: none;
+  min-height: 0;
 }}
 .reference-book-group .book-group-body {{
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-auto-columns: max-content;
   grid-auto-flow: column;
   grid-template-rows: repeat(var(--reference-book-row-count, 1), max-content);
-  max-height: calc(100vh - 154px);
+  align-content: start;
+  max-height: 100%;
   width: max-content;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 16px);
   overflow: auto;
 }}
 .reference-book-group .order-book-panel {{
-  display: block;
+  display: flex;
+  flex-direction: column;
   margin: 0;
+}}
+.reference-book-group .order-book-panel .book-scroll {{
+  height: auto;
+  max-height: var(--book-viewport-height);
 }}
 .book-group-body.aligned-books .book-scroll.shared-scroll-follower {{
   overflow: hidden;
@@ -315,7 +414,7 @@ section[hidden] {{ display: none; }}
   display: none;
 }}
 .order-book-panel {{
-  width: calc(var(--book-panel-width, 40ch) + 46px);
+  width: calc(var(--book-panel-width, 32ch) + 24px);
   overflow: hidden;
   transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }}
@@ -325,7 +424,7 @@ section[hidden] {{ display: none; }}
   box-shadow: 0 0 0 2px var(--updating-shadow) inset;
 }}
 .order-book-panel.updating th {{ background: var(--updating-bg); }}
-.book-instrument {{ overflow-wrap: anywhere; }}
+.book-instrument {{ white-space: nowrap; }}
 .strategy-position {{
   background: var(--signal-key-bg);
   border: 1px solid var(--signal-key-line);
@@ -343,18 +442,19 @@ section[hidden] {{ display: none; }}
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px 10px;
+  gap: 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--line);
+  font-size: 12px;
   font-weight: 650;
 }}
 .collapse-toggle {{
   border-radius: 4px;
   pointer-events: none;
-  font-size: 13px;
-  height: 22px;
+  font-size: 12px;
+  height: 20px;
   line-height: 1;
-  width: 24px;
+  width: 20px;
 }}
 .collapsible-panel > .section-title {{
   cursor: pointer;
@@ -365,15 +465,11 @@ section[hidden] {{ display: none; }}
 .collapsible-panel.collapsed .section-title {{
   border-bottom: 0;
 }}
-.content {{ padding: 10px; }}
+.content {{ padding: 8px; }}
 .label {{ color: var(--muted); font-size: 11px; }}
 .value {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }}
 .progress {{
-  display: grid;
-  gap: 1px;
-  color: var(--text);
-  font-weight: 650;
-  min-width: 148px;
+  min-width: 118px;
   text-align: center;
 }}
 .book-controls {{
@@ -384,12 +480,13 @@ section[hidden] {{ display: none; }}
   font-size: 12px;
   font-weight: 500;
 }}
-.global-book-controls {{ margin-top: 4px; }}
+.global-book-controls {{ margin-top: 0; }}
 .toggle {{
   display: inline-flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  cursor: pointer;
 }}
 .toggle input {{
   margin: 0;
@@ -398,13 +495,13 @@ section[hidden] {{ display: none; }}
   height: var(--book-viewport-height);
   max-height: var(--book-viewport-height);
   overflow: auto;
-  padding: 0 10px 10px;
+  padding: 0 6px 6px;
   position: relative;
 }}
 .book-marker-layer {{
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 6px;
+  right: 6px;
   top: 0;
   pointer-events: none;
   z-index: 2;
@@ -452,22 +549,24 @@ table {{
 th, td {{
   border-bottom: 1px solid var(--soft-line);
   height: var(--book-level-height);
-  line-height: 16px;
-  padding: 3px 4px;
+  line-height: 15px;
+  padding: 2px 4px;
+  font-size: 12px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }}
 td {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }}
 .orders-cell {{
-  min-width: var(--book-order-width, 10ch);
+  min-width: var(--book-order-width, 14ch);
   text-align: center;
   vertical-align: middle;
+  white-space: normal;
 }}
 .order-entry {{
   align-items: center;
   display: inline-flex;
-  gap: 3px;
+  gap: 2px;
 }}
 .order-stack {{
   align-items: center;
@@ -480,50 +579,50 @@ td {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }}
 .order-size-box,
 .order-fill-box {{
   border: 1px solid var(--order-color);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--order-color);
   display: inline-block;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  line-height: 1.15;
-  min-width: 32px;
-  padding: 1px 4px;
+  line-height: 1.1;
+  min-width: 24px;
+  padding: 1px 3px;
   text-align: center;
 }}
 .order-id-box {{
   background: color-mix(in srgb, var(--order-color) 6%, transparent);
-  font-size: 9px;
-  min-width: 18px;
-  padding-inline: 3px;
+  font-size: 8.5px;
+  min-width: 15px;
+  padding-inline: 2px;
 }}
 .order-cancel-box {{
   background: color-mix(in srgb, var(--order-color) 8%, transparent);
-  min-width: 16px;
-  padding-inline: 3px;
+  min-width: 14px;
+  padding-inline: 2px;
 }}
 .order-submit-box {{
-  background: color-mix(in srgb, var(--order-color) 8%, transparent);
-  min-width: 16px;
-  opacity: 0.5;
-  padding-inline: 3px;
+  background: color-mix(in srgb, var(--order-color) 10%, transparent);
+  min-width: 14px;
+  opacity: 0.65;
+  padding-inline: 2px;
 }}
 .order-fill-box {{
-  background: color-mix(in srgb, var(--order-color) 12%, transparent);
+  background: color-mix(in srgb, var(--order-color) 14%, transparent);
 }}
 .order-entry.pending-submit .order-id-box,
 .order-entry.pending-submit .order-submit-box,
 .order-entry.pending-submit .order-size-box,
 .order-entry.pending-submit .order-fill-box {{
-  opacity: 0.5;
+  opacity: 0.62;
 }}
 .order-entry.pending-cancel .order-id-box,
 .order-entry.pending-cancel .order-submit-box,
 .order-entry.pending-cancel .order-size-box,
 .order-entry.pending-cancel .order-fill-box {{
-  opacity: 0.35;
+  opacity: 0.5;
 }}
 .order-entry.pending-cancel .order-cancel-box {{
-  opacity: 0.75;
+  opacity: 0.85;
 }}
 .quantity-value {{
   display: inline-grid;
@@ -585,20 +684,21 @@ th {{
 }}
 .update-grid {{
   display: grid;
-  grid-template-columns: minmax(130px, 0.34fr) minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 6px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }}
 .update-key,
 .update-value {{
   border-bottom: 1px solid var(--soft-line);
-  padding: 5px 6px;
+  padding: 2px 4px;
   text-align: left;
   overflow-wrap: anywhere;
 }}
-.update-key {{ color: var(--muted); }}
+.update-key {{ color: var(--muted); white-space: nowrap; }}
 .market-update-list {{
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }}
 .market-update-row {{
   background: var(--row-bg);
@@ -608,9 +708,9 @@ th {{
   cursor: pointer;
   display: grid;
   font-size: 11px;
-  gap: 4px;
+  gap: 3px;
   height: auto;
-  padding: 6px;
+  padding: 5px 6px;
   text-align: left;
   width: 100%;
 }}
@@ -648,6 +748,59 @@ th {{
 .market-update-empty {{
   color: var(--muted);
   padding: 8px 0;
+}}
+.multi-level-updates {{
+  margin-top: 4px;
+  border-top: 1px solid var(--soft-line);
+  padding-top: 4px;
+  display: grid;
+  gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}}
+.multi-level-row {{
+  display: grid;
+  grid-template-columns: 28px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 1px 2px;
+  border-radius: 3px;
+}}
+.multi-level-side {{
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 9.5px;
+}}
+.multi-level-side.bid {{ color: var(--bid); }}
+.multi-level-side.ask {{ color: var(--ask); }}
+.multi-level-price {{
+  color: var(--text);
+  text-align: right;
+}}
+.multi-level-qty {{
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.multi-level-qty-after {{
+  color: var(--text);
+  font-weight: 600;
+}}
+.multi-level-toggle {{
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 2px 0;
+  text-align: left;
+  user-select: none;
+}}
+.multi-level-toggle:hover {{
+  text-decoration: underline;
 }}
 .signals {{
   display: grid;
@@ -695,7 +848,7 @@ th {{
   border-radius: 6px;
   cursor: crosshair;
   display: block;
-  height: 238px;
+  height: 196px;
   touch-action: none;
   width: 100%;
 }}
@@ -874,6 +1027,22 @@ th {{
   text-overflow: ellipsis;
   white-space: nowrap;
 }}
+.signal-value-wrap {{
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  justify-content: flex-end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}}
+.signal-delta {{
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}}
+.signal-delta.up {{ color: var(--event-fill-buy); }}
+.signal-delta.down {{ color: var(--event-ask); }}
 .signal-note {{
   align-items: center;
   color: var(--muted);
@@ -892,26 +1061,25 @@ th {{
 }}
 .everything-pane {{
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
 }}
 .everything-else-1 {{
   display: grid;
-  gap: 12px;
-  grid-template-columns: minmax(260px, 1fr) minmax(380px, 2fr);
+  gap: 8px;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(360px, 2.15fr);
   min-height: 0;
   min-width: 0;
 }}
 .everything-else-2 {{
-  display: grid;
-  gap: 12px;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   min-height: 0;
   min-width: 0;
-  overflow-y: auto;
-  padding-right: 2px;
+  overflow: hidden;
 }}
 .timeline-panel,
 .update-panel,
@@ -919,32 +1087,82 @@ th {{
 .signals-panel {{
   min-height: 0;
 }}
-.update-panel {{
+.update-panel,
+.actions-panel,
+.signals-panel {{
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }}
-.update-panel > .content {{
+.actions-panel {{
+  flex: 0 0 auto;
+  height: var(--actions-panel-height, 124px);
+}}
+.actions-panel.collapsed {{
+  height: auto;
+}}
+.actions-panel[hidden] {{
+  display: none;
+}}
+.signals-panel {{
+  flex: 1 1 auto;
+}}
+.update-panel > .content,
+.actions-panel > .content,
+.signals-panel > .content {{
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
 }}
-.signals-panel .content {{
-  min-height: 76px;
+.actions-resize-handle {{
+  flex: 0 0 8px;
+  height: 8px;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+  touch-action: none;
+}}
+.actions-resize-handle[hidden] {{
+  display: none;
+}}
+.actions-resize-handle::after {{
+  content: "";
+  width: 36px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--line);
+  transition: background 120ms ease, width 120ms ease;
+}}
+.actions-resize-handle:hover::after,
+.actions-resize-handle.dragging::after {{
+  background: var(--accent);
+  width: 52px;
+}}
+.actions-panel.collapsed + .actions-resize-handle {{
+  cursor: default;
+  pointer-events: none;
+}}
+.actions-panel.collapsed + .actions-resize-handle::after {{
+  opacity: 0;
 }}
 .section-heading {{
   align-items: center;
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }}
 .section-meta {{
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }}
 .pill {{
   border: 1px solid var(--line);
@@ -954,16 +1172,28 @@ th {{
   font-size: 11px;
 }}
 .page-footer {{
+  background: var(--panel);
+  border-top: 1px solid var(--line);
   color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex: 0 0 auto;
-  font-size: 12px;
-  padding: 0 24px 18px;
-  text-align: center;
+  font-size: 11px;
+  padding: 4px 12px;
+}}
+.keyboard-hint {{
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }}
 .run-range {{
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }}
 pre {{
   margin: 0;
@@ -989,7 +1219,7 @@ pre {{
 </head>
 <body>
 <header>
-  <div>
+  <div class="header-left">
     <div class="status frame-meta"><span class="frame-timestamp" id="frame-title"></span><span class="pill" id="frame-kind"></span></div>
     <div class="book-controls global-book-controls">
       <label class="toggle"><input id="hide-empty-levels" type="checkbox" checked>Compact view</label>
@@ -997,19 +1227,19 @@ pre {{
   </div>
   <div class="header-actions">
     <div class="packet-navigator" aria-label="Packet navigation">
-      <div class="toolbar">
-        <div class="nav-stack">
-          <button class="packet-jump" id="prev-eop" title="Previous packet">&laquo;</button>
-          <button class="update-step" id="prev-update" title="Previous MarketUpdate in packet">&uarr;</button>
-        </div>
-        <span class="status progress" id="position"></span>
-        <div class="nav-stack">
-          <button class="packet-jump" id="next-eop" title="Next packet">&raquo;</button>
-          <button class="update-step" id="next-update" title="Next MarketUpdate in packet">&darr;</button>
-        </div>
+      <div class="nav-group">
+        <button class="nav-btn packet-jump" id="prev-eop" title="Previous packet (&larr;)">&#8249;</button>
+        <span class="status nav-readout progress" id="position"></span>
+        <button class="nav-btn packet-jump" id="next-eop" title="Next packet (&rarr;)">&#8250;</button>
+      </div>
+      <div class="nav-divider" aria-hidden="true"></div>
+      <div class="nav-group nav-group-update">
+        <button class="nav-btn update-step" id="prev-update" title="Previous MarketUpdate in packet (&uarr;)">&uarr;</button>
+        <span class="status nav-readout nav-update-readout" id="update-position"></span>
+        <button class="nav-btn update-step" id="next-update" title="Next MarketUpdate in packet (&darr;)">&darr;</button>
       </div>
     </div>
-    <label class="theme-toggle" title="Toggle dark mode"><input id="dark-mode-toggle" type="checkbox" aria-label="Toggle dark mode"><span class="moon-icon" aria-hidden="true"></span></label>
+    <label class="theme-toggle" title="Toggle dark mode"><input id="dark-mode-toggle" type="checkbox" checked aria-label="Toggle dark mode"><span class="moon-icon" aria-hidden="true"></span></label>
   </div>
 </header>
 <main>
@@ -1029,11 +1259,12 @@ pre {{
           <div class="section-title" onclick="togglePanel('actions')"><span>Simulation Events</span><button class="collapse-toggle" type="button" aria-expanded="true" title="Collapse Actions">-</button></div>
           <div class="content"><div id="actions"></div></div>
         </section>
+        <div class="actions-resize-handle" id="actions-resize-handle" role="separator" aria-orientation="horizontal" title="Drag to resize Simulation Events" hidden></div>
         <section class="signals-panel collapsible-panel" data-panel="signals">
           <div class="section-title" onclick="togglePanel('signals')"><span>Signals</span><button class="collapse-toggle" type="button" aria-expanded="true" title="Collapse Signals">-</button></div>
           <div class="content">
             <div class="signals" id="signals"></div>
-            <div class="signal-note"><span class="changed-swatch"></span>Blue signal rows changed on this packet.</div>
+            <div class="signal-note"><span class="changed-swatch"></span><span id="signal-note-text">Blue signal rows changed on this packet.</span></div>
           </div>
         </section>
       </div>
@@ -1053,6 +1284,8 @@ const loadedPacketOrdinals = new Set();
 const packetLoadPromises = new Map();
 let hideEmptyLevels = true;
 const expandedSignalIds = new Set();
+const expandedMultiLevelFrames = new Set();
+const MULTI_LEVEL_PREVIEW_LIMIT = 10;
 let timelineModels = new Map();
 let timelineViews = new Map();
 let timelineHoverIndexes = new Map();
@@ -1068,24 +1301,33 @@ let timelineSvgWidths = new Map();
 let timelineSvgWidth = 720;
 const TIMELINE_WIDTH_FALLBACK = 720;
 const TIMELINE_MIN_WIDTH = 320;
-const TIMELINE_HEIGHT = 238;
-const TIMELINE_PAD = {{ left: 8, right: 8, top: 10, bottom: 44 }};
-const TIMELINE_OVERVIEW_TOP = 202;
-const TIMELINE_OVERVIEW_HEIGHT = 28;
+const TIMELINE_HEIGHT = 196;
+const TIMELINE_PAD = {{ left: 8, right: 8, top: 8, bottom: 42 }};
+const TIMELINE_OVERVIEW_TOP = 162;
+const TIMELINE_OVERVIEW_HEIGHT = 26;
 const TIMELINE_OVERVIEW_HANDLE_WIDTH = 8;
 const TIMELINE_DRAG_THRESHOLD_PX = 3;
 const TIMELINE_MIN_SPAN = 8;
 const TIMELINE_ZOOM_IN_FACTOR = 0.9;
 const TIMELINE_ZOOM_OUT_FACTOR = 1.12;
-const TIMELINE_BID_COLOR = "#2563eb";
-const TIMELINE_ASK_COLOR = "#b42318";
-const TIMELINE_VALUATION_COLOR = "#0f766e";
-const TIMELINE_ACTION_SUBMIT_COLOR = "#7c3aed";
-const TIMELINE_ACTION_CANCEL_COLOR = "#b45309";
-const TIMELINE_ACTION_IOC_SUBMIT_COLOR = "#0e7490";
-const TIMELINE_FILL_COLOR = "#9333ea";
-const TIMELINE_BUY_FILL_COLOR = "#16a34a";
-const signalPalette = ["#315c96", "#b42318", "#0f766e", "#7c3aed", "#b45309", "#0e7490", "#be185d", "#4d7c0f"];
+const TIMELINE_BID_COLOR = "var(--bid)";
+const TIMELINE_ASK_COLOR = "var(--ask)";
+const TIMELINE_VALUATION_COLOR = "var(--valuation)";
+const TIMELINE_ACTION_SUBMIT_COLOR = "var(--action-submit)";
+const TIMELINE_ACTION_CANCEL_COLOR = "var(--action-cancel)";
+const TIMELINE_ACTION_IOC_SUBMIT_COLOR = "var(--action-ioc-submit)";
+const TIMELINE_FILL_COLOR = "var(--fill)";
+const TIMELINE_BUY_FILL_COLOR = "var(--event-fill-buy)";
+const signalPalette = [
+  "var(--signal-0)",
+  "var(--signal-1)",
+  "var(--signal-2)",
+  "var(--signal-3)",
+  "var(--signal-4)",
+  "var(--signal-5)",
+  "var(--signal-6)",
+  "var(--signal-7)",
+];
 
 const $ = (id) => document.getElementById(id);
 
@@ -1098,7 +1340,7 @@ function applyTheme(theme) {{
 }}
 
 function setupThemeToggle() {{
-  applyTheme("light");
+  applyTheme("dark");
   const toggle = $("dark-mode-toggle");
   if (!toggle) return;
   toggle.onchange = event => {{
@@ -1110,7 +1352,7 @@ function setupThemeToggle() {{
 async function loadTrace() {{
   let manifestResponse = null;
   try {{
-    manifestResponse = await fetch("/trace-manifest.json");
+    manifestResponse = await fetch("./trace-manifest.json");
   }} catch (_error) {{
     manifestResponse = null;
   }}
@@ -1120,7 +1362,7 @@ async function loadTrace() {{
     return manifest;
   }}
 
-  const response = await fetch("/trace.json");
+  const response = await fetch("./trace.json");
   if (!response.ok) {{
     throw new Error(`failed to load trace: HTTP ${{response.status}}`);
   }}
@@ -1141,7 +1383,7 @@ async function ensurePacketLoadedForFrameIndex(frameIndex) {{
 
   let promise = packetLoadPromises.get(packetOrdinal);
   if (!promise) {{
-    promise = fetch(`/packets/${{packetOrdinal}}.json`)
+    promise = fetch(`./packets/${{packetOrdinal}}.json`)
       .then(response => {{
         if (!response.ok) {{
           throw new Error(`failed to load packet ${{packetOrdinal}}: HTTP ${{response.status}}`);
@@ -1176,7 +1418,9 @@ async function ensurePacketLoadedForFrameIndex(frameIndex) {{
 function renderLoadingFrame(frame) {{
   const packetOrdinal = packetPosition(frame);
   $("range").textContent = `${{viewerInstruments().join(", ")}} | ${{trace.start}} -> ${{trace.end}}`;
-  $("position").innerHTML = `<span>packet ${{packetOrdinal}} of ${{lastPacketPosition()}}</span><span>loading packet data</span>`;
+  $("position").innerHTML = `<span class="nav-label">Packet</span><span class="nav-count">${{packetOrdinal}} / ${{lastPacketPosition()}}</span><span class="nav-loading">loading packet data</span>`;
+  const updatePos = $("update-position");
+  if (updatePos) updatePos.innerHTML = `<span class="nav-label">Upd</span><span class="nav-count">&hellip;</span>`;
   $("frame-title").textContent = frameTimestamp(frame);
   $("frame-kind").textContent = "loading";
 }}
@@ -1395,11 +1639,35 @@ function signalInfo(signalId, byId = signalInfoById()) {{
 
 function initializeExpandedSignalIds() {{
   expandedSignalIds.clear();
+  for (const node of signalTree()) {{
+    if (Array.isArray(node.children) && node.children.length) {{
+      expandedSignalIds.add(node.id);
+    }}
+  }}
+}}
+
+function signalDisplayDecimals() {{
+  let maxPriceDecimals = 0;
+  for (const meta of bookDisplayMeta.values()) {{
+    if (Number.isFinite(meta.priceDecimals)) {{
+      maxPriceDecimals = Math.max(maxPriceDecimals, meta.priceDecimals);
+    }}
+  }}
+  if (maxPriceDecimals > 0) return Math.min(8, Math.max(4, maxPriceDecimals + 2));
+  return 6;
 }}
 
 function signalValueText(frame, signalId) {{
   const snapshot = frame.signals[signalId] || {{ is_valid: false, formatted: "" }};
-  return snapshot.is_valid ? snapshot.formatted : "invalid";
+  if (!snapshot.is_valid) return "invalid";
+  const num = finiteNumber(snapshot.value);
+  if (num !== null) return num.toFixed(signalDisplayDecimals());
+  return snapshot.formatted;
+}}
+
+function signalExactText(frame, signalId) {{
+  const snapshot = frame.signals[signalId] || {{ is_valid: false, formatted: "" }};
+  return snapshot.is_valid ? (snapshot.formatted || String(snapshot.value ?? "")) : "invalid";
 }}
 
 function simulationActions() {{
@@ -1485,7 +1753,7 @@ function actionColor(action) {{
 }}
 
 function sideColor(side) {{
-  return String(side || "").toLowerCase() === "sell" ? TIMELINE_ASK_COLOR : TIMELINE_BID_COLOR;
+  return String(side || "").toLowerCase() === "sell" ? "var(--ask)" : "var(--bid)";
 }}
 
 function fillColor(fill) {{
@@ -1714,12 +1982,44 @@ function currentSimulationEvents(frame) {{
 function renderActions(frame) {{
   const panel = document.querySelector(`[data-panel="actions"]`);
   if (!panel) return;
-  panel.hidden = !simulationHasEvents();
-  if (!simulationHasEvents()) return;
+  const hasEvents = simulationHasEvents();
+  panel.hidden = !hasEvents;
+  const handle = $("actions-resize-handle");
+  if (handle) handle.hidden = !hasEvents;
+  if (!hasEvents) return;
   const events = currentSimulationEvents(frame);
   $("actions").innerHTML = events.length
     ? `<div class="action-list">${{events.map(renderSimulationEventRow).join("")}}</div>`
     : `<div class="timeline-empty">No simulation events for this packet</div>`;
+}}
+
+function setupActionsResize() {{
+  const handle = $("actions-resize-handle");
+  const panel = document.querySelector(`[data-panel="actions"]`);
+  const container = panel?.parentElement;
+  if (!handle || !panel || !container) return;
+  handle.addEventListener("pointerdown", event => {{
+    if (panel.classList.contains("collapsed")) return;
+    event.preventDefault();
+    const startY = event.clientY;
+    const startHeight = panel.getBoundingClientRect().height;
+    const maxHeight = Math.max(120, container.getBoundingClientRect().height - 100);
+    handle.classList.add("dragging");
+    handle.setPointerCapture?.(event.pointerId);
+    const onMove = moveEvent => {{
+      const nextHeight = Math.max(72, Math.min(maxHeight, startHeight + (moveEvent.clientY - startY)));
+      panel.style.setProperty("--actions-panel-height", `${{Math.round(nextHeight)}}px`);
+    }};
+    const onEnd = () => {{
+      handle.classList.remove("dragging");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+    }};
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+  }});
 }}
 
 function allSimulationEvents() {{
@@ -2882,12 +3182,65 @@ function updateTitle(frame) {{
   return String(kind);
 }}
 
+function formatCompactLevelQty(value) {{
+  if (!Number.isFinite(value)) return "";
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  if (abs >= 1e6) return `${{Number((value / 1e6).toFixed(2))}}M`;
+  if (abs >= 1e4) return `${{Number((value / 1e3).toFixed(1))}}k`;
+  if (abs >= 100) return String(Math.round(value));
+  return formatBookQuantity(value, 2);
+}}
+
+function toggleMultiLevelUpdates(event, frameIndex) {{
+  event.stopPropagation();
+  if (expandedMultiLevelFrames.has(frameIndex)) {{
+    expandedMultiLevelFrames.delete(frameIndex);
+  }} else {{
+    expandedMultiLevelFrames.add(frameIndex);
+  }}
+  renderUpdate(trace.frames[index]);
+}}
+
+function renderMultiLevelUpdates(frame, updates) {{
+  const frameIndex = frame.index ?? 0;
+  const expanded = expandedMultiLevelFrames.has(frameIndex);
+  const shown = expanded ? updates : updates.slice(0, MULTI_LEVEL_PREVIEW_LIMIT);
+  const instrument = frame.update?.instrument || "";
+  const meta = bookDisplayMeta.get(instrument);
+  const rowsHtml = shown.map(item => {{
+    const side = String(item.side || "").toLowerCase();
+    const sideCls = side === "bid" || side === "buy" ? "bid" : side === "ask" || side === "sell" ? "ask" : "";
+    const sideLabel = sideCls === "bid" ? "BID" : sideCls === "ask" ? "ASK" : side.toUpperCase();
+    const priceText = Number.isFinite(item.price)
+      ? (meta ? formatBookNumber(item.price, meta.priceDecimals) : String(item.price))
+      : "";
+    const beforeShort = formatCompactLevelQty(item.qty_before);
+    const afterShort = formatCompactLevelQty(item.qty_after);
+    const exactTitle = `${{sideLabel}} @ ${{priceText}}: ${{item.qty_before}} -> ${{item.qty_after}}${{item.level !== undefined && item.level !== null ? ` (L${{item.level}})` : ""}}`;
+    return `<div class="multi-level-row" title="${{escapeHtml(exactTitle)}}"><span class="multi-level-side ${{sideCls}}">${{escapeHtml(sideLabel)}}</span><span class="multi-level-price">${{escapeHtml(priceText)}}</span><span class="multi-level-qty">${{escapeHtml(beforeShort)}} &rarr; <span class="multi-level-qty-after">${{escapeHtml(afterShort)}}</span></span></div>`;
+  }}).join("");
+  const hiddenCount = updates.length - shown.length;
+  const toggleHtml = updates.length > MULTI_LEVEL_PREVIEW_LIMIT
+    ? `<span role="button" tabindex="0" class="multi-level-toggle" onclick="toggleMultiLevelUpdates(event, ${{frameIndex}})">${{expanded ? "Show fewer" : `+${{hiddenCount}} more levels`}}</span>`
+    : "";
+  return `<div class="multi-level-updates">${{rowsHtml}}${{toggleHtml}}</div>`;
+}}
+
 function updateFieldRows(frame) {{
-  const rows = Object.entries(updatePayload(frame)).filter(([, value]) => value !== null && value !== undefined);
-  if (!rows.length) return `<div class="market-update-empty">No update payload</div>`;
-  return `<div class="update-grid">${{rows.map(([key, value]) => (
-    `<div class="update-key">${{escapeHtml(key)}}</div><div class="update-value">${{escapeHtml(formatUpdateValue(value))}}</div>`
-  )).join("")}}</div>`;
+  const payload = updatePayload(frame);
+  const levelUpdates = Array.isArray(payload.updates) && payload.updates.length ? payload.updates : null;
+  const rows = Object.entries(payload).filter(([key, value]) => (
+    !(levelUpdates && key === "updates") && value !== null && value !== undefined
+  ));
+  if (!rows.length && !levelUpdates) return `<div class="market-update-empty">No update payload</div>`;
+  const gridHtml = rows.length
+    ? `<div class="update-grid">${{rows.map(([key, value]) => (
+        `<div class="update-key">${{escapeHtml(key)}}</div><div class="update-value">${{escapeHtml(formatUpdateValue(value))}}</div>`
+      )).join("")}}</div>`
+    : "";
+  const levelsHtml = levelUpdates ? renderMultiLevelUpdates(frame, levelUpdates) : "";
+  return `${{gridHtml}}${{levelsHtml}}`;
 }}
 
 function selectedMarketUpdateFrameIndex(frame, entries) {{
@@ -2917,7 +3270,10 @@ function renderMarketUpdatesTimestamp(frame, updates) {{
   const target = $("market-updates-timestamp");
   if (!target) return;
   const timestampFrame = updates.length ? updates[0].frame : frame;
-  target.textContent = frameTimestamp(timestampFrame);
+  const iso = timestampFrame?.timestamp || "";
+  const timeOnly = iso.includes("T") ? iso.split("T")[1] : frameTimestamp(timestampFrame);
+  target.textContent = timeOnly;
+  target.title = frameTimestamp(timestampFrame);
 }}
 
 function syncSelectedMarketUpdate() {{
@@ -2944,19 +3300,86 @@ function renderUpdate(frame) {{
   syncSelectedMarketUpdate();
 }}
 
-function renderSignals(frame) {{
-  const changed = new Set((frame.notifications || []).map(n => n.id));
-  const byId = signalInfoById();
-  $("signals").innerHTML = `<div class="signal-tree">${{signalTree().map((node, signalIndex) => (
-    renderSignalNode(node, frame, changed, byId, 0, signalIndex)
-  )).join("")}}</div>`;
+function changedSignalIds(frame) {{
+  if (frame?.kind === "end_of_packet" && trace?.frames?.length) {{
+    const ids = new Set();
+    for (const entry of marketUpdateFrameEntriesInPacket(frame.packet_index)) {{
+      for (const notification of entry.frame.notifications || []) {{
+        if (notification?.id) ids.add(notification.id);
+      }}
+    }}
+    return ids;
+  }}
+  return new Set((frame?.notifications || []).map(n => n.id));
 }}
 
-function renderSignalNode(node, frame, changed, byId, depth, signalIndex) {{
+function signalBaselineFrame(frame) {{
+  if (!trace?.frames?.length || !frame) return null;
+  if (frame.kind === "end_of_packet") {{
+    const prevPacket = packetPosition(frame) - 1;
+    if (prevPacket < 0) return null;
+    const prev = trace.frames[packetFrameIndex(prevPacket)];
+    return prev && prev !== frame && prev.signals ? prev : null;
+  }}
+  const currentIdx = Number.isInteger(frame.index) ? frame.index : index;
+  if (currentIdx > 0) {{
+    const prev = trace.frames[currentIdx - 1];
+    if (prev && prev !== frame && prev.signals) return prev;
+  }}
+  const prevPacket = packetPosition(frame) - 1;
+  if (prevPacket < 0) return null;
+  const prev = trace.frames[packetFrameIndex(prevPacket)];
+  return prev && prev !== frame && prev.signals ? prev : null;
+}}
+
+function formatSignalDelta(delta) {{
+  const abs = Math.abs(delta);
+  const sign = delta > 0 ? "+" : "-";
+  if (abs >= 1) return `${{sign}}${{Number(abs.toFixed(3))}}`;
+  if (abs >= 1e-3) return `${{sign}}${{Number(abs.toFixed(5))}}`;
+  return `${{sign}}${{abs.toExponential(2).replace(/[.]?0+e/, "e")}}`;
+}}
+
+function signalDeltaHtml(frame, baselineFrame, signalId) {{
+  if (!baselineFrame?.signals) return "";
+  const currSnap = frame.signals?.[signalId];
+  const prevSnap = baselineFrame.signals?.[signalId];
+  if (!currSnap?.is_valid || !prevSnap?.is_valid) return "";
+  const curr = finiteNumber(currSnap.value);
+  const prev = finiteNumber(prevSnap.value);
+  if (curr === null || prev === null) return "";
+  const delta = curr - prev;
+  const eps = Math.max(1e-12, Math.abs(curr) * 1e-12);
+  if (Math.abs(delta) <= eps) return "";
+  const cls = delta > 0 ? "up" : "down";
+  const shown = formatSignalDelta(delta);
+  const title = `${{prevSnap.formatted || prev}} -> ${{currSnap.formatted || curr}} (${{shown}})`;
+  return `<span class="signal-delta ${{cls}}" title="${{escapeHtml(title)}}">${{escapeHtml(shown)}}</span>`;
+}}
+
+function renderSignals(frame) {{
+  const changed = changedSignalIds(frame);
+  const baselineFrame = signalBaselineFrame(frame);
+  const byId = signalInfoById();
+  $("signals").innerHTML = `<div class="signal-tree">${{signalTree().map((node, signalIndex) => (
+    renderSignalNode(node, frame, changed, byId, 0, signalIndex, baselineFrame)
+  )).join("")}}</div>`;
+  const note = $("signal-note-text");
+  if (note) {{
+    note.textContent = frame.kind === "end_of_packet"
+      ? "Blue signal rows changed on this packet."
+      : "Blue signal rows changed on this update.";
+  }}
+}}
+
+function renderSignalNode(node, frame, changed, byId, depth, signalIndex, baselineFrame = null) {{
   const info = signalInfo(node.id, byId);
   const label = node.label || info.readable_label || info.label || info.id;
   const role = node.role ? `<span class="signal-role">${{escapeHtml(String(node.role))}}</span>` : "";
   const value = signalValueText(frame, node.id);
+  const exactValue = signalExactText(frame, node.id);
+  const valueTitle = exactValue && exactValue !== value ? ` title="${{escapeHtml(exactValue)}}"` : "";
+  const deltaHtml = signalDeltaHtml(frame, baselineFrame, node.id);
   const children = Array.isArray(node.children) ? node.children : [];
   const hasChildren = children.length > 0;
   const isExpanded = hasChildren && expandedSignalIds.has(node.id);
@@ -2969,16 +3392,18 @@ function renderSignalNode(node, frame, changed, byId, depth, signalIndex) {{
     changed.has(node.id) ? "changed" : "",
   ].filter(Boolean).join(" ");
   const childHtml = isExpanded
-    ? children.map(child => renderSignalNode(child, frame, changed, byId, depth + 1, signalIndex)).join("")
+    ? children.map(child => renderSignalNode(child, frame, changed, byId, depth + 1, signalIndex, baselineFrame)).join("")
     : "";
-  return `<div class="${{classes}}" style="--signal-color:${{signalColor(signalIndex)}}; --signal-depth:${{depth}}"><div class="signal-line">${{toggle}}${{role}}<span class="signal-label" title="${{escapeHtml(String(label))}}">${{escapeHtml(String(label))}}</span><span class="signal-id" title="${{escapeHtml(info.id)}}">${{escapeHtml(info.id)}}</span></div><div class="value">${{escapeHtml(value)}}</div></div>${{childHtml}}`;
+  return `<div class="${{classes}}" style="--signal-color:${{signalColor(signalIndex)}}; --signal-depth:${{depth}}"><div class="signal-line">${{toggle}}${{role}}<span class="signal-label" title="${{escapeHtml(String(label))}}">${{escapeHtml(String(label))}}</span><span class="signal-id" title="${{escapeHtml(info.id)}}">${{escapeHtml(info.id)}}</span></div><div class="signal-value-wrap">${{deltaHtml}}<div class="value"${{valueTitle}}>${{escapeHtml(value)}}</div></div></div>${{childHtml}}`;
 }}
 
 function render() {{
   const frame = trace.frames[index];
   const packetOrdinal = packetPosition(frame);
   $("range").textContent = `${{viewerInstruments().join(", ")}} | ${{trace.start}} -> ${{trace.end}}`;
-  $("position").innerHTML = `<span>packet ${{packetOrdinal}} of ${{lastPacketPosition()}}</span><span>update ${{updatePosition(frame)}} of ${{frame.packet_update_count}}</span>`;
+  $("position").innerHTML = `<span class="nav-label">Packet</span><span class="nav-count">${{packetOrdinal}} / ${{lastPacketPosition()}}</span>`;
+  const updatePos = $("update-position");
+  if (updatePos) updatePos.innerHTML = `<span class="nav-label">Upd</span><span class="nav-count">${{updatePosition(frame)}} / ${{frame.packet_update_count}}</span>`;
   $("frame-title").textContent = frameTimestamp(frame);
   $("frame-kind").textContent = frame.kind.replaceAll("_", " ");
   updateUrl(frame);
@@ -2999,6 +3424,7 @@ function escapeHtml(value) {{
 
 async function boot() {{
   setupThemeToggle();
+  setupActionsResize();
   trace = await loadTrace();
   if (!trace.frames.length) throw new Error("trace has no frames");
   bookDisplayMeta = inferBookDisplayMeta(trace.frames);

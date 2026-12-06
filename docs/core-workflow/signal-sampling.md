@@ -1,18 +1,18 @@
 # Signal Sampling
 
-- **A row is written only when a sampler fires.** Its columns are the output
-  Signals, one `1`/`0` column per sampler, and any lookaheads; an invalid
-  Signal or unresolved lookahead is a blank cell.
-- **Book and trade samplers write at most one row per packet by default,**
-  with packet-final values; `intra_packet=True` writes one per matching
-  update instead. Which phase a sampler writes in decides which values it
-  sees.
-- **Lookaheads are fitting targets, never live inputs.** Each records a
+Signal sampling replays recorded market data through the same `MarketDataEngine`
+and Signal graph used by simulation and live trading, writing a sample table
+(`samples.csv`) of Signal values (and optional future lookaheads) whenever a
+sampler fires. Use it to pull market data into Python for exploration or to
+build feature/target matrices for model fitting.
+
+- **A row is written only when a sampler fires:** columns are the output
+  Signals, one `1`/`0` column per sampler, and any lookaheads (blank when
+  invalid or unresolved).
+- **Warmup feeds Signals without writing rows,** so stateful Signals are
+  settled by `start_ts`.
+- **Lookaheads are research targets, never live inputs:** each records a
   Signal's value at a later time, trade count, BBO change, or volume.
-- **Warmup feeds Signals without writing rows,** so they are settled when
-  sampling starts.
-- **It replays through the same event loop and Signal graph** as strategy
-  simulation and live trading.
 - **Only a successful exit means a complete CSV;** a failed run can leave a
   partial file.
 
@@ -22,12 +22,65 @@ Choosing Signals: [Signal Library](signal-library.md). Viewing a run:
 
 ## Contents
 
+- [Quick Example](#quick-example)
 - [Samplers](#samplers)
 - [Lookaheads](#lookaheads)
 - [Packet Timing](#packet-timing)
 - [Signal Sampling Specs](#signal-sampling-specs)
 - [Output](#output)
-- [Example](#example)
+
+## Quick Example
+
+Samples fixed-notional depth once per second for one instrument. Set
+`market_data_root` to the directory holding recorded market data for the
+instrument and window.
+
+```python
+from pathlib import Path
+
+from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec
+from algo_trading.signals import PriceForNotional
+
+instrument = "KURU2.MONUSDC"
+market_data_root = Path("/data/market_data/fal")  # the fal colo's recordings
+output_path = Path("/tmp/kuru2-depth.csv")
+
+bid = PriceForNotional(instrument, 10_000, metric="bid")
+ask = PriceForNotional(instrument, 10_000, metric="ask")
+
+spec = SignalSamplingSpec(
+    signals=[bid, ask],
+    output_signals=[bid, ask],
+    samplers=[ClockSampler(1000)],
+    init_ts="2026-11-10T01:00:00Z",
+    start_ts="2026-11-10T01:00:00Z",
+    end_ts="2026-11-10T01:01:00Z",
+    output_path=output_path,
+    output_format="csv",
+)
+
+SignalSampling.run(
+    spec,
+    env={
+        "MARKET_DATA_ROOT": market_data_root,
+    },
+)
+
+print(f"wrote {output_path}")
+```
+
+`SignalSampling.run` builds `signal_sampling` with the Cargo profile
+`ALGO_MM_CARGO_PROFILE` names: `dev` by default, for tests. Set it to
+`release` for a replay over real data: the output is identical and the run
+is 5-7x faster.
+
+To run a spec JSON directly:
+
+```sh
+cargo run --release -p algo-mm-signal-sampling --bin signal_sampling -- \
+  --spec /path/to/spec.json \
+  --output-path /tmp/kuru2-depth.csv
+```
 
 ## Samplers
 
@@ -196,59 +249,6 @@ their lookaheads resolve; unresolved lookaheads can hold back later rows until
 the run finishes. A failed run may leave a partial CSV: only a successful exit
 means complete output. See
 [Signal sampling memory](profiling.md#signal-sampling-input-memory).
-
-## Example
-
-Samples fixed-notional depth once per second for one instrument. Set
-`market_data_root` to the directory holding historical market data for the
-instrument and window.
-
-```python
-from pathlib import Path
-
-from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec
-from algo_trading.signals import PriceForNotional
-
-instrument = "KURU2.MONUSDC"
-market_data_root = Path("/data/market_data/fal")  # the fal colo's recordings
-output_path = Path("/tmp/kuru2-depth.csv")
-
-bid = PriceForNotional(instrument, 10_000, metric="bid")
-ask = PriceForNotional(instrument, 10_000, metric="ask")
-
-spec = SignalSamplingSpec(
-    signals=[bid, ask],
-    output_signals=[bid, ask],
-    samplers=[ClockSampler(1000)],
-    init_ts="2026-11-10T01:00:00Z",
-    start_ts="2026-11-10T01:00:00Z",
-    end_ts="2026-11-10T01:01:00Z",
-    output_path=output_path,
-    output_format="csv",
-)
-
-SignalSampling.run(
-    spec,
-    env={
-        "MARKET_DATA_ROOT": market_data_root,
-    },
-)
-
-print(f"wrote {output_path}")
-```
-
-`SignalSampling.run` builds `signal_sampling` with the Cargo profile
-`ALGO_MM_CARGO_PROFILE` names: `dev` by default, for tests. Set it to
-`release` for a replay over real data: the output is identical and the run
-is 5-7x faster.
-
-To run a spec JSON directly:
-
-```sh
-cargo run --release -p algo-mm-signal-sampling --bin signal_sampling -- \
-  --spec /path/to/spec.json \
-  --output-path /tmp/kuru2-depth.csv
-```
 
 Next steps:
 

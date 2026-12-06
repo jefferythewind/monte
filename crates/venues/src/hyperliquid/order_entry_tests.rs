@@ -239,19 +239,25 @@ fn a_modify_whose_new_order_is_refused_still_cancels_the_old_order() {
     );
 }
 
-/// A modify of an order the venue does not hold rolls back while the old
-/// order is open here (it can still be on its way), and only rejects the new
-/// order once the old one has ended.
+/// A modify of an order the venue does not hold rolls back only when the old
+/// order's placement is still unacknowledged (the modify may have overtaken
+/// it). Once the old order was acknowledged, it has filled or cancelled on the
+/// venue with its update in flight, so only the new order is rejected while
+/// the old order stays pending cancel until that update arrives.
 #[test]
-fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_unless_it_ended() {
+fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_only_while_placing() {
+    // Unacknowledged parent: modify may have overtaken the placement, so roll back.
     let mut orders = orders();
-    resting(&mut orders, "o1", 0.003, 77);
+    orders
+        .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    let _place = posts(&mut orders).remove(0);
     orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
-    let post = posts(&mut orders).remove(0);
+    let modify = posts(&mut orders).remove(0);
     assert_eq!(
         events(
             &mut orders,
-            modify_error(&post, "Cannot modify canceled or filled order")
+            modify_error(&modify, "Cannot modify canceled or filled order")
         ),
         vec![
             rolled_back("o1"),
@@ -264,11 +270,94 @@ fn a_modify_of_an_order_the_venue_does_not_hold_rolls_back_unless_it_ended() {
         CancelAction::Queued
     );
 
+    // Unacknowledged parent when modify was sent, then placement ack arrives
+    // before the modify's MODIFY_TARGET_GONE error: still rolls back parent.
+    let mut orders = self::orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    let place = posts(&mut orders).remove(0);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let modify = posts(&mut orders).remove(0);
+    // Placement ack arrives first, clearing `placing`, while `cancel_early` remembers.
+    let accepted = events(
+        &mut orders,
+        reply(&place, json!([{"resting": {"oid": 77}}])),
+    );
+    assert!(matches!(accepted.as_slice(), [OrderEvent::Accepted { .. }]));
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&modify, "Cannot modify canceled or filled order")
+        ),
+        vec![
+            rolled_back("o1"),
+            rejected("o2", RejectReason::ReplacedOrderGone)
+        ]
+    );
+    // Parent rolled back to resting and can be cancelled again.
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Queued
+    );
+
+    // Already-acknowledged parent whose fill is in flight: do not roll back.
     let mut orders = self::orders();
     resting(&mut orders, "o1", 0.003, 77);
     orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
     let post = posts(&mut orders).remove(0);
-    // The venue ended the old order before the modify reached it.
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&post, "Cannot modify canceled or filled order")
+        ),
+        vec![rejected("o2", RejectReason::ReplacedOrderGone)]
+    );
+    // The old order stays pending cancel rather than returning to resting.
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Deferred
+    );
+    // When the in-flight fill and update arrive, the old order finishes cleanly.
+    let fill_events = events(
+        &mut orders,
+        fills(vec![fill_json(77, 1, "B", "0.003", false)]),
+    );
+    assert!(
+        matches!(fill_events.as_slice(), [OrderEvent::Filled { internal_order_id, .. }] if internal_order_id.as_str() == "o1")
+    );
+    assert_eq!(
+        events(&mut orders, update(cloid(1), 77, "filled", "0.003", "0.0")),
+        Vec::<OrderEvent>::new()
+    );
+    assert!(!orders.has_open_orders());
+
+    // Already-acknowledged parent whose cancel update is in flight: do not roll back.
+    let mut orders = self::orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
+    assert_eq!(
+        events(
+            &mut orders,
+            modify_error(&post, "Cannot modify canceled or filled order")
+        ),
+        vec![rejected("o2", RejectReason::ReplacedOrderGone)]
+    );
+    assert_eq!(
+        events(
+            &mut orders,
+            update(cloid(1), 77, "canceled", "0.003", "0.003")
+        ),
+        vec![cancel_accepted("o1")]
+    );
+    assert!(!orders.has_open_orders());
+
+    // Parent already ended locally before the modify reply arrived.
+    let mut orders = self::orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    let post = posts(&mut orders).remove(0);
     events(
         &mut orders,
         update(cloid(1), 77, "canceled", "0.003", "0.003"),
@@ -584,31 +673,75 @@ fn a_cancel_goes_out_by_cloid_before_the_placement_is_acknowledged() {
     ));
 }
 
-/// A cancel requested before its placement is sent follows the placement in
-/// the same flush, so it never reaches the venue first.
+/// A cancel requested before its placement is sent cancels the order locally
+/// without sending either the placement or the cancel to the venue.
 #[test]
-fn a_cancel_of_an_unsent_placement_follows_it_in_the_same_flush() {
+fn a_cancel_of_an_unsent_placement_skips_the_wire_and_cancels_locally() {
     let mut orders = orders();
     resting(&mut orders, "o1", 0.003, 77);
     orders
         .submit(&submit("o2", Side::Buy, 60_000.0, 0.003), NOW)
         .unwrap();
-    orders.cancel(&cancel("o2", Side::Buy));
-    orders.cancel(&cancel("o1", Side::Buy));
+    assert_eq!(
+        orders.cancel(&cancel("o2", Side::Buy)),
+        CancelAction::CancelledLocally(vec!["o2".into()])
+    );
+    assert!(!orders.is_queued(&"o2".into()));
+    assert!(matches!(
+        orders.cancel(&cancel("o2", Side::Buy)),
+        CancelAction::Refused(RejectReason::OrderNotLive(_))
+    ));
+    assert_eq!(
+        orders.cancel(&cancel("o1", Side::Buy)),
+        CancelAction::Queued
+    );
     let sent = posts(&mut orders);
     let kinds: Vec<&str> = sent
         .iter()
         .map(|post| action(post)["type"].as_str().unwrap())
         .collect();
-    assert_eq!(kinds, ["cancelByCloid", "order", "cancelByCloid"]);
+    assert_eq!(kinds, ["cancelByCloid"]);
     assert_eq!(
         action(&sent[0])["cancels"][0]["cloid"],
         cloid_text(cloid(1))
     );
+}
+
+/// Cancelling the unsent child of a queued modify skips the modify and cancels
+/// the resting parent via `cancelByCloid`; if the parent was also unsent, both
+/// cancel locally without hitting the wire.
+#[test]
+fn a_cancel_of_an_unsent_modify_child_cancels_locally_and_preserves_parent_cancel() {
+    // Case 1: resting parent o1, queued modify o1 -> o2, then cancel o2.
+    let mut orders = orders();
+    resting(&mut orders, "o1", 0.003, 77);
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
     assert_eq!(
-        action(&sent[2])["cancels"][0]["cloid"],
-        cloid_text(cloid(2))
+        orders.cancel(&cancel("o2", Side::Buy)),
+        CancelAction::CancelledLocally(vec!["o2".into()])
     );
+    assert!(!orders.is_queued(&"o2".into()));
+    let sent = posts(&mut orders);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(action(&sent[0])["type"], "cancelByCloid");
+    assert_eq!(
+        action(&sent[0])["cancels"][0]["cloid"],
+        cloid_text(cloid(1))
+    );
+
+    // Case 2: unsent parent o1, queued modify o1 -> o2, then cancel o2.
+    let mut orders = self::orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 60_000.0, 0.003), NOW)
+        .unwrap();
+    orders.replace(&replace("o1", "o2", 60_001.0), NOW).unwrap();
+    assert_eq!(
+        orders.cancel(&cancel("o2", Side::Buy)),
+        CancelAction::CancelledLocally(vec!["o2".into(), "o1".into()])
+    );
+    assert!(!orders.has_queued());
+    assert!(!orders.has_open_orders());
+    assert!(posts(&mut orders).is_empty());
 }
 
 /// The venue may apply a cancel ahead of the unacknowledged placement it
@@ -1744,6 +1877,10 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     let socket = MockSocket::start();
     let api = MockApi::start();
     let (mut venue, o1) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(5));
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
 
     // While the connection is down, 0.001 more fills; the cancel-all then
     // cancels the rest, which order status shows a poll later.
@@ -1799,6 +1936,11 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
         "{settled:?}"
     );
     assert!(venue.check_health().is_ok());
+    // The command drained at the end of recover() is timed as locally answered.
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o2".to_owned(), false)]
+    );
 
     // The quote after recovery trades.
     let mut placed = None;
@@ -1818,6 +1960,51 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     assert!(venue.check_health().is_ok());
 }
 
+/// Commands queued while reconnecting and drained by `try_recv()` at the end
+/// of `recover()` are timed as locally answered so no action record leaks.
+#[test]
+fn commands_queued_during_recovery_are_timed() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let (mut venue, o1) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(5));
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
+    // Order settles on the very first poll (no `idle()` call), so a command
+    // queued while reconnecting is drained by `try_recv()` at the end of `recover()`.
+    let status = update(o1, 77, "canceled", "0.003", "0.002")["data"][0].clone();
+    api.reply("orderStatus", json!({"status": "order", "order": status}));
+    api.reply(
+        "userFillsByTime",
+        json!([fill_json(77, 1, "B", "0.001", false)]),
+    );
+    api.reply(
+        "clearinghouseState",
+        json!({"assetPositions": [{"type": "oneWay", "position": {"coin": "BTC", "szi": "0.001"}}]}),
+    );
+    socket.close();
+    socket.expect("orderUpdates");
+    venue
+        .submit(submit("o2", Side::Buy, 60_000.0, 0.001))
+        .unwrap();
+    socket.expect("cancelByCloid");
+    let settled = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(
+        settled.iter().any(|event| matches!(
+            event,
+            OrderEvent::Rejected { internal_order_id, reason, .. }
+                if internal_order_id.as_str() == "o2"
+                    && matches!(reason, RejectReason::NotSent(text) if text.contains("reconnecting"))
+        )),
+        "{settled:?}"
+    );
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o2".to_owned(), false)]
+    );
+}
+
 /// A cancel-all the exchange refuses leaves the orders resting, so recovery
 /// reconnects and sends it again rather than settling as if it went through.
 #[test]
@@ -1825,6 +2012,10 @@ fn a_refused_cancel_all_is_sent_again() {
     let socket = MockSocket::start();
     let api = MockApi::start();
     let (mut venue, o1) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(5));
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
     let status = update(o1, 77, "canceled", "0.003", "0.002")["data"][0].clone();
     api.reply("orderStatus", json!({"status": "order", "order": status}));
     api.reply(
@@ -1953,11 +2144,12 @@ fn every_request_is_timed_sent_or_not() {
     socket.expect("batchModify");
     assert_eq!(wait_for_timings(&mut venue, 1), [("r2".to_owned(), true)]);
 
-    // o1's placement and cancel each go out; its second cancel adds nothing,
-    // and two requests are refused.
+    // o1's placement goes out first, then its cancel goes out; its second
+    // cancel adds nothing, and two requests are refused.
     venue
         .submit(submit("o1", Side::Buy, 60_000.0, 0.001))
         .unwrap();
+    socket.expect("order");
     venue.cancel(cancel("o1", Side::Buy)).unwrap();
     venue.cancel(cancel("o1", Side::Buy)).unwrap();
     venue
@@ -1973,6 +2165,92 @@ fn every_request_is_timed_sent_or_not() {
             ("off-grid".to_owned(), false),
             ("unknown".to_owned(), false),
         ]
+    );
+}
+
+/// Cancelling a queued unsent order when the in-flight post cap holds it back
+/// emits `CancelAccepted` locally, transitions `OrderManager` cleanly to
+/// `Canceled`, sends nothing on the wire for it, and times both requests.
+#[test]
+fn cancelling_unsent_order_at_in_flight_cap_skips_wire_and_updates_order_manager() {
+    use crate::worker::wait_for_timings;
+    use algo_mm_actors::OrderIntent;
+    use algo_mm_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
+
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    socket.expect("userFills");
+
+    // Fill MAX_POSTS_IN_FLIGHT without replying so the next submit stays queued.
+    for n in 0..MAX_POSTS_IN_FLIGHT {
+        venue
+            .submit(submit(&format!("f{n}"), Side::Buy, 60_000.0, 0.001))
+            .unwrap();
+        socket.expect("order");
+    }
+    let _ = wait_for_timings(&mut venue, MAX_POSTS_IN_FLIGHT);
+
+    let mut manager =
+        OrderManager::new("s").with_cancel_identifier(CancelOrderIdentifier::InternalOrderId);
+    let OrderRequest::Submit(req) = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: "a1".into(),
+                instrument: instrument(),
+                side: Side::Buy,
+                price: 60_000.0,
+                quantity: 0.001,
+                post_only: true,
+            }],
+            NOW,
+        )
+        .unwrap()
+        .remove(0)
+    else {
+        panic!("expected submit");
+    };
+    let id = req.internal_order_id.clone();
+    venue.submit(req).unwrap();
+    let OrderRequest::Cancel(c) = manager
+        .apply_intents(
+            [OrderIntent::CancelOrder {
+                actor_id: "a1".into(),
+                instrument: instrument(),
+                internal_order_id: id.clone(),
+            }],
+            NOW + 1,
+        )
+        .unwrap()
+        .remove(0)
+    else {
+        panic!("expected cancel");
+    };
+    assert_eq!(
+        manager.live_order(&id).unwrap().status,
+        OrderStatus::PendingSubmitAndCancel
+    );
+    venue.cancel(c).unwrap();
+
+    let evs = wait_for(&mut venue, |evs| !evs.is_empty());
+    assert!(
+        matches!(
+            evs.as_slice(),
+            [OrderEvent::CancelAccepted { internal_order_id, .. }]
+                if internal_order_id == &id
+        ),
+        "{evs:?}"
+    );
+    for event in evs {
+        manager.apply_order_event(event).unwrap();
+    }
+    assert_eq!(
+        manager.live_order(&id).unwrap().status,
+        OrderStatus::Canceled
+    );
+    assert_eq!(
+        wait_for_timings(&mut venue, 2),
+        [(id.to_string(), false), (id.to_string(), false)]
     );
 }
 

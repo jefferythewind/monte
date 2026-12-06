@@ -1373,12 +1373,12 @@ fn relay_worker_renews_token_and_socket_between_orders() {
             json!({"result": {"timestamp": "0x1"}}),
         ));
     }
-    // Order 4 stays pending across the 5 s IDLE_CHECK boundary (~3 s: 20 fast
-    // polls at 15 ms + 55 steady polls at 50 ms) while never letting the worker
-    // hit recv_timeout(IDLE_CHECK).
+    // Order 4 stays pending across the 5 s IDLE_CHECK boundary (~3.3 s: ~133
+    // fast polls at 15 ms across the 2 s fast window + ~27 steady polls at
+    // 50 ms) while never letting the worker hit pop_timeout(IDLE_CHECK).
     rpc_script.extend(std::iter::repeat_n(
         ("eth_getTransactionReceipt", json!({"result": null})),
-        75,
+        160,
     ));
     rpc_script.push((
         "eth_getTransactionReceipt",

@@ -340,6 +340,8 @@ In `secrets.env`:
 
 ## Code Map
 
+All files live under `crates/venues/src/kuru/v2/`:
+
 | File | What it does |
 | --- | --- |
 | `mod.rs` | Builds packed and IOC calls, assigns slots |

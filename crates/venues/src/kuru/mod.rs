@@ -683,7 +683,7 @@ const KURU_ASYNC_RECEIPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// window, then fall back to `KURU_ASYNC_RECEIPT_POLL_INTERVAL` so slow or
 /// stuck hashes do not multiply RPC traffic.
 const KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL: Duration = Duration::from_millis(15);
-const KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW: Duration = Duration::from_millis(300);
+const KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW: Duration = Duration::from_millis(2_000);
 /// How long a transaction may sit unconfirmed before the poller gives up on it.
 /// A send that never lands must surface: without this the poller would retry it
 /// forever while `check_health` stayed green.
@@ -2913,6 +2913,10 @@ mod tests {
 
     #[test]
     fn receipt_poll_interval_slows_after_fast_window() {
+        assert_eq!(
+            KURU_ASYNC_RECEIPT_FAST_POLL_WINDOW,
+            Duration::from_millis(2_000)
+        );
         let now = Instant::now();
         let make_pending = |tracked_at: Instant| PendingSubmittedKuruTransaction {
             pending: PendingKuruTransaction {
@@ -2940,6 +2944,11 @@ mod tests {
         pending.insert("0x1".to_owned(), make_pending(now));
         assert_eq!(
             receipt_poll_sleep_interval(&pending, now),
+            KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
+        );
+        // Still inside the fast window past Monad's ~400 ms block time.
+        assert_eq!(
+            receipt_poll_sleep_interval(&pending, now + Duration::from_millis(500)),
             KURU_ASYNC_RECEIPT_FAST_POLL_INTERVAL
         );
         assert_eq!(

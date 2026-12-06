@@ -1,31 +1,22 @@
 # Running Live Strategies
 
-- **Run shadow mode first.** It runs the same config, Signals, Actors, and
-  live packet path as live mode, but a local client acknowledges every order:
-  nothing reaches the venue, and no fills are invented.
-- **A strategy loads in `Stopped` by default** and sends nothing until an
-  operator sets a mode, unless started with `--initial-strategy-mode normal`.
-  Check it in LiveViewer, then set `Normal`.
-- **One wallet per strategy.** Startup locks the signer address (KURU2 also
-  locks its account), so a second strategy with the same key refuses to
-  start.
-- **Check before trading:** `--dry-run` builds the strategy offline, and
-  `--live --max-messages 0` runs the venue's startup checks without sending an
-  order.
-- **Startup cleans up and reads the account.** On KURU2, Crystal, Perpl,
-  HelloTrade, Hyperliquid, and Lighter it cancels orders left resting in its market,
-  then starts from
-  the account's position. It refuses to start on a pending transaction, an
-  order in another market (KURU2 checks only its own), or a failed position
-  read.
-- **Every ack, fill, and reject is written to a per-run strategy log file,**
-  the durable copy of what LiveViewer shows.
+This page covers launching, verifying, and operating `algo_mm_bot` on a
+production host — from offline validation and shadow mode to live trading,
+startup safety checks, and output logs.
 
-Per-venue setup: [Order Entry](../venues/order-entry/README.md). How the live process
-works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
+Related docs:
+- [Order Entry](../venues/order-entry/README.md) — per-venue rules, funding,
+  and tuning variables.
+- [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md) —
+  how the live process works internally.
+- [Users And Permissions](users-and-permissions.md) — file modes, ownership,
+  and the systemd unit.
+- [Tracking Production Strategies](strategy-repo.md) — version-controlling
+  strategy configs in your control repo.
 
 ## Contents
 
+- [Launch Lifecycle](#launch-lifecycle)
 - [Modes](#modes)
 - [Shadow Mode](#shadow-mode)
   - [Run](#run)
@@ -34,16 +25,51 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
 - [Live Mode](#live-mode)
   - [Strategy Directory](#strategy-directory)
   - [Secrets](#secrets)
-  - [One Wallet Per Strategy](#one-wallet-per-strategy)
-  - [Several Venues](#several-venues)
   - [Check Before Trading](#check-before-trading)
+- [Startup Safety & Multi-Venue](#startup-safety-multi-venue)
   - [Orders Resting At Startup](#orders-resting-at-startup)
   - [Position At Startup](#position-at-startup)
-- [Proposed Blocks](#proposed-blocks)
-- [Venues](#venues)
-- [Busy Polling And CPU Pinning](#busy-polling-and-cpu-pinning)
-- [Output Files](#output-files)
-- [Strategy Log File](#strategy-log-file)
+  - [One Wallet Per Strategy](#one-wallet-per-strategy)
+  - [Several Venues](#several-venues)
+- [Advanced Options](#advanced-options)
+  - [Proposed Blocks](#proposed-blocks)
+  - [Venues](#venues)
+  - [Busy Polling And CPU Pinning](#busy-polling-and-cpu-pinning)
+- [Outputs & Logging](#outputs-logging)
+  - [Output Files](#output-files)
+  - [Strategy Log File](#strategy-log-file)
+
+## Launch Lifecycle
+
+Every strategy runs on the same prod host as its recorders and local NATS
+server (`127.0.0.1:4222`). Follow this progression for every new or updated
+config:
+
+```mermaid
+flowchart LR
+    Dry["1. --dry-run (offline config check)"] --> Shadow["2. --shadow-live (live NATS, local acks)"]
+    Shadow --> Pre["3. --live --max-messages 0 (venue startup checks)"]
+    Pre --> Live["4. --live (starts Stopped)"]
+    Live -->|enable in LiveViewer| Normal["5. Normal (quoting live)"]
+```
+
+| Step | Command flags | Connects to NATS? | Touches venue? | Sends real orders? |
+| --- | --- | --- | --- | --- |
+| 1. Offline check | `--dry-run` | No | No | No |
+| 2. Shadow smoke test | `--shadow-live --max-messages 0` | No | No | No |
+| 3. Shadow run | `--shadow-live` | Yes | No | No (local acks, no fills) |
+| 4. Venue pre-check | `--live --max-messages 0` | No | Yes (wallet lock, cancels resting orders, reads position) | No |
+| 5. Live run | `--live` | Yes | Yes | Only after setting mode to `Normal` in LiveViewer |
+
+Key guarantees:
+- **Loads `Stopped` by default** and sends nothing until an operator enables
+  `Normal` in LiveViewer (unless `--initial-strategy-mode normal` is passed).
+- **One wallet per strategy:** startup locks the signer address (and AccountCore
+  account on KURU2), so two strategies cannot share a wallet.
+- **Clean startup:** before trading, startup cancels resting orders in its
+  market and initializes position from the venue account.
+- **Durable audit log:** every ack, fill, reject, and mode change is written to
+  a per-run strategy log file alongside post-trade CSV/JSONL outputs.
 
 ## Modes
 
@@ -57,25 +83,22 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
   execution client differs.
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
-  `runtime.json`
-  (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or `Lighter`). A
-  config
-  for the retired
-  KURU1 (`Kuru1`, or the older `Kuru`) is refused.
+  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or
+  `Lighter`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
 
 ## Shadow Mode
 
-Runs a strategy on the live stream without sending real orders. Run it before
-enabling real execution for a strategy config.
+Runs a strategy on the live stream without sending real orders. Always run
+shadow mode before enabling live execution for a new config.
 
-- The client generates local accepted and cancel-accepted events, and
-  acknowledges a modify as the old order's cancel and the new order's accept.
-- It never talks to the venue and does not invent fills.
+- The local client generates accepted and cancel-accepted events, and
+  acknowledges a modify as the old order's cancel plus the new order's accept.
+- It never talks to the venue and never invents fills.
 
 ### Run
 
 Start the recorders with live NATS enabled
-(`MARKET_DATA_NATS_URL=nats://127.0.0.1:4222`), then on the same host:
+(`MARKET_DATA_NATS_URL=nats://127.0.0.1:4222`), then on the same prod host:
 
 ```sh
 target/release/algo_mm_bot \
@@ -86,9 +109,9 @@ target/release/algo_mm_bot \
   --nats-url nats://127.0.0.1:4222
 ```
 
-Subjects are derived from `strategy.feeds`; pass `--subject` one or more times
-to override. For example, feeds on `BINANCE.XAUTUSDTP`, `KURU2.XAUT0USDC`, and
-`OKX.XAUUSDTP` derive:
+Subjects are derived automatically from `strategy.feeds`; pass `--subject` one
+or more times to override. For example, feeds on `BINANCE.XAUTUSDTP`,
+`KURU2.XAUT0USDC`, and `OKX.XAUUSDTP` derive:
 
 ```text
 md.binance.xautusdtp.default
@@ -96,16 +119,15 @@ md.kuru2.xaut0usdc.default
 md.okx.xauusdtp.default
 ```
 
-Overriding subjects must give each feed exactly one channel, matched by
-exactly one subject, or the strategy process refuses to start. An on-chain venue publishes
-both `default` and `proposed`, so `md.>` or `md.kuru2.*.*` would deliver a
-KURU2 feed twice; name the channel instead, as in `md.kuru2.*.default`. NATS
-also delivers a message once per subject it matches, so overlapping subjects
-such as `md.okx.>` with `md.*.*.default` deliver an OKX feed twice.
+When overriding subjects, each feed must match **exactly one** channel and
+subject, or startup refuses. On-chain venues publish both `default` and
+`proposed`, so `md.>` or `md.kuru2.*.*` would deliver a KURU2 feed twice — name
+the channel explicitly (`md.kuru2.*.default`). Likewise, avoid overlapping
+subjects such as `md.okx.>` alongside `md.*.*.default`.
 
 ### Smoke Test
 
-- `--max-messages 0` validates config loading, post-trade sink opening,
+- `--max-messages 0` validates config loading, post-trade sink creation,
   strategy assembly, and subject derivation without connecting to NATS:
 
   ```sh
@@ -122,16 +144,16 @@ such as `md.okx.>` with `md.*.*.default` deliver an OKX feed twice.
 
 ### Records
 
-Action records go to the run's
-[output files](#output-files). Fill records stay empty, since shadow mode
-creates no fills.
+Action records go to the run's [output files](#output-files). Fill records stay
+empty because shadow mode creates no fills.
 
 ## Live Mode
 
 Every venue runs on one live loop (live stream, control and status, post-trade
 records, reject policies, graceful shutdown); see
 [Prod Strategy Architecture](../architecture/prod-strategy-architecture.md).
-[Order Entry](../venues/order-entry/README.md) covers only what differs.
+[Order Entry](../venues/order-entry/README.md) documents only per-venue
+differences.
 
 ### Strategy Directory
 
@@ -145,20 +167,20 @@ Keep each strategy's files in a dedicated host-local directory:
 ```
 
 - What each file holds:
-  [Artifacts](../architecture/prod-strategy-architecture.md#artifacts).
-  Compare `strategy.json` hashes across simulation and live runs.
+  [Artifacts](../architecture/prod-strategy-architecture.md#artifacts). Compare
+  `strategy.json` hashes across simulation and live runs.
 - `runtime.json` does not embed or point at `strategy.json`; pass it with
   `--strategy`.
-- `secrets.env` is owned by the service user and `0600`; the configs are
-  `0640`, so operators in the service group can review them. Owners, modes,
-  and the systemd unit: [Users And Permissions](users-and-permissions.md).
-- Version-control `strategy.json` and `runtime.json`, never `secrets.env`, in your
-  control repo; see [Tracking Production Strategies](strategy-repo.md).
+- `secrets.env` is owned by the service user (`0600`); configs are `0640` so
+  operators in the service group can review them. Owners, modes, and the
+  systemd unit: [Users And Permissions](users-and-permissions.md).
+- Version-control `strategy.json` and `runtime.json` — never `secrets.env` — in
+  your control repo; see [Tracking Production Strategies](strategy-repo.md).
 
 ### Secrets
 
-`--secrets-env` loads `secrets.env` over the process environment. Names are
-the same on every venue:
+`--secrets-env` loads `secrets.env` over the process environment. Variable names
+are uniform across venues:
 
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
@@ -167,41 +189,152 @@ the same on every venue:
 | `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 
-- An on-chain strategy needs only `STRATEGY_PRIVATE_KEY` and `RPC_URL`; a
-  HelloTrade, Hyperliquid, or Lighter strategy only the key (on Lighter, the
-  API key's private key).
-- Fees: Monad charges `gas_limit * min(max_fee, base_fee + priority_fee)`.
-  - Neither set: pay the network gas price (`eth_gasPrice`, refreshed every
-    second).
-  - `MAX_FEE_PER_GAS_WEI` alone: pay the network price, capped.
-  - Both set: fixed fees. Startup rejects a priority fee above the max fee.
-- Optional venue tuning variables are listed per venue below.
-- A venue that sets `private_key_env` reads its key from that variable instead
-  of `STRATEGY_PRIVATE_KEY`; see [Several Venues](#several-venues) for which
-  venues may share a key.
+- On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL`; HelloTrade,
+  Hyperliquid, and Lighter strategies need only the key (on Lighter, the API
+  key's private key).
+- **Monad gas fees** (`gas_limit * min(max_fee, base_fee + priority_fee)`):
+  - Neither gas variable set: pay network gas price (`eth_gasPrice`, refreshed
+    every second).
+  - `MAX_FEE_PER_GAS_WEI` alone: pay network price, capped.
+  - Both set: fixed fees (startup rejects priority fee above max fee).
+- Optional venue-specific tuning variables are listed in
+  [Order Entry](../venues/order-entry/README.md).
+- A venue setting `private_key_env` reads its key from that variable instead of
+  `STRATEGY_PRIVATE_KEY`; see [Several Venues](#several-venues) for key-sharing
+  rules.
+
+### Check Before Trading
+
+1. **Offline check** (no secrets, network, or output files):
+
+   ```sh
+   algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
+   ```
+
+   Rejects unknown config keys by name (so a misspelt limit like
+   `max_short_postion` fails here instead of trading without a short limit).
+
+2. **Venue pre-check** (loads secrets, opens [output files](#output-files),
+   takes the wallet lock, and runs venue startup checks including resting-order
+   cancels and position reads, without sending new orders or connecting to
+   NATS):
+
+   ```sh
+   algo_mm_bot --config runtime.json --strategy strategy.json \
+     --secrets-env secrets.env --live --max-messages 0
+   ```
+
+3. **Launch live:**
+
+   ```sh
+   target/release/algo_mm_bot \
+     --config /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/runtime.json \
+     --strategy /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
+     --secrets-env /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
+     --prod-strategy-id 0 \
+     --live \
+     --nats-url nats://127.0.0.1:4222
+   ```
+
+4. **Enable trading:** it loads `Stopped`; verify feeds, balances, and position
+   in LiveViewer, then switch the strategy mode to `Normal`.
+
+## Startup Safety & Multi-Venue
+
+### Orders Resting At Startup
+
+A run that terminates without landing its cancels (for example, a fatal venue
+error while RPC is down) can leave orders resting on the book. Before trading on
+KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, or Lighter, startup:
+
+- cancels every order its account rests in the strategy's market;
+- re-reads the account and refuses to start unless it is empty;
+- retries up to three rounds, one second apart (a cancel can miss an order
+  modified by a concurrent fill; persistent orders abort startup);
+- logs every cancelled order:
+
+  ```text
+  KURU2: cancelling 2 orders resting at startup: [OccupiedSlot { slot: 4, order_id: 700001 }, ...]
+  KURU2: no orders rest after 2 startup cancels
+  ```
+
+Startup **refuses without cancelling anything** when it detects:
+- **An order in another market:** indicates a shared or misconfigured wallet
+  (KURU2 reads only its own market, so it cannot catch this).
+- **A pending transaction:** an earlier run's in-flight transaction could land
+  after startup cancels and place an untracked order. Reconcile it first.
+
+**Graceful shutdown** cancels every open order. Venues with cancel-all support
+(`cancel_all` in `crates/core/src/venue_capabilities.rs`, currently HelloTrade
+and Lighter) send one cancel-all per instrument so even untracked orders are
+cleared, while still reporting each order individually.
+
+On **KURU2 through Relay**, graceful shutdown also runs a post-cancel sweep: it
+stops signing, waits until no in-flight intent can still land, and cancels
+anything remaining on the account (see
+[Kuru Relay order entry](../architecture/kuru-relay.md)). A lost Relay reply no
+longer terminates the run immediately — the worker waits out the intent deadline
+and checks on-chain whether it executed, failing only if the chain cannot settle
+it.
+
+*(Policy code: `crates/venues/src/resting_at_startup.rs`.)*
+
+### Position At Startup
+
+Because a strategy tracks position from its own fills, a restart without an
+account read would quote as if flat. After clearing resting orders, startup
+reads the account and initializes position from it (feeding the Quoter's
+position limits, skew, and PnL starting position):
+
+- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter): account position in the
+  instrument.
+- **Spot** (KURU2, Crystal): account base balance minus `target_base_quantity`
+  in `runtime.json` (the base balance held when flat):
+  - Fills move base balance by exact fill size, so restarts preserve inventory;
+    quote deposits and price moves do not affect it.
+  - Base deposits or withdrawals **do** affect it: update `target_base_quantity`
+    by the same amount in the same change.
+  - Required for live spot strategies. To start flat on current balances, set
+    `target_base_quantity` to the current base balance.
+  - Balance includes funds reserved/locked by resting orders (none remain after
+    startup cancels).
+- **Several venues:** each venue's account provides its own instrument's
+  position.
+
+The read uses the same venue queries as wallet balances (HelloTrade
+`account_summary`, Hyperliquid `clearinghouseState`, Lighter `account`, Perpl
+`getPosition`, KURU2 AccountCore balances, Crystal deposited/wallet balances)
+and logs the result:
+
+```text
+WETH: base balance 0.046 less target_base_quantity 0.04
+KURU2.WETHUSDC: starting from the account's position 0.006
+```
+
+- A failed position read aborts startup.
+- Legacy `starting_position` / `starting_positions` keys in strategy configs
+  load as `0` with a warning to delete them.
+- *(Code: `crates/runtime/src/venue_position.rs`.)*
 
 ### One Wallet Per Strategy
 
-- Every strategy trades with its own wallet; `STRATEGY_PRIVATE_KEY` has no
-  fallback to a shared key.
-- Why: two strategies on one wallet race for nonces and net their positions
-  into one balance, so neither knows what it holds.
+- Every strategy trades with its own wallet (`STRATEGY_PRIVATE_KEY` has no
+  shared fallback). Two strategies on one wallet race on nonces and net their
+  positions into one balance.
 - Live startup takes an exclusive lock on the signer address under
   `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`). A
-  second strategy with the same key, or a startup check run while that
-  wallet's strategy is live, refuses to start and names the holder.
-- KURU2 trades an AccountCore account that keys other than the signer can be
-  granted, so it also locks the account. Through Kuru Relay, a strategy's key
-  and its funds are separate; see [Kuru2 Live](../venues/order-entry/kuru2.md).
-- A strategy trading several venues has one wallet per venue; see
-  [Several Venues](#several-venues).
+  second strategy or `--live --max-messages 0` check using the same key refuses
+  to start and names the lock holder.
+- KURU2 also locks its AccountCore `account_id` because multiple keys can be
+  authorized on one account (through Relay, trading key and funds are separate;
+  see [Kuru2 Live](../venues/order-entry/kuru2.md)).
 
 ### Several Venues
 
-One strategy can trade several venues, one per instrument its actors trade,
-for example a KURU2 Quoter and a Perpl Quoter sharing a
-[global position projector](../concepts/actors/global-position.md).
-`runtime.json` lists them under `venues` instead of `venue`:
+One strategy can trade multiple venues (one per instrument its actors trade),
+such as a KURU2 Quoter and a Perpl Quoter sharing a
+[global position projector](../concepts/actors/global-position.md). List them
+under `venues` instead of `venue` in `runtime.json`:
 
 ```json
 {
@@ -216,277 +349,126 @@ for example a KURU2 Quoter and a Perpl Quoter sharing a
 }
 ```
 
-KURU2 goes through Relay here, so both venues sign with
-`STRATEGY_PRIVATE_KEY`: the key is the KURU2 account's trading key and owns
-the Perpl account.
+In this example, KURU2 uses Relay so both venues can sign with
+`STRATEGY_PRIVATE_KEY` (trading key for KURU2, account owner on Perpl).
 
-- **Venues share a key only where their nonces cannot collide.** A venue
-  that sends its own transactions (Perpl, Crystal, KURU2 `direct`) numbers
-  them from the key's account nonce, so two such venues on one key would take
-  each other's nonces, which stops Perpl. KURU2 through Relay only signs
-  intents, on their own nonce, and never moves the account nonce, so it may
-  share a key with one of them; two Relay venues on one key would interleave
-  intent nonces. HelloTrade, Hyperliquid, and Lighter share their key with
-  nothing.
-  Validation applies this to `private_key_env` names (unset is
-  `STRATEGY_PRIVATE_KEY`), and startup applies it to the keys they hold
-  before any venue claims a wallet. Put every key in the strategy's one
-  `secrets.env`.
-- **Startup goes venue by venue, in list order:** each runs its own checks,
-  claims its wallet, cancels what its account rests, and reads its starting
-  position before the next starts. The strategy is built from all the
-  positions, so a failure partway leaves no orders resting.
-- **Every actor's instrument is exactly one venue's,** and every venue is
-  traded. Each actor is checked against its own venue's rules (post-only on
-  Crystal and Perpl, `modify` support).
-- **The strategy is one unit of risk.** A fatal error on either venue, an
-  invalid feed, the reject policies, and the drawdown limits stop or pause
-  every venue, since they share a position.
-- **Shutdown drains every venue it can.** Each venue's cancels go out as their
-  own batch. A venue that has already failed is set aside rather than holding
-  up the others; the shutdown then fails, naming it
-  (`failed_venues=[perpl(...)]`), and its orders stay resting until the next
-  start cancels them. Graceful shutdown waits as long as the slowest venue's
-  grace.
-- **Status carries every wallet** (`wallets`, in list order, each with its
-  instrument); `wallet` stays the first venue's for older viewers.
-- `--live --max-messages 0` runs every venue's startup, including its startup
-  cancels.
+- **Key-sharing rule (no nonce collisions):** venues that send on-chain
+  transactions directly (Perpl, Crystal, KURU2 `direct`) consume the key's
+  account nonce and cannot share a key with each other. KURU2 via Relay signs
+  intents on separate intent nonces, so it may share a key with one direct
+  on-chain venue (but not another Relay venue). HelloTrade, Hyperliquid, and
+  Lighter never share keys. Validation checks `private_key_env` names (default
+  `STRATEGY_PRIVATE_KEY`), and startup checks resolved keys before locking. Put
+  all keys in the strategy's single `secrets.env`.
+- **Sequential startup:** venues initialize in list order (checks, wallet lock,
+  resting-order cancels, position read). Any failure leaves no orders resting.
+- **1-to-1 instrument mapping:** every actor's instrument maps to one venue,
+  and every listed venue is traded. Each actor is validated against its venue's
+  rules (post-only, `modify` support).
+- **Unified risk unit:** a fatal error on any venue, an invalid feed, reject
+  policies, or drawdown limits pause or stop all venues together.
+- **Shutdown:** drains each venue in parallel; a previously failed venue is set
+  aside so others still cancel, then shutdown reports it
+  (`failed_venues=[perpl(...)]`). Graceful shutdown waits for the slowest
+  venue's grace period.
+- **Status & pre-checks:** status reports `wallets` in list order (keeping
+  `wallet` as the first venue for older viewers). `--live --max-messages 0`
+  runs startup checks and cancels across every listed venue.
 
-### Check Before Trading
+## Advanced Options
 
-1. Offline: builds the strategy, without secrets, network, or output files.
+### Proposed Blocks
 
-   ```sh
-   algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
-   ```
-
-   This also rejects any strategy key the config does not take, naming it:
-   a misspelt limit such as `max_short_postion` fails here instead of
-   trading with no short limit.
-
-2. Against the venue: loads secrets, opens the run's
-   [output files](#output-files), takes the wallet lock, and runs the
-   venue's startup checks (see [Order Entry](../venues/order-entry/README.md)), without sending an order or
-   connecting to NATS.
-
-   ```sh
-   algo_mm_bot --config runtime.json --strategy strategy.json \
-     --secrets-env secrets.env --live --max-messages 0
-   ```
-
-3. Run live:
-
-   ```sh
-   target/release/algo_mm_bot \
-     --config /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/runtime.json \
-     --strategy /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
-     --secrets-env /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
-     --prod-strategy-id 0 \
-     --live \
-     --nats-url nats://127.0.0.1:4222
-   ```
-
-4. It loads `Stopped`; check it in LiveViewer, then set `Normal`.
-
-### Orders Resting At Startup
-
-A run that stops without its cancels landing (say, a fatal venue error while
-the RPC is down) leaves orders on the book. Before a KURU2, Crystal, Perpl,
-HelloTrade, Hyperliquid, or Lighter strategy trades, startup:
-
-- cancels every order its account rests in the strategy's market;
-- reads the account again and refuses to start unless it is empty;
-- repeats up to three rounds, a second apart, since a cancel can miss an order
-  a fill changed meanwhile; orders that keep coming back stop startup;
-- logs what it cancelled:
-
-  ```text
-  KURU2: cancelling 2 orders resting at startup: [OccupiedSlot { slot: 4, order_id: 700001 }, ...]
-  KURU2: no orders rest after 2 startup cancels
-  ```
-
-It refuses without cancelling anything, for an operator to look at, when it
-finds:
-
-- **an order in another market**: one wallet trades one strategy, so this
-  means the wallet is shared or misconfigured. KURU2 reads only its own market,
-  so it does not catch this;
-- **a pending transaction**: one the earlier run sent can land after the
-  cancels have looked, placing an order nothing knows of. Reconcile it first.
-
-A graceful shutdown cancels every open order. Where the venue has a
-cancel-all (`cancel_all` in `crates/core/src/venue_capabilities.rs`, today
-HelloTrade and Lighter), it sends that once per instrument instead of a cancel per order,
-so it also takes an order the strategy does not know of. Each order still ends
-with its own report.
-
-KURU2 through Relay also sweeps at graceful shutdown, after the strategy's own
-cancels: it stops signing, waits until no intent of the run can still land,
-and cancels whatever the account rests, so an order whose Relay reply was lost
-does not outlive the run (see [Kuru Relay order entry](../architecture/kuru-relay.md)). A lost
-reply no longer ends the run by itself: the key waits out the intent's
-deadline and reads from the chain whether it ran. Only a reply the chain
-cannot settle is fatal.
-
-Kuru (the first protocol) never gained this, and is retired. The policy is in
-`crates/venues/src/resting_at_startup.rs`; each venue supplies only how to
-read and cancel its resting orders.
-
-### Position At Startup
-
-A strategy counts position from its own fills, so a restart alone would quote
-as if flat. Once its resting orders are cancelled, startup reads the account
-and starts from it; with nothing resting, no fill can move it between the read
-and the first quote. The Quoter's position limits and skew act on it, and PnL
-counts it as the starting position.
-
-- Perps (Perpl, HelloTrade, Hyperliquid, Lighter): the account's position in
-  the instrument.
-- With several venues, each venue's account gives its own instrument's
-  position.
-- Spot (KURU2, Crystal): the account's base balance minus the venue's
-  `target_base_quantity` in `runtime.json`, the base balance it holds when
-  flat.
-  - A fill moves the base balance by exactly its size, so a restart resumes
-    the inventory the last run left. Quote deposits and price moves do not
-    move it.
-  - A base deposit or withdrawal does: change `target_base_quantity` by the
-    same amount in the same change.
-  - Required: a spot strategy without it does not start live. To start flat
-    on the current balances, set it to the account's base balance.
-  - The balance counts funds reserved by resting orders (KURU2) or locked in
-    them (Crystal deposits); after the startup cancels there are none.
-- The read is the one the dashboard's wallet balances use (HelloTrade's
-  `account_summary`, Hyperliquid's `clearinghouseState`, Lighter's `account`,
-  Perpl's
-  `getPosition`, KURU2 AccountCore balances,
-  Crystal deposited or wallet balances). The log shows it:
-
-  ```text
-  WETH: base balance 0.046 less target_base_quantity 0.04
-  KURU2.WETHUSDC: starting from the account's position 0.006
-  ```
-
-- A failed read stops startup.
-- The strategy config no longer sets a starting position: `starting_position`
-  and `starting_positions` still load at `0`, with a warning to delete them.
-- Code: `crates/runtime/src/venue_position.rs`.
-
-## Proposed Blocks
-
-On-chain feeds (KURU2, Crystal, Perpl) follow finalized blocks unless
-`runtime.json` says otherwise:
+On-chain feeds (KURU2, Crystal, Perpl) default to `"finalized"` blocks. To
+subscribe to proposed blocks (~0.55 s earlier), set in `runtime.json` and
+restart:
 
 ```json
 "onchain_blocks": "proposed"
 ```
 
-- **Their feeds then subscribe to the proposed channel**, about 0.55 s
-  sooner. Off-chain feeds are unaffected. The default is `"finalized"`.
-- **The cost is an abandoned proposal**, about once every 2.4 days on
-  mainnet: the strategy has already seen its trades, and its book until the
-  recorder's resync re-seeds the feed (see
+- Off-chain feeds are unaffected.
+- **Trade-off:** abandoned proposals occur roughly once every 2.4 days on
+  mainnet; the strategy sees those trades and book state until the recorder
+  resyncs and re-seeds the feed (see
   [Proposed Channel](../reference/market-data-spec/onchain-engine.md#proposed-channel)).
-- **Simulation still replays finalized blocks** at their finalized receive
-  times, so a strategy on proposed blocks sees data sooner live than it did
-  in simulation.
-- **It takes a restart** to change, like the rest of `runtime.json`.
+- **Simulation difference:** offline simulation still replays finalized blocks
+  at finalized receive times.
 
-## Venues
+### Venues
 
-Each venue differs in order entry, funding, startup checks, modify support,
-and how fills arrive. See [Order Entry](../venues/order-entry/README.md) for the comparison
-table and each venue's setup.
+Each venue differs in order entry, funding, startup checks, modify support, and
+fill delivery. See [Order Entry](../venues/order-entry/README.md) for the
+comparison table and per-venue setup.
 
-## Busy Polling And CPU Pinning
+### Busy Polling And CPU Pinning
 
-Off by default. Both modes take two flags that trade a core for latency:
+Off by default. Both shadow and live modes accept two flags that trade a
+dedicated CPU core for lower wakeup latency:
 
-- `--busy-poll`: the loop waits for market data by spinning on the NATS
-  socket instead of sleeping in the kernel, so it sees a packet as soon as it
-  lands and runs it on a warm cache. It uses a whole core all the time, even
-  while the feed is quiet.
-- `--pin-cpu N`: pins the loop's thread to CPU `N` once startup is done.
-  Threads started before it (the venue's sender and receipt threads, control,
-  status, post-trade) keep the unit's CPUs, which include `N`, so they can
-  still run there; threads the loop starts later inherit the pin.
-- Use them together. Busy polling without a pin lets the scheduler move the
-  spinning thread; a pin without busy polling still sleeps between packets.
-- The core should belong to the loop alone. A pin keeps the loop on its core
-  but not other processes off it. List the unit under
-  `cpu_isolation.strategies` in the services config, which moves it to a
-  slice of its own and keeps the rest of the host off the core (see
-  [CPU isolation](deployment.md#cpu-isolation)). Do not exclude the core
-  from `system.slice` alone: strategy units are under `system.slice`, so
-  the loop could then no longer pin to it.
-- Every strategy unit already runs at a high CPU weight, which puts it ahead
-  of recorders and builds when the host runs short of CPU but does not keep
-  them off its core; see
-  [CPU weights](deployment.md#cpu-weights).
-- Compare with the status line's timings
-  ([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)):
-  the `delivery_*` fields show the wake-up, the `envelope_*` fields the
-  turnaround.
+- `--busy-poll`: spins on the NATS socket instead of sleeping in the kernel
+  (consumes 100% of one core continuously).
+- `--pin-cpu N`: pins the live loop thread to CPU `N` after startup (earlier
+  helper threads keep the unit's CPUs; threads spawned later inherit the pin).
 
-## Output Files
+Always use both flags together **and** isolate CPU `N` under
+`cpu_isolation.strategies` in `production-services.json` (see
+[CPU isolation](host-tuning.md#cpu-isolation)). Do not exclude `N` from
+`system.slice` alone — strategy units live in `system.slice`, so pinning would
+fail. Every strategy unit already gets `CPUWeight=1000` (see
+[CPU weights](host-tuning.md#cpu-weights)).
 
-Shadow and live runs write all their files to one directory, one set per run:
+Evaluate impact using the status line's `delivery_*` (wakeup) and `envelope_*`
+(turnaround) timings
+([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)).
+
+## Outputs & Logging
+
+### Output Files
+
+Shadow and live runs write one set of files per run into `--output-dir`
+(default `/data/post_trade/<strategy name>`, where `<strategy name>` strips the
+`Strategy:` prefix from `strategy_id`):
 
 ```text
 <output dir>/<session_id>-post_trade.jsonl    action and fill records
 <output dir>/<session_id>-actions.csv         actions, as CSV
 <output dir>/<session_id>-responses.csv       acks, rejects, and fills, as CSV
-<output dir>/<session_id>-strategy_log.jsonl  the strategy log, below
+<output dir>/<session_id>-strategy_log.jsonl  durable strategy log (below)
 ```
 
-- The output dir is `--output-dir DIR`, by default
-  `/data/post_trade/<strategy name>`. The strategy name is the runtime
-  config's `strategy_id` without `Strategy:`, as the viewer's grid shows it:
-  `Strategy:kuru2_monusdc` writes to `/data/post_trade/kuru2_monusdc/`.
-- The session id is the one in the status payload, which the viewer shows when
-  it notes a restart, so the files line up with a run. It reads
-  `<strategy name>-<UTC start>-<pid>`, such as
-  `kuru2_monusdc-20261123T153012Z-4242`, so a run's files sit together and
-  sort by start time. A restart never writes into the last run's files.
-- The strategy process prints the output dir and session id at startup. A dry run writes
-  nothing.
-- The files are readable by the strategy process's user group, and the output dir by its
-  group too (group read, plus traverse on the dir), even under a unit's
-  private `UMask=0077`, so operators in that group can analyze a run without
-  sudo. The strategy process only adds these bits; it never removes any. If it cannot add
-  them, it prints a warning and keeps trading.
+- **`session_id`** matches the status payload shown in LiveViewer
+  (`<strategy name>-<UTC start>-<pid>`, e.g.
+  `kuru2_monusdc-20261123T153012Z-4242`), so restarts never overwrite prior
+  runs and files sort chronologically.
+- Dry runs write nothing.
+- Even under `UMask=0077`, the process adds group-read bits on output files (and
+  group-traverse on the output dir) so operators in the service group can
+  inspect runs without `sudo`.
 
-## Strategy Log File
+### Strategy Log File
 
-Both modes write every venue ack, fill, reject, and runtime error to the run's
-`<session_id>-strategy_log.jsonl`: the same batches published on
-`strategy.<id>.log` for the viewer. The viewer holds only what it saw live, so
-this file is the durable copy.
+Both modes write every venue ack, fill, reject, mode change, and runtime error
+to `<session_id>-strategy_log.jsonl` — the durable copy of what LiveViewer
+streams on `strategy.<id>.log`.
 
-- Each line is one entry, tagged with the sequence of its batch:
+Each line is one JSON entry tagged with its batch `sequence`:
 
-  ```json
-  {"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel_ack","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU2.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":"0x5d0c...e41a"}
-  ```
+```json
+{"sequence":2,"timestamp_ns":1792269268122029568,"kind":"cancel_ack","internal_order_id":"Strategy:test|Quoter:q|buy|1","instrument":"KURU2.XAUT0USDC","side":"buy","price":3300.84,"quantity":0.05,"message":null,"transaction_hash":"0x5d0c...e41a"}
+```
 
-- `kind` is `ack`, `cancel_ack`, `modify_ack`, `fill`, `reject`,
-  `cancel_reject`, `modify_reject`, `error`, `warn`, or `info`. Acks are
-  logged when the venue answers, with the carrying transaction where there is
-  one. A modify logs once, as the new order's `modify_ack` or `modify_reject`.
-- A reject (`reject`, `cancel_reject`, `modify_reject`) also carries
-  `reject_reason`, a stable code for why, such as `order_already_filled`,
-  `replaced_order_gone`, `post_only_would_cross`, or `reverted`
-  (`RejectReason::code`). `message` keeps the venue's own text. Other entries
-  have no `reject_reason`.
-- Every strategy mode change is logged with its cause, as
-  `strategy mode <from> -> <to>: <reason>`, and printed to the journal. The
-  cause is the startup mode, a control command, invalid or valid again PnL
-  marks, a drawdown threshold, the submit reject policy (with its reject
-  count, actor, instrument, window, and last reason), or shutdown. A change to
-  `Stopped` is an `error`; any other is `info`.
-- A full telemetry queue drops a whole batch, from the file as well as the
-  bus, so a jump in `sequence` means missing entries.
-- The status-publisher thread writes and flushes the file after each batch,
-  never the trading loop: a slow or full disk costs telemetry, not trading. A
-  failed write is reported once and the run continues without the file.
+- **`kind`:** `ack`, `cancel_ack`, `modify_ack`, `fill`, `reject`,
+  `cancel_reject`, `modify_reject`, `error`, `warn`, or `info`. Modifies log
+  once as the new order's `modify_ack` or `modify_reject`.
+- **Rejects:** `reject`, `cancel_reject`, and `modify_reject` include a stable
+  `reject_reason` code (such as `order_already_filled`, `replaced_order_gone`,
+  `post_only_would_cross`, or `reverted`) alongside the venue's raw `message`.
+- **Mode transitions:** logged as `strategy mode <from> -> <to>: <reason>`
+  (also printed to the journal) with the cause (startup, control command,
+  invalid/recovered PnL marks, drawdown, submit reject policy, or shutdown).
+  Transitions to `Stopped` log as `error`; others as `info`.
+- **Non-blocking I/O:** the status-publisher thread writes and flushes after
+  each batch, never the trading loop. A full telemetry queue drops a whole batch
+  (visible as a gap in `sequence`), and disk write failures log once without
+  stopping trading.

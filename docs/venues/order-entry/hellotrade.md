@@ -9,13 +9,10 @@
 - **`leverage` is required and sets the margin each order reserves.** Startup
   sets it on the instrument and stops above its `maxLeverage`; past free
   collateral divided by it, orders reject with `4100 Insufficient margin`.
-- **No modify and no local pacing.** Startup rejects a `modify` Quoter, and
-  requests over HelloTrade's rate limit come back as `rate_limited`
-  rejections (code 4029), which back the strategy off the venue: submits
-  muted, or cancels delayed, for growing waits, then `Stopped` mode; see
+- **No modify and no local pacing.** Startup rejects a `modify` Quoter.
+  Rate-limit rejections (code 4029; ~20 req / 2 s in production) back the
+  strategy off via `rate_limited` and then `Stopped` mode; see
   [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
-  The limit measured from production rejects is about 20 requests in any 2 s
-  (a requote is two: a cancel and a new order).
 - **Execution reports carry no fee.** Each fill is charged the configured
   (or default tier 0) fee; higher-tier rebates never show in post-trade.
 - **Anything that may leave the position wrong is fatal:** a fill the
@@ -24,7 +21,7 @@
   another instrument stops startup.
 
 Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md).
+Comparison with other venues: [Order Entry](README.md#comparison).
 Market data: [HelloTrade Market Data](../market-data/hellotrade.md).
 
 ## Contents
@@ -53,6 +50,10 @@ Market data: [HelloTrade Market Data](../market-data/hellotrade.md).
   quantity increment come from the venue's instrument listing at startup.
   `tick_size` must land on that price grid. A price or size with more
   decimals than allowed, or off the increment, is rejected, never rounded.
+  The strategy sizes reducing orders by the increment (or the quantity
+  precision when the listing gives none) and the minimum size, as strategy
+  simulation does from the recording. An increment that is not one over a
+  whole number, such as 0.3, fails startup: no size grid expresses it.
 - **Send times**: each action record carries when its message was written to
   the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).

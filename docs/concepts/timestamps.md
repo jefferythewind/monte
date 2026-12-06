@@ -36,9 +36,6 @@ Comparing with ordering against clock events:
 - [Rows Without A Receive Time](#rows-without-a-receive-time)
 - [Where Block Time Still Applies](#where-block-time-still-applies)
 - [Where This Lives In Code](#where-this-lives-in-code)
-- [Latency Timestamps](../core-workflow/post-trade-analysis.md#latency-timestamps):
-  what each recorded timestamp means, from a venue's update to an order and
-  back (another page)
 
 ## Live
 
@@ -155,7 +152,7 @@ Beyond backfilled rows, two things stay on block time for on-chain venues:
 | Recorder stamping, archive and live | `crates/market_data/src/onchain/engine.rs` |
 | Replay restamping | `crates/market_data/src/replay/receive_time.rs` |
 | Live envelope parsing and restamping | `crates/market_data/src/live_consume.rs` |
-| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bin/algo_mm_bot.rs` and `algo_mm_bot/live.rs` |
+| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bin/algo_mm_bot.rs` and `crates/runtime/src/bin/algo_mm_bot/live.rs` |
 | Feed age | `update_feed_age` in `crates/runtime/src/bin/algo_mm_bot.rs` |
 | Per-venue field table, archive format | [Market data spec](../reference/market-data-spec/README.md) |
 

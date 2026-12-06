@@ -113,7 +113,7 @@ WantedBy=multi-user.target
 - Install it `0644 root:root`:
   `install -m 0644 -o root -g root <unit> /etc/systemd/system/`, then
   `systemctl daemon-reload`. The CPU-weight drop-in applies to it by name; see
-  [CPU weights](deployment.md#cpu-weights).
+  [CPU weights](host-tuning.md#cpu-weights).
 
 ## Editing A Strategy's Files
 
@@ -129,7 +129,7 @@ install -o algo -g algo -m 0600 secrets.env "$dir/secrets.env"   # secrets only
 
 - `cp -p` keeps the backup's owner and mode. An editor that writes a new file,
   or a plain `cp` as root, leaves it `root`-owned or with root's umask.
-- Version the configs in the team repo; see
+- Version the configs in the control repo; see
   [Tracking Production Strategies](strategy-repo.md).
 
 ## Checking A Host

@@ -1,80 +1,158 @@
 # Quant Workflow
 
-A map of the research loop, from signal idea to live strategy, with a link to
-the doc that owns each step. The premise: research, replay, recording, and live
-trading share one market-data and signal path, so a signal that works in signal
-sampling is the same signal a live actor reads.
+A map of the research loop, from market data to live strategy and back, with a
+link to the doc that owns each step. The premise: research, replay, recording,
+and live trading share one market-data and Signal path, so a Signal that works
+in signal sampling is the same Signal a live Actor reads.
 
-## 1. Have A Signal Idea
+```mermaid
+flowchart LR
+    Seg[(Avro Segments)] --> Samp["signal_sampling (Rust)"]
+    Samp --> CSV["samples.csv (features + targets)"]
+    CSV --> Fit["Fit Valuation (Python)"]
+    Fit --> Val[valuation / Strategy config]
+    Val --> Sim["strategy_simulation (Rust)"]
+    Seg --> Sim
+    Sim --> PTA[Post-Trade & Markout Analysis]
+    Val --> Live["algo_mm_bot (--shadow-live → --live)"]
+    Live --> LivePTA[Live Post-Trade & Latencies]
+    LivePTA -.->|calibrate latencies & parity| Sim
+    LivePTA -.->|iterate signals & actors| Fit
+    PTA -.->|iterate signals & actors| Fit
+```
 
-- Start from a hypothesis about market state: short-term momentum (an `EMA`
-  over trades), cross-venue fair value (external midpoints), book imbalance
-  (`TopOfBookImbalanceFitSignal`, `MicropriceFitSignal`, or
-  `PriceForNotional` bid vs ask), trade flow
-  (`TradeFlowImbalanceFitSignal`), or a spread/liquidity regime
-  (fixed-notional depth).
-- Keep it parameterized so it can be fitted, swept, and reused.
+## Quick Reference
 
-## 2. Write Signals
+| Stage | Tool / Module | Output | Canonical Doc |
+| --- | --- | --- | --- |
+| Explore data | `SignalSampling`, Data Dashboard, Segment Index, `market_stats` | Market data tables, coverage, spreads, volume | [Signal Sampling](core-workflow/signal-sampling.md), [Segment Index](architecture/segment-index.md), [Dashboard](operations/dashboard.md), [Market Stats](operations/market-stats.md) |
+| Build Signals | `algo_trading.signals`, `fit_signals` | Signal graph spec | [Signal Library](core-workflow/signal-library.md), [Signal Types](reference/signal-types.md) |
+| Sample & targets | `signal_sampling` (`ALGO_MM_CARGO_PROFILE=release`) | `samples.csv` (features + lookaheads) | [Signal Sampling](core-workflow/signal-sampling.md), [Signal Viewer](core-workflow/signal-viewer.md) |
+| Fit & validate | Python (`pandas`, any modeling library) | Runtime Signal valuation | [Fitting A Model](core-workflow/fitting-a-model.md) |
+| Simulate & sweep | `StrategySimulation`, `StrategySimulationBatch` | `result.json`, `actions.csv`, `responses.csv`, `fills.csv` | [Build A Strategy](core-workflow/build-a-strategy.md), [Fill Model](concepts/simulator-fill-model/README.md) |
+| Deploy & monitor | `algo_mm_bot`, `LiveViewer`, strategy repo | Live post-trade CSV/JSONL, telemetry | [Live Strategies](operations/live-strategies.md), [LiveViewer](core-workflow/live-viewer/README.md), [Strategy Repo](operations/strategy-repo.md) |
+| Measure & profile | Post-trade analysis, `--profile` / callgrind | Markouts, hop latencies, CPU profile | [Post-Trade Analysis](core-workflow/post-trade-analysis.md), [Profiling](core-workflow/profiling.md) |
 
-- Signals are deterministic functions of market data and other signals; some
-  subscribe to updates (level changes, trades), others compose signals.
-- Compose existing signals first: [Use the Signal Library](core-workflow/signal-library.md),
-  [Signals](concepts/signals.md), and the Rust reference
-  [Signal Types](reference/signal-types.md). Add a new Rust signal only when
-  needed: [Writing A New Signal](core-workflow/writing-a-new-signal.md).
+## Practical Rules Before You Start
 
-## 3. Sample At Informative Moments
+- **Use release builds for real-data runs:** set `ALGO_MM_CARGO_PROFILE=release`
+  for `signal_sampling` and `strategy_simulation` (identical output, 5–7×
+  faster). Leave it unset (`dev`) for tests.
+- **Keep fit and simulation periods separate:** fit on one window and evaluate
+  out of sample in simulation before deploying.
+- **Put regime filters in the Signal graph, not in pandas:** express wide-spread
+  or stale-reference guards as Signals so simulation and live trading pause in
+  the exact same regime.
+- **Account for fees and on-chain gas:** simulation deducts default venue fees
+  (override via `fees_bps`), but does **not** charge on-chain gas — account for
+  gas separately on on-chain venues.
 
-- Samplers (`BookSampler`, `TradeSampler`, `ClockSampler`, `ImpulseSampler`,
-  `EOPSignalSampler`) choose which rows the fit sees. The fitted valuation
-  still evaluates on every packet where its inputs change, so pick samplers
-  that emphasize informative moments.
-- Exact sampler conditions: [Signal Sampling](core-workflow/signal-sampling.md#samplers).
+## 1. Explore And Verify Data
 
-## 4. Build A Matrix
+- Start by looking at the market data itself: you can pull recorded market data
+  into Python by running a `SignalSampling`
+  ([Signal Sampling](core-workflow/signal-sampling.md)) to inspect quotes,
+  spreads, trades, and book behavior directly.
+- Replayed data is drawn from recorded segments. Check what instruments and
+  time windows have been recorded and are healthy in the
+  [Segment Index](architecture/segment-index.md) or the
+  [Data Dashboard](operations/dashboard.md) (which summarizes it), and use
+  [Market Stats](operations/market-stats.md) for summary metrics.
+- Check venue microstructure and simulator assumptions for the target market:
+  order-by-order vs. aggregate-level fill model
+  ([Simulator Fill Model](concepts/simulator-fill-model/README.md)), and whether
+  trades lead book updates ([Leading Trades](analysis/leading-trades.md)).
 
-- Signal sampling replays segments through `MarketDataEngine`, the same Engine
-  strategy simulation and live trading use, and writes a sample table
-  (`samples.csv`): the feature matrix.
+## 2. Have A Signal Idea And Write Signals
+
+- **What a Signal is:** an object that measures something about the market. It
+  listens to a subset of updates (book, trade, clock) from one or more
+  instruments, maintains internal state, and outputs a single value along with
+  a boolean indicating whether it is valid.
+- **Why we write Signals:** a Signal summarizes very high-dimensional data (all
+  of the current and historical sizes across every level of the order book, plus
+  all of the trades seen up to now) into a single dimension. A core part of
+  quant research is writing new Signals that summarize this data differently to
+  generate insight about where the market is going.
+- **Start from a hypothesis and iterate:** for example, you might have an idea
+  about computing short-term momentum over trades (or cross-venue fair value,
+  book imbalance, trade flow, or a spread/liquidity regime — these are just
+  examples). Think about the formula you want to compute, keep ideas
+  parameterized, and experiment with different behaviors and variants to measure
+  how much predictive power each one has.
+- **Compose vs. write in Rust:** the Signal infrastructure supports both
+  composing existing building-block Signals and writing a new Signal in Rust. If
+  your Signal can be expressed as a composition of existing building blocks, it
+  is usually better to do it that way: see
+  [Signal Library](core-workflow/signal-library.md),
+  [Signals](concepts/signals.md), and
+  [Signal Types](reference/signal-types.md). When you need custom state or
+  logic, see [Writing A New Signal](core-workflow/writing-a-new-signal.md).
+
+## 3. Sample Features And Targets In One Pass
+
+- A single `signal_sampling` run replays Avro segments through
+  `MarketDataEngine` (the same Engine used by simulation and live trading) and
+  writes `samples.csv` containing both feature columns and lookahead target
+  columns.
+- **Samplers** (`BookSampler`, `TradeSampler`, `ClockSampler`, `ImpulseSampler`,
+  `EOPSignalSampler`) choose which rows the fit sees; the fitted valuation still
+  evaluates on every packet where its inputs change.
+- **Targets** are built from lookahead columns (for example,
+  `future_midpoint_bps = (future_midpoint - current_midpoint) / current_midpoint * 10000`)
+  and are research-side labels only — never inputs to a live Signal.
+- Visually inspect sampled Signals and regimes with
+  [Signal Viewer](core-workflow/signal-viewer.md).
 - See [Signal Sampling](core-workflow/signal-sampling.md).
 
-## 5. Define A Target
+## 4. Fit And Validate A Valuation
 
-- Usually a future price move from the sample time, built from lookahead
-  columns, for example:
-
-  ```text
-  future_midpoint_bps = (future_midpoint - current_midpoint) / current_midpoint * 10000
-  ```
-
-- Targets are research-side labels, never inputs to a live signal.
-
-## 6. Fit A Model
-
-- Start simple: check missing and invalid values, fit a linear regression,
-  validate out of sample, and compare against simple baselines.
-- Before advancing a valuation, inspect its outliers and how often it is
-  invalid; this often exposes bad behavior in underlying signals.
+- Inspect missing/invalid rates and outliers first (which often expose bugs in
+  underlying Signals), then fit whatever model makes sense for the problem —
+  linear models (with or without an intercept), nonlinear or tree-based models,
+  regime-switching rules, or hand-crafted combinations. Validate out of sample
+  and compare against simple baselines such as the current midpoint.
+- Express the selected valuation as runtime Signals (for example, using
+  `LinearCombination`, `Expression`, `Cond`, or a custom Rust Signal if needed)
+  so simulation and live trading evaluate the exact same formula.
 - See [Fitting A Model](core-workflow/fitting-a-model.md).
 
-## 7. Plug The Valuation Into Actors
+## 5. Plug The Valuation Into Actors And Simulate
 
-- `Quoter` places passive orders around the actor's fair value; `Aggressor`
-  sends IOC orders when the market is sufficiently mispriced.
-- See [Actors](concepts/actors/README.md) and
+- `Quoter` places passive orders around fair value; `Aggressor` sends IOC orders
+  when the market is sufficiently mispriced. See
+  [Actors](concepts/actors/README.md) and
   [Build A Strategy](core-workflow/build-a-strategy.md).
+- Use `StrategySimulationBatch` to sweep Actor parameters (edge, skew,
+  price-change mode, sizing) and candidate valuations in a single pass over the
+  data; each case gets its own simulator copy so cases never take each other's
+  liquidity.
+- Check [Simulating Each Venue](core-workflow/build-a-strategy.md#simulating-each-venue)
+  for the clock and latency settings that match live on each venue, and review
+  [Replay Vs Live](architecture/overview.md#replay-vs-live).
 
-## 8. Simulate, Then Run Live
+## 6. Deploy Shadow, Then Live
 
-- Run strategy simulation before live trading; both use the same signal graph
-  and actor logic. See [Replay Vs Live](architecture/overview.md#replay-vs-live).
+- Validate the config offline (`--dry-run`) and run `--shadow-live` first: it
+  runs the same config, Signals, Actors, and live packet path as live mode while
+  a local client acknowledges orders without sending them to the venue.
+- Deploy live (`--live`) through the [Strategy Repo](operations/strategy-repo.md).
+  Strategies load in `Stopped` mode by default: verify quotes, positions, and
+  feed health in [LiveViewer](core-workflow/live-viewer/README.md) before
+  switching to `Normal`.
+- See [Running Live Strategies](operations/live-strategies.md).
 
-## 9. Measure And Iterate
+## 7. Measure, Calibrate, And Iterate
 
-- [Post-Trade Analysis](core-workflow/post-trade-analysis.md): action and fill
-  context from simulation and live runs.
-- [Market Stats](operations/market-stats.md): hourly volume, spreads, and
-  update counts.
-- [Profiling](core-workflow/profiling.md): where Engine and signal time goes.
-- [CLI Commands](reference/cli-commands.md): commands for each step.
+- **Post-trade analysis & markouts:** inspect fills, order-generation edge,
+  reject rates, and hop latencies in
+  [Post-Trade Analysis](core-workflow/post-trade-analysis.md). Always compute
+  markouts against the instrument's `Microprice` with `exclude_own_orders: true`
+  (the canonical markout mark in [Glossary](glossary.md)) so simulation, live,
+  and one-off research numbers stay comparable.
+- **Live-to-replay parity:** replay a live window in simulation using observed
+  hop latencies and fees to separate model error from latency/adverse selection
+  or sim-vs-live divergence.
+- **Performance:** use [Profiling](core-workflow/profiling.md) when offline
+  runs or live tick-to-trade hops become a bottleneck.
+- **CLI reference:** [CLI Commands](reference/cli-commands.md).

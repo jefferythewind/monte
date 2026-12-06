@@ -1,8 +1,9 @@
 # Writing A New Signal
 
-- **Compose first.** Prefer composing library Signals, then a small stateless
-  Signal, and write a stateful one only when the behavior needs custom state
-  or callback timing.
+- **Both composition and custom Rust Signals are first-class.** Composing
+  library Signals is usually simpler when existing building blocks express the
+  idea; write a stateless or stateful Rust Signal whenever custom logic, state,
+  or callback timing is cleaner.
 - **Implement `id()`, `dependencies()`, `resolve_dependencies()`, `value()`,
   and `is_valid()`.** Every other method defaults to no subscriptions and a
   no-op callback; override only what the behavior needs.
@@ -55,14 +56,16 @@ Before a PR, run both full suites; see [Testing](testing.md#suites).
 
 ## When To Write One
 
-Prefer, in order:
+The Signal infrastructure supports both composing existing building blocks and
+writing new Signals in Rust. As a rule of thumb:
 
-1. Compose existing Signals: `Expression`, `LinearCombination`, `Hold`,
-   `Accumulator`, and the rest of the [Signal Library](signal-library.md).
-2. A small stateless Signal, when the operation is reusable and clearer as a
-   named component.
-3. A stateful Signal, when the behavior needs custom packet, book, trade, or
-   end-of-packet state or callback timing.
+1. Compose existing Signals (`Expression`, `LinearCombination`, `Hold`,
+   `Accumulator`, and the rest of the [Signal Library](signal-library.md)) when
+   the formula fits naturally.
+2. Write a small stateless Rust Signal when an operation is reusable or clearer
+   as a named component.
+3. Write a stateful Rust Signal when the behavior needs custom packet, book,
+   trade, or end-of-packet state or callback timing.
 
 Whatever you write must have deterministic configuration, explicit
 dependencies, and clear validity behavior. Its Python wrapper must produce

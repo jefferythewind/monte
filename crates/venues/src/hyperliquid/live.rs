@@ -33,14 +33,14 @@ use super::{MarketKind, fetch_metas, resolve};
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, next_json, post_json, read_frame, send_text,
-    spawn_session, within,
+    spawn_session_with, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
 use algo_mm_core::InstrumentId;
-use algo_mm_execution::ExecutionError;
+use algo_mm_execution::{ExecutionError, OrderEvent};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -88,28 +88,42 @@ pub struct HyperliquidLiveConfig {
 /// Check the account, open the session, and start the venue. Sends no order.
 pub fn connect_hyperliquid_live_venue(
     config: HyperliquidLiveConfig,
-) -> Result<WorkerVenue, ExecutionError> {
+) -> Result<(WorkerVenue, u32), ExecutionError> {
     let signer = HyperliquidSigner::new(&config.private_key_hex, config.mainnet)
         .map_err(ExecutionError::new)?;
-    spawn_live_venue_with(config, signer, RecoveryLimits::default())
+    spawn_live_venue_with_sz_decimals(config, signer, RecoveryLimits::default())
 }
 
-/// Start the worker and wait for its session to open.
-pub(crate) fn spawn_live_venue_with(
+/// Start the worker and wait for its session to open, returning the venue and
+/// the coin's `sz_decimals` read at startup.
+fn spawn_live_venue_with_sz_decimals(
     config: HyperliquidLiveConfig,
     signer: HyperliquidSigner,
     limits: RecoveryLimits,
-) -> Result<WorkerVenue, ExecutionError> {
+) -> Result<(WorkerVenue, u32), ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
-    spawn_session(
+    spawn_session_with(
         VENUE,
         "hyperliquid-oe",
         commands,
         STARTUP_TIMEOUT,
         move |runtime, output| {
-            start(runtime, config, signer, limits, command_rx, output).map(Session::run)
+            start(runtime, config, signer, limits, command_rx, output).map(|session| {
+                let sz_decimals = session.orders.units().sz_decimals();
+                (sz_decimals, session.run())
+            })
         },
     )
+}
+
+/// Start the worker and wait for its session to open.
+#[cfg(test)]
+pub(crate) fn spawn_live_venue_with(
+    config: HyperliquidLiveConfig,
+    signer: HyperliquidSigner,
+    limits: RecoveryLimits,
+) -> Result<WorkerVenue, ExecutionError> {
+    spawn_live_venue_with_sz_decimals(config, signer, limits).map(|(venue, _)| venue)
 }
 
 /// Everything before the session trades. See the module docs.
@@ -283,11 +297,22 @@ impl Session {
                     self.output.emit_all(command.rejected(now, reason));
                 }
             }
-            WorkerCommand::Cancel(request) => {
-                if let CancelAction::Refused(reason) = self.orders.cancel(request) {
+            WorkerCommand::Cancel(request) => match self.orders.cancel(request) {
+                CancelAction::Queued | CancelAction::Deferred => {}
+                CancelAction::CancelledLocally(ids) => {
+                    self.output
+                        .emit_all(ids.into_iter().map(|internal_order_id| {
+                            OrderEvent::CancelAccepted {
+                                timestamp: now,
+                                internal_order_id,
+                                transaction_hash: None,
+                            }
+                        }));
+                }
+                CancelAction::Refused(reason) => {
                     self.output.emit_all(command.rejected(now, reason));
                 }
-            }
+            },
             WorkerCommand::Replace(request) => {
                 if let Err(reason) = self.orders.replace(request, now) {
                     self.output.emit_all(command.rejected(now, reason));

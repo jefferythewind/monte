@@ -1,9 +1,17 @@
 # Market Data Storage and Replay Specification
 
-The implementation contract for the `algo-mm-market-data` crate: how segments
-are laid out on disk, how replay reads them, and how each venue's rows are
-normalized. For contributors changing a recorder, a venue parser, or replay.
-Read [Recording](../../architecture/recording.md) first for the recorder model.
+- **Receive-time replay clock:** off-chain venues segment and replay on
+  recorder receive time; on-chain venues segment on block time and restamp to
+  receive time during replay.
+- **1-second file discovery padding:** replay expands `[start, end]` by 1 s on
+  each side when matching segment filenames so rows straddling a boundary are
+  never missed.
+- **Quantity conversion happens at read time:** raw venue quantities stay in
+  Avro segments and are converted to base units on replay and live consumption.
+
+The implementation contract for the `algo-mm-market-data` crate, for
+contributors changing a recorder, a venue parser, or replay. Read
+[Recording](../../architecture/recording.md) first for the recorder model.
 
 | Page | Covers |
 | --- | --- |

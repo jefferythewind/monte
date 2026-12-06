@@ -169,8 +169,9 @@ incremental and merged-depth rows look like this in practice:
 | `BYBIT.MONUSDTP` | 11,158 | 0 |
 | `BINANCE.MONUSDTP` | 5,315 | 5,315 |
 
-Only the order-keyed and Binance diff-stream rows ever hold a book known to be
-complete; the incremental row settles for a proxy (see
+Among the rows above, the pure incremental-delta row (Coinbase, OKX, Lighter,
+and older Bybit recordings without minute images) settles for a 30-update
+seeding proxy rather than a verified full book image (see
 [Not yet seeded](feed-validity.md#not-yet-seeded)).
 
 The order-keyed row assumes recording's own book is complete:

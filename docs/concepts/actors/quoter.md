@@ -24,13 +24,82 @@ Related: [Aggressor](aggressor.md), [Global Position](global-position.md).
 
 ## Contents
 
-- [Parameters](#parameters)
-- [Widening](#widening)
-- [Per-side valuations](#per-side-valuations)
 - [Submit vs maintenance edges](#submit-vs-maintenance-edges)
 - [Worked example](#worked-example)
+- [Parameters](#parameters)
+- [Widening](#widening)
 - [Price change modes](#price-change-modes)
 - [Levels](#levels)
+- [Per-side valuations](#per-side-valuations)
+
+## Submit vs maintenance edges
+
+Fair value jitters around tick boundaries. Repricing every time the ideal
+price moves a tick would churn cancels and submits, so a Quoter submits at one
+edge and keeps an order while it stays within a band:
+
+```text
+submit_edge_bps     = side_edge_bps                       (from skew)
+cancel_outward_edge = submit_edge_bps * (1 - prop_maintain)
+cancel_inward_edge  = submit_edge_bps * (1 + prop_improve)
+```
+
+When `submit_edge_bps <= 1e-9` (zero, near-zero float residue, or negative edge
+from aggressive exit skew), the band width scales off
+`scale = baseline_edge_bps.abs()` instead so the band does not invert or
+collapse:
+
+```text
+cancel_outward_edge = submit_edge_bps - scale * prop_maintain
+cancel_inward_edge  = submit_edge_bps + scale * prop_improve
+```
+
+An existing order is repriced when:
+
+- **Its edge is below `cancel_outward_edge`** (fair value moved against it):
+  replace it with a wider order.
+- **Its edge is above `cancel_inward_edge` and the new submit price is
+  tighter** (fair value moved toward it): replace it with a tighter order.
+- **It is larger than the desired quantity**, for example after
+  `ReducePosition` clips the size.
+
+Otherwise it stays; the band edges are inclusive.
+
+## Worked example
+
+```python
+from algo_trading.strategy import Quoter
+
+quoter = Quoter(
+    valuation=fair_value,
+    instrument="KURU2.MONUSDC",
+    quantity=1_000,
+    iterations_widen=50,
+    iterations_max=100,
+    baseline_edge_bps=2,
+    prop_skew_entry=0.5,
+    prop_skew_exit=0.25,
+    prop_maintain=0.3,
+)
+```
+
+With fair value `5.00`, tick `0.0001`, and the Strategy long 25,000
+(`p = 25 / 50 = 0.5`):
+
+| | Bid | Ask |
+| --- | --- | --- |
+| Skew | `+0.5` (entry) | `-0.25` (exit) |
+| Edge | `2 * (1 + 0.5 * 0.5) = 2.5` bps | `2 * (1 - 0.5 * 0.25) = 1.75` bps |
+| Raw price | `4.99875` | `5.000875` |
+| Rounded outward | `4.9987` | `5.0009` |
+| Maintain band | `1.75` to `2.5` bps | `1.225` to `1.75` bps |
+
+- The bid is kept until fair value falls below about `4.99957`, where its edge
+  drops under 1.75 bps; then it is repriced lower.
+- With `prop_improve = 0`, it is repriced higher as soon as fair value reaches
+  about `5.00005`, where the submit price rounds to `4.9988`.
+- Being long, the Quoter bids further away and offers closer: it leans toward
+  selling back to flat.
 
 ## Parameters
 
@@ -49,22 +118,6 @@ On top of the [shared parameters](README.md#shared-parameters):
 | `bid_valuation` | none | Signal the bid is priced and maintained against instead of `valuation`. See [Per-side valuations](#per-side-valuations). |
 | `ask_valuation` | none | Signal the ask is priced and maintained against instead of `valuation`. |
 
-```python
-from algo_trading.strategy import Quoter
-
-quoter = Quoter(
-    valuation=fair_value,
-    instrument="KURU2.MONUSDC",
-    quantity=1_000,
-    iterations_widen=50,
-    iterations_max=100,
-    baseline_edge_bps=2,
-    prop_skew_entry=0.5,
-    prop_skew_exit=0.25,
-    prop_maintain=0.3,
-)
-```
-
 ## Widening
 
 Between `iterations_widen` and `iterations_max` a Quoter keeps quoting its
@@ -78,84 +131,6 @@ entry side, but wider:
 - Requires `iterations_max >= iterations_widen > 0`. With the two equal, the
   Quoter skews and stops as the old `max_position = iterations_max × quantity`
   did.
-
-## Per-side valuations
-
-A Quoter prices both sides off one fair value, so in a fast move a new order
-on the side the price is moving toward goes out at the usual edge from a fair
-value that has not caught up. On a venue where an order cannot be canceled
-until it is accepted, it then sits there through the move. `bid_valuation`
-and `ask_valuation` let each side be priced against its own Signal, such as an
-ask valuation that adds a predicted up-move from a leading venue to fair
-value.
-
-- **A side valuation replaces `valuation` for that side only:** its submit
-  price, and the edge its resting order is maintained by. Edge, skew,
-  widening, rounding, and levels work as before, measured from it.
-- **`valuation` is still the Actor's fair value.** Post-trade records and
-  fill edge are measured against it, and it is the PnL mark fallback. While it
-  is invalid the Quoter cancels everything, whatever the side valuations say.
-- **A side valuation that is invalid cancels its side only;** the other side
-  keeps quoting.
-- **A change to a side valuation wakes the Quoter** just as a change to
-  `valuation` does, including a change to its validity alone.
-- **Nothing keeps a side valuation outside fair value.** A bid valuation above
-  `valuation` bids above fair value; build the Signal so it moves only the
-  way it should, for example by adding `max(0, predicted move)`.
-- Only a Quoter takes them; an Aggressor with either is refused.
-
-```python
-ask_valuation = Expression(...)  # fair value plus a predicted up-move
-
-quoter = Quoter(
-    valuation=fair_value,
-    ask_valuation=ask_valuation,
-    ...
-)
-```
-
-## Submit vs maintenance edges
-
-Fair value jitters around tick boundaries. Repricing every time the ideal
-price moves a tick would churn cancels and submits, so a Quoter submits at one
-edge and keeps an order while it stays within a band:
-
-```text
-submit_edge         = side_edge_bps                       (from skew)
-cancel_outward_edge = side_edge_bps * (1 - prop_maintain)
-cancel_inward_edge  = side_edge_bps * (1 + prop_improve)
-```
-
-An existing order is repriced when:
-
-- **Its edge is below `cancel_outward_edge`** (fair value moved against it):
-  replace it with a wider order.
-- **Its edge is above `cancel_inward_edge` and the new submit price is
-  tighter** (fair value moved toward it): replace it with a tighter order.
-- **It is larger than the desired quantity**, for example after
-  `ReducePosition` clips the size.
-
-Otherwise it stays; the band edges are inclusive.
-
-## Worked example
-
-The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
-50,000 (`p = 0.5`):
-
-| | Bid | Ask |
-| --- | --- | --- |
-| Skew | `+0.5` (entry) | `-0.25` (exit) |
-| Edge | `2 * (1 + 0.5 * 0.5) = 2.5` bps | `2 * (1 - 0.5 * 0.25) = 1.75` bps |
-| Raw price | `4.99875` | `5.000875` |
-| Rounded outward | `4.9987` | `5.0009` |
-| Maintain band | `1.75` to `2.5` bps | `1.225` to `1.75` bps |
-
-- The bid is kept until fair value falls below about `4.99957`, where its edge
-  drops under 1.75 bps; then it is repriced lower.
-- With `prop_improve = 0`, it is repriced higher as soon as fair value reaches
-  about `5.00005`, where the submit price rounds to `4.9988`.
-- Being long, the Quoter bids further away and offers closer: it leans toward
-  selling back to flat.
 
 ## Price change modes
 
@@ -214,11 +189,16 @@ resubmitting the outermost order:
 
 ### Ladder rules
 
-- **`ReducePosition`:** every level rests `min(quantity, abs(position))`, on
-  the venue's size grid (see [Actors](README.md)), and a level worth less
-  than the venue's minimum order is left out. The
-  whole ladder can exceed the position, but levels at separate prices rarely
-  all fill, so it is left intact rather than split.
+- **`ReducePosition`:** remaining reducible quantity (`abs(position)`) is
+  allocated from the innermost level outward, each level resting
+  `min(quantity, remaining)` on the venue's size grid (see [Actors](README.md))
+  and stopping once the remaining quantity falls below the venue's size grid or
+  minimum order size/value, so total resting quantity across the ladder never
+  exceeds `abs(position)`. Because the outermost slot is not refilled while
+  inner levels rest, a partial fill that shrinks an outer level's allocation
+  below its resting order cancels that outer order without refilling it,
+  temporarily reducing ladder coverage below the remaining position — a
+  deliberate tradeoff to avoid overshooting flat.
 - **`cancel_then_submit`** submits only once no cancel on that side is in
   flight; **`submit_then_cancel`** cancels only once every level rests.
 - **Pending submits:** on a venue that can cancel an order only once accepted
@@ -250,5 +230,40 @@ depth_quoter = Quoter(
     prop_improve=1,
     num_levels=3,
     level_spacing=0.00001,
+)
+```
+
+## Per-side valuations
+
+A Quoter prices both sides off one fair value, so in a fast move a new order
+on the side the price is moving toward goes out at the usual edge from a fair
+value that has not caught up. On a venue where an order cannot be canceled
+until it is accepted, it then sits there through the move. `bid_valuation`
+and `ask_valuation` let each side be priced against its own Signal, such as an
+ask valuation that adds a predicted up-move from a leading venue to fair
+value.
+
+- **A side valuation replaces `valuation` for that side only:** its submit
+  price, and the edge its resting order is maintained by. Edge, skew,
+  widening, rounding, and levels work as before, measured from it.
+- **`valuation` is still the Actor's fair value.** Post-trade records and
+  fill edge are measured against it, and it is the PnL mark fallback. While it
+  is invalid the Quoter cancels everything, whatever the side valuations say.
+- **A side valuation that is invalid cancels its side only;** the other side
+  keeps quoting.
+- **A change to a side valuation wakes the Quoter** just as a change to
+  `valuation` does, including a change to its validity alone.
+- **Nothing keeps a side valuation outside fair value.** A bid valuation above
+  `valuation` bids above fair value; build the Signal so it moves only the
+  way it should, for example by adding `max(0, predicted move)`.
+- Only a Quoter takes them; an Aggressor with either is refused.
+
+```python
+ask_valuation = Expression(...)  # fair value plus a predicted up-move
+
+quoter = Quoter(
+    valuation=fair_value,
+    ask_valuation=ask_valuation,
+    ...
 )
 ```

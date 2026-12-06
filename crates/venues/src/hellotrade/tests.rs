@@ -1061,6 +1061,45 @@ fn every_request_is_timed_sent_or_not() {
     assert_eq!(wait_for_timings(&mut venue, 1), [("o4".to_owned(), true)]);
 }
 
+/// Commands queued while reconnecting and drained by `try_recv()` at the end
+/// of `recover()` are timed as locally answered so no action record leaks.
+#[test]
+fn commands_queued_during_recovery_are_timed() {
+    use crate::worker::wait_for_timings;
+    let mock = MockVenue::start();
+    let rest = RestMock::start();
+    let (mut venue, id) = trading_with_a_partial_fill(&mock, &rest, Duration::from_secs(5));
+    assert_eq!(wait_for_timings(&mut venue, 1), [("o1".to_owned(), true)]);
+
+    // Settle finishes in one pass without calling `idle()`, so any command
+    // queued during `reconnect()` is drained by `try_recv()` at the end of `recover()`.
+    rest.reply(
+        "historic/orders",
+        json!({"orders": [history(id, "Cancelled", "0.005", "65000", "0")]}),
+    );
+    rest.reply(
+        "account_summary",
+        json!({"assetPositions": [{"instrument": "BTC", "szi": "0.005"}]}),
+    );
+    mock.close();
+    mock.expect("authenticate");
+    venue
+        .submit(submit("o2", Side::Buy, 65000.0, 0.01))
+        .unwrap();
+    mock.expect("cancelAll");
+    let settled = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(
+        settled.iter().any(|event| matches!(
+            event,
+            OrderEvent::Rejected { internal_order_id, reason, .. }
+                if internal_order_id.as_str() == "o2"
+                    && matches!(reason, RejectReason::NotSent(text) if text.contains("reconnecting"))
+        )),
+        "{settled:?}"
+    );
+    assert_eq!(wait_for_timings(&mut venue, 1), [("o2".to_owned(), false)]);
+}
+
 /// A dropped connection is recovered: the venue reconnects, cancels
 /// everything, waits out the order history's lag, and reports the fill the
 /// lost reports carried. Trading then resumes on the new connection.
@@ -1576,7 +1615,7 @@ fn live_deployment_reports_each_order_a_cancel_all_removes() {
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
     config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
-    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    let (mut venue, _) = super::connect_hellotrade_live_venue(config).unwrap();
 
     for (name, price) in [("cancel-all-1", 1000.0), ("cancel-all-2", 1001.0)] {
         venue.submit(submit(name, Side::Buy, price, 0.01)).unwrap();
@@ -1632,7 +1671,7 @@ fn live_deployment_round_trips_an_order_through_the_venue() {
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
     config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
-    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    let (mut venue, _) = super::connect_hellotrade_live_venue(config).unwrap();
 
     venue
         .submit(submit("live-venue-check", Side::Buy, 1000.0, 0.01))
@@ -1698,7 +1737,7 @@ fn live_deployment_rejects_a_crossing_post_only_order() {
     config.api_url = network.api_url().to_owned();
     config.vault_domain = network.vault_domain();
     config.private_key_hex = std::env::var("HELLOTRADE_TEST_KEY").expect("set HELLOTRADE_TEST_KEY");
-    let mut venue = super::connect_hellotrade_live_venue(config).unwrap();
+    let (mut venue, _) = super::connect_hellotrade_live_venue(config).unwrap();
     venue
         .submit(submit("live-cross-check", Side::Buy, ask, quantity))
         .unwrap();

@@ -15,16 +15,12 @@
   10,000 actions plus one per USDC it has traded, then one every 10 seconds.
   Every order and cancel counts, batched or not. Startup logs how much is
   spent. A quoter that requotes far more than it trades will run out.
-- **No local pacing.** Requests over Hyperliquid's limits come back as
-  `rate_limited` rejections, which back the strategy off the venue: submits
-  muted, or cancels delayed, for growing waits, then `Stopped` mode; see
+- **No local pacing.** Rate-limit rejections (address budget or L1 congestion)
+  trigger backoff via `rate_limited`, muting submits or delaying cancels for
+  growing waits and then entering `Stopped` mode; see
   [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
-  That covers the address budget ("Too many cumulative requests sent") and
-  the congestion limit: while Hyperliquid's L1 is congested, an account may
-  use only its previous day's maker share of block space ("L1 is congested.
-  Rate limited based on master account maker share."), which a burst of
-  reprices in a fast market can hit. A `modify` Quoter spends one action per
-  reprice where `cancel_and_submit` spends two.
+  A `modify` Quoter spends one action per reprice vs. two for
+  `cancel_and_submit`.
 - **Orders under 10 USDC, or off the tick, fail fast** and count as local
   checks: three in a row stop the strategy.
 - **A lost connection is recovered; anything that may leave the position
@@ -33,7 +29,7 @@
   coin stops startup.
 
 Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md).
+Comparison with other venues: [Order Entry](README.md#comparison).
 Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 
 ## Contents
@@ -54,8 +50,10 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
   before sending it (the run's start time, then a counter), and cancels name
   it (`cancelByCloid`). So a cancel goes out at once, without waiting for
   Hyperliquid to acknowledge the order: one round trip instead of two. It
-  never goes out before its order's placement (a cancel requested before the
-  placement is sent follows it in the same flush). On testnet, 80 of 80
+  never goes out before its order's placement: a cancel requested before the
+  placement is sent removes the order locally and is accepted at once, with
+  nothing sent. Cancelling the new order of an unsent modify cancels the old
+  order instead (locally too, if it was never sent). On testnet, 80 of 80
   cancels sent right behind their order landed after it. In case one lands
   first, a cancel sent before the acknowledgment and refused as never
   placed, while the order has not ended, is sent once more, at the
@@ -92,8 +90,9 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
   Hyperliquid refuses an order worth less than 10 USDC, or priced off its
   tick, the same way every time, so these count as local checks: three in a
   row stop the strategy. The strategy sizes no reducing order under 10 USDC,
-  so a position too small to close does not trip it. Strategy simulation
-  applies the same minimum.
+  so a position too small to close does not trip it, and sizes reducing
+  orders in whole lots of `10^-szDecimals`, read at startup. Strategy
+  simulation applies the same minimum and lots.
 - **Send times**: each action record carries when its post was written to
   the socket (`send_start_ts`, `send_done_ts`; see
   [Latency Timestamps](../../core-workflow/post-trade-analysis.md#latency-timestamps)).

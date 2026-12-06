@@ -1281,6 +1281,18 @@ impl MarketDataEngine {
         self.signal_graph.set_own_resting_orders(instrument, orders)
     }
 
+    /// Updates this strategy's orders the venue's book shows on `instrument`
+    /// without notifying subscribers; see
+    /// `SignalGraph::set_own_resting_orders_without_notify`.
+    pub fn set_own_resting_orders_without_notify(
+        &mut self,
+        instrument: &InstrumentId,
+        orders: OwnRestingOrders,
+    ) -> bool {
+        self.signal_graph
+            .set_own_resting_orders_without_notify(instrument, orders)
+    }
+
     /// A tick scheduled at `timestamp_ns` on which the `TimeClock`s with
     /// `intervals_ns` fire; only those signals pulse. Live, `now_ns` reads
     /// when this process fired it, set through `set_live_now_ns`.
@@ -1356,6 +1368,21 @@ impl MarketDataEngine {
             .filter(|(_, feed)| feed.has_book_data())
             .map(|(instrument, feed)| (instrument.clone(), feed.to_book_event()))
             .collect()
+    }
+
+    pub fn book_quantity_at(
+        &self,
+        instrument: &InstrumentId,
+        side: algo_mm_core::Side,
+        price: f64,
+    ) -> f64 {
+        self.feeds
+            .get(instrument)
+            .map(|feed| match side {
+                algo_mm_core::Side::Buy => feed.buy_book().quantity_at(price),
+                algo_mm_core::Side::Sell => feed.sell_book().quantity_at(price),
+            })
+            .unwrap_or(0.0)
     }
 
     /// `aggregate_books` for only the named instruments. A side's levels are

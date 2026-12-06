@@ -1,7 +1,53 @@
 # Algo Trading
 
-Record market data, research signals, simulate, and run algorithmic trading
-strategies, with one code path for both research and live trading.
+An open-source Rust and Python framework for recording market data, researching
+microstructure signals, running queue-accurate simulations, and operating live
+algorithmic trading strategies across centralized exchanges and on-chain order
+books.
+
+**One code path from tick replay to live trading:** Rust runs market data,
+Signals, simulation, and live execution. Python builds deterministic JSON
+configs, launches the Rust binaries, fits models, and analyzes post-trade
+results.
+
+![LiveViewer showing ladder-aligned live price charts, resting order lifetimes, fill arrows, and multi-venue order-book ladders across Hyperliquid, Lighter, KURU2, Binance, Bybit, Coinbase, and OKX](assets/live-viewer.jpg)
+
+## Pick Your Path
+
+| Goal | Start Here |
+| --- | --- |
+| **Try it locally in 5 minutes** (no server, DB, or API keys) | [Quickstart (Local)](quickstart.md) — runs signal sampling, linear regression fitting, and out-of-sample simulation on bundled Avro fixtures. Or browse the [Interactive Signal Viewer Demo](https://algo-trading-docs.vercel.app/demo/). |
+| **Research signals & build a strategy** | Read the 4 core concepts ([Market Data](concepts/market-data.md), [Signals](concepts/signals.md), [Strategies](concepts/strategies/README.md), [Actors](concepts/actors/README.md)), then follow [Quant Workflow](quant-workflow.md). |
+| **Deploy recorders & trade live** | [Production Setup](operations/production-setup.md) → [Running Live Strategies](operations/live-strategies.md) → [LiveViewer](core-workflow/live-viewer/README.md). |
+| **Add a venue or hack on Rust** | [System Overview](architecture/overview.md) → [Market Data Internals](#market-data-internals) → [AGENTS.md](../AGENTS.md) and [Testing](core-workflow/testing.md). |
+
+## Five Core Terms
+
+Skim these five terms before diving in (full definitions in the [Glossary](glossary.md)):
+
+- **Segment:** a UTC-aligned 15-minute Avro file recording one instrument's market data stream.
+- **Feed:** the live or replayed order book and trade state for one instrument, plus a validity flag.
+- **Signal:** a deterministic value (plus `is_valid`) updated as packets arrive — composed in Python, executed in Rust.
+- **Valuation:** a Signal that estimates fair value for an instrument (for example, a fitted `LinearCombination`).
+- **Actor:** a strategy component (`Quoter` or `Aggressor`) that turns a valuation and position into order requests.
+
+## How It Fits Together
+
+```mermaid
+flowchart LR
+    Rec[Recorders] --> Avro[(Avro Segments)]
+    Rec --> NATS[(NATS Live Stream)]
+    Avro --> Loop[VenueEventLoop]
+    NATS --> Loop
+    Loop --> Engine[MarketDataEngine: Feeds + Signals]
+    Engine --> Sample[signal_sampling → CSV]
+    Engine --> Strat[StrategyEngine: Actors + Risk]
+    Strat --> Sim[Exchange Simulator]
+    Strat --> Live[Live Venue Adapter]
+```
+
+See [System Overview](architecture/overview.md) for the full packet lifecycle
+and process layout.
 
 ## Venues
 
@@ -21,45 +67,6 @@ strategies, with one code path for both research and live trading.
 | Kraken | [✓](venues/market-data/kraken.md) |  | Off-chain | Spot | Levels |
 | OKX | [✓](venues/market-data/okx.md) |  | Off-chain | Spot, perpetual | Levels |
 | Databento (US equities vendor) | [✓](venues/market-data/databento.md) |  | Off-chain | Equities | Top of book |
-
-## How It Works
-
-Signals and production infrastructure are written in Rust. Research workflows
-are driven from Python, which builds configs, launches Rust binaries, and reads
-the resulting datasets.
-
-Research and production share one code path: a signal or strategy behaves the
-same in signal sampling, simulation, and live trading. Venue differences live
-mainly in the venue parsers and the exchange simulator. The full design
-principles are in the
-[System Overview](architecture/overview.md#design-principles).
-
-## Start Here
-
-1. **Get it running.** [Quickstart](quickstart.md) sets up a server, records
-   data, fits a model, and runs a strategy. Skim the [Glossary](glossary.md)
-   once: terms like segment, feed, and valuation have exact meanings here.
-2. **See the whole system.** [System Overview](architecture/overview.md) for
-   the processes and packet path, then [Quant Workflow](quant-workflow.md) for
-   the research loop.
-3. **Learn the concepts, bottom up.** [Market Data](concepts/market-data.md),
-   [Signals](concepts/signals.md), [Strategies](concepts/strategies/README.md),
-   and [Actors](concepts/actors/README.md). The rest of [Concepts](#concepts) goes
-   deeper on each layer.
-4. **Run the research loop.** [Sample Signals](core-workflow/signal-sampling.md),
-   [Fit a Model](core-workflow/fitting-a-model.md), and
-   [Build a Strategy and Simulate](core-workflow/build-a-strategy.md). The
-   same loop runs end to end in
-   [examples/build_strategy.ipynb](../examples/build_strategy.ipynb).
-5. **Go live.** [Running Live Strategies](operations/live-strategies.md) in
-   shadow mode first, then [Order Entry](venues/order-entry/README.md) for your
-   venue, watched in [LiveViewer](core-workflow/live-viewer/README.md).
-6. **Before your first PR.** Read [AGENTS.md](../AGENTS.md) and
-   [Testing](core-workflow/testing.md): fixtures are the behavior spec, and
-   reviewers read their diffs.
-
-Adding a venue or changing a recorder or parser? Read
-[Market Data Internals](#market-data-internals) after step 3.
 
 ## Concepts
 
@@ -93,9 +100,9 @@ Adding a venue or changing a recorder or parser? Read
 ## Research
 
 - Signals:
-  [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Use the Signal Library](core-workflow/signal-library.md),
   [Signal Types](reference/signal-types.md) (every type's parameters),
+  [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Sample Signals](core-workflow/signal-sampling.md),
   [Use Signal Viewer](core-workflow/signal-viewer.md)
 - Models and strategies:
@@ -112,10 +119,17 @@ In the order you set it up: a host, then recording, then live trading. How
 each piece works underneath is in the internals sections below.
 
 - **Set up a host**
+  - [Production Setup](operations/production-setup.md): end-to-end guide from
+    fresh server to recorders, Postgres, Data Dashboard, and live trading.
   - [Host Roles](operations/host-roles.md): prod and research hosts, colos,
     which build each job runs, and how to send research to a host.
-  - [Deployment](operations/deployment.md): the services config, what a
-    minimal host needs, and the host helper.
+  - [Deployment](operations/deployment.md): how deployment works, setting up
+    and updating hosts, and adding recorded instruments.
+    - [Host Tuning](operations/host-tuning.md): CPU weights, CPU isolation /
+      busy polling, and segment compaction.
+    - [Segment Pipeline & Troubleshooting](operations/segment-pipeline.md):
+      spool ingestion, uploads, diagnostics, missing segments, and unresolved
+      markets.
     - [NATS Server](operations/nats-server.md): production's settings,
       restarting safely, and delivery latency.
   - [Users And Permissions](operations/users-and-permissions.md): the service
@@ -231,3 +245,13 @@ Measurements behind past design choices:
 
 - [Handling Leading Trades](analysis/leading-trades.md): timing evidence for
   which venues apply trades to the book before the venue's book update.
+
+## Disclaimer
+
+This software is experimental and provided for research and educational purposes. It has not been audited and may contain bugs, security vulnerabilities, or errors that could result in loss of funds. Use it at your own risk, and do not use it with assets you cannot afford to lose.
+
+The software is provided “as is,” without warranty of any kind, as set out in the [LICENSE](../LICENSE). Monad Foundation and the contributors do not operate, monitor, or control any deployment of this software, and are not responsible for how it is used or for any trading outcomes, including losses.
+
+Nothing in this repository is investment, financial, trading, legal, or tax advice, or a recommendation to buy, sell, or trade any asset. Any strategies, parameters, or examples included are illustrative only and are not represented as profitable or suitable for live trading.
+
+You are solely responsible for your use of this software and for complying with all laws and regulations that apply to you, including those governing market manipulation, spoofing, wash trading, algorithmic trading, licensing or registration, and sanctions. Inclusion of any venue, protocol, or integration does not imply endorsement of, or affiliation with, that venue or protocol.

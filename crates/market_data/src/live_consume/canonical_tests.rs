@@ -60,6 +60,10 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"asks":[{"price":61175.0,"quantity":1.236},{"price":61175.1,"quantity":0.001}],"bids":[{"price":61174.9,"quantity":4.366}],"type":"BookSnapshot"}"#,
         r#"{"asks":[{"order_count":3,"price":2.0,"quantity":1}],"bids":[{"order_count":4294967295,"price":1,"quantity":3.5}],"type":"BookSnapshot"}"#,
         r#"{"asks":[],"bids":[],"type":"BookSnapshot"}"#,
+        r#"{"message":"event","type":"Status"}"#,
+        r#"{"message":"bbo","type":"Status"}"#,
+        r#"{"message":"","type":"Status"}"#,
+        r#"{"type":"RowBoundary"}"#,
     ];
     let to_serde = [
         // Spellings serde reads the same.
@@ -96,6 +100,12 @@ fn only_the_recorders_exact_shapes_are_read_by_hand() {
         r#"{"asks":[],"bids":[],"recorder":"yes","type":"BookSnapshot"}"#,
         r#"{"asks":[],"type":"BookSnapshot"}"#,
         r#"{"type":"Status","message":"hi"}"#,
+        r#"{"message":"a\"b","type":"Status"}"#,
+        r#"{"message":"é","type":"Status"}"#,
+        r#"{"message":1,"type":"Status"}"#,
+        r#"{"type":"rowboundary"}"#,
+        r#"{"type":"RowBoundary","message":"x"}"#,
+        r#"{"message":"x","type":"RowBoundary"}"#,
         r#"{}"#,
         r#"7"#,
     ];
@@ -296,13 +306,14 @@ fn what_the_recorders_publish_is_read_by_hand() {
                     .collect(),
             }],
             _ => (0..rng.random_range(1..50))
-                .map(|n| match n % 3 {
+                .map(|n| match n % 4 {
                     0 => LiveMarketDataUpdate::Trade {
                         side: side(&mut rng),
                         price: level(&mut rng).price,
                         quantity: level(&mut rng).quantity,
                         trade_id: rng.random_bool(0.8).then(|| format!("{n}-{round}")),
                     },
+                    3 => LiveMarketDataUpdate::RowBoundary,
                     _ => LiveMarketDataUpdate::BookDelta {
                         side: side(&mut rng),
                         price: level(&mut rng).price,
@@ -364,4 +375,57 @@ fn fallbacks_are_reported_once_per_interval_per_feed() {
     assert_eq!(reports.due("a", start + interval), Some(2));
     assert_eq!(reports.due("a", start + interval), None);
     assert_eq!(reports.due("b", start + interval), Some(0));
+}
+
+/// An envelope of two rows' deltas with `LiveBatcher`'s `RowBoundary`
+/// between them stays on the canonical fast path and splits the deltas into
+/// level batches as serde does.
+#[test]
+fn two_rows_deltas_stay_two_level_batches_on_the_fast_path() {
+    let delta = |price: f64, qty_after: f64| LiveMarketDataUpdate::BookDelta {
+        side: LiveSide::Buy,
+        price,
+        qty_before: None,
+        qty_after,
+        level: None,
+    };
+    let updates = vec![
+        delta(100.0, 1.5),
+        delta(100.5, 2.5),
+        LiveMarketDataUpdate::RowBoundary,
+        delta(101.0, 3.5),
+    ];
+    let payload = encode_envelope(
+        LiveEnvelopeMeta::new("binance", "BTCUSDTP", 42, "session-1", 100, 101),
+        updates,
+    );
+
+    assert!(
+        hand_read_matches_serde(&payload),
+        "batched multi-delta envelope fell back to serde: {}",
+        String::from_utf8_lossy(&payload)
+    );
+
+    let fast_parsed = venue_envelope(canonical::parse_envelope(&payload).unwrap())
+        .unwrap()
+        .unwrap();
+    let serde_parsed = parse_venue_envelope_in_two_passes(&payload)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fast_parsed.packet, serde_parsed.packet);
+    let packet = fast_parsed.packet.expect("packet");
+    // The row boundary keeps the two rows' deltas two level batches.
+    assert_eq!(packet.updates().len(), 2);
+
+    // An envelope of only a row boundary stays on the fast path and gives
+    // no packet.
+    let boundary_only = encode_envelope(
+        LiveEnvelopeMeta::new("binance", "BTCUSDTP", 43, "session-1", 102, 103),
+        vec![LiveMarketDataUpdate::RowBoundary],
+    );
+    assert!(hand_read_matches_serde(&boundary_only));
+    let parsed_boundary = venue_envelope(canonical::parse_envelope(&boundary_only).unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(parsed_boundary.packet.is_none());
 }

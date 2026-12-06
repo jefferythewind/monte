@@ -107,8 +107,8 @@ How trades relate to the book:
 
 - **Book first.** Each block's image comes about a tenth of a millisecond
   before that block's trades, for all 205 matched BTC trades (2026-10-26).
-- **So the Engine does not apply trades to the book:** the leading-trade
-  pattern is less consistent here; see
+- **So the Engine does not apply trades to the book:** the book consistently
+  leads trades here; see
   [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
 - **Simulation queue model:** images of 20 levels a side, book first, book
   lead 5 ms; see

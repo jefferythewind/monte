@@ -1,8 +1,8 @@
 # Signal Library
 
-- **Compose library Signals before writing a new one.** Most strategy
-  features should be compositions of simple Signals rather than one large
-  custom Signal.
+- **Compose building blocks when they fit, or write a Rust Signal when
+  needed.** Both workflows are first-class; composing simple library Signals is
+  usually cleaner when existing pieces express the idea.
 - **Validity is an output, not a cleaning step.** Actors, PnL mark signals,
   signal sampling, and strategy simulation all see it.
   `Cond(condition, signal, Invalid())` makes a Signal disappear outside a
@@ -15,8 +15,9 @@
   far-away order can dominate `PriceForNotional` or `PriceForSize`. The fit
   signals and signal families default to 25 bps, so their feature names carry
   `_d25`; deep walks may need a wider limit.
-- **Add a Python `FitSignal` for a recurring recipe; a Rust Signal only when
-  composition would hide state or needs custom callback timing.**
+- **Add a Python `FitSignal` for a recurring recipe, or a new Rust Signal**
+  when custom state, callback timing, or logic is cleaner than a large
+  composition.
 
 Catalog: [Signal Types](../reference/signal-types.md). Validity and impulses:
 [Signals](../concepts/signals.md). Implementing one:
@@ -26,8 +27,8 @@ Catalog: [Signal Types](../reference/signal-types.md). Validity and impulses:
 
 - [Choosing A Signal Shape](#choosing-a-signal-shape)
 - [Validity As A First-Class Output](#validity-as-a-first-class-output)
-- [Fit Signals](#fit-signals)
 - [Common Recipes](#common-recipes)
+- [Fit Signals](#fit-signals)
 - [When To Add A New FitSignal](#when-to-add-a-new-fitsignal)
 - [When To Add A New Rust Signal](#when-to-add-a-new-rust-signal)
 
@@ -80,66 +81,6 @@ fair_value = Cond(spread_ok, Midpoint(instrument), Invalid())
 
 The same construction is available as
 `SpreadFilteredMidpointFitSignal` in `algo_trading.fit_signals.book`.
-
-## Fit Signals
-
-Common compositions live in
-[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals). A fit
-signal:
-
-- annotates a Signal with metadata for fitting, such as whether it is
-  price-centered or zero-centered.
-- may encode a standard recipe, wrapping lower-level Signals in a small
-  parameterized class; `get_signal()` returns the concrete graph.
-
-### Annotation-Only Fit Signals
-
-Fitting metadata and a stable feature name around one underlying Signal:
-
-- `MidpointFitSignal`: wraps `Midpoint` for one instrument.
-- `PriceForNotionalFitSignal`: size-aware book price for a target quote
-  notional, backed by `PriceForNotional`. `max_depth_bps` ignores far-away
-  levels and adds `_d<bps>` to the feature name. It defaults to 25; pass
-  `None` to walk the whole book.
-- `PriceForSizeFitSignal`: size-aware book price for a target base quantity,
-  backed by `PriceForSize`, with the same `max_depth_bps` and default.
-- `PriceForRestingQuantityFitSignal`: book price inferred from resting quantity
-  across one or more levels, backed by `PriceForRestingQuantity`. The underlying
-  signal requires `max_depth_bps`, and can optionally cap resting quantity with
-  `max_size`.
-
-### Construction Recipes
-
-These build a nontrivial graph from lower-level Signals:
-
-- `SpreadFilteredMidpointFitSignal`: midpoint that becomes invalid when the
-  relative spread is too wide.
-- `StaticRatioRelativePriceFitSignal`: traded-instrument price adjusted by a
-  fixed ratio to a reference instrument. Both book walks are limited by
-  `max_depth_bps`, which defaults to 25 and adds `_d<bps>` to the feature name.
-- `AutoRatioRelativePriceFitSignal`: traded-instrument price adjusted by an
-  observed ratio to a reference instrument, with the same `max_depth_bps`.
-- `EventWeightedEMATradePriceFitSignal`: event-clocked, quantity-weighted trade
-  price EMA.
-- `VolumeClockedEMATradePriceFitSignal`: trade price EMA whose decay advances
-  by observed volume.
-- `CumulativeTradeVolumeFitSignal`: accumulated trade volume over the sampled
-  window.
-- `TopOfBookImbalanceFitSignal`: best-level quantity imbalance,
-  `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)`, in
-  `[-1, 1]`. Invalid, like `MicropriceFitSignal`, when a side is empty or
-  the book is crossed. Zero-centered.
-- `MicropriceFitSignal`: wraps `Microprice`, the midpoint moved toward the
-  best-level side with less resting quantity, `(bid * ask_quantity + ask *
-  bid_quantity) / (bid_quantity + ask_quantity)`. Invalid when the book is
-  empty on a side or crossed, like `Midpoint`; a locked book gives the shared
-  price. `exclude_own_orders` defaults to true: the recorded books a fit
-  samples never show our orders, so live the model reads the book without
-  them too. `Microprice` itself defaults to false.
-- `TradeFlowImbalanceFitSignal`: net aggressor flow as a fraction of recent
-  volume, in `[-1, 1]`: a bias-corrected `VolumeClockedEMA` of trade side
-  weighted by quantity, so the first trades count only for their own volume.
-  `half_life` is in traded quantity. Zero-centered.
 
 ## Common Recipes
 
@@ -239,6 +180,66 @@ relative = StaticRatioRelativePriceFitSignal(
 The recipe compares the current reference price to a short EMA of that
 reference, then applies the reference move to a short EMA of the traded
 instrument.
+
+## Fit Signals
+
+Common compositions live in
+[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals). A fit
+signal:
+
+- annotates a Signal with metadata for fitting, such as whether it is
+  price-centered or zero-centered.
+- may encode a standard recipe, wrapping lower-level Signals in a small
+  parameterized class; `get_signal()` returns the concrete graph.
+
+### Annotation-Only Fit Signals
+
+Fitting metadata and a stable feature name around one underlying Signal:
+
+- `MidpointFitSignal`: wraps `Midpoint` for one instrument.
+- `PriceForNotionalFitSignal`: size-aware book price for a target quote
+  notional, backed by `PriceForNotional`. `max_depth_bps` ignores far-away
+  levels and adds `_d<bps>` to the feature name. It defaults to 25; pass
+  `None` to walk the whole book.
+- `PriceForSizeFitSignal`: size-aware book price for a target base quantity,
+  backed by `PriceForSize`, with the same `max_depth_bps` and default.
+- `PriceForRestingQuantityFitSignal`: book price inferred from resting quantity
+  across one or more levels, backed by `PriceForRestingQuantity`. The underlying
+  signal requires `max_depth_bps`, and can optionally cap resting quantity with
+  `max_size`.
+
+### Construction Recipes
+
+These build a nontrivial graph from lower-level Signals:
+
+- `SpreadFilteredMidpointFitSignal`: midpoint that becomes invalid when the
+  relative spread is too wide.
+- `StaticRatioRelativePriceFitSignal`: traded-instrument price adjusted by a
+  fixed ratio to a reference instrument. Both book walks are limited by
+  `max_depth_bps`, which defaults to 25 and adds `_d<bps>` to the feature name.
+- `AutoRatioRelativePriceFitSignal`: traded-instrument price adjusted by an
+  observed ratio to a reference instrument, with the same `max_depth_bps`.
+- `EventWeightedEMATradePriceFitSignal`: event-clocked, quantity-weighted trade
+  price EMA.
+- `VolumeClockedEMATradePriceFitSignal`: trade price EMA whose decay advances
+  by observed volume.
+- `CumulativeTradeVolumeFitSignal`: accumulated trade volume over the sampled
+  window.
+- `TopOfBookImbalanceFitSignal`: best-level quantity imbalance,
+  `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)`, in
+  `[-1, 1]`. Invalid, like `MicropriceFitSignal`, when a side is empty or
+  the book is crossed. Zero-centered.
+- `MicropriceFitSignal`: wraps `Microprice`, the midpoint moved toward the
+  best-level side with less resting quantity, `(bid * ask_quantity + ask *
+  bid_quantity) / (bid_quantity + ask_quantity)`. Invalid when the book is
+  empty on a side or crossed, like `Midpoint`; a locked book gives the shared
+  price. `exclude_own_orders` defaults to true: the recorded books a fit
+  samples never show our orders, so live the model reads the book without
+  them too. `Microprice` itself defaults to false.
+- `TradeFlowImbalanceFitSignal`: net aggressor flow as a fraction of recent
+  volume, in `[-1, 1]`: a bias-corrected `VolumeClockedEMA` of trade side
+  weighted by quantity, so the first trades count only for their own volume.
+  `half_life` is in traded quantity. Zero-centered.
 
 ## When To Add A New FitSignal
 

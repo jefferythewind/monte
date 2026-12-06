@@ -668,11 +668,53 @@ class SignalViewerTests(unittest.TestCase):
 
         self.assertIn("--book-qty-int-width:5ch", result["style"])
         self.assertIn("--book-qty-dot-width:1ch", result["style"])
-        self.assertIn("--book-qty-frac-width:6ch", result["style"])
+        self.assertIn("--book-qty-frac-width:2ch", result["style"])
         self.assertIn('<span class="quantity-int">26666</span>', result["whole"])
         self.assertIn('<span class="quantity-dot empty">.</span>', result["whole"])
         self.assertIn('<span class="quantity-int">1276</span>', result["decimal"])
-        self.assertIn('<span class="quantity-frac">216036</span>', result["decimal"])
+        self.assertIn('<span class="quantity-frac">22</span>', result["decimal"])
+        self.assertIn('title="1276.216036"', result["decimal"])
+
+    def test_multi_level_book_updates_render_compact_table_and_collapse_past_ten(self) -> None:
+        result = _run_viewer_js(
+            """
+            const levels = [];
+            for (let i = 0; i < 12; i++) {
+              levels.push({
+                side: i % 2 === 0 ? "bid" : "ask",
+                price: 0.0081 + i * 0.00001,
+                qty_before: 150000 + i * 1000,
+                qty_after: 153000 + i * 1000,
+                level: i,
+              });
+            }
+            const frame = {
+              index: 4,
+              kind: "market_update",
+              update: {
+                update_type: "multi_level_book",
+                instrument: "COINBASE.MONUSD",
+                source_event_type: "Generic(LevelUpdate)",
+                update_count: 12,
+                updates: levels,
+              },
+            };
+            const collapsed = updateFieldRows(frame);
+            expandedMultiLevelFrames.add(4);
+            const expanded = updateFieldRows(frame);
+            this.__result = { collapsed, expanded };
+            """
+        )
+
+        self.assertIn("multi-level-updates", result["collapsed"])
+        self.assertIn("BID", result["collapsed"])
+        self.assertIn("ASK", result["collapsed"])
+        self.assertIn("150k &rarr;", result["collapsed"])
+        self.assertIn("153k", result["collapsed"])
+        self.assertIn("+2 more levels", result["collapsed"])
+        self.assertEqual(result["collapsed"].count('class="multi-level-row"'), 10)
+        self.assertIn("Show fewer", result["expanded"])
+        self.assertEqual(result["expanded"].count('class="multi-level-row"'), 12)
 
     def test_simulation_event_metadata_shows_order_details_without_actor_id(self) -> None:
         result = _run_viewer_js(
@@ -1029,18 +1071,27 @@ class SignalViewerTests(unittest.TestCase):
               id: "parent",
               label: "ParentSignal",
               children: [
-                { id: "child", label: "ChildSignal", role: "s0", children: [] },
+                {
+                  id: "child",
+                  label: "ChildSignal",
+                  role: "s0",
+                  children: [
+                    { id: "grandchild", label: "GrandchildSignal", children: [] },
+                  ],
+                },
               ],
             };
             trace = { signal_tree: [tree], signals: [] };
             const byId = new Map([
               ["parent", { id: "parent", label: "ParentSignal" }],
               ["child", { id: "child", label: "ChildSignal" }],
+              ["grandchild", { id: "grandchild", label: "GrandchildSignal" }],
             ]);
             const firstFrame = {
               signals: {
                 parent: { is_valid: true, formatted: "10" },
                 child: { is_valid: true, formatted: "1" },
+                grandchild: { is_valid: true, formatted: "0.5" },
               },
               notifications: [],
             };
@@ -1048,21 +1099,19 @@ class SignalViewerTests(unittest.TestCase):
               signals: {
                 parent: { is_valid: true, formatted: "11" },
                 child: { is_valid: true, formatted: "2" },
+                grandchild: { is_valid: true, formatted: "0.6" },
               },
               notifications: [],
             };
 
             initializeExpandedSignalIds();
             const initial = renderSignalNode(tree, firstFrame, new Set(), byId, 0, 0);
-            expandedSignalIds.add("parent");
-            const expanded = renderSignalNode(tree, firstFrame, new Set(), byId, 0, 0);
             const expandedAfterPacket = renderSignalNode(tree, nextFrame, new Set(), byId, 0, 0);
             expandedSignalIds.delete("parent");
             const collapsedAgain = renderSignalNode(tree, nextFrame, new Set(), byId, 0, 0);
 
             this.__result = {
               initial,
-              expanded,
               expandedAfterPacket,
               collapsedAgain,
             };
@@ -1071,20 +1120,99 @@ class SignalViewerTests(unittest.TestCase):
 
         self.assertIn('class="signal-toggle"', result["initial"])
         self.assertIn('data-signal-id="parent"', result["initial"])
-        self.assertIn('aria-expanded="false"', result["initial"])
-        self.assertIn(">+<", result["initial"])
+        self.assertIn('aria-expanded="true"', result["initial"])
+        self.assertIn(">-<", result["initial"])
         self.assertIn("ParentSignal", result["initial"])
-        self.assertNotIn("ChildSignal", result["initial"])
-        self.assertIn('class="signal-toggle"', result["expanded"])
-        self.assertIn('data-signal-id="parent"', result["expanded"])
-        self.assertIn('aria-expanded="true"', result["expanded"])
-        self.assertIn(">-<", result["expanded"])
-        self.assertIn("ChildSignal", result["expanded"])
+        self.assertIn("ChildSignal", result["initial"])
+        self.assertNotIn("GrandchildSignal", result["initial"])
         self.assertIn('aria-expanded="true"', result["expandedAfterPacket"])
         self.assertIn('<div class="value">11</div>', result["expandedAfterPacket"])
         self.assertIn("ChildSignal", result["expandedAfterPacket"])
         self.assertIn('aria-expanded="false"', result["collapsedAgain"])
         self.assertNotIn("ChildSignal", result["collapsedAgain"])
+
+    def test_end_of_packet_highlights_all_packet_changes_and_shows_deltas(self) -> None:
+        result = _run_viewer_js(
+            """
+            const elements = new Map([
+              ["signals", { innerHTML: "" }],
+              ["signal-note-text", { textContent: "" }],
+            ]);
+            document = { getElementById: id => elements.get(id) || null };
+            trace = {
+              signal_tree: [
+                { id: "val", label: "Valuation", children: [] },
+                { id: "flat", label: "Flat", children: [] },
+              ],
+              signals: [
+                { id: "val", label: "Valuation" },
+                { id: "flat", label: "Flat" },
+              ],
+              frames: [
+                {
+                  index: 0,
+                  kind: "end_of_packet",
+                  packet_index: 0,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008100", value: 0.008100 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [],
+                },
+                {
+                  index: 1,
+                  kind: "market_update",
+                  packet_index: 1,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [{ id: "val", value_dirty: true, validity_changed: false }],
+                },
+                {
+                  index: 2,
+                  kind: "market_update",
+                  packet_index: 1,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [],
+                },
+                {
+                  index: 3,
+                  kind: "end_of_packet",
+                  packet_index: 1,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [],
+                },
+              ],
+            };
+            buildPacketOrdinals();
+            renderSignals(trace.frames[3]);
+            const eopHtml = elements.get("signals").innerHTML;
+            const eopNote = elements.get("signal-note-text").textContent;
+            renderSignals(trace.frames[2]);
+            const upd2Html = elements.get("signals").innerHTML;
+            const upd2Note = elements.get("signal-note-text").textContent;
+            renderSignals(trace.frames[1]);
+            const upd1Html = elements.get("signals").innerHTML;
+            this.__result = { eopHtml, eopNote, upd2Html, upd2Note, upd1Html };
+            """
+        )
+
+        self.assertIn('class="signal-node top-level changed"', result["eopHtml"])
+        self.assertIn('class="signal-delta up"', result["eopHtml"])
+        self.assertIn("+5e-6", result["eopHtml"])
+        self.assertEqual(result["eopNote"], "Blue signal rows changed on this packet.")
+        self.assertNotIn("changed", result["upd2Html"])
+        self.assertNotIn("signal-delta", result["upd2Html"])
+        self.assertEqual(result["upd2Note"], "Blue signal rows changed on this update.")
+        self.assertIn('class="signal-node top-level changed"', result["upd1Html"])
+        self.assertIn("+5e-6", result["upd1Html"])
 
     def test_lazy_packet_loading_preserves_existing_ladder_dom(self) -> None:
         result = _run_viewer_js(
@@ -1189,14 +1317,14 @@ class SignalViewerTests(unittest.TestCase):
             result["reference"],
             ["BINANCE.MONUSDTP", "BYBIT.MONUSDT", "COINBASE.MONUSD"],
         )
-        self.assertEqual(result["tradedRows"], 25)
+        self.assertEqual(result["tradedRows"], 38)
         self.assertEqual(result["referenceRows"], 16)
         self.assertIn('data-book-group="traded"', result["tradedHtml"])
         self.assertIn('data-book-group="reference"', result["referenceHtml"])
-        self.assertIn("--book-visible-levels:25", result["tradedHtml"])
+        self.assertIn("--book-visible-levels:38", result["tradedHtml"])
         self.assertIn("--book-visible-levels:16", result["referenceHtml"])
-        self.assertIn("--book-viewport-height:628px", result["tradedHtml"])
-        self.assertIn("--book-viewport-height:412px", result["referenceHtml"])
+        self.assertIn("--book-viewport-height:784px", result["tradedHtml"])
+        self.assertIn("--book-viewport-height:344px", result["referenceHtml"])
         self.assertIn("--reference-book-row-count:2", result["referenceHtml"])
         self.assertNotIn("--reference-book-column-width", result["referenceHtml"])
         self.assertNotIn("book-group-title", result["tradedHtml"])
@@ -1240,14 +1368,14 @@ class SignalViewerTests(unittest.TestCase):
 
             actions_csv = (
                 self.FIXTURES
-                / "simulations/kuru_coinbase_2026-06-29_010000_011457/actions.csv"
+                / "simulations/kuru2_coinbase_2026-12-04_150000_151459/actions.csv"
             )
-            signal = PriceForSize("KURU1.MONUSDC", target_qty=10000, metric="mean")
+            signal = PriceForSize("KURU2.MONUSDC", target_qty=10000, metric="mean")
             server = build_signal_viewer(
-                "KURU1.MONUSDC",
+                "KURU2.MONUSDC",
                 [signal],
-                "2026-06-29 01:00:00Z",
-                "2026-06-29 01:01:00Z",
+                "2026-12-04 15:00:00Z",
+                "2026-12-04 15:01:00Z",
                 binary_path=[sys.executable, fake_signal_sampling],
                 book_depth=2,
                 actions_csv=actions_csv,
@@ -1268,22 +1396,22 @@ class SignalViewerTests(unittest.TestCase):
                 actions = trace["simulation_actions"]
                 responses = trace["simulation_responses"]
                 fills = trace["simulation_fills"]
-                self.assertEqual(len(actions), 303)
-                self.assertEqual(len(responses), 301)
-                self.assertEqual(len(fills), 41)
+                self.assertEqual(len(actions), 5108)
+                self.assertEqual(len(responses), 5100)
+                self.assertEqual(len(fills), 62)
 
                 first = actions[0]
-                self.assertEqual(first["timestamp_ns"], 1782694800976586299)
-                self.assertEqual(first["timestamp"], "2026-06-29T01:00:00.976586299Z")
+                self.assertEqual(first["timestamp_ns"], 1796396400026230876)
+                self.assertEqual(first["timestamp"], "2026-12-04T15:00:00.026230876Z")
                 self.assertEqual(first["strategy_id"], "Strategy:default")
                 self.assertEqual(first["actor_type"], "Quoter")
                 self.assertEqual(first["action_type"], "submit")
-                self.assertEqual(first["instrument"], "KURU1.MONUSDC")
+                self.assertEqual(first["instrument"], "KURU2.MONUSDC")
                 self.assertEqual(first["side"], "buy")
-                self.assertAlmostEqual(first["price"], 0.018759)
-                self.assertEqual(first["quantity"], 1000.0)
+                self.assertAlmostEqual(first["price"], 0.008091)
+                self.assertEqual(first["quantity"], 2000.0)
                 self.assertTrue(first["fair_value_is_valid"])
-                self.assertAlmostEqual(first["fair_value"], 0.01876)
+                self.assertAlmostEqual(first["fair_value"], 0.0080915)
                 self.assertEqual(first["frame_index"], 1)
                 self.assertEqual(first["packet_index"], 0)
 
@@ -1291,19 +1419,19 @@ class SignalViewerTests(unittest.TestCase):
                     action for action in actions if action["action_type"] == "cancel"
                 )
                 self.assertEqual(cancel["side"], "buy")
-                self.assertAlmostEqual(cancel["price"], 0.018759)
-                self.assertEqual(cancel["quantity"], 1000.0)
+                self.assertAlmostEqual(cancel["price"], 0.008091)
+                self.assertEqual(cancel["quantity"], 2000.0)
                 self.assertEqual(cancel["frame_index"], 1)
                 self.assertEqual(cancel["packet_index"], 0)
 
                 first_response = responses[0]
-                self.assertEqual(first_response["timestamp_ns"], 1782694801376586299)
+                self.assertEqual(first_response["timestamp_ns"], 1796396400426230876)
                 self.assertEqual(first_response["response_type"], "accepted")
                 self.assertEqual(first_response["internal_order_id"], "1")
                 self.assertEqual(first_response["side"], "buy")
-                self.assertAlmostEqual(first_response["price"], 0.018759)
-                self.assertEqual(first_response["quantity"], 1000.0)
-                self.assertEqual(first_response["remaining_quantity"], 1000.0)
+                self.assertAlmostEqual(first_response["price"], 0.008091)
+                self.assertEqual(first_response["quantity"], 2000.0)
+                self.assertEqual(first_response["remaining_quantity"], 2000.0)
                 self.assertEqual(first_response["frame_index"], 1)
                 self.assertEqual(first_response["packet_index"], 0)
 
@@ -1313,16 +1441,16 @@ class SignalViewerTests(unittest.TestCase):
                     if response["response_type"] == "cancel_accepted"
                 )
                 self.assertEqual(cancel_ack["internal_order_id"], "1")
-                self.assertAlmostEqual(cancel_ack["price"], 0.018759)
-                self.assertEqual(cancel_ack["quantity"], 1000.0)
+                self.assertAlmostEqual(cancel_ack["price"], 0.008091)
+                self.assertEqual(cancel_ack["quantity"], 2000.0)
 
                 first_fill = fills[0]
-                self.assertEqual(first_fill["timestamp_ns"], 1782694801376586299)
+                self.assertEqual(first_fill["timestamp_ns"], 1796396404676225342)
                 self.assertEqual(first_fill["fill_id"], "sim-fill-1")
-                self.assertEqual(first_fill["internal_order_id"], "2")
+                self.assertEqual(first_fill["internal_order_id"], "18")
                 self.assertEqual(first_fill["side"], "sell")
-                self.assertAlmostEqual(first_fill["price"], 0.018766)
-                self.assertEqual(first_fill["quantity"], 1000.0)
+                self.assertAlmostEqual(first_fill["price"], 0.008084)
+                self.assertEqual(first_fill["quantity"], 2000.0)
                 self.assertEqual(first_fill["remaining_quantity"], 0.0)
                 self.assertEqual(first_fill["frame_index"], 1)
                 self.assertEqual(first_fill["packet_index"], 0)
@@ -1332,8 +1460,8 @@ class SignalViewerTests(unittest.TestCase):
                 _assert_viewer_shell(
                     self,
                     html,
-                    "Signal viewer: KURU1.MONUSDC "
-                    "PriceForSize(KURU1.MONUSDC, qty=10000, metric=mean)",
+                    "Signal viewer: KURU2.MONUSDC "
+                    "PriceForSize(KURU2.MONUSDC, qty=10000, metric=mean)",
                 )
                 _assert_order_book_ladder_shell(self, html)
                 self.assertIn("Simulation Events", html)
@@ -1515,7 +1643,7 @@ class SignalViewerTests(unittest.TestCase):
         fixture = (
             self.FIXTURES
             / "simulations"
-            / "kuru_perpl_coinbase_global_post_only_2026-06-29_010000_011457"
+            / "kuru2_perpl_coinbase_global_post_only_2026-12-04_150000_151459"
         )
         with TemporaryDirectory() as root:
             root_path = Path(root)
@@ -1540,16 +1668,16 @@ class SignalViewerTests(unittest.TestCase):
                 trace = json.loads(server.trace_path.read_text())
                 self.assertEqual(
                     trace["viewer_instruments"],
-                    ["KURU1.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
+                    ["KURU2.MONUSDC", "PERPL.MONAUSDP", "COINBASE.MONUSD"],
                 )
                 self.assertEqual(
                     trace["traded_instruments"],
-                    ["KURU1.MONUSDC", "PERPL.MONAUSDP"],
+                    ["KURU2.MONUSDC", "PERPL.MONAUSDP"],
                 )
                 self.assertEqual(
                     trace["book_depths"],
                     {
-                        "KURU1.MONUSDC": 20,
+                        "KURU2.MONUSDC": 20,
                         "PERPL.MONAUSDP": 20,
                         "COINBASE.MONUSD": 8,
                     },
@@ -1557,22 +1685,20 @@ class SignalViewerTests(unittest.TestCase):
                 first_books = {
                     book["instrument"]: book for book in trace["frames"][0]["books"]
                 }
-                self.assertEqual(len(first_books["KURU1.MONUSDC"]["bids"]), 20)
+                self.assertEqual(len(first_books["KURU2.MONUSDC"]["bids"]), 20)
                 self.assertEqual(len(first_books["PERPL.MONAUSDP"]["bids"]), 20)
                 self.assertEqual(len(first_books["COINBASE.MONUSD"]["bids"]), 8)
                 self.assertTrue(
-                    {"KURU1.MONUSDC", "PERPL.MONAUSDP"}.issubset(
+                    {"KURU2.MONUSDC", "PERPL.MONAUSDP"}.issubset(
                         {
                             action["instrument"]
                             for action in trace["simulation_actions"]
                         }
                     )
                 )
-                # Only the KURU1 Quoter fills in this run; the Perpl one rests
-                # post-only throughout, and its book is still marked traded.
                 self.assertEqual(
                     {fill["instrument"] for fill in trace["simulation_fills"]},
-                    {"KURU1.MONUSDC"},
+                    {"KURU2.MONUSDC", "PERPL.MONAUSDP"},
                 )
             finally:
                 server.shutdown()
@@ -1779,6 +1905,7 @@ _FAKE_SIGNAL_SAMPLING = """\
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 
@@ -1815,12 +1942,28 @@ def book(instrument):
         "best_ask": {"price": 1.1, "quantity": 10000.0},
     }
 
+def _parse_ts_ns(raw):
+    if isinstance(raw, int):
+        return raw
+    text = str(raw).strip()
+    if text.endswith(" GMT"):
+        text = text[:-4] + "+00:00"
+    elif text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    dt = datetime.fromisoformat(text)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return int(dt.timestamp() * 1_000_000_000)
+
+start_ns = _parse_ts_ns(spec["start_ts"])
+end_ns = _parse_ts_ns(spec["end_ts"])
+
 trace = {
     "schema_version": 1,
     "viewer_instrument": viewer_instrument,
     "viewer_instruments": args.viewer_instrument,
-    "start_ns": 1782694800000000000,
-    "end_ns": 1782694860000000000,
+    "start_ns": start_ns,
+    "end_ns": end_ns,
     "start": spec["start_ts"],
     "end": spec["end_ts"],
     "book_depth": args.book_depth,
@@ -1833,7 +1976,7 @@ trace = {
             "packet_index": 0,
             "packet_update_index": 0,
             "packet_update_count": 1,
-            "timestamp_ns": 1782694800000000000,
+            "timestamp_ns": start_ns,
             "timestamp": spec["start_ts"],
             "update": {
                 "update_type": "book",
@@ -1857,7 +2000,7 @@ trace = {
             "packet_index": 0,
             "packet_update_index": None,
             "packet_update_count": 1,
-            "timestamp_ns": 1782694800000000000,
+            "timestamp_ns": start_ns,
             "timestamp": spec["start_ts"],
             "update": {
                 "update_type": "end_of_packet",

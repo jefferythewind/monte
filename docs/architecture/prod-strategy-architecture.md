@@ -36,6 +36,7 @@ Order states and modifies: [Order Management](../concepts/order-management.md).
 - [Order Submission And Order Events](#order-submission-and-order-events)
 - [Risk And Shutdown Behavior](#risk-and-shutdown-behavior)
 - [Post-Trade Records](#post-trade-records)
+- [Envelope Timing](#envelope-timing)
 - [Operational Assumptions](#operational-assumptions)
 
 ## Overview
@@ -132,8 +133,9 @@ Book seeding for order-by-order feeds:
   message holds the feed invalid instead (see
   [Gapped](feed-validity.md#gapped)). The exception is the first book
   snapshot after the feed's publisher session changes, which re-seeds it.
-- Venue snapshots are applied on level feeds (Binance, for one, sends every
-  book update as a venue snapshot). On a seeded order-by-order feed a venue
+- Venue snapshots are applied on level feeds (for example, Hyperliquid sends
+  every book update as a venue snapshot, as does Binance when configured with
+  `BINANCE_BOOK_STREAM=partial`). On a seeded order-by-order feed a venue
   snapshot is dropped and reported once per feed (see
   [Not yet seeded](feed-validity.md#not-yet-seeded)). A recorder's book snapshot is marked by its
   source event type, the venue's `OrderBookSnapshot`.

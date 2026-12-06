@@ -1,23 +1,24 @@
 # Market Data
 
-- **Every venue's data becomes the same normalized packets.** Instruments are
-  named `VENUE.SYMBOL`, the Engine keeps one book (a Feed) per instrument, and
-  Signals read it. Replay and live share this path, so signal sampling,
-  simulation, and live trading see the same book.
-- **Venues come in two kinds.** Centralized venues send aggregate price levels
-  on a throttle, with trades on a separate stream that can arrive before the
-  book reflects them. On-chain venues send every order change, so the book is
-  rebuilt order by order, on block time.
-- **The Engine corrects each kind of book.** On most level venues it applies a
-  trade to the book as soon as the trade arrives; on order-by-order venues it
-  removes orders that later evidence proves stale.
-- **Live runs on the strategy's receive time, replay on the recorder's.**
-  Replay cannot reproduce the trip from recorder to strategy, so it runs
-  slightly ahead of what live saw.
-- **Most level books are cut to 200 bps from the midpoint by default,**
-  however deep the venue sends them; Databento and HelloTrade are not.
-- **While any feed is invalid, the strategy does not trade.** Unseeded,
-  stale, crossed, or gapped feeds stop every Actor until all are valid again.
+Market data is the first stage of the Engine pipeline: venue messages are
+normalized into packets and applied to one order book (a `Feed`) per instrument,
+which Signals then read. Replay and live trading share this exact path, so
+signal sampling, simulation, and live strategies see the same book state.
+
+- **One normalized format across venues:** every instrument is named
+  `VENUE.SYMBOL` and delivered as normalized `MarketDataPacket`s.
+- **Two venue book models:** centralized venues send throttled aggregate price
+  levels with trades on a separate stream; on-chain venues send individual order
+  changes on block time.
+- **Automatic book corrections:** the Engine applies leading trades to level
+  books where trades arrive ahead of book updates, and removes stale orders from
+  order-by-order books when later evidence contradicts them.
+- **Clock by mode:** live trading runs on the strategy process's receive time;
+  replay runs on the recorder's receive time (or block time for backfilled
+  on-chain data).
+- **Feed validity gates trading:** while any configured feed is unseeded, stale,
+  crossed, or gapped, the strategy cancels open orders and does not trade until
+  all feeds are valid again.
 
 Packets and updates: [Market Update Types](../architecture/market-update-types.md).
 Seeding a book: [Market Data Feeds](../architecture/market-data-feeds.md).

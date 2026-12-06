@@ -52,17 +52,32 @@
     <details class="markets-panel" id="markets-panel" open>
       <summary title="Collapse ladders"><svg class="strategies-chevron" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg>Ladders</summary>
       <div class="market-toolbar">
-  <div class="market-filter instrument-picker" id="instrument-picker">
-    <div class="filter-trigger">
-      <button type="button" id="instrument-toggle" aria-expanded="false" aria-controls="instrument-menu">Add instrument ▾</button>
-    </div>
-    <div class="filter-menu" id="instrument-menu" hidden>
-      <input type="search" id="instrument-input" autocomplete="off" placeholder="Search instruments" aria-label="Search instruments">
-      <div id="instrument-options"></div>
-    </div>
-  </div>
-        <div class="toolbar-spacer" aria-hidden="true"></div>
-        <div class="available" id="available"></div>
+        <div class="market-filter instrument-picker" id="instrument-picker">
+          <div class="instrument-search-box">
+            <svg class="search-icon" aria-hidden="true" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <input type="search" id="instrument-input" autocomplete="off" placeholder="Add Instrument" aria-label="Add Instrument" aria-expanded="false" aria-controls="instrument-menu">
+            <kbd class="search-kbd" id="instrument-shortcut" aria-hidden="true">⌘K</kbd>
+          </div>
+          <div class="filter-menu" id="instrument-menu" hidden>
+            <div id="instrument-options"></div>
+          </div>
+        </div>
+        <div class="ladder-view-controls" role="group" aria-label="Ladder view">
+          <button type="button" class="view-seg active" data-market-view="ladders" aria-pressed="true" title="Show order-book ladders (click Chart on any ladder to expand)">Ladders</button>
+          <button type="button" class="view-seg" data-market-view="grid" aria-pressed="false" title="Show all open instruments as a multi-chart price grid">Price</button>
+          <button type="button" class="view-seg" data-market-view="both" aria-pressed="false" title="Show all open ladders with their price charts expanded">Both</button>
+        </div>
+        <div class="ladder-window-controls" role="group" aria-label="Chart window">
+          <button type="button" class="view-seg" data-market-window="60000" aria-pressed="false" title="Show last 1 minute of price &amp; order history">1m</button>
+          <button type="button" class="view-seg active" data-market-window="300000" aria-pressed="true" title="Show last 5 minutes of price &amp; order history">5m</button>
+          <button type="button" class="view-seg" data-market-window="900000" aria-pressed="false" title="Show last 15 minutes of price &amp; order history">15m</button>
+          <button type="button" class="view-seg" data-market-window="1800000" aria-pressed="false" title="Show last 30 minutes of price &amp; order history">30m</button>
+        </div>
+        <button type="button" class="view-toggle-btn active" data-market-orders-toggle aria-pressed="true" title="Toggle resting order lifetime lines and fill markers on charts">Orders</button>
+        <div class="ladder-sort-controls" role="group" aria-label="Sort ladders">
+          <button type="button" class="view-seg" data-market-sort-alpha title="Sort currently open instruments alphabetically">A–Z</button>
+          <button type="button" class="view-seg" data-market-sort-live title="Move instruments with live running strategies to the front, preserving relative order">Traded First</button>
+        </div>
         <div class="toolbar-spacer" aria-hidden="true"></div>
         <div class="levels-control" role="group" aria-label="Book levels">
           <label for="levels-input">Levels</label>

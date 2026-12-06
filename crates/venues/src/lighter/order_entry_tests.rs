@@ -393,8 +393,9 @@ fn an_order_goes_out_rests_fills_and_ends() {
 
 /// A cancel names the order by client order index and may go out before
 /// the venue acknowledges it: the key's transactions run in nonce order. In
-/// one batch, cancels of orders already sent go first, and a cancel of an
-/// order placed in the same batch follows its placement.
+/// one batch, cancels of orders already sent go before new placements, while
+/// a cancel of an unsent queued order short-circuits locally without going on
+/// the wire.
 #[test]
 fn cancels_go_out_by_client_order_index_in_nonce_order() {
     let mut orders = orders();
@@ -402,7 +403,15 @@ fn cancels_go_out_by_client_order_index_in_nonce_order() {
     orders
         .submit(&submit("o2", Side::Buy, 0.0097, 2500.0), NOW)
         .unwrap();
-    assert_eq!(orders.cancel(&cancel("o2")), CancelAction::Queued);
+    // Cancelling an unsent order removes it locally without sending anything.
+    assert_eq!(orders.cancel(&cancel("o2")), CancelAction::CancelledLocally);
+    assert!(matches!(
+        orders.cancel(&cancel("o2")),
+        CancelAction::Refused(RejectReason::OrderNotLive(_))
+    ));
+    orders
+        .submit(&submit("o3", Side::Buy, 0.0096, 2500.0), NOW)
+        .unwrap();
     assert_eq!(orders.cancel(&cancel("o1")), CancelAction::Queued);
     assert_eq!(orders.cancel(&cancel("o1")), CancelAction::Deferred);
     let batch = take(&mut orders);
@@ -418,10 +427,7 @@ fn cancels_go_out_by_client_order_index_in_nonce_order() {
             (*kind, index, info["Nonce"].as_i64().unwrap())
         })
         .collect();
-    assert_eq!(
-        kinds,
-        vec![(15, first, 41), (14, index(2), 42), (15, index(2), 43)]
-    );
+    assert_eq!(kinds, vec![(15, first, 41), (14, index(3), 42)]);
     send(&mut orders, &batch);
     // The cancelled order's update ends it as cancelled.
     assert_eq!(
@@ -444,7 +450,7 @@ fn cancels_go_out_by_client_order_index_in_nonce_order() {
     let ended = events(
         &mut orders,
         update(order_json(
-            index(2),
+            index(3),
             281_474_976_710_701,
             "canceled",
             "2500.0",
@@ -454,10 +460,7 @@ fn cancels_go_out_by_client_order_index_in_nonce_order() {
     assert!(
         matches!(
             ended.as_slice(),
-            [
-                OrderEvent::Accepted { .. },
-                OrderEvent::CancelAccepted { .. }
-            ]
+            [OrderEvent::Accepted { .. }, OrderEvent::Expired { .. }]
         ),
         "{ended:?}"
     );
@@ -468,10 +471,10 @@ fn cancels_go_out_by_client_order_index_in_nonce_order() {
     ));
 }
 
-/// The strategy's cancel-all goes as one `CancelAllOrders` for the market,
-/// after the batch's placements, so in nonce order it reaches an order placed
-/// in the same batch. Lighter reports each order it removes as `canceled`
-/// (as on mainnet), which ends each as `CancelAccepted`.
+/// The strategy's cancel-all goes as one `CancelAllOrders` for the market for
+/// already-sent orders, while unsent orders are cancelled locally without
+/// hitting the wire. Lighter reports each resting order it removes as
+/// `canceled` (as on mainnet), which ends each as `CancelAccepted`.
 #[test]
 fn a_cancel_all_goes_as_one_transaction_and_each_order_reports_its_cancel() {
     let mut orders = orders();
@@ -479,15 +482,22 @@ fn a_cancel_all_goes_as_one_transaction_and_each_order_reports_its_cancel() {
     orders
         .submit(&submit("o2", Side::Buy, 0.0097, 2500.0), NOW)
         .unwrap();
-    let refused = orders.cancel_all(&[cancel("o1"), cancel("o2"), cancel("gone")]);
-    assert_eq!(refused.len(), 1);
-    assert_eq!(refused[0].0.internal_order_id.as_str(), "gone");
-    assert!(matches!(refused[0].1, RejectReason::OrderNotLive(_)));
+    let immediate = orders.cancel_all(&[cancel("o1"), cancel("o2"), cancel("gone")], NOW);
+    assert!(
+        matches!(
+            immediate.as_slice(),
+            [
+                OrderEvent::CancelAccepted { internal_order_id: cancelled, .. },
+                OrderEvent::CancelRejected { internal_order_id: refused, reason: RejectReason::OrderNotLive(_), .. }
+            ] if cancelled.as_str() == "o2" && refused.as_str() == "gone"
+        ),
+        "{immediate:?}"
+    );
     let batch = take(&mut orders);
     let sent = txs(&batch);
     let kinds: Vec<u8> = sent.iter().map(|(kind, _)| *kind).collect();
-    assert_eq!(kinds, vec![14, 16], "the placement, then the cancel-all");
-    assert_eq!(sent[1].1["Nonce"], 42);
+    assert_eq!(kinds, vec![16], "only cancel-all; unsent o2 was not sent");
+    assert_eq!(sent[0].1["Nonce"], 41);
     // Nothing else is queued: no cancel of either order of its own.
     send(&mut orders, &batch);
     assert!(orders.take_batch(NOW).unwrap().is_none());
@@ -508,26 +518,19 @@ fn a_cancel_all_goes_as_one_transaction_and_each_order_reports_its_cancel() {
             transaction_hash: None,
         }]
     );
-    let ended = events(
-        &mut orders,
-        update(order_json(
-            index(2),
-            281_474_976_710_701,
-            "canceled",
-            "2500.0",
-            "0.0",
-        )),
-    );
-    assert!(
-        matches!(
-            ended.as_slice(),
-            [
-                OrderEvent::Accepted { .. },
-                OrderEvent::CancelAccepted { .. }
-            ]
-        ),
-        "{ended:?}"
-    );
+    assert!(!orders.has_open_orders());
+
+    // A cancel-all covering only unsent orders sends nothing to the wire.
+    orders
+        .submit(&submit("o3", Side::Buy, 0.0097, 2500.0), NOW)
+        .unwrap();
+    let immediate = orders.cancel_all(&[cancel("o3")], NOW);
+    assert!(matches!(
+        immediate.as_slice(),
+        [OrderEvent::CancelAccepted { internal_order_id, .. }] if internal_order_id.as_str() == "o3"
+    ));
+    assert!(!orders.has_queued_requests());
+    assert!(orders.take_batch(NOW).unwrap().is_none());
     assert!(!orders.has_open_orders());
 }
 
@@ -538,7 +541,11 @@ fn a_refused_cancel_all_rejects_each_cancel_it_covered() {
     let mut orders = orders();
     resting(&mut orders, "o1", 281_474_976_710_700);
     resting(&mut orders, "o2", 281_474_976_710_701);
-    assert!(orders.cancel_all(&[cancel("o1"), cancel("o2")]).is_empty());
+    assert!(
+        orders
+            .cancel_all(&[cancel("o1"), cancel("o2")], NOW)
+            .is_empty()
+    );
     let batch = take(&mut orders);
     assert_eq!(txs(&batch).len(), 1);
     let mut events = plain(
@@ -1104,10 +1111,17 @@ fn reads_the_position_from_the_account() {
 /// A local stand-in for Lighter's websocket: it greets, acknowledges
 /// subscriptions with empty snapshots, and hands every request to the test,
 /// which scripts the rest.
+enum MockAction {
+    Text(Value),
+    Ping(Vec<u8>),
+    Close,
+}
+
 struct MockSocket {
     url: String,
     received: std_mpsc::Receiver<Value>,
-    connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Option<Value>>>>>,
+    pongs: std_mpsc::Receiver<Vec<u8>>,
+    connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<MockAction>>>>,
 }
 
 impl MockSocket {
@@ -1116,6 +1130,7 @@ impl MockSocket {
         listener.set_nonblocking(true).unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
         let (received_tx, received) = std_mpsc::channel();
+        let (pongs_tx, pongs) = std_mpsc::channel();
         let connections = Arc::new(Mutex::new(Vec::new()));
         let shared = connections.clone();
         thread::spawn(move || {
@@ -1128,13 +1143,19 @@ impl MockSocket {
                 while let Ok((stream, _)) = listener.accept().await {
                     let (to_client, from_test) = tokio::sync::mpsc::unbounded_channel();
                     shared.lock().unwrap().push(to_client);
-                    tokio::spawn(serve(stream, received_tx.clone(), from_test));
+                    tokio::spawn(serve(
+                        stream,
+                        received_tx.clone(),
+                        pongs_tx.clone(),
+                        from_test,
+                    ));
                 }
             });
         });
         Self {
             url,
             received,
+            pongs,
             connections,
         }
     }
@@ -1146,12 +1167,31 @@ impl MockSocket {
     /// Send `message` on the newest connection.
     fn send(&self, message: Value) {
         let connections = self.connections.lock().unwrap();
-        connections.last().unwrap().send(Some(message)).unwrap();
+        connections
+            .last()
+            .unwrap()
+            .send(MockAction::Text(message))
+            .unwrap();
+    }
+
+    fn send_ping(&self, payload: Vec<u8>) {
+        let connections = self.connections.lock().unwrap();
+        connections
+            .last()
+            .unwrap()
+            .send(MockAction::Ping(payload))
+            .unwrap();
+    }
+
+    fn expect_pong(&self) -> Vec<u8> {
+        self.pongs
+            .recv_timeout(Duration::from_secs(5))
+            .expect("no pong received")
     }
 
     fn close(&self) {
         let connections = self.connections.lock().unwrap();
-        connections.last().unwrap().send(None).unwrap();
+        connections.last().unwrap().send(MockAction::Close).unwrap();
     }
 
     /// The next subscription to a channel starting with `channel`.
@@ -1176,7 +1216,8 @@ impl MockSocket {
 async fn serve(
     stream: tokio::net::TcpStream,
     received: std_mpsc::Sender<Value>,
-    mut from_test: tokio::sync::mpsc::UnboundedReceiver<Option<Value>>,
+    pongs: std_mpsc::Sender<Vec<u8>>,
+    mut from_test: tokio::sync::mpsc::UnboundedReceiver<MockAction>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -1189,11 +1230,14 @@ async fn serve(
     loop {
         tokio::select! {
             frame = socket.next() => {
-                let Some(Ok(Message::Text(text))) = frame else {
-                    if matches!(frame, None | Some(Err(_)) | Some(Ok(Message::Close(_)))) {
-                        return;
+                let text = match frame {
+                    Some(Ok(Message::Text(text))) => text,
+                    Some(Ok(Message::Pong(payload))) => {
+                        let _ = pongs.send(payload.to_vec());
+                        continue;
                     }
-                    continue;
+                    None | Some(Err(_)) | Some(Ok(Message::Close(_))) => return,
+                    Some(Ok(_)) => continue,
                 };
                 let request: Value = serde_json::from_str(&text).unwrap();
                 let channel = request["channel"].as_str().unwrap_or_default().to_owned();
@@ -1211,10 +1255,13 @@ async fn serve(
                 let _ = received.send(request);
             }
             scripted = from_test.recv() => match scripted {
-                Some(Some(message)) => {
+                Some(MockAction::Text(message)) => {
                     socket.send(Message::Text(message.to_string().into())).await.unwrap();
                 }
-                _ => {
+                Some(MockAction::Ping(payload)) => {
+                    socket.send(Message::Ping(payload.into())).await.unwrap();
+                }
+                Some(MockAction::Close) | None => {
                     let _ = socket.close(None).await;
                     return;
                 }
@@ -1753,6 +1800,71 @@ fn a_lost_connection_reconnects_and_settles_the_missed_fills() {
     assert!(socket.connection_count() >= 2);
 }
 
+/// A server's websocket ping is answered with a pong carrying its payload.
+/// tungstenite already queued that pong and sent it at the next read; the
+/// session now sends it itself, as the other websocket venues do.
+#[test]
+fn server_ping_frames_are_answered_with_pong() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let _venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    socket.expect_subscription("account_tx");
+    let payload = b"lighter-keepalive".to_vec();
+    socket.send_ping(payload.clone());
+    assert_eq!(socket.expect_pong(), payload);
+}
+
+/// Commands queued while reconnecting and drained at the end of `recover()`
+/// are timed as locally answered so their action records are never leaked.
+#[test]
+fn commands_queued_during_recovery_are_timed() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let (mut venue, index) = trading_with_a_partial_fill(&socket, &api, Duration::from_secs(2));
+    // Drain the initial placement's timing.
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o1".to_owned(), true)]
+    );
+    api.reply("nextNonce", json!({"code": 200, "nonce": 41}));
+    api.reply(
+        "accountInactiveOrders",
+        json!({"code": 200, "orders": [
+            order_json(index, 700, "canceled", "2500.0", "1000.0"),
+        ]}),
+    );
+    api.reply(
+        "trades",
+        json!({"code": 200, "trades": [
+            trade_json(1, index, 700, Side::Buy, "1000.0", true),
+        ]}),
+    );
+    api.reply("account", account_reply("1000.0"));
+    // Hold the recovery cancel-all send so `o2` is queued in `commands` before
+    // `settle()` completes in one pass and drains `commands.try_recv()`.
+    api.hold_sends();
+    socket.close();
+    api.expect_send();
+    venue
+        .submit(submit("o2", Side::Buy, 0.0097, 2500.0))
+        .unwrap();
+    api.release_sends();
+    let events = wait_for(&mut venue, |events| events.len() >= 2);
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            OrderEvent::Rejected { internal_order_id, reason, .. }
+                if internal_order_id.as_str() == "o2"
+                    && matches!(reason, RejectReason::NotSent(text) if text.contains("reconnecting"))
+        )),
+        "{events:?}"
+    );
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [("o2".to_owned(), false)]
+    );
+}
+
 #[test]
 fn a_position_the_fills_do_not_explain_stops_the_venue() {
     let socket = MockSocket::start();
@@ -1843,35 +1955,155 @@ fn every_request_is_timed_sent_or_not() {
         .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
         .unwrap();
     api.expect_send();
-    // While o1's send is out: o2 and its cancel wait for the next batch, a
-    // second cancel of o2 adds nothing, and two requests are refused.
+    // While o1's send is out:
+    // - o2 and its cancel short-circuit locally without hitting the wire (and a
+    //   second cancel of o2 is refused as not open);
+    // - cancel of already-sent o1 and submit of o3 wait for the next batch;
+    // - two requests are refused locally.
     venue
         .submit(submit("o2", Side::Buy, 0.0097, 2500.0))
         .unwrap();
     venue.cancel(cancel("o2")).unwrap();
     venue.cancel(cancel("o2")).unwrap();
+    venue.cancel(cancel("o1")).unwrap();
+    venue
+        .submit(submit("o3", Side::Buy, 0.0096, 2500.0))
+        .unwrap();
     venue
         .submit(submit("off-tick", Side::Buy, 0.009705, 2500.0))
         .unwrap();
     venue.cancel(cancel("unknown")).unwrap();
     thread::sleep(Duration::from_millis(100));
     api.release_sends();
+    // Only cancel(o1) and place(o3) go out; o2 never touches the wire.
     assert_eq!(api.expect_send().txs().len(), 2);
 
-    let sent = crate::worker::wait_for_timings(&mut venue, 6);
-    // Locally refused requests are answered while o1's HTTP send is still out,
-    // without waiting for the REST round trip to return.
+    let sent = crate::worker::wait_for_timings(&mut venue, 8);
+    // Locally cancelled and refused requests are answered while o1's HTTP send
+    // is still out, without waiting for the REST round trip to return.
     assert_eq!(
         sent,
         [
+            ("o2".to_owned(), false),
+            ("o2".to_owned(), false),
+            ("o2".to_owned(), false),
             ("off-tick".to_owned(), false),
             ("unknown".to_owned(), false),
             ("o1".to_owned(), true),
-            ("o2".to_owned(), true),
-            ("o2".to_owned(), true),
-            ("o2".to_owned(), false),
+            ("o1".to_owned(), true),
+            ("o3".to_owned(), true),
         ]
     );
+}
+
+/// Cancelling a queued unsent order while a REST batch is in flight emits
+/// `CancelAccepted` immediately, transitions `OrderManager` cleanly to
+/// `Canceled`, sends nothing on the wire for it, and times both requests.
+#[test]
+fn cancelling_unsent_order_while_in_flight_skips_wire_and_updates_order_manager() {
+    use algo_mm_actors::OrderIntent;
+    use algo_mm_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
+
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    socket.expect_subscription("account_tx");
+    api.hold_sends();
+
+    let mut manager =
+        OrderManager::new("s").with_cancel_identifier(CancelOrderIdentifier::InternalOrderId);
+    let OrderRequest::Submit(req1) = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: "a1".into(),
+                instrument: instrument(),
+                side: Side::Buy,
+                price: 0.0098,
+                quantity: 2500.0,
+                post_only: true,
+            }],
+            NOW,
+        )
+        .unwrap()
+        .remove(0)
+    else {
+        panic!("expected submit");
+    };
+    let id1 = req1.internal_order_id.clone();
+    venue.submit(req1).unwrap();
+    api.expect_send();
+
+    // Queue o2 while o1 is in flight, then cancel o2 before o1 returns.
+    let OrderRequest::Submit(req2) = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: "a2".into(),
+                instrument: instrument(),
+                side: Side::Buy,
+                price: 0.0097,
+                quantity: 2500.0,
+                post_only: true,
+            }],
+            NOW + 1,
+        )
+        .unwrap()
+        .remove(0)
+    else {
+        panic!("expected submit");
+    };
+    let id2 = req2.internal_order_id.clone();
+    venue.submit(req2).unwrap();
+    let OrderRequest::Cancel(c2) = manager
+        .apply_intents(
+            [OrderIntent::CancelOrder {
+                actor_id: "a2".into(),
+                instrument: instrument(),
+                internal_order_id: id2.clone(),
+            }],
+            NOW + 2,
+        )
+        .unwrap()
+        .remove(0)
+    else {
+        panic!("expected cancel");
+    };
+    assert_eq!(
+        manager.live_order(&id2).unwrap().status,
+        OrderStatus::PendingSubmitAndCancel
+    );
+    venue.cancel(c2).unwrap();
+
+    // CancelAccepted arrives immediately while o1's send is still held.
+    let evs = wait_for(&mut venue, |evs| !evs.is_empty());
+    assert!(
+        matches!(
+            evs.as_slice(),
+            [OrderEvent::CancelAccepted { internal_order_id, .. }]
+                if internal_order_id == &id2
+        ),
+        "{evs:?}"
+    );
+    for event in evs {
+        manager.apply_order_event(event).unwrap();
+    }
+    assert_eq!(
+        manager.live_order(&id2).unwrap().status,
+        OrderStatus::Canceled
+    );
+
+    // Both o2's submit and cancel are timed locally before o1 returns.
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 2),
+        [(id2.to_string(), false), (id2.to_string(), false)]
+    );
+
+    // Release o1's send; no second batch is sent for o2.
+    api.release_sends();
+    assert_eq!(
+        crate::worker::wait_for_timings(&mut venue, 1),
+        [(id1.to_string(), true)]
+    );
+    assert!(api.requests.try_recv().is_err());
 }
 
 /// While a REST send is in flight, `account_tx` can deliver the transaction's

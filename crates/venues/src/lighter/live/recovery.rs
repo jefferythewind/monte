@@ -32,7 +32,7 @@ use crate::live_session::{
     Interrupt, SessionEnd, Socket, fatal, position_confirmed, read_frame, retry_until,
 };
 use crate::worker::{WorkerCommand, now_timestamp_ns};
-use algo_mm_execution::{ExecutionError, RejectReason};
+use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
 use futures_util::StreamExt;
 use std::time::Duration;
 use tokio::time::{Instant, sleep};
@@ -69,6 +69,7 @@ impl Session {
         }
         // Refuse what queued while reconnecting, as settling refused the rest.
         while let Ok(command) = self.commands.try_recv() {
+            self.output.answered_locally(&command);
             self.on_recovery_command(command);
         }
         self.last_frame = Instant::now();
@@ -210,14 +211,22 @@ impl Session {
     fn on_recovery_command(&mut self, command: WorkerCommand) {
         let now = now_timestamp_ns();
         match &command {
-            WorkerCommand::Cancel(request) => {
-                if let CancelAction::Refused(reason) = self.orders.cancel(request) {
-                    self.output.emit_all(command.rejected(now, reason));
-                } else {
+            WorkerCommand::Cancel(request) => match self.orders.cancel(request) {
+                CancelAction::Queued | CancelAction::Deferred => {
                     // The cancel-all covers it.
                     self.orders.cover_queued_cancels();
                 }
-            }
+                CancelAction::CancelledLocally => {
+                    self.output.emit(OrderEvent::CancelAccepted {
+                        timestamp: now,
+                        internal_order_id: request.internal_order_id.clone(),
+                        transaction_hash: None,
+                    });
+                }
+                CancelAction::Refused(reason) => {
+                    self.output.emit_all(command.rejected(now, reason));
+                }
+            },
             WorkerCommand::CancelAll(cancels) => {
                 for cancel in cancels {
                     self.on_recovery_command(WorkerCommand::Cancel(cancel.clone()));

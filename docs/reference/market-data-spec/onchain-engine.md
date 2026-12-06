@@ -1,13 +1,19 @@
 # On-chain Recording Engine
 
-The one recording loop every on-chain venue shares
-([src/onchain/engine.rs](../../../crates/market_data/src/onchain/engine.rs)):
-Crystal, Kuru, KURU2, Perpl, UNIV3, and UNIV4. Read the [spec overview](README.md)
-first for clocks and file naming; each venue's own behavior is on its page.
+- **One shared loop for all on-chain venues** (Crystal, Kuru, KURU2, Perpl,
+  UNIV3, UNIV4) in
+  [`src/onchain/engine.rs`](../../../crates/market_data/src/onchain/engine.rs).
+- **`END_BLOCK` selects bounded backfill vs. live follow mode:** bounded runs
+  stop at `END_BLOCK`; live runs follow finalized blocks indefinitely.
+- **No checkpoint file:** restarts resume from the newest archived book
+  snapshot and replay forward from its block.
+- **Only finalized blocks reach the archive;** optional proposed-block updates
+  are published only to the `.proposed` NATS channel and resynced on reorgs.
 
-Each venue implements `OnchainVenue`: log filters, applying a block's logs to
-its book, snapshots, an optional chain seed and verification, and an optional
-market-list poll.
+Read the [spec overview](README.md) first for clocks and file naming; each
+venue's own behavior is on its page. Each venue implements `OnchainVenue`: log
+filters, applying a block's logs to its book, snapshots, an optional chain seed
+and verification, and an optional market-list poll.
 
 ## Contents
 

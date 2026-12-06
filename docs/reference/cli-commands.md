@@ -15,12 +15,14 @@ flags.
 - [Market Data Maintenance](#market-data-maintenance)
 - [Market Stats](#market-stats)
 - [Deployment](#deployment)
+- [Related Docs](#related-docs)
 
 ## Environment
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable without installing it. |
+| `ALGO_MM_CARGO_PROFILE` | Python wrappers (`signal_sampling`, `strategy_simulation`) | Set to `release` for research runs (5–7× faster, identical output); leave unset (`dev`) for tests. |
 | `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
 | `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
@@ -54,7 +56,7 @@ One simulation test:
 
 ```sh
 PYTHONPATH=src python3 -m unittest \
-  tests.test_strategy_simulation.StrategySimulationTests.test_kuru_monusdc_20260628_simulation_matches_fixtures
+  tests.test_strategy_simulation.StrategySimulationTests.test_kuru2_monusdc_20261204_simulation_matches_fixtures
 ```
 
 One signal sampling test:
@@ -71,8 +73,8 @@ the fixture's `simulation.json`; review the `actions.csv`, `responses.csv`,
 
 ```sh
 cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
-  --config tests/fixtures/simulations/kuru_monusdc_20260628/simulation.json \
-  > tests/fixtures/simulations/kuru_monusdc_20260628/result.json
+  --config tests/fixtures/simulations/kuru2_monusdc_20261204/simulation.json \
+  > tests/fixtures/simulations/kuru2_monusdc_20261204/result.json
 ```
 
 ## Signal Sampling
@@ -159,7 +161,7 @@ Open a checked-in simulation fixture or an output directory:
 
 ```sh
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
-  kuru_monusdc_20260628 \
+  kuru2_monusdc_20261204 \
   --port 8765
 ```
 
@@ -167,12 +169,12 @@ List actions or fills before opening a focused trace:
 
 ```sh
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
-  kuru_monusdc_20260628 \
+  kuru2_monusdc_20261204 \
   --list-actions \
   --list-limit 20
 
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
-  kuru_monusdc_20260628 \
+  kuru2_monusdc_20261204 \
   --list-fills \
   --list-limit 20
 ```
@@ -181,8 +183,8 @@ Focus around a fill:
 
 ```sh
 PYTHONPATH=src python3 scripts/signal_sampling/signal_viewer_sim.py \
-  kuru_monusdc_20260628 \
-  --around-fill 57 \
+  kuru2_monusdc_20261204 \
+  --around-fill 44 \
   --before 1s \
   --after 250ms \
   --port 8765

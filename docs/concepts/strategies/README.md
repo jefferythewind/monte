@@ -8,8 +8,9 @@
   simulation starts flat unless its spec says otherwise.
 - **`max_short_position` caps short exposure per instrument,** counting
   every sell that could still fill: no sell is sent that would push past it.
-- **The objective is to accumulate quote, not base:** sell above fair value,
-  buy below it, and lean back toward flat.
+- **The built-in Actors (`Quoter` and `Aggressor`) trade around fair value:**
+  sell above fair value, buy below it, and skew back toward flat as inventory
+  grows, with PnL tracked in quote.
 - **The PnL monitor tracks drawdown from the high-water mark,** counting
   realized PnL and marked inventory. Past `drawdown_reduce` the Strategy only
   reduces its position; past `drawdown_shutdown` it stops.
@@ -71,14 +72,17 @@ ShortExposure = max(0, WorkingSellQuantity - Position)
 
 ### Objective
 
-Grow quote over time while controlling base inventory risk, by making
-positive expected value trades:
+The built-in `Quoter` and `Aggressor` Actors are designed around fair-value
+trading and inventory management (accumulating quote while controlling base
+exposure):
 
 - **Sell base above fair value; buy base below it.**
 - **Lean back toward flat.** Skew future orders by inventory: when long
   prefer selling, when short buying.
-- **Never maximize base exposure.** Base is the risk being managed; quote is
-  the asset being accumulated.
+- **Control base exposure.** Position limits and skew keep inventory bounded
+  while PnL is tracked in quote; directional or inventory-taking behavior can
+  be expressed through the valuation Signal, asymmetric skew/limits, or custom
+  Actor logic.
 
 ## PnL Monitor
 

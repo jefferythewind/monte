@@ -26,6 +26,10 @@ restarting it, or for a venue that is not running, use `--unfinalized-only`:
   registered and uploaded are never renamed.
 - **It keeps the readable rows** of a file with a torn last block and removes
   files with none.
+- **Always pass `--unfinalized-only` on a registered archive.** Without it,
+  the finalizer renames every file whose stop does not match its last row,
+  including finalized files already registered and uploaded. Use the
+  unrestricted mode only on an unregistered staging tree.
 - **Check with `--dry-run` first**, then apply:
 
 ```sh
@@ -34,11 +38,6 @@ cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files --
   --unfinalized-only \
   --root "$MARKET_DATA_ROOT/<venue>"
 ```
-
-Without `--unfinalized-only`, the finalizer renames every file whose stop does
-not match its last row, including finalized files already registered and
-uploaded. Use that mode only on a tree that is not registered yet, such as a
-backfill staging root.
 
 ## Recorders still running
 

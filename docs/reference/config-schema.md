@@ -1,7 +1,15 @@
 # Config Schema
 
-A field-level map of the JSON configs that the Python helpers emit and the
-Rust binaries read. The source of truth is the Rust structs and validation:
+- **Strict parsing everywhere:** every config struct rejects unknown JSON keys
+  (`deny_unknown_fields`), so typos fail at load time.
+- **Python generates, Rust validates:** prefer the Python helpers under
+  `src/algo_trading/` rather than hand-writing JSON; inspect emitted JSON for
+  reproducibility.
+- **`runtime.json` never embeds `strategy`:** live runs keep strategy logic
+  and venue/runtime wiring in separate files so the same strategy JSON runs in
+  simulation, shadow, and live.
+
+Field-level map of the JSON configs. Source of truth:
 
 - general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
@@ -9,9 +17,6 @@ Rust binaries read. The source of truth is the Rust structs and validation:
   [`crates/runtime/src/bin/strategy_simulation/spec.rs`](../../crates/runtime/src/bin/strategy_simulation/spec.rs)
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
-
-Prefer the Python helpers under `src/algo_trading/` for research scripts and
-tests; inspect the emitted JSON when a run needs to be reproducible.
 
 ## Contents
 
@@ -52,7 +57,7 @@ strategy simulation.
 | `feeds` | no | Feed subscriptions. Python `Strategy` normally infers these from Actors and Signals. |
 | `feed_settings` | no | Instrument-to-settings map: what each feed does with its market data, such as `max_book_depth_bps`. See [Feed settings](../concepts/strategies/config.md#feed-settings). |
 | `global_position_projectors` | no | Projectors that convert instrument positions into equivalent positions for actors. |
-| `max_short_position` | no | Optional per-instrument short limit. A sell intent is dropped when that instrument's working and new sell quantity, less its position, would exceed it. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
+| `max_short_position` | no | Optional per-instrument short limit. When that instrument's working and new sell quantity, less its position, would exceed it, a blocked sell submit is dropped and a blocked sell `ModifyLimit` is converted to a `Cancel` of the stale resting sell order. Working sells are every sell that could still fill: resting, cancel pending until confirmed, and unanswered IOCs. |
 | `pnl_mark_signal` | no | Signal ID or instrument-to-Signal-ID map used to mark inventory for PnL monitoring. Formerly `pnl_valuation`, still accepted. |
 | `pnl_monitor_params` | yes | Drawdown and pause/resume parameters. |
 | `trading_hours` | no | `{"time_zone", "start", "end", "days"?}`: when the Strategy may place orders. IANA `time_zone`, `HH:MM` or `HH:MM:SS` local times; `days` from `Mon`..`Sun`, default every day. See [Trading hours](../concepts/strategies/config.md#trading-hours). |
@@ -121,7 +126,11 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   `PERPL_API_KEY`), `api_secret_env` (default `PERPL_API_SECRET`), and
   `network` (`mainnet` or `testnet`); see
   [Perpl Live](../venues/order-entry/perpl.md#forwarded-order-entry).
-- `Crystal`, `HelloTrade`, `Hyperliquid`: their own fields.
+- `Crystal`, `HelloTrade`, `Hyperliquid`: see
+  [Crystal](../venues/order-entry/crystal.md),
+  [HelloTrade](../venues/order-entry/hellotrade.md), and
+  [Hyperliquid](../venues/order-entry/hyperliquid.md) for their venue-specific
+  fields.
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
   `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see
   [Lighter Live](../venues/order-entry/lighter.md).
@@ -132,7 +141,8 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.
 
-See [Running Live Strategies](../operations/live-strategies.md) for each venue.
+See [Order Entry](../venues/order-entry/README.md) for each venue's full
+configuration.
 
 ## Signal Sampling Config
 
@@ -223,7 +233,7 @@ Top-level simulation fields:
 | `init_ns` | no | Warmup timestamp. Must be less than or equal to `start_ns`. |
 | `default_tick_size` | yes | Positive default tick size. |
 | `tick_sizes` | no | Instrument-specific tick-size overrides. |
-| `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment`). |
+| `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment` or else `quantity_precision`, Hyperliquid `sz_decimals`, Lighter `size_decimals`). |
 | `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
 | `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
 | `gas` | no | KURU2 instrument-to-gas map, for `direct` order entry. An instrument not listed pays no gas. See [Gas](#gas). |
@@ -247,7 +257,7 @@ are split into calls as live KURU2 order entry splits them.
 | `mark_instrument` | the instrument, if its recorded base is MON | Instrument whose PnL mark prices MON. Required otherwise, unless `mon_price` is set. |
 | `mon_price` | none | Fixed MON price in quote, in place of `mark_instrument`. |
 
-Simulator timing fields:
+### Simulator Timing
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -269,7 +279,9 @@ simulation rejects any other.
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 for how these fields interact with replay timestamps, fills, and response CSVs.
 
-Simulation outputs: each is optional, and a run writes a file only when
+### Outputs
+
+Each output is optional, and a run writes a file only when
 `output` gives its path, so `output` can name any combination of them, or none
 (or be left out) to print only the summary. Two outputs of a run cannot share a
 path. The Python API always names `summary_json`.

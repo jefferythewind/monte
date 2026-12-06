@@ -1,187 +1,93 @@
 # Market Stats
 
-- **The job writes one row per instrument per UTC hour,** by replaying each
-  instrument-hour through signal sampling on its own, which computes the
-  hour's statistics as one row. The Data Dashboard's `/stats` page reads
-  those rows.
-- **The timer computes yesterday's UTC date.** Rerunning a date is safe:
-  rows upsert by `(instrument, date, hour)`. Discovery does not backfill
-  older dates; run them explicitly.
-- **Omit `market_stats_job.instruments` to cover every instrument cataloged
-  for the date;** a list restricts the job.
-- **One failing instrument-hour does not stop the rest.** It is skipped and
-  logged to the journal, and the service exits nonzero so the day shows
-  incomplete.
-- **A depth spread needs enough displayed notional on both sides;** an hour
-  with no valid sample is NULL. Hours computed before 2026-10-26 still count
-  trades that never printed.
-- **Keep `signal_sampling_binary` at the binary the deploy builds.** One
-  pinned to an older commit loses later replay fixes.
+The hourly market stats job computes one summary row per instrument per UTC hour
+(volume, notional, BBO and depth spreads, price range, packet/update counts)
+and loads it into Postgres for the Data Dashboard's `/stats` page.
 
-Deploying the job: [Deployment](deployment.md). The page it feeds:
-[Dashboard](dashboard.md).
+Related docs:
+- [Deployment](deployment.md) — configuring and deploying services on prod and
+  research hosts.
+- [Dashboard](dashboard.md) — Data Dashboard setup (`DATABASE_URL`,
+  `MARKET_STATS_TABLE`).
 
 ## Contents
 
+- [How It Fits Together](#how-it-fits-together)
 - [Entry Points](#entry-points)
+- [Deployment](#deployment)
+  - [Where to run it (research host, one colo)](#where-to-run-it-research-host-one-colo)
+  - [Services config](#services-config)
+  - [Instrument selection and colo](#instrument-selection-and-colo)
+  - [Reruns and failures](#reruns-and-failures)
+- [Ad-hoc CLI Usage](#ad-hoc-cli-usage)
+  - [Local Usage](#local-usage)
+  - [Remote Usage](#remote-usage)
+  - [Database Load](#database-load)
 - [What It Measures](#what-it-measures)
 - [How It Works](#how-it-works)
-- [Local Usage](#local-usage)
-- [Remote Usage](#remote-usage)
-- [Database Load](#database-load)
-- [Deployment](#deployment)
 - [Dashboard](#dashboard)
 - [Troubleshooting](#troubleshooting)
 - [Known Data Gaps](#known-data-gaps)
 
+## How It Fits Together
+
+```mermaid
+flowchart LR
+    Seg["Avro segments (local or object storage)"] --> Stats["hourly_market_stats.py (signal_sampling)"]
+    Stats --> CSV["Daily CSV"]
+    CSV --> DB["hourly_market_stats_db.py -> Postgres"]
+    DB --> UI["Data Dashboard (/stats)"]
+```
+
+Key rules:
+- **Run on a research host, not a trading host:** a day's replays use most CPUs
+  for ~1 hour and up to 17 GB RAM.
+- **Run for one colo only:** the `hourly_market_stats` table has no `colo`
+  column, so two colos running the job would overwrite each other's rows.
+- **Daily timer covers yesterday's UTC date:** rerunning any date is safe (rows
+  upsert by `(instrument, date, hour)`). Discovery does not backfill older
+  dates automatically.
+- **Partial failures don't block the day:** a failing instrument-hour is skipped
+  and logged to the journal; remaining rows still upload, and the service exits
+  nonzero to flag the incomplete day.
+- **Keep `signal_sampling_binary` at `target/release/signal_sampling`** so the
+  job always uses the current deploy's replay fixes.
+
 ## Entry Points
 
-- `scripts/market_data/hourly_market_stats.py`: compute hourly stats from
-  segments.
-- `scripts/market_data/hourly_market_stats_db.py`: load the generated CSV into
-  Postgres or Neon.
-- `market_stats_job` in a host's services config (example:
-  `control-repo-example/deploy/hosts/fal0/production-services.json`): configure
-  the generated systemd job and timer.
-- `data-dashboard/stats.html`: dashboard view backed by the stats table.
-
-## What It Measures
-
-For each selected instrument and each hour of the requested UTC date:
-
-| Column | Meaning |
+| Entry point | Purpose |
 | --- | --- |
-| `trade_count` | Number of trades in the hour. |
-| `base_volume` | Sum of trade quantities. |
-| `notional` | Sum of `trade_quantity * trade_price`. |
-| `buy_notional`, `sell_notional` | Notional from buy-side and sell-side aggressor trades. |
-| `avg_bbo_spread_bps` | Average best-bid/best-ask spread in basis points, sampled on a `TimeClock`. |
-| `spread_bps_100`, `spread_bps_1000`, `spread_bps_10000`, `spread_bps_25000`, `spread_bps_50000`, `spread_bps_100000` | Average fixed-notional depth spread in basis points for those quote-notional sizes. |
-| `start_price` | First sampled BBO midpoint in the hour. |
-| `min_trade_price`, `max_trade_price` | Trade price range in the hour. |
-| `packet_count` | Market-data packet count in the hour. |
-| `update_count` | Market-data update count in the hour. |
-
-Output schema:
-
-```text
-instrument,date,hour,trade_count,base_volume,notional,buy_notional,sell_notional,avg_bbo_spread_bps,spread_bps_100,spread_bps_1000,spread_bps_10000,spread_bps_25000,spread_bps_50000,spread_bps_100000,start_price,min_trade_price,max_trade_price,packet_count,update_count
-```
-
-Trade filtering:
-
-- Every trade the normalizer emits counts, including one of zero quantity:
-  it adds to `trade_count` and the price range, but not to volume or
-  notional. Hours computed before the job replayed each hour on its own
-  skipped zero-quantity trades.
-- Trades with no price or size never reach signal sampling: the normalizer
-  drops them on every level venue (`level_events::is_print`). So Binance's
-  USD-M `X: NA` trades and Lighter's zero-price deleveraging records count
-  towards no statistic. Price ranges otherwise keep the venue-reported prices.
-- Hours computed before 2026-10-26 include those records, so a zero
-  `min_trade_price` on Lighter, or a trade count above what the venue
-  printed, dates from before the filter.
-
-## How It Works
-
-For each instrument and UTC hour, `hourly_market_stats.py` runs one signal
-sampling job whose only row, from an `EndSampler` at the end of the hour,
-holds that hour's statistics. Each statistic is an `Aggregate` Signal:
-
-| Column | `Aggregate` |
-| --- | --- |
-| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of each packet's `TradePacketAccumulatorImpulse` `count`, `quantity`, `notional`, `buy_notional`, `sell_notional` |
-| `min_trade_price`, `max_trade_price` | `min` of each packet's `min_price`, `max` of its `max_price` |
-| `avg_bbo_spread_bps`, `spread_bps_<notional>` | `mean` of the BBO spread, and of the `PriceForNotional` bid/ask spread at each target notional, sampled on a 60-second `TimeClock` |
-| `start_price` | `first` BBO midpoint on that clock |
-| `packet_count`, `update_count` | `delta` of `MarketDataCounter` `packets` and `updates` |
-
-- Replay starts 15 minutes before the hour (`--warmup-seconds`), so the book
-  is built by the hour's first clock sample. Every `Aggregate` counts from the
-  hour's start, so warmup, and replay's book seeding before it, never count.
-- The hours run four at a time (`--jobs`). Each writes a one-line file, which
-  the job deletes once it is read.
-- Each depth spread needs enough displayed notional on both sides. Invalid
-  samples are left out of the average; an hour with no valid samples is NULL.
-- Spreads are averaged in basis points.
-- The default spread sampling interval is 60 seconds; change it with
-  `--sample-interval-ms`.
-- With `--fetch`, the job fetches each date's files once, from the warmup
-  before midnight to the end of the day.
-
-## Local Usage
-
-Compute one UTC date for one or more instruments:
-
-```sh
-PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --date 2026-11-10 \
-  --instrument KURU2.MONUSDC \
-  --instrument BINANCE.MONUSDTP \
-  --market-data-root /data/market_data \
-  --format csv \
-  --output /tmp/hourly-market-stats-2026-11-10.csv
-```
-
-Without `--instrument`, the job selects every instrument with a catalog
-manifest for that UTC date under `--catalog-root`. The production service
-template relies on this, so newly recorded instruments are included once
-their daily manifests exist.
-
-To prefetch the needed files from object storage first:
-
-```sh
-PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --date 2026-11-10 \
-  --remote hetzner:your-bucket-name \
-  --market-data-root /data/market_data \
-  --catalog-root /data/algo-mm-catalog \
-  --fetch \
-  --refresh-manifest \
-  --format csv \
-  --output /tmp/hourly-market-stats-2026-11-10.csv
-```
-
-## Remote Usage
-
-To run the job over SSH on a host that has the market data on disk:
-
-```sh
-PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
-  --date 2026-11-10 \
-  --instrument KURU2.MONUSDC \
-  --remote-host hetzner \
-  --remote-repo-path /srv/algo-mm \
-  --remote-market-data-root /data/market_data \
-  --remote-catalog-root /data/algo-mm-catalog \
-  --remote-signal-sampling-binary target/release/signal_sampling \
-  --format csv \
-  --output /tmp/hourly-market-stats-2026-11-10.csv
-```
-
-## Database Load
-
-Load a generated CSV into Postgres or Neon:
-
-```sh
-MARKET_STATS_DATABASE_URL=postgresql://... \
-PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
-  --csv /tmp/hourly-market-stats-2026-11-10.csv \
-  --table-name hourly_market_stats
-```
-
-- The loader creates the table if missing and upserts by primary key
-  `(instrument, date, hour)`.
-- It adds the $25k and $50k columns to existing tables.
-- The database URL reaches `psql` through the environment, not the command
-  line.
-- For an intentional schema reset, add `--replace-table` to the command
-  above.
+| `scripts/market_data/hourly_market_stats.py` | Compute hourly stats CSV from segments (local or remote). |
+| `scripts/market_data/hourly_market_stats_db.py` | Upsert a generated CSV into Postgres / Neon. |
+| `market_stats_job` in `production-services.json` | Configures the generated `algo-mm-hourly-market-stats.{service,timer}`. |
+| `data-dashboard/stats.html` | Data Dashboard `/stats` view backed by `hourly_market_stats`. |
 
 ## Deployment
 
-Configure `market_stats_job` in the host's services config, then
-[generate the services](deployment.md#services-config):
+### Where to run it (research host, one colo)
+
+1. **Disable on the recording/trading host:** set `"market_stats_job": false`
+   in `production-host.json` and deploy with `hosts.py --execute` (this stops
+   and removes the timer, unit, and script there).
+2. **Enable on one research host:** set `"market_stats_job": true` in
+   `research-host.json` and deploy with `hosts.py --execute` (see
+   [Research Host](deployment.md#research-host)).
+   - Because a research host has `"install_services": false`, the job
+     automatically fetches each day's segments from object storage (`rclone`),
+     waiting up to 2 hours (checking the segment index every 5 minutes) until
+     none of the date's segments are `closed_local`, `upload_pending`, or
+     `uploading`.
+   - Segments are fetched into a temporary scratch directory under
+     `output_root` and deleted on exit so ~10 GB days never accumulate.
+   - `hosts.py` installs `/etc/algo-mm/algo-mm.env` from
+     `algo-mm-market-stats.env.example` if missing. Fill in
+     `MARKET_DATA_SEGMENTS_DATABASE_URL` and `MARKET_STATS_DATABASE_URL` (the
+     job aborts before fetching if either is empty).
+
+### Services config
+
+Configure `market_stats_job` in `production-services.json`, then deploy (see
+[Services config](deployment.md#services-config)):
 
 ```json
 {
@@ -200,71 +106,28 @@ Configure `market_stats_job` in the host's services config, then
 }
 ```
 
-Instrument selection:
+### Instrument selection and colo
 
-- Omit `market_stats_job.instruments` (or set `[]`) to compute every
-  instrument cataloged for the date. Set a list only to restrict the job on
-  purpose.
-- For an existing deployment, remove any instrument allowlist from its service
-  config, regenerate the bundle, and install the updated stats script.
-  Updating the template alone does not change an installed job.
-- Without `fetch` the job replays files already on the host. With no
-  `instruments` list either, it first exports that date's manifests into
-  `market_stats_job.catalog_root` (default `/data/algo-mm-stats-catalog`) and
-  discovers instruments there.
-- That export includes `closed_local` and `upload_pending` segments. The
-  shared catalog lists only uploaded segments, so an upload backlog would
-  otherwise drop instruments whose data is on disk. The export needs
-  `MARKET_DATA_SEGMENTS_DATABASE_URL`; without it the job falls back to the
-  shared catalog.
-- Discovery does not backfill historical rows. Run the stats command for the
-  needed UTC dates and load its output.
+- **Instruments:** omit `market_stats_job.instruments` (or set `[]`) to compute
+  every instrument cataloged for the date. Set an explicit list only to restrict
+  the job. *(On an existing host, removing an allowlist requires regenerating
+  and redeploying the unit.)*
+- **Local vs. fetched discovery:** without `fetch` and without an allowlist, the
+  job exports that date's manifests into `market_stats_job.catalog_root`
+  (default `/data/algo-mm-stats-catalog`), including `closed_local` and
+  `upload_pending` segments via `MARKET_DATA_SEGMENTS_DATABASE_URL` (falling
+  back to the shared catalog if unset).
+- **Colo:** `market_stats_job.colo` defaults to the host's `colo`. Without
+  `fetch`, it can read only local files for the host's colo; with `fetch`, it
+  can read any single colo from object storage.
 
-Which colo it reads:
-
-- `market_stats_job.colo` picks whose recordings the stats describe; it
-  defaults to the host's `colo`. Without `fetch` the job replays the host's
-  own files, so it can read only the host's colo; with `fetch` it can read
-  any colo from object storage.
-- The stats table has no colo column. Run the job for one colo only, or two
-  colos' rows overwrite each other.
-
-Which host runs it:
-
-- **Run the job on the research host, not on the host that trades.** A day's
-  replays take most of a host's CPUs for an hour and up to 17 GB of memory,
-  which slows the strategies' loops on a shared host.
-- **A host runs the job where it installs services, unless its host config
-  sets `market_stats_job`.** Set `"market_stats_job": false` in the recording
-  host's `production-host.json` and `"market_stats_job": true` in the
-  research host's `research-host.json`, then run the
-  [host helper](deployment.md#research-host) for each. On the recording
-  host, the helper stops and removes the installed timer, unit, and script.
-- **On a host with `install_services: false`, the job fetches each day from
-  object storage** (`fetch`), whatever the services config says. It needs
-  `rclone_remote` and the rclone config.
-- **A fetching job waits for the day's uploads.** It checks the segment index
-  every 5 minutes, for up to 2 hours, until none of the date's segments is
-  `closed_local`, `upload_pending`, or `uploading`, and fails if some still
-  are. A failed copy stays `uploading`, so a failing upload holds the job
-  too. Uploads usually finish a few minutes after midnight UTC.
-- **It lists the day from the segment index, then fetches into a scratch
-  directory under `output_root`** that it deletes when it exits, so days of
-  about 10 GB never pile up on the host.
-- **Its env file holds only what the job needs.** The helper installs
-  `/etc/algo-mm/algo-mm.env` from `algo-mm-market-stats.env.example`, if
-  missing. Fill in `MARKET_DATA_SEGMENTS_DATABASE_URL` and the
-  `database_url_env` the stats table is loaded through. The job stops before
-  fetching anything while either is empty.
-
-Runs and failures:
+### Reruns and failures
 
 - `algo-mm-hourly-market-stats.timer` runs yesterday's UTC date by default.
-- The job passes `--keep-going`: if one instrument's replay fails, it is
-  skipped and the error, including `signal_sampling`'s stderr, goes to the
-  journal. The other instruments' rows are still written and loaded, then the
-  service exits nonzero so the day shows as incomplete.
-- Rerun a date (safe, since rows upsert by `(instrument, date, hour)`):
+- The service runs with `--keep-going`: failed instrument-hours are skipped and
+  logged with `signal_sampling`'s stderr; the rest upload, then the unit exits
+  nonzero so the incomplete day is visible.
+- **Rerun or backfill a specific UTC date** *(on the host running the timer)*:
 
   ```sh
   sudo systemctl set-environment ALGO_MM_STATS_DATE=2026-10-15
@@ -272,53 +135,156 @@ Runs and failures:
   sudo systemctl unset-environment ALGO_MM_STATS_DATE
   ```
 
-- Leave `signal_sampling_binary` at `target/release/signal_sampling`, which
-  the deploy builds from the same checkout. A binary pinned to an older commit
-  loses later replay fixes: before 2026-09-23 (#50) replay loaded a whole day
-  of input at once, and Crystal replay needs #66 or later.
+- Keep `signal_sampling_binary` at `target/release/signal_sampling`; older
+  pinned binaries miss replay fixes (e.g. per-hour memory bounds from #50 and
+  Crystal replay from #66).
+
+## Ad-hoc CLI Usage
+
+### Local Usage
+
+Compute one UTC date for specific instruments on a host with local market data:
+
+```sh
+PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
+  --date 2026-11-10 \
+  --instrument KURU2.MONUSDC \
+  --instrument BINANCE.MONUSDTP \
+  --market-data-root /data/market_data \
+  --format csv \
+  --output /tmp/hourly-market-stats-2026-11-10.csv
+```
+
+Omit `--instrument` to select every instrument with a catalog manifest for that
+UTC date under `--catalog-root`. To prefetch from object storage first:
+
+```sh
+PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
+  --date 2026-11-10 \
+  --remote hetzner:your-bucket-name \
+  --market-data-root /data/market_data \
+  --catalog-root /data/algo-mm-catalog \
+  --fetch \
+  --refresh-manifest \
+  --format csv \
+  --output /tmp/hourly-market-stats-2026-11-10.csv
+```
+
+### Remote Usage
+
+Run over SSH from a control host against a host that already has market data on
+disk:
+
+```sh
+PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
+  --date 2026-11-10 \
+  --instrument KURU2.MONUSDC \
+  --remote-host hetzner \
+  --remote-repo-path /srv/algo-mm \
+  --remote-market-data-root /data/market_data \
+  --remote-catalog-root /data/algo-mm-catalog \
+  --remote-signal-sampling-binary target/release/signal_sampling \
+  --format csv \
+  --output /tmp/hourly-market-stats-2026-11-10.csv
+```
+
+### Database Load
+
+Upsert a generated CSV into Postgres / Neon:
+
+```sh
+MARKET_STATS_DATABASE_URL=postgresql://... \
+PYTHONPATH=src python3 scripts/market_data/hourly_market_stats_db.py upsert \
+  --csv /tmp/hourly-market-stats-2026-11-10.csv \
+  --table-name hourly_market_stats
+```
+
+- Creates the table if missing (including `$25k` and `$50k` spread columns) and
+  upserts by `(instrument, date, hour)`.
+- Passes the DB URL to `psql` via environment, never argv.
+- Add `--replace-table` only for an intentional schema reset.
+
+## What It Measures
+
+For each instrument and hour of the requested UTC date:
+
+| Column | Meaning |
+| --- | --- |
+| `trade_count` | Number of trades in the hour. |
+| `base_volume` | Sum of trade quantities. |
+| `notional` | Sum of `trade_quantity * trade_price`. |
+| `buy_notional`, `sell_notional` | Notional from buy-side and sell-side aggressor trades. |
+| `avg_bbo_spread_bps` | Average BBO spread in bps, sampled on a `TimeClock`. |
+| `spread_bps_100` … `spread_bps_100000` | Average fixed-notional depth spread in bps (`100`, `1000`, `10000`, `25000`, `50000`, `100000` quote notional). |
+| `start_price` | First sampled BBO midpoint in the hour. |
+| `min_trade_price`, `max_trade_price` | Trade price range in the hour. |
+| `packet_count`, `update_count` | Market-data packet and update counts in the hour. |
+
+CSV column order:
+
+```text
+instrument,date,hour,trade_count,base_volume,notional,buy_notional,sell_notional,avg_bbo_spread_bps,spread_bps_100,spread_bps_1000,spread_bps_10000,spread_bps_25000,spread_bps_50000,spread_bps_100000,start_price,min_trade_price,max_trade_price,packet_count,update_count
+```
+
+**Trade filtering:**
+- Every trade emitted by the normalizer counts (including zero-quantity trades,
+  which add to `trade_count` and price range but not volume/notional).
+- Trades missing price or size are dropped by the normalizer on all level venues
+  (`level_events::is_print`), excluding Binance USD-M `X: NA` trades and
+  Lighter zero-price deleveraging records. *(Hours computed before 2026-10-26
+  predate this filter.)*
+
+## How It Works
+
+For each instrument and UTC hour, `hourly_market_stats.py` runs one
+`signal_sampling` job with an `EndSampler` emitting a single row of `Aggregate`
+Signals:
+
+| Column | `Aggregate` |
+| --- | --- |
+| `trade_count`, `base_volume`, `notional`, `buy_notional`, `sell_notional` | `sum` of `TradePacketAccumulatorImpulse` fields |
+| `min_trade_price`, `max_trade_price` | `min` / `max` of packet `min_price` / `max_price` |
+| `avg_bbo_spread_bps`, `spread_bps_<notional>` | `mean` of BBO spread and `PriceForNotional` spreads on a 60s `TimeClock` (`--sample-interval-ms`) |
+| `start_price` | `first` BBO midpoint on that clock |
+| `packet_count`, `update_count` | `delta` of `MarketDataCounter` `packets` and `updates` |
+
+- Replay starts 15 minutes before the hour (`--warmup-seconds`) to seed the
+  book; `Aggregate`s count only from the hour's start.
+- Runs 4 hours in parallel (`--jobs`), deleting each temporary single-row output
+  after reading it.
+- Depth spreads require enough displayed notional on both sides; invalid samples
+  are excluded, and an hour with no valid samples is `NULL`.
+- With `--fetch`, the job fetches the full day's segments (including pre-midnight
+  warmup) once.
 
 ## Dashboard
 
-The Data Dashboard reads the stats table through `/api/hourly-stats` and
-serves it at `/stats`. See [Dashboard](dashboard.md) for its
-environment (`DATABASE_URL`, `MARKET_STATS_TABLE`). Instruments appear there
-once stored rows exist.
+The Data Dashboard queries `hourly_market_stats` through `/api/hourly-stats` and
+renders it at `/stats`. See [Dashboard](dashboard.md) for configuration.
 
 ## Troubleshooting
 
-- No instruments found: pass `--instrument` explicitly or make sure the
-  catalog manifests exist under `--catalog-root`.
-- Signal sampling cannot find data: prefetch with `--fetch --refresh-manifest`
-  or run on a host with local market data.
-- A fetching job gave up waiting for uploads: the journal names how many of
-  the date's segments were never uploaded. Check
-  `algo-mm-catalog-upload.service` on the recording host, then rerun the date.
-- Service failed: look for `hourly-market-stats: skipped` lines in its
-  journal. Each names the instrument and hour and quotes `signal_sampling`'s
-  error, which usually names the file it rejected.
-- Database upload failed: rerun `hourly_market_stats_db.py upsert` against the
-  CSV left in the configured `output_root`.
-- Dashboard empty: confirm the table exists and has rows for the requested
-  date and instrument.
+| Symptom | Likely cause & fix |
+| --- | --- |
+| No instruments found | Pass `--instrument` explicitly or ensure catalog manifests exist under `--catalog-root`. |
+| `signal_sampling` cannot find data | Pass `--fetch --refresh-manifest` or run on a host with local segments. |
+| Fetching job gave up waiting for uploads | Journal reports how many segments remain un-uploaded. Check `algo-mm-catalog-upload.service` on the recording host, then rerun the date. |
+| Service exited nonzero | Search journal for `hourly-market-stats: skipped`; each line names the instrument, hour, and `signal_sampling` error/file. |
+| Database upload failed | Rerun `hourly_market_stats_db.py upsert` against the CSV already written in `output_root`. |
+| Dashboard `/stats` is empty | Confirm `hourly_market_stats` exists in Postgres and has rows for the selected date/instrument. |
 
 ## Known Data Gaps
 
-- Hours computed before the job replayed each hour on its own came from one
-  replay of the whole day, sampled into a table. Recomputing them changes
-  three things:
-  - `trade_count` counts trades too small to show in that table's six
-    decimals, such as 459 COINBASE.ETHUSD trades in 2026-11-21's hour 14,
-    which the old job read as zero quantity and dropped.
-  - Hour 0's spreads and start price gain the 00:00 sample: the old clock
-    started at midnight and first sampled at 00:01.
-  - Spreads shift by up to 0.01 bps: the old job rounded each sample to
-    that before averaging.
-
-- PERPL.MONAUSDP on 2026-06-20 begins at 00:01 UTC: its midnight book
-  snapshot needs incremental history from before the archive starts, so the
-  first minute is not in that day's stats.
-- Other partial archive days keep their available samples. Quiet days can
-  have valid book samples with zero new packets or trades.
-- The 2026-09-20 full rebuild's run files, CSVs, logs, and partial-day details
-  are on Hetzner under `/data/hourly-market-stats/depth-20260920/`. Later
-  parser and quantity-conversion changes mean its numbers need regenerating.
+- **Pre-per-hour-replay rows:** hours computed before the job switched from
+  single-pass daily replay to per-hour replay differ slightly when recomputed:
+  - `trade_count` now includes trades smaller than 6 decimal places (e.g. 459
+    `COINBASE.ETHUSD` trades in 2026-11-21 hour 14).
+  - Hour `0` gains the `00:00` sample (previously started at `00:01`).
+  - Spreads can shift by up to `0.01` bps (previously pre-rounded per sample).
+- **`PERPL.MONAUSDP` on `2026-06-20`** starts at `00:01` UTC because its
+  midnight book snapshot required history before the archive began.
+- Other partial archive days retain available samples; quiet days can have valid
+  book samples with zero packets or trades.
+- Artifacts from the `2026-09-20` full rebuild live on Hetzner under
+  `/data/hourly-market-stats/depth-20260920/` (later parser and quantity-unit
+  changes mean those numbers need regenerating).

@@ -11,8 +11,9 @@
 - **Put recurring invalidity in the Signal graph, not in pandas.** A spread
   filter or invalid reference makes simulation and live trading pause in the
   same regime; dropping rows only hides it.
-- **Start with a zero-intercept linear model;** it converts to a
-  `LinearCombination` with no constant bias on fair value.
+- **Linear regression is a good starting point** (and converts directly to
+  `LinearCombination`), though you may also want to try other models such as
+  Lasso, Ridge, or decision trees.
 - **Select on out-of-sample simulation as well as fit quality,** against
   simple baselines such as the current midpoint.
 
@@ -37,7 +38,7 @@ Signals: [Signal Library](signal-library.md). Using the valuation:
 
 ## Workflow
 
-1. Choose the traded instrument and reference instruments.
+1. Choose the traded instrument and any reference instruments.
 2. Build candidate signals with `algo_trading.fit_signals` or
    `algo_trading.signals`.
 3. Build a feature matrix with signal sampling.
@@ -51,15 +52,17 @@ Signals: [Signal Library](signal-library.md). Using the valuation:
 Define the prediction problem:
 
 - traded instrument, for example `KURU2.MONUSDC`.
-- one or more reference instruments, for example `COINBASE.MONUSD` or
-  `BINANCE.MONUSDTP`.
+- optionally, one or more reference instruments, for example `COINBASE.MONUSD`
+  or `BINANCE.MONUSDTP`.
 - sampling event: book update, trade, clock, or end-of-packet signal move.
 - target horizon: fixed time, trade count, volume, BBO move count, or another
   signal threshold.
 
-Prefer price-like features that are well-defined in the market regimes the
-strategy trades. If a reference book is sometimes empty or extremely wide,
-encode that as signal validity rather than cleaning it away in pandas.
+Choose features that are well-defined in the market regimes the strategy
+trades — whether price-like (midpoints, depth prices, trade EMAs) or
+dimensionless (book imbalance, trade flow, spread, volatility, or regime
+indicators). If a reference book is sometimes empty or extremely wide, encode
+that as signal validity rather than cleaning it away in pandas.
 
 ## Build Candidate Signals
 
@@ -142,8 +145,9 @@ underinitialized.
 
 ## Define Targets
 
-The usual target is the future price change from the current baseline, taken
-from lookahead columns:
+A common target is the future price change from a current baseline, taken from
+lookahead columns — for example, future midpoint, microprice, or a reference
+venue's price:
 
 ```text
 target = future_fit_midpoint - current_fit_midpoint
@@ -171,8 +175,10 @@ fair value.
 
 ## Fit And Select
 
-- Start with a zero-intercept linear model unless there is a strong reason not
-  to; it converts to `LinearCombination` without a constant bias on fair value.
+- Linear regression is a good baseline (and converts directly to
+  `LinearCombination`), though you may also want to try other models such as
+  Lasso, Ridge, decision trees, or nonlinear/regime-switching rules depending on
+  the features and target.
 - Validate out of sample against simple baselines:
   - current fit-instrument midpoint.
   - single-reference midpoint or fixed-notional price.
@@ -184,11 +190,13 @@ fair value.
 
 ## Convert Back To Signals
 
-- For linear fits the valuation is usually a `LinearCombination` over the
-  feature signals.
-- `algo_trading.fitting.fitted_delta_signal` turns fitted price-change weights
-  into a flattened delta signal; scripts add it to a baseline price signal to
-  get fair value.
+- For linear fits, the valuation is usually a `LinearCombination` over the
+  feature signals; `algo_trading.fitting.fitted_delta_signal` turns fitted
+  price-change weights into a flattened delta signal that scripts add to a
+  baseline price signal.
+- For nonlinear, tree-based, or regime-switching models, express the logic with
+  `Expression` and `Cond`, or write a custom Rust Signal if the model needs
+  custom state or logic.
 - Save with `algo_trading.fitting.save_signal`, with metadata recording:
   - fit window.
   - feature sample table path or job id.

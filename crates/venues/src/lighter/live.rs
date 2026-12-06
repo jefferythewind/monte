@@ -43,14 +43,15 @@ use super::units::MarketUnits;
 use super::{MarketDefinition, MarketKind};
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
-    SessionEnd, Socket, connect, disconnected, next_json, send_json, spawn_session, within,
+    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, spawn_session,
+    within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
 use algo_mm_core::InstrumentId;
-use algo_mm_execution::{ExecutionError, RejectReason};
+use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 pub(crate) use rest::Rest;
 use serde_json::{Value, json};
@@ -364,7 +365,7 @@ impl Session {
                     }
                 }
                 frame = self.socket.next() => {
-                    if let Err(end) = self.on_frame(frame) {
+                    if let Err(end) = self.on_frame(frame).await {
                         self.abort_in_flight(&mut in_flight_send);
                         return end;
                     }
@@ -450,45 +451,47 @@ impl Session {
                     self.output.emit_all(command.rejected(now, reason));
                 }
             }
-            WorkerCommand::Cancel(request) => {
-                if let CancelAction::Refused(reason) = self.orders.cancel(request) {
+            WorkerCommand::Cancel(request) => match self.orders.cancel(request) {
+                CancelAction::Queued | CancelAction::Deferred => {}
+                CancelAction::CancelledLocally => {
+                    self.output.emit(OrderEvent::CancelAccepted {
+                        timestamp: now,
+                        internal_order_id: request.internal_order_id.clone(),
+                        transaction_hash: None,
+                    });
+                }
+                CancelAction::Refused(reason) => {
                     self.output.emit_all(command.rejected(now, reason));
                 }
-            }
+            },
             // The capability table gives Lighter no modify, so the order
             // manager never sends one.
             WorkerCommand::Replace(_) => self.output.emit_all(command.rejected(
                 now,
                 RejectReason::InvalidOrder("Lighter order entry does not modify orders".to_owned()),
             )),
-            // One `CancelAllOrders` for the market, after the batch's
-            // placements; Lighter reports each order it removes.
+            // One `CancelAllOrders` for the market for already-sent orders;
+            // unsent orders are cancelled locally and Lighter reports each
+            // resting order it removes.
             WorkerCommand::CancelAll(cancels) => {
-                for (request, reason) in self.orders.cancel_all(cancels) {
-                    self.output
-                        .emit_all(WorkerCommand::Cancel(request).rejected(now, reason));
+                let events = self.orders.cancel_all(cancels, now);
+                if !events.is_empty() {
+                    self.output.emit_all(events);
                 }
             }
         }
     }
 
-    fn on_frame(
+    async fn on_frame(
         &mut self,
         frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
     ) -> Result<(), SessionEnd> {
         self.last_frame = Instant::now();
-        let text = match frame {
-            Some(Ok(Message::Text(text))) => text,
-            Some(Ok(Message::Close(frame))) => {
-                return Err(disconnected(format!(
-                    "Lighter closed the connection: {frame:?}"
-                )));
-            }
-            Some(Ok(_)) => return Ok(()),
-            Some(Err(error)) => {
-                return Err(disconnected(format!("Lighter connection failed: {error}")));
-            }
-            None => return Err(disconnected("Lighter connection ended".to_owned())),
+        let Some(text) = read_frame(&mut self.socket, frame, VENUE)
+            .await
+            .map_err(disconnected)?
+        else {
+            return Ok(());
         };
         let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
             error: ExecutionError::new(format!("Lighter sent invalid JSON ({error}): {text}")),

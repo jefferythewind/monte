@@ -8,13 +8,10 @@
   0 to 3 are Lighter's apps') and put its private key in the venue's
   `private_key_env`. Its transaction nonces are one sender's: the wallet lock
   keeps a second process off the key and the account.
-- **Trade on a Premium account.** Premium pays 0.4 bps maker and 2.8 bps
-  taker (with no LIT staked) for no wait on cancels and post-only orders and
-  4,000 sends a minute; the defaults assume it. A Standard account pays no
-  fees but may make 60 REST requests a minute in all, and waits 300 ms before
-  a cancel or an order that takes executes, so a Quoter's stale quotes rest
-  300 ms longer and its sends soon pass the limit. Switch tier in the
-  app or with `changeAccountTier`
+- **Trade on a Premium account.** Premium (0.4 bps maker / 2.8 bps taker,
+  4,000 sends/min, zero cancel delay) is assumed by the defaults; Standard
+  accounts are capped at 60 REST req/min with a 300 ms cancel/taker delay.
+  Switch tier in the app or via `changeAccountTier`
   ([fees and tiers](https://docs.lighter.xyz/trading/trading-fees)).
 - **No modify.** A Quoter reprices with a cancel and a new order; the
   key's transactions run in nonce order, so the cancel can go before the
@@ -29,7 +26,7 @@
   stops startup.
 
 Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md).
+Comparison with other venues: [Order Entry](README.md#comparison).
 Market data: [Lighter Market Data](../market-data/lighter.md).
 
 ## Contents
@@ -54,8 +51,11 @@ Market data: [Lighter Market Data](../market-data/lighter.md).
 - **Batching**: requests queued together go out as one `sendTxBatch` (at
   most 50 transactions), cancels first, each transaction with the key's next
   nonce. One batch is in flight at a time, so the nonces reach Lighter in
-  order, and requests that arrive meanwhile wait for the next. A batch counts
-  as one request against the account's REST budget.
+  order, and requests that arrive meanwhile wait for the next. A cancel (or
+  the strategy's cancel-all) of an order still waiting removes it locally and
+  is accepted at once: neither the order nor its cancel is sent, which saves
+  nonces and REST budget. A batch counts as one request against the
+  account's REST budget.
 - **Speed bumps**: the whole batch waits for its slowest transaction, and a
   post-only order sent after a cancel waits for it. On Premium neither waits;
   on a Standard account a reprice lands 300 ms after it is sent.

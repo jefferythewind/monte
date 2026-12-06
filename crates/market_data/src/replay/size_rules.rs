@@ -33,7 +33,9 @@ pub struct RecordedSizeRules {
 /// - Perpl: its lot size;
 /// - Kuru: its size grid, and its minimum order size;
 /// - Crystal: its minimum order value;
-/// - HelloTrade: its quantity step and minimum quantity;
+/// - HelloTrade: its quantity step (else `10^-quantity_precision`) and
+///   minimum quantity;
+/// - Hyperliquid: its size decimals;
 /// - Lighter: its size decimals, and, from definition schema 2, its minimum
 ///   quantity and minimum order value.
 ///
@@ -92,6 +94,7 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "KURU1" | "KURU" => ("kuru/incremental", kuru_rules),
         "CRYSTAL" => ("crystal/incremental", crystal_rules),
         "HELLOTRADE" => ("hellotrade/events", hellotrade_rules),
+        "HYPERLIQUID" => ("hyperliquid/events", hyperliquid_rules),
         "LIGHTER" if algo_mm_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
         "LIGHTER" => ("lighter/spot/events", lighter_rules),
         _ => return Ok(None),
@@ -168,7 +171,8 @@ fn crystal_rules(definition: &Value) -> Result<RecordedSizeRules> {
     })
 }
 
-/// Whole steps of `quantity_increment`, and `min_quantity`, both decimal text.
+/// Whole steps of `quantity_increment` (or `10^-quantity_precision` when no
+/// increment is recorded), and `min_quantity`, both decimal text.
 fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
     let number = |field: &str| -> Result<Option<f64>> {
         definition[field]
@@ -183,12 +187,29 @@ fn hellotrade_rules(definition: &Value) -> Result<RecordedSizeRules> {
         Some(step) => Some(units_per_step(step).with_context(|| {
             format!("quantity_increment {step} is not one over a whole number")
         })?),
-        None => None,
+        None => match definition["quantity_precision"].as_i64() {
+            Some(precision) if precision >= 0 => Some(10f64.powi(i32::try_from(precision)?)),
+            _ => None,
+        },
     };
     Ok(RecordedSizeRules {
         size_units,
         min_notional: None,
         min_quantity: number("min_quantity")?,
+    })
+}
+
+/// Whole lots of `10^-sz_decimals`. A sidecar written before Hyperliquid
+/// definitions carries none.
+fn hyperliquid_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    let size_units = match definition["sz_decimals"].as_u64() {
+        Some(decimals) => Some(10f64.powi(i32::try_from(decimals)?)),
+        None => None,
+    };
+    Ok(RecordedSizeRules {
+        size_units,
+        min_notional: None,
+        min_quantity: None,
     })
 }
 
@@ -216,8 +237,11 @@ fn lighter_rules(definition: &Value) -> Result<RecordedSizeRules> {
     })
 }
 
-/// `1 / step` when it is a whole number, as `100_000_000` for 0.00000001.
-fn units_per_step(step: f64) -> Option<f64> {
+/// `1 / step` when it is a whole number, as `100_000_000` for 0.00000001:
+/// the `size_units` of a size grid of `step`. `None` for a step no
+/// `size_units` can express, such as 0.3 or 10. Live trading reads a venue's
+/// step through this too, so the two size by the same grid.
+pub fn units_per_step(step: f64) -> Option<f64> {
     let units = 1.0 / step;
     let whole = units.round();
     (step > 0.0 && whole >= 1.0 && (units - whole).abs() <= whole * 1e-9).then_some(whole)
@@ -239,7 +263,7 @@ fn decimal(definition: &Value, field: &str) -> Result<Option<f64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::replay::recorded_markets::write_legacy_market;
+    use crate::replay::recorded_markets::{write_legacy_market, write_segment};
     use serde_json::json;
     use std::fs;
     use std::path::PathBuf;
@@ -278,8 +302,8 @@ mod tests {
         assert!(kuru2_rules(&json!({"size_precision": 1})).is_err());
     }
 
-    /// The checked-in recordings: a KURU2 segment's header, written before
-    /// the definition carried the minimum, and a Perpl sidecar.
+    /// The checked-in recordings: a KURU2 segment's header with its minimum
+    /// notional, and a Perpl sidecar.
     #[test]
     fn checked_in_recordings_give_their_markets_rules() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/market_data");
@@ -287,7 +311,7 @@ mod tests {
             recorded_size_rules(&root, "KURU2.MONUSDC").unwrap(),
             Some(RecordedSizeRules {
                 size_units: Some(1e10),
-                min_notional: None,
+                min_notional: Some(10.0),
                 min_quantity: None,
             })
         );
@@ -309,9 +333,17 @@ mod tests {
             base_asset(&RecordedMarket::Definition(definition)).as_deref(),
             Some("MON")
         );
-        // The checked-in KURU2 header predates `base`; Perpl's is a sidecar.
-        assert_eq!(recorded_base_asset(&root, "KURU2.MONUSDC").unwrap(), None);
-        assert_eq!(recorded_base_asset(&root, "PERPL.MONAUSDP").unwrap(), None);
+        // The checked-in KURU2 and PERPL.MONAUSDP headers name their base asset;
+        // PERPL.BTCAUSDP is a legacy sidecar with no header definition.
+        assert_eq!(
+            recorded_base_asset(&root, "KURU2.MONUSDC").unwrap().as_deref(),
+            Some("MON")
+        );
+        assert_eq!(
+            recorded_base_asset(&root, "PERPL.MONAUSDP").unwrap().as_deref(),
+            Some("MON")
+        );
+        assert_eq!(recorded_base_asset(&root, "PERPL.BTCAUSDP").unwrap(), None);
         assert_eq!(recorded_base_asset(&root, "KURU2.NONEUSDC").unwrap(), None);
     }
 
@@ -357,6 +389,70 @@ mod tests {
             assert_eq!(rules.min_notional.or(rules.min_quantity), None);
         }
         assert!(hellotrade_rules(&json!({"quantity_increment": "0.3"})).is_err());
+        // When quantity_increment is absent, falls back to 10^quantity_precision.
+        assert_eq!(
+            hellotrade_rules(&json!({"quantity_precision": 8, "min_quantity": "0.001"})).unwrap(),
+            RecordedSizeRules {
+                size_units: Some(1e8),
+                min_notional: None,
+                min_quantity: Some(0.001),
+            }
+        );
+    }
+
+    #[test]
+    fn a_hyperliquid_definition_gives_its_size_grid() {
+        assert_eq!(
+            hyperliquid_rules(&json!({"sz_decimals": 5})).unwrap(),
+            RecordedSizeRules {
+                size_units: Some(1e5),
+                min_notional: None,
+                min_quantity: None,
+            }
+        );
+        assert_eq!(
+            hyperliquid_rules(&json!({"coin": "BTC"})).unwrap(),
+            RecordedSizeRules::default()
+        );
+        // Recorders write `sz_decimals` into each segment's header.
+        let root = scratch("hyperliquid_size_rules");
+        write_segment(
+            &root.join("hyperliquid/events/BTC/2026/10/26/1_2.avro"),
+            &json!({
+                "schema_version": 1,
+                "instrument": "HYPERLIQUID.BTCUSDCP",
+                "coin": "BTC",
+                "kind": "perp",
+                "dex": null,
+                "base": "BTC",
+                "quote": "USDC",
+                "sz_decimals": 5,
+                "max_price_decimals": 1,
+            }),
+        );
+        assert_eq!(
+            recorded_size_rules(&root, "HYPERLIQUID.BTCUSDCP").unwrap(),
+            Some(RecordedSizeRules {
+                size_units: Some(1e5),
+                min_notional: None,
+                min_quantity: None,
+            })
+        );
+        let _ = fs::remove_dir_all(&root);
+        // A sidecar, from before Hyperliquid definitions, names only the coin.
+        let root = scratch("hyperliquid_legacy_size_rules");
+        write_legacy_market(
+            &root.join("hyperliquid/events/BTC"),
+            "hyperliquid",
+            "HYPERLIQUID.BTCUSDCP",
+            json!({"coin": "BTC", "symbol": "BTCUSDCP"}),
+            json!({}),
+        );
+        assert_eq!(
+            recorded_size_rules(&root, "HYPERLIQUID.BTCUSDCP").unwrap(),
+            Some(RecordedSizeRules::default())
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

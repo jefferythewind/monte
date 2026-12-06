@@ -6,6 +6,32 @@ const URL_PARAM_STRATEGIES = "strategies";
 const URL_PARAM_LOG = "log";
 const URL_PARAM_CHART = "chart";
 const URL_PARAM_SORT = "sort";
+const URL_PARAM_VIEW = "view";
+const URL_PARAM_WINDOW = "window";
+const URL_PARAM_EXPANDED = "expanded";
+const URL_PARAM_ORDERS = "orders";
+const MARKET_WINDOWS = { "1m": 60000, "5m": 300000, "15m": 900000, "30m": 1800000 };
+const marketChartHistory = new window.MarketChartHistory();
+const expandedLadders = new Set(initialListParam(URL_PARAM_EXPANDED));
+const selectedMarketStrategy = new Map();
+const marketChartHover = new Map();
+// Density steps for expanded contiguous-tick ladders (index 0 = normal, higher = denser/more ticks).
+const LADDER_DENSITIES = [
+  { rowPx: 24, fontPx: 12 },
+  { rowPx: 18, fontPx: 11 },
+  { rowPx: 14, fontPx: 10 },
+  { rowPx: 11, fontPx: 9 },
+  { rowPx: 9, fontPx: 8 },
+];
+const manualLadderDensity = new Map(); // canonicalInstrument -> index in LADDER_DENSITIES
+const initialViewParam = new URLSearchParams(window.location.search).get(URL_PARAM_VIEW);
+let marketView = (initialViewParam === "grid" || initialViewParam === "both") ? initialViewParam : "ladders";
+let marketWindowMs = MARKET_WINDOWS[new URLSearchParams(window.location.search).get(URL_PARAM_WINDOW)] || 300000;
+let marketShowOrders = new URLSearchParams(window.location.search).get(URL_PARAM_ORDERS) !== "0";
+function initialListParam(name) {
+  const raw = new URLSearchParams(window.location.search).get(name) || "";
+  return raw.split(",").map(v => String(v || "").trim().toUpperCase()).filter(Boolean);
+}
 const LOG_LINE_LIMIT = 2000;
 // Every venue that reports a transaction hash is on Monad mainnet.
 const TX_EXPLORER_URL = "https://monadvision.com/tx/";
@@ -32,6 +58,7 @@ const strategyControlBusy = new Set();
 const strategyDetailsOpen = new Map();
 const ladders = new Set(initialMarkets());
 let ladderDrag = null;
+let laddersPointerDown = false;
 const MIN_LEVELS = 1;
 const MAX_LEVELS = 200;
 const DEFAULT_LEVELS = 8;
@@ -65,8 +92,8 @@ let actorSort = { key: "", descending: false };
 
 const els = {
   instrumentPicker: document.getElementById("instrument-picker"),
-  instrumentToggle: document.getElementById("instrument-toggle"),
   instrumentMenu: document.getElementById("instrument-menu"),
+  instrumentShortcut: document.getElementById("instrument-shortcut"),
   input: document.getElementById("instrument-input"),
   options: document.getElementById("instrument-options"),
   levelsInput: document.getElementById("levels-input"),
@@ -90,7 +117,7 @@ const els = {
   themeToggle: document.getElementById("theme-toggle"),
 };
 
-const marketFilters = new window.MarketFilters(els.available);
+const marketFilters = els.available ? new window.MarketFilters(els.available) : null;
 const strategyFilters = new window.StrategyFilters(document.getElementById("strategy-filters"),
   () => renderStrategyPanel({ force: true }));
 
@@ -225,21 +252,49 @@ for (const [id, change] of [["levels-decrease", -1], ["levels-increase", 1]]) {
   });
 }
 
-function closeInstrumentMenu({ focus = false } = {}) {
+const isMacPlatform = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+if (els.instrumentShortcut) {
+  els.instrumentShortcut.textContent = isMacPlatform ? "⌘K" : "Ctrl K";
+}
+
+function updateInstrumentShortcutVisibility() {
+  if (els.instrumentShortcut) {
+    els.instrumentShortcut.hidden = els.input.value.length > 0;
+  }
+}
+
+function openInstrumentMenu() {
+  if (marketFilters) marketFilters.close();
+  if (marketChartHover.size > 0) {
+    marketChartHover.clear();
+    drawVisibleMarketCharts();
+  }
+  renderInstrumentOptions();
+  els.instrumentMenu.hidden = false;
+  els.input.setAttribute("aria-expanded", "true");
+  positionInstrumentMenu();
+}
+
+function closeInstrumentMenu({ blur = false } = {}) {
   els.instrumentMenu.hidden = true;
-  els.instrumentToggle.setAttribute("aria-expanded", "false");
-  if (focus) els.instrumentToggle.focus();
+  els.input.setAttribute("aria-expanded", "false");
+  if (blur) els.input.blur();
 }
 
 function renderInstrumentOptions() {
   const query = els.input.value.trim().toUpperCase();
   const instruments = Array.from(feeds.keys()).sort().filter(instrument => instrument.includes(query));
-  const key = JSON.stringify([query, instruments]);
+  const selected = Array.from(ladders);
+  const selectable = instruments.filter(instrument => !ladders.has(instrument));
+  const onlyMatch = selectable.length === 1 ? selectable[0] : null;
+  const key = JSON.stringify([query, instruments, selected]);
   if (key === renderedInstrumentKey) return;
   renderedInstrumentKey = key;
-  els.options.innerHTML = instruments.map(instrument =>
-    `<button type="button" class="instrument-option" data-instrument="${escapeHtml(instrument)}">${escapeHtml(instrument)}</button>`
-  ).join("") || '<div class="filter-no-matches">No matching instruments</div>';
+  els.options.innerHTML = instruments.map(instrument => {
+    const isSelected = ladders.has(instrument);
+    const isHighlighted = !isSelected && instrument === onlyMatch;
+    return `<button type="button" class="instrument-option${isSelected ? " is-selected" : ""}${isHighlighted ? " is-highlighted" : ""}" data-instrument="${escapeHtml(instrument)}"${isSelected ? ' title="Already open"' : ""}><span>${escapeHtml(instrument)}</span>${isSelected ? '<span class="instrument-option-check" aria-hidden="true">✓</span>' : ""}</button>`;
+  }).join("") || '<div class="filter-no-matches">No matching instruments</div>';
 }
 
 function positionInstrumentMenu() {
@@ -250,42 +305,48 @@ function positionInstrumentMenu() {
   els.instrumentMenu.style.maxHeight = `${Math.max(120, window.innerHeight - rect.top - 12)}px`;
 }
 
-els.instrumentToggle.addEventListener("click", () => {
-  if (!els.instrumentMenu.hidden) {
-    closeInstrumentMenu();
-    return;
-  }
-  marketFilters.close();
-  els.input.value = "";
-  renderInstrumentOptions();
-  els.instrumentMenu.hidden = false;
-  els.instrumentToggle.setAttribute("aria-expanded", "true");
-  positionInstrumentMenu();
-  els.input.focus();
+els.input.addEventListener("focus", openInstrumentMenu);
+els.input.addEventListener("click", openInstrumentMenu);
+els.input.addEventListener("input", () => {
+  updateInstrumentShortcutVisibility();
+  openInstrumentMenu();
 });
-els.input.addEventListener("input", renderInstrumentOptions);
 els.options.addEventListener("click", event => {
   const button = event.target.closest("button[data-instrument]");
   if (!button) return;
   ladders.add(button.dataset.instrument);
   syncUrlParams();
   renderLadders();
-  closeInstrumentMenu({ focus: true });
+  els.input.value = "";
+  updateInstrumentShortcutVisibility();
+  closeInstrumentMenu({ blur: true });
 });
 els.instrumentPicker.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     event.preventDefault();
-    closeInstrumentMenu({ focus: true });
+    els.input.value = "";
+    updateInstrumentShortcutVisibility();
+    closeInstrumentMenu({ blur: true });
   } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    if (els.instrumentMenu.hidden) return;
-    const options = [...els.options.querySelectorAll("button")];
+    if (els.instrumentMenu.hidden) openInstrumentMenu();
+    const options = [...els.options.querySelectorAll("button:not(.is-selected)")];
     const index = options.indexOf(document.activeElement);
     const next = event.key === "ArrowDown" ? index + 1 : index < 0 ? options.length - 1 : index - 1;
     event.preventDefault();
     (options[next] || els.input).focus();
   } else if (event.key === "Enter" && event.target === els.input) {
     event.preventDefault();
-    els.options.querySelector("button")?.click();
+    els.options.querySelector("button:not(.is-selected)")?.click();
+  }
+});
+document.addEventListener("keydown", event => {
+  const mod = isMacPlatform ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (mod && !event.altKey && event.key.toLowerCase() === "k") {
+    event.preventDefault();
+    if (!marketsPanel.open) marketsPanel.open = true;
+    els.input.focus();
+    els.input.select();
+    openInstrumentMenu();
   }
 });
 document.addEventListener("click", event => {
@@ -296,13 +357,15 @@ els.instrumentPicker.addEventListener("focusout", event => {
 });
 window.addEventListener("resize", positionInstrumentMenu);
 
-els.available.addEventListener("click", event => {
-  const button = event.target.closest("button[data-feed]");
-  if (!button) return;
-  ladders.add(button.dataset.feed);
-  syncUrlParams();
-  renderLadders();
-});
+if (els.available) {
+  els.available.addEventListener("click", event => {
+    const button = event.target.closest("button[data-feed]");
+    if (!button) return;
+    ladders.add(button.dataset.feed);
+    syncUrlParams();
+    renderLadders();
+  });
+}
 
 els.strategyPanel.addEventListener("input", event => {
   const control = event.target.closest("[data-strategy-control]");
@@ -387,6 +450,11 @@ els.strategyPanel.addEventListener("focusout", () => {
 
 els.ladders.addEventListener("pointerdown", event => {
   if (event.button !== 0 || ladderDrag) return;
+  laddersPointerDown = true;
+  if (event.target.closest("button, select, input")) {
+    removeLadderFromEvent(event);
+    return;
+  }
   const handle = event.target.closest(".ladder-drag-handle");
   if (handle) {
     event.preventDefault();
@@ -394,7 +462,7 @@ els.ladders.addEventListener("pointerdown", event => {
       pointerId: event.pointerId,
       x: event.clientX,
       y: event.clientY,
-      element: handle.closest(".ladder"),
+      element: handle.closest(".ladder, .grid-tile"),
       moved: false,
     };
     els.ladders.setPointerCapture(event.pointerId);
@@ -408,7 +476,7 @@ els.ladders.addEventListener("pointermove", event => {
   if (!ladderDrag.moved && Math.hypot(event.clientX - ladderDrag.x, event.clientY - ladderDrag.y) < 5) return;
   ladderDrag.moved = true;
   ladderDrag.element.classList.add("ladder-dragging");
-  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".ladder");
+  const target = document.elementFromPoint(event.clientX, event.clientY)?.closest(".ladder, .grid-tile");
   if (!target || target === ladderDrag.element || target.parentElement !== els.ladders) return;
   const children = Array.from(els.ladders.children);
   const after = children.indexOf(ladderDrag.element) < children.indexOf(target);
@@ -419,6 +487,7 @@ function finishLadderDrag(event) {
   if (ladderDrag?.pointerId !== event.pointerId) return;
   const { pointerId, moved } = ladderDrag;
   ladderDrag = null;
+  laddersPointerDown = false;
   if (moved && event.type === "pointerup") {
     const ordered = Array.from(els.ladders.children, element => element.dataset.instrument);
     // Preserve any ladders added while live rendering was paused.
@@ -436,9 +505,158 @@ els.ladders.addEventListener("pointerup", finishLadderDrag);
 els.ladders.addEventListener("pointercancel", finishLadderDrag);
 els.ladders.addEventListener("lostpointercapture", finishLadderDrag);
 
+window.addEventListener("pointerup", () => {
+  if (!laddersPointerDown) return;
+  laddersPointerDown = false;
+});
+window.addEventListener("pointercancel", () => {
+  laddersPointerDown = false;
+});
+
 els.ladders.addEventListener("click", event => {
+  const zoomBtn = event.target.closest("button[data-ladder-zoom]");
+  if (zoomBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    laddersPointerDown = false;
+    const inst = canonicalInstrument(zoomBtn.dataset.instrument);
+    const delta = Number(zoomBtn.dataset.ladderZoom);
+    const cur = ladderDensityIndex(inst, books.get(inst));
+    const next = Math.max(0, Math.min(LADDER_DENSITIES.length - 1, cur + delta));
+    manualLadderDensity.set(inst, next);
+    renderLadders();
+    return;
+  }
+  const expandBtn = event.target.closest("button[data-expand-ladder]");
+  if (expandBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    laddersPointerDown = false;
+    const inst = canonicalInstrument(expandBtn.dataset.expandLadder);
+    if (marketView === "both") {
+      // Switching off one chart from "Both" drops into "Ladders" with all other ladders kept expanded.
+      for (const other of ladders) expandedLadders.add(canonicalInstrument(other));
+      expandedLadders.delete(inst);
+      marketView = "ladders";
+    } else if (expandedLadders.has(inst)) {
+      expandedLadders.delete(inst);
+    } else {
+      expandedLadders.add(inst);
+    }
+    syncMarketToolbarState();
+    syncUrlParams();
+    renderLadders();
+    return;
+  }
+  laddersPointerDown = false;
   removeLadderFromEvent(event);
 });
+
+els.ladders.addEventListener("change", event => {
+  const sel = event.target.closest("select.market-strat-select");
+  if (!sel) return;
+  selectedMarketStrategy.set(sel.dataset.instrument, sel.value);
+  sel.blur();
+  renderLadders();
+});
+
+els.ladders.addEventListener("pointermove", event => {
+  const wrap = event.target.closest(".ladder-chart-wrap[data-chart-instrument]");
+  if (!wrap) {
+    if (marketChartHover.size > 0) {
+      marketChartHover.clear();
+      drawVisibleMarketCharts();
+    }
+    return;
+  }
+  const inst = wrap.dataset.chartInstrument;
+  const rect = wrap.getBoundingClientRect();
+  const isAligned = wrap.dataset.aligned === "1";
+  const leftPad = isAligned ? 6 : 8;
+  const rightPad = isAligned ? 0 : 66;
+  const xFrac = Math.min(1, Math.max(0, (event.clientX - rect.left - leftPad) / Math.max(1, rect.width - leftPad - rightPad)));
+  marketChartHover.clear();
+  marketChartHover.set(inst, { xFrac });
+  drawVisibleMarketCharts();
+});
+
+els.ladders.addEventListener("pointerleave", () => {
+  if (marketChartHover.size === 0) return;
+  marketChartHover.clear();
+  drawVisibleMarketCharts();
+});
+
+document.addEventListener("click", event => {
+  const viewBtn = event.target.closest("[data-market-view]");
+  if (viewBtn) {
+    const v = viewBtn.dataset.marketView;
+    marketView = (v === "grid" || v === "both") ? v : "ladders";
+    syncMarketToolbarState();
+    syncUrlParams();
+    renderLadders();
+    return;
+  }
+  const winBtn = event.target.closest("[data-market-window]");
+  if (winBtn) {
+    const ms = Number(winBtn.dataset.marketWindow);
+    if (Number.isFinite(ms) && ms > 0) {
+      marketWindowMs = ms;
+      syncMarketToolbarState();
+      syncUrlParams();
+      drawVisibleMarketCharts();
+    }
+    return;
+  }
+  const ordersBtn = event.target.closest("[data-market-orders-toggle]");
+  if (ordersBtn) {
+    marketShowOrders = !marketShowOrders;
+    syncMarketToolbarState();
+    syncUrlParams();
+    drawVisibleMarketCharts();
+    return;
+  }
+  const sortBtn = event.target.closest("[data-market-sort-alpha]");
+  if (sortBtn) {
+    const sorted = Array.from(ladders).sort((a, b) => a.localeCompare(b));
+    ladders.clear();
+    sorted.forEach(inst => ladders.add(inst));
+    syncUrlParams();
+    renderLadders();
+    return;
+  }
+  const sortLiveBtn = event.target.closest("[data-market-sort-live]");
+  if (sortLiveBtn) {
+    const hasLiveStrategy = inst =>
+      strategiesForInstrument(inst).some(s => String(s.mode || "").toLowerCase() !== "stopped");
+    const live = [];
+    const rest = [];
+    for (const inst of ladders) {
+      if (hasLiveStrategy(inst)) live.push(inst);
+      else rest.push(inst);
+    }
+    ladders.clear();
+    [...live, ...rest].forEach(inst => ladders.add(inst));
+    syncUrlParams();
+    renderLadders();
+  }
+});
+
+function syncMarketToolbarState() {
+  document.querySelectorAll("[data-market-view]").forEach(btn => {
+    const active = btn.dataset.marketView === marketView;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  document.querySelectorAll("[data-market-window]").forEach(btn => {
+    const active = Number(btn.dataset.marketWindow) === marketWindowMs;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  document.querySelectorAll("[data-market-orders-toggle]").forEach(btn => {
+    btn.classList.toggle("active", marketShowOrders);
+    btn.setAttribute("aria-pressed", String(marketShowOrders));
+  });
+}
 
 function canonicalInstrument(value) {
   return String(value || "").trim().toUpperCase();
@@ -479,6 +697,11 @@ function applySnapshot(snapshot) {
     }
   }
   updateFairValueMidpointEmas(performance.now());
+  marketChartHistory.recordSnapshot(currentViewerUnixMs(), books, strategies, {
+    canonicalInstrument,
+    strategyTelemetryStatus,
+    finiteOrNull,
+  });
   render();
 }
 
@@ -1432,19 +1655,56 @@ function renderAvailable() {
   const instruments = Array.from(feeds.keys()).sort();
   renderInstrumentOptions();
 
-  marketFilters.update(instruments);
+  if (marketFilters) marketFilters.update(instruments);
 }
 
 const ladderMotion = new window.LadderMotion();
 let ladderMotionTimer;
 
+function strategiesForInstrument(instrument) {
+  const canonical = canonicalInstrument(instrument);
+  const matching = Array.from(strategies.values()).filter(strategy =>
+    strategyTelemetryStatus(strategy).label === "Online" && strategyInstruments(strategy).includes(canonical));
+  matching.sort((a, b) => {
+    const aRun = String(a.mode || "").toLowerCase() !== "stopped" ? 0 : 1;
+    const bRun = String(b.mode || "").toLowerCase() !== "stopped" ? 0 : 1;
+    if (aRun !== bRun) return aRun - bRun;
+    return strategyDisplayName(a.strategy_id).localeCompare(strategyDisplayName(b.strategy_id));
+  });
+  return matching;
+}
+
+function chosenStrategyIdForInstrument(instrument) {
+  const matching = strategiesForInstrument(instrument);
+  if (matching.length === 0) return null;
+  const saved = selectedMarketStrategy.get(instrument);
+  if (saved && matching.some(s => s.strategy_id === saved)) return saved;
+  return matching[0].strategy_id;
+}
+
+function renderStrategySelector(instrument) {
+  const matching = strategiesForInstrument(instrument);
+  if (matching.length <= 1) return "";
+  const chosen = chosenStrategyIdForInstrument(instrument);
+  const opts = matching.map(s =>
+    `<option value="${escapeHtml(s.strategy_id)}"${s.strategy_id === chosen ? " selected" : ""}>${escapeHtml(strategyDisplayName(s.strategy_id))}</option>`
+  ).join("");
+  return `<select class="market-strat-select" data-instrument="${escapeHtml(instrument)}" title="Select strategy for fair value &amp; orders">${opts}</select>`;
+}
+
 function renderLadders() {
   window.clearTimeout(ladderMotionTimer);
   // Update in place so adding/removing a ladder does not replace focused controls.
   syncStrategyLadderButtons();
-  // Keep the pressed handle and ladder nodes stable during live updates.
-  if (ladderDrag) return;
+  syncMarketToolbarState();
+  // Keep the pressed handle, clicked buttons, open strategy dropdown, and ladder nodes stable during live updates.
+  if (ladderDrag || laddersPointerDown) return;
+  if (document.activeElement?.matches?.("select.market-strat-select")) {
+    drawVisibleMarketCharts();
+    return;
+  }
   const instruments = Array.from(ladders);
+  els.ladders.classList.toggle("ladders-grid", marketView === "grid" && instruments.length > 0);
   if (instruments.length === 0) {
     if (!emptyLaddersRendered) {
       els.ladders.innerHTML = `<div class="empty">0 ladders</div>`;
@@ -1455,10 +1715,78 @@ function renderLadders() {
     return;
   }
   emptyLaddersRendered = false;
+  if (marketView === "grid") {
+    els.ladders.innerHTML = instruments.map(renderGridTile).join("");
+    drawVisibleMarketCharts();
+    return;
+  }
   els.ladders.innerHTML = instruments.map(renderLadder).join("");
   ladderMotion.apply(els.ladders, books, formatPrice, performance.now(), currentViewerUnixMs());
+  drawVisibleMarketCharts();
   const delay = ladderMotion.nextDelay();
   if (delay !== null) ladderMotionTimer = window.setTimeout(renderLadders, delay);
+}
+
+function renderGridTile(instrument) {
+  const book = books.get(instrument);
+  const spr = book?.spread_bps != null ? `${formatNumber(book.spread_bps, 1)}b` : "";
+  const stratId = chosenStrategyIdForInstrument(instrument);
+  const strat = stratId ? strategies.get(stratId) : null;
+  const actor = strat ? (strat.actors || []).find(a => canonicalInstrument(a.instrument) === canonicalInstrument(instrument)) : null;
+  const fv = actor && actor.fair_value_is_valid ? finiteOrNull(actor.fair_value_number) : null;
+  const mid = finiteOrNull(book?.mid);
+  let dMidHtml = "";
+  if (fv !== null && mid !== null && mid > 0) {
+    const bps = ((fv - mid) / mid) * 10000;
+    dMidHtml = `<span class="grid-tile-meta ${bps >= 0 ? "pos" : "neg"}">Δ ${bps >= 0 ? "+" : ""}${bps.toFixed(1)}b</span>`;
+  }
+  return `<section class="grid-tile" data-instrument="${escapeHtml(instrument)}">
+    <div class="grid-tile-header ladder-drag-handle" title="Drag to reorder">
+      <div class="grid-tile-title">
+        <span class="instrument">${escapeHtml(instrument)}</span>
+        ${spr ? `<span class="grid-tile-meta">${escapeHtml(spr)}</span>` : ""}
+        ${dMidHtml}
+      </div>
+      <div class="ladder-header-actions">
+        ${renderStrategySelector(instrument)}
+        <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove" aria-label="Remove">×</button>
+      </div>
+    </div>
+    <div class="ladder-chart-wrap" data-chart-instrument="${escapeHtml(instrument)}" data-aligned="0">
+      <canvas class="market-price-canvas" data-market-canvas="${escapeHtml(instrument)}"></canvas>
+      <div class="market-chart-tooltip" data-market-tip="${escapeHtml(instrument)}" hidden></div>
+    </div>
+  </section>`;
+}
+
+function drawVisibleMarketCharts() {
+  const nowMs = currentViewerUnixMs();
+  const compact = marketView === "grid";
+  els.ladders.querySelectorAll("canvas[data-market-canvas]").forEach(canvas => {
+    const inst = canvas.dataset.marketCanvas;
+    const canonical = canonicalInstrument(inst);
+    const entry = marketChartHistory.byInstrument.get(canonical);
+    const wrap = canvas.closest(".ladder-chart-wrap");
+    const tip = wrap?.querySelector(`[data-market-tip]`);
+    const stratId = chosenStrategyIdForInstrument(inst);
+    let domMapper = null;
+    if (!compact) {
+      const card = canvas.closest("section.ladder");
+      const bookTable = card?.querySelector("table.book-table");
+      domMapper = window.buildLadderRowMapper(bookTable, wrap);
+    }
+    window.drawMarketCanvas(canvas, tip, {
+      entry,
+      stratId,
+      windowMs: marketWindowMs,
+      nowMs,
+      compact,
+      hover: marketChartHover.get(inst) || null,
+      formatPrice,
+      domMapper,
+      showOrders: marketShowOrders,
+    });
+  });
 }
 
 function removeLadderFromEvent(event) {
@@ -1469,6 +1797,31 @@ function removeLadderFromEvent(event) {
   ladders.delete(button.dataset.instrument);
   syncUrlParams();
   renderLadders();
+}
+
+function ladderDensityIndex(instrument, book) {
+  const canonical = canonicalInstrument(instrument);
+  if (manualLadderDensity.has(canonical)) return manualLadderDensity.get(canonical);
+  const tickSize = marketChartHistory.byInstrument.get(canonical)?.tickSize;
+  if (!book || !tickSize || tickSize <= 0) return 0;
+  const asks = book.asks || [];
+  const bids = book.bids || [];
+  const baseDepth = maxLevels || serverBookDepth;
+  // Choose the largest readable row height that fits at least ~4 nonzero levels
+  // on each side within the global `Levels` vertical budget (`baseDepth * 24px`).
+  const wantIdx = Math.min(3, Math.max(0, baseDepth - 1));
+  const askSpan = asks.length > 1
+    ? (Number(asks[Math.min(wantIdx, asks.length - 1)].price) - Number(asks[0].price)) / tickSize
+    : 0;
+  const bidSpan = bids.length > 1
+    ? (Number(bids[0].price) - Number(bids[Math.min(wantIdx, bids.length - 1)].price)) / tickSize
+    : 0;
+  const neededTicks = Math.ceil(Math.max(askSpan, bidSpan)) + 1;
+  for (let i = 0; i < LADDER_DENSITIES.length; i++) {
+    const fits = Math.max(baseDepth, Math.round((baseDepth * 24) / LADDER_DENSITIES[i].rowPx));
+    if (fits >= neededTicks) return i;
+  }
+  return LADDER_DENSITIES.length - 1;
 }
 
 function renderLadder(instrument) {
@@ -1486,16 +1839,43 @@ function renderLadder(instrument) {
   const unseeded = book != null && book.valid === false;
   const orderLevels = orderLevelsForInstrument(instrument);
   const fairValue = renderLadderFairValue(instrument);
-  const body = book ? renderBookRows(book, orderLevels, instrument) : `<div class="waiting">waiting for data</div>`;
-  return `<section class="ladder${unseeded ? " unseeded" : ""}" data-instrument="${escapeHtml(instrument)}">
+  const expanded = marketView === "both" || expandedLadders.has(canonicalInstrument(instrument));
+  const densityIdx = expanded ? ladderDensityIndex(instrument, book) : 0;
+  const density = LADDER_DENSITIES[densityIdx];
+  const body = book
+    ? renderBookRows(book, orderLevels, instrument, { contiguousTicks: expanded, rowPx: density.rowPx })
+    : `<div class="waiting">waiting for data</div>`;
+  const innerBody = expanded
+    ? `<div class="ladder-body-split" style="--level-height:${density.rowPx}px;--ladder-font-size:${density.fontPx}px">
+        <div class="ladder-chart-pane">
+          <div class="ladder-chart-wrap" data-chart-instrument="${escapeHtml(instrument)}" data-aligned="1">
+            <canvas class="market-price-canvas" data-market-canvas="${escapeHtml(instrument)}"></canvas>
+            <div class="market-chart-tooltip" data-market-tip="${escapeHtml(instrument)}" hidden></div>
+          </div>
+        </div>
+        ${body}
+      </div>`
+    : body;
+  const zoomControls = expanded
+    ? `<div class="ladder-zoom-group" role="group" aria-label="Ladder row density">
+        <button class="ladder-zoom-btn" type="button" data-ladder-zoom="1" data-instrument="${escapeHtml(instrument)}"${densityIdx >= LADDER_DENSITIES.length - 1 ? " disabled" : ""} title="Shrink rows to show more ticks">−</button>
+        <button class="ladder-zoom-btn" type="button" data-ladder-zoom="-1" data-instrument="${escapeHtml(instrument)}"${densityIdx <= 0 ? " disabled" : ""} title="Enlarge rows to show fewer ticks">+</button>
+      </div>`
+    : "";
+  return `<section class="ladder${unseeded ? " unseeded" : ""}${expanded ? " expanded" : ""}" data-instrument="${escapeHtml(instrument)}">
     <div class="ladder-header">
       <div class="instrument ladder-drag-handle" title="Drag to reorder ladders">${escapeHtml(instrument)}</div>
-      <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
+      <div class="ladder-header-actions">
+        ${expanded ? renderStrategySelector(instrument) : ""}
+        ${zoomControls}
+        <button class="ladder-expand-btn${expanded ? " active" : ""}" type="button" data-expand-ladder="${escapeHtml(instrument)}" aria-pressed="${expanded}" title="${expanded ? "Hide chart" : "Show live price &amp; order-lifetime chart"}">Chart</button>
+        <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
+      </div>
       <div class="ladder-meta">${escapeHtml(meta || feed.feed_id || "")}</div>
       ${renderOrderTotals(orderLevels, fairValue)}
     </div>
     ${unseeded ? `<div class="unseeded-note">not seeded &middot; waiting for a snapshot</div>` : ""}
-    ${body}
+    ${innerBody}
   </section>`;
 }
 
@@ -1533,29 +1913,83 @@ function renderOrderTotals(orderLevels, fairValue = "") {
   </div>`;
 }
 
-function renderBookRows(book, orderLevels, instrument = null) {
-  const depth = maxLevels || serverBookDepth;
+function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks = false, rowPx = 24 } = {}) {
+  const baseDepth = maxLevels || serverBookDepth;
+  let depth = baseDepth;
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
   const insideSpread = insideSpreadTest(asks, bids);
   const fills = Array.from(orderLevels.values()).filter(level => level.fills.length);
-  const normalRows = ladderRows(asks, bids, depth, [
-    ...fills.map(level => level.price),
-    ...Array.from(tradeLevels.values(), level => level.price),
-  ].filter(price => !insideSpread(Number(price))));
-  const traded = new Set(Array.from(tradeLevels.values(), level => Number(level.price)));
-  const layout = instrument
-    ? ladderMotion.layout(instrument, book, normalRows, depth, performance.now(), traded)
-    : normalRows;
-  const {upper, lower} = layout;
-  const rangeNote = layout.outsideAsk != null
-    ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`
-    : layout.outsideBid != null ? ` · bid ${formatPrice(layout.outsideBid)} ↓` : "";
-  const shownPrices = new Set([...upper, ...lower].map(level => formatPrice(level.price)));
+  const bestAsk = Number(book.asks?.[0]?.price);
+  const bestBid = Number(book.bids?.[0]?.price);
+  const tickSize = contiguousTicks && instrument
+    ? marketChartHistory.byInstrument.get(canonicalInstrument(instrument))?.tickSize
+    : null;
+
+  let upper;
+  let lower;
+  let spreadTicks = [];
+  let rangeNote = "";
+  let omitSpreadRow = false;
+
+  if (contiguousTicks && tickSize && Number.isFinite(bestAsk) && Number.isFinite(bestBid) && bestAsk > bestBid) {
+    const tickKey = p => Math.round(Number(p) / tickSize);
+    const askByTick = new Map((book.asks || []).map(l => [tickKey(l.price), l]));
+    const bidByTick = new Map((book.bids || []).map(l => [tickKey(l.price), l]));
+    const bestAskTick = tickKey(bestAsk);
+    const bestBidTick = tickKey(bestBid);
+    const gapTicks = bestAskTick - bestBidTick - 1;
+
+    // Total vertical budget matches a normal dense ladder at `baseDepth`: (2 * baseDepth + 1) * 24px.
+    const totalBudgetPx = (2 * baseDepth + 1) * 24;
+    const totalRowBudget = Math.max(3, Math.floor(totalBudgetPx / Math.max(8, rowPx)));
+    const maxSpreadRows = Math.max(0, Math.floor(totalRowBudget / 3));
+    let centerRows = 1;
+    if (gapTicks >= 0 && gapTicks <= maxSpreadRows) {
+      omitSpreadRow = true;
+      centerRows = gapTicks;
+      for (let k = bestAskTick - 1; k > bestBidTick; k--) {
+        const px = Number((k * tickSize).toPrecision(10));
+        spreadTicks.push({ price: px, quantity: 0, cls: "emptied-row spread-tick-row" });
+      }
+    }
+    depth = Math.max(1, Math.floor((totalRowBudget - centerRows) / 2));
+
+    upper = [];
+    for (let i = depth - 1; i >= 0; i--) {
+      const k = bestAskTick + i;
+      const px = Number((k * tickSize).toPrecision(10));
+      const found = askByTick.get(k);
+      upper.push(found ? { ...found, price: px, cls: "ask-row" } : { price: px, quantity: 0, cls: "emptied-row" });
+    }
+    lower = [];
+    for (let i = 0; i < depth; i++) {
+      const k = bestBidTick - i;
+      const px = Number((k * tickSize).toPrecision(10));
+      const found = bidByTick.get(k);
+      lower.push(found ? { ...found, price: px, cls: "bid-row" } : { price: px, quantity: 0, cls: "emptied-row" });
+    }
+  } else {
+    const normalRows = ladderRows(asks, bids, depth, [
+      ...fills.map(level => level.price),
+      ...Array.from(tradeLevels.values(), level => level.price),
+    ].filter(price => !insideSpread(Number(price))));
+    const traded = new Set(Array.from(tradeLevels.values(), level => Number(level.price)));
+    const layout = instrument
+      ? ladderMotion.layout(instrument, book, normalRows, depth, performance.now(), traded)
+      : normalRows;
+    upper = layout.upper;
+    lower = layout.lower;
+    rangeNote = layout.outsideAsk != null
+      ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`
+      : layout.outsideBid != null ? ` · bid ${formatPrice(layout.outsideBid)} ↓` : "";
+  }
+
+  const shownPrices = new Set([...upper, ...spreadTicks, ...lower].map(level => formatPrice(level.price)));
   const spreadTrades = spreadTradesForBook(book);
   const spreadFills = fills.filter(level => insideSpread(Number(level.price)) && !shownPrices.has(formatPrice(level.price)));
-  const levels = [...upper, ...lower];
+  const levels = [...upper, ...spreadTicks, ...lower];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
@@ -1563,17 +1997,18 @@ function renderBookRows(book, orderLevels, instrument = null) {
     + (priceFractionDigits ? priceFractionDigits + 1 : 0);
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
   const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
-  const bestAsk = Number(book.asks?.[0]?.price);
-  const bestBid = Number(book.bids?.[0]?.price);
   const row = level => {
-    const priceSide = level.cls !== "emptied-row" ? ""
+    const isEmpty = level.cls.startsWith("emptied-row");
+    const priceSide = !isEmpty ? ""
       : Number(level.price) > bestAsk ? "ghost-ask"
       : Number(level.price) < bestBid ? "ghost-bid" : "";
     return renderLevel({...level, priceSide}, maxQty, qtyFractionDigits, priceFractionDigits,
       orderFractionDigits, orderLevels, hasOrders, tradeLevels);
   };
   // Share one center row so trades in the spread do not increase ladder height.
-  const spreadRow = `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
+  const spreadRow = omitSpreadRow
+    ? spreadTicks.map(row).join("")
+    : `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
     <td colspan="2" class="mid-label" title="${escapeHtml(midLabel(book) + rangeNote)}"><span class="mid-label-text">${midLabel(book)}${escapeHtml(rangeNote)}</span></td>
     <td class="trades">${spreadTrades ? renderTradeLevel(spreadTrades) : ""}</td>
     ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
@@ -1634,7 +2069,7 @@ function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orde
   const trade = tradeLevels.get(formatPrice(level.price));
   return `<tr class="${level.cls}" data-price="${escapeHtml(String(level.price))}">
     <td class="price${level.priceSide ? ` ${level.priceSide}` : ""}"><span class="price-stack"><span class="price-stack-value">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</span></span></td>
-    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls === "emptied-row" ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
+    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls.startsWith("emptied-row") ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
     ${hasOrders ? `<td class="orders">${orders.map(order => renderOrderLevel(order, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>
@@ -1941,6 +2376,16 @@ function syncUrlParams() {
   } else {
     url.searchParams.delete(URL_PARAM_MARKETS);
   }
+  if (marketView === "grid" || marketView === "both") url.searchParams.set(URL_PARAM_VIEW, marketView);
+  else url.searchParams.delete(URL_PARAM_VIEW);
+  const winKey = Object.entries(MARKET_WINDOWS).find(([, ms]) => ms === marketWindowMs)?.[0];
+  if (winKey && winKey !== "5m") url.searchParams.set(URL_PARAM_WINDOW, winKey);
+  else url.searchParams.delete(URL_PARAM_WINDOW);
+  if (marketShowOrders) url.searchParams.delete(URL_PARAM_ORDERS);
+  else url.searchParams.set(URL_PARAM_ORDERS, "0");
+  const expList = Array.from(expandedLadders).filter(inst => ladders.has(inst));
+  if (expList.length > 0) url.searchParams.set(URL_PARAM_EXPANDED, expList.join(","));
+  else url.searchParams.delete(URL_PARAM_EXPANDED);
   url.searchParams.delete("market");
   if (url.href !== window.location.href) {
     window.history.replaceState(null, "", url);
