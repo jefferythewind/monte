@@ -11,8 +11,9 @@
 - **Put recurring invalidity in the Signal graph, not in pandas.** A spread
   filter or invalid reference makes simulation and live trading pause in the
   same regime; dropping rows only hides it.
-- **Start with a zero-intercept linear model;** it converts to a
-  `LinearCombination` with no constant bias on fair value.
+- **Linear regression is a good starting point** (and converts directly to
+  `LinearCombination`), though you may also want to try other models such as
+  Lasso, Ridge, or decision trees.
 - **Select on out-of-sample simulation as well as fit quality,** against
   simple baselines such as the current midpoint.
 
@@ -171,8 +172,10 @@ fair value.
 
 ## Fit And Select
 
-- Start with a zero-intercept linear model unless there is a strong reason not
-  to; it converts to `LinearCombination` without a constant bias on fair value.
+- Linear regression is a good baseline (and converts directly to
+  `LinearCombination`), though you may also want to try other models such as
+  Lasso, Ridge, decision trees, or nonlinear/regime-switching rules depending on
+  the features and target.
 - Validate out of sample against simple baselines:
   - current fit-instrument midpoint.
   - single-reference midpoint or fixed-notional price.

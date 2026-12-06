@@ -226,7 +226,8 @@ valuation still has to handle the remaining venue price differences.
 > - Sample on trades in all of the reference instruments.
 > - Use time lookaheads of 1s, 2s, 4s, and 8s, and BBO quantity-change
 >   lookaheads of 16, 32, and 64 changes.
-> - Fit with NNLS.
+> - Fit with linear regression (you can also experiment with other models such
+>   as Lasso, Ridge, or decision trees).
 > - Run a strategy simulation of KURU2.MONUSDC on the test dates with a
 >   reasonable quoting configuration: start from a 4 bps baseline edge and
 >   choose reasonable values for the other parameters.

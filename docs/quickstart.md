@@ -62,7 +62,7 @@ config layer used in production, over a bundled 30-minute multi-venue window
 flowchart LR
     Avro[(Bundled Avro Segments)] --> Sample[1. signal_sampling]
     Sample --> CSV[train_samples.csv]
-    CSV --> Fit[2. Python NNLS Fit]
+    CSV --> Fit[2. Python Linear Fit]
     Fit --> Val[valuation.json]
     Val --> Sim[3. strategy_simulation]
     Avro --> Sim
@@ -118,9 +118,11 @@ writes `train_samples.csv`. Learn more: [Signal Sampling](core-workflow/signal-s
 
 ### Step C — Fit a `LinearCombination` valuation
 
-Using `train_samples.csv`, Python fits non-negative weights predicting the
-2-second price move from the centered reference signals, and wraps the result
-into a `LinearCombination` signal:
+Using `train_samples.csv`, Python runs a linear regression predicting the
+2-second price move from the centered reference signals (this quickstart script
+uses a simple non-negative linear fit to stay stdlib-only; in your own research
+you can use ordinary linear regression, Lasso, Ridge, decision trees, etc.), and
+wraps the result into a `LinearCombination` signal:
 
 ```python
 from algo_trading.fitting import save_signal
