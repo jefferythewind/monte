@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -52,10 +52,10 @@
   --both-level-bg: #fff7ed;
   --both-level-line: #f59e0b;
   --both-level-text: #92400e;
-  --book-header-height: 28px;
-  --book-level-height: 24px;
+  --book-header-height: 24px;
+  --book-level-height: 20px;
   --book-visible-levels: 30;
-  --book-viewport-height: 748px;
+  --book-viewport-height: 624px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -121,61 +121,121 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
+  gap: 10px;
+  padding: 6px 12px;
   border-bottom: 1px solid var(--line);
   background: var(--panel);
   position: sticky;
   top: 0;
   z-index: 2;
 }
+.header-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
 button {
-  width: 34px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border: 1px solid var(--line);
   background: var(--button-bg);
   color: var(--text);
   border-radius: 6px;
-  font-size: 16px;
+  font-size: 14px;
   cursor: pointer;
 }
 button:hover { border-color: var(--accent); background: var(--accent-soft); }
 button:disabled { opacity: 0.35; cursor: default; }
-.toolbar {
-  display: grid;
-  grid-template-columns: auto auto auto;
-  align-items: center;
-  gap: 10px;
-}
+button:disabled:hover { border-color: var(--line); background: var(--button-bg); }
 .packet-navigator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.nav-group {
+  display: inline-flex;
+  align-items: stretch;
   background: var(--nav-bg);
   border: 1px solid var(--nav-line);
-  border-radius: 8px;
-  box-shadow: 0 1px 2px var(--nav-shadow);
-  padding: 8px 10px;
+  border-radius: 6px;
+  overflow: hidden;
+  height: 28px;
 }
-.packet-navigator button {
-  border-color: var(--grid);
-  font-size: 20px;
-  font-weight: 750;
-  height: 38px;
-  width: 46px;
+.nav-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
 }
-.packet-navigator .update-step {
-  font-size: 18px;
-  height: 30px;
-  width: 38px;
+.nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0;
+  transition: background 100ms ease, color 100ms ease;
 }
-.nav-stack {
-  display: grid;
-  gap: 4px;
+.nav-btn:first-child {
+  border-right: 1px solid var(--nav-line);
+}
+.nav-btn:last-child {
+  border-left: 1px solid var(--nav-line);
+}
+.nav-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.nav-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.nav-btn:disabled:hover {
+  background: transparent;
+  color: var(--text);
+}
+.nav-readout {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--text);
+}
+.nav-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+.nav-count {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 650;
+}
+.nav-loading {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.nav-update-readout {
+  min-width: 68px;
 }
 .status { color: var(--muted); white-space: nowrap; }
 .header-actions {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: 8px;
   justify-content: flex-end;
+  flex: 0 0 auto;
 }
 .theme-toggle {
   align-items: center;
@@ -185,11 +245,11 @@ button:disabled { opacity: 0.35; cursor: default; }
   color: var(--muted);
   display: inline-flex;
   cursor: pointer;
-  height: 30px;
+  height: 28px;
   justify-content: center;
   padding: 0;
   position: relative;
-  width: 34px;
+  width: 28px;
 }
 .theme-toggle:hover { border-color: var(--accent); background: var(--accent-soft); }
 .theme-toggle input {
@@ -203,28 +263,27 @@ button:disabled { opacity: 0.35; cursor: default; }
   background: var(--muted);
   border-radius: 999px;
   display: inline-block;
-  height: 14px;
+  height: 13px;
   position: relative;
-  width: 14px;
+  width: 13px;
 }
 .moon-icon::after {
   background: var(--nav-bg);
   border-radius: 999px;
   content: "";
-  height: 13px;
+  height: 12px;
   left: 5px;
   position: absolute;
   top: -1px;
-  width: 13px;
+  width: 12px;
 }
 .theme-toggle input:checked + .moon-icon { background: var(--accent); }
 .theme-toggle input:focus-visible + .moon-icon { outline: 2px solid var(--accent); outline-offset: 3px; }
 .frame-meta {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
-  margin-top: 6px;
 }
 .frame-timestamp {
   background: var(--signal-key-bg);
@@ -233,22 +292,22 @@ button:disabled { opacity: 0.35; cursor: default; }
   color: var(--text);
   display: inline-flex;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 16px;
+  font-size: 13px;
   font-weight: 650;
-  line-height: 1.25;
+  line-height: 1.2;
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding: 5px 8px;
-  white-space: normal;
+  padding: 4px 8px;
+  white-space: nowrap;
 }
 main {
   flex: 1 1 auto;
   display: grid;
-  grid-template-columns: minmax(320px, max-content) minmax(520px, 1fr);
-  gap: 12px;
+  grid-template-columns: minmax(260px, max-content) minmax(460px, 1fr);
+  gap: 8px;
   min-height: 0;
   overflow: hidden;
-  padding: 12px;
+  padding: 8px;
   align-items: stretch;
 }
 section {
@@ -261,42 +320,64 @@ section[hidden] { display: none; }
 .order-book-layout {
   display: grid;
   grid-template-columns: max-content max-content;
-  gap: 12px;
-  align-items: flex-start;
+  gap: 8px;
+  align-items: stretch;
   justify-content: start;
   min-height: 0;
+  height: 100%;
   overflow: auto;
   width: max-content;
-  max-width: min(64vw, calc(100vw - 24px));
-  padding-bottom: 2px;
+  max-width: min(58vw, calc(100vw - 16px));
 }
 .order-book-group {
-  display: grid;
-  gap: 7px;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
 }
 .book-group-body {
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 .traded-book-group .book-group-body {
+  flex: 1 1 auto;
+  min-height: 0;
   grid-auto-columns: max-content;
   grid-auto-flow: column;
+  align-items: stretch;
+}
+.traded-book-group .order-book-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  max-height: 100%;
+}
+.traded-book-group .order-book-panel .book-scroll {
+  flex: 1 1 auto;
+  height: auto;
+  max-height: none;
+  min-height: 0;
 }
 .reference-book-group .book-group-body {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-auto-columns: max-content;
   grid-auto-flow: column;
   grid-template-rows: repeat(var(--reference-book-row-count, 1), max-content);
-  max-height: calc(100vh - 154px);
+  align-content: start;
+  max-height: 100%;
   width: max-content;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 16px);
   overflow: auto;
 }
 .reference-book-group .order-book-panel {
-  display: block;
+  display: flex;
+  flex-direction: column;
   margin: 0;
+}
+.reference-book-group .order-book-panel .book-scroll {
+  height: auto;
+  max-height: var(--book-viewport-height);
 }
 .book-group-body.aligned-books .book-scroll.shared-scroll-follower {
   overflow: hidden;
@@ -306,7 +387,7 @@ section[hidden] { display: none; }
   display: none;
 }
 .order-book-panel {
-  width: calc(var(--book-panel-width, 40ch) + 46px);
+  width: calc(var(--book-panel-width, 32ch) + 24px);
   overflow: hidden;
   transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
@@ -316,7 +397,7 @@ section[hidden] { display: none; }
   box-shadow: 0 0 0 2px var(--updating-shadow) inset;
 }
 .order-book-panel.updating th { background: var(--updating-bg); }
-.book-instrument { overflow-wrap: anywhere; }
+.book-instrument { white-space: nowrap; }
 .strategy-position {
   background: var(--signal-key-bg);
   border: 1px solid var(--signal-key-line);
@@ -334,18 +415,19 @@ section[hidden] { display: none; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 9px 10px;
+  gap: 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid var(--line);
+  font-size: 12px;
   font-weight: 650;
 }
 .collapse-toggle {
   border-radius: 4px;
   pointer-events: none;
-  font-size: 13px;
-  height: 22px;
+  font-size: 12px;
+  height: 20px;
   line-height: 1;
-  width: 24px;
+  width: 20px;
 }
 .collapsible-panel > .section-title {
   cursor: pointer;
@@ -356,15 +438,11 @@ section[hidden] { display: none; }
 .collapsible-panel.collapsed .section-title {
   border-bottom: 0;
 }
-.content { padding: 10px; }
+.content { padding: 8px; }
 .label { color: var(--muted); font-size: 11px; }
 .value { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .progress {
-  display: grid;
-  gap: 1px;
-  color: var(--text);
-  font-weight: 650;
-  min-width: 148px;
+  min-width: 118px;
   text-align: center;
 }
 .book-controls {
@@ -375,12 +453,13 @@ section[hidden] { display: none; }
   font-size: 12px;
   font-weight: 500;
 }
-.global-book-controls { margin-top: 4px; }
+.global-book-controls { margin-top: 0; }
 .toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   white-space: nowrap;
+  cursor: pointer;
 }
 .toggle input {
   margin: 0;
@@ -389,13 +468,13 @@ section[hidden] { display: none; }
   height: var(--book-viewport-height);
   max-height: var(--book-viewport-height);
   overflow: auto;
-  padding: 0 10px 10px;
+  padding: 0 6px 6px;
   position: relative;
 }
 .book-marker-layer {
   position: absolute;
-  left: 10px;
-  right: 10px;
+  left: 6px;
+  right: 6px;
   top: 0;
   pointer-events: none;
   z-index: 2;
@@ -443,22 +522,24 @@ table {
 th, td {
   border-bottom: 1px solid var(--soft-line);
   height: var(--book-level-height);
-  line-height: 16px;
-  padding: 3px 4px;
+  line-height: 15px;
+  padding: 2px 4px;
+  font-size: 12px;
   text-align: right;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 td { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .orders-cell {
-  min-width: var(--book-order-width, 10ch);
+  min-width: var(--book-order-width, 14ch);
   text-align: center;
   vertical-align: middle;
+  white-space: normal;
 }
 .order-entry {
   align-items: center;
   display: inline-flex;
-  gap: 3px;
+  gap: 2px;
 }
 .order-stack {
   align-items: center;
@@ -471,32 +552,32 @@ td { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 .order-size-box,
 .order-fill-box {
   border: 1px solid var(--order-color);
-  border-radius: 4px;
+  border-radius: 3px;
   color: var(--order-color);
   display: inline-block;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
-  line-height: 1.15;
-  min-width: 32px;
-  padding: 1px 4px;
+  line-height: 1.1;
+  min-width: 24px;
+  padding: 1px 3px;
   text-align: center;
 }
 .order-id-box {
   background: color-mix(in srgb, var(--order-color) 6%, transparent);
-  font-size: 9px;
-  min-width: 18px;
-  padding-inline: 3px;
+  font-size: 8.5px;
+  min-width: 15px;
+  padding-inline: 2px;
 }
 .order-cancel-box {
   background: color-mix(in srgb, var(--order-color) 8%, transparent);
-  min-width: 16px;
-  padding-inline: 3px;
+  min-width: 14px;
+  padding-inline: 2px;
 }
 .order-submit-box {
   background: color-mix(in srgb, var(--order-color) 8%, transparent);
-  min-width: 16px;
+  min-width: 14px;
   opacity: 0.5;
-  padding-inline: 3px;
+  padding-inline: 2px;
 }
 .order-fill-box {
   background: color-mix(in srgb, var(--order-color) 12%, transparent);
@@ -576,20 +657,21 @@ th {
 }
 .update-grid {
   display: grid;
-  grid-template-columns: minmax(130px, 0.34fr) minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 6px;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .update-key,
 .update-value {
   border-bottom: 1px solid var(--soft-line);
-  padding: 5px 6px;
+  padding: 2px 4px;
   text-align: left;
   overflow-wrap: anywhere;
 }
-.update-key { color: var(--muted); }
+.update-key { color: var(--muted); white-space: nowrap; }
 .market-update-list {
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 .market-update-row {
   background: var(--row-bg);
@@ -599,9 +681,9 @@ th {
   cursor: pointer;
   display: grid;
   font-size: 11px;
-  gap: 4px;
+  gap: 3px;
   height: auto;
-  padding: 6px;
+  padding: 5px 6px;
   text-align: left;
   width: 100%;
 }
@@ -686,7 +768,7 @@ th {
   border-radius: 6px;
   cursor: crosshair;
   display: block;
-  height: 238px;
+  height: 196px;
   touch-action: none;
   width: 100%;
 }
@@ -883,21 +965,21 @@ th {
 }
 .everything-pane {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
 }
 .everything-else-1 {
   display: grid;
-  gap: 12px;
-  grid-template-columns: minmax(260px, 1fr) minmax(380px, 2fr);
+  gap: 8px;
+  grid-template-columns: minmax(220px, 0.85fr) minmax(360px, 2.15fr);
   min-height: 0;
   min-width: 0;
 }
 .everything-else-2 {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   grid-template-rows: auto minmax(0, 1fr);
   min-height: 0;
   min-width: 0;
@@ -926,16 +1008,19 @@ th {
 .section-heading {
   align-items: center;
   display: inline-flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-wrap: nowrap;
+  gap: 6px;
   min-width: 0;
+  overflow: hidden;
 }
 .section-meta {
   color: var(--muted);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pill {
   border: 1px solid var(--line);
@@ -945,16 +1030,28 @@ th {
   font-size: 11px;
 }
 .page-footer {
+  background: var(--panel);
+  border-top: 1px solid var(--line);
   color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   flex: 0 0 auto;
-  font-size: 12px;
-  padding: 0 24px 18px;
-  text-align: center;
+  font-size: 11px;
+  padding: 4px 12px;
+}
+.keyboard-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .run-range {
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  margin-top: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 pre {
   margin: 0;
@@ -980,7 +1077,7 @@ pre {
 </head>
 <body>
 <header>
-  <div>
+  <div class="header-left">
     <div class="status frame-meta"><span class="frame-timestamp" id="frame-title"></span><span class="pill" id="frame-kind"></span></div>
     <div class="book-controls global-book-controls">
       <label class="toggle"><input id="hide-empty-levels" type="checkbox" checked>Compact view</label>
@@ -988,19 +1085,19 @@ pre {
   </div>
   <div class="header-actions">
     <div class="packet-navigator" aria-label="Packet navigation">
-      <div class="toolbar">
-        <div class="nav-stack">
-          <button class="packet-jump" id="prev-eop" title="Previous packet">&laquo;</button>
-          <button class="update-step" id="prev-update" title="Previous MarketUpdate in packet">&uarr;</button>
-        </div>
-        <span class="status progress" id="position"></span>
-        <div class="nav-stack">
-          <button class="packet-jump" id="next-eop" title="Next packet">&raquo;</button>
-          <button class="update-step" id="next-update" title="Next MarketUpdate in packet">&darr;</button>
-        </div>
+      <div class="nav-group">
+        <button class="nav-btn packet-jump" id="prev-eop" title="Previous packet (&larr;)">&#8249;</button>
+        <span class="status nav-readout progress" id="position"></span>
+        <button class="nav-btn packet-jump" id="next-eop" title="Next packet (&rarr;)">&#8250;</button>
+      </div>
+      <div class="nav-divider" aria-hidden="true"></div>
+      <div class="nav-group nav-group-update">
+        <button class="nav-btn update-step" id="prev-update" title="Previous MarketUpdate in packet (&uarr;)">&uarr;</button>
+        <span class="status nav-readout nav-update-readout" id="update-position"></span>
+        <button class="nav-btn update-step" id="next-update" title="Next MarketUpdate in packet (&darr;)">&darr;</button>
       </div>
     </div>
-    <label class="theme-toggle" title="Toggle dark mode"><input id="dark-mode-toggle" type="checkbox" aria-label="Toggle dark mode"><span class="moon-icon" aria-hidden="true"></span></label>
+    <label class="theme-toggle" title="Toggle dark mode"><input id="dark-mode-toggle" type="checkbox" checked aria-label="Toggle dark mode"><span class="moon-icon" aria-hidden="true"></span></label>
   </div>
 </header>
 <main>
@@ -1059,10 +1156,10 @@ let timelineSvgWidths = new Map();
 let timelineSvgWidth = 720;
 const TIMELINE_WIDTH_FALLBACK = 720;
 const TIMELINE_MIN_WIDTH = 320;
-const TIMELINE_HEIGHT = 238;
-const TIMELINE_PAD = { left: 8, right: 8, top: 10, bottom: 44 };
-const TIMELINE_OVERVIEW_TOP = 202;
-const TIMELINE_OVERVIEW_HEIGHT = 28;
+const TIMELINE_HEIGHT = 196;
+const TIMELINE_PAD = { left: 8, right: 8, top: 8, bottom: 42 };
+const TIMELINE_OVERVIEW_TOP = 162;
+const TIMELINE_OVERVIEW_HEIGHT = 26;
 const TIMELINE_OVERVIEW_HANDLE_WIDTH = 8;
 const TIMELINE_DRAG_THRESHOLD_PX = 3;
 const TIMELINE_MIN_SPAN = 8;
@@ -1087,10 +1184,10 @@ let syncingBookScroll = false;
 const PRICE_SCALE = 100000000;
 const DENSE_LEVEL_LIMIT = 50;
 const ALIGNED_BOOK_MIDPOINT_TOLERANCE = 0.05;
-const BOOK_HEADER_HEIGHT_PX = 28;
-const BOOK_LEVEL_HEIGHT_PX = 24;
+const BOOK_HEADER_HEIGHT_PX = 24;
+const BOOK_LEVEL_HEIGHT_PX = 20;
 const REFERENCE_BOOK_VISIBLE_ROWS = 16;
-const TRADED_BOOK_VISIBLE_ROW_MULTIPLIER = 1.25;
+const TRADED_BOOK_VISIBLE_ROW_MULTIPLIER = 2;
 
 function priceInt(price) {
   return Number.isFinite(price) ? Math.round(price * PRICE_SCALE) : null;
@@ -1188,10 +1285,24 @@ function updateStatsFromBook(statsByInstrument, book) {
   }
 }
 
+function maxDisplayQuantityDecimals(values) {
+  let maxAbs = 0;
+  for (const value of values) {
+    if (Number.isFinite(value)) maxAbs = Math.max(maxAbs, Math.abs(value));
+  }
+  if (maxAbs >= 100000) return 0;
+  if (maxAbs >= 100) return 2;
+  if (maxAbs >= 1) return 3;
+  if (maxAbs >= 0.01) return 5;
+  return 6;
+}
+
 function finalizeBookStats(stats) {
   for (const value of stats.priceValues) {
     stats.priceWidthCh = Math.max(stats.priceWidthCh, formatBookNumber(value, stats.priceDecimals).length);
   }
+  stats.rawQuantityDecimals = stats.quantityDecimals;
+  stats.quantityDecimals = Math.min(stats.quantityDecimals, maxDisplayQuantityDecimals(stats.quantityValues));
   for (const value of stats.quantityValues) {
     const parts = bookQuantityParts(value, stats.quantityDecimals);
     stats.quantityIntegerWidthCh = Math.max(stats.quantityIntegerWidthCh, parts.integer.length);
@@ -1202,7 +1313,7 @@ function finalizeBookStats(stats) {
   stats.quantityWidthCh = Math.max(stats.quantityWidthCh, quantityNumberWidthCh);
   stats.quantityWidthCh = Math.max(stats.quantityWidthCh, "Qty".length);
   stats.priceWidthCh = Math.max(stats.priceWidthCh, "Price".length);
-  stats.panelWidthCh = stats.quantityWidthCh + stats.priceWidthCh + 4;
+  stats.panelWidthCh = stats.quantityWidthCh + stats.priceWidthCh + 2;
   delete stats.priceValues;
   delete stats.quantityValues;
   return stats;
@@ -1226,8 +1337,8 @@ function bookMeta(book) {
 }
 
 function bookPanelStyle(meta, hasOrderColumn = false) {
-  const orderWidthCh = hasOrderColumn ? Math.max(10, "Orders".length) : 0;
-  const panelWidthCh = meta.panelWidthCh + (hasOrderColumn ? orderWidthCh + 2 : 0);
+  const orderWidthCh = hasOrderColumn ? Math.max(14, "Orders".length) : 0;
+  const panelWidthCh = meta.panelWidthCh + (hasOrderColumn ? orderWidthCh + 1 : 0);
   return [
     `--book-qty-width:${meta.quantityWidthCh}ch`,
     `--book-qty-int-width:${meta.quantityIntegerWidthCh}ch`,
@@ -1244,11 +1355,16 @@ function quantityCell(value, cls, meta) {
 }
 
 function quantityCellWithTitle(value, cls, meta, title = "") {
-  const titleAttr = title ? ` title="${title}"` : "";
   if (value === undefined || value === null || !Number.isFinite(value)) {
+    const titleAttr = title ? ` title="${title}"` : "";
     return `<td class="${cls} quantity"${titleAttr}></td>`;
   }
   const parts = bookQuantityParts(value, meta.quantityDecimals);
+  const shown = parts.hasDecimal ? `${parts.integer}.${parts.fraction}` : parts.integer;
+  const rawDecimals = meta.rawQuantityDecimals ?? meta.quantityDecimals;
+  const exact = rawDecimals > meta.quantityDecimals ? formatBookQuantity(value, rawDecimals) : shown;
+  const effectiveTitle = title || (exact !== shown ? exact : "");
+  const titleAttr = effectiveTitle ? ` title="${effectiveTitle}"` : "";
   const dotClass = parts.hasDecimal ? "quantity-dot" : "quantity-dot empty";
   return `<td class="${cls} quantity"${titleAttr}><span class="quantity-value"><span class="quantity-int">${parts.integer}</span><span class="${dotClass}">.</span><span class="quantity-frac">${parts.fraction}</span></span></td>`;
 }
@@ -1262,7 +1378,8 @@ function hasDisplayQuantity(value) {
 }
 
 function bothSidesTitle(price, bidQuantity, askQuantity, meta) {
-  return `Bid and ask both have quantity at ${formatBookNumber(price, meta.priceDecimals)}; bid ${formatBookQuantity(bidQuantity, meta.quantityDecimals)}; ask ${formatBookQuantity(askQuantity, meta.quantityDecimals)}`;
+  const rawDecimals = meta.rawQuantityDecimals ?? meta.quantityDecimals;
+  return `Bid and ask both have quantity at ${formatBookNumber(price, meta.priceDecimals)}; bid ${formatBookQuantity(bidQuantity, rawDecimals)}; ask ${formatBookQuantity(askQuantity, rawDecimals)}`;
 }
 
 function bookQuantityCell(bidQuantity, askQuantity, meta, impliedSide) {
@@ -1585,7 +1702,7 @@ function viewerInstrumentDepth(instrument) {
 function bookVisibleRows(book) {
   const emittedDepth = viewerInstrumentDepth(book.instrument);
   if (!tracedTradedInstrumentSet().has(book.instrument || "")) {
-    return REFERENCE_BOOK_VISIBLE_ROWS;
+    return emittedDepth > 0 ? Math.min(REFERENCE_BOOK_VISIBLE_ROWS, emittedDepth * 2) : REFERENCE_BOOK_VISIBLE_ROWS;
   }
   return Math.min(38, Math.max(10, Math.ceil((emittedDepth || 8) * TRADED_BOOK_VISIBLE_ROW_MULTIPLIER)));
 }
@@ -1950,7 +2067,7 @@ function applyTheme(theme) {
 }
 
 function setupThemeToggle() {
-  applyTheme("light");
+  applyTheme("dark");
   const toggle = $("dark-mode-toggle");
   if (!toggle) return;
   toggle.onchange = event => {
@@ -2028,7 +2145,9 @@ async function ensurePacketLoadedForFrameIndex(frameIndex) {
 function renderLoadingFrame(frame) {
   const packetOrdinal = packetPosition(frame);
   $("range").textContent = `${viewerInstruments().join(", ")} | ${trace.start} -> ${trace.end}`;
-  $("position").innerHTML = `<span>packet ${packetOrdinal} of ${lastPacketPosition()}</span><span>loading packet data</span>`;
+  $("position").innerHTML = `<span class="nav-label">Packet</span><span class="nav-count">${packetOrdinal} / ${lastPacketPosition()}</span><span class="nav-loading">loading packet data</span>`;
+  const updatePos = $("update-position");
+  if (updatePos) updatePos.innerHTML = `<span class="nav-label">Upd</span><span class="nav-count">&hellip;</span>`;
   $("frame-title").textContent = frameTimestamp(frame);
   $("frame-kind").textContent = "loading";
 }
@@ -3769,7 +3888,10 @@ function renderMarketUpdatesTimestamp(frame, updates) {
   const target = $("market-updates-timestamp");
   if (!target) return;
   const timestampFrame = updates.length ? updates[0].frame : frame;
-  target.textContent = frameTimestamp(timestampFrame);
+  const iso = timestampFrame?.timestamp || "";
+  const timeOnly = iso.includes("T") ? iso.split("T")[1] : frameTimestamp(timestampFrame);
+  target.textContent = timeOnly;
+  target.title = frameTimestamp(timestampFrame);
 }
 
 function syncSelectedMarketUpdate() {
@@ -3830,7 +3952,9 @@ function render() {
   const frame = trace.frames[index];
   const packetOrdinal = packetPosition(frame);
   $("range").textContent = `${viewerInstruments().join(", ")} | ${trace.start} -> ${trace.end}`;
-  $("position").innerHTML = `<span>packet ${packetOrdinal} of ${lastPacketPosition()}</span><span>update ${updatePosition(frame)} of ${frame.packet_update_count}</span>`;
+  $("position").innerHTML = `<span class="nav-label">Packet</span><span class="nav-count">${packetOrdinal} / ${lastPacketPosition()}</span>`;
+  const updatePos = $("update-position");
+  if (updatePos) updatePos.innerHTML = `<span class="nav-label">Upd</span><span class="nav-count">${updatePosition(frame)} / ${frame.packet_update_count}</span>`;
   $("frame-title").textContent = frameTimestamp(frame);
   $("frame-kind").textContent = frame.kind.replaceAll("_", " ");
   updateUrl(frame);

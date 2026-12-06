@@ -5,10 +5,10 @@ let syncingBookScroll = false;
 const PRICE_SCALE = 100000000;
 const DENSE_LEVEL_LIMIT = 50;
 const ALIGNED_BOOK_MIDPOINT_TOLERANCE = 0.05;
-const BOOK_HEADER_HEIGHT_PX = 28;
-const BOOK_LEVEL_HEIGHT_PX = 24;
+const BOOK_HEADER_HEIGHT_PX = 24;
+const BOOK_LEVEL_HEIGHT_PX = 20;
 const REFERENCE_BOOK_VISIBLE_ROWS = 16;
-const TRADED_BOOK_VISIBLE_ROW_MULTIPLIER = 1.25;
+const TRADED_BOOK_VISIBLE_ROW_MULTIPLIER = 2;
 
 function priceInt(price) {
   return Number.isFinite(price) ? Math.round(price * PRICE_SCALE) : null;
@@ -106,10 +106,24 @@ function updateStatsFromBook(statsByInstrument, book) {
   }
 }
 
+function maxDisplayQuantityDecimals(values) {
+  let maxAbs = 0;
+  for (const value of values) {
+    if (Number.isFinite(value)) maxAbs = Math.max(maxAbs, Math.abs(value));
+  }
+  if (maxAbs >= 100000) return 0;
+  if (maxAbs >= 100) return 2;
+  if (maxAbs >= 1) return 3;
+  if (maxAbs >= 0.01) return 5;
+  return 6;
+}
+
 function finalizeBookStats(stats) {
   for (const value of stats.priceValues) {
     stats.priceWidthCh = Math.max(stats.priceWidthCh, formatBookNumber(value, stats.priceDecimals).length);
   }
+  stats.rawQuantityDecimals = stats.quantityDecimals;
+  stats.quantityDecimals = Math.min(stats.quantityDecimals, maxDisplayQuantityDecimals(stats.quantityValues));
   for (const value of stats.quantityValues) {
     const parts = bookQuantityParts(value, stats.quantityDecimals);
     stats.quantityIntegerWidthCh = Math.max(stats.quantityIntegerWidthCh, parts.integer.length);
@@ -120,7 +134,7 @@ function finalizeBookStats(stats) {
   stats.quantityWidthCh = Math.max(stats.quantityWidthCh, quantityNumberWidthCh);
   stats.quantityWidthCh = Math.max(stats.quantityWidthCh, "Qty".length);
   stats.priceWidthCh = Math.max(stats.priceWidthCh, "Price".length);
-  stats.panelWidthCh = stats.quantityWidthCh + stats.priceWidthCh + 4;
+  stats.panelWidthCh = stats.quantityWidthCh + stats.priceWidthCh + 2;
   delete stats.priceValues;
   delete stats.quantityValues;
   return stats;
@@ -144,8 +158,8 @@ function bookMeta(book) {
 }
 
 function bookPanelStyle(meta, hasOrderColumn = false) {
-  const orderWidthCh = hasOrderColumn ? Math.max(10, "Orders".length) : 0;
-  const panelWidthCh = meta.panelWidthCh + (hasOrderColumn ? orderWidthCh + 2 : 0);
+  const orderWidthCh = hasOrderColumn ? Math.max(14, "Orders".length) : 0;
+  const panelWidthCh = meta.panelWidthCh + (hasOrderColumn ? orderWidthCh + 1 : 0);
   return [
     `--book-qty-width:${meta.quantityWidthCh}ch`,
     `--book-qty-int-width:${meta.quantityIntegerWidthCh}ch`,
@@ -162,11 +176,16 @@ function quantityCell(value, cls, meta) {
 }
 
 function quantityCellWithTitle(value, cls, meta, title = "") {
-  const titleAttr = title ? ` title="${title}"` : "";
   if (value === undefined || value === null || !Number.isFinite(value)) {
+    const titleAttr = title ? ` title="${title}"` : "";
     return `<td class="${cls} quantity"${titleAttr}></td>`;
   }
   const parts = bookQuantityParts(value, meta.quantityDecimals);
+  const shown = parts.hasDecimal ? `${parts.integer}.${parts.fraction}` : parts.integer;
+  const rawDecimals = meta.rawQuantityDecimals ?? meta.quantityDecimals;
+  const exact = rawDecimals > meta.quantityDecimals ? formatBookQuantity(value, rawDecimals) : shown;
+  const effectiveTitle = title || (exact !== shown ? exact : "");
+  const titleAttr = effectiveTitle ? ` title="${effectiveTitle}"` : "";
   const dotClass = parts.hasDecimal ? "quantity-dot" : "quantity-dot empty";
   return `<td class="${cls} quantity"${titleAttr}><span class="quantity-value"><span class="quantity-int">${parts.integer}</span><span class="${dotClass}">.</span><span class="quantity-frac">${parts.fraction}</span></span></td>`;
 }
@@ -180,7 +199,8 @@ function hasDisplayQuantity(value) {
 }
 
 function bothSidesTitle(price, bidQuantity, askQuantity, meta) {
-  return `Bid and ask both have quantity at ${formatBookNumber(price, meta.priceDecimals)}; bid ${formatBookQuantity(bidQuantity, meta.quantityDecimals)}; ask ${formatBookQuantity(askQuantity, meta.quantityDecimals)}`;
+  const rawDecimals = meta.rawQuantityDecimals ?? meta.quantityDecimals;
+  return `Bid and ask both have quantity at ${formatBookNumber(price, meta.priceDecimals)}; bid ${formatBookQuantity(bidQuantity, rawDecimals)}; ask ${formatBookQuantity(askQuantity, rawDecimals)}`;
 }
 
 function bookQuantityCell(bidQuantity, askQuantity, meta, impliedSide) {
@@ -503,7 +523,7 @@ function viewerInstrumentDepth(instrument) {
 function bookVisibleRows(book) {
   const emittedDepth = viewerInstrumentDepth(book.instrument);
   if (!tracedTradedInstrumentSet().has(book.instrument || "")) {
-    return REFERENCE_BOOK_VISIBLE_ROWS;
+    return emittedDepth > 0 ? Math.min(REFERENCE_BOOK_VISIBLE_ROWS, emittedDepth * 2) : REFERENCE_BOOK_VISIBLE_ROWS;
   }
   return Math.min(38, Math.max(10, Math.ceil((emittedDepth || 8) * TRADED_BOOK_VISIBLE_ROW_MULTIPLIER)));
 }

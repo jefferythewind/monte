@@ -668,11 +668,12 @@ class SignalViewerTests(unittest.TestCase):
 
         self.assertIn("--book-qty-int-width:5ch", result["style"])
         self.assertIn("--book-qty-dot-width:1ch", result["style"])
-        self.assertIn("--book-qty-frac-width:6ch", result["style"])
+        self.assertIn("--book-qty-frac-width:2ch", result["style"])
         self.assertIn('<span class="quantity-int">26666</span>', result["whole"])
         self.assertIn('<span class="quantity-dot empty">.</span>', result["whole"])
         self.assertIn('<span class="quantity-int">1276</span>', result["decimal"])
-        self.assertIn('<span class="quantity-frac">216036</span>', result["decimal"])
+        self.assertIn('<span class="quantity-frac">22</span>', result["decimal"])
+        self.assertIn('title="1276.216036"', result["decimal"])
 
     def test_simulation_event_metadata_shows_order_details_without_actor_id(self) -> None:
         result = _run_viewer_js(
@@ -1189,14 +1190,14 @@ class SignalViewerTests(unittest.TestCase):
             result["reference"],
             ["BINANCE.MONUSDTP", "BYBIT.MONUSDT", "COINBASE.MONUSD"],
         )
-        self.assertEqual(result["tradedRows"], 25)
+        self.assertEqual(result["tradedRows"], 38)
         self.assertEqual(result["referenceRows"], 16)
         self.assertIn('data-book-group="traded"', result["tradedHtml"])
         self.assertIn('data-book-group="reference"', result["referenceHtml"])
-        self.assertIn("--book-visible-levels:25", result["tradedHtml"])
+        self.assertIn("--book-visible-levels:38", result["tradedHtml"])
         self.assertIn("--book-visible-levels:16", result["referenceHtml"])
-        self.assertIn("--book-viewport-height:628px", result["tradedHtml"])
-        self.assertIn("--book-viewport-height:412px", result["referenceHtml"])
+        self.assertIn("--book-viewport-height:784px", result["tradedHtml"])
+        self.assertIn("--book-viewport-height:344px", result["referenceHtml"])
         self.assertIn("--reference-book-row-count:2", result["referenceHtml"])
         self.assertNotIn("--reference-book-column-width", result["referenceHtml"])
         self.assertNotIn("book-group-title", result["tradedHtml"])
