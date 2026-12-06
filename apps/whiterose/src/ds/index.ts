@@ -4,4 +4,5 @@
 export { cx } from "./cx.ts";
 export { Icon, type IconName } from "./Icon.tsx";
 export { Button, IconButton } from "./Button.tsx";
+export { Card, CardHeader, CardBody } from "./Card.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
