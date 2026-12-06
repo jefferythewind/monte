@@ -1,29 +1,26 @@
 # Execution And Simulator Semantics
 
-- **Simulation runs the Strategy unchanged.** Signals, Actors, and the order
-  manager take the same path as live; the exchange simulator answers in the
-  same order-event shape a live venue does.
-- **The simulator runs on replay time, not the wall clock.** A request becomes
-  visible after its latency (`submit_latency_to_md_ms`,
-  `cancel_latency_to_md_ms`, `modify_latency_to_md_ms`, all `0` by default),
-  and a fill is stamped from the market data that caused it.
-- **On Hyperliquid, Binance perps, Bybit, and OKX, the simulator can match
-  on venue time instead** (`clock: "venue"`): the venue's own time on each
-  update, so a request's latency is to the venue stamping it, not to market
-  data showing it. See [Venue Time](#venue-time).
-- **Fills come only from recorded market data:** a trade through a simulated
-  price, or a trade at its price once the queue ahead is gone. On a level
-  venue the queue ahead is an estimate.
-- **Rejects count as they do live.** A post-only order that would cross is
-  rejected and feeds the submit-reject policy, so it can block a side or stop
-  the Strategy mid-replay.
-- **Each simulated instrument cancels like its live venue:** a Kuru, KURU2,
-  or Perpl order waits for its ack before it can be canceled.
-- **Simulated fills pay the instrument's fees** (its venue's lowest-volume
-  tier unless `fees_bps` overrides it), and gas only where `gas` lists the
-  instrument.
-- **Batch cases share replay and Signals** but each has its own simulator, so
-  cases never take each other's liquidity.
+Strategy simulation runs your Strategy unchanged — the same Signals, Actors,
+and `OrderManager` as live trading — while the Rust exchange simulator stands
+in for the venue, replaying recorded market data and answering with the same
+`OrderEvent`s.
+
+- **Replay timeline, not wall clock:** requests become visible after their
+  configured latency (`submit_latency_to_md_ms`, `cancel_latency_to_md_ms`,
+  `modify_latency_to_md_ms`), and fills are stamped from the market data that
+  caused them (see [Venue Time](#venue-time) for venues that can match on
+  venue time instead of receive time).
+- **Fills come only from recorded market data:** passive orders fill from
+  recorded trades once their queue ahead clears; crossing orders fill against
+  visible liquidity.
+- **Venue rules and rejects match live:** pre-ack cancels, native modifies,
+  post-only rejects, and submit-reject escalation follow the same venue
+  capability table as live trading.
+- **Fees and gas:** simulated fills charge each venue's default fee tier
+  (override with `fees_bps`), and gas only where `gas` lists the instrument.
+- **Isolated batch cases:** `StrategySimulationBatch` replays data and Signals
+  once, while each case gets its own simulator so cases never take each other's
+  liquidity.
 
 Queue and fill rules: [Simulator Fill Model](simulator-fill-model/README.md).
 Order IDs, states, and modifies: [Order Management](order-management.md).

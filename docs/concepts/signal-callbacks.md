@@ -23,13 +23,13 @@ Step by step:
 ## Contents
 
 - [The Callback Model](#the-callback-model)
+- [Dirty Flags](#dirty-flags)
 - [Choosing The Right Callback](#choosing-the-right-callback)
 - [Market-Data Callbacks](#market-data-callbacks)
 - [Dependency Callbacks](#dependency-callbacks)
 - [Packet-Tail Callbacks](#packet-tail-callbacks)
 - [Time-Clock Callbacks](#time-clock-callbacks)
 - [Event Time](#event-time)
-- [Dirty Flags](#dirty-flags)
 - [Where Consumers Fit](#where-consumers-fit)
 
 ## The Callback Model
@@ -54,6 +54,23 @@ Step by step:
   snapshot.
 - **Downstream Signals are scheduled only if the flags say something
   changed;** see [Dirty Flags](#dirty-flags).
+
+## Dirty Flags
+
+The most common bug in a new Signal is returning the wrong `SignalUpdate`.
+
+| Return | When |
+| --- | --- |
+| `value_dirty = true` | Downstream Signals should react to this callback as a value event. |
+| `validity_changed = true` | `is_valid` changed. |
+| Both | Both changed. |
+| `SignalUpdate::none()` | Only when downstream Signals should not run. |
+
+- **Continuous Signals:** `value_dirty` usually means the stored value
+  actually changed.
+- **Impulse or event Signals:** `value_dirty` may be true even when the number
+  repeats. Two consecutive buy trades both emit `+1`, and trade-driven
+  dependents must see the second one.
 
 ## Choosing The Right Callback
 
@@ -195,23 +212,6 @@ no samplers.
 - **Right:** keep the `now_ns` of the last update and compute from
   `ctx.now_ns() - last_ns`, for example decaying by `exp(-elapsed / tau)`. An
   extra callback with no other change then leaves the value unchanged.
-
-## Dirty Flags
-
-The most common bug in a new Signal is returning the wrong `SignalUpdate`.
-
-| Return | When |
-| --- | --- |
-| `value_dirty = true` | Downstream Signals should react to this callback as a value event. |
-| `validity_changed = true` | `is_valid` changed. |
-| Both | Both changed. |
-| `SignalUpdate::none()` | Only when downstream Signals should not run. |
-
-- **Continuous Signals:** `value_dirty` usually means the stored value
-  actually changed.
-- **Impulse or event Signals:** `value_dirty` may be true even when the number
-  repeats. Two consecutive buy trades both emit `+1`, and trade-driven
-  dependents must see the second one.
 
 ## Where Consumers Fit
 

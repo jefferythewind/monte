@@ -34,11 +34,11 @@ works: [Prod Strategy Architecture](../architecture/prod-strategy-architecture.m
 - [Live Mode](#live-mode)
   - [Strategy Directory](#strategy-directory)
   - [Secrets](#secrets)
-  - [One Wallet Per Strategy](#one-wallet-per-strategy)
-  - [Several Venues](#several-venues)
   - [Check Before Trading](#check-before-trading)
   - [Orders Resting At Startup](#orders-resting-at-startup)
   - [Position At Startup](#position-at-startup)
+  - [One Wallet Per Strategy](#one-wallet-per-strategy)
+  - [Several Venues](#several-venues)
 - [Proposed Blocks](#proposed-blocks)
 - [Venues](#venues)
 - [Busy Polling And CPU Pinning](#busy-polling-and-cpu-pinning)
@@ -181,79 +181,6 @@ the same on every venue:
   of `STRATEGY_PRIVATE_KEY`; see [Several Venues](#several-venues) for which
   venues may share a key.
 
-### One Wallet Per Strategy
-
-- Every strategy trades with its own wallet; `STRATEGY_PRIVATE_KEY` has no
-  fallback to a shared key.
-- Why: two strategies on one wallet race for nonces and net their positions
-  into one balance, so neither knows what it holds.
-- Live startup takes an exclusive lock on the signer address under
-  `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`). A
-  second strategy with the same key, or a startup check run while that
-  wallet's strategy is live, refuses to start and names the holder.
-- KURU2 trades an AccountCore account that keys other than the signer can be
-  granted, so it also locks the account. Through Kuru Relay, a strategy's key
-  and its funds are separate; see [Kuru2 Live](../venues/order-entry/kuru2.md).
-- A strategy trading several venues has one wallet per venue; see
-  [Several Venues](#several-venues).
-
-### Several Venues
-
-One strategy can trade several venues, one per instrument its actors trade,
-for example a KURU2 Quoter and a Perpl Quoter sharing a
-[global position projector](../concepts/actors/global-position.md).
-`runtime.json` lists them under `venues` instead of `venue`:
-
-```json
-{
-  "strategy_id": "Strategy:kuru2_perpl_btc",
-  "venues": [
-    {"type": "Kuru2", "instrument": "KURU2.CBBTCUSDC", "tick_size": 0.1,
-     "market_address": "0x...", "account_id": 12,
-     "target_base_quantity": 0.002},
-    {"type": "Perpl", "instrument": "PERPL.BTCAUSDP", "tick_size": 0.1,
-     "leverage": 10}
-  ]
-}
-```
-
-KURU2 goes through Relay here, so both venues sign with
-`STRATEGY_PRIVATE_KEY`: the key is the KURU2 account's trading key and owns
-the Perpl account.
-
-- **Venues share a key only where their nonces cannot collide.** A venue
-  that sends its own transactions (Perpl, Crystal, KURU2 `direct`) numbers
-  them from the key's account nonce, so two such venues on one key would take
-  each other's nonces, which stops Perpl. KURU2 through Relay only signs
-  intents, on their own nonce, and never moves the account nonce, so it may
-  share a key with one of them; two Relay venues on one key would interleave
-  intent nonces. HelloTrade, Hyperliquid, and Lighter share their key with
-  nothing.
-  Validation applies this to `private_key_env` names (unset is
-  `STRATEGY_PRIVATE_KEY`), and startup applies it to the keys they hold
-  before any venue claims a wallet. Put every key in the strategy's one
-  `secrets.env`.
-- **Startup goes venue by venue, in list order:** each runs its own checks,
-  claims its wallet, cancels what its account rests, and reads its starting
-  position before the next starts. The strategy is built from all the
-  positions, so a failure partway leaves no orders resting.
-- **Every actor's instrument is exactly one venue's,** and every venue is
-  traded. Each actor is checked against its own venue's rules (post-only on
-  Crystal and Perpl, `modify` support).
-- **The strategy is one unit of risk.** A fatal error on either venue, an
-  invalid feed, the reject policies, and the drawdown limits stop or pause
-  every venue, since they share a position.
-- **Shutdown drains every venue it can.** Each venue's cancels go out as their
-  own batch. A venue that has already failed is set aside rather than holding
-  up the others; the shutdown then fails, naming it
-  (`failed_venues=[perpl(...)]`), and its orders stay resting until the next
-  start cancels them. Graceful shutdown waits as long as the slowest venue's
-  grace.
-- **Status carries every wallet** (`wallets`, in list order, each with its
-  instrument); `wallet` stays the first venue's for older viewers.
-- `--live --max-messages 0` runs every venue's startup, including its startup
-  cancels.
-
 ### Check Before Trading
 
 1. Offline: builds the strategy, without secrets, network, or output files.
@@ -358,6 +285,79 @@ counts it as the starting position.
     on the current balances, set it to the account's base balance.
   - The balance counts funds reserved by resting orders (KURU2) or locked in
     them (Crystal deposits); after the startup cancels there are none.
+
+### One Wallet Per Strategy
+
+- Every strategy trades with its own wallet; `STRATEGY_PRIVATE_KEY` has no
+  fallback to a shared key.
+- Why: two strategies on one wallet race for nonces and net their positions
+  into one balance, so neither knows what it holds.
+- Live startup takes an exclusive lock on the signer address under
+  `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`). A
+  second strategy with the same key, or a startup check run while that
+  wallet's strategy is live, refuses to start and names the holder.
+- KURU2 trades an AccountCore account that keys other than the signer can be
+  granted, so it also locks the account. Through Kuru Relay, a strategy's key
+  and its funds are separate; see [Kuru2 Live](../venues/order-entry/kuru2.md).
+- A strategy trading several venues has one wallet per venue; see
+  [Several Venues](#several-venues).
+
+### Several Venues
+
+One strategy can trade several venues, one per instrument its actors trade,
+for example a KURU2 Quoter and a Perpl Quoter sharing a
+[global position projector](../concepts/actors/global-position.md).
+`runtime.json` lists them under `venues` instead of `venue`:
+
+```json
+{
+  "strategy_id": "Strategy:kuru2_perpl_btc",
+  "venues": [
+    {"type": "Kuru2", "instrument": "KURU2.CBBTCUSDC", "tick_size": 0.1,
+     "market_address": "0x...", "account_id": 12,
+     "target_base_quantity": 0.002},
+    {"type": "Perpl", "instrument": "PERPL.BTCAUSDP", "tick_size": 0.1,
+     "leverage": 10}
+  ]
+}
+```
+
+KURU2 goes through Relay here, so both venues sign with
+`STRATEGY_PRIVATE_KEY`: the key is the KURU2 account's trading key and owns
+the Perpl account.
+
+- **Venues share a key only where their nonces cannot collide.** A venue
+  that sends its own transactions (Perpl, Crystal, KURU2 `direct`) numbers
+  them from the key's account nonce, so two such venues on one key would take
+  each other's nonces, which stops Perpl. KURU2 through Relay only signs
+  intents, on their own nonce, and never moves the account nonce, so it may
+  share a key with one of them; two Relay venues on one key would interleave
+  intent nonces. HelloTrade, Hyperliquid, and Lighter share their key with
+  nothing.
+  Validation applies this to `private_key_env` names (unset is
+  `STRATEGY_PRIVATE_KEY`), and startup applies it to the keys they hold
+  before any venue claims a wallet. Put every key in the strategy's one
+  `secrets.env`.
+- **Startup goes venue by venue, in list order:** each runs its own checks,
+  claims its wallet, cancels what its account rests, and reads its starting
+  position before the next starts. The strategy is built from all the
+  positions, so a failure partway leaves no orders resting.
+- **Every actor's instrument is exactly one venue's,** and every venue is
+  traded. Each actor is checked against its own venue's rules (post-only on
+  Crystal and Perpl, `modify` support).
+- **The strategy is one unit of risk.** A fatal error on either venue, an
+  invalid feed, the reject policies, and the drawdown limits stop or pause
+  every venue, since they share a position.
+- **Shutdown drains every venue it can.** Each venue's cancels go out as their
+  own batch. A venue that has already failed is set aside rather than holding
+  up the others; the shutdown then fails, naming it
+  (`failed_venues=[perpl(...)]`), and its orders stay resting until the next
+  start cancels them. Graceful shutdown waits as long as the slowest venue's
+  grace.
+- **Status carries every wallet** (`wallets`, in list order, each with its
+  instrument); `wallet` stays the first venue's for older viewers.
+- `--live --max-messages 0` runs every venue's startup, including its startup
+  cancels.
 - The read is the one the dashboard's wallet balances use (HelloTrade's
   `account_summary`, Hyperliquid's `clearinghouseState`, Lighter's `account`,
   Perpl's
