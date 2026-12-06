@@ -103,15 +103,16 @@ Then open `http://127.0.0.1:8787/`.
     pixel-for-pixel to the ladder's price rows (`?expanded=...`).
   - **Price** (`?view=grid`): compact multi-market grid (`3 × 3` on wide
     screens) showing Best Bid (blue), Best Ask (red), Fair Value (green), and
-    dotted resting-order lifetimes + fill markers for all open instruments,
-    with market-tick Y gridlines. Grab any tile's top bar to drag-reorder.
+    dotted resting-order lifetimes, and fill arrows (blue `▲` buys, red `▼`
+    sells) for all open instruments, with market-tick Y gridlines. Grab any
+    tile's top bar to drag-reorder.
   - **Both** (`?view=both`): all open ladders with their ladder-aligned charts
     expanded.
 - **Chart controls:**
   - **Time window** (`1m`, `5m` default, `15m`, `30m`; `?window=...`):
     accumulated client-side from `/events` snapshots with no extra wire data.
   - **Orders** (`?orders=0` when off): toggles dotted resting-order lifetime
-    lines and gold fill markers on charts.
+    lines on charts (fill arrows stay visible).
   - **Sort (`A–Z | Live first`):** alphabetizes open instruments, or moves
     instruments with an online non-`Stopped` strategy to the front while
     preserving relative order.

@@ -216,7 +216,7 @@ class MarketChartHistory {
   ensure(instrument) {
     let entry = this.byInstrument.get(instrument);
     if (!entry) {
-      entry = { samples: [], orders: new Map(), tickSize: null };
+      entry = { samples: [], orders: new Map(), fills: new Map(), tickSize: null };
       this.byInstrument.set(instrument, entry);
     }
     return entry;
@@ -248,15 +248,17 @@ class MarketChartHistory {
     const { canonicalInstrument, strategyTelemetryStatus, finiteOrNull } = helpers;
     const cutoff = nowMs - MAX_MARKET_HISTORY_MS;
 
-    // Gather per-instrument fair values and orders from online strategies
+    // Gather per-instrument fair values, active orders, and recently filled orders from online strategies
     const fvByInst = new Map();       // inst -> { [strategyId]: number | null }
     const activeByInst = new Map();   // inst -> Map<strategyId, Map<orderId, order>>
-    const filledByInst = new Map();   // inst -> Map<strategyId, Set<orderId>>
+    const filledByInst = new Map();   // inst -> Map<strategyId, Map<orderId, order>>
+    const stratMeta = new Map();      // strategyId -> { timestampNs }
 
     for (const strategy of strategies.values()) {
       const sId = strategy.strategy_id;
       const online = strategyTelemetryStatus(strategy).label === "Online";
       if (!online) continue;
+      stratMeta.set(sId, { timestampNs: Number(strategy.timestamp_ns) });
 
       for (const actor of strategy.actors || []) {
         const inst = canonicalInstrument(actor.instrument);
@@ -280,12 +282,13 @@ class MarketChartHistory {
 
       for (const order of strategy.recently_filled_orders || []) {
         const inst = canonicalInstrument(order.instrument);
-        if (!inst) continue;
+        const price = finiteOrNull(order.price);
+        if (!inst || price === null) continue;
         let byStrat = filledByInst.get(inst);
         if (!byStrat) { byStrat = new Map(); filledByInst.set(inst, byStrat); }
-        let set = byStrat.get(sId);
-        if (!set) { set = new Set(); byStrat.set(sId, set); }
-        set.add(order.internal_order_id);
+        let map = byStrat.get(sId);
+        if (!map) { map = new Map(); byStrat.set(sId, map); }
+        map.set(order.internal_order_id, order);
       }
     }
 
@@ -301,9 +304,10 @@ class MarketChartHistory {
         entry.samples.shift();
       }
 
-      // Update resting order lifetimes per strategy
+      // Update resting order lifetimes and fill events per strategy
       const stratIds = new Set([
         ...entry.orders.keys(),
+        ...entry.fills.keys(),
         ...(activeByInst.get(inst)?.keys() || []),
         ...(filledByInst.get(inst)?.keys() || []),
       ]);
@@ -313,13 +317,46 @@ class MarketChartHistory {
           store = { active: new Map(), history: [] };
           entry.orders.set(sId, store);
         }
+        let fillStore = entry.fills.get(sId);
+        if (!fillStore) {
+          fillStore = { seenFilledQty: new Map(), events: [] };
+          entry.fills.set(sId, fillStore);
+        }
         const liveMap = activeByInst.get(inst)?.get(sId) || new Map();
-        const filledSet = filledByInst.get(inst)?.get(sId) || new Set();
+        const filledMap = filledByInst.get(inst)?.get(sId) || new Map();
+        const stratTsNs = stratMeta.get(sId)?.timestampNs;
+
+        const recordOrderFill = (oId, order) => {
+          const filledQty = Number(order.filled_quantity ?? 0);
+          if (!Number.isFinite(filledQty) || filledQty <= 0) return;
+          const prevQty = fillStore.seenFilledQty.get(oId) || 0;
+          if (filledQty <= prevQty + 1e-12) return;
+          fillStore.seenFilledQty.set(oId, filledQty);
+          const sideNorm = String(order.side || "").toLowerCase().startsWith("b") ? "buy" : "sell";
+          const price = Number(order.price);
+          if (!Number.isFinite(price)) return;
+          const updatedNs = Number(order.updated_timestamp);
+          let fillTimeMs = nowMs;
+          if (Number.isFinite(stratTsNs) && Number.isFinite(updatedNs) && updatedNs > 0 && stratTsNs >= updatedNs) {
+            const ageMs = (stratTsNs - updatedNs) / 1e6;
+            if (ageMs >= 0 && ageMs < MAX_MARKET_HISTORY_MS) fillTimeMs = nowMs - ageMs;
+          }
+          fillStore.events.push({ t: fillTimeMs, side: sideNorm, price, qty: filledQty - prevQty, orderId: oId });
+        };
+
+        for (const [oId, order] of liveMap.entries()) recordOrderFill(oId, order);
+        for (const [oId, order] of filledMap.entries()) recordOrderFill(oId, order);
+        for (const oId of Array.from(fillStore.seenFilledQty.keys())) {
+          if (!liveMap.has(oId) && !filledMap.has(oId)) fillStore.seenFilledQty.delete(oId);
+        }
+        while (fillStore.events.length > 0 && fillStore.events[0].t < cutoff) {
+          fillStore.events.shift();
+        }
 
         for (const [oId, rec] of Array.from(store.active.entries())) {
           if (!liveMap.has(oId)) {
             rec.endMs = nowMs;
-            rec.outcome = (filledSet.has(oId) || rec.filledQty > 0) ? "filled" : "canceled";
+            rec.outcome = (filledMap.has(oId) || rec.filledQty > 0) ? "filled" : "canceled";
             store.active.delete(oId);
           }
         }
@@ -480,6 +517,7 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
   while (startIdx < samples.length && samples[startIdx].t < t0) startIdx++;
   const visStart = Math.max(0, startIdx - 1);
   const orderStore = stratId ? entry.orders.get(stratId) : null;
+  const fillStore = stratId ? entry.fills.get(stratId) : null;
 
   let yOf;
   let yMin = Infinity;
@@ -505,6 +543,13 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
         if (o.endMs != null && o.endMs < t0) continue;
         if (o.price < yMin) yMin = o.price;
         if (o.price > yMax) yMax = o.price;
+      }
+    }
+    if (fillStore) {
+      for (const f of fillStore.events) {
+        if (f.t < t0) continue;
+        if (f.price < yMin) yMin = f.price;
+        if (f.price > yMax) yMax = f.price;
       }
     }
     if (!Number.isFinite(yMin) || !Number.isFinite(yMax)) {
@@ -622,12 +667,6 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
         ctx.arc(aligned ? x2 - 4 : x2 - 2, y, 3, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-      } else if (o.outcome === "filled") {
-        ctx.globalAlpha = 1;
-        ctx.fillStyle = colors.fill;
-        ctx.beginPath();
-        ctx.arc(x2, y, compact ? 2.8 : 3.5, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
     ctx.globalAlpha = 1;
@@ -659,6 +698,35 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
   drawStep(s => s.bid, colors.bid, 1.5);
   drawStep(s => s.ask, colors.ask, 1.5);
   if (stratId) drawStep(s => s.fvs[stratId], colors.fv, 1.75);
+
+  // Strategy fills: blue up arrow for buys, red down arrow for sells
+  if (fillStore && fillStore.events.length > 0) {
+    const r = compact ? 4.5 : 5.5;
+    for (const f of fillStore.events) {
+      if (f.t < t0 || f.t > t1) continue;
+      const x = xOf(f.t);
+      const y = yOf(f.price);
+      const isBuy = f.side === "buy";
+      ctx.fillStyle = isBuy ? colors.bid : colors.ask;
+      ctx.strokeStyle = colors.panel;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      if (isBuy) {
+        // Up-pointing triangle anchored at (x, y)
+        ctx.moveTo(x, y - r);
+        ctx.lineTo(x + r * 0.85, y + r * 0.75);
+        ctx.lineTo(x - r * 0.85, y + r * 0.75);
+      } else {
+        // Down-pointing triangle anchored at (x, y)
+        ctx.moveTo(x, y + r);
+        ctx.lineTo(x + r * 0.85, y - r * 0.75);
+        ctx.lineTo(x - r * 0.85, y - r * 0.75);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
 
   if (hover && samples.length > 0) {
     const hoverT = t0 + hover.xFrac * (t1 - t0);
@@ -703,6 +771,13 @@ function drawMarketCanvas(canvas, tooltipEl, opts) {
         );
         if (activeAtT.length > 0) {
           lines.push(`Orders: ${activeAtT.map(o => `${o.side[0].toUpperCase()}@${formatPrice(o.price)}`).join(", ")}`);
+        }
+      }
+      if (fillStore && fillStore.events.length > 0) {
+        const tolMs = Math.max(1000, windowMs * 0.015);
+        const nearFills = fillStore.events.filter(f => Math.abs(f.t - hoverT) <= tolMs);
+        if (nearFills.length > 0) {
+          lines.push(`Fills: ${nearFills.map(f => `${f.side === "buy" ? "▲" : "▼"}${f.qty}@${formatPrice(f.price)}`).join(", ")}`);
         }
       }
       tooltipEl.textContent = lines.join("\n");
