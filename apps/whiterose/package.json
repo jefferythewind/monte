@@ -1,0 +1,31 @@
+{
+  "name": "whiterose",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Operator console for live strategies",
+  "scripts": {
+    "dev": "vite",
+    "mock": "node mock/backend.mjs",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "dependencies": {
+    "@web3icons/react": "^4.1.28",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6"
+  }
+}
