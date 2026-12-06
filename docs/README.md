@@ -240,3 +240,13 @@ Measurements behind past design choices:
 
 - [Handling Leading Trades](analysis/leading-trades.md): timing evidence for
   which venues apply trades to the book before the venue's book update.
+
+## Disclaimer
+
+This software is experimental and provided for research and educational purposes. It has not been audited and may contain bugs, security vulnerabilities, or errors that could result in loss of funds. Use it at your own risk, and do not use it with assets you cannot afford to lose.
+
+The software is provided “as is,” without warranty of any kind, as set out in the [LICENSE](../LICENSE). Monad Foundation and the contributors do not operate, monitor, or control any deployment of this software, and are not responsible for how it is used or for any trading outcomes, including losses.
+
+Nothing in this repository is investment, financial, trading, legal, or tax advice, or a recommendation to buy, sell, or trade any asset. Any strategies, parameters, or examples included are illustrative only and are not represented as profitable or suitable for live trading.
+
+You are solely responsible for your use of this software and for complying with all laws and regulations that apply to you, including those governing market manipulation, spoofing, wash trading, algorithmic trading, licensing or registration, and sanctions. Inclusion of any venue, protocol, or integration does not imply endorsement of, or affiliation with, that venue or protocol.
