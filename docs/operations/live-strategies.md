@@ -418,13 +418,13 @@ Off by default. Both modes take two flags that trade a core for latency:
   but not other processes off it. List the unit under
   `cpu_isolation.strategies` in the services config, which moves it to a
   slice of its own and keeps the rest of the host off the core (see
-  [CPU isolation](deployment.md#cpu-isolation)). Do not exclude the core
+  [CPU isolation](host-tuning.md#cpu-isolation)). Do not exclude the core
   from `system.slice` alone: strategy units are under `system.slice`, so
   the loop could then no longer pin to it.
 - Every strategy unit already runs at a high CPU weight (`CPUWeight=1000`,
   shared with NATS and recorders), which puts it ahead of background jobs and
   builds when the host runs short of CPU but does not keep other processes off
-  its core; see [CPU weights](deployment.md#cpu-weights).
+  its core; see [CPU weights](host-tuning.md#cpu-weights).
 - Compare with the status line's timings
   ([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)):
   the `delivery_*` fields show the wake-up, the `envelope_*` fields the

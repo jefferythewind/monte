@@ -153,7 +153,7 @@ default, 3; setting it with any other codec is a startup error.
   books, for roughly ten times the compression CPU (about 0.2 of a core
   across every recorder in the busiest window measured).
 - **Production compacts instead:** with
-  [segment compaction](../deployment.md#segment-compaction) on, recorders
+  [segment compaction](../host-tuning.md#segment-compaction) on, recorders
   write at a fast level and a separate low-priority service recompresses
   each finalized segment to the archive level, so the cost never lands on a
   recorder.
@@ -171,7 +171,7 @@ default, 3; setting it with any other codec is a startup error.
   when a segment closes, which wants more CPUs than the host has. A lower
   nice keeps each recorder's reading and publishing ahead of its own
   compression; across processes, unit `CPUWeight`s decide (see
-  [CPU weights](../deployment.md#cpu-weights)).
+  [CPU weights](../host-tuning.md#cpu-weights)).
 
 ## Busy Polling And CPU Pinning
 
@@ -179,7 +179,7 @@ Off by default. The websocket recorders (Binance, Bybit, Coinbase,
 HelloTrade, Hyperliquid, Kraken, Lighter, OKX) take two variables that trade
 a core for latency. In a generated deployment, give the recorder
 `busy_poll_cpu`, which sets both and isolates the core: see
-[CPU isolation](../deployment.md#cpu-isolation).
+[CPU isolation](../host-tuning.md#cpu-isolation).
 
 - `MARKET_DATA_BUSY_POLL=1`: the thread that reads the venue and publishes
   never sleeps. It polls the socket with no timeout, so a message is read as

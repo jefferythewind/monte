@@ -94,7 +94,7 @@ provides finality, windows, snapshots, resume, the spool, and the live stream.
   the compactor recompresses each segment to the archive zstd level, then
   forwards its event unchanged to the segment spool, so what is registered
   and uploaded is the final file. See
-  [Segment compaction](../operations/deployment.md#segment-compaction).
+  [Segment compaction](../operations/host-tuning.md#segment-compaction).
 - **The live stream**, when a NATS URL is set: normalized envelopes on Core
   NATS. See [The Live Stream](#the-live-stream).
 

@@ -93,6 +93,8 @@ export default withMermaid({
           { text: "Production Setup", link: "/operations/production-setup" },
           { text: "Host Roles", link: "/operations/host-roles" },
           { text: "Deployment", link: "/operations/deployment" },
+          { text: "Host Tuning", link: "/operations/host-tuning" },
+          { text: "Segment Pipeline & Troubleshooting", link: "/operations/segment-pipeline" },
           { text: "NATS Server", link: "/operations/nats-server" },
           { text: "Users & Permissions", link: "/operations/users-and-permissions" },
           { text: "Live Recording Setup", link: "/operations/recorder-setup/" },

@@ -8,7 +8,7 @@
   and `GOMAXPROCS=2` (cuts p90/p99 burst delivery tails 2–5×).
 - **Runs at `CPUWeight=1000`** alongside recorders and strategies so the live
   stream stays ahead of background jobs and builds; see
-  [CPU weights](deployment.md#cpu-weights).
+  [CPU weights](host-tuning.md#cpu-weights).
 - **Changing `GOMAXPROCS` or the monitoring port requires a restart** (not
   `systemctl reload`), and a restart drops every connection: recorders
   reconnect automatically, while live strategies stop (`Restart=no`) and must

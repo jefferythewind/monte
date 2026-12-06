@@ -123,8 +123,13 @@ each piece works underneath is in the internals sections below.
     fresh server to recorders, Postgres, Data Dashboard, and live trading.
   - [Host Roles](operations/host-roles.md): prod and research hosts, colos,
     which build each job runs, and how to send research to a host.
-  - [Deployment](operations/deployment.md): the services config, what a
-    minimal host needs, and the host helper.
+  - [Deployment](operations/deployment.md): how deployment works, setting up
+    and updating hosts, and adding recorded instruments.
+    - [Host Tuning](operations/host-tuning.md): CPU weights, CPU isolation /
+      busy polling, and segment compaction.
+    - [Segment Pipeline & Troubleshooting](operations/segment-pipeline.md):
+      spool ingestion, uploads, diagnostics, missing segments, and unresolved
+      markets.
     - [NATS Server](operations/nats-server.md): production's settings,
       restarting safely, and delivery latency.
   - [Users And Permissions](operations/users-and-permissions.md): the service

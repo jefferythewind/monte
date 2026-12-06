@@ -16,7 +16,7 @@
 - **Reconciliation is manual.** A replaced segment file must be fixed across
   the index and object storage by hand, and nothing alerts on drift yet.
 
-Operation and repair: [Deployment](../operations/deployment.md).
+Operation and repair: [Segment Pipeline & Troubleshooting](../operations/segment-pipeline.md).
 
 ## Contents
 

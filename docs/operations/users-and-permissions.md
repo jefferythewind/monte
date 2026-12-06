@@ -113,7 +113,7 @@ WantedBy=multi-user.target
 - Install it `0644 root:root`:
   `install -m 0644 -o root -g root <unit> /etc/systemd/system/`, then
   `systemctl daemon-reload`. The CPU-weight drop-in applies to it by name; see
-  [CPU weights](deployment.md#cpu-weights).
+  [CPU weights](host-tuning.md#cpu-weights).
 
 ## Editing A Strategy's Files
 
