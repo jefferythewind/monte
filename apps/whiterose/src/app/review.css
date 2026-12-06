@@ -1,0 +1,38 @@
+/*
+ * Layout review: the switches in the design debug panel. Each block is one
+ * option, scoped by a class on the shell, so an option that wins moves into
+ * its component's CSS and the rest is deleted.
+ */
+
+/* ---- 1. Quiet books: faint per-level bars, neutral prices ---- */
+.dz-quiet-books .ladder__row--ask .ladder__bar { background: color-mix(in oklab, var(--color-ask) 10%, transparent); }
+.dz-quiet-books .ladder__row--bid .ladder__bar { background: color-mix(in oklab, var(--color-bid) 10%, transparent); }
+.dz-quiet-books .ladder__row:not(.ladder__row--mine) .ladder__price { color: var(--color-text); }
+.dz-quiet-books .ladder__row:not(.ladder__row--mine) .ladder__size { color: var(--color-text-muted); }
+
+/* ---- 3. Compact header ---- */
+.dz-compact-header .page--strategy .ds-page-header { align-items: center; margin-bottom: var(--space-4); }
+.dz-compact-header .page--strategy .ds-page-header__eyebrow { display: none; }
+.dz-compact-header .page--strategy .ds-page-header__titles { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-5); }
+.dz-compact-header .page--strategy .ds-page-header__title { font-size: var(--text-xl); letter-spacing: -0.015em; }
+.dz-compact-header .page--strategy .ds-page-header__subtitle { font-size: var(--text-md); }
+.dz-compact-header .right-panel__title b { display: none; }
+
+/* ---- 4. Books without the outer card ---- */
+.books-flat { display: flex; flex-direction: column; gap: var(--space-3); }
+.books-flat__head { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height-sm); }
+.books-flat__head h2 { font-size: var(--text-base); font-weight: var(--weight-semibold); }
+.books-flat__head .books-flat__actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
+
+/* ---- Slim alerts ---- */
+.dz-slim-alerts .alert-slot { height: 40px; }
+.dz-slim-alerts .alert-slot__text { flex-direction: row; align-items: baseline; gap: var(--space-3); }
+.dz-slim-alerts .alert-slot__text b { flex: none; }
+.dz-slim-alerts .alert-slot__text span { flex: 1; min-width: 0; }
+
+/* ---- Strategy pager ---- */
+.pager { display: inline-flex; align-items: center; gap: 0; margin-left: var(--space-1); color: var(--color-text-muted); font-family: var(--font-label); font-size: 11px; font-weight: var(--weight-regular); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.pager__count { min-width: 3.2em; text-align: center; }
+
+/* ---- Health labels ---- */
+.pulse__label { color: var(--color-text-muted); font-weight: var(--weight-regular); }
