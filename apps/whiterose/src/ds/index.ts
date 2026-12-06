@@ -12,4 +12,5 @@ export {
   Segmented, FilterPill, Tabs, SearchField, Stepper, Switch, Meter, TextField, Notice, EmptyState,
   type Option, type TabItem,
 } from "./Controls.tsx";
+export { Popover, Select, useDismiss, type SelectOption } from "./Popover.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
