@@ -803,6 +803,34 @@ button.active {
   border-color: var(--accent);
   color: var(--accent);
 }
+.ladder-zoom-group {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ladder-zoom-btn {
+  appearance: none;
+  background: var(--button-bg);
+  border: 0;
+  border-right: 1px solid var(--line);
+  border-radius: 0;
+  color: var(--muted);
+  cursor: pointer;
+  font: 500 12px/1 var(--font-mono);
+  height: 22px;
+  min-width: 22px;
+  padding: 0 5px;
+}
+.ladder-zoom-btn:last-child { border-right: 0; }
+.ladder-zoom-btn:hover:not(:disabled) { color: var(--text); background: var(--hover); }
+.ladder-zoom-btn:disabled { opacity: 0.35; cursor: default; }
+.ladder.expanded .book-table td {
+  font-size: var(--ladder-font-size, 12px);
+  line-height: 1;
+  padding-top: 0;
+  padding-bottom: 0;
+}
 .market-strat-select {
   background: var(--button-bg);
   border: 1px solid var(--line);

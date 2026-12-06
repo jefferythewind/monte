@@ -15,6 +15,15 @@ const marketChartHistory = new window.MarketChartHistory();
 const expandedLadders = new Set(initialListParam(URL_PARAM_EXPANDED));
 const selectedMarketStrategy = new Map();
 const marketChartHover = new Map();
+// Density steps for expanded contiguous-tick ladders (index 0 = normal, higher = denser/more ticks).
+const LADDER_DENSITIES = [
+  { rowPx: 24, fontPx: 12 },
+  { rowPx: 18, fontPx: 11 },
+  { rowPx: 14, fontPx: 10 },
+  { rowPx: 11, fontPx: 9 },
+  { rowPx: 9, fontPx: 8 },
+];
+const manualLadderDensity = new Map(); // canonicalInstrument -> index in LADDER_DENSITIES
 const initialViewParam = new URLSearchParams(window.location.search).get(URL_PARAM_VIEW);
 let marketView = (initialViewParam === "grid" || initialViewParam === "both") ? initialViewParam : "ladders";
 let marketWindowMs = MARKET_WINDOWS[new URLSearchParams(window.location.search).get(URL_PARAM_WINDOW)] || 300000;
@@ -505,6 +514,19 @@ window.addEventListener("pointercancel", () => {
 });
 
 els.ladders.addEventListener("click", event => {
+  const zoomBtn = event.target.closest("button[data-ladder-zoom]");
+  if (zoomBtn) {
+    event.preventDefault();
+    event.stopPropagation();
+    laddersPointerDown = false;
+    const inst = canonicalInstrument(zoomBtn.dataset.instrument);
+    const delta = Number(zoomBtn.dataset.ladderZoom);
+    const cur = ladderDensityIndex(inst, books.get(inst));
+    const next = Math.max(0, Math.min(LADDER_DENSITIES.length - 1, cur + delta));
+    manualLadderDensity.set(inst, next);
+    renderLadders();
+    return;
+  }
   const expandBtn = event.target.closest("button[data-expand-ladder]");
   if (expandBtn) {
     event.preventDefault();
@@ -1777,6 +1799,31 @@ function removeLadderFromEvent(event) {
   renderLadders();
 }
 
+function ladderDensityIndex(instrument, book) {
+  const canonical = canonicalInstrument(instrument);
+  if (manualLadderDensity.has(canonical)) return manualLadderDensity.get(canonical);
+  const tickSize = marketChartHistory.byInstrument.get(canonical)?.tickSize;
+  if (!book || !tickSize || tickSize <= 0) return 0;
+  const asks = book.asks || [];
+  const bids = book.bids || [];
+  // Measure how many ticks span the first 4 occupied levels on each side.
+  const askSpan = asks.length >= 2
+    ? (Number(asks[Math.min(3, asks.length - 1)].price) - Number(asks[0].price)) / tickSize
+    : 0;
+  const bidSpan = bids.length >= 2
+    ? (Number(bids[0].price) - Number(bids[Math.min(3, bids.length - 1)].price)) / tickSize
+    : 0;
+  const spreadSpan = (asks.length && bids.length)
+    ? (Number(asks[0].price) - Number(bids[0].price)) / tickSize
+    : 0;
+  const sparsity = Math.max(askSpan, bidSpan, spreadSpan);
+  if (sparsity <= 6) return 0;
+  if (sparsity <= 11) return 1;
+  if (sparsity <= 17) return 2;
+  if (sparsity <= 26) return 3;
+  return 4;
+}
+
 function renderLadder(instrument) {
   const book = books.get(instrument);
   const feed = feeds.get(instrument) || {};
@@ -1793,11 +1840,13 @@ function renderLadder(instrument) {
   const orderLevels = orderLevelsForInstrument(instrument);
   const fairValue = renderLadderFairValue(instrument);
   const expanded = marketView === "both" || expandedLadders.has(canonicalInstrument(instrument));
+  const densityIdx = expanded ? ladderDensityIndex(instrument, book) : 0;
+  const density = LADDER_DENSITIES[densityIdx];
   const body = book
-    ? renderBookRows(book, orderLevels, instrument, { contiguousTicks: expanded })
+    ? renderBookRows(book, orderLevels, instrument, { contiguousTicks: expanded, rowPx: density.rowPx })
     : `<div class="waiting">waiting for data</div>`;
   const innerBody = expanded
-    ? `<div class="ladder-body-split">
+    ? `<div class="ladder-body-split" style="--level-height:${density.rowPx}px;--ladder-font-size:${density.fontPx}px">
         <div class="ladder-chart-pane">
           <div class="ladder-chart-wrap" data-chart-instrument="${escapeHtml(instrument)}" data-aligned="1">
             <canvas class="market-price-canvas" data-market-canvas="${escapeHtml(instrument)}"></canvas>
@@ -1807,11 +1856,18 @@ function renderLadder(instrument) {
         ${body}
       </div>`
     : body;
+  const zoomControls = expanded
+    ? `<div class="ladder-zoom-group" role="group" aria-label="Ladder row density">
+        <button class="ladder-zoom-btn" type="button" data-ladder-zoom="1" data-instrument="${escapeHtml(instrument)}"${densityIdx >= LADDER_DENSITIES.length - 1 ? " disabled" : ""} title="Shrink rows to show more ticks">−</button>
+        <button class="ladder-zoom-btn" type="button" data-ladder-zoom="-1" data-instrument="${escapeHtml(instrument)}"${densityIdx <= 0 ? " disabled" : ""} title="Enlarge rows to show fewer ticks">+</button>
+      </div>`
+    : "";
   return `<section class="ladder${unseeded ? " unseeded" : ""}${expanded ? " expanded" : ""}" data-instrument="${escapeHtml(instrument)}">
     <div class="ladder-header">
       <div class="instrument ladder-drag-handle" title="Drag to reorder ladders">${escapeHtml(instrument)}</div>
       <div class="ladder-header-actions">
         ${expanded ? renderStrategySelector(instrument) : ""}
+        ${zoomControls}
         <button class="ladder-expand-btn${expanded ? " active" : ""}" type="button" data-expand-ladder="${escapeHtml(instrument)}" aria-pressed="${expanded}" title="${expanded ? "Hide chart" : "Show live price &amp; order-lifetime chart"}">Chart</button>
         <button class="remove" type="button" data-instrument="${escapeHtml(instrument)}" title="Remove ladder" aria-label="Remove ladder">×</button>
       </div>
@@ -1857,8 +1913,9 @@ function renderOrderTotals(orderLevels, fairValue = "") {
   </div>`;
 }
 
-function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks = false } = {}) {
-  const depth = maxLevels || serverBookDepth;
+function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks = false, rowPx = 24 } = {}) {
+  const baseDepth = maxLevels || serverBookDepth;
+  const depth = contiguousTicks ? Math.max(baseDepth, Math.round((baseDepth * 24) / Math.max(8, rowPx))) : baseDepth;
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
@@ -1898,8 +1955,9 @@ function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks 
       const found = bidByTick.get(k);
       lower.push(found ? { ...found, price: px, cls: "bid-row" } : { price: px, quantity: 0, cls: "emptied-row" });
     }
-    // Keep the entire ladder strictly 1 tick = 1 row through the spread when spread <= 8 ticks.
-    if (gapTicks >= 0 && gapTicks <= 8) {
+    // Keep the entire ladder strictly 1 tick = 1 row through the spread when it fits cleanly.
+    const maxSpreadRows = Math.max(8, Math.round(160 / Math.max(8, rowPx)));
+    if (gapTicks >= 0 && gapTicks <= maxSpreadRows) {
       omitSpreadRow = true;
       for (let k = bestAskTick - 1; k > bestBidTick; k--) {
         const px = Number((k * tickSize).toPrecision(10));
