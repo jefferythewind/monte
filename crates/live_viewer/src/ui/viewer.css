@@ -276,6 +276,10 @@ select {
   border: 0;
   background: transparent;
 }
+.instrument-option.is-highlighted {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .instrument-option.is-selected {
   color: var(--tertiary);
   opacity: 0.6;

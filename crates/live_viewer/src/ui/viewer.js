@@ -276,12 +276,15 @@ function renderInstrumentOptions() {
   const query = els.input.value.trim().toUpperCase();
   const instruments = Array.from(feeds.keys()).sort().filter(instrument => instrument.includes(query));
   const selected = Array.from(ladders);
+  const selectable = instruments.filter(instrument => !ladders.has(instrument));
+  const onlyMatch = selectable.length === 1 ? selectable[0] : null;
   const key = JSON.stringify([query, instruments, selected]);
   if (key === renderedInstrumentKey) return;
   renderedInstrumentKey = key;
   els.options.innerHTML = instruments.map(instrument => {
     const isSelected = ladders.has(instrument);
-    return `<button type="button" class="instrument-option${isSelected ? " is-selected" : ""}" data-instrument="${escapeHtml(instrument)}"${isSelected ? ' title="Already open"' : ""}><span>${escapeHtml(instrument)}</span>${isSelected ? '<span class="instrument-option-check" aria-hidden="true">✓</span>' : ""}</button>`;
+    const isHighlighted = !isSelected && instrument === onlyMatch;
+    return `<button type="button" class="instrument-option${isSelected ? " is-selected" : ""}${isHighlighted ? " is-highlighted" : ""}" data-instrument="${escapeHtml(instrument)}"${isSelected ? ' title="Already open"' : ""}><span>${escapeHtml(instrument)}</span>${isSelected ? '<span class="instrument-option-check" aria-hidden="true">✓</span>' : ""}</button>`;
   }).join("") || '<div class="filter-no-matches">No matching instruments</div>';
 }
 
