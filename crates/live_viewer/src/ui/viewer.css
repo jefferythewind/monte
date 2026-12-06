@@ -825,8 +825,12 @@ button.active {
 .ladder-zoom-btn:last-child { border-right: 0; }
 .ladder-zoom-btn:hover:not(:disabled) { color: var(--text); background: var(--hover); }
 .ladder-zoom-btn:disabled { opacity: 0.35; cursor: default; }
+.ladder.expanded .ladder-chart-wrap {
+  min-height: 0;
+}
 .ladder.expanded .book-table td {
   font-size: var(--ladder-font-size, 12px);
+  height: var(--level-height);
   line-height: 1;
   padding-top: 0;
   padding-bottom: 0;

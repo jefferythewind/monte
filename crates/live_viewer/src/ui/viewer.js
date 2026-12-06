@@ -1915,7 +1915,7 @@ function renderOrderTotals(orderLevels, fairValue = "") {
 
 function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks = false, rowPx = 24 } = {}) {
   const baseDepth = maxLevels || serverBookDepth;
-  const depth = contiguousTicks ? Math.max(baseDepth, Math.round((baseDepth * 24) / Math.max(8, rowPx))) : baseDepth;
+  let depth = baseDepth;
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
@@ -1941,6 +1941,21 @@ function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks 
     const bestBidTick = tickKey(bestBid);
     const gapTicks = bestAskTick - bestBidTick - 1;
 
+    // Total vertical budget matches a normal dense ladder at `baseDepth`: (2 * baseDepth + 1) * 24px.
+    const totalBudgetPx = (2 * baseDepth + 1) * 24;
+    const totalRowBudget = Math.max(3, Math.floor(totalBudgetPx / Math.max(8, rowPx)));
+    const maxSpreadRows = Math.max(0, Math.floor(totalRowBudget / 3));
+    let centerRows = 1;
+    if (gapTicks >= 0 && gapTicks <= maxSpreadRows) {
+      omitSpreadRow = true;
+      centerRows = gapTicks;
+      for (let k = bestAskTick - 1; k > bestBidTick; k--) {
+        const px = Number((k * tickSize).toPrecision(10));
+        spreadTicks.push({ price: px, quantity: 0, cls: "emptied-row spread-tick-row" });
+      }
+    }
+    depth = Math.max(1, Math.floor((totalRowBudget - centerRows) / 2));
+
     upper = [];
     for (let i = depth - 1; i >= 0; i--) {
       const k = bestAskTick + i;
@@ -1954,15 +1969,6 @@ function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks 
       const px = Number((k * tickSize).toPrecision(10));
       const found = bidByTick.get(k);
       lower.push(found ? { ...found, price: px, cls: "bid-row" } : { price: px, quantity: 0, cls: "emptied-row" });
-    }
-    // Keep the entire ladder strictly 1 tick = 1 row through the spread when it fits cleanly.
-    const maxSpreadRows = Math.max(8, Math.round(160 / Math.max(8, rowPx)));
-    if (gapTicks >= 0 && gapTicks <= maxSpreadRows) {
-      omitSpreadRow = true;
-      for (let k = bestAskTick - 1; k > bestBidTick; k--) {
-        const px = Number((k * tickSize).toPrecision(10));
-        spreadTicks.push({ price: px, quantity: 0, cls: "emptied-row spread-tick-row" });
-      }
     }
   } else {
     const normalRows = ladderRows(asks, bids, depth, [
