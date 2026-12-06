@@ -55,6 +55,95 @@ VIEWER_INSTRUMENTS = [
 TRADED_INSTRUMENTS = ["KURU2.MONUSDC"]
 DEMO_TITLE = "Algo Trading — Signal Viewer Demo (KURU2.MONUSDC)"
 
+DEMO_BANNER_CSS = """
+.demo-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 14px;
+  background: var(--accent-soft);
+  border-bottom: 1px solid var(--accent);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.demo-banner-main {
+  min-width: 0;
+}
+.demo-banner-badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--panel);
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+  white-space: nowrap;
+}
+.demo-banner code,
+.demo-banner kbd {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.demo-banner-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.demo-banner a {
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 600;
+}
+.demo-banner a:hover {
+  text-decoration: underline;
+}
+@media (max-width: 1180px) {
+  .demo-banner {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+"""
+
+DEMO_BANNER_HTML = (
+    '<div class="demo-banner" role="region" aria-label="Demo overview">\n'
+    '  <div class="demo-banner-main">\n'
+    '    <span class="demo-banner-badge">DEMO</span>'
+    'This is Signal Viewer, a tool to inspect the core building blocks of <code>algo-trading</code> &mdash; '
+    'market data, signals, and strategy actions &mdash; working together. '
+    'This run is a 2.4s replay of a simulated <code>KURU2.MONUSDC</code> market-making strategy quoting around a '
+    'valuation built as a <code>LinearCombination</code> of other signals. '
+    'Use <kbd>&larr;</kbd> <kbd>&rarr;</kbd> to step between packets, <kbd>&uarr;</kbd> <kbd>&darr;</kbd> to step '
+    'between updates within a packet, and click any signal to expand its dependencies.\n'
+    '  </div>\n'
+    '  <div class="demo-banner-links">\n'
+    '    <a href="/core-workflow/signal-viewer">Signal Viewer Docs</a>\n'
+    '    <a href="/">&larr; Docs</a>\n'
+    '  </div>\n'
+    '</div>\n'
+)
+
+
+def _with_demo_banner(html_text: str) -> str:
+    if "</style>" not in html_text or "<body>\n" not in html_text:
+        raise RuntimeError("Unexpected Signal Viewer HTML structure when injecting demo banner")
+    html_text = html_text.replace("</style>", f"{DEMO_BANNER_CSS}</style>", 1)
+    return html_text.replace("<body>\n", f"<body>\n{DEMO_BANNER_HTML}", 1)
+
 
 def build_demo(output_dir: Path) -> tuple[Path, Path]:
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -135,7 +224,7 @@ def build_demo(output_dir: Path) -> tuple[Path, Path]:
         json.dumps(trace_data, separators=(",", ":")) + "\n",
         encoding="utf-8",
     )
-    html_path.write_text(_viewer_html(DEMO_TITLE), encoding="utf-8")
+    html_path.write_text(_with_demo_banner(_viewer_html(DEMO_TITLE)), encoding="utf-8")
 
     return html_path, trace_path
 
