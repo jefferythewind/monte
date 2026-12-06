@@ -25,10 +25,10 @@ flowchart LR
 
 | Stage | Tool / Module | Output | Canonical Doc |
 | --- | --- | --- | --- |
-| Explore data | Data Dashboard, `market_stats` | Coverage, spreads, volume, update counts | [Market Stats](operations/market-stats.md), [Dashboard](operations/dashboard.md) |
+| Explore data | `SignalSampling`, Data Dashboard, Segment Index, `market_stats` | Market data tables, coverage, spreads, volume | [Signal Sampling](core-workflow/signal-sampling.md), [Segment Index](architecture/segment-index.md), [Dashboard](operations/dashboard.md), [Market Stats](operations/market-stats.md) |
 | Build Signals | `algo_trading.signals`, `fit_signals` | Signal graph spec | [Signal Library](core-workflow/signal-library.md), [Signal Types](reference/signal-types.md) |
 | Sample & targets | `signal_sampling` (`ALGO_MM_CARGO_PROFILE=release`) | `samples.csv` (features + lookaheads) | [Signal Sampling](core-workflow/signal-sampling.md), [Signal Viewer](core-workflow/signal-viewer.md) |
-| Fit & validate | Python (`pandas` / regression) | Runtime Signal valuation | [Fitting A Model](core-workflow/fitting-a-model.md) |
+| Fit & validate | Python (`pandas`, any modeling library) | Runtime Signal valuation | [Fitting A Model](core-workflow/fitting-a-model.md) |
 | Simulate & sweep | `StrategySimulation`, `StrategySimulationBatch` | `result.json`, `actions.csv`, `responses.csv`, `fills.csv` | [Build A Strategy](core-workflow/build-a-strategy.md), [Fill Model](concepts/simulator-fill-model/README.md) |
 | Deploy & monitor | `algo_mm_bot`, `LiveViewer`, strategy repo | Live post-trade CSV/JSONL, telemetry | [Live Strategies](operations/live-strategies.md), [LiveViewer](core-workflow/live-viewer/README.md), [Strategy Repo](operations/strategy-repo.md) |
 | Measure & profile | Post-trade analysis, `--profile` / callgrind | Markouts, hop latencies, CPU profile | [Post-Trade Analysis](core-workflow/post-trade-analysis.md), [Profiling](core-workflow/profiling.md) |
@@ -49,9 +49,15 @@ flowchart LR
 
 ## 1. Explore And Verify Data
 
-- Check what instruments and time windows are recorded and healthy before
-  formulating a signal: [Market Stats](operations/market-stats.md),
-  [Dashboard](operations/dashboard.md), and [Segment Index](architecture/segment-index.md).
+- Start by looking at the market data itself: you can pull recorded market data
+  into Python by running a `SignalSampling`
+  ([Signal Sampling](core-workflow/signal-sampling.md)) to inspect quotes,
+  spreads, trades, and book behavior directly.
+- Replayed data is drawn from recorded segments. Check what instruments and
+  time windows have been recorded and are healthy in the
+  [Segment Index](architecture/segment-index.md) or the
+  [Data Dashboard](operations/dashboard.md) (which summarizes it), and use
+  [Market Stats](operations/market-stats.md) for summary metrics.
 - Check venue microstructure and simulator assumptions for the target market:
   order-by-order vs. aggregate-level fill model
   ([Simulator Fill Model](concepts/simulator-fill-model/README.md)), and whether
@@ -59,16 +65,29 @@ flowchart LR
 
 ## 2. Have A Signal Idea And Write Signals
 
-- Start from a hypothesis about market state: short-term momentum (an `EMA` or
-  `VolumeClockedEMA` over trades), cross-venue fair value (external midpoints),
-  book imbalance (`TopOfBookImbalanceFitSignal`, `MicropriceFitSignal`, or
-  `PriceForNotional` bid vs. ask), trade flow (`TradeFlowImbalanceFitSignal`),
-  or a spread/liquidity regime (fixed-notional depth).
-- Keep ideas parameterized so they can be fitted, swept, and reused.
-- Compose existing Signals first: [Signal Library](core-workflow/signal-library.md),
-  [Signals](concepts/signals.md), and [Signal Types](reference/signal-types.md).
-  Add a new Rust Signal only when needed:
-  [Writing A New Signal](core-workflow/writing-a-new-signal.md).
+- **What a Signal is:** an object that measures something about the market. It
+  listens to a subset of updates (book, trade, clock) from one or more
+  instruments, maintains internal state, and outputs a single value along with
+  a boolean indicating whether it is valid.
+- **Why we write Signals:** a Signal summarizes very high-dimensional data (all
+  of the current and historical sizes across every level of the order book, plus
+  all of the trades seen up to now) into a single dimension. A core part of
+  quant research is writing new Signals that summarize this data differently to
+  generate insight about where the market is going.
+- **Start from a hypothesis and iterate:** for example, you might have an idea
+  about computing short-term momentum over trades (or cross-venue fair value,
+  book imbalance, trade flow, or a spread/liquidity regime — these are just
+  examples). Think about the formula you want to compute, keep ideas
+  parameterized, and experiment with different behaviors and variants to measure
+  how much predictive power each one has.
+- **Compose vs. write in Rust:** the Signal infrastructure supports both
+  composing existing building-block Signals and writing a new Signal in Rust. If
+  your Signal can be expressed as a composition of existing building blocks, it
+  is usually better to do it that way: see
+  [Signal Library](core-workflow/signal-library.md),
+  [Signals](concepts/signals.md), and
+  [Signal Types](reference/signal-types.md). When you need custom state or
+  logic, see [Writing A New Signal](core-workflow/writing-a-new-signal.md).
 
 ## 3. Sample Features And Targets In One Pass
 
@@ -88,11 +107,14 @@ flowchart LR
 
 ## 4. Fit And Validate A Valuation
 
-- Start simple: inspect missing/invalid rates and outliers (which often expose
-  bugs in underlying Signals), fit a zero-intercept linear model, validate out
-  of sample, and compare against simple baselines such as the current midpoint.
-- Convert the selected fit back into ordinary runtime Signals (such as
-  `LinearCombination`, `Expression`, and `Cond`).
+- Inspect missing/invalid rates and outliers first (which often expose bugs in
+  underlying Signals), then fit whatever model makes sense for the problem —
+  linear models (with or without an intercept), nonlinear or tree-based models,
+  regime-switching rules, or hand-crafted combinations. Validate out of sample
+  and compare against simple baselines such as the current midpoint.
+- Express the selected valuation as runtime Signals (for example, using
+  `LinearCombination`, `Expression`, `Cond`, or a custom Rust Signal if needed)
+  so simulation and live trading evaluate the exact same formula.
 - See [Fitting A Model](core-workflow/fitting-a-model.md).
 
 ## 5. Plug The Valuation Into Actors And Simulate
