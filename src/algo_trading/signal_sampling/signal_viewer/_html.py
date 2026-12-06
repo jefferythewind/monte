@@ -583,28 +583,28 @@ td {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }}
   padding-inline: 2px;
 }}
 .order-submit-box {{
-  background: color-mix(in srgb, var(--order-color) 8%, transparent);
+  background: color-mix(in srgb, var(--order-color) 10%, transparent);
   min-width: 14px;
-  opacity: 0.5;
+  opacity: 0.65;
   padding-inline: 2px;
 }}
 .order-fill-box {{
-  background: color-mix(in srgb, var(--order-color) 12%, transparent);
+  background: color-mix(in srgb, var(--order-color) 14%, transparent);
 }}
 .order-entry.pending-submit .order-id-box,
 .order-entry.pending-submit .order-submit-box,
 .order-entry.pending-submit .order-size-box,
 .order-entry.pending-submit .order-fill-box {{
-  opacity: 0.5;
+  opacity: 0.62;
 }}
 .order-entry.pending-cancel .order-id-box,
 .order-entry.pending-cancel .order-submit-box,
 .order-entry.pending-cancel .order-size-box,
 .order-entry.pending-cancel .order-fill-box {{
-  opacity: 0.35;
+  opacity: 0.5;
 }}
 .order-entry.pending-cancel .order-cancel-box {{
-  opacity: 0.75;
+  opacity: 0.85;
 }}
 .quantity-value {{
   display: inline-grid;
@@ -1726,7 +1726,7 @@ function actionColor(action) {{
 }}
 
 function sideColor(side) {{
-  return String(side || "").toLowerCase() === "sell" ? TIMELINE_ASK_COLOR : TIMELINE_BID_COLOR;
+  return String(side || "").toLowerCase() === "sell" ? "var(--ask)" : "var(--bid)";
 }}
 
 function fillColor(fill) {{
