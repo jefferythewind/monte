@@ -1,0 +1,40 @@
+/* A row of key figures separated by thin dividers. */
+.ds-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--stat-min, 150px), 1fr));
+  row-gap: var(--space-5);
+}
+.ds-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 var(--space-6);
+  border-left: 1px solid var(--color-divider);
+  min-width: 0;
+}
+.ds-stat:first-child { padding-left: 0; border-left: 0; }
+.ds-stat__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-text-muted);
+  font-size: var(--text-md);
+}
+.ds-stat__info { color: var(--color-text-subtle); display: inline-flex; cursor: help; }
+.ds-stat__value {
+  font-size: var(--text-2xl);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.02em;
+  line-height: var(--leading-tight);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-stat__value--sm { font-size: var(--text-xl); }
+.ds-stat__sub { color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ds-stat__extra { margin-top: 2px; }
+
+@container main (max-width: 760px) {
+  .ds-stat { padding: 0 var(--space-4); }
+}
