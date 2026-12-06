@@ -17,10 +17,10 @@ Strategy does; field-level schema is in
 ## Contents
 
 - [Top-level keys](#top-level-keys)
+- [Example: Two Instruments](#example-two-instruments)
 - [Feed settings](#feed-settings)
 - [Trading hours](#trading-hours)
 - [Actor, Signal, and PnL monitor configs](#actor-signal-and-pnl-monitor-configs)
-- [Example: Two Instruments](#example-two-instruments)
 
 ## Top-level keys
 
@@ -51,6 +51,78 @@ In Python, `Strategy` takes Actors, `pnl_monitor_params`, and optionally
 PnL mark. See
 [Build A Strategy](../../core-workflow/build-a-strategy.md#configure-actors-and-strategy)
 for a full example.
+
+## Example: Two Instruments
+
+One Quoter per instrument, sharing a reference price and a
+[global position projector](../actors/global-position.md).
+
+- Simulate it with one `SimulatorConfig` per instrument.
+- Run it live with one runtime `venues` entry per instrument. Venues share a
+  signing key only where their nonces cannot collide; see
+  [Several Venues](../../operations/live-strategies.md#several-venues).
+
+```python
+from algo_trading.signals import Midpoint
+from algo_trading.strategy import LinearProjector, Quoter, Strategy
+
+KURU2_INSTRUMENT = "KURU2.MONUSDC"
+PERPL_INSTRUMENT = "PERPL.MONAUSDP"
+FIT_INSTRUMENT = "COINBASE.MONUSD"
+
+fair_value = Midpoint(FIT_INSTRUMENT)
+
+global_position_projector = LinearProjector(
+    instruments=[KURU2_INSTRUMENT, PERPL_INSTRUMENT],
+    weights=[1, 1],
+)
+
+common_quoter_params = {
+    "valuation": fair_value,
+    "quantity": 1_000,
+    "iterations_widen": 50,
+    "iterations_max": 100,
+    "global_iterations_widen": 5,
+    "global_iterations_max": 10,
+    "prop_skew_global_entry": 0.2,
+    "prop_skew_global_exit": 0.1,
+    "global_position_projector": global_position_projector,
+    "prop_skew_entry": 0.1,
+    "prop_skew_exit": 0,
+    "prop_maintain": 0.1,
+    "price_change_mode": "cancel_and_submit",
+}
+
+kuru2_quoter = Quoter(
+    instrument=KURU2_INSTRUMENT,
+    baseline_edge_bps=3,
+    global_position_projector_output_index=0,
+    **common_quoter_params,
+)
+
+perpl_quoter = Quoter(
+    instrument=PERPL_INSTRUMENT,
+    baseline_edge_bps=5,
+    global_position_projector_output_index=1,
+    **common_quoter_params,
+)
+
+strategy = Strategy(
+    actors=[kuru2_quoter, perpl_quoter],
+    pnl_mark_signal={
+        KURU2_INSTRUMENT: fair_value,
+        PERPL_INSTRUMENT: fair_value,
+    },
+    pnl_monitor_params={
+        "drawdown_reduce": 500,
+        "drawdown_shutdown": 1_000,
+        "pnl_mark_resume_delay_seconds": 0,
+    },
+    max_short_position=200_000,
+)
+
+strategy_json = strategy.to_dict()
+```
 
 ## Feed settings
 
@@ -186,75 +258,3 @@ Signal config:
 | `drawdown_reduce` | Drawdown, in the quote currency, that moves the Strategy to `ReducePosition`. |
 | `drawdown_shutdown` | Drawdown, in the quote currency, that moves it to `Stopped`. |
 | `pnl_mark_resume_delay_seconds` | Seconds the PnL mark must stay valid before a paused Strategy resumes placing non-cancel orders. Default `10`; `0` resumes immediately. |
-
-## Example: Two Instruments
-
-One Quoter per instrument, sharing a reference price and a
-[global position projector](../actors/global-position.md).
-
-- Simulate it with one `SimulatorConfig` per instrument.
-- Run it live with one runtime `venues` entry per instrument. Venues share a
-  signing key only where their nonces cannot collide; see
-  [Several Venues](../../operations/live-strategies.md#several-venues).
-
-```python
-from algo_trading.signals import Midpoint
-from algo_trading.strategy import LinearProjector, Quoter, Strategy
-
-KURU2_INSTRUMENT = "KURU2.MONUSDC"
-PERPL_INSTRUMENT = "PERPL.MONAUSDP"
-FIT_INSTRUMENT = "COINBASE.MONUSD"
-
-fair_value = Midpoint(FIT_INSTRUMENT)
-
-global_position_projector = LinearProjector(
-    instruments=[KURU2_INSTRUMENT, PERPL_INSTRUMENT],
-    weights=[1, 1],
-)
-
-common_quoter_params = {
-    "valuation": fair_value,
-    "quantity": 1_000,
-    "iterations_widen": 50,
-    "iterations_max": 100,
-    "global_iterations_widen": 5,
-    "global_iterations_max": 10,
-    "prop_skew_global_entry": 0.2,
-    "prop_skew_global_exit": 0.1,
-    "global_position_projector": global_position_projector,
-    "prop_skew_entry": 0.1,
-    "prop_skew_exit": 0,
-    "prop_maintain": 0.1,
-    "price_change_mode": "cancel_and_submit",
-}
-
-kuru2_quoter = Quoter(
-    instrument=KURU2_INSTRUMENT,
-    baseline_edge_bps=3,
-    global_position_projector_output_index=0,
-    **common_quoter_params,
-)
-
-perpl_quoter = Quoter(
-    instrument=PERPL_INSTRUMENT,
-    baseline_edge_bps=5,
-    global_position_projector_output_index=1,
-    **common_quoter_params,
-)
-
-strategy = Strategy(
-    actors=[kuru2_quoter, perpl_quoter],
-    pnl_mark_signal={
-        KURU2_INSTRUMENT: fair_value,
-        PERPL_INSTRUMENT: fair_value,
-    },
-    pnl_monitor_params={
-        "drawdown_reduce": 500,
-        "drawdown_shutdown": 1_000,
-        "pnl_mark_resume_delay_seconds": 0,
-    },
-    max_short_position=200_000,
-)
-
-strategy_json = strategy.to_dict()
-```

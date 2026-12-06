@@ -19,40 +19,10 @@ Read [Actors](README.md) first for local edge, skew, and limits. Related:
 
 ## Contents
 
-- [Parameters](#parameters)
-- [Global Skew](#global-skew)
 - [LinearProjector](#linearprojector)
+- [Global Skew](#global-skew)
 - [Python Construction](#python-construction)
-
-## Parameters
-
-| Parameter | Effect |
-| --- | --- |
-| `global_position_projector` | The projector (object or id). |
-| `global_position_projector_output_index` | Which projector output is this Actor's global position. Inferred when the projector is passed as an object. |
-| `global_iterations_max` | Global position, in iterations of this Actor's `quantity`, at which the side that grows it stops, in addition to `iterations_max`. An Aggressor's global skew reaches full effect here. |
-| `global_iterations_max_with_inflights` | Aggressor only, default `global_iterations_max`: stops the side once the global position plus this Actor's in-flight IOCs on it reaches this. At least `global_iterations_max`. |
-| `global_iterations_widen` | Quoter only: where global skew reaches full effect and the global widen starts. Needs `global_iterations_max >= global_iterations_widen > 0`. |
-| `prop_skew_global_entry` | Widen the side that increases global position. |
-| `prop_skew_global_exit` | Tighten the side that reduces global position. |
-| `prop_skew_global_entry_widen` | Quoter only, default `0`: extra widening of that side from `global_iterations_widen` on. |
-
-## Global Skew
-
-```text
-global_position = global_position_projector.get(global_position_projector_output_index)
-global_iterations = abs(global_position) / quantity
-```
-
-- **Same rules as local skew**, using the global parameters above and the sign
-  of `global_position`.
-- **Added to local skew** in the edge formula as `skew_global_bid` and
-  `skew_global_ask`; see
-  [Edge And Position Skew](README.md#edge-and-position-skew).
-- **Independent of local skew.** A long instrument position and a short global
-  position put the local entry skew on the bid and the global entry skew on
-  the ask. Either limit can stop a side.
-- **Usually larger than local skew** when trading several instruments.
+- [Parameters](#parameters)
 
 ## LinearProjector
 
@@ -83,6 +53,23 @@ With positions `+1000 MON` and `-9 BIGMON`, `weighted_position = 1000 * 1 +
 Projectors have deterministic keys, computed from their inputs the same way
 Signal keys are, so equivalent configs share a key.
 
+## Global Skew
+
+```text
+global_position = global_position_projector.get(global_position_projector_output_index)
+global_iterations = abs(global_position) / quantity
+```
+
+- **Same rules as local skew**, using the global parameters below and the sign
+  of `global_position`.
+- **Added to local skew** in the edge formula as `skew_global_bid` and
+  `skew_global_ask`; see
+  [Edge And Position Skew](README.md#edge-and-position-skew).
+- **Independent of local skew.** A long instrument position and a short global
+  position put the local entry skew on the bid and the global entry skew on
+  the ask. Either limit can stop a side.
+- **Usually larger than local skew** when trading several instruments.
+
 ## Python Construction
 
 - **Pass the projector object** to each Actor (recommended): the helper infers
@@ -112,3 +99,16 @@ kuru2_quoter = Quoter(
 
 The [two-instrument example](../strategies/config.md#example-two-instruments)
 shows a full Strategy.
+
+## Parameters
+
+| Parameter | Effect |
+| --- | --- |
+| `global_position_projector` | The projector (object or id). |
+| `global_position_projector_output_index` | Which projector output is this Actor's global position. Inferred when the projector is passed as an object. |
+| `global_iterations_max` | Global position, in iterations of this Actor's `quantity`, at which the side that grows it stops, in addition to `iterations_max`. An Aggressor's global skew reaches full effect here. |
+| `global_iterations_max_with_inflights` | Aggressor only, default `global_iterations_max`: stops the side once the global position plus this Actor's in-flight IOCs on it reaches this. At least `global_iterations_max`. |
+| `global_iterations_widen` | Quoter only: where global skew reaches full effect and the global widen starts. Needs `global_iterations_max >= global_iterations_widen > 0`. |
+| `prop_skew_global_entry` | Widen the side that increases global position. |
+| `prop_skew_global_exit` | Tighten the side that reduces global position. |
+| `prop_skew_global_entry_widen` | Quoter only, default `0`: extra widening of that side from `global_iterations_widen` on. |

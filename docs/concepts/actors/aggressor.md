@@ -23,36 +23,10 @@ Related: [Quoter](quoter.md), [Global Position](global-position.md).
 
 ## Contents
 
-- [Parameters](#parameters)
 - [When it fires](#when-it-fires)
 - [In-flight IOCs](#in-flight-iocs)
 - [Firing again](#firing-again)
-
-## Parameters
-
-On top of the [shared parameters](README.md#shared-parameters) (and the
-[global position](global-position.md#parameters) ones):
-
-| Parameter | Default | Effect |
-| --- | --- | --- |
-| `iterations_max_with_inflights` | `iterations_max` | The side that grows the position stops once the filled position plus that side's unanswered IOCs reaches this many iterations. At least `iterations_max`. |
-
-It takes none of the Quoter's order-maintenance parameters: `prop_maintain`,
-`prop_improve`, `price_change_mode`, or `post_only`.
-
-```python
-from algo_trading.strategy import Aggressor
-
-aggressor = Aggressor(
-    valuation=fair_value,
-    instrument="KURU2.MONUSDC",
-    quantity=1_000,
-    iterations_max=100,
-    baseline_edge_bps=1,
-    prop_skew_entry=0.3,
-    prop_skew_exit=0.15,
-)
-```
+- [Parameters](#parameters)
 
 ## When it fires
 
@@ -117,3 +91,29 @@ aggressive in-flight limit per side):
   one is already taking.
 - **Once the IOC is answered,** the side is back to the plain rule in
   [When it fires](#when-it-fires).
+
+## Parameters
+
+On top of the [shared parameters](README.md#shared-parameters) (and the
+[global position](global-position.md#parameters) ones):
+
+| Parameter | Default | Effect |
+| --- | --- | --- |
+| `iterations_max_with_inflights` | `iterations_max` | The side that grows the position stops once the filled position plus that side's unanswered IOCs reaches this many iterations. At least `iterations_max`. |
+
+It takes none of the Quoter's order-maintenance parameters: `prop_maintain`,
+`prop_improve`, `price_change_mode`, or `post_only`.
+
+```python
+from algo_trading.strategy import Aggressor
+
+aggressor = Aggressor(
+    valuation=fair_value,
+    instrument="KURU2.MONUSDC",
+    quantity=1_000,
+    iterations_max=100,
+    baseline_edge_bps=1,
+    prop_skew_entry=0.3,
+    prop_skew_exit=0.15,
+)
+```
