@@ -835,6 +835,9 @@ button.active {
   flex-shrink: 0;
   padding-bottom: 22px;
 }
+.book-table tr.spread-tick-row td {
+  background: var(--nav-bg);
+}
 canvas.market-price-canvas {
   display: block;
   width: 100%;

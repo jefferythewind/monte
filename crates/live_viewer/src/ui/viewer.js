@@ -1793,7 +1793,9 @@ function renderLadder(instrument) {
   const orderLevels = orderLevelsForInstrument(instrument);
   const fairValue = renderLadderFairValue(instrument);
   const expanded = marketView === "both" || expandedLadders.has(canonicalInstrument(instrument));
-  const body = book ? renderBookRows(book, orderLevels, instrument) : `<div class="waiting">waiting for data</div>`;
+  const body = book
+    ? renderBookRows(book, orderLevels, instrument, { contiguousTicks: expanded })
+    : `<div class="waiting">waiting for data</div>`;
   const innerBody = expanded
     ? `<div class="ladder-body-split">
         <div class="ladder-chart-pane">
@@ -1855,29 +1857,75 @@ function renderOrderTotals(orderLevels, fairValue = "") {
   </div>`;
 }
 
-function renderBookRows(book, orderLevels, instrument = null) {
+function renderBookRows(book, orderLevels, instrument = null, { contiguousTicks = false } = {}) {
   const depth = maxLevels || serverBookDepth;
   const asks = (book.asks || []).slice(0, depth).map(level => ({...level, cls: "ask-row"}));
   const bids = (book.bids || []).slice(0, depth).map(level => ({...level, cls: "bid-row"}));
   const tradeLevels = tradeLevelsForBook(book);
   const insideSpread = insideSpreadTest(asks, bids);
   const fills = Array.from(orderLevels.values()).filter(level => level.fills.length);
-  const normalRows = ladderRows(asks, bids, depth, [
-    ...fills.map(level => level.price),
-    ...Array.from(tradeLevels.values(), level => level.price),
-  ].filter(price => !insideSpread(Number(price))));
-  const traded = new Set(Array.from(tradeLevels.values(), level => Number(level.price)));
-  const layout = instrument
-    ? ladderMotion.layout(instrument, book, normalRows, depth, performance.now(), traded)
-    : normalRows;
-  const {upper, lower} = layout;
-  const rangeNote = layout.outsideAsk != null
-    ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`
-    : layout.outsideBid != null ? ` · bid ${formatPrice(layout.outsideBid)} ↓` : "";
-  const shownPrices = new Set([...upper, ...lower].map(level => formatPrice(level.price)));
+  const bestAsk = Number(book.asks?.[0]?.price);
+  const bestBid = Number(book.bids?.[0]?.price);
+  const tickSize = contiguousTicks && instrument
+    ? marketChartHistory.byInstrument.get(canonicalInstrument(instrument))?.tickSize
+    : null;
+
+  let upper;
+  let lower;
+  let spreadTicks = [];
+  let rangeNote = "";
+  let omitSpreadRow = false;
+
+  if (contiguousTicks && tickSize && Number.isFinite(bestAsk) && Number.isFinite(bestBid) && bestAsk > bestBid) {
+    const tickKey = p => Math.round(Number(p) / tickSize);
+    const askByTick = new Map((book.asks || []).map(l => [tickKey(l.price), l]));
+    const bidByTick = new Map((book.bids || []).map(l => [tickKey(l.price), l]));
+    const bestAskTick = tickKey(bestAsk);
+    const bestBidTick = tickKey(bestBid);
+    const gapTicks = bestAskTick - bestBidTick - 1;
+
+    upper = [];
+    for (let i = depth - 1; i >= 0; i--) {
+      const k = bestAskTick + i;
+      const px = Number((k * tickSize).toPrecision(10));
+      const found = askByTick.get(k);
+      upper.push(found ? { ...found, price: px, cls: "ask-row" } : { price: px, quantity: 0, cls: "emptied-row" });
+    }
+    lower = [];
+    for (let i = 0; i < depth; i++) {
+      const k = bestBidTick - i;
+      const px = Number((k * tickSize).toPrecision(10));
+      const found = bidByTick.get(k);
+      lower.push(found ? { ...found, price: px, cls: "bid-row" } : { price: px, quantity: 0, cls: "emptied-row" });
+    }
+    // Keep the entire ladder strictly 1 tick = 1 row through the spread when spread <= 8 ticks.
+    if (gapTicks >= 0 && gapTicks <= 8) {
+      omitSpreadRow = true;
+      for (let k = bestAskTick - 1; k > bestBidTick; k--) {
+        const px = Number((k * tickSize).toPrecision(10));
+        spreadTicks.push({ price: px, quantity: 0, cls: "emptied-row spread-tick-row" });
+      }
+    }
+  } else {
+    const normalRows = ladderRows(asks, bids, depth, [
+      ...fills.map(level => level.price),
+      ...Array.from(tradeLevels.values(), level => level.price),
+    ].filter(price => !insideSpread(Number(price))));
+    const traded = new Set(Array.from(tradeLevels.values(), level => Number(level.price)));
+    const layout = instrument
+      ? ladderMotion.layout(instrument, book, normalRows, depth, performance.now(), traded)
+      : normalRows;
+    upper = layout.upper;
+    lower = layout.lower;
+    rangeNote = layout.outsideAsk != null
+      ? ` · ask ${formatPrice(layout.outsideAsk)} ↑`
+      : layout.outsideBid != null ? ` · bid ${formatPrice(layout.outsideBid)} ↓` : "";
+  }
+
+  const shownPrices = new Set([...upper, ...spreadTicks, ...lower].map(level => formatPrice(level.price)));
   const spreadTrades = spreadTradesForBook(book);
   const spreadFills = fills.filter(level => insideSpread(Number(level.price)) && !shownPrices.has(formatPrice(level.price)));
-  const levels = [...upper, ...lower];
+  const levels = [...upper, ...spreadTicks, ...lower];
   const hasOrders = orderLevels.size > 0;
   const qtyFractionDigits = maxFractionDigits(levels, level => formatQuantity(level.quantity));
   const priceFractionDigits = maxFractionDigits(levels, level => formatPrice(level.price));
@@ -1885,17 +1933,18 @@ function renderBookRows(book, orderLevels, instrument = null) {
     + (priceFractionDigits ? priceFractionDigits + 1 : 0);
   const orderFractionDigits = maxFractionDigits(orderLevelQuantities(orderLevels), value => formatQuantity(value));
   const maxQty = Math.max(1, ...levels.map(l => l.quantity || 0));
-  const bestAsk = Number(book.asks?.[0]?.price);
-  const bestBid = Number(book.bids?.[0]?.price);
   const row = level => {
-    const priceSide = level.cls !== "emptied-row" ? ""
+    const isEmpty = level.cls.startsWith("emptied-row");
+    const priceSide = !isEmpty ? ""
       : Number(level.price) > bestAsk ? "ghost-ask"
       : Number(level.price) < bestBid ? "ghost-bid" : "";
     return renderLevel({...level, priceSide}, maxQty, qtyFractionDigits, priceFractionDigits,
       orderFractionDigits, orderLevels, hasOrders, tradeLevels);
   };
   // Share one center row so trades in the spread do not increase ladder height.
-  const spreadRow = `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
+  const spreadRow = omitSpreadRow
+    ? spreadTicks.map(row).join("")
+    : `<tr class="spread-row mid-row" title="Trades and fills inside the spread">
     <td colspan="2" class="mid-label" title="${escapeHtml(midLabel(book) + rangeNote)}"><span class="mid-label-text">${midLabel(book)}${escapeHtml(rangeNote)}</span></td>
     <td class="trades">${spreadTrades ? renderTradeLevel(spreadTrades) : ""}</td>
     ${hasOrders ? `<td class="orders">${spreadFills.map(level => renderOrderLevel(level, orderFractionDigits)).join("")}</td>` : ""}
@@ -1956,7 +2005,7 @@ function renderLevel(level, maxQty, qtyFractionDigits, priceFractionDigits, orde
   const trade = tradeLevels.get(formatPrice(level.price));
   return `<tr class="${level.cls}" data-price="${escapeHtml(String(level.price))}">
     <td class="price${level.priceSide ? ` ${level.priceSide}` : ""}"><span class="price-stack"><span class="price-stack-value">${renderAlignedNumber(formatPrice(level.price), priceFractionDigits)}</span></span></td>
-    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls === "emptied-row" ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
+    <td class="qty${level.stale ? " remembered-qty" : ""}"${level.stale ? ' title="Last known quantity; outside the current update range"' : ""}>${level.cls.startsWith("emptied-row") ? "" : renderAlignedNumber(formatQuantity(level.quantity), qtyFractionDigits)}</td>
     <td class="trades">${trade ? renderTradeLevel(trade) : ""}</td>
     ${hasOrders ? `<td class="orders">${orders.map(order => renderOrderLevel(order, orderFractionDigits)).join("")}</td>` : ""}
     <td class="depth"><span class="bar" style="width:${width}%"></span></td>
