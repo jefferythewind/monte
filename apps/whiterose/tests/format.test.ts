@@ -1,0 +1,42 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as f from "../src/lib/format.ts";
+
+test("signed amounts always carry their sign", () => {
+  assert.equal(f.signed(12.345), "+12.35");
+  assert.equal(f.signed(-0.5), "−0.50");
+  assert.equal(f.signed(0), "0.00");
+  assert.equal(f.signed(-0.001), "0.00");
+  assert.equal(f.signed(null), "—");
+});
+
+test("compact quantities", () => {
+  assert.equal(f.compact(1_014_326), "1M");
+  assert.equal(f.compact(-2_500_000), "−2.5M");
+  assert.equal(f.compact(12_345), "12.3K");
+  assert.equal(f.compact(812), "812");
+  assert.equal(f.compact(0.25), "0.25");
+});
+
+test("small prices keep five significant figures", () => {
+  assert.equal(f.price(0.034233), "0.034233");
+  assert.equal(f.price(97999.2), "97,999.20");
+  assert.equal(f.price(1.23456), "1.2346");
+});
+
+test("instrument and strategy names", () => {
+  assert.deepEqual(f.splitInstrument("KURU2.MONUSDC"), { venue: "KURU2", symbol: "MONUSDC" });
+  assert.equal(f.strategyName("Strategy:demo-quoter-1"), "demo-quoter-1");
+  assert.equal(f.modeLabel("ReducePosition"), "Reduce");
+});
+
+test("durations read naturally", () => {
+  assert.equal(f.duration(42_000), "42s");
+  assert.equal(f.duration(3 * 60_000 + 5_000), "3m 5s");
+  assert.equal(f.duration(2 * 3_600_000 + 13 * 60_000), "2h 13m");
+});
+
+test("long hashes are shortened, short ones kept", () => {
+  assert.equal(f.shortHash("0x1234567890abcdef1234"), "0x1234…1234");
+  assert.equal(f.shortHash("0xabc"), "0xabc");
+});
