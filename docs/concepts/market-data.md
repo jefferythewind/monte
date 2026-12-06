@@ -1,9 +1,14 @@
 # Market Data
 
-Market data is the first stage of the Engine pipeline: venue messages are
-normalized into packets and applied to one order book (a `Feed`) per instrument,
+Market data is the first stage of the Engine pipeline: raw venue messages are
+normalized into packets and applied to one in-memory order book (**`Feed`**) per
+instrument (holding current bids, asks, recent trades, and a validity flag),
 which Signals then read. Replay and live trading share this exact path, so
 signal sampling, simulation, and live strategies see the same book state.
+
+> **New to order books?** See
+> [What Is an Order Book?](../trading-primer.md#1-what-is-an-order-book) for a
+> quick visual intro to bids, asks, spreads, BBO, and L2 vs. L3 books.
 
 - **One normalized format across venues:** every instrument is named
   `VENUE.SYMBOL` and delivered as normalized `MarketDataPacket`s.

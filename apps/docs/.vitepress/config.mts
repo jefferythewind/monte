@@ -31,6 +31,7 @@ export default withMermaid({
         text: "Start Here",
         items: [
           { text: "Overview", link: "/" },
+          { text: "Trading Primer (New to Quant?)", link: "/trading-primer" },
           { text: "Quickstart (5-Min Local)", link: "/quickstart" },
           { text: "Quant Workflow", link: "/quant-workflow" },
           { text: "System Overview", link: "/architecture/overview" },
@@ -43,8 +44,8 @@ export default withMermaid({
         items: [
           { text: "Market Data", link: "/concepts/market-data" },
           { text: "Signals", link: "/concepts/signals" },
-          { text: "Strategies", link: "/concepts/strategies/" },
           { text: "Actors", link: "/concepts/actors/" },
+          { text: "Strategies", link: "/concepts/strategies/" },
         ],
       },
       {
@@ -67,12 +68,12 @@ export default withMermaid({
         collapsed: true,
         items: [
           { text: "Signal Library", link: "/core-workflow/signal-library" },
-          { text: "Write a New Signal", link: "/core-workflow/writing-a-new-signal" },
           { text: "Sample Signals", link: "/core-workflow/signal-sampling" },
           { text: "Signal Viewer", link: "/core-workflow/signal-viewer" },
           { text: "Fit a Model", link: "/core-workflow/fitting-a-model" },
           { text: "Build a Strategy & Simulate", link: "/core-workflow/build-a-strategy" },
           { text: "Post-Trade Analysis", link: "/core-workflow/post-trade-analysis" },
+          { text: "Write a New Signal", link: "/core-workflow/writing-a-new-signal" },
           { text: "Feed Replay", link: "/core-workflow/feed-replay" },
           { text: "Profiling", link: "/core-workflow/profiling" },
           { text: "Testing", link: "/core-workflow/testing" },

@@ -3,6 +3,11 @@
 The repo's canonical vocabulary, for anyone writing code, docs, config, or
 commit messages. Use these terms; do not introduce synonyms.
 
+> **Looking for general trading terms** (`bps`, `BBO`, `spread`, `edge`,
+> `skew`, `IOC`, `maker/taker`, `markout`, `drawdown`)? See the
+> [Quant Jargon Cheat Sheet](trading-primer.md#7-quant-jargon-cheat-sheet) in
+> the [Trading & Market-Making Primer](trading-primer.md).
+
 - Each entry's "Replaces:" line lists names it supersedes. Much code still uses
   them, so these lines double as a migration map.
 - Names persisted outside the repo (on-disk archive paths, Postgres columns,

@@ -1,20 +1,24 @@
 # Signals
 
-- **A Signal is a value computed from market data or from other Signals,**
-  updated as packets arrive. Signal sampling, simulation, and live trading run
-  the same Signals, so what you fit on is what you trade on.
-- **You can compose Signals in Python** from library types such as `Midpoint`,
-  `PriceForSize`, `LinearCombination`, and `Expression`, or write a new Signal
-  in Rust; Rust runs both. Composition is usually cleaner when existing
-  building blocks express the idea.
+Think of the `SignalGraph` as a **reactive DAG (like a spreadsheet)** of
+streaming computations over market events. Each **Signal** node consumes market
+data or other Signals and outputs a `(value, is_valid)` pair whenever its inputs
+change. You wire Signals together in Python, serialize them to JSON, and Rust
+runs the exact same graph in signal sampling, simulation, and live trading.
+
+Key rules:
+
+- **Compose in Python or implement in Rust:** build from library types such as
+  `Midpoint`, `PriceForSize`, `LinearCombination`, and `Expression` when they
+  express the idea, or write a custom Rust Signal when you need custom state.
 - **Every Signal has a value and a validity flag.** Invalid means "do not
   use": an Actor whose valuation is invalid places no orders, and signal
   sampling writes a blank cell. Check `is_valid`, never the number.
 - **Impulse Signals hold a value only for the packet that produced it,** then
-  reset, such as the size of the trade that just printed.
-- **A Signal gets input one of two ways:** it subscribes to raw book or trade
-  updates (a source Signal), or depends on other Signals' outputs (a derived
-  Signal). A derived Signal runs only when an input changed.
+  reset (for example, the size of the trade that just printed).
+- **Two input styles:** a *source* Signal subscribes to raw book or trade updates;
+  a *derived* Signal depends on other Signals' outputs and runs only when an
+  input changed.
 - **Order is guaranteed only through dependencies.** If one Signal must see
   another's new value, it has to depend on it.
 

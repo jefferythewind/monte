@@ -4,6 +4,9 @@ Run the entire research-to-simulation loop locally on bundled multi-venue Avro
 fixtures — **no cloud server, Postgres database, API keys, or third-party
 Python packages required**.
 
+> **New to trading?** Read the 5-minute [Trading & Market-Making Primer](trading-primer.md)
+> first for plain-English explanations of order books, spreads, edge, skew, and PnL.
+>
 > **Ready for a live server?** See [Production Setup](operations/production-setup.md)
 > for deploying recorders, Postgres, the Data Dashboard, and live strategies on
 > a cloud host.
@@ -48,6 +51,38 @@ fitted_nnls                6.46     ...
 
 > **Tip:** On large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the
 > Python wrappers build and run release binaries (5–7× faster, identical output).
+
+### Reading the output
+
+| Column | Meaning |
+| --- | --- |
+| `PnL ($)` | Net profit or loss in quote currency (USDC), counting both realized cash from fills and the marked value of any remaining inventory. |
+| `Fills` | Number of order executions during the 15-minute window. |
+| `Pass Vol` | Passive (maker) volume filled by resting limit orders on the book. |
+| `Aggr Vol` | Aggressive (taker) volume filled by crossing the spread (`0` here because `Quoter` only posts passive orders). |
+| `End Pos` | Ending inventory in **base units** (MON). Positive = long, negative = short, `0` = flat. |
+| `Submits` / `Cancels` | Total order placements and cancellations sent to the simulated exchange. |
+
+**Why did `fitted_nnls` beat `baseline_midpoint`?** `KURU2` is an on-chain order
+book whose prices lag faster centralized exchanges (`Coinbase`, `Binance`,
+`Bybit`). Quoting around `KURU2`'s own midpoint leaves stale bids/asks sitting
+on the book right as the price moves — so faster traders pick them off (adverse
+selection). The fitted valuation combines the faster CEX order books to predict
+where `KURU2` is heading 2 seconds ahead, repricing quotes before they get hit.
+
+### Try a 2-minute tweak
+
+Open `examples/local_quickstart.py`, change `baseline_edge_bps=3.0` to `10.0`
+(requiring a wider profit margin on each quote), and re-run:
+
+```sh
+python3 examples/local_quickstart.py
+```
+
+Watch how `Fills` and `Pass Vol` drop because your quotes sit further from fair
+value. You can also inspect the generated JSON files (`valuation.json` and
+`strategy.json`) printed in the output — those are the exact artifacts Rust
+executes in both simulation and live trading.
 
 ---
 
@@ -172,20 +207,36 @@ position for every passive order. Learn more:
 
 ---
 
-## 3. Explore further locally
+## 3. Repository map
 
-- **Interactive Signal Viewer Demo (no build required):** step through a real
-  `signal_sampling` + `strategy_simulation` trace in your browser at
-  [algo-trading-docs.vercel.app/demo/](https://algo-trading-docs.vercel.app/demo/),
-  or locally with `python3 -m http.server 8000 --directory demo`.
-- **Live local stack (Docker Compose):** stream live multi-venue order books
-  into **LiveViewer** on your laptop with no API keys:
+If you are exploring the codebase as a developer, here is how Python and Rust
+fit together:
+
+| Path | Language | Role |
+| --- | --- | --- |
+| `src/algo_trading/` | Python (stdlib) | Builds deterministic JSON configs for Signals, sampling specs, and Strategies; launches Rust binaries; post-trade & fitting helpers. |
+| `crates/` | Rust | Performance-critical engine: `market_data` (recorders & normalizers), `signals` (reactive Signal DAG), `simulator` (queue-accurate exchange sim), `runtime` (`algo_mm_bot`), `venues` (live order entry). |
+| `examples/` | Python / Jupyter | Runnable end-to-end scripts (`local_quickstart.py`, `build_strategy.ipynb`). |
+| `scripts/` | Python / Shell | CLI entry points for deployment (`scripts/deployment/`), market stats, backfills, and research. |
+| `apps/` | TypeScript / Rust | `apps/live-viewer` (real-time order-book & strategy UI) and `apps/docs` (this docs site). |
+| `docker/` | Docker | Local LiveViewer + multi-venue recorder stack (`docker-compose.yml`). |
+| `control-repo-example/` | JSON / CSV | Template for your private production config repo. |
+
+## 4. Explore further locally
+
+- **Watch real live order books on your laptop (Docker Compose):** the fastest
+  way to *see* multi-venue order books, spreads, and trades in action with no
+  API keys:
 
   ```sh
   docker compose -f docker/docker-compose.yml up --build
   # Open http://127.0.0.1:8787
   ```
 
+- **Interactive Signal Viewer Demo (no build required):** step through a real
+  `signal_sampling` + `strategy_simulation` trace in your browser at
+  [algo-trading-docs.vercel.app/demo/](https://algo-trading-docs.vercel.app/demo/),
+  or locally with `python3 -m http.server 8000 --directory demo`.
 - **Run the test suites:**
 
   ```sh
@@ -195,9 +246,10 @@ position for every passive order. Learn more:
 
 ## Where to go next
 
+- New to trading concepts? Read the [Trading & Market-Making Primer](trading-primer.md).
 - Understand the core abstractions: [Market Data](concepts/market-data.md) →
-  [Signals](concepts/signals.md) → [Strategies](concepts/strategies/README.md) →
-  [Actors](concepts/actors/README.md).
+  [Signals](concepts/signals.md) → [Actors](concepts/actors/README.md) →
+  [Strategies](concepts/strategies/README.md).
 - Follow the full research loop in a notebook:
   `examples/build_strategy.ipynb` and [Quant Workflow](quant-workflow.md).
 - Deploy recorders and live strategies on a cloud server:

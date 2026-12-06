@@ -1,10 +1,18 @@
 # Actors
 
-- **An Actor trades one instrument around its valuation Signal,** its fair
-  value. While that Signal is invalid, the Actor places no orders.
-- **A `Quoter` rests limit orders; an `Aggressor` sends IOCs** when the book
-  trades far enough through fair value. Several Actors can share an
-  instrument and its position.
+An **Actor** is the decision-making component that turns a fair-value
+`valuation` Signal and your current inventory into concrete order requests
+(submit, cancel, modify). New to market-making concepts like edge, skew, and
+IOC orders? See the [Trading & Market-Making Primer](../../trading-primer.md) first.
+
+Key rules:
+
+- **One instrument per Actor:** each Actor trades one instrument around its
+  `valuation` Signal. While that Signal is invalid, it places no orders.
+- **Two built-in types:** a **`Quoter`** rests passive limit orders on both
+  sides of the book to earn the spread; an **`Aggressor`** fires immediate
+  (IOC) orders when the book crosses far enough through fair value. Several
+  Actors can share an instrument and its position.
 - **Edge is how far inside fair value an Actor must trade,** set by
   `baseline_edge_bps` and rounded outward to the price grid.
 - **Position skews edge back toward flat:** the side that would grow the
@@ -98,10 +106,19 @@ Type-specific parameters are on [Quoter](quoter.md#parameters),
 
 ## Edge And Position Skew
 
-Edge is how far inside fair value an Actor must trade: below it to buy, above
-it to sell. Both Actor types compute a required edge per side the same way.
+**Edge** is the profit margin an Actor requires relative to fair value: buy
+below fair value, sell above it. **Skew** shifts those margins based on your
+current inventory so you steer back toward flat.
 
-Position is measured in **iterations**: how many orders' worth is held.
+**Concrete example:** suppose fair value is `$1.0000` and `baseline_edge_bps`
+is `5` (`$0.0005`):
+- **When flat (`0` position):** you bid `$0.9995` and ask `$1.0005`.
+- **After a buy fill (now long):** you want to sell more than you want to buy,
+  so skew widens your bid (e.g. `$0.9992`, less eager to buy) and tightens your
+  ask (e.g. `$1.0004`, more eager to sell back to flat).
+
+Both Actor types compute required edge per side using **iterations** (how many
+orders' worth of inventory you hold):
 
 ```text
 iterations = abs(instrument_position) / quantity
@@ -179,30 +196,28 @@ types:
 | `ReducePosition` | Trade only the side that reduces absolute `instrument_position`, sized `min(quantity, abs(position))` so it does not overshoot flat. Once flat, the Strategy moves to `Stopped`. |
 | `NormalPaused`, `ReducePositionPaused`, `NormalOutsideTradingHours`, `ReducePositionOutsideTradingHours`, `Stopped` | Send no new orders; resting orders are canceled. |
 
-A reducing order is sized by the venue's size rules for the instrument
-(`OrderSizeRules`), which live trading reads from the venue at startup (KURU2,
-Lighter, Perpl, Hyperliquid, and HelloTrade; Crystal sets none yet) and a simulation from the recording, the simulation spec's overrides,
-and, for a Hyperliquid main-dex perp, the 10 USDC minimum live order entry
-applies. `min(quantity, abs(position))` goes
-onto the venue's size grid: a position is a running sum of fills in floating
-point, so the size that takes it to flat carries residue such as
-`0.00009000000000000021`, which a venue refuses. Residue snaps to the grid
-size it is off by; a size between two grid sizes rounds down. A position under
-one size unit or the venue's minimum quantity, or an order worth less than its
-minimum value, is nothing to send, so the actor sends nothing rather than an
-order the venue refuses every time. In every mode, an order under the venue's
-minimums is not sent. A configured `quantity` off the grid or under the
-minimum quantity fails the strategy's build: it is never rounded.
+### Order size rules and minimums
 
-The minimum value can only be checked against a price, so a `quantity` that
-was worth enough can fall under it when the price drops, and the actor then
-sends nothing for as long as that lasts. The live loop says so after each
-cycle: when an actor's configured order becomes worth less than the venue's
-minimum, it prints and logs a warning to the strategy log naming the order's
-value and the minimum, and an info line when it is worth the minimum again.
-The order is valued 1% under the lower of its fair value and any bid-side
-fair value, about where a bid rests, and counts as recovered only with 1% to
-spare, so a price at the minimum does not log a line every cycle.
+Every order is checked against the venue's size grid, minimum quantity, and
+minimum notional value (`OrderSizeRules`), read from the venue at startup live
+(KURU2, Lighter, Perpl, Hyperliquid, HelloTrade; Crystal sets none yet) and from
+the recording/spec in simulation (plus the 10 USDC live minimum on Hyperliquid
+main-dex perps):
+
+- **Configured `quantity` is never rounded:** a `quantity` off the venue's size
+  grid or below its minimum quantity fails strategy build immediately.
+- **Reducing orders snap to the grid:** because position is a running sum of
+  floating-point fills, `min(quantity, abs(position))` can carry residue like
+  `0.00009000000000000021`. Residue snaps to the nearest grid step, and sizes
+  between steps round down.
+- **Below minimums → no order sent:** in every mode, if an order falls below one
+  grid unit, minimum quantity, or minimum value, the Actor skips it rather than
+  sending a guaranteed reject.
+- **Price-drop warnings:** because minimum value depends on price, a previously
+  valid `quantity` can drop below the venue's minimum value if the asset price
+  falls. The live loop logs a warning (valuing the order 1% below the lower of
+  fair value and bid-side fair value) and an info line once it recovers with 1%
+  headroom.
 
 ## When Actors Reevaluate
 
