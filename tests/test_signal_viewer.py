@@ -1131,6 +1131,89 @@ class SignalViewerTests(unittest.TestCase):
         self.assertIn('aria-expanded="false"', result["collapsedAgain"])
         self.assertNotIn("ChildSignal", result["collapsedAgain"])
 
+    def test_end_of_packet_highlights_all_packet_changes_and_shows_deltas(self) -> None:
+        result = _run_viewer_js(
+            """
+            const elements = new Map([
+              ["signals", { innerHTML: "" }],
+              ["signal-note-text", { textContent: "" }],
+            ]);
+            document = { getElementById: id => elements.get(id) || null };
+            trace = {
+              signal_tree: [
+                { id: "val", label: "Valuation", children: [] },
+                { id: "flat", label: "Flat", children: [] },
+              ],
+              signals: [
+                { id: "val", label: "Valuation" },
+                { id: "flat", label: "Flat" },
+              ],
+              frames: [
+                {
+                  index: 0,
+                  kind: "end_of_packet",
+                  packet_index: 0,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008100", value: 0.008100 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [],
+                },
+                {
+                  index: 1,
+                  kind: "market_update",
+                  packet_index: 1,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [{ id: "val", value_dirty: true, validity_changed: false }],
+                },
+                {
+                  index: 2,
+                  kind: "market_update",
+                  packet_index: 1,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [],
+                },
+                {
+                  index: 3,
+                  kind: "end_of_packet",
+                  packet_index: 1,
+                  signals: {
+                    val: { is_valid: true, formatted: "0.008105", value: 0.008105 },
+                    flat: { is_valid: true, formatted: "1.0", value: 1.0 },
+                  },
+                  notifications: [],
+                },
+              ],
+            };
+            buildPacketOrdinals();
+            renderSignals(trace.frames[3]);
+            const eopHtml = elements.get("signals").innerHTML;
+            const eopNote = elements.get("signal-note-text").textContent;
+            renderSignals(trace.frames[2]);
+            const upd2Html = elements.get("signals").innerHTML;
+            const upd2Note = elements.get("signal-note-text").textContent;
+            renderSignals(trace.frames[1]);
+            const upd1Html = elements.get("signals").innerHTML;
+            this.__result = { eopHtml, eopNote, upd2Html, upd2Note, upd1Html };
+            """
+        )
+
+        self.assertIn('class="signal-node top-level changed"', result["eopHtml"])
+        self.assertIn('class="signal-delta up"', result["eopHtml"])
+        self.assertIn("+5e-6", result["eopHtml"])
+        self.assertEqual(result["eopNote"], "Blue signal rows changed on this packet.")
+        self.assertNotIn("changed", result["upd2Html"])
+        self.assertNotIn("signal-delta", result["upd2Html"])
+        self.assertEqual(result["upd2Note"], "Blue signal rows changed on this update.")
+        self.assertIn('class="signal-node top-level changed"', result["upd1Html"])
+        self.assertIn("+5e-6", result["upd1Html"])
+
     def test_lazy_packet_loading_preserves_existing_ladder_dom(self) -> None:
         result = _run_viewer_js(
             """
