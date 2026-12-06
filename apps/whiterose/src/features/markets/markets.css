@@ -1,0 +1,29 @@
+.markets { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+.markets { align-items: stretch; }
+.markets__slot {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-md);
+  /* Cards making room slide; the one being dragged follows the pointer exactly. */
+  transition: transform var(--duration-move) var(--ease-out);
+}
+.markets__slot .ladder-card { background: var(--color-surface); transition: box-shadow var(--duration-base) var(--ease-out), scale var(--duration-base) var(--ease-out); }
+.markets__slot[data-lifted] { transition: none; }
+.markets__slot[data-lifted] .ladder-card { scale: 1.015; box-shadow: var(--shadow-popover); border-color: var(--color-border-strong); }
+.markets__slot[data-dropping] { transition: transform var(--duration-move) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .markets__slot, .markets__slot[data-dropping], .markets__slot .ladder-card { transition: none; }
+}
+.markets-empty { border: 1px dashed var(--color-border-strong); border-radius: var(--radius-lg); padding: var(--space-12) 0; }
+
+.catalog { width: min(340px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: var(--space-2); }
+.catalog__preset {
+  display: flex; flex-direction: column; gap: 2px; align-items: flex-start;
+  padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-sm);
+  background: var(--color-accent-soft); text-align: left; font-size: var(--text-md);
+}
+.catalog__preset:hover { border-color: var(--color-accent); }
+.catalog__list { max-height: 360px; overflow: auto; }
+.catalog__venue { display: flex; align-items: center; gap: var(--space-2); }
+.catalog__none { padding: var(--space-4); color: var(--color-text-muted); font-size: var(--text-md); }
+.catalog .ds-menu__item:disabled { opacity: 0.5; cursor: default; }
