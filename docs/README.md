@@ -100,9 +100,9 @@ and process layout.
 ## Research
 
 - Signals:
-  [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Use the Signal Library](core-workflow/signal-library.md),
   [Signal Types](reference/signal-types.md) (every type's parameters),
+  [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Sample Signals](core-workflow/signal-sampling.md),
   [Use Signal Viewer](core-workflow/signal-viewer.md)
 - Models and strategies:

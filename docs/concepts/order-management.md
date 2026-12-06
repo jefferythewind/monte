@@ -1,30 +1,23 @@
 # Order Management
 
-- **One order manager owns every order a Strategy sends,** the same way in
-  live trading, shadow trading, and simulation. Actors send intents; venues
-  and the simulator answer with order events in the same shape.
-- **Every order has our internal order ID, which venues never see,** and a
-  venue order ID from the venue's ack. A modify's new order gets its own
-  internal order ID.
-- **What each venue supports is one table,** `algo_mm_core::venue_capabilities`:
-  cancelling before the ack, modifies, what a refused modify leaves, pipelined
-  modifies, and required post-only. Live validation, the order manager, and
-  the exchange simulator all read it, so simulation behaves as the venue does.
-- **An order has at most one cancel in flight.** Nothing is queued: until the
-  venue answers, no other cancel or modify is sent for that order. On
-  Hyperliquid a modify's new order can be modified again before the answer.
-- **A pending submit can be canceled only where the venue cancels by our
-  ID** (Crystal, HelloTrade, Hyperliquid, Lighter). On Kuru, KURU2, and Perpl
-  an order waits for its ack before it can be canceled.
-- **A modify is a cancel plus a new order,** sent as one request, and only on
-  a venue with a native modify (Crystal, Perpl, Hyperliquid), or on KURU2 for
-  a post-only Quoter (one in-place replace). Strategy validation, live and in
-  simulation, rejects a `modify` Quoter anywhere else.
-- **Rejects escalate.** Every reject has a kind. Repeated submit rejects hold
-  back the order, then block a side, then stop the strategy, after a run of
-  one kind on a side or a burst of rejects other than expected ones; live,
-  three cancel rejects for one order start a graceful shutdown and six stop
-  the process.
+`OrderManager` owns the lifecycle of every order a Strategy sends — turning
+Actor `OrderIntent`s into venue `OrderRequest`s and applying venue/simulator
+`OrderEvent`s back to order state — using the exact same state machine in live
+trading, shadow trading, and simulation.
+
+- **Two order IDs:** every order gets our own internal order ID (which venues
+  never see, including the new order created by a modify) and a venue order ID
+  once acknowledged.
+- **Venue capabilities live in one table** (`algo_mm_core::venue_capabilities`):
+  pre-ack cancels, native modifies, pipelined modifies, and required post-only.
+  Live validation, the order manager, and the simulator all read it so
+  simulation matches live behavior.
+- **At most one cancel in flight per order:** nothing is queued behind an
+  unanswered cancel (except where a venue explicitly supports pipelined
+  modifies).
+- **Rejects escalate automatically:** repeated submit or cancel rejects back
+  off, block a side, or stop the strategy depending on the reject kind and
+  mode (see [Rejects](#rejects)).
 
 Simulator timing and fills:
 [Execution And Simulator Semantics](execution-and-simulator-semantics.md).

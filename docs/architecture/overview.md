@@ -47,8 +47,9 @@ Deeper: [Packet Lifecycle](packet-lifecycle.md),
 - Rust defines runtime components; Python configures them.
 - Python config objects are immutable, with deterministic hashes derived from
   their parameters.
-- Prefer many simple Signals that compose. Write a new Signal when complex
-  stateful behavior is needed.
+- Support both composing simple building-block Signals and writing new Rust
+  Signals directly, preferring composition when existing building blocks express
+  the idea cleanly.
 
 ## Processes
 
