@@ -1071,18 +1071,27 @@ class SignalViewerTests(unittest.TestCase):
               id: "parent",
               label: "ParentSignal",
               children: [
-                { id: "child", label: "ChildSignal", role: "s0", children: [] },
+                {
+                  id: "child",
+                  label: "ChildSignal",
+                  role: "s0",
+                  children: [
+                    { id: "grandchild", label: "GrandchildSignal", children: [] },
+                  ],
+                },
               ],
             };
             trace = { signal_tree: [tree], signals: [] };
             const byId = new Map([
               ["parent", { id: "parent", label: "ParentSignal" }],
               ["child", { id: "child", label: "ChildSignal" }],
+              ["grandchild", { id: "grandchild", label: "GrandchildSignal" }],
             ]);
             const firstFrame = {
               signals: {
                 parent: { is_valid: true, formatted: "10" },
                 child: { is_valid: true, formatted: "1" },
+                grandchild: { is_valid: true, formatted: "0.5" },
               },
               notifications: [],
             };
@@ -1090,21 +1099,19 @@ class SignalViewerTests(unittest.TestCase):
               signals: {
                 parent: { is_valid: true, formatted: "11" },
                 child: { is_valid: true, formatted: "2" },
+                grandchild: { is_valid: true, formatted: "0.6" },
               },
               notifications: [],
             };
 
             initializeExpandedSignalIds();
             const initial = renderSignalNode(tree, firstFrame, new Set(), byId, 0, 0);
-            expandedSignalIds.add("parent");
-            const expanded = renderSignalNode(tree, firstFrame, new Set(), byId, 0, 0);
             const expandedAfterPacket = renderSignalNode(tree, nextFrame, new Set(), byId, 0, 0);
             expandedSignalIds.delete("parent");
             const collapsedAgain = renderSignalNode(tree, nextFrame, new Set(), byId, 0, 0);
 
             this.__result = {
               initial,
-              expanded,
               expandedAfterPacket,
               collapsedAgain,
             };
@@ -1113,15 +1120,11 @@ class SignalViewerTests(unittest.TestCase):
 
         self.assertIn('class="signal-toggle"', result["initial"])
         self.assertIn('data-signal-id="parent"', result["initial"])
-        self.assertIn('aria-expanded="false"', result["initial"])
-        self.assertIn(">+<", result["initial"])
+        self.assertIn('aria-expanded="true"', result["initial"])
+        self.assertIn(">-<", result["initial"])
         self.assertIn("ParentSignal", result["initial"])
-        self.assertNotIn("ChildSignal", result["initial"])
-        self.assertIn('class="signal-toggle"', result["expanded"])
-        self.assertIn('data-signal-id="parent"', result["expanded"])
-        self.assertIn('aria-expanded="true"', result["expanded"])
-        self.assertIn(">-<", result["expanded"])
-        self.assertIn("ChildSignal", result["expanded"])
+        self.assertIn("ChildSignal", result["initial"])
+        self.assertNotIn("GrandchildSignal", result["initial"])
         self.assertIn('aria-expanded="true"', result["expandedAfterPacket"])
         self.assertIn('<div class="value">11</div>', result["expandedAfterPacket"])
         self.assertIn("ChildSignal", result["expandedAfterPacket"])

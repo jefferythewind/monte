@@ -1549,6 +1549,11 @@ function signalInfo(signalId, byId = signalInfoById()) {{
 
 function initializeExpandedSignalIds() {{
   expandedSignalIds.clear();
+  for (const node of signalTree()) {{
+    if (Array.isArray(node.children) && node.children.length) {{
+      expandedSignalIds.add(node.id);
+    }}
+  }}
 }}
 
 function signalValueText(frame, signalId) {{
