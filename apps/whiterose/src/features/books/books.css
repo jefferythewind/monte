@@ -1,0 +1,174 @@
+.ladder-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+/* ---- Card ---- */
+.ladder-card {
+  container: ladder / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+.ladder-card__head { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-3); }
+.ladder-card__head--movable { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+:root[data-reordering], :root[data-reordering] * { cursor: grabbing !important; }
+.ladder-card__title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.ladder-card__title .market-name { min-width: 0; flex: 1; }
+.ladder-card__end { margin-left: auto; display: flex; align-items: center; gap: var(--space-1); flex: none; }
+.ladder-card__grip {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 24px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-subtle);
+  cursor: inherit;
+  transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ladder-card__head--movable:hover .ladder-card__grip { color: var(--color-text-muted); }
+}
+.ladder-card__grip[aria-pressed="true"] { color: var(--color-accent); background: var(--color-accent-soft); }
+.ladder-card--reference .market-name__pair { color: var(--color-text-muted); }
+.ladder-card__facts { display: flex; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+.ladder-card__fact { overflow: hidden; text-overflow: ellipsis; }
+.ladder-card__ours { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-height: 22px; overflow: hidden; }
+.ladder-card__ours > * { flex: none; }
+.ladder-card__none { color: var(--color-text-subtle); font-size: var(--text-sm); line-height: 22px; }
+.fv-offset { font-style: normal; opacity: 0.75; margin-left: 4px; }
+
+/* ---- Ladder ---- */
+.ladder {
+  --ladder-row: 24px;
+  --ladder-cols: minmax(0, 1.25fr) minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 0.75fr);
+  --ladder-pad: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.ladder--compact { --ladder-row: 20px; font-size: var(--text-xs); }
+.ladder--invalid { opacity: 0.55; }
+
+.ladder__head, .ladder__row, .ladder__spread {
+  display: grid;
+  grid-template-columns: var(--ladder-cols);
+  align-items: center;
+  column-gap: var(--space-2);
+  padding: 0 var(--ladder-pad);
+}
+.ladder__head {
+  height: 28px;
+  color: var(--color-text-subtle);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-caps);
+  border-top: 1px solid var(--color-divider);
+}
+.ladder__row { position: relative; height: var(--ladder-row); white-space: nowrap; }
+.ladder__row > :not(.ladder__bar) { position: relative; overflow: hidden; text-overflow: ellipsis; }
+.ladder__own { text-align: left; }
+.ladder__price, .ladder__size, .ladder__trade { text-align: right; }
+
+/* Depth bars fill from the right edge; scaling (not resizing) keeps updates smooth. */
+.ladder__bar {
+  position: absolute;
+  inset: 1px 0;
+  transform-origin: right center;
+  transform: scaleX(var(--depth, 0));
+  border-radius: 2px 0 0 2px;
+  pointer-events: none;
+}
+.ladder--motion .ladder__bar { transition: transform 320ms var(--ease-out); }
+.ladder__row--ask .ladder__bar { background: var(--color-ask-soft); }
+.ladder__row--bid .ladder__bar { background: var(--color-bid-soft); }
+.ladder__row--ask .ladder__price { color: var(--color-ask); }
+.ladder__row--bid .ladder__price { color: var(--color-bid); }
+.ladder__row--mine .ladder__price { font-weight: var(--weight-semibold); }
+.ladder__row--mine { box-shadow: inset 2px 0 0 currentColor; }
+.ladder__row--ask.ladder__row--mine { color: var(--color-ask); }
+.ladder__row--bid.ladder__row--mine { color: var(--color-bid); }
+.ladder__row--mine .ladder__size { color: var(--color-text); }
+
+.ladder__qty { display: inline-block; padding: 0 3px; margin-right: -3px; border-radius: 3px; }
+.ladder--motion .ladder__qty--up { animation: ladder-flash-up 700ms var(--ease-out); }
+.ladder--motion .ladder__qty--down { animation: ladder-flash-down 700ms var(--ease-out); }
+@keyframes ladder-flash-up { from { background: var(--color-ok-soft); color: var(--color-pos); } }
+@keyframes ladder-flash-down { from { background: var(--color-critical-soft); color: var(--color-neg); } }
+
+.ladder__trade--buy, .ladder__trade--sell { opacity: calc(0.3 + 0.7 * var(--fade, 1)); font-weight: var(--weight-medium); }
+.ladder__trade--buy { color: var(--color-bid); }
+.ladder__trade--sell { color: var(--color-ask); }
+
+/* The spread: the anchor between the sides, raised above the card. */
+.ladder__spread {
+  height: 34px;
+  margin: 3px 0;
+  background: var(--color-surface-raised);
+  border-top: 1px solid var(--color-border-strong);
+  border-bottom: 1px solid var(--color-border-strong);
+  font-size: var(--text-sm);
+}
+.ladder__spread-label { color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ladder__spread-label b { color: var(--color-text); font-weight: var(--weight-medium); margin-left: 4px; }
+.ladder__mid {
+  grid-column: 2 / span 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  color: var(--color-text);
+  transition: color var(--duration-base);
+}
+.ladder__mid.pos { color: var(--color-pos); }
+.ladder__mid.neg { color: var(--color-neg); }
+.ladder__spread--waiting { display: flex; justify-content: center; gap: var(--space-2); color: var(--color-text-muted); }
+
+.own { display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 6px; border-radius: var(--radius-xs); font-size: var(--text-xs); font-weight: var(--weight-medium); max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.own--buy { background: var(--color-bid-soft); color: var(--color-bid); }
+.own--sell { background: var(--color-ask-soft); color: var(--color-ask); }
+.own--pending { opacity: 0.55; }
+.own--done { background: var(--color-ok-soft); color: var(--color-ok); opacity: var(--fade, 1); }
+.own__filled { color: var(--color-ok); }
+
+/* Narrow cards drop the trades column instead of squeezing every number. */
+@container ladder (max-width: 330px) {
+  .ladder { --ladder-cols: minmax(0, 1.1fr) minmax(0, 1.15fr) minmax(0, 0.95fr); --ladder-pad: var(--space-3); }
+  .ladder__trade { display: none; }
+  .ladder__mid { grid-column: 2 / span 2; }
+  .ladder-card__head { padding: var(--space-3); }
+}
+@container ladder (min-width: 460px) {
+  .ladder { font-size: var(--text-md); }
+}
+
+/* ---- Strategy books, traded first: the traded book wide and complete, references lean ---- */
+.books__actions { display: flex; align-items: center; gap: var(--space-3); }
+.books--focus { grid-template-columns: repeat(var(--books-cols, 4), minmax(0, 1fr)); }
+.books--focus > .ladder-card--traded { grid-column: span 2; }
+@container main (max-width: 1100px) {
+  .books--focus { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container main (max-width: 640px) {
+  .books--focus { grid-template-columns: minmax(0, 1fr); }
+  .books--focus > .ladder-card--traded { grid-column: auto; }
+}
+.books--focus .ladder-card--reference .ladder { --ladder-cols: minmax(0, 1fr) minmax(0, 1fr); }
+.books--focus .ladder-card--reference :is(.ladder__own, .ladder__trade) { display: none; }
+.books--focus .ladder-card--reference .ladder__mid { grid-column: 2; }
+/* The empty line keeps its height, so every card's ladder starts at the same place. */
+.books--focus .ladder-card--reference .ladder-card__none { visibility: hidden; }
