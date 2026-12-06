@@ -19,6 +19,7 @@ export {
   Modal, ConfirmProvider, useConfirm, ToastProvider, useToast, CommandMenu,
   type Command, type ConfirmOptions, type ToastKind,
 } from "./Overlay.tsx";
+export { TooltipLayer } from "./Tooltip.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
 export { useArrivals, FeedList } from "./arrivals.tsx";
 export { PageHeader, SectionLabel, Stack } from "./Page.tsx";

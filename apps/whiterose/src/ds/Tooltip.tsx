@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import "./Tooltip.css";
+
+/** How long a pointer rests on something before its tooltip shows. */
+const DELAY = 700;
+/** Moving to a neighbour within this time shows its tooltip at once. */
+const WARM = 500;
+const GAP = 6;
+const EDGE = 8;
+
+interface Tip { text: string; x: number; y: number; below: boolean; instant: boolean }
+
+/**
+ * One tooltip for the whole app. Any element with `data-tip` gets it: on a
+ * resting mouse pointer after a short delay, or on keyboard focus at once.
+ * Once one tooltip has shown, its neighbours show without waiting, so running
+ * along a toolbar reads every label. It sits above its element unless there is
+ * no room, and never leaves the viewport. Touch never shows it: anything with
+ * a tooltip must also make sense without one.
+ */
+export function TooltipLayer() {
+  const [tip, setTip] = useState<Tip | null>(null);
+  const bubble = useRef<HTMLDivElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const target = useRef<HTMLElement | null>(null);
+  const closedAt = useRef(0);
+
+  useEffect(() => {
+    const show = (el: HTMLElement, instant: boolean) => {
+      const text = el.dataset.tip;
+      if (!text || !el.isConnected) return;
+      const box = el.getBoundingClientRect();
+      const below = box.top < 40;
+      setTip({ text, x: box.left + box.width / 2, y: below ? box.bottom + GAP : box.top - GAP, below, instant });
+    };
+    const hide = () => {
+      window.clearTimeout(timer.current);
+      if (target.current) closedAt.current = performance.now();
+      target.current = null;
+      setTip(null);
+    };
+    const arm = (el: HTMLElement, viaKeyboard: boolean) => {
+      if (target.current === el) return;
+      window.clearTimeout(timer.current);
+      const warm = target.current != null || performance.now() - closedAt.current < WARM;
+      target.current = el;
+      if (viaKeyboard || warm) show(el, true);
+      else {
+        setTip(null);
+        timer.current = window.setTimeout(() => show(el, false), DELAY);
+      }
+    };
+
+    const onOver = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse") return;
+      const el = (event.target as Element | null)?.closest?.<HTMLElement>("[data-tip]");
+      if (el) arm(el, false);
+      else if (target.current) hide();
+    };
+    const onFocus = (event: FocusEvent) => {
+      const el = (event.target as Element | null)?.closest?.<HTMLElement>("[data-tip]");
+      if (el && el.matches(":focus-visible")) arm(el, true);
+    };
+    const onBlur = () => { if (target.current && !target.current.contains(document.activeElement)) hide(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") hide(); };
+    const onLeave = (event: PointerEvent) => { if (!event.relatedTarget) hide(); };
+
+    document.addEventListener("pointerover", onOver);
+    document.addEventListener("pointerdown", hide, true);
+    document.addEventListener("pointerleave", onLeave);
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("focusout", onBlur);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", hide, true);
+    window.addEventListener("blur", hide);
+    return () => {
+      window.clearTimeout(timer.current);
+      document.removeEventListener("pointerover", onOver);
+      document.removeEventListener("pointerdown", hide, true);
+      document.removeEventListener("pointerleave", onLeave);
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("focusout", onBlur);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("blur", hide);
+    };
+  }, []);
+
+  // Clamp to the viewport once the bubble's width is known.
+  useEffect(() => {
+    const el = bubble.current;
+    if (!el || !tip) return;
+    const width = el.offsetWidth;
+    const left = Math.min(Math.max(EDGE, tip.x - width / 2), window.innerWidth - width - EDGE);
+    el.style.left = `${left}px`;
+  }, [tip]);
+
+  if (!tip) return null;
+  return createPortal(
+    <div
+      ref={bubble}
+      className="ds-tooltip"
+      role="tooltip"
+      data-side={tip.below ? "below" : "above"}
+      data-instant={tip.instant || undefined}
+      style={{ top: tip.y, left: tip.x }}
+    >
+      {tip.text}
+    </div>,
+    document.body,
+  );
+}
