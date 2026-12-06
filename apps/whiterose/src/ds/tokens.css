@@ -1,0 +1,238 @@
+/*
+ * Design tokens, in three layers:
+ *   1. Primitives: raw palette and scales. Never used by components directly.
+ *   2. Semantic: what a value means (surface, text, positive, bid...). Themes
+ *      redefine only this layer.
+ *   3. Component: declared at the top of each component's CSS, built from
+ *      semantic tokens, so a component can be restyled in one place.
+ */
+
+:root {
+  /* ---- 1. Primitives ---- */
+  --gray-0: oklch(1 0 0);
+  --gray-50: oklch(0.975 0.002 258);
+  --gray-100: oklch(0.945 0.003 258);
+  --gray-150: oklch(0.915 0.004 258);
+  --gray-200: oklch(0.87 0.005 258);
+  --gray-300: oklch(0.76 0.007 258);
+  --gray-400: oklch(0.64 0.01 258);
+  --gray-500: oklch(0.53 0.012 258);
+  --gray-600: oklch(0.42 0.012 258);
+  --gray-700: oklch(0.31 0.01 258);
+  --gray-750: oklch(0.27 0.009 258);
+  --gray-800: oklch(0.235 0.008 258);
+  --gray-850: oklch(0.205 0.007 258);
+  --gray-900: oklch(0.175 0.006 258);
+  --gray-950: oklch(0.145 0.005 258);
+
+  --lavender-300: #cbc8ff;
+  --lavender-400: #b2aeff;
+  --lavender-500: #9893ff;
+  --lavender-600: #7a74f0;
+  --orange-400: #ffa86b;
+  --orange-500: #ff8f4a;
+  --orange-600: #e0712c;
+  --blue-400: #79aaff;
+  --blue-500: #5a92f5;
+  --blue-600: #3b74d8;
+  --green-400: #5fd69b;
+  --green-500: #36bf7c;
+  --green-600: #1f9a5f;
+  --red-400: #ff7a7a;
+  --red-500: #f25555;
+  --red-600: #cf3838;
+  --amber-400: #f7c35f;
+  --amber-500: #eaa93a;
+  --amber-600: #c2841b;
+  --teal-400: #5fd3d0;
+  --pink-400: #f58fc9;
+
+  --space-0: 0;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+
+  --font-sans: "Inter", "Inter Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Martian Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  /* Small labels: section names, table and ladder headers, counts. */
+  --font-label: var(--font-mono);
+
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-md: 13px;
+  --text-base: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --text-2xl: 24px;
+  --text-3xl: 30px;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  --leading-tight: 1.2;
+  --leading-normal: 1.45;
+  --tracking-caps: 0.04em;
+
+  /*
+   * Motion. Fast and restrained: a strong ease-out for nearly everything,
+   * no springs or bounce. Keyboard changes are instant; every animation has
+   * a reduced-motion path. Exit is faster than entry.
+   */
+  --duration-instant: 70ms;
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --duration-move: 250ms;
+  --duration-slow: 300ms;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-press: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --press-scale: 0.97;
+  --hit-min: 24px;
+
+  --z-sticky: 10;
+  --z-popover: 40;
+  --z-modal: 60;
+  --z-toast: 80;
+
+  /* Layout */
+  --sidebar-width: 236px;
+  --sidebar-width-collapsed: 68px;
+  --topbar-height: 64px;
+  --page-gutter: var(--space-8);
+  --control-height-sm: 30px;
+  --control-height-md: 38px;
+  --control-height-lg: 44px;
+}
+
+/* ---- 2. Semantic, dark (default) ---- */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-bg: var(--gray-950);
+  --color-sidebar: var(--gray-950);
+  --color-surface: var(--gray-850);
+  --color-surface-raised: var(--gray-800);
+  --color-surface-sunken: var(--gray-900);
+  --color-surface-hover: rgba(255, 255, 255, 0.04);
+  --color-surface-active: rgba(255, 255, 255, 0.07);
+  --color-overlay: rgba(0, 0, 0, 0.62);
+  --color-border: rgba(255, 255, 255, 0.06);
+  --color-border-strong: rgba(255, 255, 255, 0.12);
+  --color-divider: rgba(255, 255, 255, 0.07);
+
+  --color-text: var(--gray-50);
+  --color-text-muted: var(--gray-400);
+  --color-text-subtle: var(--gray-500);
+  --color-text-inverse: var(--gray-950);
+
+  --color-accent: var(--lavender-500);
+  --color-accent-strong: var(--lavender-400);
+  --color-accent-soft: rgba(152, 147, 255, 0.14);
+  --color-accent-2: var(--orange-500);
+  --color-focus: var(--lavender-400);
+
+  --color-primary-bg: var(--gray-50);
+  --color-primary-text: var(--gray-950);
+  --color-primary-hover: var(--gray-0);
+
+  --color-pos: var(--green-400);
+  --color-neg: var(--red-400);
+  --color-critical: var(--red-500);
+  --color-critical-soft: rgba(242, 85, 85, 0.13);
+  --color-warning: var(--amber-400);
+  --color-warning-soft: rgba(247, 195, 95, 0.12);
+  --color-ok: var(--green-400);
+  --color-ok-soft: rgba(95, 214, 155, 0.12);
+  --color-info-soft: rgba(152, 147, 255, 0.12);
+
+  --color-bid: var(--blue-400);
+  --color-bid-soft: rgba(121, 170, 255, 0.13);
+  --color-ask: var(--orange-400);
+  --color-ask-soft: rgba(255, 168, 107, 0.13);
+
+  --chart-1: var(--lavender-500);
+  --chart-2: var(--orange-500);
+  --chart-3: var(--teal-400);
+  --chart-4: var(--blue-400);
+  --chart-5: var(--pink-400);
+  --chart-6: var(--amber-400);
+  --chart-grid: rgba(255, 255, 255, 0.05);
+  --chart-axis: var(--gray-500);
+
+  --shadow-popover: 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --shadow-modal: 0 32px 96px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+/* ---- 2. Semantic, light ---- */
+[data-theme="light"] {
+  color-scheme: light;
+  --color-bg: var(--gray-50);
+  --color-sidebar: var(--gray-50);
+  --color-surface: var(--gray-0);
+  --color-surface-raised: var(--gray-50);
+  --color-surface-sunken: var(--gray-100);
+  --color-surface-hover: rgba(0, 0, 0, 0.03);
+  --color-surface-active: rgba(0, 0, 0, 0.06);
+  --color-overlay: rgba(20, 20, 24, 0.35);
+  --color-border: rgba(0, 0, 0, 0.07);
+  --color-border-strong: rgba(0, 0, 0, 0.14);
+  --color-divider: rgba(0, 0, 0, 0.07);
+
+  --color-text: var(--gray-900);
+  --color-text-muted: var(--gray-500);
+  --color-text-subtle: var(--gray-400);
+  --color-text-inverse: var(--gray-0);
+
+  --color-accent: var(--lavender-600);
+  --color-accent-strong: var(--lavender-600);
+  --color-accent-soft: rgba(122, 116, 240, 0.12);
+  --color-accent-2: var(--orange-600);
+  --color-focus: var(--lavender-600);
+
+  --color-primary-bg: var(--gray-900);
+  --color-primary-text: var(--gray-0);
+  --color-primary-hover: var(--gray-700);
+
+  --color-pos: var(--green-600);
+  --color-neg: var(--red-600);
+  --color-critical: var(--red-600);
+  --color-critical-soft: rgba(207, 56, 56, 0.1);
+  --color-warning: var(--amber-600);
+  --color-warning-soft: rgba(194, 132, 27, 0.12);
+  --color-ok: var(--green-600);
+  --color-ok-soft: rgba(31, 154, 95, 0.1);
+  --color-info-soft: rgba(122, 116, 240, 0.1);
+
+  --color-bid: var(--blue-600);
+  --color-bid-soft: rgba(59, 116, 216, 0.1);
+  --color-ask: var(--orange-600);
+  --color-ask-soft: rgba(224, 113, 44, 0.1);
+
+  --chart-1: var(--lavender-600);
+  --chart-2: var(--orange-600);
+  --chart-3: #1f9e9b;
+  --chart-4: var(--blue-600);
+  --chart-5: #c4458d;
+  --chart-6: var(--amber-600);
+  --chart-grid: rgba(0, 0, 0, 0.05);
+  --chart-axis: var(--gray-400);
+
+  --shadow-popover: 0 12px 40px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
