@@ -1,265 +1,202 @@
-# Quickstart: from a fresh checkout to a trading strategy
+# Quickstart: Your First Strategy in 5 Minutes
 
-> **Just want to try it locally in 5 minutes?** Run `python3 examples/local_quickstart.py` from the repository root. It runs signal sampling, NNLS valuation fitting, and out-of-sample strategy simulation locally on bundled multi-venue Avro fixtures with no cloud server, Postgres database, API keys, or third-party Python packages required.
+Run the entire research-to-simulation loop locally on bundled multi-venue Avro
+fixtures — **no cloud server, Postgres database, API keys, or third-party
+Python packages required**.
 
-The rest of this guide walks through the full production setup: set up research locally and recording on a cloud
-server, then fit a valuation and run it as a strategy. The example trades
-`KURU2.MONUSDC`, predicting `COINBASE.MONUSD` from signals on other MON
-markets.
+> **Ready for a live server?** See [Production Setup](operations/production-setup.md)
+> for deploying recorders, Postgres, the Data Dashboard, and live strategies on
+> a cloud host.
 
-## What runs where
+## Prerequisites
 
-| Component | Usual location | Job |
-| --- | --- | --- |
-| Recorder | Prod | One per venue: record market data to disk for replay and publish it live. |
-| Postgres | Managed database | Store the segment index and computed hourly market stats. |
-| Data Dashboard | Local machine or Vercel | Read Postgres to show coverage and statistics. |
-| Signal sampling and strategy simulation | Prod | Replay recorded data with a signal sampling spec to produce a sample table for fitting, or with a strategy config to run a strategy simulation. |
-| Python research | A control host: your laptop or a sandbox | Build signal sampling specs, orchestrate remote replay, fit models, and produce valuation and strategy JSON. |
-| Strategy process | Prod | Load JSON, subscribe to live market data, and submit orders. |
-| LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
+- **Rust `1.95+`** (pinned in `rust-toolchain.toml`)
+- **Python `3.10+`** (standard library only for this quickstart)
 
-- Recorders (`<venue>_recorder`), signal sampling and strategy simulation,
-  the strategy process (`algo_mm_bot`), and LiveViewer are Rust binaries built
-  from this repo on prod. Recorders run as systemd services; Binance, Bybit, and OKX get
-  one per category (spot and perp).
-- The sample table can come back to the control host without copying the
-  market-data archive. A control host also deploys the other hosts; see
-  [Control Hosts](operations/host-roles.md#control-hosts).
-- Production uses the exported signal configuration; the Python fitting
-  process does not need to stay running.
-- Python service helpers also run on prod, for indexing and scheduled stats.
-
-## 1. Check out the repo
+## 1. Clone and run
 
 ```sh
 git clone https://github.com/monad-crypto/algo-trading.git
 cd algo-trading
+
+python3 examples/local_quickstart.py
 ```
 
-- You need Git, Python, and Rust.
-- Rust: the workspace pins `1.95.0` in `rust-toolchain.toml` (minimum `1.95` in `Cargo.toml`).
-- Python: use 3.12 for the research examples. Install the package with its research extras from `pyproject.toml`:
+The first run compiles the Rust `signal_sampling` and `strategy_simulation`
+binaries (~1–2 minutes). Subsequent runs finish in a few seconds and print:
+
+```text
+[1/3] Sampling 15 minutes of multi-venue training data (Rust signal_sampling)...
+      Sampled to train_samples.csv in 1.2s
+
+[2/3] Fitting zero-intercept NNLS valuation (2s KURU2.MONUSDC lookahead)...
+      Training rows : ...
+      In-sample R^2 : 0.4555  (RMSE: ... bps)
+      Learned weights:
+        ...
+      Saved valuation JSON to .../valuation.json
+
+[3/3] Simulating out-of-sample 15-minute test window on KURU2.MONUSDC...
+      Completed 2 strategy simulations in 1.4s
+
+=== Out-of-Sample Simulation Results (KURU2.MONUSDC, 15 min) ===
+Strategy                PnL ($)   Fills     Pass Vol   Aggr Vol    End Pos   Submits   Cancels
+----------------------------------------------------------------------------------------------
+baseline_midpoint         -1.26     ...
+fitted_nnls                6.46     ...
+```
+
+> **Tip:** On large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the
+> Python wrappers build and run release binaries (5–7× faster, identical output).
+
+---
+
+## 2. Walkthrough: what just happened
+
+`examples/local_quickstart.py` exercises the exact same Rust engine and Python
+config layer used in production, over a bundled 30-minute multi-venue window
+(`KURU2.MONUSDC`, `COINBASE.MONUSD`, `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`,
+`BYBIT.MONUSDT`):
+
+```mermaid
+flowchart LR
+    Avro[(Bundled Avro Segments)] --> Sample[1. signal_sampling]
+    Sample --> CSV[train_samples.csv]
+    CSV --> Fit[2. Python NNLS Fit]
+    Fit --> Val[valuation.json]
+    Val --> Sim[3. strategy_simulation]
+    Avro --> Sim
+    Sim --> Res[Baseline vs Fitted PnL]
+```
+
+### Step A — Define candidate Signals in Python
+
+Signals are immutable Python objects that serialize to JSON for Rust to execute.
+Here we build a target `Midpoint` on `KURU2.MONUSDC` and candidate reference
+signals (`Midpoint` and `PriceForSize` at 25k and 100k quantity) across the CEX
+venues:
+
+```python
+from algo_trading.signals import Midpoint, PriceForSize
+
+target_midpoint = Midpoint("KURU2.MONUSDC")
+coinbase_mid = Midpoint("COINBASE.MONUSD")
+coinbase_depth = PriceForSize("COINBASE.MONUSD", target_qty=25_000)
+```
+
+Learn more: [Signals](concepts/signals.md) and [Signal Library](core-workflow/signal-library.md).
+
+### Step B — Sample at informative moments (`signal_sampling`)
+
+We attach a 2-second `TimeLookahead` on `KURU2.MONUSDC` (the label we want to
+predict) and a `TradeSampler` on each reference venue so we record a row
+whenever a reference trade prints:
+
+```python
+from algo_trading.signal_sampling import (
+    SignalSampling,
+    SignalSamplingSpec,
+    TimeLookahead,
+    TradeSampler,
+)
+
+spec = SignalSamplingSpec(
+    name="local_quickstart_train",
+    signals=[target_midpoint, *candidates.values()],
+    output_signals=[target_midpoint, *candidates.values()],
+    lookaheads=[TimeLookahead(target_midpoint, seconds=2.0)],
+    samplers=[TradeSampler(inst) for inst in reference_instruments],
+    start_ts=TRAIN_START_NS,
+    end_ts=TRAIN_END_NS,
+    output_path=sample_csv,
+)
+SignalSampling.run(spec, env={"MARKET_DATA_ROOT": str(MARKET_DATA_ROOT)})
+```
+
+Rust replays the 15-minute training window through `MarketDataEngine` and
+writes `train_samples.csv`. Learn more: [Signal Sampling](core-workflow/signal-sampling.md).
+
+### Step C — Fit a `LinearCombination` valuation
+
+Using `train_samples.csv`, Python fits non-negative weights predicting the
+2-second price move from the centered reference signals, and wraps the result
+into a `LinearCombination` signal:
+
+```python
+from algo_trading.fitting import save_signal
+from algo_trading.signals import LinearCombination
+
+valuation = LinearCombination(weights=comb_weights, signals=comb_signals)
+save_signal(out_dir / "valuation.json", valuation)
+```
+
+The saved `valuation.json` is directly loadable by both simulation and the live
+strategy process. Learn more: [Fit a Model](core-workflow/fitting-a-model.md).
+
+### Step D — Plug into a `Quoter` and simulate out of sample
+
+We build two `Strategy` configs — one quoting around the raw `KURU2.MONUSDC`
+midpoint, and one quoting around our fitted `valuation` — and run both in
+parallel over the held-out 15-minute window with realistic 400 ms order latency:
+
+```python
+from algo_trading.strategy import (
+    Quoter,
+    SimulationCase,
+    SimulatorConfig,
+    Strategy,
+    StrategySimulationBatch,
+)
+
+strategy = Strategy(
+    actors=[
+        Quoter(
+            instrument="KURU2.MONUSDC",
+            valuation=valuation,
+            quantity=10_000,
+            baseline_edge_bps=3.0,
+            price_change_mode="cancel_and_submit",
+        )
+    ],
+    pnl_mark_signal=target_midpoint,
+    pnl_monitor_params={"drawdown_reduce": 4000, "drawdown_shutdown": 5000},
+)
+```
+
+Because `KURU2` is an order-by-order venue, the simulator tracks exact queue
+position for every passive order. Learn more:
+[Strategies](concepts/strategies/README.md) and
+[Build a Strategy & Simulate](core-workflow/build-a-strategy.md).
+
+---
+
+## 3. Explore further locally
+
+- **Interactive Signal Viewer Demo (no build required):** step through a real
+  `signal_sampling` + `strategy_simulation` trace in your browser at
+  [algo-trading-docs.vercel.app/demo/](https://algo-trading-docs.vercel.app/demo/),
+  or locally with `python3 -m http.server 8000 --directory demo`.
+- **Live local stack (Docker Compose):** stream live multi-venue order books
+  into **LiveViewer** on your laptop with no API keys:
 
   ```sh
-  python3.12 -m venv .venv
-  source .venv/bin/activate
-  python -m pip install -e ".[research]"
+  docker compose -f docker/docker-compose.yml up --build
+  # Open http://127.0.0.1:8787
   ```
 
-- The Data Dashboard also needs Node.js with `--env-file` support, and npm.
-
-## 2. Prepare a recording server
-
-- Size CPU, memory, and disk for the instruments you will record. The host
-  installer targets Debian/Ubuntu.
-- Hetzner is a good, inexpensive option: a dedicated server from its
-  [Server Auction](https://www.hetzner.com/sb) runs around $30/month. Auction
-  prices move with demand, and its dedicated servers are in Germany and
-  Finland only, so weigh that against the latency guidance below.
-- Choose the location by latency to the data and execution endpoints you need.
-  Check current provider prices before ordering storage or compute.
-- Select your SSH public key when creating the server. Without one, run
-  `ssh-keygen -t ed25519` locally and add the public key to the provider. Keep
-  the private key local.
-- Add an SSH alias `prod` (server IP, login user, key) to your local SSH config
-  and test it:
+- **Run the test suites:**
 
   ```sh
-  ssh prod 'hostname'
+  cargo test --workspace
+  PYTHONPATH=src python3 -m unittest discover -s tests
   ```
 
-- Use a separate data volume when archive growth requires it. Mount it at
-  `/data`, make the mount persist across restarts, and confirm
-  `/data/market_data` is on the intended disk.
+## Where to go next
 
-## 3. Open the repo in your AI tool
-
-Open the local checkout in your AI coding tool and confirm its terminal can use
-the same SSH connection; access from your own terminal alone is not enough.
-
-> Run `ssh prod 'hostname'` to verify access. Read `AGENTS.md` and the deployment
-> docs, starting with "Set Up a Host". Set up this repository at
-> `/srv/algo-mm` on prod. Install the required Rust toolchain and build
-> dependencies there. Use the repo's host deployment helpers where possible.
-
-[Set Up a Host](operations/deployment.md#set-up-a-host) walks through the
-two configs that drive the setup and the helper that installs a host's
-services.
-
-## 4. Create a Postgres database
-
-- Segments live on the server's disk. Postgres holds the segment index (which
-  instrument each segment contains, its time range, and its storage status)
-  and the hourly market stats. The Data Dashboard reads it.
-- Create a database and copy its connection URL. The dashboard supports a Neon
-  connection through `DATABASE_URL`; you can host Postgres elsewhere.
-- Use one database for both the segment index and the dashboard. Size it for
-  the expected index size and query load.
-
-## 5. Configure `.env`
-
-```sh
-cp -n .env.example .env
-```
-
-Set these values, replacing the placeholders. Local `.env` values do not reach
-remote systemd services: ask your AI to install the service values in
-`/etc/algo-mm/algo-mm.env` on prod as well.
-
-```dotenv
-# Local dashboard:
-DATABASE_URL=postgresql://user:password@host/db?sslmode=require
-
-# Segment index and hourly stats services: use the SAME database URL.
-MARKET_DATA_SEGMENTS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require
-MARKET_STATS_DATABASE_URL=postgresql://user:password@host/db?sslmode=require
-
-# Paths on prod, used when Rust runs there:
-MARKET_DATA_ROOT=/data/market_data
-SIGNAL_SAMPLING_ROOT=/data/samples
-
-# Monad RPC for the on-chain markets. Monad's public endpoints work; set
-# your own for higher rate limits or archive history:
-RPC_URL=https://rpc.monad.xyz
-RPC_WEBSOCKET_URL=wss://rpc.monad.xyz
-```
-
-- Use local output paths when Python writes files on your own machine.
-- `CLICKHOUSE_URL` is needed only for backfills from that historical source.
-- Add venue API credentials when a recorded or execution venue requires them.
-- Object-storage credentials are needed only if you enable uploads; the
-  dashboard needs only `DATABASE_URL`.
-- Keep secrets out of Git.
-
-## 6. Record market data
-
-Record every instrument the model and strategy use: the instrument you trade,
-the prediction target, and the reference instruments the signals read:
-
-> Set up persistent market-data recording on prod for KURU2.MONUSDC,
-> COINBASE.MONUSD, KRAKEN.USDCUSD, BYBIT.MONUSDT, OKX.MONUSDT,
-> BINANCE.MONUSDTP, and OKX.MONUSDTP. List each one under its recorder's
-> `instruments` in my control repo's `deploy/hosts/fal0/production-services.json`. Write recordings to
-> `/data/market_data`. Configure the segment spool and the Postgres ingestion
-> timer, including the segment index tables. Verify that finalized segments
-> appear on disk and that their time ranges appear in Postgres. Show me the
-> service names and how to read their logs.
-
-- First set up a control repo from
-  [`control-repo-example/`](../control-repo-example/README.md) and point
-  `ALGO_CONTROL_REPO` at it. Name the server's location as
-  a colo there: give it a row in `deploy/colos.csv`, ideally a three-letter
-  abbreviation such as `fra`, then set that `colo` in the services config.
-  See [Set Up a Host](operations/deployment.md#set-up-a-host).
-- Start from the example's `deploy/hosts/fal0/production-services.json`
-  and select the recorders you need: `kuru2`, `coinbase`, `kraken`,
-  `bybit-spot`, `okx-spot`, `binance-perp`, and `okx-perp`. Each recorder's
-  `instruments` lists the instruments it records on this host; set them to the
-  instruments above, since the example's lists are only a starting set. The
-  file is in your control repo, so your choice never shows up as a diff here. [Deployment](operations/deployment.md)
-  covers service generation and the separate ingestion and upload jobs.
-- KURU2 has no on-chain book to walk, so a first recording has to start at the
-  markets' deployment (`START_BLOCK` 113639000, as in the example services
-  config) and catch up from there; later runs seed from the archive's newest
-  book snapshot. Starting anywhere later means an empty book, which the
-  recorder refuses unless `ALLOW_EMPTY_BOOK_START=true`. See
-  [How each venue seeds](architecture/market-data-feeds.md#how-each-venue-seeds).
-- A running recorder is not enough: verify the segment index advances. Coverage
-  appears only after segments are finalized and the ingestion job runs.
-- Upload to object storage is separate from registering local segments in
-  Postgres.
-
-## 7. Open the Data Dashboard
-
-```sh
-cd data-dashboard
-npm ci
-npm run dev
-```
-
-- Open [http://127.0.0.1:8789](http://127.0.0.1:8789); Ctrl-C stops it.
-  Return to the repo root (`cd ..`) for the remaining steps.
-- Select venues, instrument families, and UTC dates, and confirm overlapping
-  coverage for every model input.
-- It queries Postgres directly; you do not need local copies of the segments.
-- For a persistent dashboard, import the repo into Vercel with Root Directory
-  `data-dashboard` and the same `DATABASE_URL`, then deploy. See
-  [the dashboard setup](../data-dashboard/README.md).
-
-## 8. Fit a model and test on other dates
-
-A few hours of overlapping coverage is enough to try the workflow end to end;
-a meaningful fit needs several days, so the training, validation, and test
-splits can each cover different dates. Pick a prediction target for the same
-underlying asset: to trade `KURU2.MONUSDC`, predicting `COINBASE.MONUSD` is
-reasonable. Both represent MON, but `KURU2.MONUSDC` is quoted in USDC and
-`COINBASE.MONUSD` in USD, so divide the target by `KRAKEN.USDCUSD` to put it in
-USDC and take the USDC/USD spread out of what the model has to learn. The
-valuation still has to handle the remaining venue price differences.
-
-> Fit a valuation for a strategy that trades KURU2.MONUSDC.
->
-> - Choose reasonable training, validation, and test date splits.
-> - Use COINBASE.MONUSD divided by KRAKEN.USDCUSD as the prediction target,
->   so it is in USDC like KURU2.MONUSDC.
-> - Build reasonable signal sets from these reference instruments:
->   BYBIT.MONUSDT, OKX.MONUSDT, BINANCE.MONUSDTP, and OKX.MONUSDTP.
-> - Sample on trades in all of the reference instruments.
-> - Use time lookaheads of 1s, 2s, 4s, and 8s, and BBO quantity-change
->   lookaheads of 16, 32, and 64 changes.
-> - Fit with NNLS.
-> - Run a strategy simulation of KURU2.MONUSDC on the test dates with a
->   reasonable quoting configuration: start from a 4 bps baseline edge and
->   choose reasonable values for the other parameters.
-> - Report PnL, fills, inventory, and drawdown, and compare against a simple
->   midpoint valuation.
-
-- Select models and parameters on the validation dates; keep the test dates
-  out of both.
-- If the data does not cover separate training, validation, and test dates,
-  record more before trusting the results.
-- See [Fitting a Model](core-workflow/fitting-a-model.md) and
-  [Build a Strategy](core-workflow/build-a-strategy.md).
-
-## 9. Put the valuation into a production strategy
-
-The fitted valuation becomes the pricing signal for the traded instrument; the
-prediction target and the execution instrument can differ.
-
-> Build a strategy JSON that uses this fitted valuation to quote KURU2.MONUSDC.
-> Carry over the tested quoting and risk parameters. Configure all required
-> live feeds and the execution account on prod. Validate the runtime and
-> strategy JSON files, then run in shadow mode and inspect the output. Use the
-> deployment workflow to enable live execution when I ask to start trading.
-
-- The Rust strategy process loads the JSON, subscribes to live market data,
-  evaluates the valuation, and submits orders to the configured venue.
-- Two KURU2 requirements catch people out: `feeds` must include
-  `KURU2.MONUSDC` itself, because maker fills come from its live stream, and
-  the funds must sit in AccountCore rather than the wallet, deposited before
-  the first run. See [Kuru2 Live](venues/order-entry/kuru2.md).
-- Commands and services: [Running Live Strategies](operations/live-strategies.md)
-  and [Deployment](operations/deployment.md).
-- Keeping each prod strategy's configs and history in a team repo:
-  [Tracking Production Strategies](operations/strategy-repo.md).
-
-## 10. Watch the strategy in LiveViewer
-
-LiveViewer shows live order-book ladders from the recorders, each strategy's
-status, quotes, and logs, and the operator controls. Use it to check the shadow
-run before enabling live execution.
-
-> Enable the LiveViewer service on prod in the deployment config, install it,
-> and confirm its health check passes.
-
-- It binds to `127.0.0.1:8787` on prod. Do not expose that port publicly;
-  forward it instead:
-
-  ```sh
-  ssh -N -L 8787:127.0.0.1:8787 prod
-  ```
-
-- Open [http://127.0.0.1:8787](http://127.0.0.1:8787), add ladders for
-  `KURU2.MONUSDC` and `COINBASE.MONUSD`, and find your strategy in the strategy
-  table. See [LiveViewer](core-workflow/live-viewer/README.md).
+- Understand the core abstractions: [Market Data](concepts/market-data.md) →
+  [Signals](concepts/signals.md) → [Strategies](concepts/strategies/README.md) →
+  [Actors](concepts/actors/README.md).
+- Follow the full research loop in a notebook:
+  `examples/build_strategy.ipynb` and [Quant Workflow](quant-workflow.md).
+- Deploy recorders and live strategies on a cloud server:
+  [Production Setup](operations/production-setup.md).

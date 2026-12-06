@@ -31,7 +31,7 @@ export default withMermaid({
         text: "Start Here",
         items: [
           { text: "Overview", link: "/" },
-          { text: "Quickstart", link: "/quickstart" },
+          { text: "Quickstart (5-Min Local)", link: "/quickstart" },
           { text: "System Overview", link: "/architecture/overview" },
           { text: "Quant Workflow", link: "/quant-workflow" },
           { text: "Glossary", link: "/glossary" },
@@ -39,15 +39,21 @@ export default withMermaid({
         ],
       },
       {
-        text: "Concepts",
+        text: "Core Concepts",
         items: [
           { text: "Market Data", link: "/concepts/market-data" },
-          { text: "Timestamps", link: "/concepts/timestamps" },
           { text: "Signals", link: "/concepts/signals" },
-          { text: "Signal Callbacks", link: "/concepts/signal-callbacks" },
           { text: "Strategies", link: "/concepts/strategies/" },
-          { text: "Strategy Config", link: "/concepts/strategies/config" },
           { text: "Actors", link: "/concepts/actors/" },
+        ],
+      },
+      {
+        text: "Deep Concepts",
+        collapsed: true,
+        items: [
+          { text: "Timestamps", link: "/concepts/timestamps" },
+          { text: "Signal Callbacks", link: "/concepts/signal-callbacks" },
+          { text: "Strategy Config", link: "/concepts/strategies/config" },
           { text: "Order Management", link: "/concepts/order-management" },
           {
             text: "Execution & Simulator Semantics",
@@ -58,6 +64,7 @@ export default withMermaid({
       },
       {
         text: "Research Workflow",
+        collapsed: true,
         items: [
           { text: "Sample Signals", link: "/core-workflow/signal-sampling" },
           { text: "Signal Viewer", link: "/core-workflow/signal-viewer" },
@@ -73,6 +80,7 @@ export default withMermaid({
       },
       {
         text: "Venues",
+        collapsed: true,
         items: [
           { text: "Market Data by Venue", link: "/venues/market-data/" },
           { text: "Order Entry by Venue", link: "/venues/order-entry/" },
@@ -80,7 +88,9 @@ export default withMermaid({
       },
       {
         text: "Production & Operations",
+        collapsed: true,
         items: [
+          { text: "Production Setup", link: "/operations/production-setup" },
           { text: "Host Roles", link: "/operations/host-roles" },
           { text: "Deployment", link: "/operations/deployment" },
           { text: "NATS Server", link: "/operations/nats-server" },
@@ -94,6 +104,7 @@ export default withMermaid({
       },
       {
         text: "Internals & Reference",
+        collapsed: true,
         items: [
           { text: "Recording", link: "/architecture/recording" },
           { text: "Market Definitions", link: "/architecture/market-definitions" },

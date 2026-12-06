@@ -37,6 +37,15 @@ starting from normalized `MarketDataPacket`s. Components:
 
 ## Who Observes What
 
+```mermaid
+flowchart LR
+    Pkt[MarketDataPacket] --> MU["1. Market Updates: Feeds & Signals"]
+    MU --> Obs1["Actors & market-update samplers"]
+    Obs1 --> EOP["2. End of Packet: Pre-reset Signals"]
+    EOP --> Obs2["EOP Actors & EOPSignalSamplers"]
+    Obs2 --> AP["3. After Packet: Reset impulses"]
+```
+
 The lifecycle is split by who may observe which state:
 
 - Market update callbacks update Feeds and signals from updates.

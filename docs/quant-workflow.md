@@ -5,6 +5,18 @@ the doc that owns each step. The premise: research, replay, recording, and live
 trading share one market-data and signal path, so a signal that works in signal
 sampling is the same signal a live actor reads.
 
+```mermaid
+flowchart LR
+    Seg[(Avro Segments)] --> Samp["signal_sampling (Rust)"]
+    Samp --> CSV[samples.csv]
+    CSV --> Fit["Fit Valuation (Python)"]
+    Fit --> Val[valuation.json]
+    Val --> Sim["strategy_simulation (Rust)"]
+    Seg --> Sim
+    Sim --> PTA[Post-Trade Analysis]
+    Val --> Live["algo_mm_bot (Shadow → Live)"]
+```
+
 ## 1. Have A Signal Idea
 
 - Start from a hypothesis about market state: short-term momentum (an `EMA`

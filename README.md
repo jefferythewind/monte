@@ -95,21 +95,21 @@ This runs the entire research-to-simulation loop locally on the repository's bun
 3. **Out-of-sample simulation** (`strategy_simulation` Rust binary) over the held-out 15-minute window quoting `KURU2.MONUSDC`, comparing a simple midpoint baseline against the fitted multi-venue valuation.
 4. **Artifact export** of production-compatible `valuation.json` and `strategy.json`.
 
-### 2. Optional: Install Python Research Extras & Run Tests
+### 2. Optional: Install Python Notebook Libraries & Run Tests
 
-For Jupyter notebooks and the full Python fitting helpers:
+The core Python package under `src/` uses only the standard library (`PYTHONPATH=src`). For Jupyter notebooks and the full fitting helpers, install the research libraries in a virtualenv:
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[research]"
+python -m pip install pandas numpy scipy matplotlib jupyter
 ```
 
 Run the Rust workspace tests and Python replay/simulation fixture tests:
 
 ```sh
 cargo test --workspace
-python -m unittest discover -s tests
+PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
 > **Tip:** For research runs over large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the Python wrappers build and run release binaries (5–7× faster, identical output). Leave it unset for test runs.
@@ -138,7 +138,7 @@ To regenerate the demo from the Rust binary and fixtures, run `python3 scripts/b
 
 ### 5. End-to-End Production Recording, Modeling & Live Trading
 
-Follow the full [Quickstart Guide](docs/quickstart.md) to deploy recorders, inspect coverage in the Data Dashboard, sample signals, fit a valuation model ([examples/build_strategy.ipynb](examples/build_strategy.ipynb)), simulate, and run a strategy in shadow mode and live mode watched in LiveViewer.
+Follow the [Production Setup Guide](docs/operations/production-setup.md) to deploy recorders, inspect coverage in the Data Dashboard, sample signals, fit a valuation model ([examples/build_strategy.ipynb](examples/build_strategy.ipynb)), simulate, and run a strategy in shadow mode and live mode watched in LiveViewer.
 
 ---
 
@@ -163,7 +163,8 @@ Follow the full [Quickstart Guide](docs/quickstart.md) to deploy recorders, insp
 ## Documentation
 
 - **[Documentation Index](docs/README.md)** — full map of concepts, workflows, internals, and venue guides
-- **[Quickstart](docs/quickstart.md)** — fresh checkout to recording, fitting, simulating, and live trading
+- **[Quickstart](docs/quickstart.md)** — 5-minute local quickstart and first-strategy walkthrough
+- **[Production Setup](docs/operations/production-setup.md)** — cloud recorders, Postgres, Data Dashboard, and live trading
 - **[Glossary](docs/glossary.md)** — canonical terminology (segments, feeds, signals, valuations, markouts)
 - **[System Overview](docs/architecture/overview.md)** — design principles, processes, and packet flow
 - **[Quant Workflow](docs/quant-workflow.md)** — signal sampling, fitting, simulation, and post-trade analysis

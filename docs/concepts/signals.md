@@ -67,6 +67,15 @@ kuru2_spread_bps = Expression(
 )
 ```
 
+```mermaid
+flowchart LR
+    CB[COINBASE.MONUSD Feed] --> PFS["PriceForSize (10k)"]
+    OKX[OKX.MONUSDT Feed] --> MID["Midpoint"]
+    PFS --> LC["LinearCombination (fair_value)"]
+    MID --> LC
+    LC -->|"valid: quote; invalid: pull"| Quoter["Quoter Actor"]
+```
+
 ## Validity
 
 Every Signal has two outputs:
