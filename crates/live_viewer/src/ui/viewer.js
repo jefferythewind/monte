@@ -1806,22 +1806,22 @@ function ladderDensityIndex(instrument, book) {
   if (!book || !tickSize || tickSize <= 0) return 0;
   const asks = book.asks || [];
   const bids = book.bids || [];
-  // Measure how many ticks span the first 4 occupied levels on each side.
-  const askSpan = asks.length >= 2
-    ? (Number(asks[Math.min(3, asks.length - 1)].price) - Number(asks[0].price)) / tickSize
+  const baseDepth = maxLevels || serverBookDepth;
+  // Choose the largest readable row height that fits at least ~4 nonzero levels
+  // on each side within the global `Levels` vertical budget (`baseDepth * 24px`).
+  const wantIdx = Math.min(3, Math.max(0, baseDepth - 1));
+  const askSpan = asks.length > 1
+    ? (Number(asks[Math.min(wantIdx, asks.length - 1)].price) - Number(asks[0].price)) / tickSize
     : 0;
-  const bidSpan = bids.length >= 2
-    ? (Number(bids[0].price) - Number(bids[Math.min(3, bids.length - 1)].price)) / tickSize
+  const bidSpan = bids.length > 1
+    ? (Number(bids[0].price) - Number(bids[Math.min(wantIdx, bids.length - 1)].price)) / tickSize
     : 0;
-  const spreadSpan = (asks.length && bids.length)
-    ? (Number(asks[0].price) - Number(bids[0].price)) / tickSize
-    : 0;
-  const sparsity = Math.max(askSpan, bidSpan, spreadSpan);
-  if (sparsity <= 6) return 0;
-  if (sparsity <= 11) return 1;
-  if (sparsity <= 17) return 2;
-  if (sparsity <= 26) return 3;
-  return 4;
+  const neededTicks = Math.ceil(Math.max(askSpan, bidSpan)) + 1;
+  for (let i = 0; i < LADDER_DENSITIES.length; i++) {
+    const fits = Math.max(baseDepth, Math.round((baseDepth * 24) / LADDER_DENSITIES[i].rowPx));
+    if (fits >= neededTicks) return i;
+  }
+  return LADDER_DENSITIES.length - 1;
 }
 
 function renderLadder(instrument) {
