@@ -113,7 +113,7 @@ Then open `http://127.0.0.1:8787/`.
     accumulated client-side from `/events` snapshots with no extra wire data.
   - **Orders** (`?orders=0` when off): toggles dotted resting-order lifetime
     lines on charts (fill arrows stay visible).
-  - **Sort (`A–Z | Live first`):** alphabetizes open instruments, or moves
+  - **Sort (`A–Z | Traded First`):** alphabetizes open instruments, or moves
     instruments with an online non-`Stopped` strategy to the front while
     preserving relative order.
   - When multiple online strategies quote the same instrument, a strategy
