@@ -1,0 +1,17 @@
+.telemetry { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--text-md); }
+.telemetry--online { color: var(--color-text); }
+.telemetry--stale { color: var(--color-warning); }
+.telemetry--offline { color: var(--color-critical); }
+.telemetry--unknown { color: var(--color-text-muted); }
+
+.strategy-title { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.strategy-title__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.strategy-title__name { font-weight: var(--weight-medium); font-size: var(--text-base); color: var(--color-text); }
+.strategy-title__markets { color: var(--color-text-muted); font-size: var(--text-sm); max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
+
+.meter-cell { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 140px; width: 100%; }
+.meter-cell .ds-meter { flex: 1; }
+.meter-cell__text { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+
+.pnl-cell { font-weight: var(--weight-medium); }
+.severity-cell { width: 20px; }
