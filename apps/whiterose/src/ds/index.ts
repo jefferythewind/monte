@@ -2,3 +2,4 @@
 // Feature code composes these; it does not style raw elements itself.
 
 export { cx } from "./cx.ts";
+export { Icon, type IconName } from "./Icon.tsx";
