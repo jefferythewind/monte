@@ -9,6 +9,20 @@ recording on a cloud server, then fit a valuation and run it as a strategy. The
 example trades `KURU2.MONUSDC`, predicting `COINBASE.MONUSD` from signals on
 other MON markets.
 
+## Contents
+
+- [What runs where](#what-runs-where)
+- [1. Check out the repo](#1-check-out-the-repo)
+- [2. Prepare a recording server](#2-prepare-a-recording-server)
+- [3. Open the repo in your AI tool](#3-open-the-repo-in-your-ai-tool)
+- [4. Create a Postgres database](#4-create-a-postgres-database)
+- [5. Configure `.env`](#5-configure-env)
+- [6. Record market data](#6-record-market-data)
+- [7. Open the Data Dashboard](#7-open-the-data-dashboard)
+- [8. Fit a model and test on other dates](#8-fit-a-model-and-test-on-other-dates)
+- [9. Put the valuation into a production strategy](#9-put-the-valuation-into-a-production-strategy)
+- [10. Watch the strategy in LiveViewer](#10-watch-the-strategy-in-liveviewer)
+
 ## What runs where
 
 | Component | Usual location | Job |

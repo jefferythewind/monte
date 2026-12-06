@@ -1,7 +1,5 @@
 # LiveViewer Development
 
-For changing the viewer's backend or UI. Using it: [LiveViewer](README.md).
-
 - **Each page holds one `/events` stream** naming the ladders it wants in its
   `instruments` parameter; the backend subscribes to NATS only for those. It
   sends at most 5 snapshots a second, compressed with zstd where the browser
@@ -13,6 +11,8 @@ For changing the viewer's backend or UI. Using it: [LiveViewer](README.md).
   controls reach the running strategy processes.
 - **The Rust viewer's UI follows the MDS-2026 design specification** in native
   HTML and CSS; the static frontend in `apps/live-viewer` does not.
+
+For changing the viewer's backend or UI. Using it: [LiveViewer](README.md).
 
 ## Contents
 
@@ -154,7 +154,7 @@ Product exceptions and remaining limits:
 
 Fonts:
 
-- `src/ui/fonts.css` embeds Latin WOFF2 faces from `@fontsource/inter` 5.2.8
+- `crates/live_viewer/src/ui/fonts.css` embeds Latin WOFF2 faces from `@fontsource/inter` 5.2.8
   and `@fontsource/roboto-mono` 5.2.7. The page makes no external font
   requests; other characters use the declared system fallbacks.
 - Font and icon licenses are next to the stylesheet.

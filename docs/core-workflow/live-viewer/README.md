@@ -1,25 +1,18 @@
 # LiveViewer
 
-- **It shows live ladders and every strategy's status from NATS,** keeping
-  the same Feed state a strategy would. Its only writes are the strategy
-  controls (mode, drawdown limits, high-water mark reset), sent over NATS to
-  the running strategy processes.
-- **It binds to `127.0.0.1:8787` by default; do not expose that port.** Reach
-  it through an SSH tunnel, or put an authenticating proxy in front.
-- **It is not read-only: whoever can use it can control the live strategy processes.**
-  The viewer has no login, so who may use it is decided at the edge
-  (loopback, SSH tunnel, authenticating proxy). It does reject cross-origin
-  requests unless their origin is listed with `--allowed-origin`.
-- **Pass `--read-only` for a viewer that must not send controls,** such as a
-  local or development viewer pointed at production NATS (see
-  [LiveViewer Development](development.md)).
-- **A ladder shows a book only once it is open and a new snapshot arrives.**
-  The viewer subscribes only to instruments with open ladders.
-- **It keeps only what it saw live,** the last 2000 log lines per strategy.
-  The strategy log file is the complete record of a run.
-- **A strategy that stops publishing stays listed,** as Stale, then Offline,
-  under the strategy table's **All** view; the default **Online** view hides
-  it.
+- **Shows live ladders and every strategy's status from NATS,** keeping the
+  same Feed state a strategy would, and sends operator controls (mode,
+  drawdown limits, high-water mark reset) back over NATS.
+- **Not read-only by default — bind to `127.0.0.1:8787` only.** There is no
+  built-in login, so reach it via an SSH tunnel or authenticating proxy; pass
+  `--read-only` whenever a viewer must not send controls (such as local UI
+  development against production NATS).
+- **Subscribes lazily per open ladder:** a ladder shows a book once opened and
+  a fresh snapshot arrives.
+- **Keeps only live state** (the last 2,000 log lines per strategy); the
+  strategy log file is the complete record.
+- **Offline strategies stay listed** under the strategy table's **All** view
+  (as Stale, then Offline); the default **Online** view hides them.
 
 Changing the viewer or its UI: [LiveViewer Development](development.md). The
 live stream itself (transport, subjects, envelope):
@@ -33,6 +26,8 @@ live stream itself (transport, subjects, envelope):
 - [Market Ladders](#market-ladders)
 - [Strategy Table](#strategy-table)
 - [Options](#options)
+- [Order Fills On The Ladder](#order-fills-on-the-ladder)
+- [Market Trades On The Ladder](#market-trades-on-the-ladder)
 
 ## How It Works
 

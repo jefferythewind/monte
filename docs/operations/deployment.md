@@ -1,17 +1,19 @@
 # Deployment
 
-How to set up a host that records market data and runs strategies, then how
-to keep it up to date. Your control repo drives everything: a private repo,
-separate from this one, holding a colos file for the installation and a host
-config and a services config for each host. `scripts/deployment/hosts.py`
-turns a host's configs into a plan it prints, or runs with `--execute`.
+- **Your control repo drives everything:** a separate private repo holds
+  `deploy/colos.csv` plus each host's config and services config.
+- **Dry-run by default:** `scripts/deployment/hosts.py` prints the plan; pass
+  `--execute` to apply changes.
+- **Never build as `root`:** the `algo` user owns `/srv/algo-mm` and builds
+  binaries; `root` only installs systemd units and OS-level config.
+- **Rebuilds never auto-restart services:** pull and build safely while
+  recorders and strategies run, then restart units explicitly.
+- **Live strategies are excluded from `needrestart`** so unattended OS upgrades
+  do not kill running strategies.
 
-- Which hosts to run, what runs on each, and how research reaches them:
-  [Host Roles](host-roles.md).
-- How the pieces fit together:
-  [Live Deployment Design](../architecture/live-deployment-design.md).
-- Accounts, file modes, and strategy units:
-  [Users And Permissions](users-and-permissions.md).
+Host roles and research routing: [Host Roles](host-roles.md). Architecture:
+[Live Deployment Design](../architecture/live-deployment-design.md). Accounts
+and file modes: [Users And Permissions](users-and-permissions.md).
 
 ## Contents
 
@@ -411,7 +413,7 @@ Each recorder entry lists the instruments that unit records under
   `{"category": "spot" | "perp", "symbol": "BTCUSDT"}`, Bybit
   `{"category": "spot" | "linear", "symbol": "BTCUSDT"}`, and OKX
   `{"inst_id": "BTC-USDT-SWAP"}`. See
-  [Recorder Setup](../venues/market-data/binance.md).
+  [Recorder Setup](recorder-setup/README.md#venues).
 - Coinbase, Kraken, Lighter, Databento, and HelloTrade do the same with their
   own native IDs: `{"product_id": "MON-USD"}`, `{"pair": "BTC/USD"}`,
   `{"market_index": 91}`, `{"raw_symbol": "SPY"}` (Databento, within

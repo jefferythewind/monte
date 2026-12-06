@@ -175,7 +175,8 @@ the same on every venue:
     second).
   - `MAX_FEE_PER_GAS_WEI` alone: pay the network price, capped.
   - Both set: fixed fees. Startup rejects a priority fee above the max fee.
-- Optional venue tuning variables are listed per venue below.
+- Optional venue tuning variables are listed per venue in
+  [Order Entry](../venues/order-entry/README.md).
 - A venue that sets `private_key_env` reads its key from that variable instead
   of `STRATEGY_PRIVATE_KEY`; see [Several Venues](#several-venues) for which
   venues may share a key.
@@ -420,10 +421,10 @@ Off by default. Both modes take two flags that trade a core for latency:
   [CPU isolation](deployment.md#cpu-isolation)). Do not exclude the core
   from `system.slice` alone: strategy units are under `system.slice`, so
   the loop could then no longer pin to it.
-- Every strategy unit already runs at a high CPU weight, which puts it ahead
-  of recorders and builds when the host runs short of CPU but does not keep
-  them off its core; see
-  [CPU weights](deployment.md#cpu-weights).
+- Every strategy unit already runs at a high CPU weight (`CPUWeight=1000`,
+  shared with NATS and recorders), which puts it ahead of background jobs and
+  builds when the host runs short of CPU but does not keep other processes off
+  its core; see [CPU weights](deployment.md#cpu-weights).
 - Compare with the status line's timings
   ([Envelope Timing](../architecture/prod-strategy-architecture.md#envelope-timing)):
   the `delivery_*` fields show the wake-up, the `envelope_*` fields the

@@ -1,7 +1,15 @@
 # Config Schema
 
-A field-level map of the JSON configs that the Python helpers emit and the
-Rust binaries read. The source of truth is the Rust structs and validation:
+- **Strict parsing everywhere:** every config struct rejects unknown JSON keys
+  (`deny_unknown_fields`), so typos fail at load time.
+- **Python generates, Rust validates:** prefer the Python helpers under
+  `src/algo_trading/` rather than hand-writing JSON; inspect emitted JSON for
+  reproducibility.
+- **`runtime.json` never embeds `strategy`:** live runs keep strategy logic
+  and venue/runtime wiring in separate files so the same strategy JSON runs in
+  simulation, shadow, and live.
+
+Field-level map of the JSON configs. Source of truth:
 
 - general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
@@ -9,9 +17,6 @@ Rust binaries read. The source of truth is the Rust structs and validation:
   [`crates/runtime/src/bin/strategy_simulation/spec.rs`](../../crates/runtime/src/bin/strategy_simulation/spec.rs)
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
-
-Prefer the Python helpers under `src/algo_trading/` for research scripts and
-tests; inspect the emitted JSON when a run needs to be reproducible.
 
 ## Contents
 
@@ -121,7 +126,11 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
   `PERPL_API_KEY`), `api_secret_env` (default `PERPL_API_SECRET`), and
   `network` (`mainnet` or `testnet`); see
   [Perpl Live](../venues/order-entry/perpl.md#forwarded-order-entry).
-- `Crystal`, `HelloTrade`, `Hyperliquid`: their own fields.
+- `Crystal`, `HelloTrade`, `Hyperliquid`: see
+  [Crystal](../venues/order-entry/crystal.md),
+  [HelloTrade](../venues/order-entry/hellotrade.md), and
+  [Hyperliquid](../venues/order-entry/hyperliquid.md) for their venue-specific
+  fields.
 - `Lighter`: `instrument`, `tick_size`, `market_index`, `account_index`,
   `api_key_index`, and optionally `network` and `shutdown_grace_secs`; see
   [Lighter Live](../venues/order-entry/lighter.md).
@@ -132,7 +141,8 @@ HelloTrade, Hyperliquid, or Lighter venue shares its key with nothing.
 - `tick_size` is venue metadata for the executable instrument; the runtime
   rounds actor order prices to valid ticks with it.
 
-See [Running Live Strategies](../operations/live-strategies.md) for each venue.
+See [Order Entry](../venues/order-entry/README.md) for each venue's full
+configuration.
 
 ## Signal Sampling Config
 
@@ -247,7 +257,7 @@ are split into calls as live KURU2 order entry splits them.
 | `mark_instrument` | the instrument, if its recorded base is MON | Instrument whose PnL mark prices MON. Required otherwise, unless `mon_price` is set. |
 | `mon_price` | none | Fixed MON price in quote, in place of `mark_instrument`. |
 
-Simulator timing fields:
+### Simulator Timing
 
 | Field | Default | Meaning |
 | --- | --- | --- |
@@ -269,7 +279,9 @@ simulation rejects any other.
 See [Execution And Simulator Semantics](../concepts/execution-and-simulator-semantics.md)
 for how these fields interact with replay timestamps, fills, and response CSVs.
 
-Simulation outputs: each is optional, and a run writes a file only when
+### Outputs
+
+Each output is optional, and a run writes a file only when
 `output` gives its path, so `output` can name any combination of them, or none
 (or be left out) to print only the summary. Two outputs of a run cannot share a
 path. The Python API always names `summary_json`.

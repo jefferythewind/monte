@@ -15,16 +15,12 @@
   10,000 actions plus one per USDC it has traded, then one every 10 seconds.
   Every order and cancel counts, batched or not. Startup logs how much is
   spent. A quoter that requotes far more than it trades will run out.
-- **No local pacing.** Requests over Hyperliquid's limits come back as
-  `rate_limited` rejections, which back the strategy off the venue: submits
-  muted, or cancels delayed, for growing waits, then `Stopped` mode; see
+- **No local pacing.** Rate-limit rejections (address budget or L1 congestion)
+  trigger backoff via `rate_limited`, muting submits or delaying cancels for
+  growing waits and then entering `Stopped` mode; see
   [Rate Limits](../../architecture/prod-strategy-architecture.md#rate-limits).
-  That covers the address budget ("Too many cumulative requests sent") and
-  the congestion limit: while Hyperliquid's L1 is congested, an account may
-  use only its previous day's maker share of block space ("L1 is congested.
-  Rate limited based on master account maker share."), which a burst of
-  reprices in a fast market can hit. A `modify` Quoter spends one action per
-  reprice where `cancel_and_submit` spends two.
+  A `modify` Quoter spends one action per reprice vs. two for
+  `cancel_and_submit`.
 - **Orders under 10 USDC, or off the tick, fail fast** and count as local
   checks: three in a row stop the strategy.
 - **A lost connection is recovered; anything that may leave the position
@@ -33,7 +29,7 @@
   coin stops startup.
 
 Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md).
+Comparison with other venues: [Order Entry](README.md#comparison).
 Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 
 ## Contents

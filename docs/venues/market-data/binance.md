@@ -95,8 +95,8 @@ since, so counts and reach there are lower bounds.
   `publisher_sequence`; its envelope goes out with no updates, so the feed
   sees no gap.
 - **`X: NA` trades** are about 8 a minute per USD-M symbol. In the sample
-  every `NA` trade had zero price and size and every `MARKET` trade had
-  neither. Some `NA` trade ids fall between the fills of one taker order, so
+  every `NA` trade had zero price and size, while every `MARKET` trade had
+  positive price and size. Some `NA` trade ids fall between the fills of one taker order, so
   they look like real fills whose price and size Binance withholds, not
   noise. In the perpetual simulation fixture's minute, 9 of 12,644 trades
   were zero prints; the exchange simulator ignores them rather than read one
@@ -343,7 +343,7 @@ one price into a message. On USD-M it is served from
 | `a` | yes | yes | Aggregate trade id |
 | `q` | yes | yes | Total quantity |
 | `f`, `l` | yes | yes | First and last `@trade` ids merged |
-| `nq` | no | yes | `q` without fills against RPI orders (from 2025-12-31) |
+| `nq` | no | yes | `q` without fills against RPI (Retail Price Improvement) orders (from 2025-12-31) |
 | `M` | yes | no | As on `@trade` |
 | `st` | no | yes | As on `@trade` |
 

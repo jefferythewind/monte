@@ -191,7 +191,7 @@ coming; the silent-feed tests replay both.
 - The check runs only when no message is waiting, so a packet already
   received counts before its feed is judged silent.
 - Limits: `OFFCHAIN_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
-  in `algo_mm_bot/feed_silence.rs`.
+  in `crates/runtime/src/bin/algo_mm_bot/feed_silence.rs`.
 
 When a feed goes silent, the live runtime does what late data does: marks
 the feed stale, cancels every open order with action trigger `stale_feed`,
@@ -207,7 +207,10 @@ apply, the strategy requotes in a cycle of its own (action trigger
 Live and replay. A feed is crossed while its best bid is above its best ask,
 as the strategy's own book sees it after a packet. No venue's book can cross,
 so a crossed book is missing an update or holds one it should not, and cannot
-be quoted against. A locked book (bid equals ask) is not crossed.
+be quoted against. A locked book (bid equals ask) is not held invalid live,
+though the offline correctness invariant in
+[Market Data Correctness](market-data-correctness.md) flags locked books during
+feed validation.
 
 When a feed becomes crossed, the strategy:
 

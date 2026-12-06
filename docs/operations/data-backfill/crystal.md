@@ -1,8 +1,7 @@
 # Crystal
 
-Recording, backfill, and replay for `CRYSTAL.<symbol>` markets. Experimental
-and read-only. Read [Data Backfill](README.md) first for the shared backfill
-flow.
+Recording, backfill, and replay for `CRYSTAL.<symbol>` markets. Read
+[Data Backfill](README.md) first for the shared backfill flow.
 
 - **RPC needs:** historical `eth_call` pinned by block hash (EIP-1898) and
   `eth_getLogs`.
@@ -52,6 +51,7 @@ Specific to Crystal:
 echo '{"instruments": [{"market_address": "0x39fAE95717cfD4bdA22317F1c124660A166b6BEc"}]}' \
   > /tmp/crystal-instruments.json
 MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/crystal-instruments.json \
+MARKET_DATA_SEGMENT_SPOOL=none \
 RPC_URL=https://your-monad-rpc \
 MARKET_DATA_ROOT=/absolute/path/market_data \
 START_BLOCK=100000 END_BLOCK=199999 \

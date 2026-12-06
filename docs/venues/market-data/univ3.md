@@ -18,10 +18,6 @@
 - **Only finalized blocks are recorded**; a `proposed` channel publishes from
   proposed blocks.
 
-On MON/USDC, Uniswap's v3 pool that trades is the 0.3% one
-(`UNIV3.143.MONUSDC_3000`), about $0.9M a day in late November 2026; its 0.05%
-and 0.01% pools are nearly empty.
-
 Shared on-chain recording behavior:
 [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md).
 
@@ -42,8 +38,10 @@ Shared on-chain recording behavior:
 - **Naming**: `UNIV3.<chain ID>.<BASE><QUOTE>_<fee>`, by the rule UNIV4 uses
   (`crates/venues/src/clmm.rs`): the chain ID from the RPC (`143` for Monad,
   the only chain supported), `token0` the base, `token1` the quote, WMON
-  `MON`, and the fee in pips. The WMON/USDC 0.3% pool on Monad is
-  `UNIV3.143.MONUSDC_3000`; see [UNIV4's naming](univ4.md#instruments).
+  `MON`, and the fee in pips (millionths; 0.3% = `3000`). The WMON/USDC 0.3%
+  pool on Monad is `UNIV3.143.MONUSDC_3000` (about $0.9M/day in late November
+  2026; its 0.05% and 0.01% pools are nearly empty); see
+  [UNIV4's naming](univ4.md#instruments).
 - **Only Uniswap's pools.** The pool's `factory()` must be Uniswap's v3
   factory on Monad (`0x204faca1...`, from Uniswap's deployment list), and
   that factory's `getPool(token0, token1, fee)` must name the pool. A fork's

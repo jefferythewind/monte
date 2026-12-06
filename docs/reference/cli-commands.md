@@ -15,12 +15,14 @@ flags.
 - [Market Data Maintenance](#market-data-maintenance)
 - [Market Stats](#market-stats)
 - [Deployment](#deployment)
+- [Related Docs](#related-docs)
 
 ## Environment
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
 | `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable without installing it. |
+| `ALGO_MM_CARGO_PROFILE` | Python wrappers (`signal_sampling`, `strategy_simulation`) | Set to `release` for research runs (5–7× faster, identical output); leave unset (`dev`) for tests. |
 | `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
 | `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |

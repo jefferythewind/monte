@@ -8,13 +8,10 @@
   0 to 3 are Lighter's apps') and put its private key in the venue's
   `private_key_env`. Its transaction nonces are one sender's: the wallet lock
   keeps a second process off the key and the account.
-- **Trade on a Premium account.** Premium pays 0.4 bps maker and 2.8 bps
-  taker (with no LIT staked) for no wait on cancels and post-only orders and
-  4,000 sends a minute; the defaults assume it. A Standard account pays no
-  fees but may make 60 REST requests a minute in all, and waits 300 ms before
-  a cancel or an order that takes executes, so a Quoter's stale quotes rest
-  300 ms longer and its sends soon pass the limit. Switch tier in the
-  app or with `changeAccountTier`
+- **Trade on a Premium account.** Premium (0.4 bps maker / 2.8 bps taker,
+  4,000 sends/min, zero cancel delay) is assumed by the defaults; Standard
+  accounts are capped at 60 REST req/min with a 300 ms cancel/taker delay.
+  Switch tier in the app or via `changeAccountTier`
   ([fees and tiers](https://docs.lighter.xyz/trading/trading-fees)).
 - **No modify.** A Quoter reprices with a cancel and a new order; the
   key's transactions run in nonce order, so the cancel can go before the
@@ -29,7 +26,7 @@
   stops startup.
 
 Venue-neutral steps: [Running Live Strategies](../../operations/live-strategies.md).
-Comparison with other venues: [Order Entry](README.md).
+Comparison with other venues: [Order Entry](README.md#comparison).
 Market data: [Lighter Market Data](../market-data/lighter.md).
 
 ## Contents

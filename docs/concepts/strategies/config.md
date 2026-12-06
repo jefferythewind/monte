@@ -1,5 +1,14 @@
 # Strategy Config
 
+- **Strict JSON parsing:** unknown keys are rejected at load time so typos fail
+  immediately.
+- **Python derives `signals` and `feeds`:** build configs with `Strategy(...)`
+  in Python rather than hand-editing the JSON graph.
+- **`feed_settings` caps level-book depth** (`max_book_depth_bps`) to trim
+  distant levels in memory without affecting order-by-order books.
+- **`trading_hours` gates quoting** in a named IANA time zone (e.g., US
+  equities market hours) while keeping feeds and signals running.
+
 The keys of a generated Strategy JSON, feed settings, and a full
 two-instrument example. Read [Strategies](README.md) first for what a
 Strategy does; field-level schema is in

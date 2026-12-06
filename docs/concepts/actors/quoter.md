@@ -150,7 +150,7 @@ Otherwise it stays; the band edges are inclusive.
 ## Worked example
 
 The Quoter above, with fair value `5.00`, tick `0.0001`, and the Strategy long
-50,000 (`p = 0.5`):
+25,000 (`p = 25 / 50 = 0.5`):
 
 | | Bid | Ask |
 | --- | --- | --- |

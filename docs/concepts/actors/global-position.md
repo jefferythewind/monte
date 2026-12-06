@@ -85,10 +85,11 @@ Signal keys are, so equivalent configs share a key.
 
 ## Python Construction
 
-- **Pass the projector object** to each Actor, and the helper infers
+- **Pass the projector object** to each Actor (recommended): the helper infers
   `global_position_projector_output_index` from the Actor's instrument.
   Quoters and Aggressors take the same parameters.
-- **Pass its id string** instead, and set the index explicitly:
+- You can also pass `global_position_projector.id` as a string and set
+  `global_position_projector_output_index` explicitly.
 
 ```python
 kuru2_quoter = Quoter(
@@ -105,8 +106,7 @@ kuru2_quoter = Quoter(
     global_iterations_max=10,
     prop_skew_global_entry=0.2,
     prop_skew_global_exit=0.1,
-    global_position_projector=global_position_projector.id,
-    global_position_projector_output_index=0,
+    global_position_projector=global_position_projector,
 )
 ```
 

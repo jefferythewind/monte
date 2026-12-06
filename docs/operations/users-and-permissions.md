@@ -129,7 +129,7 @@ install -o algo -g algo -m 0600 secrets.env "$dir/secrets.env"   # secrets only
 
 - `cp -p` keeps the backup's owner and mode. An editor that writes a new file,
   or a plain `cp` as root, leaves it `root`-owned or with root's umask.
-- Version the configs in the team repo; see
+- Version the configs in the control repo; see
   [Tracking Production Strategies](strategy-repo.md).
 
 ## Checking A Host

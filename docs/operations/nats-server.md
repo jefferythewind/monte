@@ -1,31 +1,18 @@
 # NATS Server
 
-- **One NATS server carries the live stream** on `127.0.0.1:4222`:
-  recorders publish to it, and strategy processes and LiveViewer subscribe.
-  Its config is `/etc/nats-server.conf`.
-- **Three settings beyond the package's defaults:** a monitoring endpoint on
-  `127.0.0.1:8222`, `max_payload: 8MB` (the package default is 1 MB), and
-  `GOMAXPROCS=2` in a systemd drop-in. The deployment helper writes all three
-  on a new host. On a host whose config was edited, add
-  the endpoint by hand.
-- **`GOMAXPROCS=2` cuts delivery tails when recorders publish bursts.** The
-  server holds a subscriber's outbound data while any publisher is still
-  parsing what it read. With a thread per core, it can hold a burst for
-  milliseconds. Two threads cut p90 delivery about 3x and p99 2-5x in tests
-  on production's hardware.
-- **It runs at `CPUWeight=1000`**, with the recorders and strategies, so a
-  busy host serves the live stream before background jobs or a build; see
-  [CPU weights](deployment.md#cpu-weights). Unlike `GOMAXPROCS`, a weight
-  applies on reload.
-- **The monitoring endpoint is read-only and local.** It names every
-  connection and shows its pending bytes and subscriptions, so a slow
-  consumer can be found without root.
-- **A restart drops every connection.** Recorders reconnect on their own.
-  Live strategy processes stop and do not come back (`Restart=no`), so stop
-  them first and start them after.
-- **Neither setting can change on reload.** `GOMAXPROCS` is read at process
-  start, and nats-server refuses to add a monitoring port on reload. Both take
-  a restart.
+- **One local NATS server carries the live stream** on `127.0.0.1:4222`
+  (`/etc/nats-server.conf`): recorders publish, and strategy processes and
+  LiveViewer subscribe.
+- **Three non-default settings** are installed on every host: a read-only local
+  monitoring endpoint (`127.0.0.1:8222`), `max_payload: 8MB` (default is 1 MB),
+  and `GOMAXPROCS=2` (cuts p90/p99 burst delivery tails 2–5×).
+- **Runs at `CPUWeight=1000`** alongside recorders and strategies so the live
+  stream stays ahead of background jobs and builds; see
+  [CPU weights](deployment.md#cpu-weights).
+- **Changing `GOMAXPROCS` or the monitoring port requires a restart** (not
+  `systemctl reload`), and a restart drops every connection: recorders
+  reconnect automatically, while live strategies stop (`Restart=no`) and must
+  be stopped before and started after.
 
 The host setup is in [Deployment](deployment.md); what the live stream
 carries is in
@@ -260,9 +247,10 @@ The NATS URL carries them in the standard forms:
 
 ## Restarting
 
-Changing either setting takes a restart. `systemctl reload` does not apply
-them: Go reads `GOMAXPROCS` only at process start, and nats-server logs
-`config reload not supported for HTTPPort` and keeps its old settings.
+Changing `GOMAXPROCS` or the monitoring port (`http`) takes a restart.
+`systemctl reload` does not apply them: Go reads `GOMAXPROCS` only at process
+start, and nats-server logs `config reload not supported for HTTPPort` and
+keeps its old settings.
 
 A restart closes every connection:
 

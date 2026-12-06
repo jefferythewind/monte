@@ -12,9 +12,10 @@
 - **One failing instrument-hour does not stop the rest.** It is skipped and
   logged to the journal, and the service exits nonzero so the day shows
   incomplete.
+- **Run the job for one colo only.** The stats table has no `colo` column, so
+  running it on two colos overwrites each other's rows.
 - **A depth spread needs enough displayed notional on both sides;** an hour
-  with no valid sample is NULL. Hours computed before 2026-10-26 still count
-  trades that never printed.
+  with no valid sample is NULL.
 - **Keep `signal_sampling_binary` at the binary the deploy builds.** One
   pinned to an older commit loses later replay fixes.
 
