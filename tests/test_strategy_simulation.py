@@ -1441,7 +1441,7 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(expected_config["simulator"]["cancel_latency_to_md_ms"], 400)
         self.assertEqual(
             expected_strategy["actors"][0]["valuation"],
-            "LinearCombination:1d31ebfac90b6b4e",
+            "LinearCombination:839606388d1efa4e",
         )
 
         with TemporaryDirectory() as tmp:
@@ -1475,12 +1475,12 @@ class StrategySimulationTests(unittest.TestCase):
             expected_result = self.load_result_fixture(expected_dir, completed.stdout)
             self.assert_summary_pnl_identity(expected_result)
             stats = expected_result["instr_stats"]["KURU2.MONUSDC"]
-            self.assertEqual(stats["num_submit_attempts"], 2921)
-            self.assertEqual(stats["num_cancel_successes"], 2751)
-            self.assertEqual(stats["num_fills"], 187)
-            self.assertEqual(stats["ending_position"], 20_229.06693574009)
+            self.assertEqual(stats["num_submit_attempts"], 3603)
+            self.assertEqual(stats["num_cancel_successes"], 3590)
+            self.assertEqual(stats["num_fills"], 30)
+            self.assertEqual(stats["ending_position"], -40_579.1374748854)
             self.assertEqual(stats["ending_mark_price"], 0.008225)
-            self.assertAlmostEqual(expected_result["pnl"], -9.833580992609456)
+            self.assertAlmostEqual(expected_result["pnl"], -0.5907536624550289)
             self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
             self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")

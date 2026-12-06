@@ -39,11 +39,11 @@ MARKET_DATA_ROOT = REPO_ROOT / "tests" / "fixtures" / "market_data"
 SIMULATION_DIR = REPO_ROOT / "tests" / "fixtures" / "simulations" / "kuru2_monusdc_20261204"
 DEFAULT_OUTPUT_DIR = REPO_ROOT / "demo"
 
-# 2.2-second action-packed slice from the 15-minute simulation (4 fills: 2 buys + 2 sells)
+# 2.4-second action-packed slice (7 simulated fills on KURU2.MONUSDC)
 # warmed up from the exact simulation start so stateful EMAs match.
 INIT_NS = 1_796_396_400_000_000_000
-START_NS = 1_796_396_550_200_000_000
-END_NS = 1_796_396_552_400_000_000
+START_NS = 1_796_396_805_800_000_000
+END_NS = 1_796_396_808_200_000_000
 
 VIEWER_INSTRUMENTS = [
     "KURU2.MONUSDC",

@@ -34,7 +34,7 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(request.run_dir, self.SIM_RUN)
         self.assertEqual(request.start, 1_796_396_400_000_000_000)
         self.assertEqual(request.end, 1_796_397_299_000_000_000)
-        self.assertEqual(request.signal.id, "LinearCombination:1d31ebfac90b6b4e")
+        self.assertEqual(request.signal.id, "LinearCombination:839606388d1efa4e")
         self.assertEqual(request.traded_instrument, "KURU2.MONUSDC")
         self.assertEqual(
             request.viewer_instruments,
@@ -70,7 +70,7 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(request.start, "2026-12-04T15:00:30Z")
         self.assertEqual(request.end, "2026-12-04T15:01:00Z")
         summary = request_summary(request)
-        self.assertEqual(summary["signal_id"], "LinearCombination:1d31ebfac90b6b4e")
+        self.assertEqual(summary["signal_id"], "LinearCombination:839606388d1efa4e")
         self.assertEqual(
             summary["viewer_instruments"],
             ["KURU2.MONUSDC", "COINBASE.MONUSD"],
@@ -143,14 +143,14 @@ class SignalViewerSimTests(unittest.TestCase):
         rows = simulation_fill_rows(request, limit=2)
 
         self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0]["timestamp_ns"], 1_796_396_410_378_605_393)
-        self.assertEqual(rows[0]["timestamp_iso"], "2026-12-04T15:00:10.378605393Z")
+        self.assertEqual(rows[0]["timestamp_ns"], 1_796_396_447_059_798_023)
+        self.assertEqual(rows[0]["timestamp_iso"], "2026-12-04T15:00:47.059798023Z")
         self.assertEqual(rows[0]["response_type"], "fill")
-        self.assertEqual(rows[0]["internal_order_id"], "44")
+        self.assertEqual(rows[0]["internal_order_id"], "203")
         self.assertEqual(rows[0]["fill_id"], "sim-fill-1")
         # A simulated fill has no transaction behind it.
         self.assertEqual(rows[0]["transaction_hash"], "")
-        self.assertEqual(rows[1]["internal_order_id"], "46")
+        self.assertEqual(rows[1]["internal_order_id"], "228")
 
     def test_list_fills_cli_prints_json_and_exits_without_server(self) -> None:
         buffer = StringIO()
@@ -170,7 +170,7 @@ class SignalViewerSimTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         payload = json.loads(buffer.getvalue())
         self.assertEqual(len(payload["fills"]), 1)
-        self.assertEqual(payload["fills"][0]["internal_order_id"], "44")
+        self.assertEqual(payload["fills"][0]["internal_order_id"], "203")
         self.assertNotIn("actions", payload)
 
     def test_focus_window_around_action_uses_original_start_as_warmup(self) -> None:
@@ -200,13 +200,13 @@ class SignalViewerSimTests(unittest.TestCase):
 
         focused = focus_simulation_viewer_request(
             request,
-            around_fill="44",
+            around_fill="203",
             before="1s",
             after="250ms",
         )
 
-        self.assertEqual(focused.start, 1_796_396_409_378_605_393)
-        self.assertEqual(focused.end, 1_796_396_410_628_605_393)
+        self.assertEqual(focused.start, 1_796_396_446_059_798_023)
+        self.assertEqual(focused.end, 1_796_396_447_309_798_023)
         self.assertEqual(focused.init, request.start)
 
     def _copied_run(self, root: Path, csvs: tuple[str, ...]) -> Path:

@@ -2,7 +2,7 @@
 
 A static, browser-based replay of this repository's real **Signal Viewer**, generated directly from the Rust `signal_sampling --trace-json` and `strategy_simulation` binaries.
 
-It replays a 2.2-second window (`2026-12-04T15:02:30.2Z` – `15:02:32.4Z`) of a multi-venue market-making strategy quoting `KURU2.MONUSDC` using signals from `COINBASE.MONUSD`, `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and `BYBIT.MONUSDT`, overlaid with real simulated order submits, accepts, cancels, and 4 fills (2 buys and 2 sells).
+It replays a 2.4-second window (`2026-12-04T15:06:45.8Z` – `15:06:48.2Z`) of a multi-venue market-making strategy quoting `KURU2.MONUSDC` using signals from `COINBASE.MONUSD`, `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and `BYBIT.MONUSDT` (with `max_depth_bps: 100` on `PriceForNotional` signals), overlaid with real simulated order submits, accepts, cancels, and 7 fills.
 
 ## Run Locally
 
