@@ -731,6 +731,59 @@ th {{
   color: var(--muted);
   padding: 8px 0;
 }}
+.multi-level-updates {{
+  margin-top: 4px;
+  border-top: 1px solid var(--soft-line);
+  padding-top: 4px;
+  display: grid;
+  gap: 2px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+}}
+.multi-level-row {{
+  display: grid;
+  grid-template-columns: 28px auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  padding: 1px 2px;
+  border-radius: 3px;
+}}
+.multi-level-side {{
+  font-weight: 700;
+  text-transform: uppercase;
+  font-size: 9.5px;
+}}
+.multi-level-side.bid {{ color: var(--bid); }}
+.multi-level-side.ask {{ color: var(--ask); }}
+.multi-level-price {{
+  color: var(--text);
+  text-align: right;
+}}
+.multi-level-qty {{
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.multi-level-qty-after {{
+  color: var(--text);
+  font-weight: 600;
+}}
+.multi-level-toggle {{
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 2px 0;
+  text-align: left;
+  user-select: none;
+}}
+.multi-level-toggle:hover {{
+  text-decoration: underline;
+}}
 .signals {{
   display: grid;
   gap: 8px;
@@ -1150,6 +1203,8 @@ const loadedPacketOrdinals = new Set();
 const packetLoadPromises = new Map();
 let hideEmptyLevels = true;
 const expandedSignalIds = new Set();
+const expandedMultiLevelFrames = new Set();
+const MULTI_LEVEL_PREVIEW_LIMIT = 10;
 let timelineModels = new Map();
 let timelineViews = new Map();
 let timelineHoverIndexes = new Map();
@@ -2981,12 +3036,65 @@ function updateTitle(frame) {{
   return String(kind);
 }}
 
+function formatCompactLevelQty(value) {{
+  if (!Number.isFinite(value)) return "";
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  if (abs >= 1e6) return `${{Number((value / 1e6).toFixed(2))}}M`;
+  if (abs >= 1e4) return `${{Number((value / 1e3).toFixed(1))}}k`;
+  if (abs >= 100) return String(Math.round(value));
+  return formatBookQuantity(value, 2);
+}}
+
+function toggleMultiLevelUpdates(event, frameIndex) {{
+  event.stopPropagation();
+  if (expandedMultiLevelFrames.has(frameIndex)) {{
+    expandedMultiLevelFrames.delete(frameIndex);
+  }} else {{
+    expandedMultiLevelFrames.add(frameIndex);
+  }}
+  renderUpdate(trace.frames[index]);
+}}
+
+function renderMultiLevelUpdates(frame, updates) {{
+  const frameIndex = frame.index ?? 0;
+  const expanded = expandedMultiLevelFrames.has(frameIndex);
+  const shown = expanded ? updates : updates.slice(0, MULTI_LEVEL_PREVIEW_LIMIT);
+  const instrument = frame.update?.instrument || "";
+  const meta = bookDisplayMeta.get(instrument);
+  const rowsHtml = shown.map(item => {{
+    const side = String(item.side || "").toLowerCase();
+    const sideCls = side === "bid" || side === "buy" ? "bid" : side === "ask" || side === "sell" ? "ask" : "";
+    const sideLabel = sideCls === "bid" ? "BID" : sideCls === "ask" ? "ASK" : side.toUpperCase();
+    const priceText = Number.isFinite(item.price)
+      ? (meta ? formatBookNumber(item.price, meta.priceDecimals) : String(item.price))
+      : "";
+    const beforeShort = formatCompactLevelQty(item.qty_before);
+    const afterShort = formatCompactLevelQty(item.qty_after);
+    const exactTitle = `${{sideLabel}} @ ${{priceText}}: ${{item.qty_before}} -> ${{item.qty_after}}${{item.level !== undefined && item.level !== null ? ` (L${{item.level}})` : ""}}`;
+    return `<div class="multi-level-row" title="${{escapeHtml(exactTitle)}}"><span class="multi-level-side ${{sideCls}}">${{escapeHtml(sideLabel)}}</span><span class="multi-level-price">${{escapeHtml(priceText)}}</span><span class="multi-level-qty">${{escapeHtml(beforeShort)}} &rarr; <span class="multi-level-qty-after">${{escapeHtml(afterShort)}}</span></span></div>`;
+  }}).join("");
+  const hiddenCount = updates.length - shown.length;
+  const toggleHtml = updates.length > MULTI_LEVEL_PREVIEW_LIMIT
+    ? `<span role="button" tabindex="0" class="multi-level-toggle" onclick="toggleMultiLevelUpdates(event, ${{frameIndex}})">${{expanded ? "Show fewer" : `+${{hiddenCount}} more levels`}}</span>`
+    : "";
+  return `<div class="multi-level-updates">${{rowsHtml}}${{toggleHtml}}</div>`;
+}}
+
 function updateFieldRows(frame) {{
-  const rows = Object.entries(updatePayload(frame)).filter(([, value]) => value !== null && value !== undefined);
-  if (!rows.length) return `<div class="market-update-empty">No update payload</div>`;
-  return `<div class="update-grid">${{rows.map(([key, value]) => (
-    `<div class="update-key">${{escapeHtml(key)}}</div><div class="update-value">${{escapeHtml(formatUpdateValue(value))}}</div>`
-  )).join("")}}</div>`;
+  const payload = updatePayload(frame);
+  const levelUpdates = Array.isArray(payload.updates) && payload.updates.length ? payload.updates : null;
+  const rows = Object.entries(payload).filter(([key, value]) => (
+    !(levelUpdates && key === "updates") && value !== null && value !== undefined
+  ));
+  if (!rows.length && !levelUpdates) return `<div class="market-update-empty">No update payload</div>`;
+  const gridHtml = rows.length
+    ? `<div class="update-grid">${{rows.map(([key, value]) => (
+        `<div class="update-key">${{escapeHtml(key)}}</div><div class="update-value">${{escapeHtml(formatUpdateValue(value))}}</div>`
+      )).join("")}}</div>`
+    : "";
+  const levelsHtml = levelUpdates ? renderMultiLevelUpdates(frame, levelUpdates) : "";
+  return `${{gridHtml}}${{levelsHtml}}`;
 }}
 
 function selectedMarketUpdateFrameIndex(frame, entries) {{

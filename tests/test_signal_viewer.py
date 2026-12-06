@@ -675,6 +675,47 @@ class SignalViewerTests(unittest.TestCase):
         self.assertIn('<span class="quantity-frac">22</span>', result["decimal"])
         self.assertIn('title="1276.216036"', result["decimal"])
 
+    def test_multi_level_book_updates_render_compact_table_and_collapse_past_ten(self) -> None:
+        result = _run_viewer_js(
+            """
+            const levels = [];
+            for (let i = 0; i < 12; i++) {
+              levels.push({
+                side: i % 2 === 0 ? "bid" : "ask",
+                price: 0.0081 + i * 0.00001,
+                qty_before: 150000 + i * 1000,
+                qty_after: 153000 + i * 1000,
+                level: i,
+              });
+            }
+            const frame = {
+              index: 4,
+              kind: "market_update",
+              update: {
+                update_type: "multi_level_book",
+                instrument: "COINBASE.MONUSD",
+                source_event_type: "Generic(LevelUpdate)",
+                update_count: 12,
+                updates: levels,
+              },
+            };
+            const collapsed = updateFieldRows(frame);
+            expandedMultiLevelFrames.add(4);
+            const expanded = updateFieldRows(frame);
+            this.__result = { collapsed, expanded };
+            """
+        )
+
+        self.assertIn("multi-level-updates", result["collapsed"])
+        self.assertIn("BID", result["collapsed"])
+        self.assertIn("ASK", result["collapsed"])
+        self.assertIn("150k &rarr;", result["collapsed"])
+        self.assertIn("153k", result["collapsed"])
+        self.assertIn("+2 more levels", result["collapsed"])
+        self.assertEqual(result["collapsed"].count('class="multi-level-row"'), 10)
+        self.assertIn("Show fewer", result["expanded"])
+        self.assertEqual(result["expanded"].count('class="multi-level-row"'), 12)
+
     def test_simulation_event_metadata_shows_order_details_without_actor_id(self) -> None:
         result = _run_viewer_js(
             """

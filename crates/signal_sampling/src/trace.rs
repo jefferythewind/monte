@@ -67,6 +67,16 @@ struct TraceFrame {
 }
 
 #[derive(Serialize)]
+pub(crate) struct TraceBookLevelUpdate {
+    pub(crate) side: &'static str,
+    pub(crate) price: f64,
+    pub(crate) qty_before: f64,
+    pub(crate) qty_after: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) level: Option<usize>,
+}
+
+#[derive(Serialize)]
 pub(crate) struct TraceUpdate {
     pub(crate) update_type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -79,6 +89,8 @@ pub(crate) struct TraceUpdate {
     pub(crate) packet_instruments: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) update_count: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) updates: Option<Vec<TraceBookLevelUpdate>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) side: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -493,6 +505,19 @@ fn trace_update(update: &MarketDataUpdate) -> TraceUpdate {
         packet_exchanges: None,
         packet_instruments: None,
         update_count: multi_level_book_update.map(|update| update.updates.len()),
+        updates: multi_level_book_update.map(|update| {
+            update
+                .updates
+                .iter()
+                .map(|item| TraceBookLevelUpdate {
+                    side: item.side.as_str(),
+                    price: item.price,
+                    qty_before: item.qty_before,
+                    qty_after: item.qty_after,
+                    level: item.level,
+                })
+                .collect()
+        }),
         side: book_update.map(|update| update.side.as_str()),
         price: book_update.map(|update| update.price),
         qty_before: book_update.map(|update| update.qty_before),
@@ -517,6 +542,7 @@ pub(crate) fn trace_end_of_packet_update(
         packet_exchanges: Some(packet_exchanges),
         packet_instruments: Some(packet_instruments),
         update_count: None,
+        updates: None,
         side: None,
         price: None,
         qty_before: None,
@@ -538,6 +564,7 @@ fn trace_time_clock_update() -> TraceUpdate {
         packet_exchanges: None,
         packet_instruments: None,
         update_count: None,
+        updates: None,
         side: None,
         price: None,
         qty_before: None,
