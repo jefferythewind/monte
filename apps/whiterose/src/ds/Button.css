@@ -1,0 +1,71 @@
+.ds-button {
+  --button-height: var(--control-height-md);
+  --button-pad: 0 18px;
+  --button-bg: var(--color-surface-raised);
+  --button-fg: var(--color-text);
+  --button-hover: var(--color-surface-active);
+  --button-border: var(--color-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: var(--button-height);
+  padding: var(--button-pad);
+  border: 1px solid var(--button-border);
+  border-radius: var(--radius-pill);
+  background: var(--button-bg);
+  color: var(--button-fg);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  transition: transform 160ms var(--ease-press), opacity var(--duration-fast);
+  -webkit-tap-highlight-color: transparent;
+}
+/* Hover is instant and only for real pointers; press gives a little. */
+@media (hover: hover) and (pointer: fine) {
+  .ds-button:hover:not(:disabled) { background: var(--button-hover); }
+}
+.ds-button:active:not(:disabled) { transform: scale(var(--press-scale)); }
+.ds-button:disabled { opacity: 0.45; }
+
+.ds-button--primary {
+  --button-bg: var(--color-primary-bg);
+  --button-fg: var(--color-primary-text);
+  --button-hover: var(--color-primary-hover);
+  --button-border: transparent;
+}
+.ds-button--ghost {
+  --button-bg: transparent;
+  --button-border: transparent;
+  --button-fg: var(--color-text-muted);
+  --button-hover: var(--color-surface-hover);
+}
+.ds-button--ghost:hover:not(:disabled) { color: var(--color-text); }
+.ds-button--danger {
+  --button-bg: var(--color-critical);
+  --button-fg: #fff;
+  --button-hover: var(--red-600);
+  --button-border: transparent;
+}
+.ds-button--sm { --button-height: var(--control-height-sm); --button-pad: 0 14px; font-size: var(--text-sm); }
+.ds-button--lg { --button-height: var(--control-height-lg); --button-pad: 0 22px; font-size: var(--text-base); }
+
+.ds-button--icon { --button-pad: 0; width: var(--button-height); }
+.ds-button--icon.ds-button--ghost { --button-fg: var(--color-text-muted); }
+
+/* ---- Chevron to arrow: a 2px step forward and a stem drawn in ---- */
+.ds-icon__stem { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+.ds-button--morph .ds-icon__head,
+.ds-button--morph .ds-icon__stem {
+  transition: transform 190ms var(--ease-out), stroke-dashoffset 190ms var(--ease-out), opacity 120ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ds-button--morph:hover:not(:disabled) .ds-icon__stem { stroke-dashoffset: 0; opacity: 1; }
+  .ds-button--morph:hover:not(:disabled) [data-icon="chevronUp"] .ds-icon__head { transform: translateY(-2px); }
+  .ds-button--morph:hover:not(:disabled) [data-icon="chevronDown"] .ds-icon__head { transform: translateY(2px); }
+  .ds-button--morph:hover:not(:disabled) [data-icon="chevronLeft"] .ds-icon__head { transform: translateX(-2px); }
+  .ds-button--morph:hover:not(:disabled) [data-icon="chevronRight"] .ds-icon__head { transform: translateX(2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ds-button--morph .ds-icon__head, .ds-button--morph .ds-icon__stem { transition: opacity 120ms; }
+}
