@@ -126,10 +126,11 @@ impl StrategyComms {
 
         {
             let addr = nats_addr;
+            let strategy_id = context.strategy_id.clone();
             let subject = context.control_subject.clone();
             thread::Builder::new()
                 .name("strategy-control-listener".to_owned())
-                .spawn(move || control_loop(addr, subject, control_tx))
+                .spawn(move || control_loop(addr, strategy_id, subject, control_tx))
                 .expect("strategy control thread must spawn");
         }
 
@@ -345,17 +346,60 @@ fn flush_log_file(file: &mut Option<log_file::StrategyLogFile>) {
 
 fn control_loop(
     nats_addr: String,
+    strategy_id: String,
     control_subject: String,
     command_tx: SyncSender<PendingControlCommand>,
 ) {
     control_loop_with(
         nats_addr,
+        strategy_id,
         control_subject,
         command_tx,
         CONTROL_RECONNECT_DELAY,
         CONTROL_DENIED_MAX_DELAY,
         || false,
     );
+}
+
+enum ParsedControlMessage {
+    Dispatch(StrategyControlCommand),
+    /// Addressed to another strategy sharing the same normalized control
+    /// subject; skip without replying so the target strategy's reply wins.
+    Ignore,
+    Reject(StrategyControlResponse),
+}
+
+fn parse_control_message(payload: &[u8], expected_strategy_id: &str) -> ParsedControlMessage {
+    let value = match serde_json::from_slice::<serde_json::Value>(payload) {
+        Ok(value) => value,
+        Err(error) => {
+            return ParsedControlMessage::Reject(rejected_response(format!(
+                "invalid control command: {error}"
+            )));
+        }
+    };
+    let Some(object) = value.as_object() else {
+        return ParsedControlMessage::Reject(rejected_response(
+            "invalid control command: expected JSON object",
+        ));
+    };
+    let Some(target_strategy_id) = object
+        .get("strategy_id")
+        .and_then(serde_json::Value::as_str)
+    else {
+        return ParsedControlMessage::Reject(rejected_response(
+            "invalid control command: missing strategy_id",
+        ));
+    };
+    if target_strategy_id != expected_strategy_id {
+        return ParsedControlMessage::Ignore;
+    }
+    match serde_json::from_value::<StrategyControlCommand>(value) {
+        Ok(command) => ParsedControlMessage::Dispatch(command),
+        Err(error) => ParsedControlMessage::Reject(rejected_response(format!(
+            "invalid control command: {error}"
+        ))),
+    }
 }
 
 /// [`control_loop`], with its delays and a stop condition, checked between
@@ -371,6 +415,7 @@ fn control_loop(
 /// be stopped on the host, and every denial is logged as an error.
 fn control_loop_with(
     nats_addr: String,
+    strategy_id: String,
     control_subject: String,
     command_tx: SyncSender<PendingControlCommand>,
     reconnect_delay: Duration,
@@ -421,10 +466,10 @@ fn control_loop_with(
                     }
                 },
             };
-            let response = match serde_json::from_slice::<StrategyControlCommand>(&message.payload)
-            {
-                Ok(command) => dispatch_control(command, &command_tx),
-                Err(error) => rejected_response(format!("invalid control command: {error}")),
+            let response = match parse_control_message(&message.payload, &strategy_id) {
+                ParsedControlMessage::Dispatch(command) => dispatch_control(command, &command_tx),
+                ParsedControlMessage::Ignore => continue,
+                ParsedControlMessage::Reject(response) => response,
             };
             if let Some(reply) = message.reply {
                 if let Err(error) = publish_control_response(&mut client, &reply, &response) {
@@ -589,6 +634,7 @@ mod tests {
             std::thread::spawn(move || {
                 control_loop_with(
                     addr,
+                    "Strategy:test".to_owned(),
                     "strategy.test.control".to_owned(),
                     command_tx,
                     Duration::from_millis(10),
@@ -640,7 +686,7 @@ mod tests {
         );
 
         // A control request reaches the strategy.
-        let request = br#"{"command":"set_mode","mode":"Stopped"}"#;
+        let request = br#"{"strategy_id":"Strategy:test","command":"set_mode","mode":"Stopped"}"#;
         write!(writer, "MSG strategy.test.control 1 {}\r\n", request.len()).unwrap();
         writer.write_all(request).unwrap();
         writer.write_all(b"\r\n").unwrap();
@@ -650,6 +696,140 @@ mod tests {
         drop(pending);
 
         // Stopped, the listener returns once its connection ends.
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop((reader, writer));
+        listener_thread.join().unwrap();
+    }
+
+    /// Two distinct strategy IDs that normalize to the same default control
+    /// subject (e.g. `Strategy:btc-mm` and `Strategy:btc_mm`) must not act on
+    /// or reply to each other's control commands, and commands missing
+    /// `strategy_id` must be rejected.
+    #[test]
+    fn control_listener_ignores_other_strategy_ids_and_rejects_missing_strategy_id() {
+        use std::io::{BufRead, BufReader, Write};
+        assert_eq!(
+            default_control_subject("Strategy:btc-mm"),
+            default_control_subject("Strategy:btc_mm")
+        );
+        let shared_subject = default_control_subject("Strategy:btc-mm");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let (command_tx, command_rx) = mpsc::sync_channel(4);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let listener_thread = {
+            let stop = std::sync::Arc::clone(&stop);
+            let subject = shared_subject.clone();
+            std::thread::spawn(move || {
+                control_loop_with(
+                    addr,
+                    "Strategy:btc-mm".to_owned(),
+                    subject,
+                    command_tx,
+                    Duration::from_millis(10),
+                    Duration::from_secs(2),
+                    move || stop.load(std::sync::atomic::Ordering::Relaxed),
+                )
+            })
+        };
+
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut writer = stream.try_clone().unwrap();
+        let mut reader = BufReader::new(stream);
+        writer.write_all(b"INFO {}\r\n").unwrap();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line.trim_end() == "PING" {
+                break;
+            }
+        }
+
+        // 1. Command addressed to the colliding sibling strategy is ignored
+        //    completely (not dispatched and no reply published).
+        let other = br#"{"strategy_id":"Strategy:btc_mm","command":"set_mode","mode":"Normal"}"#;
+        write!(
+            writer,
+            "MSG {shared_subject} 1 _INBOX.other {}\r\n",
+            other.len()
+        )
+        .unwrap();
+        writer.write_all(other).unwrap();
+        writer.write_all(b"\r\n").unwrap();
+
+        // 2. Command missing strategy_id is rejected and not dispatched.
+        let missing = br#"{"command":"set_mode","mode":"Stopped"}"#;
+        write!(
+            writer,
+            "MSG {shared_subject} 1 _INBOX.missing {}\r\n",
+            missing.len()
+        )
+        .unwrap();
+        writer.write_all(missing).unwrap();
+        writer.write_all(b"\r\n").unwrap();
+
+        let mut pub_line = String::new();
+        reader.read_line(&mut pub_line).unwrap();
+        // The first reply must be for _INBOX.missing, proving _INBOX.other got no reply.
+        assert!(
+            pub_line.starts_with("PUB _INBOX.missing "),
+            "unexpected reply line: {pub_line}"
+        );
+        let mut payload_line = String::new();
+        reader.read_line(&mut payload_line).unwrap();
+        let rejected: serde_json::Value = serde_json::from_str(payload_line.trim_end()).unwrap();
+        assert_eq!(rejected["accepted"], false);
+        assert!(
+            rejected["message"]
+                .as_str()
+                .unwrap()
+                .contains("missing strategy_id"),
+            "{rejected}"
+        );
+        assert!(command_rx.try_recv().is_err());
+
+        // 3. Command addressed to this exact strategy_id is dispatched and replied to.
+        let matching =
+            br#"{"strategy_id":"Strategy:btc-mm","command":"set_mode","mode":"Stopped"}"#;
+        write!(
+            writer,
+            "MSG {shared_subject} 1 _INBOX.match {}\r\n",
+            matching.len()
+        )
+        .unwrap();
+        writer.write_all(matching).unwrap();
+        writer.write_all(b"\r\n").unwrap();
+
+        let pending = command_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("matching control command is dispatched");
+        assert!(matches!(
+            pending.command,
+            StrategyControlCommand::SetMode { ref mode } if mode == "Stopped"
+        ));
+        pending
+            .response_tx
+            .send(StrategyControlResponse {
+                accepted: true,
+                message: "mode updated".to_owned(),
+                status: None,
+            })
+            .unwrap();
+
+        pub_line.clear();
+        reader.read_line(&mut pub_line).unwrap();
+        assert!(
+            pub_line.starts_with("PUB _INBOX.match "),
+            "unexpected reply line: {pub_line}"
+        );
+        payload_line.clear();
+        reader.read_line(&mut payload_line).unwrap();
+        let accepted: serde_json::Value = serde_json::from_str(payload_line.trim_end()).unwrap();
+        assert_eq!(accepted["accepted"], true);
+
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
         drop((reader, writer));
         listener_thread.join().unwrap();

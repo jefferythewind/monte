@@ -264,6 +264,53 @@ fn a_denied_control_request_reports_the_servers_reason() {
     server.join().unwrap();
 }
 
+/// Control requests published to NATS keep `strategy_id` in the payload so
+/// strategies sharing a normalized control subject can verify the target.
+#[test]
+fn strategy_control_request_preserves_strategy_id_in_nats_payload() {
+    use std::io::{BufRead, BufReader, Read};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = test_config();
+    config.nats_addr = listener.local_addr().unwrap().to_string();
+    let shared = SharedState::new(config.clone());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        let mut line = String::new();
+        while !line.starts_with("PUB ") {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(parts[1], "strategy.strategy_btc_mm.control");
+        let reply_subject = parts[2].to_owned();
+        let payload_len: usize = parts[3].parse().unwrap();
+        let mut payload = vec![0u8; payload_len];
+        reader.read_exact(&mut payload).unwrap();
+        let parsed: serde_json::Value = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(parsed["strategy_id"], "Strategy:btc-mm");
+        assert_eq!(parsed["command"], "set_mode");
+        assert_eq!(parsed["mode"], "Stopped");
+
+        let response = br#"{"accepted":true,"message":"mode updated"}"#;
+        write!(socket, "MSG {reply_subject} 1 {}\r\n", response.len()).unwrap();
+        socket.write_all(response).unwrap();
+        socket.write_all(b"\r\n").unwrap();
+    });
+    let body = json!({
+        "strategy_id": "Strategy:btc-mm",
+        "command": "set_mode",
+        "mode": "Stopped",
+    })
+    .to_string();
+    let response = crate::control::send_strategy_control(&config, &shared, body.as_bytes())
+        .expect("control request succeeds");
+    let response_json: serde_json::Value = serde_json::from_slice(&response).unwrap();
+    assert_eq!(response_json["accepted"], true);
+    server.join().unwrap();
+}
+
 #[test]
 fn applies_strategy_status_from_control_response() {
     let shared = SharedState::new(test_config());
