@@ -467,9 +467,15 @@ strategy simulation decides whether a bot can monetize it:
 - **Reaction latency matters.** A `100ms` EMA helps when your cancel/modify
   latency is tens of milliseconds on a co-located CEX, and helps much less if
   your reaction time is 500 ms.
-- **Next gate:** wire the Signal into a fitted valuation, run
-  `strategy_simulation` on unseen days, and check both PnL and fill markouts
-  against `Microprice(exclude_own_orders=true)`.
+- **Next step:** run an actual valuation fit with the new Signal included
+  alongside your existing features, simulate it in `strategy_simulation` on
+  unseen days, **re-optimize the strategy parameters** (such as
+  `baseline_edge_bps`, skew, and order sizing) for the new valuation, and
+  compare its net PnL and fill markouts (`Microprice` with
+  `exclude_own_orders=true`) against what you had before. A sharper, faster
+  valuation dodges toxic fills better and can often quote tighter to capture
+  more volume at stronger markouts, so comparing only under the old strategy's
+  edge settings can understate the gain.
 
 ---
 
@@ -669,6 +675,15 @@ For the full list of parameters (including BBO mode `band_bps = 0` and band
 mode `band_bps > 0`), see the
 [`PassiveOFIImpulse` reference](../signals/passive-ofi-impulse.md).
 
+### Next Step: Fit, Simulate, and Re-Optimize
+
+Getting the Signal into the library is the halfway mark. From here, run a full
+valuation fit with `passive_ofi_features` included alongside your existing
+candidate features, simulate the resulting valuation in `strategy_simulation`
+on unseen days, re-optimize the strategy's parameters (like edge and skew) for
+the new valuation, and compare its markouts (`Microprice` with
+`exclude_own_orders=true`) and net PnL against what you had before.
+
 ---
 
 ## Checklist for Your Next Signal
@@ -682,8 +697,10 @@ mode `band_bps > 0`), see the
       holdout ([Signal Research Best Practices](../core-workflow/signal-research-best-practices.md)).
 - [ ] Iterate on both formulations and parameterizations, and drop anything
       that fails to generalize across instruments.
-- [ ] Verify PnL and markouts (`Microprice` with `exclude_own_orders=true`) in
-      `strategy_simulation` before deploying live.
+- [ ] Run a full valuation fit with the new Signal, simulate on unseen days,
+      re-optimize strategy parameters for the new valuation, and compare PnL
+      and markouts (`Microprice` with `exclude_own_orders=true`) against your
+      prior strategy.
 - [ ] Handle every venue archetype, document parameters under
       [Signal Library](../signals/README.md), add unit tests and a ≥200-row
       sampling fixture, and run both full test suites.
