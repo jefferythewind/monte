@@ -99,9 +99,9 @@ Replay runs on `receivedTimestampNs` (socket-read time) and populates
 (`data[].ts` for `books50`/`books`, `data[].T` for `publicTrade`). The recorder
 also preserves Bitget's outer envelope publish timestamp (`ts`, ms) in
 `eventTimestampNs` (`null` when absent on the wire or on synthetic minute
-images). Because book and trade timestamps share one clock with low, consistent
-publish lag (1–4 ms p50, 2–7 ms p99), `supports_venue_time` is `true` (same as
-Bybit and OKX). Live runs on the strategy's receive time.
+images). Because longer Bitget recordings have not yet been measured to show
+bursty delay over receive time, `supports_venue_time` is left `false` until
+that evidence exists. Live runs on the strategy's receive time.
 
 ### Venue stream and transport benchmark
 

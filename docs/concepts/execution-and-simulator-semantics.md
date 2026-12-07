@@ -154,7 +154,6 @@ archived row's `timestampNs` (see the
 | Venue | Venue time |
 |---|---|
 | Binance perps | Trades: trade time (`T`). Book: transaction time (`T`), the last change in the message. |
-| Bitget | Book: matching engine time (`data[].ts`, ms). Trades: trade fill time (`data[].T`, ms). |
 | Bybit | Book: matching engine time (`cts`). Trades: trade time (`T`). |
 | Hyperliquid | Each message's `time`, in ms. |
 | OKX | Trades: trade time (`ts`). Book: the book message's `ts`, when it was generated. |
@@ -181,7 +180,7 @@ Rows without a venue time keep the clock moving rather than jumping it:
   made in that order.
 
 Venue time is supported only where it is useful: Hyperliquid, Binance perps,
-Bitget, Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
+Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
 refuses `clock: "venue"` everywhere else. Venue time adds to receive time only
 where the delay from the venue to the recorder varies. A steady delay is a
 latency that receive time already models: a negative `fill_delta_vs_md_ms`
@@ -203,6 +202,8 @@ The other venues are refused:
 
 - **Binance spot:** its 20-level partial book carries no venue time, only
   its trades do.
+- **Bitget:** venue time is archived and exposed on replay, but longer
+  recordings have not yet been measured to show bursty delay over receive time.
 - **Coinbase:** its book's venue time is its publish time, a fixed offset
   from receipt to within about 1 ms, and its trades' match times come before
   the book messages that show them. An instrument never steps back in venue
