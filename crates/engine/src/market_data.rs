@@ -53,6 +53,7 @@ pub enum SourceExchange {
     Binance,
     Bitget,
     Bybit,
+    Cdc,
     Coinbase,
     Gate,
     Hyperliquid,
@@ -101,6 +102,7 @@ impl SourceExchange {
             Some(("BINANCE", _)) => Self::Binance,
             Some(("BITGET", _)) => Self::Bitget,
             Some(("BYBIT", _)) => Self::Bybit,
+            Some(("CDC", _)) => Self::Cdc,
             Some(("COINBASE", _)) => Self::Coinbase,
             Some(("GATE", _)) => Self::Gate,
             Some(("HYPERLIQUID", _)) => Self::Hyperliquid,
@@ -133,6 +135,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::Coinbase
             | Self::Gate
             | Self::Hyperliquid
@@ -161,6 +164,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::Coinbase
             | Self::Gate
             | Self::Hyperliquid
@@ -191,6 +195,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::Coinbase
             | Self::Gate
             | Self::Kraken
@@ -224,15 +229,15 @@ impl SourceExchange {
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
     /// every book message, Binance's diff-depth recorder, Bitget's recorder,
-    /// Gate's OBU recorder, KuCoin's OBU recorder, and the Kraken recorder
-    /// archive an image of their own book every minute and publish it as a
-    /// venue snapshot (Bitget's, Gate's, KuCoin's, and Kraken's from their
-    /// first recording), and the order-keyed
-    /// recorders and the UNIV3 and UNIV4 recorders publish one a minute as a
-    /// recorder snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All
-    /// three wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
+    /// CDC's book recorder, Gate's OBU recorder, KuCoin's OBU recorder, and the
+    /// Kraken recorder archive an image of their own book every minute and
+    /// publish it as a venue snapshot (Bitget's, CDC's, Gate's, KuCoin's, and
+    /// Kraken's from their first recording), and the order-keyed recorders and
+    /// the UNIV3 and UNIV4 recorders publish one a minute as a recorder
+    /// snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All three
+    /// wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance, Bitget, Gate, KuCoin, and Kraken are held back by this. Every other venue answering true
+    /// Only Binance, Bitget, CDC, Gate, KuCoin, and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
@@ -244,6 +249,7 @@ impl SourceExchange {
         match self {
             Self::Binance
             | Self::Bitget
+            | Self::Cdc
             | Self::Gate
             | Self::Hyperliquid
             | Self::HelloTrade
@@ -273,6 +279,7 @@ impl SourceExchange {
             Self::Binance
             | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::HelloTrade
             | Self::Kraken
             | Self::Lighter
@@ -1294,6 +1301,7 @@ mod tests {
             "BINANCE",
             "BITGET",
             "BYBIT",
+            "CDC",
             "COINBASE",
             "GATE",
             "HYPERLIQUID",
@@ -1456,6 +1464,19 @@ mod tests {
             assert!(kucoin.caps_book_depth());
             assert!(kucoin.feed_waits_for_a_snapshot());
             assert!(!kucoin.trades_lead_the_book());
+        }
+    }
+
+    #[test]
+    fn cdc_is_capped_waits_for_snapshot_and_cleans_book_on_trades() {
+        for instrument in ["CDC.BTCUSD", "CDC.BTCUSDP"] {
+            let cdc = exchange(instrument);
+            assert_eq!(cdc, SourceExchange::Cdc);
+            assert!(!cdc.is_onchain());
+            assert!(!cdc.is_order_by_order());
+            assert!(cdc.caps_book_depth());
+            assert!(cdc.feed_waits_for_a_snapshot());
+            assert!(cdc.trades_lead_the_book());
         }
     }
 }

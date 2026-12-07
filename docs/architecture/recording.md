@@ -46,7 +46,7 @@ and OKX, and one per Databento dataset).
 
 | Kind | Venues | Writer | Can re-fetch the past |
 | --- | --- | --- | --- |
-| Websocket, level-based | Binance, Bitget, Bybit, Coinbase, Gate, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
+| Websocket, level-based | Binance, Bitget, Bybit, CDC, Coinbase, Gate, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
 | Websocket, level-based | HelloTrade | Its own archive writer | No |
 | Market-data API | Databento | `RotatingAvroWriter`; `databento_backfill` for history | Yes, through the historical API |
 | On-chain, order-by-order | Crystal, KURU2, Perpl | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
@@ -137,8 +137,9 @@ book.
   order-keyed book cannot be rebuilt from events alone.
 - **UNIV3 and UNIV4** write each pool's state every minute in their own
   snapshot stream, from which the level book is drawn.
-- **Binance (diff stream), Bitget, Bybit, Gate, Kraken, and KuCoin** recorders
-  keep the book and write an image of it every minute into the event stream.
+- **Binance (diff stream), Bitget, Bybit, CDC, Gate, Kraken, and KuCoin**
+  recorders keep the book and write an image of it every minute into the event
+  stream.
 - **Hyperliquid, non-MBO Databento (`MBP-1`, `CMBP-1`, `MBP-10`), HelloTrade,
   and Upbit** receive a full top-N book on every book message, so every message
   is an image.

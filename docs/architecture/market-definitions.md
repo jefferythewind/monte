@@ -115,6 +115,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Gate | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` |
 | KuCoin | `{"category": "spot", "symbol": "BTC-USDT"}` / `{"category": "perp", "symbol": "XBTUSDTM"}` |
 | OKX | `{"inst_id": "BTC-USDT-SWAP"}` |
+| CDC | `{"instrument_name": "BTC_USD"}` or `{"instrument_name": "BTCUSD-PERP"}` |
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |
 | Upbit | `{"market": "KRW-BTC"}` |

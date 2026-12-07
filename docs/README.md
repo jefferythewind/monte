@@ -65,6 +65,7 @@ and process layout.
 | Binance | [✓](venues/market-data/binance.md) | [✓](venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
 | Bitget | [✓](venues/market-data/bitget.md) |  | Off-chain | Spot, perpetual | Levels |
 | Bybit | [✓](venues/market-data/bybit.md) | [✓](venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
+| Crypto.com (CDC) | [✓](venues/market-data/cdc.md) |  | Off-chain | Spot, perpetual | Levels |
 | Coinbase | [✓](venues/market-data/coinbase.md) | [✓](venues/order-entry/coinbase.md) | Off-chain | Spot | Levels |
 | Gate | [✓](venues/market-data/gate.md) |  | Off-chain | Spot, perpetual | Levels |
 | KuCoin | [✓](venues/market-data/kucoin.md) |  | Off-chain | Spot, perpetual | Levels |

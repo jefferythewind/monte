@@ -287,8 +287,8 @@ What you run — and where — depends on what changed:
 | Services config (new recorder, jobs, tuning) | Commit + `hosts.py --execute` *(control host)* | Helper restarts affected recorders; restart strategies manually |
 
 \*Recorders that pick up `instruments` file changes automatically without a
-restart: **Hyperliquid, Binance, Bitget, Bybit, Gate, KuCoin, OKX, Coinbase,
-Kraken, Upbit, and Lighter**.
+restart: **Hyperliquid, Binance, Bitget, Bybit, CDC, Gate, KuCoin, OKX,
+Coinbase, Kraken, Upbit, and Lighter**.
 
 ### Pull and rebuild
 
@@ -430,7 +430,7 @@ To add or remove instruments on a host:
      --execute
    ```
 
-4. **Restart the recorder if needed** *(target host)*. The 9 venues marked
+4. **Restart the recorder if needed** *(target host)*. The 12 venues marked
    *Hot-reloads* below pick up changes automatically without a restart. For
    other venues, restart the unit:
 
@@ -452,6 +452,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Gate | `gate_recorder` | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` | Must match unit's `GATE_CATEGORY`; hot-reloads |
 | KuCoin | `kucoin_recorder` | `{"category": "spot" \| "perp", "symbol": "BTC-USDT" \| "XBTUSDTM"}` | Must match unit's `KUCOIN_CATEGORY`; hot-reloads |
 | OKX | `okx_recorder` | `{"inst_id": "BTC-USDT-SWAP"}` | Must match unit's `OKX_CATEGORY`; hot-reloads |
+| Crypto.com (CDC) | `cdc_recorder` | `{"instrument_name": "BTC_USD"}` or `{"instrument_name": "BTCUSD-PERP"}` | Hot-reloads |
 | Coinbase | `coinbase_recorder` | `{"product_id": "MON-USD"}` | Hot-reloads |
 | Kraken | `kraken_recorder` | `{"pair": "BTC/USD"}` | Hot-reloads |
 | Upbit | `upbit_recorder` | `{"market": "KRW-BTC"}` | Hot-reloads |

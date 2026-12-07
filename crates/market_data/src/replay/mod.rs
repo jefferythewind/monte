@@ -7,6 +7,7 @@
 mod binance;
 mod bitget;
 mod bybit;
+mod cdc;
 mod coinbase;
 pub(crate) mod continuation;
 mod databento;
@@ -54,6 +55,7 @@ use anyhow::{Result, anyhow, bail};
 use binance::BinanceHistoricalSource;
 use bitget::BitgetHistoricalSource;
 use bybit::BybitHistoricalSource;
+use cdc::CdcHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
 use continuation::ReplayContinuation;
 use databento::DatabentoHistoricalSource;
@@ -688,6 +690,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "BITGET" => BitgetHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "CDC" => CdcHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

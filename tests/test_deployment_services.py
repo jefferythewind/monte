@@ -565,6 +565,7 @@ class DeploymentServicesTests(unittest.TestCase):
 
     def test_resolving_recorders_take_their_venues_native_ids(self) -> None:
         for binary, valid, invalid in (
+            ("cdc_recorder", {"instrument_name": "BTC_USD"}, {"instrument_name": ""}),
             ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
             ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
             ("upbit_recorder", {"market": "KRW-BTC"}, {"market": ""}),

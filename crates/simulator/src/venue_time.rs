@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 ///
 /// Not the others:
 /// - **Binance spot:** its 20-level partial book carries no venue time.
+/// - **CDC:** deferred until multi-hour recordings characterize clock stability.
 /// - **Coinbase:** its book's venue time is a steady delay before receipt,
 ///   and its trades' match times come before the book messages that show
 ///   them, which an instrument's venue time never steps back to. It would
@@ -44,7 +45,8 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
             .as_str()
             .split_once('.')
             .is_some_and(|(_, symbol)| is_perp_symbol(symbol)),
-        SourceExchange::Coinbase
+        SourceExchange::Cdc
+        | SourceExchange::Coinbase
         | SourceExchange::Gate
         | SourceExchange::Kraken
         | SourceExchange::Kucoin
@@ -146,6 +148,8 @@ mod tests {
             "BINANCE.BTCUSDT",
             // Spot, though its symbol ends in `P`.
             "BINANCE.BTCGBP",
+            "CDC.BTCUSD",
+            "CDC.BTCUSDP",
             "COINBASE.BTCUSD",
             "GATE.BTCUSDT",
             "GATE.BTCUSDTP",

@@ -46,7 +46,7 @@ corrections below.
 
 | | Coalesced level books | Order-by-order books |
 | --- | --- | --- |
-| Venues | Binance, Bitget, Bybit, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`DB.XNASMBO.*`, `DB.ARCXMBO.*`, `DB.BATSMBO.*`), and Kuru (retired; archived data only) |
+| Venues | Binance, Bitget, Bybit, CDC, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`DB.XNASMBO.*`, `DB.ARCXMBO.*`, `DB.BATSMBO.*`), and Kuru (retired; archived data only) |
 | Book | Aggregate price levels, sent on a cadence | Rebuilt from each order's create, change, cancel, and fill, from finalized blocks |
 | Trades | A separate stream, so a trade can arrive before the book update it causes | Carried with the order change they cause |
 | Cadence | Fixed throttle, such as 100 ms | Block time |
@@ -79,8 +79,8 @@ are in [Timestamps](timestamps.md).
 ## How Much Book The Engine Keeps
 
 - **Deep level venues are capped at `max_book_depth_bps`** from the midpoint,
-  200 bps by default (Binance, Bitget, Bybit, Coinbase, Gate, Kraken, KuCoin,
-  Lighter, OKX,
+  200 bps by default (Binance, Bitget, Bybit, CDC, Coinbase, Gate, Kraken,
+  KuCoin, Lighter, OKX,
   UNIV3, UNIV4); see [Feed settings](strategies/config.md#feed-settings).
   Venues often send far deeper books; see
   [How far a book reaches](../architecture/venue-book-messages.md#how-far-a-book-reaches).
@@ -135,7 +135,7 @@ dispatching the trade callback:
 
 | Applies | Venues | Why |
 | --- | --- | --- |
-| On | Binance, Bitget, Bybit, HelloTrade, Kraken, Lighter, OKX | Trades reliably lead the matching book reduction |
+| On | Binance, Bitget, Bybit, CDC, HelloTrade, Kraken, Lighter, OKX | Trades reliably lead the matching book reduction |
 | Off | Coinbase, Gate, Hyperliquid, KuCoin, Upbit | The leading-trade pattern is less consistent (or not yet established) |
 | Off | Databento | Non-MBO resolves to `SourceExchange::Other` and MBO to `SourceExchange::DatabentoMbo`; neither applies trades to its book |
 | Not needed | Crystal, KURU2, Perpl, Kuru | Order updates already carry the book change |

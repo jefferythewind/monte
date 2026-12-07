@@ -53,6 +53,8 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "PERPL.FOOAUSDP",
         "UNIV3.143.MONUSDC_3000",
         "UNIV4.143.MONUSDC_500",
+        "CDC.NEWUSD",
+        "CDC.NEWUSDP",
         "GATE.NEWUSDT",
         "KUCOIN.NEWUSDT",
         "UPBIT.BTCKRW",

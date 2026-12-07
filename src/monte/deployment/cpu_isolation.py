@@ -51,6 +51,7 @@ BUSY_POLL_RECORDERS = frozenset(
         "binance_recorder",
         "bitget_recorder",
         "bybit_recorder",
+        "cdc_recorder",
         "coinbase_recorder",
         "gate_recorder",
         "hellotrade_recorder",

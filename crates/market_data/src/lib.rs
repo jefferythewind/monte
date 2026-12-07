@@ -12,6 +12,7 @@ mod background_avro_writer;
 pub mod binance;
 pub mod bitget;
 pub mod bybit;
+pub mod cdc;
 pub mod clickhouse;
 mod clmm;
 pub mod coinbase;

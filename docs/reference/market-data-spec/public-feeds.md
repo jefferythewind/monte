@@ -1,8 +1,9 @@
 # Public Websocket Feeds
 
-How the Hyperliquid, Coinbase, Kraken, and Upbit recorders lay out their
+How the CDC, Hyperliquid, Coinbase, Kraken, and Upbit recorders lay out their
 segments. Read the [spec overview](README.md) first for the replay contract
 and clocks. How replay normalizes each venue's rows is on its page:
+[CDC](../../venues/market-data/cdc.md),
 [Hyperliquid](../../venues/market-data/hyperliquid.md),
 [Coinbase](../../venues/market-data/coinbase.md),
 [Kraken](../../venues/market-data/kraken.md), and
@@ -10,16 +11,16 @@ and clocks. How replay normalizes each venue's rows is on its page:
 
 ## Shared Layout
 
-All four write one event stream as Avro OCF files:
+All five write one event stream as Avro OCF files:
 
 ```text
 data/
   <venue>/
     events/
-      <market>/            hyperliquid: <coin>; coinbase: <product_id>;
-        YYYY/                kraken: <pair with - for />, e.g. USDC-USD;
-          MM/                upbit: <market>, e.g. KRW-BTC
-            DD/
+      <market>/            cdc: <instrument_name>, e.g. BTC_USD or BTCUSD-PERP;
+        YYYY/                hyperliquid: <coin>; coinbase: <product_id>;
+          MM/                kraken: <pair with - for />, e.g. USDC-USD;
+            DD/              upbit: <market>, e.g. KRW-BTC
               <segment_start_ns>.avro
               <segment_start_ns>_<segment_end_ns>.avro
 ```
@@ -35,6 +36,7 @@ data/
 
 | Venue | Schema |
 | --- | --- |
+| CDC | [cdc_market_event.avsc](../../../crates/market_data/schemas/cdc_market_event.avsc) |
 | Hyperliquid | [hyperliquid_market_event.avsc](../../../crates/market_data/schemas/hyperliquid_market_event.avsc) |
 | Coinbase | [coinbase_market_event.avsc](../../../crates/market_data/schemas/coinbase_market_event.avsc) |
 | Kraken | [kraken_market_event.avsc](../../../crates/market_data/schemas/kraken_market_event.avsc) |

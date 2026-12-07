@@ -16,7 +16,7 @@ contributors changing a recorder, a venue parser, or replay. Read
 | Page | Covers |
 | --- | --- |
 | This page | Quantity conversion, the replay contract, and which clock replay runs on |
-| [Public Websocket Feeds](public-feeds.md) | The segment layout Hyperliquid, Coinbase, Kraken, and Upbit share |
+| [Public Websocket Feeds](public-feeds.md) | The segment layout CDC, Hyperliquid, Coinbase, Kraken, and Upbit share |
 | [On-chain Recording Engine](onchain-engine.md) | The shared on-chain loop: blocks, windows, snapshots, resume, live stream |
 
 - **Each venue's** events, segments, normalization, seeding, and settings are
@@ -122,6 +122,8 @@ nanoseconds:
 | **Bitget** — trades (`publicTrade`) | `receivedTimestampNs` | `data[].T` (trade fill time, ms) | Envelope `ts` (ms) |
 | **Bybit** — book (`orderbook`) | `receivedTimestampNs` | `cts` (matching-engine time; falls back to `ts`; minute images use write time) | — (not archived separately) |
 | **Bybit** — trades (`publicTrade`) | `receivedTimestampNs` | `T` (trade fill time) | — (not archived separately) |
+| **CDC** — book (`book`, `book.update`) | `receivedTimestampNs` | `tt` (matching-engine time, ms; falls back to `t`; minute images use write time) | `t` (publish time, ms; `null` on minute images) |
+| **CDC** — trades (`trade`) | `receivedTimestampNs` | `t` (trade execution time, ms) | — (not archived separately) |
 | **Coinbase** — book (`level2`) | `receivedTimestampNs` | Envelope `timestamp` on snapshots; max level `event_time` on updates | — (not archived separately) |
 | **Coinbase** — trades (`market_trades`) | `receivedTimestampNs` | Trade `time` | — (not archived separately) |
 | **Gate** — book (`obu`) | `receivedTimestampNs` | `result.t_us` (μs, falls back to `result.t` ms / envelope `time_us`; minute images use write time) | Envelope `time_us` (μs, falls back to `time_ms` / `time`; `null` on minute images) |

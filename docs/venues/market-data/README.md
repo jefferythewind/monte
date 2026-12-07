@@ -25,6 +25,7 @@ changes the recorder.
 | [Binance](binance.md) | Off-chain | Levels | [Yes](../order-entry/binance.md) |
 | [Bitget](bitget.md) | Off-chain | Levels | No |
 | [Bybit](bybit.md) | Off-chain | Levels | [Yes](../order-entry/bybit.md) |
+| [Crypto.com (CDC)](cdc.md) | Off-chain | Levels | No |
 | [Coinbase](coinbase.md) | Off-chain | Levels | [Yes](../order-entry/coinbase.md) |
 | [Gate](gate.md) | Off-chain | Levels | No |
 | [Kraken](kraken.md) | Off-chain | Levels | [Yes](../order-entry/kraken.md) |
