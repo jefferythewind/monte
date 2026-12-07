@@ -1,5 +1,5 @@
 import type { InputHTMLAttributes, KeyboardEvent, ReactNode } from "react";
-import { forwardRef } from "react";
+import { forwardRef, useState } from "react";
 import { useIndicator } from "./motion.ts";
 import { cx } from "./cx.ts";
 import { Icon, type IconName } from "./Icon.tsx";
@@ -138,13 +138,36 @@ export function Stepper({ label, value, min, max, onChange }: {
   max: number;
   onChange: (value: number) => void;
 }) {
+  // The number can be typed too: it is applied when it is a whole number in range.
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = (text: string) => {
+    const number = Math.round(Number(text));
+    if (text.trim() !== "" && Number.isFinite(number)) onChange(Math.min(max, Math.max(min, number)));
+    setDraft(null);
+  };
   return (
     <div className="ds-stepper" role="group" aria-label={label}>
       <span className="ds-stepper__label">{label}</span>
       <button type="button" aria-label={`Fewer ${label.toLowerCase()}`} disabled={value <= min} onClick={() => onChange(Math.max(min, value - 1))}>
         <Icon name="minus" size={12} />
       </button>
-      <output aria-live="polite">{value}</output>
+      <input
+        type="text"
+        inputMode="numeric"
+        aria-label={label}
+        value={draft ?? String(value)}
+        size={Math.max(2, String(max).length)}
+        onChange={event => setDraft(event.target.value.replace(/[^0-9]/g, ""))}
+        onBlur={event => commit(event.target.value)}
+        onKeyDown={event => {
+          if (event.key === "Enter") commit(event.currentTarget.value);
+          else if (event.key === "Escape") setDraft(null);
+          else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            onChange(Math.min(max, Math.max(min, value + (event.key === "ArrowUp" ? 1 : -1))));
+          }
+        }}
+      />
       <button type="button" aria-label={`More ${label.toLowerCase()}`} disabled={value >= max} onClick={() => onChange(Math.min(max, value + 1))}>
         <Icon name="plus" size={12} />
       </button>
