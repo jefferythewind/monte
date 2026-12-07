@@ -7,13 +7,25 @@ export function finite(value: unknown): number | null {
   return value != null && value !== "" && Number.isFinite(number) ? number : null;
 }
 
+/**
+ * One formatter per number of decimals: `toLocaleString` with options builds
+ * a new one on every call, and a markets page formats thousands of prices and
+ * sizes a second.
+ */
+const formatters = new Map<number, Intl.NumberFormat>();
+function formatter(decimals: number): Intl.NumberFormat {
+  let found = formatters.get(decimals);
+  if (!found) {
+    found = new Intl.NumberFormat("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    formatters.set(decimals, found);
+  }
+  return found;
+}
+
 export function fixed(value: unknown, decimals: number): string {
   const number = finite(value);
   if (number == null) return "—";
-  const text = Math.abs(number).toLocaleString("en-US", {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  });
+  const text = formatter(decimals).format(Math.abs(number));
   return number < 0 && text !== (0).toFixed(decimals) ? `${MINUS}${text}` : text;
 }
 
