@@ -130,3 +130,10 @@
 - Treat unrelated fixture churn, suspicious missing rows, unexpected extra rows,
   or unexplained value changes as blockers to committing until they are
   understood and called out.
+
+## Docs Preview
+
+- To preview the VitePress docs site locally, run `./apps/docs/scripts/preview.sh`
+  (or `npm --prefix apps/docs run preview`). Never run `vitepress dev` directly:
+  `vitepress-plugin-mermaid` leaves CommonJS `fastdom` unbundled in Vite dev
+  mode, causing a blank white screen.
