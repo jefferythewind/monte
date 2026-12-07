@@ -1328,7 +1328,11 @@ impl StrategyEngine {
             if !snapshot.is_valid {
                 return None;
             }
-            valuations.insert(instrument.clone(), snapshot.value.as_f64()?);
+            let value = snapshot.value.as_f64()?;
+            if !value.is_finite() {
+                return None;
+            }
+            valuations.insert(instrument.clone(), value);
         }
         Some(valuations)
     }

@@ -5744,3 +5744,135 @@ fn an_accept_and_fill_polled_together_run_the_actors_once_after_both() {
             .all(|record| record.trigger_type == ActionTriggerType::Fill)
     );
 }
+
+#[test]
+fn pnl_mark_values_from_rejects_non_finite_marks() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:kuru",
+              "type": "Quoter",
+              "valuation": "Midpoint:kuru",
+              "instrument": "KURU1.MONUSDC",
+              "post_only": true,
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            },
+            {
+              "id": "Quoter:perpl",
+              "type": "Quoter",
+              "valuation": "Midpoint:perpl",
+              "instrument": "PERPL.MONAUSDP",
+              "post_only": true,
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:kuru",
+              "type": "Midpoint",
+              "instrument": "KURU1.MONUSDC"
+            },
+            {
+              "id": "Midpoint:perpl",
+              "type": "Midpoint",
+              "instrument": "PERPL.MONAUSDP"
+            }
+          ],
+          "feeds": [
+            {
+              "instrument": "KURU1.MONUSDC"
+            },
+            {
+              "instrument": "PERPL.MONAUSDP"
+            }
+          ],
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+
+    let engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+
+    let valid_marks = BTreeMap::from([
+        (SignalId::from("Midpoint:kuru"), fair_value(100.0, true)),
+        (SignalId::from("Midpoint:perpl"), fair_value(200.0, true)),
+    ]);
+    assert_eq!(
+        engine.pnl_mark_values_from(&valid_marks),
+        Some(BTreeMap::from([
+            (InstrumentId::from("KURU1.MONUSDC"), 100.0),
+            (InstrumentId::from("PERPL.MONAUSDP"), 200.0),
+        ]))
+    );
+
+    for bad_value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let one_bad = BTreeMap::from([
+            (SignalId::from("Midpoint:kuru"), fair_value(bad_value, true)),
+            (SignalId::from("Midpoint:perpl"), fair_value(200.0, true)),
+        ]);
+        assert!(
+            engine.pnl_mark_values_from(&one_bad).is_none(),
+            "expected non-finite PnL mark {bad_value} to be rejected"
+        );
+    }
+}
+
+#[test]
+fn mark_to_position_value_at_pauses_and_preserves_risk_state_on_non_finite_inputs() {
+    let mut state = flat_state(DrawdownParams::new(10.0, 20.0));
+    let initial = state
+        .mark_to_position_value_at(100.0, 5.0, 0.0, 1)
+        .expect("finite mark should succeed");
+    assert_eq!(initial.high_water_mark, 5.0);
+    assert_eq!(initial.mode, StrategyMode::Normal);
+
+    for (fair_value, position_value, starting_position_value) in [
+        (f64::NAN, 5.0, 0.0),
+        (100.0, f64::NAN, 0.0),
+        (100.0, f64::INFINITY, 0.0),
+        (100.0, f64::NEG_INFINITY, 0.0),
+        (100.0, 5.0, f64::INFINITY),
+    ] {
+        assert!(
+            state
+                .mark_to_position_value_at(fair_value, position_value, starting_position_value, 2)
+                .is_none()
+        );
+        assert_eq!(state.mode, StrategyMode::NormalPaused);
+        assert_eq!(state.high_water_mark, 5.0);
+        assert_eq!(state.pnl_marks_valid_since, None);
+    }
+
+    // A subsequent finite mark resumes normally instead of tripping drawdown shutdown
+    // against a poisoned high-water mark.
+    let recovered = state
+        .mark_to_position_value_at(100.0, 5.0, 0.0, 3)
+        .expect("finite mark after invalid mark should succeed");
+    assert_eq!(recovered.mode, StrategyMode::Normal);
+    assert_eq!(recovered.high_water_mark, 5.0);
+    assert_eq!(recovered.drawdown, 0.0);
+}
