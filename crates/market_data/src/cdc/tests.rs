@@ -541,7 +541,7 @@ fn run_from_env_resolves_rest_and_records_segment() {
         &[
             ("CDC_REST_URL", Some(&rest_url)),
             ("CDC_WS_URL", Some(&ws_url)),
-            ("RUN_SECONDS", Some("2")),
+            ("RUN_SECONDS", Some("5")),
         ],
         |root| {
             let _ = run_until_done(&runtime, run_from_env);
@@ -550,6 +550,151 @@ fn run_from_env_resolves_rest_and_records_segment() {
             assert_eq!(files.len(), 1, "expected 1 finalized segment");
             let def: MarketDefinition = segment_definition(&files[0]);
             assert_eq!(def.instrument, "CDC.BTCUSD");
+        },
+    );
+}
+
+#[test]
+fn book_snapshot_strips_zero_size_levels_from_book_and_replay() {
+    let dir = temp_test_dir("zero_size_snapshot");
+    let config = Config {
+        data_dir: dir.join("cdc"),
+        ws_url: "ws://127.0.0.1:1".to_string(),
+        book_depth: 50,
+        book_update_frequency_ms: 10,
+        subscribe_delay: Duration::ZERO,
+        run_seconds: None,
+        segment_duration: Some(Duration::from_secs(900)),
+        initial_lookback: Duration::from_secs(5),
+        avro_codec: AvroCodecChoice::Null,
+        markets: vec![test_market("BTC_USD", MarketKind::Spot, "BTCUSD")],
+    };
+    let mut app = App::from_config(config, test_schema()).expect("app");
+    let now_ms = unix_ms() as i64;
+    let recv_ns = now_ms * 1_000_000;
+
+    let snap = format!(
+        r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTC_USD","subscription":"book.BTC_USD.50","channel":"book","depth":50,"data":[{{"asks":[["101.0","0","0"],["101.5","2.0","1"]],"bids":[["100.0","0","0"],["99.5","1.5","1"]],"t":{now_ms},"tt":{now_ms},"u":100}}]}}}}"#
+    );
+    app.handle_text(&snap, recv_ns).expect("snapshot");
+
+    let (bids, asks) = app.markets["BTC_USD"].book.image();
+    assert_eq!(
+        bids,
+        vec![Level {
+            price: 99.5,
+            size: 1.5
+        }]
+    );
+    assert_eq!(
+        asks,
+        vec![Level {
+            price: 101.5,
+            size: 2.0
+        }]
+    );
+
+    app.flush_live().expect("flush");
+    app.close_writers().expect("close");
+
+    let reader = HistoricalMarketDataReader::new(Some(dir.clone())).expect("reader");
+    let packets = reader
+        .load_packets(
+            &InstrumentId::from("CDC.BTCUSD"),
+            (recv_ns - 60_000_000_000) as u64,
+            (recv_ns + 60_000_000_000) as u64,
+        )
+        .expect("load packets");
+    assert_eq!(packets.len(), 1);
+    let updates = packets[0].updates();
+    assert_eq!(updates.len(), 1);
+    match &updates[0].payload {
+        MarketDataUpdatePayload::Snapshot(monte_engine::SnapshotUpdate::BookSnapshot(snapshot)) => {
+            assert_eq!(snapshot.bids.len(), 1);
+            assert_eq!(snapshot.bids[0].price, 99.5);
+            assert_eq!(snapshot.bids[0].quantity(), 1.5);
+            assert_eq!(snapshot.asks.len(), 1);
+            assert_eq!(snapshot.asks[0].price, 101.5);
+            assert_eq!(snapshot.asks[0].quantity(), 2.0);
+        }
+        other => panic!("expected BookSnapshot, got {other:?}"),
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn live_envelopes_carry_spot_and_perp_market_types() {
+    use crate::test_env::{capturing_nats, with_recorder_env};
+    use serde_json::Value;
+
+    let (nats_url, payloads) = capturing_nats();
+    with_recorder_env(
+        "cdc_live_market_types",
+        &Vec::<Value>::new(),
+        &[("MARKET_DATA_NATS_URL", Some(nats_url.as_str()))],
+        |root| {
+            let config = Config {
+                data_dir: root.join("market_data/cdc"),
+                ws_url: "ws://127.0.0.1:1".to_string(),
+                book_depth: 50,
+                book_update_frequency_ms: 10,
+                subscribe_delay: Duration::ZERO,
+                run_seconds: None,
+                segment_duration: Some(Duration::from_secs(900)),
+                initial_lookback: Duration::from_secs(5),
+                avro_codec: AvroCodecChoice::Null,
+                markets: vec![
+                    test_market("BTC_USD", MarketKind::Spot, "BTCUSD"),
+                    test_market("BTCUSD-PERP", MarketKind::Perp, "BTCUSDP"),
+                ],
+            };
+            let mut app = App::from_config(config, test_schema()).expect("app");
+            let now_ms = unix_ms() as i64;
+            let recv_ns = now_ms * 1_000_000;
+
+            let spot_snap = format!(
+                r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTC_USD","subscription":"book.BTC_USD.50","channel":"book","depth":50,"data":[{{"asks":[["50001.0","1.0","1"]],"bids":[["50000.0","1.0","1"]],"t":{now_ms},"tt":{now_ms},"u":1}}]}}}}"#
+            );
+            let perp_snap = format!(
+                r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book","depth":50,"data":[{{"asks":[["50002.0","2.0","1"]],"bids":[["50001.0","2.0","1"]],"t":{now_ms},"tt":{now_ms},"u":1}}]}}}}"#
+            );
+            app.handle_text(&spot_snap, recv_ns).expect("spot snap");
+            app.handle_text(&perp_snap, recv_ns).expect("perp snap");
+            app.flush_live().expect("flush");
+            app.close_writers().expect("close");
+
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                if payloads.lock().unwrap().len() >= 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            let captured = payloads.lock().unwrap();
+            let mut market_types = std::collections::BTreeMap::new();
+            for raw in captured.iter() {
+                let Ok(value) = serde_json::from_slice::<Value>(raw) else {
+                    continue;
+                };
+                if let (Some(inst), Some(mt)) = (
+                    value.get("instrument").and_then(Value::as_str),
+                    value.get("market_type").and_then(Value::as_str),
+                ) {
+                    market_types.insert(inst.to_string(), mt.to_string());
+                }
+            }
+            assert_eq!(
+                market_types.get("BTCUSD").map(String::as_str),
+                Some("spot"),
+                "expected spot market_type on BTCUSD envelope: {market_types:?}"
+            );
+            assert_eq!(
+                market_types.get("BTCUSDP").map(String::as_str),
+                Some("perp"),
+                "expected perp market_type on BTCUSDP envelope: {market_types:?}"
+            );
         },
     );
 }

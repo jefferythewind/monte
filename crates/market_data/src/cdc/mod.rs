@@ -440,15 +440,13 @@ impl App {
         };
         market.book.reset(&snap.bids, &snap.asks, snap.update_id);
         market.next_image_ns = Some(next_image_ns(received_timestamp_ns));
+        let (bids, asks) = market.book.image();
         market.append_event(
             snap.timestamp_ns,
             snap.event_timestamp_ns,
             received_timestamp_ns,
             Some(snap.update_id),
-            CdcPayload::Snapshot {
-                bids: snap.bids,
-                asks: snap.asks,
-            },
+            CdcPayload::Snapshot { bids, asks },
         )
     }
 
@@ -579,6 +577,8 @@ impl App {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())
