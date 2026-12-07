@@ -100,6 +100,15 @@ pub(crate) struct OrderUnits {
 
 impl OrderUnits {
     pub(crate) fn new(native_id: &str, instrument: &Instrument) -> Result<Self, String> {
+        if native_id.is_empty()
+            || !native_id
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && b != b'"' && b != b'\\')
+        {
+            return Err(format!(
+                "HelloTrade native_id {native_id:?} is not a plain ASCII symbol"
+            ));
+        }
         if instrument.activity_status != "ACTIVE" {
             return Err(format!(
                 "HelloTrade {native_id} is {}, not ACTIVE",

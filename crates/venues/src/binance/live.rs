@@ -229,7 +229,7 @@ async fn open_sockets(
                 "params": params,
             });
             within(HANDSHAKE_TIMEOUT, "Binance Spot userDataStream.subscribe.signature", async {
-                send_text(&mut ws_api, &sub_req.to_string()).await?;
+                send_text(&mut ws_api, sub_req.to_string()).await?;
                 loop {
                     let msg = next_json(&mut ws_api, VENUE).await?;
                     if msg["id"].as_str() == Some("sub_user_data") {
@@ -647,7 +647,7 @@ impl Session {
 
     async fn send_ws_request(&mut self, req: OutboundWsRequest) -> Option<SessionEnd> {
         let started = now_timestamp_ns();
-        match send_text(&mut self.ws_api, &req.payload).await {
+        match send_text(&mut self.ws_api, req.payload).await {
             Ok(()) => {
                 let done = now_timestamp_ns();
                 self.untimed
@@ -686,7 +686,7 @@ impl Session {
             // Re-send any early cancel that was deferred waiting for placement ack.
             let deferred = self.orders.drain_deferred_cancels(self.rest.adjusted_now_ms());
             for req in deferred {
-                if let Err(error) = send_text(&mut self.ws_api, &req.payload).await {
+                if let Err(error) = send_text(&mut self.ws_api, req.payload).await {
                     return Some(disconnected(format!(
                         "Binance deferred cancel send failed: {error}"
                     )));

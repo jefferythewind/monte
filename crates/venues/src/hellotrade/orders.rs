@@ -87,6 +87,13 @@ pub(crate) struct Reaction {
     pub send: Vec<(InternalOrderId, String)>,
 }
 
+/// A signed `placeOrder` ready to send, paired with its trader order ID.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Placement {
+    pub message: String,
+    pub trader_order_id: u64,
+}
+
 /// What to do with a cancel request.
 #[derive(Debug, PartialEq)]
 pub(crate) enum CancelAction {
@@ -224,7 +231,7 @@ impl HelloTradeOrders {
         &mut self,
         request: &SubmitOrderRequest,
         now: Timestamp,
-    ) -> Result<String, RejectReason> {
+    ) -> Result<Placement, RejectReason> {
         use std::fmt::Write as _;
 
         if request.instrument != self.instrument {
@@ -307,7 +314,10 @@ impl HelloTradeOrders {
                 filled_notional: 0.0,
             },
         );
-        Ok(message)
+        Ok(Placement {
+            message,
+            trader_order_id,
+        })
     }
 
     /// The body of a signed REST `update_leverage` setting this instrument's

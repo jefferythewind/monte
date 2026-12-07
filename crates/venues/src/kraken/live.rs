@@ -240,7 +240,7 @@ impl Session {
                 _ = heartbeat.tick() => {
                     let req_id = self.orders.next_req_id();
                     let ping = json!({"method": "ping", "req_id": req_id}).to_string();
-                    if let Err(error) = send_text(&mut self.socket, &ping).await {
+                    if let Err(error) = send_text(&mut self.socket, ping).await {
                         if let Some(task) = token_task.take() {
                             task.abort();
                         }
@@ -344,7 +344,7 @@ impl Session {
         let requests = self.orders.next_requests(&self.ws_token);
         for req in requests {
             let send_start = now_timestamp_ns();
-            let result = send_text(&mut self.socket, &req.text).await;
+            let result = send_text(&mut self.socket, req.text).await;
             let send_done = result.is_ok().then(now_timestamp_ns);
             self.untimed
                 .sent(&self.output, &req.requests, send_start, send_done);
@@ -385,7 +385,7 @@ impl Session {
     async fn cancel_everything(&mut self, connected: bool) {
         if connected {
             for text in self.orders.cancel_all_open_requests(&self.ws_token) {
-                let _ = send_text(&mut self.socket, &text).await;
+                let _ = send_text(&mut self.socket, text).await;
             }
         }
         match self.rest.open_orders(self.orders.units(), false).await {
@@ -425,7 +425,7 @@ pub(super) async fn open_session(websocket_url: &str, token: &str) -> Result<Soc
     within(
         HANDSHAKE_TIMEOUT,
         "Kraken subscribe send",
-        send_text(&mut socket, &subscribe),
+        send_text(&mut socket, subscribe),
     )
     .await?;
 

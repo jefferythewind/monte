@@ -283,15 +283,18 @@ pub(crate) async fn next_json(socket: &mut Socket, venue: &str) -> Result<Value,
     }
 }
 
-pub(crate) async fn send_text(socket: &mut Socket, text: &str) -> Result<(), String> {
+pub(crate) async fn send_text(
+    socket: &mut Socket,
+    text: impl Into<Utf8Bytes>,
+) -> Result<(), String> {
     socket
-        .send(Message::Text(text.to_owned().into()))
+        .send(Message::Text(text.into()))
         .await
         .map_err(|error| error.to_string())
 }
 
 pub(crate) async fn send_json(socket: &mut Socket, message: &Value) -> Result<(), String> {
-    send_text(socket, &message.to_string()).await
+    send_text(socket, message.to_string()).await
 }
 
 /// `future`, or a timeout error naming `what` once `limit` passes.

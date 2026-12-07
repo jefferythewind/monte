@@ -310,11 +310,10 @@ impl Session {
                     if now.duration_since(self.last_trade_frame) > SILENCE_LIMIT {
                         return disconnected("Bybit trade WS went silent".to_owned());
                     }
-                    let ping = json!({"op": "ping"}).to_string();
-                    if let Err(error) = send_text(&mut self.private_ws, &ping).await {
+                    if let Err(error) = send_text(&mut self.private_ws, r#"{"op":"ping"}"#).await {
                         return disconnected(format!("Bybit private WS ping failed: {error}"));
                     }
-                    if let Err(error) = send_text(&mut self.trade_ws, &ping).await {
+                    if let Err(error) = send_text(&mut self.trade_ws, r#"{"op":"ping"}"#).await {
                         return disconnected(format!("Bybit trade WS ping failed: {error}"));
                     }
                 }
@@ -395,7 +394,7 @@ impl Session {
     async fn flush(&mut self) -> Result<(), SessionEnd> {
         while let Some(frame) = self.orders.next_outbound_frame(now_unix_ms()) {
             let send_start = now_timestamp_ns();
-            let result = send_text(&mut self.trade_ws, &frame.text).await;
+            let result = send_text(&mut self.trade_ws, frame.text).await;
             let send_done = now_timestamp_ns();
             self.untimed.sent(
                 &self.output,

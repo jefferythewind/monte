@@ -191,9 +191,9 @@ struct Session {
     socket: Socket,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
-    /// Requests to send, oldest first, each with the strategy's requests it
-    /// carries.
-    outbox: VecDeque<(String, Vec<InternalOrderId>)>,
+    /// Requests to send, oldest first, each with its placement's trader order
+    /// ID (if it is a `placeOrder`) and the strategy's requests it carries.
+    outbox: VecDeque<(String, Option<u64>, Vec<InternalOrderId>)>,
     /// Requests taken but not yet timed: timed when their message goes out,
     /// or as soon as nothing will be sent for them.
     untimed: UntimedRequests,
@@ -287,15 +287,19 @@ impl Session {
         let now = now_timestamp_ns();
         match &command {
             WorkerCommand::Submit(request) => match self.orders.submit(request, now) {
-                Ok(message) => self
-                    .outbox
-                    .push_back((message, vec![request.internal_order_id.clone()])),
+                Ok(placement) => self.outbox.push_back((
+                    placement.message,
+                    Some(placement.trader_order_id),
+                    vec![request.internal_order_id.clone()],
+                )),
                 Err(reason) => self.output.emit_all(command.rejected(now, reason)),
             },
             WorkerCommand::Cancel(request) => match self.orders.cancel(request, now) {
-                CancelAction::Send(message) => self
-                    .outbox
-                    .push_back((message, vec![request.internal_order_id.clone()])),
+                CancelAction::Send(message) => self.outbox.push_back((
+                    message,
+                    None,
+                    vec![request.internal_order_id.clone()],
+                )),
                 CancelAction::Deferred => {}
                 CancelAction::Refused(reason) => {
                     self.output.emit_all(command.rejected(now, reason));
@@ -312,7 +316,7 @@ impl Session {
                         .iter()
                         .map(|request| request.internal_order_id.clone())
                         .collect();
-                    self.outbox.push_back((message, covered));
+                    self.outbox.push_back((message, None, covered));
                 }
                 self.output.emit_all(rejected);
             }
@@ -346,17 +350,17 @@ impl Session {
             reaction
                 .send
                 .into_iter()
-                .map(|(internal_order_id, message)| (message, vec![internal_order_id])),
+                .map(|(internal_order_id, message)| (message, None, vec![internal_order_id])),
         );
         Ok(())
     }
 
     async fn flush(&mut self) -> Result<(), SessionEnd> {
-        while let Some((message, requests)) = self.outbox.pop_front() {
+        while let Some((message, _, requests)) = self.outbox.pop_front() {
             // Signing and serialization are done: the time is the write's alone.
             // The venue's reply is its answer, timed as each event is.
             let started = now_timestamp_ns();
-            let sent = send_text(&mut self.socket, &message).await;
+            let sent = send_text(&mut self.socket, message).await;
             let done = sent.is_ok().then(now_timestamp_ns);
             self.untimed.sent(&self.output, &requests, started, done);
             if let Err(error) = sent {
@@ -368,7 +372,7 @@ impl Session {
 
     async fn cancel_all_on_socket(&mut self) -> Result<(), String> {
         let message = self.orders.cancel_all(now_timestamp_ns())?;
-        cancel_all(&mut self.socket, &message).await
+        cancel_all(&mut self.socket, message).await
     }
 
     async fn cancel_all_on_new_session(&mut self) -> Result<(), String> {
@@ -383,12 +387,12 @@ async fn cancel_all_on_new_session(
 ) -> Result<(), String> {
     let mut socket = open_session(trading_url, orders, false).await?;
     let message = orders.cancel_all(now_timestamp_ns())?;
-    let result = cancel_all(&mut socket, &message).await;
+    let result = cancel_all(&mut socket, message).await;
     let _ = socket.close(None).await;
     result
 }
 
-async fn cancel_all(socket: &mut Socket, message: &str) -> Result<(), String> {
+async fn cancel_all(socket: &mut Socket, message: String) -> Result<(), String> {
     send_text(socket, message).await?;
     let reply = expect_reply(socket, "massCanceled", CANCEL_ALL_TIMEOUT).await?;
     eprintln!(

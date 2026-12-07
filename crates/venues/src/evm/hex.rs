@@ -69,11 +69,9 @@ pub(crate) fn push_hex_prefixed(out: &mut String, bytes: &[u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     out.push_str("0x");
     out.reserve(bytes.len() * 2);
-    // SAFETY: `HEX` contains only ASCII bytes.
-    let buf = unsafe { out.as_mut_vec() };
     for &byte in bytes {
-        buf.push(HEX[(byte >> 4) as usize]);
-        buf.push(HEX[(byte & 0x0f) as usize]);
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
     }
 }
 

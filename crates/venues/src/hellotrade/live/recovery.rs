@@ -169,13 +169,8 @@ impl Session {
         // What is still queued never went out: those placements never
         // reached the venue, and the cancel-all covers those cancels.
         let now = now_timestamp_ns();
-        for (message, _) in std::mem::take(&mut self.outbox) {
-            let parsed: Value =
-                serde_json::from_str(&message).expect("outbox messages are valid JSON");
-            if parsed["type"] == "placeOrder" {
-                let id = parsed["traderOrderId"]
-                    .as_u64()
-                    .expect("placements carry an ID");
+        for (_, placement_id, _) in std::mem::take(&mut self.outbox) {
+            if let Some(id) = placement_id {
                 let rejected = self.orders.lose(id, now).map_err(fatal)?;
                 self.output.emit(rejected);
             }
@@ -231,7 +226,7 @@ impl Session {
     async fn open_and_cancel_all(&mut self) -> Result<Socket, String> {
         let mut socket = open_session(&self.trading_url, &mut self.orders, true).await?;
         let message = self.orders.cancel_all(now_timestamp_ns())?;
-        cancel_all(&mut socket, &message).await?;
+        cancel_all(&mut socket, message).await?;
         Ok(socket)
     }
 
