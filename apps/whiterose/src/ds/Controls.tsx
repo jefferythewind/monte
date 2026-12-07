@@ -6,7 +6,7 @@ import { Icon, type IconName } from "./Icon.tsx";
 import { Kbd } from "./Status.tsx";
 import "./Controls.css";
 
-export interface Option<T extends string | number> { value: T; label: ReactNode; title?: string }
+export interface Option<T extends string | number> { value: T; label: ReactNode; title?: string; disabled?: boolean }
 
 /** Arrow keys, Home and End move between the buttons of a group. */
 function moveFocus(event: KeyboardEvent<HTMLElement>, selector: string): HTMLElement | null {
@@ -44,6 +44,7 @@ export function Segmented<T extends string | number>({ options, value, onChange,
           className="ds-segmented__option"
           aria-pressed={option.value === value}
           data-tip={option.title}
+          disabled={option.disabled}
           onClick={() => onChange(option.value)}
         >
           {option.label}

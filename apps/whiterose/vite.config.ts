@@ -5,7 +5,7 @@ import react from "@vitejs/plugin-react";
 // forwarded to the backend, so the browser never needs CORS or credentials.
 const backend = process.env.WHITEROSE_BACKEND || "http://127.0.0.1:8787";
 const port = Number(process.env.WHITEROSE_PORT || 8790);
-const API_PATHS = ["/events", "/state.json", "/strategy-log", "/strategy-history", "/strategy-control"];
+const API_PATHS = ["/events", "/state.json", "/strategy-log", "/strategy-history", "/strategy-control", "/healthz"];
 const proxy = Object.fromEntries(API_PATHS.map(path => [path, { target: backend, changeOrigin: true }]));
 
 export default defineConfig({

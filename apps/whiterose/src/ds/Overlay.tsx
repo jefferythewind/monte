@@ -93,7 +93,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
 // ---------- Toasts ----------
 
 export type ToastKind = "ok" | "error" | "info";
-type ToastFn = (message: string, kind?: ToastKind, ms?: number) => void;
+export type ToastFn = (message: string, kind?: ToastKind, ms?: number) => void;
 const ToastContext = createContext<ToastFn>(() => {});
 
 export function useToast(): ToastFn {

@@ -89,8 +89,16 @@ function load(): Design {
   }
 }
 
+/**
+ * The debug panel is for choosing a layout, not for operating: it exists in
+ * the dev server only. A built console runs on the defaults and whatever was
+ * chosen before.
+ */
+export const debugAvailable = import.meta.env.DEV;
+
 export let design: Design = load();
-if (new URLSearchParams(window.location.search).has("debug")) design = { ...design, panel: true };
+if (!debugAvailable) design = { ...design, panel: false };
+else if (new URLSearchParams(window.location.search).has("debug")) design = { ...design, panel: true };
 
 export function setDesign(patch: Partial<Design>) {
   design = { ...design, ...patch };

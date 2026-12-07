@@ -5,8 +5,9 @@ import type { ReactNode } from "react";
 import { Meter, Sparkline } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { netMarkouts, telemetry, SEVERITY_RANK, DRAWDOWN_WARN_SHARE } from "../../lib/health.ts";
-import { now, severityOf, state, totalPosition, type TableView } from "../../lib/store.ts";
+import { dataNow, severityOf, state, totalPosition, tradedInstruments, type StrategyView, type TableView } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
+import { parseMarket, quoteOf } from "../../lib/market.ts";
 
 export interface MetricColumn {
   label: string;
@@ -26,11 +27,7 @@ function drawdownShare(s: Strategy): number | null {
 }
 
 function midOffsetBps(s: Strategy): number | null {
-  const actor = (s.actors ?? []).find(a => a.fair_value_is_valid && a.instrument);
-  if (!actor?.instrument) return null;
-  const mid = state.books.get(actor.instrument)?.mid;
-  const fv = Number(actor.fair_value_number ?? actor.fair_value);
-  return mid && Number.isFinite(fv) ? ((fv - mid) / mid) * 1e4 : null;
+  return state.midOffset.get(s.strategy_id)?.value ?? null;
 }
 
 const numeric = (
@@ -53,16 +50,37 @@ const numeric = (
 const count = (v: number) => v.toLocaleString("en-US");
 
 export const COLUMNS: Record<string, MetricColumn> = {
-  position: numeric("Position", totalPosition, v => f.compact(v), "Net position across the strategy's instruments, in base units"),
+  position: {
+    label: "Position",
+    title: "Net position in base units: one figure when the markets share a base asset, one per asset otherwise",
+    align: "right",
+    value: totalPosition,
+    render: s => {
+      const total = totalPosition(s);
+      if (total != null) return <>{f.compact(total)}</>;
+      // Different base assets do not add up: show each one.
+      const byBase = new Map<string, number>();
+      for (const p of s.positions ?? []) {
+        const base = parseMarket(p.instrument).base;
+        byBase.set(base, (byBase.get(base) ?? 0) + (Number(p.position) || 0));
+      }
+      if (byBase.size === 0) return <span className="subtle">—</span>;
+      return <span className="position-list">{Array.from(byBase, ([base, amount]) => `${f.compact(amount)} ${base}`).join(" · ")}</span>;
+    },
+  },
   drawdown: {
     label: "Drawdown",
     title: "Drawdown against the shutdown limit; the mark is the reduce limit",
     value: drawdownShare,
     render: s => {
       const share = drawdownShare(s);
-      if (share == null) return <span className="subtle">—</span>;
-      const reduce = Number(s.drawdown_reduce) / Number(s.drawdown_shutdown);
-      const tone = share >= DRAWDOWN_WARN_SHARE ? "critical" : share >= reduce * DRAWDOWN_WARN_SHARE ? "warning" : "";
+      if (share == null) {
+        // No drawdown (mark invalid), or no shutdown limit to measure it against.
+        const drawdown = f.finite(s.drawdown);
+        return drawdown == null ? <span className="subtle">—</span> : <span className="meter-cell__text">{f.fixed(drawdown, 1)}</span>;
+      }
+      const reduce = Number(s.drawdown_reduce) > 0 ? Number(s.drawdown_reduce) / Number(s.drawdown_shutdown) : NaN;
+      const tone = share >= DRAWDOWN_WARN_SHARE ? "critical" : Number.isFinite(reduce) && share >= reduce * DRAWDOWN_WARN_SHARE ? "warning" : "";
       return (
         <span className="meter-cell">
           <Meter value={share} mark={Number.isFinite(reduce) ? reduce : null} tone={tone} label={`${f.fixed(s.drawdown, 2)} of ${f.fixed(s.drawdown_shutdown, 0)} shutdown`} />
@@ -85,12 +103,12 @@ export const COLUMNS: Record<string, MetricColumn> = {
     },
   },
   fills: numeric("Fills", s => f.finite(s.fills), count),
-  volume: numeric("Volume", s => f.finite(s.fill_volume_quote), v => f.usd(v), "Quote amount filled"),
+  volume: numeric("Volume", s => f.finite(s.fill_volume_quote), (v, s) => f.money(v, quoteOf(tradedInstruments(s))), "Quote amount filled this run"),
   fairValue: numeric("Fair value", s => f.finite(s.fair_value), (v, s) => (s.pnl_mark_valid === false ? <span className="warning-text">invalid</span> : f.price(v))),
-  midOffset: numeric("Δ mid", midOffsetBps, v => `${f.signed(v, 2)} bps`, "Fair value against the book midpoint"),
+  midOffset: numeric("Δ mid", midOffsetBps, v => `${f.signed(v, 2)} bps`, "Fair value against the book midpoint, averaged over about 10 s (positive: above the mid)"),
   hwm: numeric("High water", s => f.finite(s.high_water_mark), v => f.fixed(v, 2)),
-  reduce: numeric("Reduce at", s => f.finite(s.drawdown_reduce), v => f.fixed(v, 0)),
-  shutdown: numeric("Shutdown at", s => f.finite(s.drawdown_shutdown), v => f.fixed(v, 0)),
+  reduce: numeric("Reduce at", s => f.finite(s.drawdown_reduce), v => f.limit(v, 0)),
+  shutdown: numeric("Shutdown at", s => f.finite(s.drawdown_shutdown), v => f.limit(v, 0)),
   orders: numeric("Open", s => (s.active_orders ?? []).length, count, "Open orders"),
   submits: numeric("Submits", s => f.finite(s.submit_actions_sent), count),
   cancels: numeric("Cancels", s => f.finite(s.cancel_actions_sent), count),
@@ -99,7 +117,11 @@ export const COLUMNS: Record<string, MetricColumn> = {
   cancelRejects: numeric("Cxl rejects", s => f.finite(s.cancel_rejects), count, "Cancels the venue refused, mostly orders that filled first"),
   errors: numeric("Unread errors", s => state.unreadErrors.get(s.strategy_id) ?? 0, v => (v ? <span className="warning-text">{v}</span> : <span className="subtle">—</span>), "Errors in the strategy log since you last read it"),
   gas: numeric("Gas", s => f.finite(s.gas_spent_mon), v => `${f.fixed(v, 3)} MON`, "MON paid for gas this run"),
-  fees: numeric("Fees", s => f.finite(s.markouts?.[0]?.fee_quote), v => f.fixed(v, 2), "Fees paid on fills"),
+  // Read at the fill (horizon 0); older bots send no horizon 0, then the shortest one.
+  fees: numeric("Fees", s => {
+    const markouts = (s.markouts ?? []).slice().sort((a, b) => a.horizon_seconds - b.horizon_seconds);
+    return f.finite((markouts.find(m => m.horizon_seconds === 0) ?? markouts[0])?.fee_quote);
+  }, v => f.fixed(v, 2), "Fees paid on fills"),
   ...Object.fromEntries(HORIZONS.map(h => [`mo${h}`, numeric(
     h === 0 ? "MO at fill" : `MO ${h}s`,
     s => netMarkouts(s).get(h) ?? null,
@@ -121,7 +143,7 @@ export const VIEW_KEYS = Object.keys(VIEWS) as TableView[];
 const FIXED_SORTS: Record<string, (s: Strategy) => number | string | null> = {
   severity: s => SEVERITY_RANK[severityOf(s.strategy_id)],
   name: s => f.strategyName(s.strategy_id),
-  telemetry: s => ({ online: 0, stale: 1, offline: 2, unknown: 3 })[telemetry(s, now()).state],
+  telemetry: s => ({ online: 0, stale: 1, offline: 2, unknown: 3 })[telemetry(s, dataNow()).state],
   mode: s => s.mode ?? "",
   pnl: s => f.finite(s.pnl),
 };
@@ -130,10 +152,28 @@ function sortValue(s: Strategy, key: string) {
   return FIXED_SORTS[key] ? FIXED_SORTS[key](s) : COLUMNS[key]?.value(s) ?? null;
 }
 
-/** Strategies in table order, optionally only those of one severity. */
-export function sortedStrategies(filter: string | null): Strategy[] {
+export const VIEW_LABEL: Record<StrategyView, { label: string; hint: string }> = {
+  online: { label: "Online", hint: "Strategies reporting now" },
+  running: { label: "Running", hint: "Reporting and not stopped" },
+  all: { label: "All", hint: "Every strategy seen, including those that went quiet" },
+};
+
+/** Whether a strategy belongs in a view of the table. */
+export function inView(s: Strategy, view: StrategyView): boolean {
+  if (view === "all") return true;
+  // A strategy with an open alert is never hidden: the view trims the quiet ones.
+  if (severityOf(s.strategy_id) !== "ok") return true;
+  if (telemetry(s, dataNow()).state === "offline") return false;
+  return view === "online" || s.mode !== "Stopped";
+}
+
+/**
+ * Strategies in table order: optionally only those of one severity, and only
+ * those in one view (every one by default).
+ */
+export function sortedStrategies(filter: string | null, view: StrategyView = "all"): Strategy[] {
   const { key, dir } = state.prefs.sort;
-  let list = Array.from(state.strategies.values());
+  let list = Array.from(state.strategies.values()).filter(s => inView(s, view));
   if (filter) list = list.filter(s => severityOf(s.strategy_id) === filter);
   return list.sort((a, b) => {
     const va = sortValue(a, key);

@@ -6,20 +6,29 @@
 
 import { useSyncExternalStore } from "react";
 import {
-  AlertClock, countsAsError, strategyAlerts, worstSeverity, SEVERITY_RANK, ERROR_WINDOW_MS,
+  AlertClock, ackId, countsAsError, emaStep, gasBalance, gasRunwayMs, parseModeChange, strategyAlerts, telemetry, worstSeverity,
+  type ModeChange,
+  SEVERITY_RANK, ERROR_WINDOW_MS, MID_OFFSET_HALF_LIFE_MS,
+  netMarkouts,
 } from "./health.ts";
-import type { Alert, Book, Feed, History, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
+import * as f from "./format.ts";
+import type { Alert, Book, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
+import { parseMarket } from "./market.ts";
 
 export type Topic =
   | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
 
 const PREFS_KEY = "whiterose.prefs.v2";
-const LOG_LIMIT = 1500;
+const ACKS_KEY = "whiterose.acks.v1";
+const LOG_LIMIT = 2000; // as many as the backend keeps per strategy
 const SAMPLE_LIMIT = 300; // one per second: five minutes of trend
 const MID_LIMIT = 1800; // one per second: thirty minutes of price
 
 export type TableView = "overview" | "risk" | "execution" | "markouts";
 export type StrategyTab = "performance" | "orders" | "log" | "controls";
+/** Which strategies the table lists: reporting, reporting and not stopped, or every one seen. */
+export type StrategyView = "online" | "running" | "all";
+export const STRATEGY_VIEWS: StrategyView[] = ["online", "running", "all"];
 
 export interface Prefs {
   theme: "dark" | "light";
@@ -38,6 +47,9 @@ export interface Prefs {
   railCollapsed: boolean;
   /** Width of the open side panel, in CSS pixels. */
   railWidth: number;
+  strategyView: StrategyView;
+  /** Desktop notifications for new critical alerts while the tab is in the background. */
+  notify: boolean;
 }
 
 export const RAIL_WIDTH = { min: 280, max: 520, initial: 340 } as const;
@@ -56,6 +68,8 @@ const DEFAULT_PREFS: Prefs = {
   sidebarCollapsed: false,
   railCollapsed: false,
   railWidth: RAIL_WIDTH.initial,
+  strategyView: "online",
+  notify: false,
 };
 
 function loadPrefs(): Prefs {
@@ -67,12 +81,25 @@ function loadPrefs(): Prefs {
 }
 
 /** Drops stored values this version no longer understands. */
+/**
+ * On a narrow window the side panel floats over the books, so it starts
+ * folded there. Not saved: the same browser on a wide screen keeps its choice.
+ */
+let savedRailCollapsed: boolean | null = null;
+function foldRailWhenNarrow(prefs: Prefs): Prefs {
+  if (typeof window === "undefined" || window.innerWidth >= 1100) return prefs;
+  savedRailCollapsed = prefs.railCollapsed;
+  return { ...prefs, railCollapsed: true };
+}
+
 function validPrefs(prefs: Prefs): Prefs {
   const out = { ...prefs };
   if (!["performance", "orders", "log", "controls"].includes(out.strategyTab)) out.strategyTab = DEFAULT_PREFS.strategyTab;
   if (!["overview", "risk", "execution", "markouts"].includes(out.tableView)) out.tableView = DEFAULT_PREFS.tableView;
   if (!Array.isArray(out.workspace)) out.workspace = [];
   if (out.booksLayout !== "focus" && out.booksLayout !== "even") out.booksLayout = DEFAULT_PREFS.booksLayout;
+  if (!STRATEGY_VIEWS.includes(out.strategyView)) out.strategyView = DEFAULT_PREFS.strategyView;
+  out.notify = out.notify === true;
   const width = Number(out.railWidth);
   out.railWidth = Number.isFinite(width) ? Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, width)) : RAIL_WIDTH.initial;
   return out;
@@ -87,14 +114,54 @@ export interface Sample {
   volume: number;
   rejects: number;
   orders: number;
+  /** MON spent on gas this run, for the rate it is being spent at. */
+  gas: number | null;
 }
 
 export interface MidSample { t: number; mid: number; fv: number | null }
 
 export type ConnectionState = "connecting" | "live" | "degraded" | "down";
 
+/** One control this console sent, and what came of it. */
+export interface ControlAction {
+  at: number;
+  what: string;
+  outcome: "sending" | "waiting" | "applied" | "refused" | "unconfirmed" | "no reply";
+  detail?: string;
+}
+
+/** A control the strategy accepted but has not yet shown in its status. */
+export type Pending = (
+  | { kind: "mode"; mode: string; from: string }
+  | { kind: "limits"; reduce: number; shutdown: number }
+) & {
+  since: number;
+  /** Records how it ended in the strategy's list of actions. */
+  settle?: (outcome: ControlAction["outcome"], detail?: string) => void;
+};
+
+function loadAcks(): Set<string> {
+  try {
+    const stored = JSON.parse(localStorage.getItem(ACKS_KEY) || "[]");
+    return new Set(Array.isArray(stored) ? stored.filter(item => typeof item === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export const state = {
-  connection: { state: "connecting" as ConnectionState, message: "Connecting…", lastEventMs: null as number | null },
+  connection: {
+    state: "connecting" as ConnectionState,
+    message: "Connecting…",
+    /** Local time of the last event from the backend. */
+    lastEventMs: null as number | null,
+    /** Local time of the next attempt to reconnect, when one is scheduled. */
+    retryAt: null as number | null,
+    /** Local time the connection last went from live to not live, or back. */
+    sinceMs: Date.now(),
+    /** The backend itself reports it lost its market data connection. */
+    backendDegraded: false,
+  },
   serverOffsetMs: 0,
   instruments: new Set<string>(),
   feeds: new Map<string, Feed>(),
@@ -111,7 +178,24 @@ export const state = {
   fillTape: new Map<string, Order[]>(),
   alerts: [] as Alert[],
   alertsByStrategy: new Map<string, Alert[]>(),
-  prefs: validPrefs(loadPrefs()),
+  /** Alerts the operator has acknowledged, by `ackId`. */
+  acks: loadAcks(),
+  pending: new Map<string, Pending>(),
+  /** Fair value against the book midpoint, in bps, averaged per strategy. */
+  midOffset: new Map<string, { value: number; t: number }>(),
+  /** The last mode change each strategy logged, with its cause. */
+  modeChanges: new Map<string, ModeChange>(),
+  /** Session id per strategy, to notice restarts. */
+  sessions: new Map<string, string>(),
+  /** When a restart of each strategy was noticed. */
+  restarts: new Map<string, number>(),
+  /** Strategies with a control request on its way. */
+  inflight: new Set<string>(),
+  /** The backend refuses all controls (read-only); set from its answer. */
+  controlsRefused: false,
+  /** What this console sent to each strategy and how it went, newest first. */
+  actions: new Map<string, ControlAction[]>(),
+  prefs: foldRailWhenNarrow(validPrefs(loadPrefs())),
 };
 
 // ---------- change notification ----------
@@ -154,10 +238,77 @@ export function now(): number {
   return Date.now() - state.serverOffsetMs;
 }
 
+/**
+ * How long ago something the bot timestamped happened, measured on the
+ * bot's own clock (from the status it came in) plus how long ago that status
+ * reached the backend, so a bot whose clock is off does not skew it.
+ */
+export function botAgeMs(strategy: Strategy | undefined, timestampNs: unknown): number | null {
+  const at = Number(timestampNs) / 1e6;
+  if (!Number.isFinite(at) || at <= 0) return null;
+  const published = Number(strategy?.timestamp_ns) / 1e6;
+  const received = Number(strategy?.received_unix_ms);
+  if (!Number.isFinite(published) || published <= 0 || !Number.isFinite(received) || received <= 0) return now() - at;
+  return published - at + Math.max(0, dataNow() - received);
+}
+
+/** When, on the backend's clock, something the bot timestamped happened. */
+export function botTimeMs(strategy: Strategy | undefined, timestampNs: unknown): number | null {
+  const age = botAgeMs(strategy, timestampNs);
+  return age == null ? null : now() - age;
+}
+
+/** Updates are arriving: what is on screen is current. */
+export function dataLive(): boolean {
+  return state.connection.state === "live";
+}
+
+/** How long a connection may hiccup before the data on screen counts as frozen. */
+export const FREEZE_GRACE_MS = 3000;
+
+/** Acknowledgements are only forgotten after this long on live data, once every rule has had its say. */
+const ACK_PRUNE_AFTER_MS = 2 * 60 * 1000;
+
+/**
+ * The data on screen stopped updating: the console lost the backend, or the
+ * backend lost its own feed. A short hiccup does not count.
+ */
+export function dataFrozen(): boolean {
+  const { lastEventMs, sinceMs } = state.connection;
+  return !dataLive() && lastEventMs != null && Date.now() - sinceMs > FREEZE_GRACE_MS;
+}
+
+/** Nothing has ever arrived and the backend cannot be reached. */
+export function notConnected(): boolean {
+  const { state: current, lastEventMs } = state.connection;
+  return lastEventMs == null && current === "down";
+}
+
+/** Moves the connection to `next`, remembering when it stopped or started being live. */
+function setConnection(next: ConnectionState, message: string, changes: Partial<typeof state.connection> = {}) {
+  const wasLive = state.connection.state === "live";
+  const sinceMs = wasLive !== (next === "live") ? Date.now() : state.connection.sinceMs;
+  state.connection = { ...state.connection, ...changes, state: next, message, sinceMs };
+}
+
+/**
+ * The time the data on screen describes. While updates arrive it is now;
+ * once they stop it stays at the last update, so a strategy is not reported
+ * as gone silent when it is the console that cannot hear it.
+ */
+export function dataNow(): number {
+  const last = state.connection.lastEventMs;
+  if (dataLive() || last == null) return now();
+  return Math.min(now(), last - state.serverOffsetMs);
+}
+
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
   state.prefs = { ...state.prefs, [key]: value };
+  // Folding the panel yourself is a choice to keep; the narrow-window fold is not.
+  if (key === "railCollapsed") savedRailCollapsed = null;
+  const saved = savedRailCollapsed == null ? state.prefs : { ...state.prefs, railCollapsed: savedRailCollapsed };
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs));
+    localStorage.setItem(PREFS_KEY, JSON.stringify(saved));
   } catch {
     // Storage can be unavailable; preferences then last for the session.
   }
@@ -173,13 +324,15 @@ export function applySnapshot(snapshot: Snapshot) {
   }
   if (snapshot.status) {
     const connected = snapshot.status.connection === "connected";
-    state.connection = {
-      state: connected ? "live" : "degraded",
-      message: snapshot.status.message || snapshot.status.connection || "",
-      lastEventMs: Date.now(),
-    };
+    setConnection(
+      connected ? "live" : "degraded",
+      connected ? snapshot.status.message || "" : `The backend lost its market data connection${snapshot.status.message ? `: ${snapshot.status.message}` : ""}`,
+      { lastEventMs: Date.now(), retryAt: null, backendDegraded: !connected },
+    );
   } else {
-    state.connection = { ...state.connection, lastEventMs: Date.now() };
+    // An event means the stream is back; a backend without its feed stays degraded.
+    const next = state.connection.backendDegraded ? "degraded" : "live";
+    setConnection(next, state.connection.message, { lastEventMs: Date.now(), retryAt: null });
   }
   for (const instrument of snapshot.available_instruments ?? []) {
     if (!state.instruments.has(instrument)) {
@@ -187,22 +340,34 @@ export function applySnapshot(snapshot: Snapshot) {
       topics.push("instruments");
     }
   }
-  for (const feed of snapshot.feeds ?? []) {
-    state.feeds.set(feed.instrument, feed);
-    state.instruments.add(feed.instrument);
+  // Each snapshot is the backend's whole state: a feed or book it no longer
+  // sends was dropped (its market data reconnected, or no one asks for it),
+  // and must not stay on screen as if live.
+  if (Array.isArray(snapshot.feeds)) {
+    const feeds = new Map<string, Feed>();
+    for (const feed of snapshot.feeds) {
+      feeds.set(feed.instrument, feed);
+      state.instruments.add(feed.instrument);
+    }
+    state.feeds = feeds;
   }
   if (Array.isArray(snapshot.books)) {
+    const books = new Map<string, Book>();
     for (const book of snapshot.books) {
       book.previousMid = state.books.get(book.instrument)?.mid ?? null;
-      state.books.set(book.instrument, book);
+      books.set(book.instrument, book);
       state.instruments.add(book.instrument);
     }
+    state.books = books;
     topics.push("books");
+    updateMidOffsets();
   }
   if (Array.isArray(snapshot.strategies)) {
     for (const strategy of snapshot.strategies) {
+      noticeSession(strategy);
       state.strategies.set(strategy.strategy_id, strategy);
       recordFills(strategy);
+      appendHistory(strategy);
       for (const position of strategy.positions ?? []) state.instruments.add(position.instrument);
     }
     if (!state.prefs.selected && snapshot.strategies.length > 0) {
@@ -214,19 +379,78 @@ export function applySnapshot(snapshot: Snapshot) {
   invalidate(...topics);
 }
 
+/**
+ * Fair value against the midpoint, averaged with a 10 s half-life so a
+ * jittery book does not make it unreadable. Missing data or a strategy that
+ * went quiet starts the average again.
+ */
+function updateMidOffsets() {
+  const t = now();
+  for (const strategy of state.strategies.values()) {
+    const id = strategy.strategy_id;
+    const actor = (strategy.actors ?? []).find(a => a.fair_value_is_valid && a.instrument);
+    const book = actor?.instrument ? state.books.get(actor.instrument) : undefined;
+    const mid = Number(book?.mid);
+    const fv = Number(actor?.fair_value_number ?? actor?.fair_value);
+    if (!book || book.valid === false || !(mid > 0) || !Number.isFinite(fv) || telemetry(strategy, t).state !== "online") {
+      state.midOffset.delete(id);
+      continue;
+    }
+    const raw = ((fv - mid) / mid) * 1e4;
+    const previous = state.midOffset.get(id);
+    state.midOffset.set(id, { value: emaStep(previous?.value ?? null, raw, previous ? t - previous.t : 0, MID_OFFSET_HALF_LIFE_MS), t });
+  }
+}
+
+/** A new session id means the strategy process restarted; the first one seen is not news. */
+function noticeSession(strategy: Strategy) {
+  const id = strategy.strategy_id;
+  const session = strategy.session_id;
+  if (!session) return;
+  const known = state.sessions.get(id);
+  if (known && known !== session) {
+    state.restarts.set(id, now());
+    // What the old process logged about its mode no longer describes the new one.
+    state.modeChanges.delete(id);
+  }
+  state.sessions.set(id, session);
+}
+
 const FILL_TAPE_LIMIT = 50;
 
-const fillKey = (order: Order) =>
-  `${order.side}|${order.instrument}|${order.price}|${order.created_timestamp}|${order.actor_id}|${order.filled_quantity}`;
+const orderKey = (order: Order) => order.internal_order_id
+  || `${order.side}|${order.instrument}|${order.price}|${order.created_timestamp}|${order.actor_id}`;
 
-/** Adds fills not seen before to the strategy's tape. */
+/** How long an order is remembered after it left both lists, so one that reappears is not counted twice. */
+const FILLED_MEMORY_MS = 60_000;
+/** Per strategy: each order's filled quantity already on the tape, and when it was last listed. */
+const filledSeen = new Map<string, Map<string, { quantity: number; fee: number; at: number }>>();
+
+/**
+ * Adds what filled since the last status to the strategy's tape. The bot
+ * lists an order under recently filled only once it is fully filled, so
+ * partial fills are read from the growth of open orders' filled quantity;
+ * each tape entry is the quantity that filled, not the order's total.
+ */
 function recordFills(strategy: Strategy) {
-  const fresh = strategy.recently_filled_orders ?? [];
-  if (!fresh.length) return;
-  const tape = state.fillTape.get(strategy.strategy_id) ?? [];
-  const seen = new Set(tape.map(fillKey));
-  const added = fresh.filter(order => !seen.has(fillKey(order)));
+  const id = strategy.strategy_id;
+  const seen = filledSeen.get(id) ?? new Map<string, { quantity: number; fee: number; at: number }>();
+  filledSeen.set(id, seen);
+  const t = Date.now();
+  const added: Order[] = [];
+  for (const order of [...(strategy.active_orders ?? []), ...(strategy.recently_filled_orders ?? [])]) {
+    const key = orderKey(order);
+    const filled = Number(order.filled_quantity) || 0;
+    const fee = Number(order.fee_quote) || 0;
+    const previous = seen.get(key);
+    const before = previous?.quantity ?? 0;
+    const feeBefore = previous?.fee ?? 0;
+    seen.set(key, { quantity: Math.max(before, filled), fee: Math.max(feeBefore, fee), at: t });
+    if (filled > before + 1e-12) added.push({ ...order, filled_quantity: filled - before, fee_quote: fee - feeBefore });
+  }
+  for (const [key, entry] of seen) if (t - entry.at > FILLED_MEMORY_MS) seen.delete(key);
   if (!added.length) return;
+  const tape = state.fillTape.get(id) ?? [];
   const next = tape.concat(added).sort((a, b) => Number(a.updated_timestamp) - Number(b.updated_timestamp));
   state.fillTape.set(strategy.strategy_id, next.slice(-FILL_TAPE_LIMIT));
 }
@@ -251,6 +475,18 @@ export function applyLog(update: { strategy_id: string; lines?: LogLine[] }) {
   const lastId = existing.length ? existing[existing.length - 1].id ?? -Infinity : -Infinity;
   const fresh = lines.filter(line => line.id == null || line.id > lastId);
   state.logs.set(id, existing.concat(fresh).slice(-LOG_LIMIT));
+  let modeChanged = false;
+  for (const line of fresh) {
+    const change = parseModeChange(line.text);
+    if (change) {
+      state.modeChanges.set(id, change);
+      modeChanged = true;
+    }
+  }
+  if (modeChanged) {
+    recomputeAlerts();
+    invalidate("alerts", "strategies");
+  }
   const errorCount = fresh.filter(countsAsError).length;
   if (errorCount) {
     const times = state.errorTimes.get(id) ?? [];
@@ -269,6 +505,18 @@ export function replaceLog(strategyId: string, lines: LogLine[]) {
   const firstStreamed = streamed.length ? streamed[0].id ?? Infinity : Infinity;
   const older = lines.filter(line => line.id == null || line.id < firstStreamed);
   state.logs.set(strategyId, older.concat(streamed).slice(-LOG_LIMIT));
+  // The stored log may hold a mode change from before the console opened.
+  if (!state.modeChanges.has(strategyId)) {
+    let change: ModeChange | null = null;
+    for (const line of older) {
+      // The viewer notes each new session; what an older process logged no longer holds.
+      if (/new session/.test(line.text ?? "")) change = null;
+      change = parseModeChange(line.text) ?? change;
+    }
+    if (change) state.modeChanges.set(strategyId, change);
+    recomputeAlerts();
+    invalidate("alerts", "strategies");
+  }
   invalidate("log");
 }
 
@@ -277,6 +525,44 @@ export function markErrorsRead(strategyId: string) {
   state.unreadErrors.delete(strategyId);
   recomputeAlerts();
   invalidate("alerts", "strategies");
+}
+
+/**
+ * Samples a live status into a loaded history the way the backend does: one
+ * point per interval, halving the points past the capacity. So the chart
+ * stays current without fetching the whole history again. A new session
+ * drops it, and the run's history is fetched afresh.
+ */
+function appendHistory(strategy: Strategy) {
+  const id = strategy.strategy_id;
+  const history = state.history.get(id);
+  if (!history) return;
+  if (history.session_id && strategy.session_id && history.session_id !== strategy.session_id) {
+    state.history.delete(id);
+    invalidate("history");
+    return;
+  }
+  const t = Number(strategy.timestamp_ns);
+  if (!Number.isFinite(t)) return;
+  const points = history.points ?? [];
+  const last = points[points.length - 1];
+  const intervalNs = Number(history.sample_interval_ms || 5000) * 1e6;
+  if (last && t < Number(last.timestamp_ns) + intervalNs) return;
+  const net = netMarkouts(strategy);
+  const point: HistoryPoint = {
+    timestamp_ns: t,
+    pnl: f.finite(strategy.pnl) as number,
+    drawdown: f.finite(strategy.drawdown) as number,
+    markouts: (history.horizons_seconds ?? []).map(h => net.get(h) ?? null) as number[],
+  };
+  let next = points.concat(point);
+  let interval = history.sample_interval_ms;
+  if (history.capacity && next.length > history.capacity) {
+    next = next.filter((_, index) => index % 2 === 0);
+    interval = Number(interval || 5000) * 2;
+  }
+  state.history.set(id, { ...history, points: next, sample_interval_ms: interval });
+  invalidate("history");
 }
 
 export function setHistory(strategyId: string, history: History) {
@@ -292,11 +578,27 @@ export function putStrategy(strategy: Strategy) {
 }
 
 /**
+ * The stream is quiet but the backend answered: nothing changed, and what is
+ * on screen is still current.
+ */
+export function backendAlive() {
+  const next = state.connection.backendDegraded ? "degraded" : "live";
+  setConnection(next, state.connection.message, { lastEventMs: Date.now(), retryAt: null });
+  invalidate("status");
+}
+
+/**
  * Once a second: keep a short trend of values the backend sends only as
  * current totals, and re-age telemetry.
  */
 export function sample() {
   const t = now();
+  // Frozen data is not sampled: a gap in a trend line is honest, a flat line is not.
+  if (!dataLive()) {
+    recomputeAlerts();
+    invalidate("tick", "alerts", "status");
+    return;
+  }
   for (const strategy of state.strategies.values()) {
     const id = strategy.strategy_id;
     const series = state.samples.get(id) ?? [];
@@ -309,6 +611,7 @@ export function sample() {
       volume: Number(strategy.fill_volume_quote) || 0,
       rejects: Number(strategy.rejects) || 0,
       orders: (strategy.active_orders ?? []).length,
+      gas: num(strategy.gas_spent_mon),
     });
     if (series.length > SAMPLE_LIMIT) series.splice(0, series.length - SAMPLE_LIMIT);
     state.samples.set(id, series);
@@ -321,36 +624,163 @@ export function sample() {
     if (series.length > MID_LIMIT) series.splice(0, series.length - MID_LIMIT);
     state.mids.set(instrument, series);
   }
-  const last = state.connection.lastEventMs;
-  if (last && Date.now() - last > 5000 && state.connection.state === "live") {
-    state.connection = { ...state.connection, state: "degraded", message: "No updates for 5 s" };
-  }
   recomputeAlerts();
   invalidate("tick", "alerts", "status");
 }
 
-export function setDisconnected(message: string) {
-  state.connection = { ...state.connection, state: "down", message };
-  invalidate("status");
+const num = (value: unknown) => {
+  const number = Number(value);
+  return value != null && value !== "" && Number.isFinite(number) ? number : null;
+};
+
+export function setDisconnected(message: string, retryAt: number | null) {
+  setConnection("down", message, { retryAt });
+  recomputeAlerts();
+  invalidate("status", "alerts");
+  // Background tabs run interval timers as little as once a minute; one
+  // timeout after the grace makes the tab say so as soon as it counts.
+  window.setTimeout(() => {
+    recomputeAlerts();
+    invalidate("status", "alerts");
+  }, FREEZE_GRACE_MS + 50);
+}
+
+/** MON a millisecond the strategy has spent on gas over the trend window, or null. */
+export function gasRate(strategyId: string): number | null {
+  const series = (state.samples.get(strategyId) ?? []).filter(point => point.gas != null);
+  if (series.length < 2) return null;
+  const first = series[0];
+  const last = series[series.length - 1];
+  const span = last.t - first.t;
+  // A restarted strategy counts its gas from zero again.
+  if (span < 60_000 || (last.gas as number) < (first.gas as number)) return null;
+  return ((last.gas as number) - (first.gas as number)) / span;
 }
 
 const alertClock = new AlertClock();
 
+const alertListeners = new Set<() => void>();
+
+/**
+ * Runs after every recount of alerts, even in a background tab, where
+ * redraws wait for the tab to come back: the tab title and notifications
+ * hang off this.
+ */
+export function onAlerts(listener: () => void): () => void {
+  alertListeners.add(listener);
+  return () => {
+    alertListeners.delete(listener);
+  };
+}
+
 function recomputeAlerts() {
-  const t = now();
+  const t = dataNow();
   const all: Alert[] = [];
   state.alertsByStrategy = new Map();
   for (const strategy of state.strategies.values()) {
     const id = strategy.strategy_id;
     const times = (state.errorTimes.get(id) ?? []).filter(time => t - time <= ERROR_WINDOW_MS);
     state.errorTimes.set(id, times);
-    const alerts = strategyAlerts(strategy, t, { recentErrors: times.length });
+    const gas = gasBalance(strategy, t);
+    const alerts = strategyAlerts(strategy, t, {
+      recentErrors: times.length,
+      gasBalance: gas,
+      gasRunwayMs: gasRunwayMs(gas, gasRate(id)),
+      modeChange: state.modeChanges.get(id) ?? null,
+      restartedAt: state.restarts.get(id) ?? null,
+    });
+    for (const alert of alerts) alert.acked = state.acks.has(ackId(alert));
     state.alertsByStrategy.set(id, alerts);
     all.push(...alerts);
   }
-  alertClock.stamp(all, t);
+  alertClock.stamp(all, now());
+  // An acknowledgement lasts while its alert does. Only prune after a while
+  // on live data: right after a reload or a reconnect, rules that need a
+  // minute of history (error bursts, gas rate) have not fired yet.
+  if (dataLive() && state.strategies.size && Date.now() - state.connection.sinceMs > ACK_PRUNE_AFTER_MS) {
+    const active = new Set(all.map(ackId));
+    let pruned = false;
+    for (const id of state.acks) {
+      if (!active.has(id)) {
+        state.acks.delete(id);
+        pruned = true;
+      }
+    }
+    if (pruned) saveAcks();
+  }
   state.alerts = all.sort((a, b) =>
-    SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity] || (a.since ?? 0) - (b.since ?? 0));
+    Number(a.acked ?? false) - Number(b.acked ?? false)
+    || SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]
+    || (a.since ?? 0) - (b.since ?? 0));
+  for (const listener of alertListeners) listener();
+}
+
+function saveAcks() {
+  try {
+    localStorage.setItem(ACKS_KEY, JSON.stringify(Array.from(state.acks)));
+  } catch {
+    // Storage can be unavailable; acknowledgements then last for the session.
+  }
+}
+
+/** Marks an alert as seen, or takes that back. */
+export function setAcked(alert: Alert, acked: boolean) {
+  const id = ackId(alert);
+  if (acked) state.acks.add(id);
+  else state.acks.delete(id);
+  saveAcks();
+  recomputeAlerts();
+  invalidate("alerts", "strategies");
+}
+
+/** Alerts still waiting for the operator, across the fleet. */
+export function openAlerts(): Alert[] {
+  return state.alerts.filter(alert => !alert.acked);
+}
+
+/** Order states the bot reports while a submit, cancel or fill is on its way (`order_status_text`). */
+export const PENDING_STATUSES = new Set(["pending_submit", "pending_cancel", "pending_submit_and_cancel", "pending_fill"]);
+
+// ---------- controls sent from this console ----------
+
+const ACTION_LIMIT = 12;
+
+/** Records a control being sent; returns a function that records how it went. */
+export function startAction(strategyId: string, what: string): (outcome: ControlAction["outcome"], detail?: string) => void {
+  const action: ControlAction = { at: Date.now(), what, outcome: "sending" };
+  state.actions.set(strategyId, [action, ...(state.actions.get(strategyId) ?? [])].slice(0, ACTION_LIMIT));
+  state.inflight.add(strategyId);
+  invalidate("strategies");
+  return (outcome, detail) => {
+    action.outcome = outcome;
+    action.detail = detail;
+    if (outcome !== "sending") state.inflight.delete(strategyId);
+    state.actions.set(strategyId, [...(state.actions.get(strategyId) ?? [])]);
+    invalidate("strategies");
+  };
+}
+
+export function setControlsRefused(refused: boolean) {
+  if (state.controlsRefused === refused) return;
+  state.controlsRefused = refused;
+  invalidate("strategies", "status");
+}
+
+// ---------- controls waiting for the strategy to confirm ----------
+
+export function setPending(strategyId: string, pending: Pending | null) {
+  if (pending) state.pending.set(strategyId, pending);
+  else state.pending.delete(strategyId);
+  invalidate("strategies");
+}
+
+/** Whether a strategy's status shows the change that is pending for it. */
+export function pendingDone(strategy: Strategy, pending: Pending): boolean {
+  if (pending.kind === "mode") {
+    const mode = String(strategy.mode ?? "");
+    return pending.mode === "ReducePosition" ? mode.startsWith("ReducePosition") : mode === pending.mode;
+  }
+  return Number(strategy.drawdown_reduce) === pending.reduce && Number(strategy.drawdown_shutdown) === pending.shutdown;
 }
 
 // ---------- derived values ----------
@@ -359,9 +789,15 @@ export function severityOf(strategyId: string): Severity {
   return worstSeverity(state.alertsByStrategy.get(strategyId) ?? []);
 }
 
+/**
+ * Net position across the strategy's markets, when they share a base asset.
+ * Positions in different assets do not add up, so then there is none.
+ */
 export function totalPosition(strategy: Strategy): number | null {
   const positions = strategy.positions ?? [];
   if (positions.length === 0) return null;
+  const bases = new Set(positions.map(p => parseMarket(p.instrument).base));
+  if (bases.size > 1) return null;
   return positions.reduce((sum, p) => sum + (Number(p.position) || 0), 0);
 }
 
@@ -382,11 +818,18 @@ export function strategyInstruments(strategy: Strategy | null | undefined): stri
   return Array.from(set);
 }
 
-/** Instruments the stream must carry books for. */
-export function wantedInstruments(focusedStrategy: string | null): Set<string> {
+/**
+ * Instruments the stream must carry books for: the workspace, the strategy
+ * on screen and, with `everyTraded`, every market a strategy trades (for the
+ * fair value against midpoint column).
+ */
+export function wantedInstruments(focusedStrategy: string | null, everyTraded = false): Set<string> {
   const wanted = new Set(state.prefs.workspace.map(panel => panel.instrument));
   const strategy = focusedStrategy ? state.strategies.get(focusedStrategy) : null;
   for (const instrument of strategyInstruments(strategy)) wanted.add(instrument);
+  if (everyTraded) {
+    for (const other of state.strategies.values()) for (const instrument of tradedInstruments(other)) wanted.add(instrument);
+  }
   return wanted;
 }
 
@@ -407,7 +850,7 @@ export interface OwnLevel {
  * what of it has filled, and orders that filled in the last few seconds (with
  * `fade` going from 1 to 0), so a fill stays visible where it happened.
  */
-export function ownOrdersAt(instrument: string): Map<string, OwnLevel> {
+export function ownOrdersAt(instrument: string, strategyId?: string): Map<string, OwnLevel> {
   const levels = new Map<string, OwnLevel>();
   const level = (side: "buy" | "sell", price: unknown) => {
     const key = `${side}|${price}`;
@@ -418,19 +861,18 @@ export function ownOrdersAt(instrument: string): Map<string, OwnLevel> {
     }
     return entry;
   };
-  const t = now();
-  for (const strategy of state.strategies.values()) {
+  for (const strategy of contributing(strategyId)) {
     for (const order of strategy.active_orders ?? []) {
       if (order.instrument !== instrument) continue;
       const entry = level(order.side, order.price);
       entry.remaining += Number(order.remaining_quantity) || 0;
       entry.filled += Number(order.filled_quantity) || 0;
       entry.count += 1;
-      if (order.status === "pending_cancel" || order.status === "submitted") entry.pending += 1;
+      if (PENDING_STATUSES.has(String(order.status))) entry.pending += 1;
     }
     for (const order of strategy.recently_filled_orders ?? []) {
       if (order.instrument !== instrument) continue;
-      const ageMs = t - Number(order.updated_timestamp) / 1e6;
+      const ageMs = botAgeMs(strategy, order.updated_timestamp) ?? Infinity;
       if (!(ageMs >= 0 && ageMs < FILL_FADE_MS)) continue;
       const entry = level(order.side, order.price);
       entry.filled += Number(order.filled_quantity) || 0;
@@ -440,10 +882,24 @@ export function ownOrdersAt(instrument: string): Map<string, OwnLevel> {
   return levels;
 }
 
-/** Fair values the strategies hold for an instrument. */
-export function fairValuesFor(instrument: string) {
+/**
+ * The strategies whose orders and fair values a ladder shows: one, on its own
+ * page, or every one still reporting (a silent strategy's last orders may be
+ * long gone from the book).
+ */
+function contributing(strategyId?: string): Strategy[] {
+  if (strategyId) {
+    const one = state.strategies.get(strategyId);
+    return one ? [one] : [];
+  }
+  const t = dataNow();
+  return Array.from(state.strategies.values()).filter(s => telemetry(s, t).state !== "offline");
+}
+
+/** Fair values the strategies hold for an instrument (one strategy's, given its id). */
+export function fairValuesFor(instrument: string, strategyId?: string) {
   const values: { value: number; actor: string; strategy: string }[] = [];
-  for (const strategy of state.strategies.values()) {
+  for (const strategy of contributing(strategyId)) {
     for (const actor of strategy.actors ?? []) {
       if (actor.instrument !== instrument || !actor.fair_value_is_valid) continue;
       const value = Number(actor.fair_value_number ?? actor.fair_value);

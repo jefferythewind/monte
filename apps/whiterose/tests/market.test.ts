@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseMarket, venueName } from "../src/lib/market.ts";
+import { parseMarket, quoteOf, sumByCurrency, venueName } from "../src/lib/market.ts";
+import { money } from "../src/lib/format.ts";
 
 test("spot and perpetual instruments split into venue, base and quote", () => {
   assert.deepEqual(
@@ -25,4 +26,20 @@ test("venue names read well", () => {
   assert.equal(venueName("KURU2"), "Kuru");
   assert.equal(venueName("HYPERLIQUID"), "Hyperliquid");
   assert.equal(venueName("NEWVENUE3"), "Newvenue");
+});
+
+test("a strategy's currency is the quote of the first market that names one", () => {
+  assert.equal(quoteOf(["HYPERLIQUID.BTCUSDCP", "COINBASE.BTCUSD"]), "USDC");
+  assert.equal(quoteOf(["WEIRD", "COINBASE.BTCUSD"]), "USD");
+  assert.equal(quoteOf([]), "");
+});
+
+test("totals are kept apart per currency", () => {
+  const totals = sumByCurrency([
+    { currency: "USDC", amount: 10 }, { currency: "USD", amount: 5 }, { currency: "USDC", amount: -3 }, { currency: "USD", amount: null },
+  ]);
+  assert.deepEqual(Array.from(totals), [["USDC", 7], ["USD", 5]]);
+  assert.equal(money(1_250_000, "USDC"), "1.3M USDC");
+  assert.equal(money(812, ""), "812");
+  assert.equal(money(null, "USDC"), "—");
 });

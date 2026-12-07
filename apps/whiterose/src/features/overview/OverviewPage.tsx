@@ -1,87 +1,187 @@
 // The fleet at a glance: totals, what needs attention, and every strategy.
 // Triage happens here; operating one strategy happens on its own page.
 
+import { useState, type ReactNode } from "react";
 import { useArrivals,
-  Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, PageHeader, Select, Stat, StatGroup, Tag,
+  Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Segmented, Select, Stat, StatGroup, Tag, cx,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { feedProblems } from "../../lib/health.ts";
+import { feedProblems, telemetry } from "../../lib/health.ts";
 import {
-  setHealthFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics, type TableView,
+  dataNow, notConnected, now, setAcked, setHealthFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
+  STRATEGY_VIEWS, type StrategyView, type TableView,
 } from "../../lib/store.ts";
-import type { Severity, Strategy } from "../../lib/types.ts";
-import { backendLabel } from "../../lib/api.ts";
+import { quoteOf, sumByCurrency } from "../../lib/market.ts";
+import type { Alert, Severity, Strategy } from "../../lib/types.ts";
+import { backendLabel, controlsEnabled } from "../../lib/api.ts";
 import { navigate } from "../../app/router.ts";
-import { COLUMNS, VIEWS, VIEW_KEYS, firstDirection, sortedStrategies } from "../strategies/model.tsx";
-import { ModeTag, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
+import { COLUMNS, VIEWS, VIEW_KEYS, VIEW_LABEL, firstDirection, inView, sortedStrategies } from "../strategies/model.tsx";
+import { ModeState, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
+import { MODE_CHOICES, controlState, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import "./overview.css";
 
 function fleetTotals() {
   const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
-  let pnl = 0, pnlKnown = false, fills = 0, volume = 0;
+  let fills = 0;
+  const pnl: { currency: string; amount: number | null }[] = [];
+  const volume: { currency: string; amount: number | null }[] = [];
   const feeds = new Map<string, boolean>();
+  let offline = 0;
+  const at = dataNow();
   for (const s of state.strategies.values()) {
     counts[severityOf(s.strategy_id)] += 1;
-    const value = f.finite(s.pnl);
-    if (value != null) { pnl += value; pnlKnown = true; }
+    // The backend keeps a strategy that stopped reporting: its last numbers are
+    // history, not part of the fleet now. Its alert still counts above.
+    if (telemetry(s, at).state === "offline") {
+      offline += 1;
+      continue;
+    }
+    // Strategies quote in different currencies; amounts are only added up within one.
+    const currency = quoteOf(tradedInstruments(s));
+    pnl.push({ currency, amount: f.finite(s.pnl) });
+    volume.push({ currency, amount: f.finite(s.fill_volume_quote) });
     fills += Number(s.fills) || 0;
-    volume += Number(s.fill_volume_quote) || 0;
     for (const feed of s.feeds ?? []) feeds.set(feed.instrument, (feeds.get(feed.instrument) ?? false) || feedProblems(feed).length > 0);
   }
   const badFeeds = Array.from(feeds.values()).filter(Boolean).length;
-  return { counts, pnl: pnlKnown ? pnl : null, fills, volume, feeds: feeds.size, badFeeds };
+  return { counts, pnl: sumByCurrency(pnl), volume: sumByCurrency(volume), fills, feeds: feeds.size, badFeeds, offline, reporting: state.strategies.size - offline };
+}
+
+/** One amount per currency: a single figure when there is one, a short list when there are several. */
+function PerCurrency({ totals, format, toned }: { totals: Map<string, number>; format: (v: number, currency: string) => string; toned?: boolean }) {
+  if (totals.size === 0) return <>—</>;
+  const entries = Array.from(totals);
+  if (entries.length === 1) {
+    const [currency, amount] = entries[0];
+    return <span className={toned ? f.tone(amount) : undefined}>{format(amount, "")}{currency ? <span className="fleet-stats__unit"> {currency}</span> : null}</span>;
+  }
+  return (
+    <span className="fleet-stats__multi">
+      {entries.map(([currency, amount]) => (
+        <span key={currency} className={toned ? f.tone(amount) : undefined}>
+          {format(amount, "")}<span className="fleet-stats__unit"> {currency || "?"}</span>
+        </span>
+      ))}
+    </span>
+  );
 }
 
 function FleetStats() {
   const t = fleetTotals();
   const attention = t.counts.critical + t.counts.warning;
+  const single = t.pnl.size === 1 ? Array.from(t.pnl.values())[0] : null;
   return (
     <Card className="fleet-stats">
       <StatGroup label="Fleet totals" min={160}>
-        <Stat label="Net PnL" info="Sum of every strategy's PnL, net of fees, in quote currency" value={t.pnl == null ? "—" : f.signed(t.pnl, 2)} tone={f.tone(t.pnl)} sub={`${state.strategies.size} strategies`} />
+        <Stat
+          label="Net PnL"
+          info="Each strategy's PnL, net of fees, added up per quote currency"
+          value={<PerCurrency totals={t.pnl} format={v => f.signed(v, 2)} toned />}
+          tone={single != null ? f.tone(single) : ""}
+          sub={t.offline ? `${t.reporting} reporting · ${t.offline} offline not counted` : `${t.reporting} strategies`}
+        />
         <Stat
           label="Needs attention"
-          info="Strategies with at least one critical or warning alert"
+          info="Strategies with at least one critical or warning alert not yet acknowledged"
           value={attention}
           tone={t.counts.critical ? "critical" : attention ? "warning" : ""}
           sub={<>{t.counts.critical} critical · {t.counts.warning} warning</>}
         />
         <Stat label="Feeds valid" info="Market data feeds the strategies read, counted once each" value={<>{t.feeds - t.badFeeds}<span className="muted fleet-stats__of"> / {t.feeds}</span></>} tone={t.badFeeds ? "critical" : ""} sub={t.badFeeds ? `${t.badFeeds} invalid` : "All books trusted"} />
         <Stat label="Fills" value={t.fills.toLocaleString("en-US")} sub="This run" />
-        <Stat label="Volume" info="Quote amount filled this run" value={f.usd(t.volume)} sub="Quote filled" />
+        <Stat label="Volume" info="Quote amount filled this run, per quote currency" value={<PerCurrency totals={t.volume} format={v => f.compact(v)} />} sub="Quote filled" />
       </StatGroup>
     </Card>
+  );
+}
+
+/**
+ * The mode, and with controls on, a menu to change it from the fleet view:
+ * the same confirmation, and the same rules on old data, as anywhere else.
+ */
+function ModeCell({ strategy }: { strategy: Strategy }) {
+  const control = useStrategyControl();
+  if (!controlsEnabled) return <ModeState strategy={strategy} />;
+  const gate = controlState(strategy);
+  const current = settableMode(strategy.mode);
+  const name = f.strategyName(strategy.strategy_id);
+  return (
+    <span className="mode-cell" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
+      <ModeState strategy={strategy} />
+      <select
+        className="mode-cell__select"
+        aria-label={`Change mode of ${name}`}
+        title={gate.reason || `Change mode of ${name}`}
+        value={current}
+        disabled={gate.busy}
+        onChange={event => { void control.setMode(strategy, event.target.value); }}
+      >
+        {MODE_CHOICES.map(choice => (
+          <option key={choice.mode} value={choice.mode} disabled={choice.mode !== current && !gate.allows(choice.mode)}>
+            {choice.label}
+          </option>
+        ))}
+      </select>
+    </span>
+  );
+}
+
+function AlertRow({ alert, fresh }: { alert: Alert; fresh: boolean }) {
+  return (
+    <li className={cx("alert-item", fresh && "is-new", alert.acked && "alert-item--acked")}>
+      <button type="button" className={`alert-row alert-row--${alert.severity}`} onClick={() => navigate({ page: "strategy", id: alert.strategyId })}>
+        <span className="alert-row__icon"><Icon name={alert.acked ? "check" : alert.severity === "critical" ? "critical" : "alert"} size={16} /></span>
+        <span className="alert-row__title">{alert.title}</span>
+        <span className="alert-row__source">{f.strategyName(alert.strategyId)}</span>
+        <span className="alert-row__detail">{alert.detail}</span>
+        <span className="alert-row__age">{alert.since ? `for ${f.duration(now() - alert.since)}` : ""}</span>
+        <Icon name="chevronRight" size={14} className="alert-row__go" />
+      </button>
+      <IconButton
+        icon={alert.acked ? "undo" : "check"}
+        size="sm"
+        variant="ghost"
+        className="alert-item__ack"
+        label={alert.acked ? "Count this alert again" : "Acknowledge: stop counting it until it changes"}
+        onClick={() => setAcked(alert, !alert.acked)}
+      />
+    </li>
   );
 }
 
 function AlertsCard() {
   useTopics("alerts");
   const fresh = useArrivals(state.alerts.map(a => a.key));
+  const [showAcked, setShowAcked] = useState(false);
   const alerts = state.alerts;
+  const open = alerts.filter(a => !a.acked);
+  const acked = alerts.length - open.length;
+  // Acknowledged alerts fold into one line, so open ones get the room.
+  const listed = showAcked ? alerts : open;
   // Always on screen and always the same height: the table below never moves.
-  const critical = alerts.filter(a => a.severity === "critical").length;
+  const critical = open.filter(a => a.severity === "critical").length;
+  const summary: ReactNode[] = [];
+  if (open.length) summary.push(`${open.length} alert${open.length === 1 ? "" : "s"}${critical ? `, ${critical} critical` : ""}`);
+  if (acked) summary.push(`${acked} acknowledged`);
   return (
     <Card flush className="alerts-card" aria-labelledby="alerts-title">
-      <CardHeader
-        id="alerts-title"
-        title="Needs attention"
-        subtitle={alerts.length ? `${alerts.length} alert${alerts.length === 1 ? "" : "s"}${critical ? `, ${critical} critical` : ""}` : "All clear"}
-      />
+      <CardHeader id="alerts-title" title="Alerts" subtitle={summary.length ? summary.join(" · ") : "All clear"} />
       <ul className="alert-list">
-        {alerts.length === 0 ? <li className="alert-list__clear"><Icon name="check" size={16} /> Nothing needs attention</li> : null}
-        {alerts.map(alert => (
-          <li key={alert.key} className={fresh.has(alert.key) ? "is-new" : undefined}>
-            <button type="button" className={`alert-row alert-row--${alert.severity}`} onClick={() => navigate({ page: "strategy", id: alert.strategyId })}>
-              <span className="alert-row__icon"><Icon name={alert.severity === "critical" ? "critical" : "alert"} size={16} /></span>
-              <span className="alert-row__title">{alert.title}</span>
-              <span className="alert-row__source">{f.strategyName(alert.strategyId)}</span>
-              <span className="alert-row__detail">{alert.detail}</span>
-              <span className="alert-row__age">{alert.since ? `for ${f.duration(Date.now() - alert.since)}` : ""}</span>
-              <Icon name="chevronRight" size={14} className="alert-row__go" />
+        {open.length === 0 ? (
+          <li className={cx("alert-list__clear", acked > 0 && "alert-list__clear--short")}>
+            <Icon name="check" size={16} /> Nothing needs attention
+          </li>
+        ) : null}
+        {listed.map(alert => <AlertRow key={alert.key} alert={alert} fresh={fresh.has(alert.key)} />)}
+        {acked ? (
+          <li className="alert-list__fold">
+            <button type="button" className="alert-list__fold-button" aria-expanded={showAcked} onClick={() => setShowAcked(!showAcked)}>
+              <Icon name={showAcked ? "chevronUp" : "chevronDown"} size={14} />
+              {showAcked ? "Hide acknowledged" : `${acked} acknowledged`}
             </button>
           </li>
-        ))}
+        ) : null}
       </ul>
     </Card>
   );
@@ -91,16 +191,20 @@ function StrategiesCard() {
   const { prefs } = state;
   const filter = ui.healthFilter;
   const view = VIEWS[prefs.tableView] ?? VIEWS.overview;
-  const rows = sortedStrategies(filter);
+  const shown = prefs.strategyView;
+  const rows = sortedStrategies(filter, shown);
   const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
-  for (const s of state.strategies.values()) counts[severityOf(s.strategy_id)] += 1;
+  const listed = Array.from(state.strategies.values()).filter(s => inView(s, shown));
+  for (const s of listed) counts[severityOf(s.strategy_id)] += 1;
+  const viewCounts = Object.fromEntries(STRATEGY_VIEWS.map(v => [v, Array.from(state.strategies.values()).filter(s => inView(s, v)).length])) as Record<StrategyView, number>;
+  const hidden = state.strategies.size - listed.length;
 
   const columns: Column<Strategy>[] = [
     { key: "severity", header: <span className="sr-only">Severity</span>, sortable: true, title: "Sort by severity", width: 20, render: s => <SeverityDot severity={severityOf(s.strategy_id)} /> },
-    { key: "name", header: "Strategy", sortable: true, render: s => <StrategyTitle strategy={s} markets={tradedInstruments(s)} /> },
+    { key: "name", header: "Strategy", sortable: true, render: s => <StrategyTitle strategy={s} markets={tradedInstruments(s)} link /> },
     { key: "telemetry", header: "Status", sortable: true, render: s => <TelemetryLabel strategy={s} /> },
-    { key: "mode", header: "Mode", sortable: true, render: s => <ModeTag mode={s.mode} /> },
-    { key: "pnl", header: "PnL", sortable: true, align: "right", render: s => <span className={`pnl-cell ${f.tone(s.pnl)}`}>{f.signed(s.pnl, 2)}</span> },
+    { key: "mode", header: "Mode", sortable: true, render: s => <ModeCell strategy={s} /> },
+    { key: "pnl", header: "PnL", title: "Net of fees, in the strategy's quote currency", sortable: true, align: "right", render: s => <span className={`pnl-cell ${f.tone(s.pnl)}`}>{f.signed(s.pnl, 2)}</span> },
     ...view.columns.map(key => {
       const column = COLUMNS[key];
       return { key, header: column.label, title: column.title, sortable: true, align: column.align ?? "left", render: column.render } satisfies Column<Strategy>;
@@ -120,13 +224,19 @@ function StrategiesCard() {
         title="Strategies"
         actions={
           <>
+            <Segmented<StrategyView>
+              label="Show strategies"
+              value={shown}
+              onChange={value => setPref("strategyView", value)}
+              options={STRATEGY_VIEWS.map(v => ({ value: v, label: <>{VIEW_LABEL[v].label} <span className="subtle">{viewCounts[v]}</span></>, title: VIEW_LABEL[v].hint }))}
+            />
             <div className="filter-row" role="group" aria-label="Filter by health">
               {filters.map(key => (
                 <FilterPill
                   key={key ?? "all"}
                   pressed={filter === key}
                   onClick={() => setHealthFilter(filter === key ? null : key)}
-                  count={key ? counts[key] : state.strategies.size}
+                  count={key ? counts[key] : listed.length}
                 >
                   {key ? <span className={`filter-dot filter-dot--${key}`} /> : null}
                   {key ? SEVERITY_LABEL[key] : "All"}
@@ -154,8 +264,12 @@ function StrategiesCard() {
         className="strategies-table"
         empty={
           state.strategies.size === 0
-            ? <EmptyState icon="pulse" title="No strategies reporting">Strategies appear here as soon as they publish their status.</EmptyState>
-            : <EmptyState icon="check" title={`No ${filter ? SEVERITY_LABEL[filter].toLowerCase() : ""} strategies`} />
+            ? notConnected()
+              ? <EmptyState icon="pulse" title="Cannot reach the backend">Nothing has arrived from {backendLabel} yet. The console keeps trying; strategies appear as soon as it answers.</EmptyState>
+              : <EmptyState icon="pulse" title="No strategies reporting">Strategies appear here as soon as they publish their status.</EmptyState>
+            : <EmptyState icon="check" title={`No ${filter ? SEVERITY_LABEL[filter].toLowerCase() : ""} strategies ${shown === "all" ? "" : VIEW_LABEL[shown].label.toLowerCase()}`.replace(/\s+/g, " ").trim()}>
+                {hidden ? `${hidden} more under All.` : null}
+              </EmptyState>
         }
       />
     </Card>

@@ -4,7 +4,8 @@
 import { Card, Meter, Sparkline, Stat, StatGroup, cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { drawdownLevel, netMarkouts } from "../../lib/health.ts";
-import { state, totalPosition } from "../../lib/store.ts";
+import { state, totalPosition, tradedInstruments } from "../../lib/store.ts";
+import { quoteOf } from "../../lib/market.ts";
 import type { Strategy } from "../../lib/types.ts";
 import "./stats.css";
 
@@ -23,7 +24,7 @@ function figures(strategy: Strategy) {
   const pnlSeries = points.length > 1 ? points.slice(-240).map(p => Number(p.pnl)) : samples.map(s => s.pnl);
   const mo16Index = (history?.horizons_seconds ?? []).indexOf(16);
   const mo = netMarkouts(strategy).get(16);
-  const drawdown = Number(strategy.drawdown) || 0;
+  const drawdown = f.finite(strategy.drawdown);
   const reduce = f.finite(strategy.drawdown_reduce);
   const shutdown = f.finite(strategy.drawdown_shutdown);
   const level = drawdownLevel(strategy);
@@ -34,21 +35,21 @@ function figures(strategy: Strategy) {
   const tone = level === "ok" ? "" as const : level;
   return [
     {
-      key: "pnl", label: "PnL", info: "Net of fees, in quote currency, marked to the strategy's PnL mark",
+      key: "pnl", label: "PnL", info: `Net of fees, in ${quoteOf(tradedInstruments(strategy)) || "quote currency"}, marked to the strategy's PnL mark`,
       value: f.signed(strategy.pnl, 2), tone: f.tone(strategy.pnl),
       sub: `High water ${f.fixed(strategy.high_water_mark, 2)}${strategy.pnl_mark_valid === false ? " · mark invalid" : ""}`,
       trend: <Sparkline values={pnlSeries} width={120} height={22} baseline={0} tone={f.tone(strategy.pnl)} />,
     },
     {
       key: "drawdown", label: "Drawdown", info: "Distance below the high water mark. Reduce mode starts at the first limit, shutdown at the second.",
-      value: f.fixed(drawdown, 2), tone,
-      sub: `Reduce ${f.fixed(reduce, 0)} · Shutdown ${f.fixed(shutdown, 0)}`,
+      value: drawdown == null ? "—" : f.fixed(drawdown, 2), tone,
+      sub: `Reduce ${f.limit(reduce, 0)} · Shutdown ${f.limit(shutdown, 0)}${drawdown == null ? " · mark invalid" : ""}`,
       trend: (
         <Meter
-          value={shutdown ? Math.max(0, drawdown) / shutdown : null}
-          mark={shutdown && reduce != null ? reduce / shutdown : null}
+          value={shutdown && drawdown != null ? Math.max(0, drawdown) / shutdown : null}
+          mark={shutdown && reduce ? reduce / shutdown : null}
           tone={tone}
-          label={`Drawdown ${f.fixed(drawdown, 2)} of ${f.fixed(shutdown, 0)} shutdown; mark at reduce ${f.fixed(reduce, 0)}`}
+          label={`Drawdown ${drawdown == null ? "unknown" : f.fixed(drawdown, 2)}; shutdown ${f.limit(shutdown, 0)}; reduce ${f.limit(reduce, 0)}`}
         />
       ),
     },
@@ -59,7 +60,7 @@ function figures(strategy: Strategy) {
     },
     {
       key: "fills", label: "Fills", value: fills.toLocaleString("en-US"), tone: "" as const,
-      sub: `${f.usd(strategy.fill_volume_quote)} · ${submits ? f.percent(fills / submits, 1) : "—"} of submits`,
+      sub: `${f.money(strategy.fill_volume_quote, quoteOf(tradedInstruments(strategy)))} · ${submits ? f.percent(fills / submits, 1) : "—"} of submits`,
       trend: <Sparkline values={deltas(samples.map(s => s.fills))} width={120} height={22} tone="accent" />,
     },
     {

@@ -37,6 +37,8 @@ const PATHS = {
   chart: "M4 20V4M4 20h16M8 15l4-4 3 3 5-6",
   pulse: "M3 12h4l3-7 4 14 3-7h4",
   book: "M5 6h9M5 10h14M5 14h11M5 18h7",
+  undo: "M9 15L4 10l5-5M4 10h10.5a5.5 5.5 0 0 1 0 11H11",
+  wallet: "M4 7.5A2.5 2.5 0 0 1 6.5 5H18v4M4 7.5V18a1 1 0 0 0 1 1h15V9H6.5A2.5 2.5 0 0 1 4 7.5zM16 14h.01",
 } as const;
 
 export type IconName = keyof typeof PATHS;

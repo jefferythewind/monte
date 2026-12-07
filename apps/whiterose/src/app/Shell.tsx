@@ -3,10 +3,10 @@
 // layout (see the design debug panel).
 
 import { useState, type ReactNode } from "react";
-import { cx, Icon, IconButton, Kbd, Popover, StatusDot, type IconName } from "../ds/index.ts";
+import { Button, cx, Icon, IconButton, Kbd, Popover, StatusDot, type IconName } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
 import { backendLabel, controlsEnabled } from "../lib/api.ts";
-import { setHealthFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
+import { dataFrozen, setHealthFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
 import { sortedStrategies } from "../features/strategies/model.tsx";
 import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
@@ -14,6 +14,7 @@ import { MarketStack } from "../features/assets/MarketIdentity.tsx";
 import { navigate, routeHref, type Route } from "./router.ts";
 import { BrandMark } from "./BrandMark.tsx";
 import { design } from "./design.ts";
+import { connectionActions } from "./connection.ts";
 import "./shell.css";
 
 function NavLink({ href, icon, label, active, collapsed, trailing, children }: {
@@ -217,6 +218,7 @@ function FleetPulse() {
           type="button"
           className={cx("pulse__item", `pulse__item--${severity}`, counts[severity] === 0 && "pulse__item--zero")}
           data-tip={`${counts[severity]} ${SEVERITY_LABEL[severity].toLowerCase()}: show them`}
+          aria-label={`${counts[severity]} ${PULSE_LABEL[severity]}: show them`}
           onClick={() => go(severity)}
         >
           <StatusDot tone={severity} />
@@ -283,5 +285,34 @@ export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSea
       ) : null}
       {railAvailable ? null : <ThemeToggle />}
     </header>
+  );
+}
+
+/**
+ * Says, over the page and without moving it, that what is on screen has
+ * stopped updating: since when, why, and when the console tries again. The
+ * page under it is dimmed by `shell--frozen`.
+ */
+export function ConnectionBanner() {
+  useTopics("status", "tick");
+  const { connection } = state;
+  const neverConnected = connection.state === "down" && connection.lastEventMs == null;
+  if (!dataFrozen() && !neverConnected) return null;
+  const last = connection.lastEventMs;
+  const wait = connection.retryAt != null ? Math.max(0, Math.ceil((connection.retryAt - Date.now()) / 1000)) : null;
+  return (
+    <div className="connection-banner" role="alert">
+      <Icon name="critical" size={16} />
+      <span className="connection-banner__text">
+        <b>{connection.message || "No updates from the backend"}</b>
+        <span>
+          {last == null
+            ? "Nothing received yet."
+            : <>Data frozen at {f.clock(last)} UTC, {f.age(Date.now() - last)}.</>}
+          {wait != null ? ` Retrying in ${wait} s.` : connection.state === "down" ? " Retrying…" : ""}
+        </span>
+      </span>
+      {connection.state === "down" ? <Button size="sm" variant="ghost" onClick={() => connectionActions.retryNow()}>Retry now</Button> : null}
+    </div>
   );
 }

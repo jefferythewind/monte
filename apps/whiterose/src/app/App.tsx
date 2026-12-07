@@ -1,40 +1,52 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, cx, type Command } from "../ds/index.ts";
+import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, cx, useToast, type Command, type ToastFn } from "../ds/index.ts";
 import * as api from "../lib/api.ts";
 import * as f from "../lib/format.ts";
 import * as store from "../lib/store.ts";
-import { setPref, state, strategyInstruments, ui, useTopics } from "../lib/store.ts";
+import { dataFrozen, onAlerts, setPref, state, strategyInstruments, ui, useTopics } from "../lib/store.ts";
 import { OverviewPage } from "../features/overview/OverviewPage.tsx";
 import { StrategyPage, STRATEGY_TABS, neighbour } from "../features/strategy/StrategyPage.tsx";
 import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
 import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
-import { Sidebar, Topbar, TopNav } from "./Shell.tsx";
+import { ConnectionBanner, Sidebar, Topbar, TopNav } from "./Shell.tsx";
 import { RightPanel } from "../features/strategy/StrategyRail.tsx";
 import { DebugPanel } from "./DebugPanel.tsx";
-import { design, setDesign } from "./design.ts";
+import { debugAvailable, design, setDesign } from "./design.ts";
 import "./review.css";
 import { navigate, useRoute, type Route } from "./router.ts";
+import { PendingWatcher } from "./controls.tsx";
+import { connectionActions } from "./connection.ts";
+import { enableNotifications, updateTabSignal } from "./tabSignal.ts";
+import { useUrlState } from "./urlState.ts";
 
-const HISTORY_REFRESH_MS = 15_000;
 
 /** Keeps the event stream, history and log in step with what is on screen. */
 function useBackend(route: Route) {
   const focused = route.page === "strategy" ? route.id : state.prefs.selected;
   const focusedRef = useRef(focused);
   focusedRef.current = focused;
+  // The risk columns compare each strategy's fair value with its book, so they need every traded book.
+  const everyTraded = route.page === "overview" && state.prefs.tableView === "risk";
+  const everyTradedRef = useRef(everyTraded);
+  everyTradedRef.current = everyTraded;
 
   const stream = useMemo(() => {
-    const sync = () => stream.open(store.wantedInstruments(focusedRef.current));
+    const sync = () => stream.open(store.wantedInstruments(focusedRef.current, everyTradedRef.current));
     const stream = Object.assign(
       api.createStream({
         snapshot: data => {
           store.applySnapshot(data);
+          explainModes();
           sync();
         },
         log: store.applyLog,
         instruments: store.applyInstruments,
         open: () => focusedRef.current && load(focusedRef.current),
-        error: () => store.setDisconnected("Reconnecting to the event stream…"),
+        alive: store.backendAlive,
+        error: ({ retryAt, silent }) => store.setDisconnected(
+          retryAt == null ? "Lost the event stream; reconnecting…" : silent ? "No updates from the backend" : "Cannot reach the backend",
+          retryAt,
+        ),
       }),
       { sync },
     );
@@ -42,34 +54,60 @@ function useBackend(route: Route) {
   }, []);
 
   useEffect(() => {
+    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
+  }, []);
+
+  useEffect(() => {
     stream.sync();
+    connectionActions.retryNow = stream.retryNow;
     return () => stream.close();
   }, [stream]);
+
+  // The tab title and notifications follow every recount, even in the background.
+  useEffect(() => onAlerts(updateTabSignal), []);
 
   // A new focus or workspace changes which books the stream must carry.
   useTopics("prefs");
   const workspaceKey = state.prefs.workspace.map(panel => panel.instrument).join("|");
+  useEffect(() => {
+    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
+  }, []);
+
   useEffect(() => {
     stream.sync();
     if (focused) load(focused);
   }, [stream, focused, workspaceKey]);
 
   useEffect(() => {
+    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
+  }, []);
+
+  useEffect(() => {
+    stream.sync();
+  }, [stream, everyTraded]);
+
+  useEffect(() => {
     const timer = setInterval(() => {
       store.sample();
+      // History is fetched once per strategy and run, then kept current from the stream.
       const id = focusedRef.current;
-      const loaded = id ? state.history.get(id)?.loadedAt ?? 0 : 0;
-      if (id && Date.now() - loaded > HISTORY_REFRESH_MS) loadHistory(id);
+      if (id && !state.history.has(id) && !historyLoading.has(id)) loadHistory(id);
     }, 1000);
     return () => clearInterval(timer);
   }, []);
 }
 
+const historyLoading = new Set<string>();
 async function loadHistory(id: string) {
+  if (historyLoading.has(id)) return;
+  historyLoading.add(id);
   try {
     store.setHistory(id, await api.fetchHistory(id));
   } catch (error) {
     console.warn(error);
+  } finally {
+    // A failed fetch is retried after a pause, not every second.
+    setTimeout(() => historyLoading.delete(id), state.history.has(id) ? 0 : 10_000);
   }
 }
 
@@ -86,12 +124,28 @@ function load(id: string) {
   loadLog(id);
 }
 
+/**
+ * Why a strategy is stopped or reducing is only in its log. Live changes
+ * arrive on the stream; for one that was already out of Normal when the
+ * console opened, its stored log is read once, so "stopped by itself" is
+ * not reported as a plain stop after a reload.
+ */
+const explained = new Set<string>();
+function explainModes() {
+  for (const strategy of store.state.strategies.values()) {
+    const id = strategy.strategy_id;
+    if (strategy.mode === "Normal" || explained.has(id) || store.state.modeChanges.has(id)) continue;
+    explained.add(id);
+    void loadLog(id);
+  }
+}
+
 function typing(target: EventTarget | null) {
   return (target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']");
 }
 
 function moveOverviewSelection(step: number) {
-  const list = sortedStrategies(ui.healthFilter);
+  const list = sortedStrategies(ui.healthFilter, state.prefs.strategyView);
   if (!list.length) return;
   const index = list.findIndex(s => s.strategy_id === state.prefs.selected);
   const next = list[Math.min(list.length - 1, Math.max(0, index < 0 ? 0 : index + step))];
@@ -101,7 +155,20 @@ function moveOverviewSelection(step: number) {
   });
 }
 
-function commands(): Command[] {
+async function toggleNotifications(toast: ToastFn) {
+  if (state.prefs.notify) {
+    setPref("notify", false);
+    toast("Notifications off", "info");
+    return;
+  }
+  const granted = await enableNotifications();
+  setPref("notify", granted);
+  toast(granted
+    ? "Notifications on: new critical alerts and a lost connection, while this tab is not in front"
+    : "The browser blocked notifications for this page; allow them in its site settings", granted ? "ok" : "error");
+}
+
+function commands(toast: ToastFn): Command[] {
   const list: Command[] = [
     { id: "go-overview", group: "Go to", label: "Overview", icon: "overview", run: () => navigate({ page: "overview" }) },
     { id: "go-markets", group: "Go to", label: "Markets", icon: "markets", run: () => navigate({ page: "markets" }) },
@@ -156,13 +223,23 @@ function commands(): Command[] {
     });
   }
   list.push({
-    id: "debug",
+    id: "notify",
     group: "Preferences",
-    label: design.panel ? "Hide design debug panel" : "Show design debug panel",
-    hint: "Shift+D",
-    icon: "sliders",
-    run: () => setDesign({ panel: !design.panel }),
+    label: state.prefs.notify ? "Turn off desktop notifications" : "Turn on desktop notifications",
+    hint: "Critical alerts while in the background",
+    icon: "bell",
+    run: () => void toggleNotifications(toast),
   });
+  if (debugAvailable) {
+    list.push({
+      id: "debug",
+      group: "Preferences",
+      label: design.panel ? "Hide design debug panel" : "Show design debug panel",
+      hint: "Shift+D",
+      icon: "sliders",
+      run: () => setDesign({ panel: !design.panel }),
+    });
+  }
   list.push({
     id: "theme",
     group: "Preferences",
@@ -176,7 +253,9 @@ function commands(): Command[] {
 function Console() {
   const route = useRoute();
   const [menuOpen, setMenuOpen] = useState(false);
+  const toast = useToast();
   useBackend(route);
+  useUrlState();
   useTopics("prefs");
 
   useEffect(() => {
@@ -203,7 +282,7 @@ function Console() {
         return;
       }
       const key = event.key;
-      if (key === "D" && event.shiftKey) {
+      if (key === "D" && event.shiftKey && debugAvailable) {
         setDesign({ panel: !design.panel });
       } else if (key === "/") {
         event.preventDefault();
@@ -225,7 +304,9 @@ function Console() {
           setPref("strategyTab", next.value);
         } else if (key === "p") {
           setPref("railCollapsed", !state.prefs.railCollapsed);
-        } else if (key === "Escape") {
+        } else if (key === "Escape" && !document.querySelector('[data-phase="holding"]')
+          && (document.activeElement === document.body || document.activeElement == null)) {
+          // Only when nothing has focus: Esc on a control or menu is for that, not for leaving the page.
           navigate({ page: "overview" });
         }
       }
@@ -234,7 +315,8 @@ function Console() {
     return () => document.removeEventListener("keydown", onKey);
   }, [menuOpen, route]);
 
-  useTopics("strategies");
+  useTopics("strategies", "status", "tick");
+  const frozen = dataFrozen();
   const railStrategy = route.page === "strategy" && design.rail ? state.strategies.get(route.id) ?? null : null;
   const side = design.nav === "side";
   return (
@@ -242,6 +324,7 @@ function Console() {
       className={cx(
         "shell",
         side ? "shell--side" : "shell--top",
+        frozen && "shell--frozen",
         side && state.prefs.sidebarCollapsed && "shell--collapsed",
         railStrategy && (state.prefs.railCollapsed ? "shell--rail-folded" : "shell--rail-open"),
         design.quietBooks && "dz-quiet-books",
@@ -261,9 +344,11 @@ function Console() {
         </main>
       </div>
       {railStrategy ? <RightPanel strategy={railStrategy} /> : null}
+      <ConnectionBanner />
+      <PendingWatcher />
       <DebugPanel />
       <TooltipLayer />
-      {menuOpen ? <CommandMenu commands={commands()} onClose={() => setMenuOpen(false)} /> : null}
+      {menuOpen ? <CommandMenu commands={commands(toast)} onClose={() => setMenuOpen(false)} /> : null}
     </div>
   );
 }

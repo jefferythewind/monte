@@ -210,7 +210,7 @@
   /* The open panel floats over the page instead of squeezing it. */
   .shell--rail-open { grid-template-columns: minmax(0, 1fr) var(--rail-width-folded); }
   .shell--side.shell--rail-open { grid-template-columns: var(--left) minmax(0, 1fr) var(--rail-width-folded); }
-  .shell--rail-open .right-panel { position: fixed; right: 0; top: 0; width: min(var(--rail-width), 100vw); z-index: var(--z-popover); box-shadow: var(--shadow-popover); }
+  .shell--rail-open .right-panel { position: fixed; right: 0; top: var(--topbar-height); bottom: 0; width: min(var(--rail-width), 100vw); z-index: var(--z-popover); box-shadow: var(--shadow-popover); }
 }
 @media (max-width: 520px) {
   :root { --page-gutter: var(--space-3); }
@@ -222,3 +222,35 @@
   :root { --page-gutter: var(--space-4); }
 }
 .brand__mark { flex: none; display: block; }
+
+/* ---- Frozen data: the backend stopped sending, what is shown is old ---- */
+.shell main,
+.shell .right-panel { transition: opacity var(--duration-move) var(--ease-out), filter var(--duration-move) var(--ease-out); }
+.shell--frozen main,
+.shell--frozen .right-panel { opacity: 0.55; filter: saturate(0.25); }
+
+.connection-banner {
+  position: fixed;
+  top: calc(var(--topbar-height) + var(--space-3));
+  left: 50%;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: min(720px, calc(100vw - 2 * var(--space-5)));
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border: 1px solid color-mix(in oklab, var(--color-critical) 45%, transparent);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-popover);
+  color: var(--color-critical);
+  transform: translateX(-50%);
+  animation: connection-banner-in var(--duration-move) var(--ease-out);
+}
+.connection-banner__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--color-text); font-size: var(--text-md); }
+.connection-banner__text span { color: var(--color-text-muted); }
+@keyframes connection-banner-in { from { opacity: 0; transform: translate(-50%, -6px); } }
+@media (prefers-reduced-motion: reduce) {
+  .connection-banner { animation: none; }
+  .shell main, .shell .right-panel { transition: none; }
+}

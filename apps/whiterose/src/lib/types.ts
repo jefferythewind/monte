@@ -54,6 +54,8 @@ export interface Actor {
 }
 
 export interface Order {
+  internal_order_id?: string;
+  venue_order_id?: string | null;
   side: "buy" | "sell";
   instrument: string;
   price: Num;
@@ -69,7 +71,20 @@ export interface Order {
 }
 
 export interface Balance { asset: string; kind?: string; amount: Num }
-export interface Wallet { address: string; balances?: Balance[] }
+export interface Wallet {
+  address: string;
+  /** The market the wallet trades, when the strategy has several venues. */
+  instrument?: string;
+  balances?: Balance[];
+  /** Spot: base deposits at the PnL mark plus quote deposits. Perps: collateral. */
+  deposit_value?: { currency: string; amount: Num } | null;
+  /** Native MON for gas; absent on venues that send no transactions. */
+  native_balance?: Num;
+  /** When the strategy last read the balances (it reads every 30 s). */
+  updated_unix_ms?: Num;
+  /** Why the last read failed. */
+  error?: string | null;
+}
 
 export interface Strategy {
   strategy_id: string;
@@ -98,6 +113,10 @@ export interface Strategy {
   wallet?: Wallet | null;
   wallets?: Wallet[];
   received_unix_ms?: Num;
+  /** The bot's own clock when it published this status. */
+  timestamp_ns?: Num;
+  /** A new one means the strategy process restarted. */
+  session_id?: string;
 }
 
 export interface LogLine {
@@ -108,6 +127,8 @@ export interface LogLine {
   text?: string;
   reject_reason?: string;
   transaction_hash?: string;
+  side?: "buy" | "sell" | null;
+  internal_order_id?: string | null;
 }
 
 export interface HistoryPoint {
@@ -120,6 +141,10 @@ export interface HistoryPoint {
 export interface History {
   points?: HistoryPoint[];
   horizons_seconds?: number[];
+  /** The run the points belong to; a new session starts them over. */
+  session_id?: string;
+  sample_interval_ms?: number;
+  capacity?: number;
 }
 
 export interface Snapshot {
@@ -141,6 +166,10 @@ export interface Alert {
   title: string;
   detail: string;
   since?: number;
+  /** The operator has seen it; it no longer counts until it changes. */
+  acked?: boolean;
+  /** Worth a desktop notification although not critical: something the strategy did by itself. */
+  notify?: boolean;
 }
 
 export type ControlPayload =

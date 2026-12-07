@@ -33,6 +33,7 @@
   .ds-segmented__option:hover { color: var(--color-text); }
 }
 .ds-segmented__option[aria-pressed="true"] { color: var(--color-text); }
+.ds-segmented__option:disabled:not([aria-pressed="true"]) { opacity: 0.4; cursor: not-allowed; }
 .ds-segmented--pills .ds-segmented__option { border-radius: var(--radius-pill); padding: 0 var(--space-3); }
 .ds-segmented--pills .ds-segmented__indicator { border-radius: var(--radius-pill); }
 

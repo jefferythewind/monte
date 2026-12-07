@@ -1,10 +1,20 @@
 // What needs an operator's attention. Pure functions of strategy status, so
 // the same rules can be tested without a browser.
 
-import type { Alert, Feed, LogLine, Severity, Strategy } from "./types.ts";
+import { duration } from "./format.ts";
+import type { Alert, Feed, LogLine, Severity, Strategy, Wallet } from "./types.ts";
 
 export const TELEMETRY_STALE_MS = 3000;
 export const TELEMETRY_OFFLINE_MS = 10000;
+/**
+ * A status late by more than this raises an alert. The label says Stale from
+ * TELEMETRY_STALE_MS; the alert waits a little longer so a tunnel's jitter
+ * does not make it flap.
+ */
+export const TELEMETRY_DELAYED_MS = 5000;
+
+/** How long a restart stays an alert after it is noticed. */
+export const RESTART_ALERT_MS = 15 * 60 * 1000;
 
 /** Drawdown, as a share of the limit that acts on it, from which we warn. */
 export const DRAWDOWN_WARN_SHARE = 0.75;
@@ -17,6 +27,16 @@ export const ERROR_WINDOW_MS = 60_000;
 // error in the log but not a problem: a quoting strategy races its own fills.
 const FILL_RACE_KINDS = new Set(["cancel_reject", "modify_reject"]);
 const FILL_RACE_REASONS = new Set(["order_already_filled", "replaced_order_gone"]);
+
+/** Balances older than this are shown as unavailable, as in the LiveViewer. */
+export const BALANCE_STALE_MS = 90_000;
+
+/** Gas left, at the current rate of spend, from which we warn and then alarm. */
+export const GAS_WARN_MS = 2 * 60 * 60 * 1000;
+export const GAS_CRITICAL_MS = 30 * 60 * 1000;
+
+/** Half-life of the fair value against midpoint average, as in the LiveViewer. */
+export const MID_OFFSET_HALF_LIFE_MS = 10_000;
 
 export const SEVERITY_RANK: Record<Severity, number> = { critical: 0, warning: 1, ok: 2 };
 
@@ -61,8 +81,13 @@ export function feedProblems(feed: Feed): string[] {
   if (feed.crossed) problems.push("crossed");
   if (feed.gapped) problems.push("gapped");
   if (feed.stale) problems.push("stale");
-  if (problems.length === 0 && feed.valid === false) problems.push("invalid");
+  if (problems.length === 0 && feed.valid === false) problems.push("not seeded");
   return problems;
+}
+
+/** Invalid only because its first snapshot has not arrived: expected for a while after a start. */
+export function feedUnseeded(feed: Feed): boolean {
+  return feed.valid === false && !feed.crossed && !feed.gapped && !feed.stale;
 }
 
 /** Drawdown level against the limits: "critical" near shutdown, "warning" near reduce. */
@@ -76,7 +101,98 @@ export function drawdownLevel(strategy: Strategy): Severity {
   return "ok";
 }
 
-export interface AlertContext { recentErrors?: number }
+export interface WalletState {
+  /** Balances can be trusted: read recently and without error. */
+  available: boolean;
+  ageMs: number | null;
+  reason: "ok" | "error" | "stale" | "waiting";
+}
+
+export function walletState(wallet: Wallet, nowMs: number): WalletState {
+  const sampled = Number(wallet.updated_unix_ms);
+  const ageMs = Number.isFinite(sampled) && sampled > 0 ? Math.max(0, nowMs - sampled) : null;
+  if (wallet.error) return { available: false, ageMs, reason: "error" };
+  if (ageMs == null) return { available: false, ageMs, reason: "waiting" };
+  if (ageMs > BALANCE_STALE_MS) return { available: false, ageMs, reason: "stale" };
+  return { available: true, ageMs, reason: "ok" };
+}
+
+export function wallets(strategy: Strategy | null | undefined): Wallet[] {
+  if (strategy?.wallets?.length) return strategy.wallets;
+  return strategy?.wallet ? [strategy.wallet] : [];
+}
+
+/**
+ * Native MON for gas across the strategy's wallets, or null when none reports
+ * it. Given `nowMs`, only balances read recently and without error count: a
+ * stale number must not raise or clear an alert.
+ */
+export function gasBalance(strategy: Strategy, nowMs?: number): number | null {
+  let total: number | null = null;
+  for (const wallet of wallets(strategy)) {
+    if (wallet.native_balance == null || wallet.native_balance === "") continue;
+    if (nowMs != null && !walletState(wallet, nowMs).available) continue;
+    const amount = Number(wallet.native_balance);
+    if (Number.isFinite(amount)) total = (total ?? 0) + amount;
+  }
+  return total;
+}
+
+/**
+ * How long the gas lasts at `ratePerMs` MON a millisecond. Null when nothing
+ * is being spent, so a strategy at rest never reads as running out.
+ */
+export function gasRunwayMs(balance: number | null, ratePerMs: number | null): number | null {
+  if (balance == null) return null;
+  if (balance <= 0) return 0;
+  if (ratePerMs == null || !(ratePerMs > 0)) return null;
+  return balance / ratePerMs;
+}
+
+/**
+ * One step of an exponential average with a half-life, for values sampled at
+ * uneven intervals. A missing previous value starts the average afresh.
+ */
+export function emaStep(previous: number | null, value: number, elapsedMs: number, halfLifeMs: number): number {
+  if (previous == null || !Number.isFinite(previous) || !(elapsedMs >= 0)) return value;
+  const keep = Math.pow(0.5, elapsedMs / halfLifeMs);
+  return previous * keep + value * (1 - keep);
+}
+
+/** What identifies an alert to the operator: it is acknowledged until any of this changes. */
+export function ackId(alert: Pick<Alert, "key" | "severity" | "title">): string {
+  return `${alert.key}|${alert.severity}|${alert.title}`;
+}
+
+/** A mode change as the strategy logs it: `strategy mode Normal -> Stopped: <reason>`. */
+export interface ModeChange {
+  from: string;
+  to: string;
+  reason: string;
+  /** Set by an operator's control rather than by the strategy's own rules. */
+  manual: boolean;
+}
+
+const MODE_CHANGE = /strategy mode (\w+) -> (\w+): (.+)$/;
+
+export function parseModeChange(text: string | undefined): ModeChange | null {
+  const match = MODE_CHANGE.exec(text ?? "");
+  if (!match) return null;
+  const reason = match[3].trim();
+  return { from: match[1], to: match[2], reason, manual: reason.startsWith("set by control command") };
+}
+
+export interface AlertContext {
+  recentErrors?: number;
+  gasBalance?: number | null;
+  gasRunwayMs?: number | null;
+  /** The last mode change seen in the strategy's log, if any. */
+  modeChange?: ModeChange | null;
+  /** When a new session of the strategy was noticed. */
+  restartedAt?: number | null;
+}
+
+const sameMode = (a: string, b: string) => a === b || (a.startsWith("ReducePosition") && b.startsWith("ReducePosition"));
 
 /**
  * Every condition on one strategy that an operator should see, worst first.
@@ -91,13 +207,18 @@ export function strategyAlerts(strategy: Strategy, nowMs: number, context: Alert
   const tele = telemetry(strategy, nowMs);
   if (tele.state === "offline") {
     add("telemetry", "critical", "Telemetry lost", "No status from the strategy for over 10 s");
-  } else if (tele.state === "stale") {
-    add("telemetry", "warning", "Telemetry delayed", "Last status is more than 3 s old");
+  } else if (tele.state === "stale" && (tele.ageMs ?? 0) > TELEMETRY_DELAYED_MS) {
+    add("telemetry", "warning", "Telemetry delayed", `Last status is more than ${TELEMETRY_DELAYED_MS / 1000} s old`);
   }
 
   for (const feed of strategy.feeds ?? []) {
     const problems = feedProblems(feed);
     if (problems.length === 0) continue;
+    if (feedUnseeded(feed)) {
+      add(`feed:${feed.instrument}`, "warning", "Feed not seeded",
+        `${feed.instrument}: waiting for its first snapshot; the strategy does not quote on it until then`);
+      continue;
+    }
     add(`feed:${feed.instrument}`, "critical", `Feed ${problems.join(", ")}`,
       `${feed.instrument}: the strategy cannot trust this book`);
   }
@@ -117,14 +238,46 @@ export function strategyAlerts(strategy: Strategy, nowMs: number, context: Alert
       `Drawdown ${drawdown.toFixed(2)} of ${reduce} reduce`);
   }
 
+  // The log says why the mode changed. A change the strategy made by itself
+  // (a limit, its reject policy, a restart) is news; one an operator made is not.
+  const change = context.modeChange && sameMode(context.modeChange.to, String(strategy.mode ?? "")) ? context.modeChange : null;
+  const automatic = change != null && !change.manual;
   if (strategy.mode === "Stopped") {
-    add("mode", "warning", "Stopped", "The strategy is not quoting");
+    if (automatic) {
+      alerts.push({ key: `${id}|mode`, strategyId: id, severity: "critical", title: "Stopped by itself", detail: change.reason, notify: true });
+    } else {
+      add("mode", "warning", "Stopped", change ? "Not quoting; stopped by a control" : "The strategy is not quoting");
+    }
   } else if (isReduceMode(strategy.mode)) {
-    add("mode", "warning", "Reducing position", "Only orders that reduce the position are placed");
+    if (automatic) {
+      alerts.push({ key: `${id}|mode`, strategyId: id, severity: "warning", title: "Reducing position by itself", detail: change.reason, notify: true });
+    } else {
+      add("mode", "warning", "Reducing position", "Only orders that reduce the position are placed");
+    }
+  }
+
+  const restarted = context.restartedAt;
+  if (restarted != null && nowMs - restarted >= 0 && nowMs - restarted < RESTART_ALERT_MS) {
+    alerts.push({
+      key: `${id}|restart`, strategyId: id, severity: "warning", title: "Restarted",
+      detail: `A new session started ${duration(nowMs - restarted)} ago; a restart starts in Stopped`, notify: true,
+    });
   }
 
   if (strategy.pnl_mark_valid === false) {
     add("pnl-mark", "warning", "PnL mark invalid", "PnL and markouts cannot be trusted right now");
+  }
+
+  const runway = context.gasRunwayMs;
+  if (runway != null && context.gasBalance != null) {
+    const left = `${context.gasBalance.toFixed(2)} MON left`;
+    if (runway <= 0) {
+      add("gas", "critical", "Out of gas", `${left}: on-chain orders will fail`);
+    } else if (runway <= GAS_CRITICAL_MS) {
+      add("gas", "critical", "Gas running out", `About ${duration(runway)} at the current rate, ${left}`);
+    } else if (runway <= GAS_WARN_MS) {
+      add("gas", "warning", "Gas low", `About ${duration(runway)} at the current rate, ${left}`);
+    }
   }
 
   // Single rejects are routine for a quoting strategy; only a burst is news.
@@ -136,9 +289,10 @@ export function strategyAlerts(strategy: Strategy, nowMs: number, context: Alert
   return alerts.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
 }
 
+/** The worst alert still waiting for the operator; acknowledged ones do not count. */
 export function worstSeverity(alerts: Alert[]): Severity {
-  if (alerts.some(alert => alert.severity === "critical")) return "critical";
-  if (alerts.some(alert => alert.severity === "warning")) return "warning";
+  if (alerts.some(alert => !alert.acked && alert.severity === "critical")) return "critical";
+  if (alerts.some(alert => !alert.acked && alert.severity === "warning")) return "warning";
   return "ok";
 }
 

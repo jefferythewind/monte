@@ -45,3 +45,25 @@ export function venueName(venue: string): string {
   const plain = venue.replace(/\d+$/, "").toLowerCase();
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 }
+
+/**
+ * The currency a strategy's PnL and volume are in: the quote of the first
+ * market it trades. Empty when no market names one.
+ */
+export function quoteOf(instruments: string[]): string {
+  for (const instrument of instruments) {
+    const quote = parseMarket(instrument).quote;
+    if (quote) return quote;
+  }
+  return "";
+}
+
+/** Sums amounts per currency, keeping the order currencies first appear in. */
+export function sumByCurrency(items: { currency: string; amount: number | null }[]): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const { currency, amount } of items) {
+    if (amount == null || !Number.isFinite(amount)) continue;
+    totals.set(currency, (totals.get(currency) ?? 0) + amount);
+  }
+  return totals;
+}

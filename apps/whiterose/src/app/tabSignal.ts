@@ -1,0 +1,133 @@
+// What the console says while it is not on screen: the tab title and icon
+// carry the worst open alert, and, if the operator turned them on, desktop
+// notifications announce new critical alerts and a lost connection.
+//
+// This runs from the store's alert recount, not from React: a background
+// tab gets no animation frames, so a redraw would wait for the operator to
+// come back, which is exactly when the signal is no longer needed.
+
+import * as f from "../lib/format.ts";
+import { dataFrozen, notConnected, openAlerts, state } from "../lib/store.ts";
+import type { Alert } from "../lib/types.ts";
+import { MARK_PATH } from "./BrandMark.tsx";
+import { navigate } from "./router.ts";
+
+const BASE_TITLE = "Whiterose";
+
+/** How long the data must stay frozen before a notification says so. */
+const LOST_NOTICE_MS = 10_000;
+
+const DOT = { critical: "#f25555", warning: "#f7c35f", frozen: "#8b8d98" } as const;
+type Dot = keyof typeof DOT | null;
+
+function icon(dot: Dot): string {
+  const mark = `<path fill-rule="evenodd" clip-rule="evenodd" d="${MARK_PATH}"/>`;
+  const badge = dot ? `<circle cx="560" cy="540" r="150" fill="${DOT[dot]}" stroke="#000" stroke-opacity=".35" stroke-width="24"/>` : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 701 686"><style>path{fill:#fff}@media (prefers-color-scheme: light){path{fill:#111318}}</style>${mark}${badge}</svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+let shownTitle = "";
+let shownDot: Dot | undefined;
+let iconLink: HTMLLinkElement | null = null;
+
+/** What the console knows of its backend, as far as the tab is concerned. */
+export type Link = "ok" | "frozen" | "unreached" | "degraded";
+
+/** The title and icon for the fleet as it stands. Exported for tests. */
+export function tabState(open: Alert[], link: Link): { title: string; dot: Dot } {
+  if (link === "unreached") return { title: `Not connected · ${BASE_TITLE}`, dot: "frozen" };
+  if (link === "frozen") return { title: `Disconnected · ${BASE_TITLE}`, dot: "frozen" };
+  // The backend is up but lost its market data: every number is stale, which outranks any one alert.
+  if (link === "degraded") return { title: `Backend degraded · ${BASE_TITLE}`, dot: "warning" };
+  const critical = open.filter(alert => alert.severity === "critical").length;
+  const warning = open.length - critical;
+  if (critical) return { title: `${critical} critical · ${BASE_TITLE}`, dot: "critical" };
+  if (warning) return { title: `${warning} warning${warning === 1 ? "" : "s"} · ${BASE_TITLE}`, dot: "warning" };
+  return { title: BASE_TITLE, dot: null };
+}
+
+function updateTab(open: Alert[], link: Link) {
+  const next = tabState(open, link);
+  if (next.title !== shownTitle) {
+    document.title = next.title;
+    shownTitle = next.title;
+  }
+  if (next.dot !== shownDot) {
+    iconLink ??= document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (iconLink) iconLink.href = next.dot ? icon(next.dot) : "/mark.svg";
+    shownDot = next.dot;
+  }
+}
+
+// ---------- notifications ----------
+
+/** Critical alerts already announced, or present when the console opened. */
+const announced = new Set<string>();
+let seeded = false;
+let frozenSince: number | null = null;
+let lostAnnounced = false;
+
+function canNotify(): boolean {
+  return state.prefs.notify && typeof Notification !== "undefined" && Notification.permission === "granted";
+}
+
+function notify(title: string, body: string, tag: string, strategyId?: string) {
+  try {
+    const notice = new Notification(title, { body, tag, icon: "/mark.svg" });
+    notice.onclick = () => {
+      window.focus();
+      if (strategyId) navigate({ page: "strategy", id: strategyId });
+      notice.close();
+    };
+  } catch {
+    // Some browsers only allow notifications from a service worker.
+  }
+}
+
+function updateNotifications(open: Alert[], frozen: boolean) {
+  // Criticals, and the few warnings marked as news (a strategy acting by itself).
+  const critical = open.filter(alert => alert.severity === "critical" || alert.notify);
+  // What was already wrong when the console opened is on screen; only news is announced.
+  if (!seeded) {
+    if (state.strategies.size === 0) return;
+    for (const alert of critical) announced.add(alert.key);
+    seeded = true;
+    return;
+  }
+  const away = !document.hasFocus();
+  if (frozen) {
+    frozenSince ??= Date.now();
+    if (!lostAnnounced && Date.now() - frozenSince >= LOST_NOTICE_MS) {
+      lostAnnounced = true;
+      if (away && canNotify()) notify("Whiterose lost the backend", "Strategy data has stopped updating.", "whiterose-connection");
+    }
+    // Frozen data raises nothing new: whatever it shows is not news.
+    return;
+  }
+  frozenSince = null;
+  lostAnnounced = false;
+  const active = new Set(critical.map(alert => alert.key));
+  for (const key of announced) if (!active.has(key)) announced.delete(key);
+  for (const alert of critical) {
+    if (announced.has(alert.key)) continue;
+    announced.add(alert.key);
+    if (away && canNotify()) notify(`${alert.title} · ${f.strategyName(alert.strategyId)}`, alert.detail, alert.key, alert.strategyId);
+  }
+}
+
+/** Brings the tab and notifications up to date; cheap enough to run on every recount. */
+export function updateTabSignal() {
+  const open = openAlerts();
+  const frozen = dataFrozen();
+  const link: Link = notConnected() ? "unreached" : frozen ? "frozen" : state.connection.backendDegraded ? "degraded" : "ok";
+  updateTab(open, link);
+  updateNotifications(open, frozen);
+}
+
+/** Asks the browser for permission; resolves to whether notifications can now be shown. */
+export async function enableNotifications(): Promise<boolean> {
+  if (typeof Notification === "undefined") return false;
+  const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+  return permission === "granted";
+}

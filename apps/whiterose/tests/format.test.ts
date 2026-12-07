@@ -40,3 +40,10 @@ test("long hashes are shortened, short ones kept", () => {
   assert.equal(f.shortHash("0x1234567890abcdef1234"), "0x1234…1234");
   assert.equal(f.shortHash("0xabc"), "0xabc");
 });
+
+test("limits read off at 0, and log times keep milliseconds", () => {
+  assert.equal(f.limit(0), "off");
+  assert.equal(f.limit(250, 0), "250");
+  assert.equal(f.limit(null), "—");
+  assert.equal(f.clockMs(Date.UTC(2026, 0, 2, 14, 3, 7, 412)), "14:03:07.412");
+});

@@ -4,7 +4,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, IconButton, Segmented, Switch } from "../ds/index.ts";
 import { useTopics } from "../lib/store.ts";
-import { REVIEW_KEYS, design, resetDesign, setDesign, setReview, type Design } from "./design.ts";
+import { REVIEW_KEYS, debugAvailable, design, resetDesign, setDesign, setReview, type Design } from "./design.ts";
 import "./debug.css";
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -40,7 +40,7 @@ const REVIEW: [typeof REVIEW_KEYS[number], string][] = [
 export function DebugPanel() {
   useTopics("prefs");
   const width = useViewportWidth();
-  if (!design.panel) return null;
+  if (!debugAvailable || !design.panel) return null;
   return (
     <aside className="debug" aria-label="Design debug">
       <header className="debug__head">

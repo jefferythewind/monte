@@ -70,14 +70,23 @@ export function bps(value: unknown, decimals = 1): string {
   return number == null ? "—" : `${fixed(number, decimals)} bps`;
 }
 
+/** A drawdown limit: the bot treats 0 as turned off. */
+export function limit(value: unknown, decimals = 2): string {
+  const number = finite(value);
+  if (number == null) return "—";
+  return number > 0 ? fixed(number, decimals) : "off";
+}
+
 export function percent(value: unknown, decimals = 0): string {
   const number = finite(value);
   return number == null ? "—" : `${fixed(number * 100, decimals)}%`;
 }
 
-export function usd(value: unknown): string {
+/** Compact amount with its currency: "1.2M USDC". Quotes differ between strategies, so none is assumed. */
+export function money(value: unknown, currency: string): string {
   const number = finite(value);
-  return number == null ? "—" : `$${compact(number)}`;
+  if (number == null) return "—";
+  return currency ? `${compact(number)} ${currency}` : compact(number);
 }
 
 export function duration(ms: unknown): string {
@@ -95,6 +104,13 @@ export function age(ms: unknown): string {
   if (number == null) return "never";
   if (number < 1000) return `${(Math.max(0, number) / 1000).toFixed(1)}s ago`;
   return `${duration(number)} ago`;
+}
+
+/** "14:03:07.412": log times, where the order of an ack and a fill matters. */
+export function clockMs(unixMs: unknown): string {
+  const number = finite(unixMs);
+  if (number == null || number <= 0) return "—";
+  return new Date(number).toISOString().slice(11, 23);
 }
 
 export function clock(unixMs: unknown, withSeconds = true): string {

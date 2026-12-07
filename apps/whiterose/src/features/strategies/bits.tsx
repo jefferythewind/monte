@@ -1,9 +1,10 @@
 // Small pieces that describe a strategy the same way everywhere.
 
+import { routeHref } from "../../app/router.ts";
 import { StatusDot, Tag } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
-import { now } from "../../lib/store.ts";
+import { dataNow, state } from "../../lib/store.ts";
 import type { Severity, Strategy } from "../../lib/types.ts";
 import { MarketStack } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
@@ -16,7 +17,7 @@ export function SeverityDot({ severity }: { severity: Severity }) {
 }
 
 export function TelemetryLabel({ strategy }: { strategy: Strategy }) {
-  const tele = telemetry(strategy, now());
+  const tele = telemetry(strategy, dataNow());
   const tone = tele.state === "online" ? "ok" : tele.state === "stale" ? "warning" : tele.state === "offline" ? "critical" : "neutral";
   return (
     <span className={`telemetry telemetry--${tele.state}`} data-tip={`Last status ${tele.ageMs == null ? "never" : f.age(tele.ageMs)}`}>
@@ -31,12 +32,34 @@ export function ModeTag({ mode }: { mode: unknown }) {
   return <Tag tone={tone}>{f.modeLabel(mode)}</Tag>;
 }
 
-export function StrategyTitle({ strategy, markets }: { strategy: Strategy; markets: string[] }) {
+/** The strategy's mode, and the mode it is being switched to while that waits for confirmation. */
+export function ModeState({ strategy }: { strategy: Strategy }) {
+  const pending = state.pending.get(strategy.strategy_id);
+  if (pending?.kind !== "mode") return <ModeTag mode={strategy.mode} />;
+  return (
+    <span className="mode-state" data-tip="Sent and accepted; waiting for the strategy's status to show it">
+      <ModeTag mode={strategy.mode} />
+      <Tag tone="accent">→ {f.modeLabel(pending.mode)}…</Tag>
+    </span>
+  );
+}
+
+export function StrategyTitle({ strategy, markets, link = false }: { strategy: Strategy; markets: string[]; link?: boolean }) {
+  const name = f.strategyName(strategy.strategy_id);
   return (
     <span className="strategy-title">
       <MarketStack instruments={markets} />
       <span className="strategy-title__text">
-        <span className="strategy-title__name">{f.strategyName(strategy.strategy_id)}</span>
+        {link ? (
+          // A real link, so it can open in a new tab; a plain click is left to the row.
+          <a
+            className="strategy-title__name"
+            href={routeHref({ page: "strategy", id: strategy.strategy_id })}
+            onClick={event => event.stopPropagation()}
+          >
+            {name}
+          </a>
+        ) : <span className="strategy-title__name">{name}</span>}
         <span className="strategy-title__markets">{markets.map(m => parseMarket(m).pair).join(" · ")}</span>
       </span>
     </span>

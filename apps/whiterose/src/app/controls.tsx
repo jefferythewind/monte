@@ -1,11 +1,21 @@
 // Strategy controls with their confirmations. Every change to a live strategy
-// goes through `useStrategyControl`, so none can skip the dialog.
+// goes through `useStrategyControl`, so none can skip the dialog, none can be
+// sent twice while one is on its way, and each ends in a plain outcome:
+// applied, refused, not confirmed, or no reply (it may have applied).
 
+import { useEffect } from "react";
 import { useConfirm, useToast, type ConfirmOptions } from "../ds/index.ts";
 import * as api from "../lib/api.ts";
+import { controlsEnabled } from "../lib/api.ts";
 import * as f from "../lib/format.ts";
-import { putStrategy } from "../lib/store.ts";
+import { telemetry } from "../lib/health.ts";
+import {
+  dataFrozen, dataNow, pendingDone, putStrategy, setControlsRefused, setPending, startAction, state, useTopics, type Pending,
+} from "../lib/store.ts";
 import type { ControlPayload, Strategy } from "../lib/types.ts";
+
+/** How long a strategy has to show an accepted change before the console says it has not. */
+export const CONFIRM_TIMEOUT_MS = 5000;
 
 export const MODE_CHOICES = [
   { mode: "Normal", label: "Normal", text: "Quote both sides" },
@@ -19,20 +29,84 @@ export function settableMode(mode: unknown): string {
   return String(mode ?? "").startsWith("ReducePosition") ? "ReducePosition" : "Normal";
 }
 
+/** Modes that only lower risk, so they may be set even on old data. */
+const SAFE_MODES = new Set(["Stopped", "ReducePosition"]);
+
+/**
+ * Whether what the console shows of a strategy is current enough to act on.
+ * Stopping and reducing are always allowed: they only lower risk, whatever
+ * the state. `allows(mode)` says whether a mode can be chosen now.
+ */
+export function controlState(strategy: Strategy): { busy: boolean; stale: boolean; reason: string; allows: (mode: string) => boolean } {
+  const id = strategy.strategy_id;
+  const busy = state.inflight.has(id) || state.pending.has(id);
+  if (state.controlsRefused) {
+    return { busy, stale: true, reason: "The backend refuses controls: it runs read-only", allows: () => false };
+  }
+  const frozen = dataFrozen();
+  const tele = telemetry(strategy, dataNow());
+  const stale = frozen || tele.state !== "online";
+  const reason = busy
+    ? "A change is on its way"
+    : frozen ? "The data on screen is frozen; only stopping or reducing is allowed"
+      : stale ? `Its last status is ${tele.ageMs == null ? "unknown" : f.age(tele.ageMs)}; only stopping or reducing is allowed` : "";
+  const allows = (mode: string) => controlsEnabled && !busy && (!stale || SAFE_MODES.has(mode));
+  return { busy, stale, reason, allows };
+}
+
+/** "Status from 2.1s ago." for a confirmation, so the operator knows what the change is based on. */
+function statusAge(strategy: Strategy) {
+  const tele = telemetry(strategy, dataNow());
+  return <p className="ds-modal__age">Based on its status from {tele.ageMs == null ? "an unknown time" : f.age(tele.ageMs)}.</p>;
+}
+
 export function useStrategyControl() {
   const confirm = useConfirm();
   const toast = useToast();
 
   // `held`: the operator already confirmed by holding a button down.
-  async function send(strategy: Strategy, payload: ControlPayload, dialog: ConfirmOptions, held = false) {
+  // `pending`: what the strategy's status will show once the change took effect.
+  async function send(strategy: Strategy, what: string, payload: ControlPayload, dialog: ConfirmOptions, held = false, pending: Pending | null = null) {
+    const id = strategy.strategy_id;
+    if (state.inflight.has(id)) return false;
     if (!held && !(await confirm(dialog))) return false;
+    const settle = startAction(id, what);
+    const watch = (note: string) => {
+      if (pending) setPending(id, { ...pending, since: Date.now(), settle });
+      else settle("unconfirmed", note);
+    };
     try {
-      const result = await api.sendControl(strategy.strategy_id, payload);
+      const result = await api.sendControl(id, payload);
       if (result.status) putStrategy(result.status);
-      toast(result.accepted ? "Change sent" : `Refused: ${result.message || "unknown reason"}`, result.accepted ? "ok" : "error");
-      return result.accepted;
+      if (result.unknown) {
+        // It may have reached the strategy: watch its status as if accepted.
+        toast(`No reply from ${f.strategyName(id)} (${result.message}). It may have applied; watching its status.`, "info");
+        watch("no reply");
+        if (pending) settle("waiting", "no reply yet");
+        return false;
+      }
+      if (result.readOnly) setControlsRefused(true);
+      if (!result.accepted) {
+        const reason = result.message || "unknown reason";
+        settle("refused", reason);
+        toast(`Refused: ${reason}`, "error");
+        return false;
+      }
+      const current = state.strategies.get(id);
+      if (pending && !(current && pendingDone(current, pending))) {
+        // Accepted is not applied: say so once the strategy's status shows it.
+        settle("waiting");
+        watch("accepted");
+        toast("Sent; waiting for the strategy to confirm", "info");
+      } else {
+        settle("applied");
+        toast("Change applied", "ok");
+      }
+      return true;
     } catch (error) {
-      toast(`Could not send: ${(error as Error).message}`, "error");
+      const reason = (error as Error).message;
+      settle("refused", `could not send: ${reason}`);
+      toast(`Could not send: ${reason}`, "error");
       return false;
     }
   }
@@ -44,39 +118,53 @@ export function useStrategyControl() {
         ? "Stopping cancels its orders and it stops quoting until set back to Normal."
         : mode === "ReducePosition" ? "It will only place orders that reduce its position."
           : "It will quote both sides again.";
-      return send(strategy, { command: "set_mode", mode }, {
+      return send(strategy, `Switch to ${f.modeLabel(mode)}`, { command: "set_mode", mode }, {
         title: `Switch ${name} to ${f.modeLabel(mode)}?`,
-        body: <><b>{name}</b> is in <b>{f.modeLabel(strategy.mode)}</b>. {effect}</>,
+        body: <><b>{name}</b> is in <b>{f.modeLabel(strategy.mode)}</b>. {effect}{statusAge(strategy)}</>,
         confirmLabel: `Switch to ${f.modeLabel(mode)}`,
         danger: mode === "Stopped",
-      }, held);
+      }, held, { kind: "mode", mode, from: String(strategy.mode ?? ""), since: Date.now() });
     },
     setLimits(strategy: Strategy, reduce: number, shutdown: number) {
-      return send(strategy, { command: "set_drawdown_params", drawdown_reduce: reduce, drawdown_shutdown: shutdown }, {
-        title: "Change drawdown limits?",
+      const name = f.strategyName(strategy.strategy_id);
+      const drawdown = f.finite(strategy.drawdown);
+      // A limit at or under the drawdown acts the moment it is applied; 0 is off.
+      const trips = drawdown == null ? null
+        : shutdown > 0 && shutdown <= drawdown ? "Stopped" : reduce > 0 && reduce <= drawdown ? "Reduce" : null;
+      return send(strategy, `Limits ${f.limit(reduce)} / ${f.limit(shutdown)}`, { command: "set_drawdown_params", drawdown_reduce: reduce, drawdown_shutdown: shutdown }, {
+        title: `Change ${name}'s drawdown limits?`,
         body: (
           <>
             <table className="ds-compare">
               <thead><tr><th /><th>Now</th><th>New</th></tr></thead>
               <tbody>
-                <tr><td>Reduce at</td><td>{f.fixed(strategy.drawdown_reduce, 2)}</td><td><b>{f.fixed(reduce, 2)}</b></td></tr>
-                <tr><td>Shutdown at</td><td>{f.fixed(strategy.drawdown_shutdown, 2)}</td><td><b>{f.fixed(shutdown, 2)}</b></td></tr>
+                <tr><td>Reduce at</td><td>{f.limit(strategy.drawdown_reduce)}</td><td><b>{f.limit(reduce)}</b></td></tr>
+                <tr><td>Shutdown at</td><td>{f.limit(strategy.drawdown_shutdown)}</td><td><b>{f.limit(shutdown)}</b></td></tr>
               </tbody>
             </table>
-            <p style={{ marginTop: 12 }}>Current drawdown is {f.fixed(strategy.drawdown, 2)}.</p>
+            <p style={{ marginTop: 12 }}>{drawdown == null ? "Current drawdown is unknown: the PnL mark is invalid." : `Current drawdown is ${f.fixed(drawdown, 2)}.`}</p>
+            {trips ? (
+              <p className="ds-modal__danger">
+                The new {trips === "Stopped" ? "shutdown" : "reduce"} limit is at or below the current drawdown: {name} switches
+                to <b>{trips}</b> as soon as it is applied.
+              </p>
+            ) : null}
+            {statusAge(strategy)}
           </>
         ),
-        confirmLabel: "Apply limits",
-      });
+        confirmLabel: trips ? `Apply and switch to ${trips}` : "Apply limits",
+        danger: trips != null,
+      }, false, { kind: "limits", reduce, shutdown, since: Date.now() });
     },
     resetHighWaterMark(strategy: Strategy, held = false) {
-      return send(strategy, { command: "reset_high_water_mark" }, {
-        title: "Reset the high water mark?",
+      return send(strategy, "Reset high water mark", { command: "reset_high_water_mark" }, {
+        title: `Reset ${f.strategyName(strategy.strategy_id)}'s high water mark?`,
         body: (
           <>
             The high water mark of <b>{f.strategyName(strategy.strategy_id)}</b> moves
             from {f.fixed(strategy.high_water_mark, 2)} to its current PnL, {f.signed(strategy.pnl, 2)}.
             Drawdown restarts from zero, which loosens the limits in effect.
+            {statusAge(strategy)}
           </>
         ),
         confirmLabel: "Reset",
@@ -84,4 +172,37 @@ export function useStrategyControl() {
       }, held);
     },
   };
+}
+
+/** What a pending change says, for tags and notes. */
+export function pendingLabel(pending: Pending): string {
+  return pending.kind === "mode"
+    ? `Switching to ${f.modeLabel(pending.mode)}…`
+    : `Applying limits ${f.limit(pending.reduce)} / ${f.limit(pending.shutdown)}…`;
+}
+
+/**
+ * Settles pending changes: confirms one when the strategy's status shows it,
+ * and says so plainly when it has not after a few seconds.
+ */
+export function PendingWatcher() {
+  useTopics("strategies", "tick");
+  const toast = useToast();
+  useEffect(() => {
+    for (const [id, pending] of state.pending) {
+      const strategy = state.strategies.get(id);
+      const name = f.strategyName(id);
+      if (strategy && pendingDone(strategy, pending)) {
+        setPending(id, null);
+        pending.settle?.("applied");
+        toast(pending.kind === "mode" ? `${name} is now ${f.modeLabel(strategy.mode)}` : `${name} limits applied`, "ok");
+      } else if (Date.now() - pending.since > CONFIRM_TIMEOUT_MS) {
+        setPending(id, null);
+        const still = pending.kind === "mode" ? `it still reports ${f.modeLabel(strategy?.mode)}` : "its limits have not changed";
+        pending.settle?.("unconfirmed", still);
+        toast(`${name} has not confirmed the change: ${still}. Check its log.`, "error");
+      }
+    }
+  });
+  return null;
 }

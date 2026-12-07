@@ -1,5 +1,7 @@
 // Hash routes, so the console works from any static host and inside a
-// desktop shell: #/overview, #/strategy/<id>, #/markets.
+// desktop shell: #/overview, #/strategy/<id>, #/markets. What a page shows
+// rides along as query parameters (#/overview?columns=risk&show=all), so a
+// link opens the same view for whoever follows it.
 
 import { useSyncExternalStore } from "react";
 
@@ -8,20 +10,43 @@ export type Route =
   | { page: "markets" }
   | { page: "strategy"; id: string };
 
+function splitHash(hash: string): { path: string; query: string } {
+  const text = hash.replace(/^#\/?/, "");
+  const mark = text.indexOf("?");
+  return mark < 0 ? { path: text, query: "" } : { path: text.slice(0, mark), query: text.slice(mark + 1) };
+}
+
 export function parseRoute(hash: string): Route {
-  const parts = hash.replace(/^#\/?/, "").split("/");
+  const parts = splitHash(hash).path.split("/");
   if (parts[0] === "markets") return { page: "markets" };
   if (parts[0] === "strategy" && parts[1]) return { page: "strategy", id: decodeURIComponent(parts.slice(1).join("/")) };
   return { page: "overview" };
 }
 
-export function routeHref(route: Route): string {
-  return route.page === "strategy" ? `#/strategy/${encodeURIComponent(route.id)}` : `#/${route.page}`;
+/** The view parameters of a hash: `#/overview?columns=risk` → columns=risk. */
+export function hashParams(hash: string): URLSearchParams {
+  return new URLSearchParams(splitHash(hash).query);
+}
+
+export function routeHref(route: Route, params?: URLSearchParams): string {
+  const path = route.page === "strategy" ? `#/strategy/${encodeURIComponent(route.id)}` : `#/${route.page}`;
+  const query = params?.toString();
+  return query ? `${path}?${query}` : path;
 }
 
 export function navigate(route: Route) {
   const href = routeHref(route);
-  if (window.location.hash !== href) window.location.hash = href;
+  if (splitHash(window.location.hash).path !== splitHash(href).path) window.location.hash = href;
+}
+
+/**
+ * Rewrites the view parameters of the current page in place: no new history
+ * entry, no hashchange, so following a choice in the URL never navigates.
+ */
+export function replaceParams(params: URLSearchParams) {
+  const route = parseRoute(window.location.hash);
+  const href = routeHref(route, params);
+  if (window.location.hash !== href) window.history.replaceState(window.history.state, "", href);
 }
 
 function subscribe(listener: () => void) {
@@ -29,7 +54,11 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener("hashchange", listener);
 }
 
+/** The current hash, re-rendering on navigation. */
+export function useHash(): string {
+  return useSyncExternalStore(subscribe, () => window.location.hash);
+}
+
 export function useRoute(): Route {
-  const hash = useSyncExternalStore(subscribe, () => window.location.hash);
-  return parseRoute(hash);
+  return parseRoute(useHash());
 }
