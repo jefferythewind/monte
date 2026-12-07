@@ -14,7 +14,7 @@ Field-level map of the JSON configs. Source of truth:
 - general runtime, Strategy, signal sampling, sampler, lookahead, and Signal config:
   [`crates/config/src/lib.rs`](../../crates/config/src/lib.rs)
 - strategy simulation specs:
-  [`crates/runtime/src/bin/strategy_simulation/spec.rs`](../../crates/runtime/src/bin/strategy_simulation/spec.rs)
+  [`crates/runtime/src/strategy_simulation/spec.rs`](../../crates/runtime/src/strategy_simulation/spec.rs)
 - simulator timing:
   [`crates/simulator/src/config.rs`](../../crates/simulator/src/config.rs)
 

@@ -317,7 +317,7 @@ host:
   transaction, as on Crystal) and `crates/venues/src/kuru/v2/` (the file map
   is in [Code Map](../../architecture/kuru-relay.md#code-map)). The packed
   codec it shares with the recorder is `crates/venues/src/kuru2/packed.rs`;
-  the runtime wiring is `crates/runtime/src/bin/monte_bot/kuru_live.rs`;
+  the runtime wiring is `crates/runtime/src/bot/kuru_live.rs`;
   the onboarding command is `kuru2_onboard`
   (`crates/runtime/src/bin/kuru2_onboard.rs`).
 - **Threads**: through Relay, one `kuru2-relay-<n>` worker per trading key,

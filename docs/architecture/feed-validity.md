@@ -192,7 +192,7 @@ coming; the silent-feed tests replay both.
 - The check runs only when no message is waiting, so a packet already
   received counts before its feed is judged silent.
 - Limits: `OFFCHAIN_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
-  in `crates/runtime/src/bin/monte_bot/feed_silence.rs`.
+  in `crates/runtime/src/bot/feed_silence.rs`.
 
 When a feed goes silent, the live runtime does what late data does: marks
 the feed stale, cancels every open order with action trigger `stale_feed`,
