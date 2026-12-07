@@ -1,16 +1,19 @@
 import { Card, CardHeader, DataTable, EmptyState, Tag, type Column } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { now } from "../../lib/store.ts";
+import { botAgeMs, state } from "../../lib/store.ts";
 import type { Actor, Order, Strategy } from "../../lib/types.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
+import { FundsCard } from "./Funds.tsx";
 
 const side = (order: Order) => <Tag tone={order.side === "buy" ? "bid" : "ask"}>{order.side === "buy" ? "Buy" : "Sell"}</Tag>;
 
+// The bot's order states (`order_status_text`).
 const STATUS_TONE: Record<string, "neutral" | "accent" | "warning" | "ok"> = {
-  open: "accent", partially_filled: "ok", submitted: "neutral", pending_cancel: "warning",
+  resting: "accent", pending_submit: "neutral", pending_fill: "ok",
+  pending_cancel: "warning", pending_submit_and_cancel: "warning",
 };
 
-const openColumns: Column<Order>[] = [
+const openColumns = (strategy: Strategy): Column<Order>[] => [
   { key: "side", header: "Side", render: side },
   { key: "instrument", header: "Market", render: o => <MarketName instrument={o.instrument} size="sm" /> },
   { key: "price", header: "Price", align: "right", render: o => f.price(o.price) },
@@ -18,7 +21,7 @@ const openColumns: Column<Order>[] = [
   { key: "status", header: "Status", render: o => <Tag tone={STATUS_TONE[o.status ?? ""] ?? "neutral"}>{String(o.status ?? "").replace(/_/g, " ")}</Tag> },
   { key: "actor", header: "Actor", render: o => <span className="muted">{o.actor_id}</span> },
   { key: "tif", header: "TIF", render: o => <span className="muted mono">{o.time_in_force}</span> },
-  { key: "age", header: "Age", align: "right", render: o => <span className="muted">{f.age(now() - Number(o.created_timestamp) / 1e6)}</span> },
+  { key: "age", header: "Age", align: "right", render: o => <span className="muted">{f.age(botAgeMs(strategy, o.created_timestamp))}</span> },
 ];
 
 const fillColumns: Column<Order>[] = [
@@ -42,42 +45,28 @@ const actorColumns: Column<Actor>[] = [
 export function OrdersTab({ strategy }: { strategy: Strategy }) {
   const active = (strategy.active_orders ?? []).slice().sort((a, b) =>
     (a.side === b.side ? 0 : a.side === "sell" ? -1 : 1) || Number(b.price) - Number(a.price));
-  const filled = (strategy.recently_filled_orders ?? []).slice().reverse();
-  const wallets = strategy.wallets?.length ? strategy.wallets : strategy.wallet ? [strategy.wallet] : [];
-  const balances = wallets.flatMap(wallet => (wallet.balances ?? []).map(balance => ({ wallet, balance })));
+  // What this console saw fill, partial fills included; the bot itself only lists the last few seconds.
+  const filled = (state.fillTape.get(strategy.strategy_id) ?? []).slice().reverse();
   const orderKey = (o: Order) => `${o.side}|${o.instrument}|${o.price}|${o.created_timestamp}|${o.actor_id}`;
   return (
     <div className="orders">
       <Card flush>
         <CardHeader title="Open orders" subtitle={String(active.length)} />
-        <DataTable label="Open orders" dense height={40 + 6 * 40} scope={strategy.strategy_id} columns={openColumns} rows={active} rowKey={orderKey} empty={<EmptyState title="No open orders" />} />
+        <DataTable label="Open orders" dense height={40 + 6 * 40} scope={strategy.strategy_id} columns={openColumns(strategy)} rows={active} rowKey={orderKey} empty={<EmptyState title="No open orders" />} />
       </Card>
       <Card flush>
-        <CardHeader title="Recent fills" subtitle={String(filled.length)} />
-        <DataTable label="Recent fills" dense height={40 + 8 * 40} scope={strategy.strategy_id} columns={fillColumns} rows={filled} rowKey={o => `${orderKey(o)}|${o.updated_timestamp}`} empty={<EmptyState title="No recent fills" />} />
+        <CardHeader title="Recent fills" subtitle={filled.length ? `Last ${filled.length} seen by this console` : "Since this console opened"} />
+        <DataTable label="Recent fills" dense height={40 + 8 * 40} scope={strategy.strategy_id} columns={fillColumns} rows={filled} rowKey={o => `${orderKey(o)}|${o.updated_timestamp}|${o.filled_quantity}`} empty={<EmptyState title="No fills since this console opened" />} />
       </Card>
       <div className="orders__pair">
         <Card flush>
           <CardHeader title="Actors" subtitle="Where each part of the strategy values its market" />
           <DataTable label="Actors" dense columns={actorColumns} rows={strategy.actors ?? []} rowKey={a => a.actor_id} empty={<EmptyState title="No actors reported" />} />
         </Card>
-        {balances.length ? (
-          <Card flush>
-            <CardHeader title="Wallet" />
-            <DataTable
-              label="Wallet balances"
-              dense
-              rows={balances}
-              rowKey={b => `${b.wallet.address}|${b.balance.asset}|${b.balance.kind}`}
-              columns={[
-                { key: "address", header: "Address", render: b => <span className="mono">{f.shortHash(b.wallet.address)}</span> },
-                { key: "asset", header: "Asset", render: b => b.balance.asset },
-                { key: "kind", header: "Kind", render: b => <span className="muted">{String(b.balance.kind ?? "").replace(/_/g, " ")}</span> },
-                { key: "amount", header: "Amount", align: "right", render: b => f.fixed(b.balance.amount, 2) },
-              ]}
-            />
-          </Card>
-        ) : null}
+        <Card flush>
+          <CardHeader title="Funds" subtitle="Deposit value, gas and balances per wallet" />
+          <FundsCard strategy={strategy} />
+        </Card>
       </div>
     </div>
   );

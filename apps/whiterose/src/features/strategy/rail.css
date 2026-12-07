@@ -121,3 +121,4 @@
 .rail__stop .ds-hold { width: 100%; }
 .rail__stop .rail__note { margin-top: var(--space-2); }
 .rail__mode-text { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-base); font-weight: var(--weight-medium); }
+.rail__note--warning { color: var(--color-warning); }

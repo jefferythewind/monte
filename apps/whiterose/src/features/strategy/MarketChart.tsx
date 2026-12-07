@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Card, CardHeader, Legend, Segmented, TimeChart, type Marker } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { now, state, tradedInstruments, useTopics } from "../../lib/store.ts";
+import { botTimeMs, now, state, tradedInstruments, useTopics } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { parseMarket, venueName } from "../../lib/market.ts";
 
@@ -28,7 +28,8 @@ export function MarketChart({ strategy }: { strategy: Strategy }) {
   const decimals = f.priceDecimals(samples[samples.length - 1]?.mid);
   const fills = (state.fillTape.get(strategy.strategy_id) ?? []).filter(order => order.instrument === instrument);
   const markers: Marker[] = fills
-    .map((order, i) => ({ order, i, t: Number(order.updated_timestamp) / 1e6 }))
+    // Placed on the backend's clock, like the mids they sit on.
+    .map((order, i) => ({ order, i, t: botTimeMs(strategy, order.updated_timestamp) ?? Number(order.updated_timestamp) / 1e6 }))
     .filter(({ t }) => t >= from)
     .map(({ order, i, t }) => ({
       key: `${order.updated_timestamp}|${i}`,

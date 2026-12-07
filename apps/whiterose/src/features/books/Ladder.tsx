@@ -74,7 +74,7 @@ function Row({ data, side, own, trades, decimals }: {
 }) {
   const { level, depth, flash } = data;
   if (!level) {
-    return <div className={cx("ladder__row", `ladder__row--${side}`, "ladder__row--empty")} role="row"><span className="ladder__bar" style={vars({ "--depth": 0 })} /></div>;
+    return <div className={cx("ladder__row", `ladder__row--${side}`, "ladder__row--empty")}><span className="ladder__bar" style={vars({ "--depth": 0 })} /></div>;
   }
   const orderSide = side === "ask" ? "sell" : "buy";
   const mine = own.get(`${orderSide}|${level.price}`);
@@ -82,7 +82,7 @@ function Row({ data, side, own, trades, decimals }: {
   const sell = trades.get(`sell|${level.price}`);
   const trade = buy && sell ? (buy.fade > sell.fade ? buy : sell) : buy ?? sell;
   return (
-    <div className={cx("ladder__row", `ladder__row--${side}`, (mine?.count ?? 0) > 0 && "ladder__row--mine")} role="row">
+    <div className={cx("ladder__row", `ladder__row--${side}`, (mine?.count ?? 0) > 0 && "ladder__row--mine")}>
       <span className="ladder__bar" style={vars({ "--depth": depth.toFixed(4) })} />
       <Own level={mine} side={orderSide} />
       <span className="ladder__price">{f.price(level.price, decimals)}</span>
@@ -107,7 +107,7 @@ function Spread({ book, trades, decimals }: { book: Book; trades: Map<string, Fa
   }
   const move = book.previousMid != null && book.mid != null ? Math.sign(book.mid - book.previousMid) : 0;
   return (
-    <div className="ladder__spread" role="row">
+    <div className="ladder__spread">
       <span className="ladder__spread-label">Spread <b>{f.bps(book.spread_bps, 2)}</b></span>
       <span className={cx("ladder__mid", move > 0 && "pos", move < 0 && "neg")}>
         {move ? <Icon name={move > 0 ? "arrowUp" : "arrowDown"} size={12} /> : null}
@@ -129,7 +129,7 @@ function depths(levels: Level[], scale: number, cumulative: boolean): number[] {
 }
 
 /** The ladder for `instrument`, always `levels` rows on each side. */
-export function Ladder({ instrument, levels }: { instrument: string; levels: number }) {
+export function Ladder({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
   const previous = useRef(new Map<string, string>());
   const book = state.books.get(instrument);
   const asks = (book?.asks ?? []).slice(0, levels);
@@ -163,37 +163,37 @@ export function Ladder({ instrument, levels }: { instrument: string; levels: num
     previous.current = next;
   });
 
-  const own = ownOrdersAt(instrument);
+  const own = ownOrdersAt(instrument, strategyId);
   const trades = book ? tradesByPrice(book, now()) : new Map<string, FadingTrade>();
   const props = { own, trades, decimals };
   return (
     <div
       className={cx("ladder", book?.valid === false && "ladder--invalid", design.motion && "ladder--motion", design.density === "compact" && "ladder--compact")}
-      role="table"
+      role="group"
       aria-label={`${instrument} book`}
       aria-busy={!book}
     >
-      <div className="ladder__head" role="row">
+      <div className="ladder__head">
         <span className="ladder__own" data-tip="Our orders at the price: remaining / filled">Ours</span>
         <span className="ladder__price">Price</span>
         <span className="ladder__size">Size</span>
         <span className="ladder__trade" data-tip="Market trades in the last 3 s">Trades</span>
       </div>
       {askRows.map((row, i) => <Row key={`a${i}`} data={row} side="ask" {...props} />)}
-      {book ? <Spread book={book} trades={trades} decimals={decimals} /> : <div className="ladder__spread ladder__spread--waiting" role="row"><StatusDot tone="accent" pulse />Waiting for book…</div>}
+      {book ? <Spread book={book} trades={trades} decimals={decimals} /> : <div className="ladder__spread ladder__spread--waiting"><StatusDot tone="accent" pulse />Waiting for book…</div>}
       {bidRows.map((row, i) => <Row key={`b${i}`} data={row} side="bid" {...props} />)}
     </div>
   );
 }
 
 /** Our open orders on each side, and every fair value held for the market. Always one line tall. */
-function OursLine({ instrument, book }: { instrument: string; book?: Book }) {
+function OursLine({ instrument, book, strategyId }: { instrument: string; book?: Book; strategyId?: string }) {
   let bidCount = 0, bidQty = 0, askCount = 0, askQty = 0;
-  for (const level of ownOrdersAt(instrument).values()) {
+  for (const level of ownOrdersAt(instrument, strategyId).values()) {
     if (level.side === "buy") { bidCount += level.count; bidQty += level.remaining; }
     else { askCount += level.count; askQty += level.remaining; }
   }
-  const fair = fairValuesFor(instrument);
+  const fair = fairValuesFor(instrument, strategyId);
   const decimals = f.priceDecimals(book?.mid);
   return (
     <div className="ladder-card__ours">
@@ -214,8 +214,10 @@ function OursLine({ instrument, book }: { instrument: string; book?: Book }) {
 }
 
 /** A market card: what it is, mid and spread, our orders and fair value, the ladder. */
-export function LadderCard({ instrument, levels, role, actions, reorder }: {
+export function LadderCard({ instrument, levels, role, actions, reorder, strategyId }: {
   instrument: string;
+  /** Shows only this strategy's orders and fair values; every running strategy's otherwise. */
+  strategyId?: string;
   levels: number;
   role?: "traded" | "reference";
   actions?: ReactNode;
@@ -243,14 +245,14 @@ export function LadderCard({ instrument, levels, role, actions, reorder }: {
           </span>
         </div>
         <div className="ladder-card__facts">
-          <StatusDot tone={valid == null ? "neutral" : valid ? "ok" : "critical"} title={valid == null ? "No book yet" : valid ? "Book valid" : "Book invalid"} />
+          <StatusDot tone={valid == null ? "neutral" : valid ? "ok" : "warning"} title={valid == null ? "No book yet" : valid ? "Book valid" : "Not seeded: only what arrived since the viewer connected, not the resting book"} />
           <span className="ladder-card__fact" data-tip="Mid price">{book ? f.price(book.mid) : "—"}</span>
           {latencyMs != null ? <span className="ladder-card__fact" data-tip="Venue to recorder latency">{latencyMs.toFixed(0)} ms</span> : null}
           {book?.publisher_sequence != null ? <span className="ladder-card__fact subtle" data-tip="Publisher sequence">#{String(book.publisher_sequence)}</span> : null}
         </div>
-        <OursLine instrument={instrument} book={book} />
+        <OursLine instrument={instrument} book={book} strategyId={strategyId} />
       </header>
-      <Ladder instrument={instrument} levels={levels} />
+      <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />
     </section>
   );
 }

@@ -7,17 +7,20 @@ import type { LogLine } from "../../lib/types.ts";
 
 type Filter = "all" | "errors" | "fills" | "orders";
 
-const FILTERS: { value: Filter; label: string }[] = [
+/** Block explorer for transaction hashes. */
+const TX_EXPLORER = "https://monadvision.com/tx/";
+
+const FILTERS: { value: Filter; label: string; title?: string }[] = [
   { value: "all", label: "All" },
-  { value: "errors", label: "Errors" },
+  { value: "errors", label: "Problems", title: "Errors and warnings: feed repairs and dropped log batches are warnings" },
   { value: "fills", label: "Fills" },
   { value: "orders", label: "Orders" },
 ];
 
 function visible(line: LogLine, filter: Filter, query: string) {
-  if (filter === "errors" && line.level !== "error") return false;
+  if (filter === "errors" && line.level !== "error" && line.level !== "warn") return false;
   if (filter === "fills" && !/fill/.test(line.kind ?? "")) return false;
-  if (filter === "orders" && !/submit|cancel|modify|ack/.test(line.kind ?? "")) return false;
+  if (filter === "orders" && !/submit|cancel|modify|ack|reject/.test(line.kind ?? "")) return false;
   if (query && !String(line.text ?? "").toLowerCase().includes(query.toLowerCase())) return false;
   return true;
 }
@@ -30,10 +33,23 @@ export function LogTab({ strategyId }: { strategyId: string }) {
   const [follow, setFollow] = useState(true);
   const list = useRef<HTMLDivElement>(null);
 
-  // Errors count as read while this log is open.
+  // Errors count as read only while this log is actually on screen: the tab
+  // in front, and the log scrolled into view rather than below the books.
   useEffect(() => {
-    setReadingLog(strategyId);
-    return () => setReadingLog(null);
+    let inView = typeof IntersectionObserver === "undefined";
+    const sync = () => setReadingLog(document.visibilityState === "visible" && inView ? strategyId : null);
+    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
+      inView = entries.some(entry => entry.isIntersecting);
+      sync();
+    }, { threshold: 0.25 });
+    if (observer && list.current) observer.observe(list.current);
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", sync);
+      setReadingLog(null);
+    };
   }, [strategyId]);
 
   const lines = (state.logs.get(strategyId) ?? []).filter(line => visible(line, filter, query)).slice(-600);
@@ -75,18 +91,33 @@ export function LogTab({ strategyId }: { strategyId: string }) {
         {lines.length === 0 ? <div className="log__empty">No matching lines</div> : null}
         {lines.map((line, index) => {
           const level = line.level === "error" ? (countsAsError(line) ? "error" : "race") : line.level ?? "info";
+          // Order actions take the book's side colours; fills keep their own.
+          const kind = line.kind ?? "";
+          const tint = level !== "info" || !line.side ? null
+            : kind === "fill" ? "fill" : /^(submit|cancel|modify|ack|cancel_ack|modify_ack)$/.test(kind) ? (line.side === "buy" ? "bid" : "ask") : null;
+          const hash = line.transaction_hash && /^0x[0-9a-fA-F]{64}$/.test(line.transaction_hash) ? line.transaction_hash : null;
           return (
-            <div key={line.id ?? index} className={cx("log__line", `log__line--${level}`, fresh.has(String(line.id ?? index)) && "is-new")}>
-              <span className="log__time">{f.clock(Number(line.timestamp_ns) / 1e6)}</span>
+            <div
+              key={line.id ?? index}
+              className={cx("log__line", `log__line--${level}`, tint && `log__line--${tint}`, fresh.has(String(line.id ?? index)) && "is-new")}
+              title={line.internal_order_id ? `order ${line.internal_order_id}` : undefined}
+            >
+              <span className="log__time">{f.clockMs(Number(line.timestamp_ns) / 1e6)}</span>
               <span className="log__text">
                 {line.text}
                 {line.reject_reason ? <em> {line.reject_reason}</em> : null}
               </span>
               {line.transaction_hash ? (
-                <button type="button" className="log__hash" data-tip="Copy transaction hash" onClick={() => copy(line.transaction_hash!)}>
-                  {f.shortHash(line.transaction_hash)}
-                  <Icon name="copy" size={12} />
-                </button>
+                <span className="log__tx">
+                  {hash ? (
+                    <a className="log__hash" href={`${TX_EXPLORER}${hash}`} target="_blank" rel="noopener noreferrer" data-tip="Open in the explorer">
+                      {f.shortHash(hash)}
+                    </a>
+                  ) : <span className="log__hash">{f.shortHash(line.transaction_hash)}</span>}
+                  <button type="button" className="log__hash log__hash--copy" aria-label="Copy transaction hash" data-tip="Copy transaction hash" onClick={() => copy(line.transaction_hash!)}>
+                    <Icon name="copy" size={12} />
+                  </button>
+                </span>
               ) : null}
             </div>
           );

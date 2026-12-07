@@ -6,15 +6,18 @@ import { Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, Se
 import * as f from "../../lib/format.ts";
 import { drawdownLevel } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
-import { RAIL_WIDTH, now, setPref, state, totalPosition } from "../../lib/store.ts";
+import { RAIL_WIDTH, botAgeMs, gasRate, setPref, state, totalPosition } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { design } from "../../app/design.ts";
-import { MODE_CHOICES, settableMode, useStrategyControl } from "../../app/controls.tsx";
+import { openSection } from "./openSection.ts";
+import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { ThemeToggle } from "../../app/Shell.tsx";
 import { parseMarket } from "../../lib/market.ts";
 import { StatsList } from "./StrategyStats.tsx";
 import { AlertSlot } from "./AlertSlot.tsx";
+import { FundsSummary } from "./Funds.tsx";
+import { gasBalance, gasRunwayMs, wallets, GAS_WARN_MS, GAS_CRITICAL_MS } from "../../lib/health.ts";
 import "./rail.css";
 
 function Section({ id, title, aside, children }: { id?: string; title: string; aside?: ReactNode; children: ReactNode }) {
@@ -27,27 +30,29 @@ function Section({ id, title, aside, children }: { id?: string; title: string; a
 }
 
 function Risk({ strategy }: { strategy: Strategy }) {
-  const drawdown = Math.max(0, Number(strategy.drawdown) || 0);
+  // The bot sends no drawdown while its PnL mark is invalid, and a limit of 0 is off.
+  const known = f.finite(strategy.drawdown);
+  const drawdown = known == null ? null : Math.max(0, known);
   const reduce = f.finite(strategy.drawdown_reduce);
   const shutdown = f.finite(strategy.drawdown_shutdown);
   const level = drawdownLevel(strategy);
   const tone = level === "ok" ? "" : level;
-  const room = shutdown != null ? shutdown - drawdown : null;
+  const room = shutdown != null && shutdown > 0 && drawdown != null ? shutdown - drawdown : null;
   return (
     <Section id="rail-risk" title="Risk" aside={strategy.pnl_mark_valid === false ? <Tag tone="warning">Mark invalid</Tag> : null}>
       <div className="rail__risk">
         <div className="rail__big">
-          <span className={tone === "critical" ? "critical-text" : tone === "warning" ? "warning-text" : ""}>{f.fixed(drawdown, 2)}</span>
+          <span className={tone === "critical" ? "critical-text" : tone === "warning" ? "warning-text" : ""}>{drawdown == null ? "—" : f.fixed(drawdown, 2)}</span>
           <span className="muted"> drawdown</span>
         </div>
-        <Meter value={shutdown ? drawdown / shutdown : null} mark={shutdown && reduce != null ? reduce / shutdown : null} tone={tone} label="Drawdown against the limits" />
+        <Meter value={shutdown && drawdown != null ? drawdown / shutdown : null} mark={shutdown && reduce ? reduce / shutdown : null} tone={tone} label="Drawdown against the limits" />
         <div className="rail__scale">
           <span>0</span>
-          <span>Reduce {f.fixed(reduce, 0)}</span>
-          <span>Shutdown {f.fixed(shutdown, 0)}</span>
+          <span>Reduce {f.limit(reduce, 0)}</span>
+          <span>Shutdown {f.limit(shutdown, 0)}</span>
         </div>
         <div className="rail__kv"><span>High water</span><b>{f.fixed(strategy.high_water_mark, 2)}</b></div>
-        <div className="rail__kv"><span>Room to shutdown</span><b>{f.fixed(room, 2)}</b></div>
+        <div className="rail__kv"><span>Room to shutdown</span><b>{shutdown === 0 ? "no limit" : f.fixed(room, 2)}</b></div>
       </div>
     </Section>
   );
@@ -66,7 +71,7 @@ function Positions({ strategy }: { strategy: Strategy }) {
               <MarketName instrument={p.instrument} size="sm" />
               <span className="rail__position-value">
                 <b>{f.compact(p.position)} {parseMarket(p.instrument).base}</b>
-                <span className={f.tone(change)}>{f.signed(change, 0)} this run</span>
+                <span className={f.tone(change)}>{change > 0 ? "+" : ""}{f.quantity(change)} this run</span>
               </span>
             </li>
           );
@@ -76,34 +81,58 @@ function Positions({ strategy }: { strategy: Strategy }) {
   );
 }
 
+function PendingNote({ strategy }: { strategy: Strategy }) {
+  const pending = state.pending.get(strategy.strategy_id);
+  return pending ? <p className="rail__note rail__note--pending"><Icon name="info" size={12} /> {pendingLabel(pending)} waiting for the strategy</p> : null;
+}
+
+function Funds({ strategy }: { strategy: Strategy }) {
+  return (
+    <Section id="rail-funds" title="Funds" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => setPref("strategyTab", "orders")}>Wallets</Button>}>
+      <FundsSummary strategy={strategy} />
+    </Section>
+  );
+}
+
 function Mode({ strategy }: { strategy: Strategy }) {
   const control = useStrategyControl();
   const current = settableMode(strategy.mode);
+  const pending = state.pending.get(strategy.strategy_id);
+  const gate = controlState(strategy);
   if (design.quietControls && !controlsEnabled) {
     const tone = strategy.mode === "Stopped" ? "critical" : strategy.mode === "Normal" ? "ok" : "warning";
     return (
-      <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => setPref("strategyTab", "controls")}>Limits</Button>}>
+      <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
         <div className="rail__mode-text"><StatusDot tone={tone} /> {f.modeLabel(strategy.mode)}</div>
+        <PendingNote strategy={strategy} />
         <p className="rail__note"><Icon name="shield" size={12} /> Read-only console</p>
       </Section>
     );
   }
   return (
-    <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => setPref("strategyTab", "controls")}>Limits</Button>}>
+    <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
       <Segmented
         pills
         label="Mode"
         value={current}
-        options={MODE_CHOICES.map(choice => ({ value: choice.mode, label: choice.label, title: controlsEnabled ? choice.text : "Read-only console" }))}
+        options={MODE_CHOICES.map(choice => ({
+          value: choice.mode,
+          label: choice.label,
+          title: !controlsEnabled ? "Read-only console" : choice.mode !== current && !gate.allows(choice.mode) ? gate.reason : choice.text,
+          disabled: choice.mode !== current && !gate.allows(choice.mode),
+        }))}
         onChange={mode => {
-          if (controlsEnabled && mode !== current) control.setMode(strategy, mode);
+          if (!pending && mode !== current && gate.allows(mode)) control.setMode(strategy, mode);
         }}
       />
+      <PendingNote strategy={strategy} />
+      {controlsEnabled && gate.stale ? <p className="rail__note rail__note--warning">{gate.reason}.</p> : null}
       {controlsEnabled ? (
         <div className="rail__stop">
           {strategy.mode === "Stopped" ? null : (
             <HoldButton
               icon="stop"
+              disabled={!gate.allows("Stopped")}
               doneLabel="Stopping"
               onConfirm={() => control.setMode(strategy, "Stopped", true)}
               onKeyboard={() => control.setMode(strategy, "Stopped")}
@@ -120,7 +149,6 @@ function Mode({ strategy }: { strategy: Strategy }) {
 
 function Fills({ strategy }: { strategy: Strategy }) {
   const fills = (state.fillTape.get(strategy.strategy_id) ?? []).slice(-11).reverse();
-  const t = now();
   return (
     <Section id="rail-fills" title="Our fills" aside={<span className="muted">{(Number(strategy.fills) || 0).toLocaleString("en-US")} total</span>}>
       <FeedList
@@ -137,7 +165,7 @@ function Fills({ strategy }: { strategy: Strategy }) {
             <span className="rail__fill-main">
               {f.quantity(order.filled_quantity)} <span className="muted">@</span> {f.price(order.price)}
             </span>
-            <span className="subtle">{f.age(t - Number(order.updated_timestamp) / 1e6).replace(" ago", "")}</span>
+            <span className="subtle">{f.age(botAgeMs(strategy, order.updated_timestamp)).replace(" ago", "")}</span>
           </div>
         )}
       />
@@ -153,6 +181,7 @@ function StrategyRail({ strategy }: { strategy: Strategy }) {
       <Risk strategy={strategy} />
       <Mode strategy={strategy} />
       <Positions strategy={strategy} />
+      {wallets(strategy).length ? <Funds strategy={strategy} /> : null}
       <Fills strategy={strategy} />
     </div>
   );
@@ -160,7 +189,7 @@ function StrategyRail({ strategy }: { strategy: Strategy }) {
 
 /** What a section of the folded strip says when the pointer rests on it. */
 function peekBody(strategy: Strategy, id: string): ReactNode {
-  const alerts = state.alertsByStrategy.get(strategy.strategy_id) ?? [];
+  const alerts = (state.alertsByStrategy.get(strategy.strategy_id) ?? []).filter(a => !a.acked);
   if (id === "rail-alerts") {
     if (!alerts.length) return <span className="muted">Nothing needs attention</span>;
     return (
@@ -180,11 +209,12 @@ function peekBody(strategy: Strategy, id: string): ReactNode {
     return (
       <>
         <div className="rail-peek__value">{f.fixed(drawdown, 2)} <span className="muted">of {f.fixed(shutdown, 0)}</span></div>
-        <Meter value={shutdown ? drawdown / shutdown : null} mark={shutdown && reduce != null ? reduce / shutdown : null} tone={level === "ok" ? "" : level} label="Drawdown against the limits" />
+        <Meter value={shutdown && drawdown != null ? drawdown / shutdown : null} mark={shutdown && reduce ? reduce / shutdown : null} tone={level === "ok" ? "" : level} label="Drawdown against the limits" />
       </>
     );
   }
   if (id === "rail-mode") return <div className="rail-peek__value">{f.modeLabel(strategy.mode)}</div>;
+  if (id === "rail-funds") return <FundsSummary strategy={strategy} />;
   if (id === "rail-position") {
     const positions = strategy.positions ?? [];
     if (!positions.length) return <span className="muted">No positions</span>;
@@ -217,7 +247,7 @@ function peekBody(strategy: Strategy, id: string): ReactNode {
  * a new one.
  */
 function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section: string) => void }) {
-  const alerts = state.alertsByStrategy.get(strategy.strategy_id) ?? [];
+  const alerts = (state.alertsByStrategy.get(strategy.strategy_id) ?? []).filter(a => !a.acked);
   const level = drawdownLevel(strategy);
   const worst = alerts.some(a => a.severity === "critical") ? "critical" : alerts.length ? "warning" : null;
   const [peek, setPeek] = useState<{ index: number; top: number } | null>(null);
@@ -230,6 +260,11 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
     { id: "rail-position", title: "Position", icon: "layers", label: `Position ${f.compact(totalPosition(strategy))}` },
     { id: "rail-fills", title: "Our fills", icon: "orders", label: "Our fills" },
   ];
+  if (wallets(strategy).length) {
+    const runway = gasRunwayMs(gasBalance(strategy), gasRate(strategy.strategy_id));
+    const gasTone = runway == null ? null : runway <= GAS_CRITICAL_MS ? "critical" : runway <= GAS_WARN_MS ? "warning" : null;
+    items.splice(4, 0, { id: "rail-funds", title: "Funds", icon: "wallet", label: "Funds and gas", mark: gasTone ? <span className="rail-strip__dot"><StatusDot tone={gasTone} /></span> : null });
+  }
   const show = (index: number, el: HTMLElement, wait: boolean) => {
     window.clearTimeout(timer.current);
     const top = el.offsetTop;

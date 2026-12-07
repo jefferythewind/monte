@@ -7,12 +7,12 @@ import {
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
 import {
-  now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
+  dataNow, now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
 } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { navigate } from "../../app/router.ts";
 import { LadderCard } from "../books/Ladder.tsx";
-import { ModeTag, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
+import { ModeState, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
 import { sortedStrategies } from "../strategies/model.tsx";
 import { StatsCard, StatsStrip } from "./StrategyStats.tsx";
 import { design } from "../../app/design.ts";
@@ -22,6 +22,7 @@ import { LogTab } from "./LogTab.tsx";
 import { ControlsTab } from "./ControlsTab.tsx";
 import { AlertSlot } from "./AlertSlot.tsx";
 import { MarketChart } from "./MarketChart.tsx";
+import { openSection } from "./openSection.ts";
 import "./strategy.css";
 
 export const STRATEGY_TABS: { value: StrategyTab; label: string }[] = [
@@ -34,9 +35,15 @@ export const STRATEGY_TABS: { value: StrategyTab; label: string }[] = [
 export const MIN_BOOK_LEVELS = 3;
 export const MAX_BOOK_LEVELS = 25;
 
+/** The strategies previous / next walks through: the table as the overview shows it. */
+function walkOrder() {
+  // The view the operator chose, not the overview's health filter, which is not on screen here.
+  return sortedStrategies(null, state.prefs.strategyView);
+}
+
 /** The strategy `step` places away in table order, for previous / next. */
 export function neighbour(id: string, step: number): string | null {
-  const list = sortedStrategies(null);
+  const list = walkOrder();
   if (!list.length) return null;
   const index = list.findIndex(s => s.strategy_id === id);
   return list[Math.min(list.length - 1, Math.max(0, index < 0 ? 0 : index + step))].strategy_id;
@@ -73,7 +80,7 @@ function Books({ strategy }: { strategy: Strategy }) {
     <div className={cx("ladder-grid books", focus && "books--focus")} style={{ ["--books-cols" as string]: Math.max(1, Math.min(4, traded.size * 2 + references)) }}>
       {instruments.length === 0 ? <EmptyState icon="book" title="This strategy reports no markets" /> : null}
       {instruments.map(instrument => (
-        <LadderCard key={instrument} instrument={instrument} levels={state.prefs.bookLevels} role={traded.has(instrument) ? "traded" : "reference"} />
+        <LadderCard key={instrument} instrument={instrument} strategyId={strategy.strategy_id} levels={state.prefs.bookLevels} role={traded.has(instrument) ? "traded" : "reference"} />
       ))}
     </div>
   );
@@ -97,9 +104,16 @@ function Books({ strategy }: { strategy: Strategy }) {
   );
 }
 
-function runStart(strategyId: string): number | null {
+/**
+ * When the run started, if known. The console knows it exactly only when it
+ * saw the new session start; otherwise the backend's history begins when the
+ * backend first saw the run, so the run is at least that old.
+ */
+function runStart(strategyId: string): { at: number; exact: boolean } | null {
+  const restarted = state.restarts.get(strategyId);
+  if (restarted != null) return { at: restarted, exact: true };
   const first = state.history.get(strategyId)?.points?.[0];
-  return first ? Number(first.timestamp_ns) / 1e6 : null;
+  return first ? { at: Number(first.timestamp_ns) / 1e6, exact: false } : null;
 }
 
 export function StrategyPage({ id }: { id: string }) {
@@ -119,7 +133,7 @@ export function StrategyPage({ id }: { id: string }) {
     );
   }
   const tab = state.prefs.strategyTab;
-  const tele = telemetry(strategy, now());
+  const tele = telemetry(strategy, dataNow());
   const start = runStart(id);
   const unread = state.unreadErrors.get(id) ?? 0;
   const tabs: TabItem<StrategyTab>[] = STRATEGY_TABS.map(item => ({
@@ -128,7 +142,7 @@ export function StrategyPage({ id }: { id: string }) {
   }));
   const prev = neighbour(id, -1);
   const next = neighbour(id, 1);
-  const order = sortedStrategies(null);
+  const order = walkOrder();
   const position = order.findIndex(s => s.strategy_id === id);
   const goPrev = () => prev && navigate({ page: "strategy", id: prev });
   const goNext = () => next && navigate({ page: "strategy", id: next });
@@ -159,9 +173,9 @@ export function StrategyPage({ id }: { id: string }) {
         subtitle={
           <>
             <TelemetryLabel strategy={strategy} />
-            <ModeTag mode={strategy.mode} />
+            <ModeState strategy={strategy} />
             <span>Status {tele.ageMs == null ? "never received" : f.age(tele.ageMs)}</span>
-            {start ? <span>Running for {f.duration(now() - start)}</span> : null}
+            {start ? <span title={start.exact ? undefined : "Counted from when the backend first saw this run"}>{start.exact ? "Running for" : "Up for at least"} {f.duration(now() - start.at)}</span> : null}
           </>
         }
         actions={
@@ -172,7 +186,7 @@ export function StrategyPage({ id }: { id: string }) {
                 <IconButton morph icon="chevronDown" label="Next strategy (J)" disabled={!next || next === id} onClick={goNext} />
               </>
             )}
-            <Button variant={design.quietControls ? "ghost" : "primary"} icon="sliders" onClick={() => setPref("strategyTab", "controls")}>Controls</Button>
+            <Button variant={design.quietControls ? "ghost" : "primary"} icon="sliders" onClick={() => openSection("controls")}>Controls</Button>
           </>
         }
       />
@@ -185,7 +199,7 @@ export function StrategyPage({ id }: { id: string }) {
           {design.stats === "card" || (design.stats === "rail" && (!design.rail || state.prefs.railCollapsed)) ? <StatsCard strategy={strategy} /> : null}
           <section className="strategy__sections" aria-label="Strategy sections">
             <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => setPref("strategyTab", value)} />
-            <div className="strategy__tab" role="tabpanel">
+            <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined}>
               {tab === "performance" ? <PerformanceTab strategyId={id} /> : null}
               {tab === "orders" ? <OrdersTab strategy={strategy} /> : null}
               {tab === "log" ? <LogTab strategyId={id} /> : null}
