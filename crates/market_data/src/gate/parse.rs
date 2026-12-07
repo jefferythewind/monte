@@ -267,6 +267,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                 size,
                 trade_id: trade.id.to_string(),
                 source_sequence: None,
+                extra: (),
             }]))
         }
         "futures.trades" => {
@@ -302,6 +303,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                     size,
                     trade_id: trade.id.to_string(),
                     source_sequence: None,
+                    extra: (),
                 });
             }
             Ok(ParsedMessage::Trades(parsed))

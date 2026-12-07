@@ -296,6 +296,11 @@ pub(crate) fn optional_long_value(value: Option<i64>) -> Value {
     optional_value(value.map(Value::Long))
 }
 
+/// A nullable `boolean`: `["null", "boolean"]`.
+pub(crate) fn optional_bool_value(value: Option<bool>) -> Value {
+    optional_value(value.map(Value::Boolean))
+}
+
 /// The recording schemas' side enums, whose symbols are `[Reserved0, Buy, Sell]`.
 pub(crate) fn side_avro_enum(side: Side) -> Value {
     match side {

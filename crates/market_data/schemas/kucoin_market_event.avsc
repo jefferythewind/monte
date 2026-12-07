@@ -139,7 +139,13 @@
             },
             { "name": "price", "type": "double" },
             { "name": "size", "type": "double" },
-            { "name": "tradeId", "type": "string" }
+            { "name": "tradeId", "type": "string" },
+            {
+              "name": "rpi",
+              "type": ["null", "boolean"],
+              "default": null,
+              "doc": "KuCoin `rpi` flag: the trade filled a Retail Price Improvement order. Futures trades send it; spot trades do not."
+            }
           ]
         }
       ],

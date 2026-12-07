@@ -10,7 +10,7 @@
 - **Perpetual sizes are contracts,** scaled to base units by the instrument's
   `instrument-metadata.json` multiplier (`unitSize`).
 - **Trades do not reliably lead the book on futures.** On spot, `trade` arrives
-  ~5 ms ahead of the 10 ms-aggregated `obu` delta (`0%` `book_M > trade_M`); on
+  ~5 ms ahead of the 10 ms-aggregated `obu` update (`0%` `book_M > trade_M`); on
   linear perpetuals, ~10% of trades arrive after an `obu` update with a newer
   matching-engine timestamp (`book_M > trade_M`) and ~45% print inside the
   non-RPI BBO touch. Local trade book-cleaning
@@ -85,6 +85,13 @@
   message in real time with explicit `"buy"` / `"sell"` aggressor side, price
   `p`, size `q` (base units on spot, contracts on futures), matching-engine
   time `M`, and trade ID `ti` (falling back to event sequence `E`).
+- **Retail Price Improvement (RPI) fills** are flagged by futures trades'
+  `rpi` field, which the recorder archives as the trade payload's `rpi`
+  (`null` on spot, which does not send it). The recorded `rpiFilter: 0` book
+  never shows the RPI orders these trades fill. On 30 seconds of live
+  `XBTUSDTM` and `ETHUSDTM` trades on 2026-12-07, 7 of 314 had `rpi: true`.
+  Replay does not read the flag yet: it replays every trade as an order-book
+  trade.
 - **Trades without a positive price and size** are dropped by the normalizer
   (`level_events::is_print`), so replay and the live stream agree.
 
@@ -114,7 +121,7 @@ The recorder also preserves KuCoin's outer publish timestamp (`P`) in
 / p99 3.76 ms on spot `trade`, p50 4.18 ms / p99 24.07 ms on futures `obu`, and
 p50 1.84 ms / p99 20.59 ms on futures `trade`.
 
-### Feed and transport benchmark
+### Venue stream and transport benchmark
 
 KuCoin offers both **UTA WebSocket V2** direct push endpoints (`obu` at
 `increment@10ms`, `depth=50`, `depth=1`) and **Classic WebSocket** endpoints
@@ -124,7 +131,7 @@ KuCoin offers both **UTA WebSocket V2** direct push endpoints (`obu` at
 `BTC-USDT` spot and `XBTUSDTM` perpetual streams for 20 seconds each on
 2026-12-07 from the same host:
 
-| Category | Feed / transport | Rate (msg/s) | Avg size (B/msg) | `rx - M` p50 / p90 / p99 (ms) | `P - M` p50 / p99 (ms) |
+| Category | Venue stream / transport | Rate (msg/s) | Avg size (B/msg) | `rx - M` p50 / p90 / p99 (ms) | `P - M` p50 / p99 (ms) |
 | --- | --- | ---: | ---: | --- | --- |
 | Spot | UTA `obu` (`increment@10ms`, 500 lvls) | 62.8 | 604 | 71.22 / 75.76 / 93.43 | 7.01 / 17.30 |
 | Spot | UTA `obu` (`depth=50`, 100 ms) | 9.6 | 2566 | 69.60 / 77.99 / 102.27 | 4.09 / 37.00 |
@@ -139,7 +146,7 @@ KuCoin offers both **UTA WebSocket V2** direct push endpoints (`obu` at
 | Perp | Classic `/contractMarket/level2` (unbatched) | 1984.9 | 184 | 69.23 / 76.33 / 269.29 | — |
 | Perp | Classic `/contractMarket/level2Depth50` (100 ms) | 9.6 | 983 | 71.43 / 72.23 / 74.10 | — |
 
-**Chosen feed:** UTA WebSocket V2 `obu` (`increment@10ms`, 500 levels) plus
+**Chosen venue stream:** UTA WebSocket V2 `obu` (`increment@10ms`, 500 levels) plus
 `trade`.
 
 - Compared with 100 ms `depth=50` snapshots (UTA or Classic), `increment@10ms`

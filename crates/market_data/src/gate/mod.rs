@@ -49,6 +49,7 @@ impl SequencedObuVenue for GateVenue {
     const DEFAULT_HEARTBEAT_PERIOD: Duration = Duration::from_secs(20);
     const FIRST_SEQ_LABEL: &'static str = "U";
     const LAST_SEQ_LABEL: &'static str = "u";
+    type TradeExtra = ();
 
     fn load_config() -> Pin<Box<dyn Future<Output = Result<ObuConfig>> + Send>> {
         Box::pin(config::load_config())

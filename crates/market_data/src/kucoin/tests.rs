@@ -293,6 +293,35 @@ async fn records_spot_and_perp_binary_frames_and_replays_with_scaling() {
         ]
     );
 
+    // The perp trade archives KuCoin's `rpi` flag in its payload.
+    let perp_files = find_avro_files(&data_dir.join("perp"));
+    assert_eq!(perp_files.len(), 1);
+    let perp_trade_rpi: Vec<Value> = Reader::new(File::open(&perp_files[0]).unwrap())
+        .unwrap()
+        .map(|row| row.unwrap())
+        .filter_map(|row| {
+            let Value::Record(fields) = row else {
+                panic!("expected Avro record");
+            };
+            let (_, Value::Union(_, payload)) =
+                fields.into_iter().find(|(name, _)| name == "payload")?
+            else {
+                panic!("expected payload union");
+            };
+            let Value::Record(payload) = *payload else {
+                panic!("expected payload record");
+            };
+            payload
+                .into_iter()
+                .find(|(name, _)| name == "rpi")
+                .map(|(_, value)| value)
+        })
+        .collect();
+    assert_eq!(
+        perp_trade_rpi,
+        vec![Value::Union(1, Box::new(Value::Boolean(false)))]
+    );
+
     // Replay Spot and Perp through HistoricalMarketDataReader
     let reader = HistoricalMarketDataReader::new(Some(root.clone())).unwrap();
     let end_ns = now_timestamp_ns().unwrap() + 1_000_000_000;

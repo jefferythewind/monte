@@ -1,7 +1,8 @@
-//! Shared sequenced-OBU category recorder for venues whose public feeds pair
-//! a sequenced order-book channel (snapshot + incremental diffs with
-//! first/last sequence bounds) with a public trades channel on separate spot
-//! and linear-perpetual WebSocket connections (currently Gate and KuCoin).
+//! Shared sequenced-OBU category recorder for venues whose public venue
+//! streams pair a sequenced order-book channel (snapshot + incremental diffs
+//! with first/last sequence bounds) with a public trades channel on separate
+//! spot and linear-perpetual WebSocket connections (currently Gate and
+//! KuCoin).
 //!
 //! Each venue implements [`SequencedObuVenue`] to supply its config loader,
 //! wire parser, subscribe/resubscribe frames, and heartbeat ping frame. This
@@ -12,7 +13,7 @@
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::instrument_metadata::InstrumentMetadataCatalog;
-use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload};
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload, TradeExtra};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
 };
@@ -177,7 +178,7 @@ pub(crate) fn check_contract_multipliers(
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum ParsedMessage {
+pub(crate) enum ParsedMessage<E = ()> {
     /// Optional welcome handshake carrying a venue-recommended ping interval in ms.
     Welcome { ping_interval_ms: Option<u64> },
     /// Subscription acknowledgement, pong, or other control frame with no market data.
@@ -187,7 +188,7 @@ pub(crate) enum ParsedMessage {
     /// An OBU book snapshot (`full == true`) or incremental diff (`full == false`).
     Obu(ObuUpdate),
     /// One or more public trades.
-    Trades(Vec<ParsedTrade>),
+    Trades(Vec<ParsedTrade<E>>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -224,7 +225,7 @@ impl ObuUpdate {
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) struct ParsedTrade {
+pub(crate) struct ParsedTrade<E = ()> {
     pub(crate) pair: String,
     pub(crate) side: Side,
     pub(crate) price: f64,
@@ -233,6 +234,8 @@ pub(crate) struct ParsedTrade {
     pub(crate) source_sequence: Option<i64>,
     pub(crate) timestamp_ns: i64,
     pub(crate) event_timestamp_ns: Option<i64>,
+    /// The venue's own trade fields, archived after `tradeId`.
+    pub(crate) extra: E,
 }
 
 pub(crate) trait SequencedObuVenue: Send + Sync + 'static {
@@ -245,9 +248,12 @@ pub(crate) trait SequencedObuVenue: Send + Sync + 'static {
     const DEFAULT_HEARTBEAT_PERIOD: Duration;
     const FIRST_SEQ_LABEL: &'static str;
     const LAST_SEQ_LABEL: &'static str;
+    /// The venue's own trade fields; its schema's `TradePayload` must list
+    /// exactly the fields this writes.
+    type TradeExtra: TradeExtra + Send + Sync + 'static;
 
     fn load_config() -> Pin<Box<dyn Future<Output = Result<ObuConfig>> + Send>>;
-    fn parse_message(text: &str) -> Result<ParsedMessage>;
+    fn parse_message(text: &str) -> Result<ParsedMessage<Self::TradeExtra>>;
     fn subscribe_messages(
         category: &str,
         obu_depth: &str,
@@ -681,7 +687,7 @@ impl<V: SequencedObuVenue> CategoryApp<V> {
 
     fn handle_trades(
         &mut self,
-        trades: Vec<ParsedTrade>,
+        trades: Vec<ParsedTrade<V::TradeExtra>>,
         received_timestamp_ns: i64,
     ) -> Result<()> {
         for trade in trades {
@@ -696,12 +702,12 @@ impl<V: SequencedObuVenue> CategoryApp<V> {
                 trade.event_timestamp_ns,
                 received_timestamp_ns,
                 trade.source_sequence,
-                ObuPayload::Trade {
+                LevelPayload::Trade {
                     side: trade.side,
                     price: trade.price,
                     size: trade.size,
                     trade_id: trade.trade_id,
-                    extra: (),
+                    extra: trade.extra,
                 },
             )?;
         }
@@ -818,13 +824,13 @@ impl MarketRuntime {
         })
     }
 
-    fn append_event(
+    fn append_event<E: TradeExtra + Send + Sync + 'static>(
         &mut self,
         timestamp_ns: i64,
         event_timestamp_ns: Option<i64>,
         received_timestamp_ns: i64,
         source_sequence: Option<i64>,
-        payload: ObuPayload,
+        payload: LevelPayload<E>,
     ) -> Result<()> {
         let updates = payload.live_updates(ArchivedTradeSide::Aggressor);
         let sequence_number = self.live.add(

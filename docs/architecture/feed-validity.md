@@ -104,7 +104,7 @@ Seeding is not a latch:
   book, not that the book is empty. It leaves the feed unseeded until the next
   snapshot with levels.
 - The Binance diff-depth, Gate OBU, and KuCoin OBU recorders send one when a
-  diff goes missing, and drop book deltas for that market until a fresh snapshot
+  diff goes missing, and drop level updates for that market until a fresh snapshot
   restores the book, so the feed is invalid while the book is unknown.
 - The Kraken recorder sends no such marker. When a book message fails its
   checksum it publishes that pair's trades alone until the snapshot its

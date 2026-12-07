@@ -1,8 +1,10 @@
 //! Wire parser for KuCoin UTA WebSocket V2 public channels (`obu` and `trade`).
 
-use crate::level_events::Level;
+use crate::level_events::{Level, TradeExtra};
+use crate::recorder_common::optional_bool_value;
 use crate::sequenced_obu::{ObuUpdate, ParsedMessage, ParsedTrade};
 use anyhow::{Context, Result, anyhow, bail};
+use apache_avro::types::Value;
 use monte_core::Side;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
@@ -80,9 +82,26 @@ struct TradeData {
     event_seq: Option<i64>,
     #[serde(rename = "M")]
     match_ns: i64,
+    #[serde(default)]
+    rpi: Option<bool>,
 }
 
-pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage> {
+/// KuCoin's trade fields beyond side, price, size and trade id.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct KucoinTradeExtra {
+    /// Whether the trade filled a Retail Price Improvement order, which the
+    /// recorded `rpiFilter: 0` book never shows. Futures trades send it; spot
+    /// trades do not.
+    pub(crate) rpi: Option<bool>,
+}
+
+impl TradeExtra for KucoinTradeExtra {
+    fn avro_fields(self) -> Vec<(String, Value)> {
+        vec![("rpi".to_string(), optional_bool_value(self.rpi))]
+    }
+}
+
+pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>> {
     let env: Envelope = serde_json::from_str(raw).context("invalid KuCoin websocket JSON")?;
 
     if env.message.as_deref() == Some("welcome") {
@@ -161,6 +180,7 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage> {
             source_sequence: trade.event_seq,
             timestamp_ns: normalize_ns(trade.match_ns),
             event_timestamp_ns: env.publish_ns.map(normalize_ns),
+            extra: KucoinTradeExtra { rpi: trade.rpi },
         }]));
     }
 
@@ -355,6 +375,7 @@ mod tests {
         assert_eq!(trade.source_sequence, Some(25713189193138176));
         assert_eq!(trade.timestamp_ns, 1_796_658_166_953_000_000);
         assert_eq!(trade.event_timestamp_ns, Some(1_796_658_166_955_291_621));
+        assert_eq!(trade.extra, KucoinTradeExtra { rpi: None });
 
         let fut_trade = r#"{
             "T": "trade.FUTURES",
@@ -381,5 +402,33 @@ mod tests {
         assert_eq!(trade.size, 7.0);
         assert_eq!(trade.trade_id, "1960544761735");
         assert_eq!(trade.source_sequence, Some(1960544761735));
+        assert_eq!(trade.extra, KucoinTradeExtra { rpi: Some(false) });
+
+        // A live XBTUSDTM trade that filled a Retail Price Improvement order.
+        let rpi_trade = r#"{
+            "T": "trade.FUTURES",
+            "P": 1796669026185449771,
+            "d": {
+                "p": "47876.6",
+                "q": "145",
+                "s": "XBTUSDTM",
+                "S": "buy",
+                "E": 1960580990649,
+                "ti": "1960580990649",
+                "rpi": true,
+                "M": 1796669026175000000
+            }
+        }"#;
+        let ParsedMessage::Trades(trades) = parse_message(rpi_trade).unwrap() else {
+            panic!("expected trade");
+        };
+        assert_eq!(trades[0].extra, KucoinTradeExtra { rpi: Some(true) });
+        assert_eq!(
+            trades[0].extra.clone().avro_fields(),
+            vec![(
+                "rpi".to_string(),
+                Value::Union(1, Box::new(Value::Boolean(true)))
+            )]
+        );
     }
 }

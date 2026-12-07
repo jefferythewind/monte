@@ -4,7 +4,7 @@
 //! Each category (`spot` or `perp`) runs on its own WebSocket connection
 //! (`wss://x-push-spot.kucoin.com` for spot, `wss://x-push-futures.kucoin.com`
 //! for futures), subscribing to `obu` (`depth: "increment@10ms"`, 500-level
-//! in-band snapshot + 10 ms incremental deltas) and `trade`.
+//! in-band snapshot + 10 ms incremental level updates) and `trade`.
 //!
 //! A local order book per market verifies OBU `O`/`C` sequence continuity,
 //! resubscribes on a gap to trigger a fresh `snapshot`, and writes a periodic
@@ -50,12 +50,13 @@ impl SequencedObuVenue for KucoinVenue {
     const DEFAULT_HEARTBEAT_PERIOD: Duration = Duration::from_secs(18);
     const FIRST_SEQ_LABEL: &'static str = "O";
     const LAST_SEQ_LABEL: &'static str = "C";
+    type TradeExtra = parse::KucoinTradeExtra;
 
     fn load_config() -> Pin<Box<dyn Future<Output = Result<ObuConfig>> + Send>> {
         Box::pin(config::load_config())
     }
 
-    fn parse_message(text: &str) -> Result<ParsedMessage> {
+    fn parse_message(text: &str) -> Result<ParsedMessage<parse::KucoinTradeExtra>> {
         parse::parse_message(text)
     }
 
