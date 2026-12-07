@@ -395,6 +395,17 @@ impl CategoryApp {
     /// Route on a few fields read without building the message, then
     /// decode the message straight from its text.
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
+        // Fast path: Bybit data frames lead with `{"topic":"orderbook.` or
+        // `{"topic":"publicTrade.`. Going straight to the typed decoder avoids
+        // scanning the entire JSON payload twice.
+        if let Some(rest) = text.strip_prefix(r#"{"topic":""#) {
+            if rest.starts_with("orderbook.") {
+                return self.handle_orderbook(text, received_timestamp_ns);
+            }
+            if rest.starts_with("publicTrade.") {
+                return self.handle_trades(text, received_timestamp_ns);
+            }
+        }
         let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad Bybit message {text}"))?;
         if route.success.and_then(raw_bool) == Some(false) {
