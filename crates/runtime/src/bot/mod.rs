@@ -4549,6 +4549,155 @@ mod tests {
         assert!(venue.inner.client().cancels.is_empty());
     }
 
+    /// A GTC limit order that partially takes liquidity on arrival and rests
+    /// the remainder emits `Accepted` followed by taker fills in its receipt.
+    /// A passive maker fill for the resting remainder that arrived before the
+    /// receipt must be released after those taker fills — keeping its
+    /// `left_book` flag — so `OrderManager` applies all fills in chronological
+    /// order without rejecting the taker fills as an invalid transition.
+    #[test]
+    fn kuru_live_safety_venue_releases_held_fills_after_receipt_taker_fills() {
+        let mut manager = monte_execution::OrderManager::new("test-strategy");
+        let requests = manager
+            .apply_intents(
+                [
+                    monte_actors::OrderIntent::SubmitLimit {
+                        actor_id: "Quoter:q".into(),
+                        instrument: "KURU2.TEST".into(),
+                        side: monte_core::Side::Buy,
+                        price: 1829.85,
+                        quantity: 0.010,
+                        post_only: false,
+                    },
+                    monte_actors::OrderIntent::SubmitLimit {
+                        actor_id: "Quoter:q".into(),
+                        instrument: "KURU2.TEST".into(),
+                        side: monte_core::Side::Buy,
+                        price: 1829.85,
+                        quantity: 0.010_001,
+                        post_only: false,
+                    },
+                ],
+                10,
+            )
+            .unwrap();
+        let id1 = requests[0].internal_order_id().as_str().to_owned();
+        let id2 = requests[1].internal_order_id().as_str().to_owned();
+
+        let inner = KuruExecutionVenue::new(
+            RecordingKuruClient::default(),
+            KuruMarket::new("KURU2.TEST", "0xmarket"),
+        );
+        let mut venue = KuruLiveSafetyVenue::new(inner);
+        let taker_fill =
+            |internal_order_id: &str, fill_id: &str, quantity: f64| KuruOrderEvent::Filled {
+                timestamp: 20,
+                internal_order_id: internal_order_id.into(),
+                fill_id: fill_id.to_owned(),
+                side: monte_core::Side::Buy,
+                price: 1829.85,
+                quantity,
+                fee_quote: 0.01,
+                transaction_hash: Some("0xplace".to_owned()),
+                left_book: false,
+            };
+        venue.hold_fills(
+            vec![held_fill("10", 15, true), held_fill("11", 16, true)],
+            16,
+        );
+        venue.inner.client_mut().gone.clear();
+        venue.inner.client_mut().events.extend([
+            accepted(&id1, "10"),
+            taker_fill(&id1, "kuru2:taker-1", 0.002),
+            taker_fill(&id1, "kuru2:taker-2", 0.002),
+            accepted(&id2, "11"),
+            taker_fill(&id2, "kuru2:taker-3", 0.004),
+        ]);
+
+        let events = venue.poll();
+
+        assert_eq!(events.len(), 7);
+        assert!(matches!(
+            &events[0],
+            OrderEvent::Accepted { internal_order_id, venue_order_id, .. }
+                if internal_order_id.as_str() == id1 && venue_order_id.as_str() == "10"
+        ));
+        assert!(matches!(
+            &events[1],
+            OrderEvent::Filled { internal_order_id, fill_id, liquidity, left_book, .. }
+                if internal_order_id.as_str() == id1
+                    && fill_id == "kuru2:taker-1"
+                    && *liquidity == FillLiquidity::Aggressive
+                    && !*left_book
+        ));
+        assert!(matches!(
+            &events[2],
+            OrderEvent::Filled { internal_order_id, fill_id, liquidity, left_book, .. }
+                if internal_order_id.as_str() == id1
+                    && fill_id == "kuru2:taker-2"
+                    && *liquidity == FillLiquidity::Aggressive
+                    && !*left_book
+        ));
+        assert!(matches!(
+            &events[3],
+            OrderEvent::Filled { internal_order_id, fill_id, liquidity, left_book, .. }
+                if internal_order_id.as_str() == id1
+                    && fill_id == "kuru2:10"
+                    && *liquidity == FillLiquidity::Passive
+                    && *left_book
+        ));
+        assert!(matches!(
+            &events[4],
+            OrderEvent::Accepted { internal_order_id, venue_order_id, .. }
+                if internal_order_id.as_str() == id2 && venue_order_id.as_str() == "11"
+        ));
+        assert!(matches!(
+            &events[5],
+            OrderEvent::Filled { internal_order_id, fill_id, liquidity, left_book, .. }
+                if internal_order_id.as_str() == id2
+                    && fill_id == "kuru2:taker-3"
+                    && *liquidity == FillLiquidity::Aggressive
+                    && !*left_book
+        ));
+        assert!(matches!(
+            &events[6],
+            OrderEvent::Filled { internal_order_id, fill_id, liquidity, left_book, .. }
+                if internal_order_id.as_str() == id2
+                    && fill_id == "kuru2:11"
+                    && *liquidity == FillLiquidity::Passive
+                    && *left_book
+        ));
+        assert_eq!(
+            venue.inner.client().gone,
+            vec![VenueOrderId::from("10"), VenueOrderId::from("11")]
+        );
+        assert!(
+            !venue
+                .live_venue_order_ids
+                .contains(&VenueOrderId::from("10"))
+        );
+        assert!(
+            !venue
+                .live_venue_order_ids
+                .contains(&VenueOrderId::from("11"))
+        );
+
+        // Feeding the polled events into OrderManager applies all taker and
+        // maker fills cleanly, and `left_book: true` on the trailing passive
+        // fill still closes an order with a sub-lot dust remainder.
+        for event in events {
+            manager.apply_order_event(event).unwrap();
+        }
+        for id in [&id1, &id2] {
+            let order = manager
+                .live_order(&InternalOrderId::from(id.as_str()))
+                .unwrap();
+            assert_eq!(order.status, monte_execution::OrderStatus::Filled);
+            assert!((order.filled_quantity - 0.010).abs() < 1e-12);
+            assert_eq!(order.remaining_quantity, 0.0);
+        }
+    }
+
     #[test]
     fn batch_rollbacks_do_not_count_or_reset_standalone_cancel_failures() {
         let mut policy = CancelRejectPolicy::default();

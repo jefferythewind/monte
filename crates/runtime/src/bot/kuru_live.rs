@@ -190,44 +190,64 @@ impl<C> KuruLiveSafetyVenue<C> {
         self.held_fills.extend(fills);
     }
 
-    /// Follow each acceptance in `events` with the fills held for its order.
-    /// Returns the orders those fills emptied: market data reported their
-    /// removal before the receipt rested them, so they are gone again.
+    /// Follow each acceptance — after any taker fills for that order
+    /// immediately following it in the same receipt — with the fills held for
+    /// its order. Returns the orders those fills emptied: market data reported
+    /// their removal before the receipt rested them, so they are gone again.
     fn release_held_fills(&mut self, events: Vec<TimedOrderEvent>) -> Vec<VenueOrderId> {
         let mut gone = Vec::new();
+        let mut pending_release: Option<(InternalOrderId, VenueOrderId)> = None;
         for timed_event in events {
-            let accepted = match &timed_event.event {
-                OrderEvent::Accepted {
-                    internal_order_id,
-                    venue_order_id,
-                    ..
-                } if !self.held_fills.is_empty() => {
-                    Some((internal_order_id.clone(), venue_order_id.clone()))
-                }
-                _ => None,
-            };
-            self.pending_events.push_back(timed_event);
-            let Some((internal_order_id, venue_order_id)) = accepted else {
-                continue;
-            };
-            let (released, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_fills)
-                .into_iter()
-                .partition(|fill| fill.venue_order_id == venue_order_id);
-            self.held_fills = held;
-            for fill in released {
-                eprintln!(
-                    "KURU2 applying fill {} of {internal_order_id}, reported before its acceptance",
-                    fill.fill_id
-                );
-                if fill.left_book {
-                    gone.push(venue_order_id.clone());
-                }
-                self.pending_events.push_back(TimedOrderEvent::untimed(
-                    fill.filled(internal_order_id.clone()),
-                ));
+            let is_same_order_fill = pending_release.as_ref().is_some_and(|(id, _)| {
+                matches!(
+                    &timed_event.event,
+                    OrderEvent::Filled { internal_order_id, .. } if internal_order_id == id
+                )
+            });
+            if !is_same_order_fill
+                && let Some((internal_order_id, venue_order_id)) = pending_release.take()
+            {
+                self.flush_held_fills(internal_order_id, venue_order_id, &mut gone);
             }
+            if let OrderEvent::Accepted {
+                internal_order_id,
+                venue_order_id,
+                ..
+            } = &timed_event.event
+                && !self.held_fills.is_empty()
+            {
+                pending_release = Some((internal_order_id.clone(), venue_order_id.clone()));
+            }
+            self.pending_events.push_back(timed_event);
+        }
+        if let Some((internal_order_id, venue_order_id)) = pending_release.take() {
+            self.flush_held_fills(internal_order_id, venue_order_id, &mut gone);
         }
         gone
+    }
+
+    fn flush_held_fills(
+        &mut self,
+        internal_order_id: InternalOrderId,
+        venue_order_id: VenueOrderId,
+        gone: &mut Vec<VenueOrderId>,
+    ) {
+        let (released, held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held_fills)
+            .into_iter()
+            .partition(|fill| fill.venue_order_id == venue_order_id);
+        self.held_fills = held;
+        for fill in released {
+            eprintln!(
+                "KURU2 applying fill {} of {internal_order_id}, reported before its acceptance",
+                fill.fill_id
+            );
+            if fill.left_book {
+                gone.push(venue_order_id.clone());
+            }
+            self.pending_events.push_back(TimedOrderEvent::untimed(
+                fill.filled(internal_order_id.clone()),
+            ));
+        }
     }
 
     pub(super) fn apply_market_data_packet(&mut self, packet: &MarketDataPacket)
