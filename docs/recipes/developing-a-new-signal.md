@@ -39,23 +39,20 @@ including the bugs we caught and the ideas we dropped along the way.
 
 ## 1. Look at Examples: What Happens Before a Move?
 
-We start by looking at how prices move across venues and what our existing
-valuation Signals already see.
+We start by looking at what our current valuation models already predict and
+the residual they still miss.
 
-A valuation model predicts where fair value will be a few seconds from now
-relative to the current midpoint: `fair_value(t) - Midpoint(t)`. Because deep
-exchanges like Binance and Bybit perpetuals usually move first and slower
-venues follow milliseconds to seconds later, two existing Signal families
-already explain a large share of 1–5 second returns:
+Some of an instrument's short-term price action is driven by moves on other
+instruments (`lead_mids`), and some is driven internally by activity on its
+own book (`own_imb`, using `Microprice`). Even with both in the model, a
+large residual remains unexplained. We wanted to see how much of that
+residual we could predict with a new Signal that measures passive book
+additions and cancellations.
 
-1. **Leader midpoints (`lead_mids`):** when a leading exchange's midpoint
-   jumps +4 bps relative to a slower venue, the slower venue usually catches
-   up.
-2. **Own-book `Microprice` imbalance (`own_imb`):** heavy bids against thin
-   asks make an upward tick more likely.
-
-A new Signal earns its place in a valuation when it predicts the residual that
-`own_imb` and `lead_mids` miss.
+Measuring a price change while it is happening is straightforward. Predicting
+a *future* price change over the next 1–10 seconds is hard, so a Signal that
+adds real forward predictive power on top of our existing baseline is
+genuinely useful.
 
 ### A 200 ms Book Trace
 
