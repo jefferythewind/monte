@@ -12,30 +12,93 @@ real multi-venue recordings.
 
 ## Contents
 
-- [1. Start With an Empirical Question](#1-start-with-an-empirical-question)
+- [1. Start With a Hypothesis (How Signal Ideas Actually Happen)](#1-start-with-a-hypothesis-how-signal-ideas-actually-happen)
 - [2. Design Around the Packet Lifecycle](#2-design-around-the-packet-lifecycle)
 - [3. Isolate Passive Flow Across Every Venue Archetype](#3-isolate-passive-flow-across-every-venue-archetype)
 - [4. Build a Minimal v1 and Compose It in Python](#4-build-a-minimal-v1-and-compose-it-in-python)
-- [5. Iterate on Real Data, Not Synthetic Fixtures](#5-iterate-on-real-data-not-synthetic-fixtures)
+- [5. The Research Loop on Real Data](#5-the-research-loop-on-real-data)
 - [6. Pin Behavior With Unit Tests and a Sampling Fixture](#6-pin-behavior-with-unit-tests-and-a-sampling-fixture)
 - [Checklist for Your Next Signal](#checklist-for-your-next-signal)
 
 ---
 
-## 1. Start With an Empirical Question
+## 1. Start With a Hypothesis (How Signal Ideas Actually Happen)
 
-Before writing Rust, be specific about the market microstructure pattern you
-want to measure and why existing Signals do not already capture it.
+If you are coming from software engineering rather than quant research, the
+hardest part of signal research is not writing the Rust or Python — it is
+knowing **where good signal ideas come from** and **how to tell whether an idea
+is actually working**.
 
-Across liquid order-book markets on centralized exchanges, non-trade passive
-order-book changes near the touch often explain far more short-horizon price
-variance than aggressive trade flow alone. Static book Signals (`Microprice`,
-`PriceForNotional`) capture the *level* of imbalance at an instant, and
-`TradePacketAccumulatorImpulse` captures *aggressive* flow, but nothing in the
-library measured the **signed passive flow** of limit-order additions,
-cancellations, and BBO repricing.
+### What a Signal's Job Is
 
-Two traps to avoid right at the start:
+A valuation model predicts **where fair value will be a few seconds from now
+relative to the current midpoint**: `fair_value(t) - Midpoint(t)`. If the model
+predicts price is about to rise by 3 bps, the quoter shifts its quotes up so it
+does not get picked off on its ask and can capture edge on its bid.
+
+In fragmented crypto markets, prices do not move simultaneously everywhere.
+Deep, high-throughput venues (like Binance and Bybit perpetuals) tend to
+discover price first; slower CEXs and on-chain books follow milliseconds to
+seconds later. Because of that, a simple baseline valuation using just two
+existing families of Signals already explains a huge fraction of 1–5 second
+returns:
+
+1. **Leader midpoints (`lead_mids`):** if Binance's midpoint just jumped +4 bps
+   relative to Coinbase's midpoint, Coinbase is very likely to follow.
+2. **Own-book `Microprice` imbalance (`own_imb`):** `Microprice` weights the
+   best bid and best ask by the opposite side's resting size — when bids are
+   heavy and asks are thin, the next tick is more likely to be up than down.
+
+That immediately defines the bar for any new Signal: **correlating with future
+returns on its own is not enough.** Your Signal only earns a place in a
+valuation model if it predicts the **residual** that `own_imb` and `lead_mids`
+miss.
+
+### The First-Principles Lens: Who Is Acting, and What Is the Baseline Blind To?
+
+Good signals rarely come from randomly mutating formulas or throwing hundreds
+of features at a black-box ML model. They come from asking three concrete
+questions about **market participants and information flow**:
+
+1. **Who has information, and what action do they take first?**
+   Think about the sequence of events when the true value of an asset moves up
+   by 2 bps:
+   - *T = 0 ms:* Fast market makers on a leading exchange detect the move (from
+     another venue, an index, or a correlated asset). Their resting asks are
+     now mispriced — if they do not cancel immediately, an informed taker will
+     snipe them for a guaranteed loss (*adverse selection*). So their very
+     first action is to **smash cancel on the ask** and **join or step up on
+     the bid**.
+   - *T = 5–50 ms:* Aggressive takers sweep whatever stale ask liquidity is
+     still left (`TradePacketAccumulatorImpulse`), and the leader's best ask
+     finally ticks up (`lead_mids` moves).
+   - *T = 50–1000 ms:* Slower venues and on-chain books reprice to catch up.
+
+2. **What is our current baseline blind to?**
+   Look at the existing Signals at *T = 0–50 ms*:
+   - `lead_mids` only changes *after* an entire price level breaks.
+   - `Microprice` sees the *static snapshot* of the book, not *how it got
+     there* — a thin ask looks identical whether it has been thin for ten
+     seconds, got eaten by a trade, or just had five market makers yank their
+     quotes in unison.
+   - `TradePacketAccumulatorImpulse` sees only *aggressive* fills, missing all
+     non-trade book activity.
+
+3. **Can we measure the missing action cleanly?**
+   Nothing in the library measured **signed passive flow** — the stream of
+   limit-order additions and cancellations near the touch, with aggressive
+   trades stripped out. Across liquid order-book markets on centralized
+   exchanges, those non-trade book updates happen far more frequently than
+   trades and often precede midpoint moves. That is our hypothesis for
+   `PassiveOFIImpulse`.
+
+Notice how every later refinement in Section 5 (`add` vs. `cancel`, `queue` vs.
+`reprice`, sub-second decay, top-`N` levels, square-root compression) came from
+applying this exact same lens again — asking *what part of our new signal is
+still noisy, what part is redundant with the baseline, and what participant
+behavior explains the gap*.
+
+### Two Traps to Avoid Before Writing Any Code
 
 1. **Contemporaneous R² is not predictive R².** Explaining 50% of the return
    over the *same* 10-second window as the flow only proves the flow moves
@@ -213,36 +276,66 @@ for the next interval.
 
 ---
 
-## 5. Iterate on Real Data, Not Synthetic Fixtures
+## 5. The Research Loop on Real Data
 
-With v1 compiling in release mode (`ALGO_MM_CARGO_PROFILE=release`), we ran
-the research loop on 48 hours of real multi-venue MON recordings
-(`2026-12-05` and `2026-12-06`, `n = 169,168` aligned 1-second rows) on a
-research host, following
-[Signal Research Best Practices](../core-workflow/signal-research-best-practices.md):
-strictly training on Day 1 (`2026-12-05`, `83,376` rows) and evaluating out
-of sample on Day 2 (`2026-12-06`, `85,792` rows).
+With v1 compiling in release mode (`ALGO_MM_CARGO_PROFILE=release`), we moved
+to a research host with real multi-venue recordings, following
+[Signal Research Best Practices](../core-workflow/signal-research-best-practices.md).
 
-Four concrete lessons emerged directly from inspecting the regression outputs
-and diagnostics:
+Before looking at the numbers, it helps to understand **how a signal researcher
+actually evaluates an experiment** — because the instincts that work in
+general ML often mislead you in short-horizon trading.
 
-### Lesson 1: Naive depth normalization explodes out-of-sample
+### 5.1 How to Run a Clean Experiment (and Read the Numbers)
 
-In v1, `unit="normalized"` divided `ΔOFI_notional` by `prev_depth_notional`.
-Whenever resting depth momentarily thinned to a few dollars right before a
-large quote arrived, `ΔOFI / prev_depth` spiked to `10,000+` and destroyed OOS
-OLS MSE. Conversely, when a narrow band was momentarily empty
-(`prev_depth == 0`) and new liquidity stepped in, it emitted `0.0`.
+**1. Start with linear regression (OLS / Ridge), not neural nets or GBDTs.**
+In signal research, your goal is to *understand and engineer the feature*, not
+hide a weak feature behind a nonlinear model. A simple linear model exposes
+bugs immediately: wrong signs, extreme outliers, and collinearity with existing
+features jump straight out of the coefficients and t-stats. (Production
+valuations in `algo-trading` are linear combinations anyway, so if a feature
+does not help linearly, it cannot ship without extra transformation.)
 
-**Fix:** normalize by `max(prev_depth_notional, new_depth_notional)`. Every
-book transition is now strictly bounded in `[-1, 1]`, handles empty-to-filled
-bands cleanly, and needs no ad-hoc clipping.
+**2. Calibrate your sense of scale for short-horizon R².**
+If you are used to ML benchmarks where 0.90+ accuracy is normal, a 1-second
+crypto return table can look shocking at first:
+- Most of a 1-second return is unpredictable future news and random order
+  arrivals. On a leading venue, even a strong standalone signal often has only
+  **0.5%–3% OOS R²** on its own.
+- On top of a strong baseline (`own_imb + lead_mids`), an **incremental OOS
+  ΔR² of +0.5% to +3.0%** across hundreds of thousands of rows is a *major*
+  discovery; `+0.02%` is noise.
+- **Negative OOS R²** means your model's predictions are *worse than predicting
+  zero* — almost always a sign of either severe overfitting or unclipped
+  outliers blowing up squared error.
 
-### Lesson 2: Verify the contemporaneous phenomenon first
+**3. Inspect five diagnostics on every run — never just one R² number:**
+- *Feature distribution* (`min`, `max`, `p99`, `p99.9`, `% zeros`): are a
+  handful of extreme rows going to hijack squared-error loss?
+- *Train vs. OOS gap:* if train R² is 8% and OOS R² is -2%, something is
+  memorizing noise or blowing up on tails.
+- *Coefficient signs and t-stats:* a t-stat is roughly the signal-to-noise
+  ratio of a learned weight (`beta / std_err`). Does the sign agree with your
+  economic story?
+- *Incremental ΔR² over the real baseline:* how much does adding the Signal
+  improve `own_imb + lead_mids`?
+- *Stability across days and assets:* does the same idea work on both
+  tight-spread majors and wider-spread alts?
 
-Over 48 hours (`2026-12-05` and `2026-12-06`, `N = 17,218` non-overlapping
-10-second windows per venue), `PassiveOFIImpulse` reproduced and exceeded the
-motivating contemporaneous R² across every CEX venue:
+With that toolkit in hand, here is how each step of the `PassiveOFIImpulse`
+research loop actually unfolded.
+
+### 5.2 Economic Unit Test: Verify the Contemporaneous Mechanism First
+
+Before tuning forward horizons or decay half-lives, run a fast **economic unit
+test**: does your Signal move *contemporaneously* with price? If passive OFI
+does not even explain price changes over the *same* 10-second window, either
+the Rust implementation has a bug or the mechanism is not real — there is no
+point spending hours optimizing forward predictions.
+
+Over 48 hours of MON recordings (`2026-12-05` and `2026-12-06`, `N = 17,218`
+non-overlapping 10-second windows per venue), `PassiveOFIImpulse` easily passed
+this sanity check across every CEX venue:
 
 | Venue | Trade Flow R² | `PassiveOFI(band=15, notional)` | `PassiveOFI(band=15, normalized)` | `PassiveOFI(band=0, normalized)` | `Trade + b15_norm` |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -252,30 +345,78 @@ motivating contemporaneous R² across every CEX venue:
 | `COINBASE.MONUSD` | 3.4% | 12.4% | **19.2%** | 12.0% | **23.6%** |
 | `OKX.MONUSDT` | 2.8% | 41.8% | **51.6%** | 30.1% | **52.9%** |
 
-### Lesson 3: Choose the right regression target
+This confirms the phenomenon is real and 2.5×–15× stronger than aggressive
+trade flow alone — *not* yet that it predicts future prices.
 
-In our first forward-looking pass, we regressed against
-`Microprice(t + h) - Microprice(t)`. Both static microprice imbalance and BBO
-OFI showed massive negative t-stats (`t = -18` to `-46`): a passive bid add
-immediately pushes `Microprice(t)` up toward the ask, so if the midpoint does
+### 5.3 Debugging Like a Researcher: Two Bugs Caught by Diagnostics
+
+Next, we ran a forward-looking regression on 48 hours of aligned 1-second rows
+(`n = 169,168`), strictly training on Day 1 (`83,376` rows) and evaluating out
+of sample on Day 2 (`85,792` rows). Two immediate failures showed up, and both
+were diagnosed directly from the 5-item checklist above:
+
+**1. An inverted t-stat means "check your target," not "flip the sign."**
+To fit a valuation offset `fair_value(t) - Midpoint(t)`, we use the future
+markout mark `Microprice(t + h)` as a noisy, unbiased proxy for true fair
+value. In our first pass, we accidentally regressed against
+`Microprice(t + h) - Microprice(t)` instead. Both static microprice imbalance
+and BBO OFI came back with massive **negative** t-stats (`t = -18` to `-46`).
+
+Whenever a regression weight is strongly significant in the *opposite*
+direction of your economic story, treat it like a bug — do not shrug and accept
+a negative beta. Here, the target had a mechanical leak: a passive bid add
+*immediately* pushes `Microprice(t)` up toward the ask, so if the midpoint does
 not follow, `Microprice(t + h) - Microprice(t)` mechanically mean-reverts.
+Switching the target to `Microprice(t + h) - Midpoint(t)` broke that coupling
+and immediately restored sensible signs.
 
-Switching the target to `Microprice(t + h) - Midpoint(t)` (the forward
-markout mark relative to current midpoint — what a fair-value offset actually
-predicts) cleanly separated real price discovery from mechanical BBO bounce.
+**2. A huge train-vs-OOS gap means "inspect the feature tails."**
+Why normalize flow by resting book depth in the first place? Because a `$50k`
+cancel means very different things when resting depth is `$20k` vs. `$5M`, and a
+linear model needs a single stationary weight across changing liquidity
+regimes.
 
-### Lesson 4: Passive adds and passive cancels carry different information
+In v1, `unit="normalized"` divided `ΔOFI_notional` by `prev_depth_notional`.
+It looked reasonable in-sample, then produced terrible OOS squared error.
+Checking the feature's `p99.9` and `max` immediately exposed why: whenever
+resting depth momentarily thinned to a few dollars right before a large quote
+arrived, `ΔOFI / prev_depth` spiked to `10,000+`. Because OLS minimizes
+*squared* error, a single row that is `100×` larger than typical gets
+`10,000×` the weight and hijacks the entire fit. (Conversely, when a narrow
+band was momentarily empty and new liquidity stepped in, `prev_depth == 0`
+forced it to emit `0.0`.)
 
-Splitting `PassiveOFIImpulse` into `component="add"` (passive joins and
-undercuts) and `component="cancel"` (passive pulls, excluding trades) revealed
-a strong microstructure asymmetry on real data: passive cancels (market makers
-fleeing adverse selection) carry a consistent positive forward beta, whereas
-passive adds partially mean-revert. Summing them into `component="net"` lets
-opposite-sign effects cancel out.
+**Fix:** normalize by `max(prev_depth_notional, new_depth_notional)`. Every
+transition is strictly bounded in `[-1, 1]`, handles empty-to-filled bands
+cleanly, and needs no ad-hoc clipping.
 
-On the full 48-hour aligned dataset (`n = 169,168`, Day 1 train `83,376` →
-Day 2 OOS `85,792`), using `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and
-`OKX.MONUSDT` as leaders (`1s` / `2s` / `5s` EMAs):
+### 5.4 Thinking From Market Participants: Why `add` and `cancel` Are Different Events
+
+Once the target and normalization were clean, we hit a subtler diagnostic:
+`PassiveOFI(net)` had 40–55% contemporaneous R², yet its forward OOS R² was
+much more modest.
+
+**General rule:** when a composite signal moves strongly with contemporaneous
+price but looks weak or unstable forward, ask whether you accidentally summed
+two different participant behaviors with different forward dynamics.
+
+Picture what actually happens on the order book during a 2-second window:
+- **A passive cancel** is often a fast market maker realizing their resting ask
+  is about to be sniped by an informed taker. They smash cancel *urgently* to
+  avoid a guaranteed loss. Even before a trade prints, that defensive cancel is
+  a high-conviction warning that price is moving up.
+- **A passive add** is a mix of genuine buying interest, slow passive traders
+  fishing for spread capture, and transient spoofing. If price does not follow,
+  many passive adds simply cancel back out or get run over — so adds partially
+  mean-revert.
+
+Summing them into `component="net"` forces both actions to share a single
+regression weight and lets opposite-sign effects partially cancel out.
+Splitting `PassiveOFIImpulse` into `component="add"` and `component="cancel"`
+let the regression weight defensive cancels separately from passive adds.
+
+On the 48-hour Day 1 → Day 2 OOS split (`BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`,
+and `OKX.MONUSDT` as leaders with `1s` / `2s` / `5s` EMAs):
 
 | Target (Horizon) | `lead_trades` ONLY (OOS) | `lead_bbo_ofi` ONLY (OOS) | `lead_add+can` ONLY (OOS) | `own_imb + lead_mids` (OOS) | `+ lead_trades` (OOS) | `+ lead_ofi` best (OOS) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -290,48 +431,116 @@ Day 2 OOS `85,792`), using `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and
 | `KURU2.MONUSDC` (1s) | 0.31% | 0.45% | 0.20% (`b15`: **0.57%**) | 14.22% | 14.28% (+0.06%) | **14.42% (+0.20%)** (`b15`) |
 | `KURU2.MONUSDC` (2s) | 0.25% | 0.46% | 0.30% (`b15`: **0.57%**) | 4.75% | 4.73% (-0.02%) | **4.82% (+0.07%)** (`b15`) |
 
-Across Day 1 → Day 2 out-of-sample evaluation, leader `PassiveOFIImpulse`
-delivered **2.7x–7x** the incremental OOS R² lift of leader aggressive trades
-on `COINBASE.MONUSD`, `BYBIT.MONUSDTP`, `BINANCE.MONUSDTP`, and
-`KURU2.MONUSDC`, and splitting `add` vs `cancel` boosted standalone Day 2 OOS
-R² on `BYBIT.MONUSDTP` from `1.92%` to `8.99%` (1s) and `1.86%` to `7.04%`
-(2s).
+Focus on the last three columns: on top of `own_imb + lead_mids`, leader
+`PassiveOFIImpulse` delivered **2.7×–7×** the incremental OOS R² lift of leader
+aggressive trades, and splitting `add` vs `cancel` jumped standalone Day 2 OOS
+R² on `BYBIT.MONUSDTP` from `1.92%` to `8.99%` (1s).
 
-### Lesson 5: Iterate across multiple instruments with walk-forward CV and a locked holdout
+### 5.5 Running an Honest Iteration Loop Without Fooling Yourself
 
-A change that looks strong on one asset can easily overfit to that asset's
-spread or tick regime. To test further behavioral improvements rigorously, we
-ran a multi-iteration loop across **four distinct assets** (**ETH**, **SOL**,
-**HYPE**, and **MON** — 12 venue targets total, >1M 1-second rows across 6 days)
-using 3 expanding chronological CV folds (`Nov 15–18`, 60s purge gap, inner CV
-for Ridge `alpha`) and **locked, untouched holdout days (`Nov 21–22`)** only
-evaluated once at the end.
+Once you have a working v1 signal, the biggest danger in quant research is
+**silent overfitting through iteration**: every time you look at a test set,
+tweak a formula, and re-test on the same data, *you* become the optimizer
+fitting to that test day's noise or that single asset's tick size.
 
-Three clean, general upgrades won across all four assets on both CV and the
-locked holdout:
+To prevent that, we built a **4-asset benchmark** spanning tight-spread majors
+and wider-spread alts (**ETH**, **SOL**, **HYPE**, and **MON** — 12 venue
+targets, >1M 1-second rows across 6 days):
 
-1. **Concave packet compression (`power = 0.5`, `sign(x) * sqrt(|x|)`):**
-   beat linear (`power = 1.0`) on all targets across ETH and MON at **zero
-   extra model parameters**, matching the empirical square-root law of order-book
-   impact.
-2. **Rank-weighted top-`N` levels (`levels = 3`, harmonic weights
-   `1 / (1 + rank)`):** completely invariant to tick size and spread across
-   tight-spread majors (ETH, SOL) and wider-spread assets (HYPE, MON), running
-   in `O(N)` per update.
-3. **4-way `queue` vs `reprice` decomposition (`queue_add`, `queue_cancel`,
-   `reprice_add`, `reprice_cancel`):** separating same-price queue churn from
-   new-level creations and full-level wipes (which are partially collinear with
-   leader midpoints) — paired with sub-second decay (`100ms + 500ms` via
-   `TimeClock` + `Accumulator` + `EMA`) — lifted 1s locked-holdout ΔR² on
-   **12/12 targets** over BBO `add`/`cancel` (for example, `ETH binp`
-   `+0.24% → +0.82%`, `SOL binp` `+1.20% → +2.97%`, `HYPE binp`
-   `+1.16% → +2.02%`, `HYPE cb` `+1.26% → +3.18%`, `MON cb` `+6.59% → +8.03%`).
+- **Expanding chronological CV folds (`Nov 15–18`):** Never use random k-fold
+  on time series — adjacent timestamps are autocorrelated, so random splits
+  leak future information into training.
+- **60-second purge gap** between train and validation: prevents rolling EMAs
+  and forward targets from bleeding across the fold boundary.
+- **Inner CV for Ridge `alpha`:** regularizes correlated features without
+  peeking at the validation fold.
+- **Locked holdout (`Nov 21–22`):** untouched during all iterations and opened
+  only once at the very end to verify that the final design truly generalizes.
 
-Just as importantly, cross-instrument CV **rejected** three ideas that did not
-generalize: per-side depth normalization (helped MON, >2× worse on ETH due to
-1-lot flickers on the thin side of a deep book), rolling 10s EWMA depth
-normalization (dead heat against instantaneous `max(prev_depth, new_depth)`),
-and geometric rank decay (no better than parameter-free harmonic `1 / (1 + rank)`).
+With that guardrail in place, we applied the first-principles lens from
+Section 1 three more times — each time starting from a specific weakness in the
+signal, not a random parameter sweep:
+
+1. **Statistical insight: squared error hates heavy tails → `power = 0.5`.**
+   *Why we tried it:* Inspecting the feature distribution showed that even
+   bounded notional updates have heavy right tails. In MSE regression, a single
+   whale update `100×` larger than normal exerts `10,000×` the squared pull —
+   and economically, market impact is concave (a `10×` larger order does not
+   carry `10×` more directional information; empirical impact scales roughly
+   as `sqrt(size)`). Applying `sign(x) * sqrt(|x|)` to each level adds **zero
+   extra model parameters**.
+   *Verdict:* Beat linear (`power = 1.0`) across every target on ETH and MON.
+
+2. **Microstructure insight: market makers quote by book rank, not a fixed bps ruler → `levels = 3` with weight `1 / (1 + rank)`.**
+   *Why we tried it:* Comparing ETH against MON exposed a scaling flaw in
+   `band_bps = 15`. On a tight-spread major like ETH (1 bps spread), 15 bps
+   reaches 50+ levels deep into noisy resting liquidity; on a wider-spread
+   altcoin, 15 bps might cover only 1–2 levels. Market makers place and pull
+   quotes relative to the *touch* (level 0, 1, 2), not an arbitrary basis-point
+   ruler. Switching to top-`N` **book rank** (`levels = 3`) with parameter-free
+   harmonic weights `1 / (1 + rank)` made the Signal naturally invariant to
+   tick size and spread, and runs in `O(N)` per update.
+   *Verdict:* Beat fixed `band_bps` across both tight-spread majors (ETH, SOL)
+   and wider-spread assets (HYPE, MON).
+
+3. **Baseline-blind-spot + timescale insight: `reprice` duplicates `lead_mids`, and queue warnings decay in milliseconds → 4-way `queue` vs `reprice` + `100ms`/`500ms` EMAs.**
+   *Why we tried it:* Go back to the question in Section 1: *what is the
+   baseline (`own_imb + lead_mids`) already seeing?* When a resting level at
+   the touch is completely wiped out or a new inside price is quoted
+   (`reprice`), the leader midpoint *just moved* — so `reprice` flow is partly
+   redundant with `lead_mids`. What the baseline is completely blind to is
+   `queue_cancel` and `queue_add` happening *at an existing price level before
+   the BBO breaks*. Separating those four components (`queue_add`,
+   `queue_cancel`, `reprice_add`, `reprice_cancel`) isolates the pre-tick
+   signal cleanly.
+
+   At the same time, look at the latency timeline from Section 1: the warning
+   window between a fast market maker pulling their queue and the rest of the
+   market repricing is **hundreds of milliseconds**, not 5 seconds. A 5-second
+   EMA smears a 200ms warning across 25× too much stale history. Adding
+   `100ms` and `500ms` EMAs (pure Python composition via `TimeClock` +
+   `Accumulator` + `EMA`) matched the decay timescale to the actual lifetime of
+   the information.
+
+   *Verdict on the locked holdout:* Lifted 1s incremental ΔR² on **12/12
+   targets** over BBO `add`/`cancel` (e.g., `ETH binp` `+0.24% → +0.82%`,
+   `SOL binp` `+1.20% → +2.97%`, `HYPE binp` `+1.16% → +2.02%`, `HYPE cb`
+   `+1.26% → +3.18%`, `MON cb` `+6.59% → +8.03%`).
+
+**Just as important — what cross-asset CV saved us from shipping:**
+
+- *Per-side depth normalization* (normalizing bid flow by bid depth and ask
+  flow by ask depth): sounded cleaner and actually helped MON, but degraded ETH
+  by >2× because 1-lot flickers on the momentarily thin side of a deep book
+  blew up. Without multi-asset CV, we would have shipped a regression for
+  majors.
+- *Rolling 10s EWMA depth denominator* (trying to smooth instantaneous depth
+  noise): dead heat against `max(prev_depth, new_depth)` — not worth the extra
+  state and hyperparameter.
+- *Tunable geometric rank decay* (`r^rank`): no better than parameter-free
+  harmonic weights `1 / (1 + rank)` — always prefer the simpler formula with
+  one fewer knob to overfit.
+
+### 5.6 Transferable Principles for Your Next Signal
+
+If you remember nothing about order-flow imbalance tomorrow, keep these five
+habits for your next Signal:
+
+1. **Design against the baseline's blind spots.** Write down what `own_imb` and
+   `lead_mids` already see, then look for participant actions that happen
+   *before* or *orthogonally to* those signals.
+2. **Verify the contemporaneous mechanism before chasing forward R².** It is
+   the fastest way to catch bugs or dead hypotheses.
+3. **Treat surprising signs and train-vs-OOS gaps like bug reports.** Inverted
+   t-stats usually mean target leakage or mechanical coupling; OOS blowups
+   usually mean unclipped feature tails.
+4. **Match the feature's geometry and timescale to the market.** Use
+   scale-invariant definitions (like book rank and bounded normalization),
+   concave transforms for heavy tails, and decay half-lives that match how fast
+   the information actually goes stale.
+5. **Kill ideas ruthlessly with multi-asset chronological CV.** If an upgrade
+   adds a tunable knob without clearly beating a simpler alternative across
+   multiple spread/tick regimes, leave it out.
 
 ---
 
