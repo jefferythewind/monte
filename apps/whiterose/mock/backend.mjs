@@ -9,6 +9,12 @@
 // The page is assembled from the repo on every request, exactly as
 // `index_html_from_source` does (crates/live_viewer/src/ui.rs `PARTS`), and
 // runs in read-only mode: POST /strategy-control is refused with 403.
+//
+//   MOCK_INCIDENTS=1 node apps/whiterose/mock/backend.mjs
+//
+// also replays an incident on demo-quoter-2 every few minutes: it stops by
+// itself, restarts (new session, Stopped), and is set back to Normal by a
+// control command, logging each mode change as the bot does.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -718,8 +724,10 @@ class Strategy {
         kind,
         amount: (asset === "USDC" ? quoteBalance * (kind === "withdrawable" ? 0.62 : 1) : Math.max(0, position) * (kind === "margin" ? 0.1 : 0.9)).toFixed(asset === "USDC" ? 2 : 0),
       })),
-      deposit_value: { currency: deposit, amount: round(quoteBalance + position * mid, 2) },
-      native_balance: this.spec.onchain ? (42.5 - (this.gas ?? 0)).toFixed(4) : null,
+      // Spot: base at the mark plus quote. Perpetuals: collateral only, as the strategies report it.
+      deposit_value: { currency: deposit, amount: round(instrument.endsWith("P") ? quoteBalance : quoteBalance + position * mid, 2) },
+      // Topped up to 400 MON whenever it nears empty, so it runs low now and then.
+      native_balance: this.spec.onchain ? (400 - ((this.gas ?? 0) % 380)).toFixed(4) : null,
       updated_unix_ms: now - (now % 30000),
       error: null,
     };
@@ -740,6 +748,36 @@ class Strategy {
 }
 
 const strategies = STRATEGY_SPECS.map((spec, index) => new Strategy(spec, index));
+
+// ---------------------------------------------------------------------------
+// Incidents (MOCK_INCIDENTS=1)
+// ---------------------------------------------------------------------------
+
+// Mirrors `log_mode_changes`: an error line when a change stops the strategy,
+// an info line otherwise, both "strategy mode <from> -> <to>: <reason>".
+function changeMode(strategy, to, reason) {
+  const from = strategy.mode;
+  strategy.mode = to;
+  const message = `strategy mode ${from} -> ${to}: ${reason}`;
+  emitLog(strategy.id, { kind: to === "Stopped" ? "error" : "info", message, timestamp_ns: nowNs() });
+}
+
+if (process.env.MOCK_INCIDENTS === "1") {
+  const target = strategies.find(strategy => strategy.spec.name === "demo-quoter-2");
+  const CYCLE_MS = 4 * 60_000;
+  const run = () => {
+    const shutdown = target.spec.drawdownShutdown;
+    changeMode(target, "Stopped", `drawdown ${(shutdown + 12.5).toFixed(4)} reached drawdown_shutdown ${shutdown}`);
+    setTimeout(() => {
+      // A restart: new session, and a strategy always starts Stopped.
+      target.sessionId = `mock-${hex(8)}`;
+      target.mode = "Stopped";
+      setTimeout(() => changeMode(target, "Normal", "set by control command"), 45_000);
+    }, 40_000);
+  };
+  setTimeout(run, 30_000);
+  setInterval(run, CYCLE_MS);
+}
 
 // Prefill: about 3 hours of history at 5s and some log lines, so the chart
 // and log have something to show at once.
