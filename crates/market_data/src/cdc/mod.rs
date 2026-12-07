@@ -498,6 +498,18 @@ impl App {
                 );
                 market.book.invalidate();
                 market.next_image_ns = None;
+                // Emit an empty snapshot marker so live and replay consumers
+                // unseed the book until the resubscribe snapshot arrives.
+                market.append_event(
+                    delta.timestamp_ns,
+                    delta.event_timestamp_ns,
+                    received_timestamp_ns,
+                    None,
+                    CdcPayload::Snapshot {
+                        bids: Vec::new(),
+                        asks: Vec::new(),
+                    },
+                )?;
                 if !self.resubscribe.contains(&delta.instrument_name) {
                     self.resubscribe.push(delta.instrument_name);
                 }

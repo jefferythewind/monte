@@ -133,11 +133,13 @@ plus `trade.<instrument_name>`.
 ## Gaps and Validity
 
 - **Book sequence gaps:** on `pu != last_u` (for `u > last_u`), the recorder
-  invalidates the market's local book, stops archiving deltas for that market,
-  and sends `unsubscribe` + `subscribe` on `book.<instrument_name>.<depth>` to
-  trigger a fresh full `book` snapshot. Three consecutive gaps on one market
-  exit the recorder with an error. Stale/duplicate updates (`u <= last_u`,
-  including no-change heartbeats) are ignored without resyncing.
+  invalidates the market's local book, emits an empty-snapshot unseed marker so
+  live and replay consumers hold the feed invalid until resynced, stops
+  archiving deltas for that market, and sends `unsubscribe` + `subscribe` on
+  `book.<instrument_name>.<depth>` to trigger a fresh full `book` snapshot.
+  Three consecutive gaps on one market exit the recorder with an error.
+  Stale/duplicate updates (`u <= last_u`, including no-change heartbeats) are
+  ignored without resyncing.
 - **Feed seeding:** `SourceExchange::feed_waits_for_a_snapshot` is `true`
   because CDC writes a full venue snapshot on subscribe and a minute book image
   from its first recording.

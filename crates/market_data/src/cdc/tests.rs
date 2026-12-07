@@ -172,16 +172,17 @@ fn sequence_gap_triggers_resubscribe_and_three_gaps_bail() {
         markets: vec![test_market("BTCUSD-PERP", MarketKind::Perp, "BTCUSDP")],
     };
     let mut app = App::from_config(config, test_schema()).expect("app");
-    let recv_ns = 1_796_661_110_600_000_000i64;
+    let now_ms = unix_ms() as i64;
+    let recv_ns = now_ms * 1_000_000;
 
     let snap = |u: i64| {
         format!(
-            r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book","depth":50,"data":[{{"asks":[["50001.0","1.0","1"]],"bids":[["50000.0","1.0","1"]],"t":1796661110523,"tt":1796661110518,"u":{u}}}]}}}}"#
+            r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book","depth":50,"data":[{{"asks":[["50001.0","1.0","1"]],"bids":[["50000.0","1.0","1"]],"t":{now_ms},"tt":{now_ms},"u":{u}}}]}}}}"#
         )
     };
     let gap = |pu: i64, u: i64| {
         format!(
-            r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book.update","depth":50,"data":[{{"update":{{"bids":[["50000.0","2.0","1"]]}},"t":1796661110533,"tt":1796661110527,"u":{u},"pu":{pu}}}]}}}}"#
+            r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book.update","depth":50,"data":[{{"update":{{"bids":[["50000.0","2.0","1"]]}},"t":{now_ms},"tt":{now_ms},"u":{u},"pu":{pu}}}]}}}}"#
         )
     };
 
@@ -213,6 +214,28 @@ fn sequence_gap_triggers_resubscribe_and_three_gaps_bail() {
 
     app.flush_live().expect("flush");
     app.close_writers().expect("close");
+
+    let reader = HistoricalMarketDataReader::new(Some(dir.clone())).expect("reader");
+    let packets = reader
+        .load_packets(
+            &InstrumentId::from("CDC.BTCUSDP"),
+            (recv_ns - 60_000_000_000) as u64,
+            (recv_ns + 60_000_000_000) as u64,
+        )
+        .expect("load packets");
+    let snapshots: Vec<(usize, usize)> = packets
+        .iter()
+        .flat_map(|p| p.updates())
+        .filter_map(|u| match &u.payload {
+            MarketDataUpdatePayload::Snapshot(monte_engine::SnapshotUpdate::BookSnapshot(s)) => {
+                Some((s.bids.len(), s.asks.len()))
+            }
+            _ => None,
+        })
+        .collect();
+    // snap 1, gap 1 unseed (empty), snap 2, gap 2 unseed (empty), snap 3 (gap 3 bailed)
+    assert_eq!(snapshots, vec![(1, 1), (0, 0), (1, 1), (0, 0), (1, 1)]);
+
     let _ = fs::remove_dir_all(&dir);
 }
 
