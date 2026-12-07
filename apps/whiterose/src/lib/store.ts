@@ -12,7 +12,7 @@ import {
   netMarkouts,
 } from "./health.ts";
 import * as f from "./format.ts";
-import type { Alert, Book, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
+import type { Alert, Book, ControlPayload, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
 import { parseMarket } from "./market.ts";
 import { MarketHistory } from "./marketHistory.ts";
 
@@ -227,7 +227,8 @@ export const state = {
   /** When a restart of each strategy was noticed. */
   restarts: new Map<string, number>(),
   /** Strategies with a control request on its way. */
-  inflight: new Set<string>(),
+  /** Controls on their way, by strategy: what was sent, so a Stop can overtake anything else. */
+  inflight: new Map<string, ControlPayload>(),
   /** The backend refuses all controls (read-only); set from its answer. */
   controlsRefused: false,
   /** What this console sent to each strategy and how it went, newest first. */
@@ -820,15 +821,16 @@ export const PENDING_STATUSES = new Set(["pending_submit", "pending_cancel", "pe
 const ACTION_LIMIT = 12;
 
 /** Records a control being sent; returns a function that records how it went. */
-export function startAction(strategyId: string, what: string): (outcome: ControlAction["outcome"], detail?: string) => void {
+export function startAction(strategyId: string, what: string, payload: ControlPayload): (outcome: ControlAction["outcome"], detail?: string) => void {
   const action: ControlAction = { at: Date.now(), what, outcome: "sending" };
   state.actions.set(strategyId, [action, ...(state.actions.get(strategyId) ?? [])].slice(0, ACTION_LIMIT));
-  state.inflight.add(strategyId);
+  state.inflight.set(strategyId, payload);
   invalidate("strategies");
   return (outcome, detail) => {
     action.outcome = outcome;
     action.detail = detail;
-    if (outcome !== "sending") state.inflight.delete(strategyId);
+    // A Stop sent meanwhile took the slot: it stays until its own answer.
+    if (outcome !== "sending" && state.inflight.get(strategyId) === payload) state.inflight.delete(strategyId);
     state.actions.set(strategyId, [...(state.actions.get(strategyId) ?? [])]);
     invalidate("strategies");
   };
@@ -843,6 +845,9 @@ export function setControlsRefused(refused: boolean) {
 // ---------- controls waiting for the strategy to confirm ----------
 
 export function setPending(strategyId: string, pending: Pending | null) {
+  const previous = state.pending.get(strategyId);
+  // A Stop replaces a change still waiting to show: that one is not watched any more.
+  if (pending && previous && previous !== pending) previous.settle?.("unconfirmed", "replaced by a later change");
   if (pending) state.pending.set(strategyId, pending);
   else state.pending.delete(strategyId);
   invalidate("strategies");

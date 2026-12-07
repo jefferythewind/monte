@@ -43,13 +43,13 @@ function figures(strategy: Strategy) {
     {
       key: "drawdown", label: "Drawdown", info: "Distance below the high water mark. Reduce mode starts at the first limit, shutdown at the second.",
       value: drawdown == null ? "—" : f.fixed(drawdown, 2), tone,
-      sub: `Reduce ${f.limit(reduce, 0)} · Shutdown ${f.limit(shutdown, 0)}${drawdown == null ? " · mark invalid" : ""}`,
+      sub: `Reduce ${f.limit(reduce)} · Shutdown ${f.limit(shutdown)}${drawdown == null ? " · mark invalid" : ""}`,
       trend: (
         <Meter
           value={shutdown && drawdown != null ? Math.max(0, drawdown) / shutdown : null}
           mark={shutdown && reduce ? reduce / shutdown : null}
           tone={tone}
-          label={`Drawdown ${drawdown == null ? "unknown" : f.fixed(drawdown, 2)}; shutdown ${f.limit(shutdown, 0)}; reduce ${f.limit(reduce, 0)}`}
+          label={`Drawdown ${drawdown == null ? "unknown" : f.fixed(drawdown, 2)}; shutdown ${f.limit(shutdown)}; reduce ${f.limit(reduce)}`}
         />
       ),
     },
@@ -100,7 +100,9 @@ export function StatsStrip({ strategy, omit = [] }: { strategy: Strategy; omit?:
         <div key={item.key} className="stats-strip__item" data-tip={[item.info, item.sub].filter(Boolean).join("\n")}>
           <dt>{item.label}</dt>
           <dd className={toneClass(item.tone)}>{item.value}</dd>
-          {item.key === "drawdown" ? <div className="stats-strip__meter">{item.trend}</div> : <span className="stats-strip__sub">{item.sub}</span>}
+          {/* Drawdown keeps its limits in words under the meter: they are not on screen anywhere else with the panel folded. */}
+          {item.key === "drawdown" ? <div className="stats-strip__meter">{item.trend}</div> : null}
+          <span className="stats-strip__sub">{item.sub}</span>
         </div>
       ))}
     </dl>

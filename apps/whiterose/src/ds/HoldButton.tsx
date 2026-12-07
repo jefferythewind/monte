@@ -4,7 +4,7 @@ import { Icon, type IconName } from "./Icon.tsx";
 import { reducedMotion } from "./motion.ts";
 import "./HoldButton.css";
 
-type Phase = "idle" | "holding" | "done";
+type Phase = "idle" | "holding" | "sending" | "done";
 
 /**
  * A destructive action confirmed by holding the button down instead of a
@@ -12,13 +12,17 @@ type Phase = "idle" | "holding" | "done";
  * back. Escape, losing focus or scrolling cancel. Enter and Space cannot be
  * held reliably, so from the keyboard it calls `onKeyboard`, which should ask
  * for confirmation the usual way.
+ *
+ * When `onConfirm` returns a promise, the button says "Sending…" until it
+ * settles and shows the check only if it resolved to something other than
+ * false; otherwise it goes back to rest (the caller says what went wrong).
  */
 export function HoldButton({
   children, onConfirm, onKeyboard, icon, holdingLabel = "Keep holding…", doneLabel = "Done",
   duration = 1200, disabled, className,
 }: {
   children: ReactNode;
-  onConfirm: () => void;
+  onConfirm: () => unknown;
   onKeyboard: () => void;
   icon?: IconName;
   holdingLabel?: ReactNode;
@@ -63,7 +67,7 @@ export function HoldButton({
       <span>{text}</span>
     </>
   );
-  const text = phase === "holding" ? holdingLabel : phase === "done" ? doneLabel : children;
+  const text = phase === "holding" ? holdingLabel : phase === "sending" ? "Sending…" : phase === "done" ? doneLabel : children;
   const glyph = phase === "done" ? "check" : icon;
 
   return (
@@ -80,9 +84,15 @@ export function HoldButton({
         setPhase("holding");
         timer.current = window.setTimeout(() => {
           timer.current = undefined;
-          setPhase("done");
-          onConfirm();
-          reset.current = window.setTimeout(() => setPhase("idle"), 1400);
+          const result = onConfirm();
+          const finish = (ok: unknown) => {
+            setPhase(ok === false ? "idle" : "done");
+            if (ok !== false) reset.current = window.setTimeout(() => setPhase("idle"), 1400);
+          };
+          if (result instanceof Promise) {
+            setPhase("sending");
+            result.then(finish, () => finish(false));
+          } else finish(result);
         }, hold);
       }}
       onPointerUp={cancel}

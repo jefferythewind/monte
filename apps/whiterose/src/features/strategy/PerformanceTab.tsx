@@ -76,13 +76,18 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
   const colorOf = (seconds: number) => horizonColor(Math.max(0, horizons.indexOf(seconds)), horizons.length);
 
   const pnl = points.map(p => ({ t: p.t, v: Number(p.pnl) }));
-  const drawdown = points.map(p => ({ t: p.t, v: -Math.max(0, Number(p.drawdown) || 0) }));
+  // Drawn below zero; a point without a valid mark is a gap, not a drawdown of 0.
+  const drawdown = points.map(p => {
+    const d = f.finite(p.drawdown);
+    return { t: p.t, v: d == null ? NaN : -Math.max(0, d) };
+  });
   // Drawdown is measured from the high water mark, so the mark is PnL plus drawdown.
   const hwm = points.map((p, i) => ({ t: p.t, v: pnl[i].v - drawdown[i].v }));
   const last = pnl[pnl.length - 1]?.v;
+  // Figures as the rest of the console shows them: drawdown as a size, not negative.
   const lastHwm = hwm[hwm.length - 1]?.v;
-  const lastDrawdown = drawdown[drawdown.length - 1]?.v;
-  const worstDrawdown = drawdown.reduce((worst, p) => (Number.isFinite(p.v) ? Math.min(worst, p.v) : worst), 0);
+  const lastDrawdown = -(drawdown[drawdown.length - 1]?.v ?? NaN);
+  const worstDrawdown = -drawdown.reduce((worst, p) => (Number.isFinite(p.v) ? Math.min(worst, p.v) : worst), 0);
 
   const range = (
     <Segmented label="Time range" value={state.prefs.chartRange} onChange={value => setPref("chartRange", value)} options={RANGES} />
@@ -143,9 +148,9 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       <div className="chart-pad chart-pad--fill">
         {pnl.length > 1 ? (
           <dl className="pnl-figures">
-            <div><dt>High water</dt><dd>{f.signed(lastHwm, 2)}</dd></div>
-            <div><dt>Drawdown</dt><dd className={f.tone(lastDrawdown)}>{f.signed(lastDrawdown, 2)}</dd></div>
-            <div><dt>Worst in range</dt><dd className={f.tone(worstDrawdown)}>{f.signed(worstDrawdown, 2)}</dd></div>
+            <div><dt>High water</dt><dd>{f.fixed(lastHwm, 2)}</dd></div>
+            <div><dt>Drawdown</dt><dd>{f.fixed(lastDrawdown, 2)}</dd></div>
+            <div><dt>Worst drawdown in range</dt><dd>{f.fixed(worstDrawdown, 2)}</dd></div>
           </dl>
         ) : null}
         {mosaic ? <FillHeight min={300}>{pnlCharts}</FillHeight> : pnlCharts(300)}

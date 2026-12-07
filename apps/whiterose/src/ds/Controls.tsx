@@ -1,5 +1,5 @@
 import type { InputHTMLAttributes, KeyboardEvent, ReactNode } from "react";
-import { forwardRef, useState } from "react";
+import { forwardRef, useId, useState } from "react";
 import { useIndicator } from "./motion.ts";
 import { cx } from "./cx.ts";
 import { Icon, type IconName } from "./Icon.tsx";
@@ -208,12 +208,15 @@ export function Meter({ value, mark, tone, label }: {
   );
 }
 
-export const TextField = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { label: ReactNode }>(
-  function TextField({ label, className, ...rest }, ref) {
+/** A labelled input; `error` marks it invalid and says why under it. */
+export const TextField = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; error?: ReactNode }>(
+  function TextField({ label, className, error, ...rest }, ref) {
+    const errorId = useId();
     return (
-      <label className={cx("ds-field", className)}>
+      <label className={cx("ds-field", error ? "ds-field--invalid" : null, className)}>
         {label}
-        <input ref={ref} {...rest} />
+        <input ref={ref} aria-invalid={error ? true : undefined} aria-describedby={error ? errorId : undefined} {...rest} />
+        {error ? <span className="ds-field__error" id={errorId}>{error}</span> : null}
       </label>
     );
   },

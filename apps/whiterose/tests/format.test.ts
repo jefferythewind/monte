@@ -44,6 +44,10 @@ test("long hashes are shortened, short ones kept", () => {
 test("limits read off at 0, and log times keep milliseconds", () => {
   assert.equal(f.limit(0), "off");
   assert.equal(f.limit(250, 0), "250");
+  assert.equal(f.limit(250), "250");
+  // A small limit keeps its decimals, so it never reads as 0 (off).
+  assert.equal(f.limit(0.4), "0.40");
+  assert.equal(f.limit(150.5), "150.50");
   assert.equal(f.limit(null), "—");
   assert.equal(f.clockMs(Date.UTC(2026, 0, 2, 14, 3, 7, 412)), "14:03:07.412");
 });

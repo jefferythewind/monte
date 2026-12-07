@@ -71,10 +71,15 @@ export function bps(value: unknown, decimals = 1): string {
 }
 
 /** A drawdown limit: the bot treats 0 as turned off. */
+/**
+ * A drawdown limit: "off" for 0, whole numbers without decimals, others with
+ * `decimals`, so 0.4 never reads as "0" (which would look like off).
+ */
 export function limit(value: unknown, decimals = 2): string {
   const number = finite(value);
   if (number == null) return "—";
-  return number > 0 ? fixed(number, decimals) : "off";
+  if (!(number > 0)) return "off";
+  return fixed(number, Number.isInteger(number) ? 0 : decimals);
 }
 
 export function percent(value: unknown, decimals = 0): string {

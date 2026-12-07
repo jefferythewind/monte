@@ -2,7 +2,7 @@
 // Alerts, risk against the limits, position by market, mode, our latest fills.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, Segmented, StatusDot, Tag, cx, type IconName } from "../../ds/index.ts";
+import { Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, Segmented, StatusDot, Tag, cx, reducedMotion, type IconName } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { drawdownLevel } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
@@ -48,8 +48,8 @@ function Risk({ strategy }: { strategy: Strategy }) {
         <Meter value={shutdown && drawdown != null ? drawdown / shutdown : null} mark={shutdown && reduce ? reduce / shutdown : null} tone={tone} label="Drawdown against the limits" />
         <div className="rail__scale">
           <span>0</span>
-          <span>Reduce {f.limit(reduce, 0)}</span>
-          <span>Shutdown {f.limit(shutdown, 0)}</span>
+          <span>Reduce {f.limit(reduce)}</span>
+          <span>Shutdown {f.limit(shutdown)}</span>
         </div>
         <div className="rail__kv"><span>High water</span><b>{f.fixed(strategy.high_water_mark, 2)}</b></div>
         <div className="rail__kv"><span>Room to shutdown</span><b>{shutdown === 0 ? "no limit" : f.fixed(room, 2)}</b></div>
@@ -88,7 +88,7 @@ function PendingNote({ strategy }: { strategy: Strategy }) {
 
 function Funds({ strategy }: { strategy: Strategy }) {
   return (
-    <Section id="rail-funds" title="Funds" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => setPref("strategyTab", "orders")}>Wallets</Button>}>
+    <Section id="rail-funds" title="Funds" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("orders")}>Wallets</Button>}>
       <FundsSummary strategy={strategy} />
     </Section>
   );
@@ -97,15 +97,19 @@ function Funds({ strategy }: { strategy: Strategy }) {
 function Mode({ strategy }: { strategy: Strategy }) {
   const control = useStrategyControl();
   const current = settableMode(strategy.mode);
-  const pending = state.pending.get(strategy.strategy_id);
   const gate = controlState(strategy);
-  if (design.quietControls && !controlsEnabled) {
+  // Off in this console, or refused by the backend: either way nothing can be sent.
+  const readOnly = !controlsEnabled || state.controlsRefused;
+  const readOnlyNote = (
+    <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled ? "The backend refuses controls: it runs read-only" : "Read-only console"}</p>
+  );
+  if (design.quietControls && readOnly) {
     const tone = strategy.mode === "Stopped" ? "critical" : strategy.mode === "Normal" ? "ok" : "warning";
     return (
       <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
         <div className="rail__mode-text"><StatusDot tone={tone} /> {f.modeLabel(strategy.mode)}</div>
         <PendingNote strategy={strategy} />
-        <p className="rail__note"><Icon name="shield" size={12} /> Read-only console</p>
+        {readOnlyNote}
       </Section>
     );
   }
@@ -118,16 +122,16 @@ function Mode({ strategy }: { strategy: Strategy }) {
         options={MODE_CHOICES.map(choice => ({
           value: choice.mode,
           label: choice.label,
-          title: !controlsEnabled ? "Read-only console" : choice.mode !== current && !gate.allows(choice.mode) ? gate.reason : choice.text,
+          title: readOnly ? "Read-only" : choice.mode !== current && !gate.allows(choice.mode) ? gate.reason : choice.text,
           disabled: choice.mode !== current && !gate.allows(choice.mode),
         }))}
         onChange={mode => {
-          if (!pending && mode !== current && gate.allows(mode)) control.setMode(strategy, mode);
+          if (mode !== current && gate.allows(mode)) control.setMode(strategy, mode);
         }}
       />
       <PendingNote strategy={strategy} />
-      {controlsEnabled && gate.stale ? <p className="rail__note rail__note--warning">{gate.reason}.</p> : null}
-      {controlsEnabled ? (
+      {!readOnly && gate.stale ? <p className="rail__note rail__note--warning">{gate.reason}.</p> : null}
+      {!readOnly ? (
         <div className="rail__stop">
           {strategy.mode === "Stopped" ? null : (
             <HoldButton
@@ -142,7 +146,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
           )}
           <p className="rail__note">Other changes ask for confirmation.</p>
         </div>
-      ) : <p className="rail__note"><Icon name="shield" size={12} /> Read-only console</p>}
+      ) : readOnlyNote}
     </Section>
   );
 }
@@ -204,11 +208,12 @@ function peekBody(strategy: Strategy, id: string): ReactNode {
   if (id === "rail-risk") {
     const shutdown = f.finite(strategy.drawdown_shutdown);
     const reduce = f.finite(strategy.drawdown_reduce);
-    const drawdown = Math.max(0, Number(strategy.drawdown) || 0);
+    const known = f.finite(strategy.drawdown);
+    const drawdown = known == null ? null : Math.max(0, known);
     const level = drawdownLevel(strategy);
     return (
       <>
-        <div className="rail-peek__value">{f.fixed(drawdown, 2)} <span className="muted">of {f.fixed(shutdown, 0)}</span></div>
+        <div className="rail-peek__value">{drawdown == null ? "—" : f.fixed(drawdown, 2)} <span className="muted">{shutdown ? `of ${f.limit(shutdown)}` : "no shutdown limit"}</span></div>
         <Meter value={shutdown && drawdown != null ? drawdown / shutdown : null} mark={shutdown && reduce ? reduce / shutdown : null} tone={level === "ok" ? "" : level} label="Drawdown against the limits" />
       </>
     );
@@ -309,7 +314,7 @@ export function RightPanel({ strategy }: { strategy: Strategy }) {
   const collapsed = state.prefs.railCollapsed;
   const open = (section: string) => {
     setPref("railCollapsed", false);
-    requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView?.({ block: "start", behavior: "smooth" }));
+    requestAnimationFrame(() => document.getElementById(section)?.scrollIntoView?.({ block: "start", behavior: reducedMotion() ? "auto" : "smooth" }));
   };
   const shell = () => document.querySelector<HTMLElement>(".shell");
   return (

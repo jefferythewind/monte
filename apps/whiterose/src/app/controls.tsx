@@ -32,10 +32,19 @@ export function settableMode(mode: unknown): string {
 /** Modes that only lower risk, so they may be set even on old data. */
 const SAFE_MODES = new Set(["Stopped", "ReducePosition"]);
 
+/** A Stop for this strategy is already on its way or waiting to show. */
+function stopping(id: string): boolean {
+  const sent = state.inflight.get(id);
+  const pending = state.pending.get(id);
+  return (sent?.command === "set_mode" && sent.mode === "Stopped") || (pending?.kind === "mode" && pending.mode === "Stopped");
+}
+
 /**
  * Whether what the console shows of a strategy is current enough to act on.
  * Stopping and reducing are always allowed: they only lower risk, whatever
- * the state. `allows(mode)` says whether a mode can be chosen now.
+ * the state. Stopping is allowed even while another change is on its way,
+ * which is when the backend is slow and a Stop matters most.
+ * `allows(mode)` says whether a mode can be chosen now.
  */
 export function controlState(strategy: Strategy): { busy: boolean; stale: boolean; reason: string; allows: (mode: string) => boolean } {
   const id = strategy.strategy_id;
@@ -50,7 +59,8 @@ export function controlState(strategy: Strategy): { busy: boolean; stale: boolea
     ? "A change is on its way"
     : frozen ? "The data on screen is frozen; only stopping or reducing is allowed"
       : stale ? `Its last status is ${tele.ageMs == null ? "unknown" : f.age(tele.ageMs)}; only stopping or reducing is allowed` : "";
-  const allows = (mode: string) => controlsEnabled && !busy && (!stale || SAFE_MODES.has(mode));
+  const allows = (mode: string) =>
+    controlsEnabled && (mode === "Stopped" ? !stopping(id) : !busy && (!stale || SAFE_MODES.has(mode)));
   return { busy, stale, reason, allows };
 }
 
@@ -68,9 +78,10 @@ export function useStrategyControl() {
   // `pending`: what the strategy's status will show once the change took effect.
   async function send(strategy: Strategy, what: string, payload: ControlPayload, dialog: ConfirmOptions, held = false, pending: Pending | null = null) {
     const id = strategy.strategy_id;
-    if (state.inflight.has(id)) return false;
+    const stop = payload.command === "set_mode" && payload.mode === "Stopped";
+    if (stop ? stopping(id) : state.inflight.has(id)) return false;
     if (!held && !(await confirm(dialog))) return false;
-    const settle = startAction(id, what);
+    const settle = startAction(id, what, payload);
     const watch = (note: string) => {
       if (pending) setPending(id, { ...pending, since: Date.now(), settle });
       else settle("unconfirmed", note);
@@ -142,7 +153,7 @@ export function useStrategyControl() {
                 <tr><td>Shutdown at</td><td>{f.limit(strategy.drawdown_shutdown)}</td><td><b>{f.limit(shutdown)}</b></td></tr>
               </tbody>
             </table>
-            <p style={{ marginTop: 12 }}>{drawdown == null ? "Current drawdown is unknown: the PnL mark is invalid." : `Current drawdown is ${f.fixed(drawdown, 2)}.`}</p>
+            <p className="ds-modal__note">{drawdown == null ? "Current drawdown is unknown: the PnL mark is invalid." : `Current drawdown is ${f.fixed(drawdown, 2)}.`}</p>
             {trips ? (
               <p className="ds-modal__danger">
                 The new {trips === "Stopped" ? "shutdown" : "reduce"} limit is at or below the current drawdown: {name} switches
