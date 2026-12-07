@@ -195,7 +195,8 @@ pub(super) struct BackfillConfig {
     pub(super) write_start_ns: i64,
     pub(super) write_end_ns: i64,
     /// Optional start of the MBO seed window before `write_start_ns`. When
-    /// unset, MBO backfill seeds from UTC midnight of `write_start_ns`.
+    /// unset, MBO backfill seeds from the most recent `20:30 America/New_York`
+    /// (`01:30 UTC` in EST, `00:30 UTC` in EDT) at or before `write_start_ns`.
     pub(super) mbo_seed_start_ns: Option<i64>,
     pub(super) query_chunk_ns: i64,
     pub(super) request_pad_ns: i64,

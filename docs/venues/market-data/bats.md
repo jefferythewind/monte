@@ -208,11 +208,13 @@ range:
 
 - **Range:** `WRITE_START_NS` and `WRITE_END_NS`. For `MBO` backfills, the
   recorder first seeds the resting book from `DATABENTO_MBO_SEED_START_NS`
-  (default: the most recent `04:00 UTC` at or before `WRITE_START_NS`, when
-  Cboe BZX is closed and empty year-round in both EST and EDT) up to
-  `WRITE_START_NS`, writes an initial snapshot at `WRITE_START_NS`, and writes
-  1-minute snapshots throughout `[WRITE_START_NS, WRITE_END_NS)`. Note that
-  seeding from `04:00 UTC` downloads pre-window MBO volume on metered plans;
+  (default: the most recent `20:30 America/New_York` — `01:30 UTC` in EST,
+  `00:30 UTC` in EDT — at or before `WRITE_START_NS`, inside Cboe BZX's
+  `20:00–02:30 ET` closed window before early order acceptance starts at
+  `02:30 ET` and trading at `04:00 ET`) up to `WRITE_START_NS`, writes an
+  initial snapshot at `WRITE_START_NS`, and writes 1-minute snapshots
+  throughout `[WRITE_START_NS, WRITE_END_NS)`. Note that seeding from
+  `20:30 America/New_York` downloads pre-window MBO volume on metered plans;
   set `DATABENTO_MBO_SEED_START_NS` explicitly only to a timestamp known to
   begin on an empty book (or containing a `Clear`).
 - **Symbols:** the raw symbols of the recorded instruments file

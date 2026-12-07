@@ -898,29 +898,68 @@ fn mbo_clear_revalidates_on_next_add_and_preserves_fifo_queue_sequence() {
     assert_eq!(ids, vec!["999", "1000"]);
 }
 
-/// `default_mbo_seed_start_ns` picks the most recent `04:00 UTC` at or before
-/// `write_start_ns`, so winter after-hours runs (`00:30 UTC`) seed from the
-/// previous day's empty `04:00 UTC` rather than mid-session `00:00 UTC`.
+/// `default_mbo_seed_start_ns` picks the most recent `20:30 America/New_York`
+/// (`01:30 UTC` in EST, `00:30 UTC` in EDT) at or before `write_start_ns`,
+/// landing inside the daily 20:00–21:00 ET pause for 23/5 venues (`XNAS.ITCH`,
+/// `ARCX.PILLAR`) and the 20:00–02:30 ET closed window for `BATS.PITCH`.
 #[test]
-fn default_mbo_seed_start_uses_most_recent_four_am_utc() {
-    let day_ns: i64 = 86_400_000_000_000;
-    let hour_ns: i64 = 3_600_000_000_000;
-    // 2026-01-15T00:00:00Z
-    let jan15_00 = 20_468 * day_ns;
-    // 00:30 UTC (19:30 EST, still in after-hours) -> previous day 04:00 UTC.
+fn default_mbo_seed_start_uses_most_recent_2030_eastern() {
+    let utc = |y: i32, m: u32, d: u32, hh: u32, mm: u32| -> i64 {
+        chrono::NaiveDate::from_ymd_opt(y, m, d)
+            .unwrap()
+            .and_hms_opt(hh, mm, 0)
+            .unwrap()
+            .and_utc()
+            .timestamp_nanos_opt()
+            .unwrap()
+    };
+
+    // Winter (EST = UTC-5): 20:30 EST == 01:30 UTC next day.
+    // 2026-01-15T00:30Z (2026-01-14 19:30 EST, still in after-hours) -> 2026-01-13 20:30 EST (2026-01-14T01:30Z).
     assert_eq!(
-        backfill::default_mbo_seed_start_ns(jan15_00 + hour_ns / 2),
-        jan15_00 - day_ns + 4 * hour_ns
+        backfill::default_mbo_seed_start_ns(utc(2026, 1, 15, 0, 30)),
+        utc(2026, 1, 14, 1, 30)
     );
-    // Exactly 04:00 UTC -> same day 04:00 UTC.
+    // Exactly 20:30 EST (2026-01-15T01:30Z) -> same timestamp.
     assert_eq!(
-        backfill::default_mbo_seed_start_ns(jan15_00 + 4 * hour_ns),
-        jan15_00 + 4 * hour_ns
+        backfill::default_mbo_seed_start_ns(utc(2026, 1, 15, 1, 30)),
+        utc(2026, 1, 15, 1, 30)
     );
-    // 14:30 UTC (market open) -> same day 04:00 UTC.
+    // Overnight session at 23:00 EST (2026-01-15T04:00Z) -> 2026-01-14 20:30 EST (2026-01-15T01:30Z).
     assert_eq!(
-        backfill::default_mbo_seed_start_ns(jan15_00 + 14 * hour_ns + hour_ns / 2),
-        jan15_00 + 4 * hour_ns
+        backfill::default_mbo_seed_start_ns(utc(2026, 1, 15, 4, 0)),
+        utc(2026, 1, 15, 1, 30)
+    );
+    // Core market open at 09:30 EST (2026-01-15T14:30Z) -> 2026-01-14 20:30 EST (2026-01-15T01:30Z).
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(utc(2026, 1, 15, 14, 30)),
+        utc(2026, 1, 15, 1, 30)
+    );
+
+    // Summer (EDT = UTC-4): 20:30 EDT == 00:30 UTC next day.
+    // 2026-07-15T00:15Z (2026-07-14 20:15 EDT, before 20:30 EDT) -> 2026-07-13 20:30 EDT (2026-07-14T00:30Z).
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(utc(2026, 7, 15, 0, 15)),
+        utc(2026, 7, 14, 0, 30)
+    );
+    // Core market open at 09:30 EDT (2026-07-15T13:30Z) -> 2026-07-14 20:30 EDT (2026-07-15T00:30Z).
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(utc(2026, 7, 15, 13, 30)),
+        utc(2026, 7, 15, 0, 30)
+    );
+
+    // DST spring-forward (2026-03-08 02:00 EST -> 03:00 EDT):
+    // 2026-03-09T13:30Z (Mon 09:30 EDT) -> Sun 2026-03-08 20:30 EDT (2026-03-09T00:30Z).
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(utc(2026, 3, 9, 13, 30)),
+        utc(2026, 3, 9, 0, 30)
+    );
+
+    // DST fall-back (2026-11-01 02:00 EDT -> 01:00 EST):
+    // 2026-11-02T14:30Z (Mon 09:30 EST) -> Sun 2026-11-01 20:30 EST (2026-11-02T01:30Z).
+    assert_eq!(
+        backfill::default_mbo_seed_start_ns(utc(2026, 11, 2, 14, 30)),
+        utc(2026, 11, 2, 1, 30)
     );
 }
 
