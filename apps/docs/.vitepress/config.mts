@@ -152,6 +152,17 @@ const config = withMermaid({
         ],
       },
       {
+        text: "Recipes",
+        collapsed: false,
+        items: [
+          { text: "All Recipes", link: "/recipes/" },
+          {
+            text: "Developing a New Signal: PassiveOFIImpulse",
+            link: "/recipes/developing-a-new-signal",
+          },
+        ],
+      },
+      {
         text: "Venues",
         collapsed: true,
         items: [

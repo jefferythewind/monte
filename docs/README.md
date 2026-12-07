@@ -117,6 +117,9 @@ and process layout.
 - Tools:
   [Run Feed Replay](core-workflow/feed-replay.md),
   [Profile](core-workflow/profiling.md)
+- Recipes (end-to-end case studies):
+  [Recipes](recipes/README.md),
+  [Developing a New Signal: PassiveOFIImpulse](recipes/developing-a-new-signal.md)
 
 ## Production
 
