@@ -116,13 +116,23 @@ anything need my attention right now?
   it does not answer ("No updates from the backend").
 - **A control gets no reply** (the strategy is busy, the request times out):
   the console says it may have applied and watches the strategy's status as
-  for any accepted change. While a control is on its way, the controls wait.
+  for any accepted change. While a control is on its way, the controls wait,
+  except Stop: a slow backend is when it matters most, so it can always
+  overtake another change (but not a Stop already sent). A hold-to-confirm
+  button shows its check only once the backend took the change.
 - **The data is old**: while the data is frozen, or the strategy's own
   status is not current, only Stop and Reduce are left: both only lower
   risk. Every confirmation
   says how old the status it is based on is, and new drawdown limits at or
   below the current drawdown are flagged as acting the moment they apply.
   The Controls tab lists what this console sent and how each one ended.
+- **The backend refuses controls** (started read-only): the first refusal
+  turns every control into a read-only note, in the panel and the
+  Controls tab alike.
+- **A market's feed is crossed, gapped or stale**: its ladder card says so
+  in red, whatever its book claims; prices on it may not be the market's.
+- **No data has arrived yet**: the overview says it is waiting for the
+  backend rather than "All clear", and totals show "—".
   A drawdown limit of 0 is off, as the bot treats it.
 - **The backend is read-only**: the console asks once at start and, if the
   backend refuses controls, shows them disabled and says why.
