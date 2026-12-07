@@ -5,16 +5,29 @@ LiveViewer (`crates/live_viewer`) and answers one question first: does
 anything need my attention right now?
 
 - **Overview.** Fleet totals (net PnL, strategies needing attention, valid
-  feeds, fills, volume), then alerts, then every strategy. Health filters
-  narrow the table.
+  feeds, fills, volume), then alerts, then every strategy. PnL and volume
+  are added up per quote currency, never across them. The table shows the
+  strategies reporting now (**Online**, the default), those also not
+  stopped (**Running**), or every one seen (**All**), as in the LiveViewer;
+  health filters narrow it further.
 - **Alerts.** Every firing condition, worst and oldest first: telemetry lost
   or delayed, an invalid feed (crossed, gapped, stale), drawdown near the
   reduce or shutdown limit, Reduce or Stopped mode, an invalid PnL mark, and
   a burst of log errors (five in a minute; single rejects are routine for a
-  quoting strategy and only count in the table and the log). The rules are in
-  `src/lib/health.ts`.
+  quoting strategy and only count in the table and the log), and gas running
+  low (under two hours at the current rate of spend, critical under thirty
+  minutes or when empty). The rules are in `src/lib/health.ts`.
+- **Acknowledging** an alert (the check beside it) stops it counting toward
+  "Needs attention", the fleet health counts and the tab title, until it
+  changes or clears. Acknowledged alerts fold into one line under the open
+  ones, from where they can be undone. A strategy stopped on purpose or
+  retired is the usual case.
 - **Strategies table** with four column views (Overview, Risk, Execution,
-  Markouts), sortable, with a five-minute PnL trend per row.
+  Markouts), sortable, with a five-minute PnL trend per row. With controls
+  on, each row's mode can be changed from the table, behind the same
+  confirmation as on the strategy page. Fleet totals leave out strategies
+  that stopped reporting (the backend keeps them listed); their alert still
+  counts.
 - **Strategy page**, one per strategy, opened from the table, the sidebar
   or the command menu. Its **books** come first: its
   orders on each price as `remaining / filled`, fills fading out where they
@@ -25,7 +38,10 @@ anything need my attention right now?
 - Under the books: status and run time, six key figures with trend lines,
   and sections for Performance (PnL against its high
   water mark, with drawdown shaded, and cumulative markouts), Orders (open
-  orders, recent fills, actors, wallet), Log and Controls.
+  orders, the fills this console saw, partial ones included, actors, funds),
+  Log and Controls. The log keeps milliseconds, colours order actions by
+  side, links transactions to the explorer, and its Problems filter shows
+  errors and warnings.
 - **Markets workspace.** Ladders chosen from a catalog, reordered by
   dragging their header (or from the keyboard: focus the grip, `Space`,
   arrows, `Space` to drop, `Esc` to undo), kept between sessions.
@@ -37,6 +53,51 @@ anything need my attention right now?
   previews its section. With controls on, it has a hold-to-stop button.
 - **Command menu** (`⌘K` or `/`) to jump to any strategy, market, section or
   view.
+- **Funds**, per wallet: deposit value, MON for gas and how long it lasts at
+  the current rate, and every balance, with a link to the explorer. The
+  strategy reads balances every 30 s; one that failed or is older than 90 s
+  shows as unavailable, not as a number that may no longer hold.
+- **Links keep the view.** The URL carries the columns, the view and the
+  health filter of the overview (`#/overview?columns=risk&show=all&health=critical`)
+  and the section of a strategy page (`#/strategy/<id>?tab=log`).
+
+### When something goes wrong
+
+- **The console loses the backend** (a tunnel drops, the laptop sleeps):
+  after three seconds a banner says since when the data is frozen and when
+  it tries again, and the page dims. Telemetry ages stop with the data, so
+  no strategy is reported as gone quiet for what is the console's own
+  problem. It reconnects by itself, waiting 1, 2, 5, 10 and then 30 s
+  between attempts (**Retry now** skips the wait). The backend only sends
+  what changed, so a quiet stream is not a dead one: after 5 s without
+  updates the console asks the backend's `/healthz`, and reconnects only if
+  it does not answer ("No updates from the backend").
+- **A control gets no reply** (the strategy is busy, the request times out):
+  the console says it may have applied and watches the strategy's status as
+  for any accepted change. While a control is on its way, the controls wait.
+- **The data is old**: while the data is frozen, or the strategy's own
+  status is not current, only Stop and Reduce are left: both only lower
+  risk. Every confirmation
+  says how old the status it is based on is, and new drawdown limits at or
+  below the current drawdown are flagged as acting the moment they apply.
+  The Controls tab lists what this console sent and how each one ended.
+  A drawdown limit of 0 is off, as the bot treats it.
+- **The backend is read-only**: the console asks once at start and, if the
+  backend refuses controls, shows them disabled and says why.
+- **A feed has not been seeded yet** (just after a start): a warning, not a
+  critical; the strategy does not quote on it until its first snapshot.
+- **A control is accepted but not yet applied**: the mode shows where it is
+  going ("Reduce → Normal…") and the controls wait until the strategy's
+  status shows the change. If it has not after five seconds, the console
+  says so instead of assuming it worked.
+- **The tab is in the background**: its title and icon carry the worst open
+  alert ("2 critical · Whiterose"), or the connection when that matters more
+  ("Not connected", "Disconnected", "Backend degraded"). Desktop
+  notifications for new critical alerts, a strategy changing mode by itself
+  and a lost connection can be turned on from the command menu; they are only
+  sent while the tab is not in front.
+- **A strategy with an alert is never hidden**: the Online and Running views
+  only trim strategies with nothing open.
 
 Markouts here are marked to each strategy's PnL mark, as the strategy reports
 them. They are for watching a run, not for comparing strategies: those
@@ -57,6 +118,10 @@ npm run mock      # synthetic backend on :8787
 npm run dev       # console on http://127.0.0.1:8790
 ```
 
+`MOCK_INCIDENTS=1 npm run mock` also replays an incident every few minutes:
+one strategy stops by itself, restarts, and is set back to Normal, logging
+each mode change as the bot does.
+
 Against production, through the LiveViewer tunnel (stop the mock first):
 
 ```sh
@@ -65,7 +130,7 @@ npm run dev
 ```
 
 The dev server forwards the API paths (`/events`, `/state.json`,
-`/strategy-log`, `/strategy-history`, `/strategy-control`) to the backend, so
+`/strategy-log`, `/strategy-history`, `/strategy-control`, `/healthz`) to the backend, so
 the browser uses one origin. `npm run build` writes a static bundle to
 `dist/`; `npm run preview` serves it with the same forwarding.
 
@@ -95,7 +160,7 @@ when the console is built or served.
 | `P` | Strategy page: fold or open the side panel |
 | `←` / `→` on the panel edge | Resize the side panel (`Shift` for bigger steps, `Enter` resets) |
 | `G` | Switch between Overview and Markets |
-| `Shift`+`D` | Design debug panel (also `?debug` in the URL) |
+| `Shift`+`D` | Design debug panel, dev server only (also `?debug` in the URL) |
 | `Esc` | Close menus and dialogs; on a strategy page, back to Overview |
 
 ## Layout
@@ -110,7 +175,7 @@ when the console is built or served.
 | `src/features/` | One folder per screen area: overview, strategy, books, markets, assets |
 | `src/lib/market.ts` | Instrument names split into venue, base, quote and kind (pure, tested) |
 | `src/app/design.ts` | Layout and motion options the debug panel switches live |
-| `src/app/` | Shell, routes, keyboard, command menu, confirmed controls |
+| `src/app/` | Shell, routes and URL state, keyboard, command menu, confirmed controls, tab title and notifications |
 | `mock/backend.mjs` | Synthetic backend for development |
 
 ### Design system
@@ -126,7 +191,8 @@ Asset and venue logos come from `@web3icons/react`, imported one by one in
 `src/features/assets/MarketIdentity.tsx`; anything without a logo gets a
 monogram. Add a new asset or venue there.
 
-The design debug panel switches layout options live (top bar or sidebar
+The design debug panel (dev server only: a built console runs on the
+defaults) switches layout options live (top bar or sidebar
 navigation, where the key figures sit, the side panel, depth bars, motion, chart layout, density) so they can
 be compared on real data. The defaults in `src/app/design.ts` are the
 current choices.
