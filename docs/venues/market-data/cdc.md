@@ -90,11 +90,12 @@
 
 ### Trades against the book
 
-- **Trades lead the book.** Measured on live `BTC_USD` (61 trades, 1,102 book
-  updates) and `BTCUSD-PERP` (101 trades, 1,010 book updates) on 2026-12-07:
-  0% of trades arrived after the book update reflecting them (comparing each
-  trade's `t` against the latest prior book update's `tt`, `prev_book.tt -
-  trade.t` had median -10 ms on spot and -9 ms on perp), with 0 crossed books.
+- **Trades lead the book.** On the fixture recordings of `BTC_USD` (683
+  trades) and `BTCUSD-PERP` (398 trades) from 2026-12-07, no trade arrived
+  after a book update stamped later than the trade, and the next change at the
+  traded level cut it in 82% of spot trades and 88% of perpetual trades. See
+  [Handling Leading Trades](../../analysis/leading-trades.md#cdc)
+  for the per-level breakdown.
 - **Local trade book-cleaning:** `SourceExchange::trades_lead_the_book` is
   `true` for CDC.
 - **In simulation:** CDC is market-data-only (`QueueModel` is `None`) until

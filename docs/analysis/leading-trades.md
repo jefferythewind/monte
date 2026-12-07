@@ -6,8 +6,9 @@ The conclusion from the sampled MON data is:
   [Bitget](../venues/market-data/bitget.md#trades-against-the-book)), `BYBIT`,
   `LIGHTER`, and `OKX`, where trades often lead the next matching book
   reduction, and for `HELLOTRADE`, measured separately on BTC (see
-  [HelloTrade](#hellotrade)), and `KRAKEN`, measured on each of USDC/USD,
-  BTC/USD and ETH/USD (see [Kraken](#kraken)).
+  [HelloTrade](#hellotrade)), `KRAKEN`, measured on each of USDC/USD,
+  BTC/USD and ETH/USD (see [Kraken](#kraken)), and `CDC`, measured on BTC spot
+  and perpetual (see [CDC](#cdc)).
 - Leave it disabled for `COINBASE`, `GATE` (see
   [Gate](../venues/market-data/gate.md#trades-against-the-book)), `HYPERLIQUID`,
   `KUCOIN` (see [KuCoin](../venues/market-data/kucoin.md#trades-against-the-book)),
@@ -242,6 +243,36 @@ trade and the change leaves the next decrease inexact, so the match is noisier
 there, not the ordering. What would argue against enabling the venue is a
 trade arriving after its change, or against a level already emptied, and
 neither happened once in the three samples.
+
+### CDC
+
+Crypto.com (CDC) has no MON market, so it was measured on `BTC_USD` and
+`BTCUSD-PERP`, on the recordings under `tests/fixtures/market_data/cdc/`
+(2026-12-07 17:04-17:06 UTC, about 107 s each, 683 and 398 trades). The book
+is `book.<instrument_name>.50` in `SNAPSHOT_AND_UPDATE` mode at a 10 ms
+cadence. Each trade was matched, on the level its aggressor took, to the next
+book change at that price. Same-price trades before that change are summed,
+as in the other tables.
+
+| Sample | Trade leads exact/batch | Partial next decrease | Already zero before trade | Inside spread, no level | Other | p10 ms | p50 ms | p90 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `CDC.BTCUSD` | 271 | 287 | 25 | 39 | 61 | 1 | 4 | 8 |
+| `CDC.BTCUSDP` | 238 | 114 | 28 | 8 | 10 | 1 | 4 | 10 |
+
+The latency is the matched change's `tt` minus the trade's `t`. No trade on
+either market arrived after a book update stamped later than the trade, so
+the book never led a trade the way Gate's and Upbit's do. The next change at
+the traded level cut it in 82% of spot trades and 88% of perpetual trades.
+
+The perpetual matches the enabled venues. Spot is noisier: its partial column
+is about as large as Kraken BTC/USD's, from joins and cancels landing in the
+same 10 ms batch as the trade. 4-7% of trades hit a price the book already
+showed empty, and 6% of spot trades printed inside the spread, against
+liquidity the book does not show. Cleaning changes nothing at a level the book
+does not hold, and a level it cuts too far is set right by the venue's next
+change at that price, which came for every trade in both samples. Neither
+argues against enabling the venue. Both samples are under two minutes; check
+spot again on a multi-hour recording.
 
 ### Upbit
 
