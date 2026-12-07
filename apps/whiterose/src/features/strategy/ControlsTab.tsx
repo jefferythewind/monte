@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button, Card, CardHeader, HoldButton, Notice, TextField, cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { controlsEnabled } from "../../lib/api.ts";
@@ -6,6 +6,10 @@ import type { Strategy } from "../../lib/types.ts";
 import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { state, tradedInstruments, type ControlAction } from "../../lib/store.ts";
 import { quoteOf } from "../../lib/market.ts";
+import { useSortable } from "../../app/sortable.tsx";
+
+const CONTROL_CARDS = ["mode", "limits", "hwm", "sent"];
+const CONTROL_LABEL: Record<string, string> = { mode: "Mode", limits: "Drawdown limits", hwm: "High water mark", sent: "Sent from this console" };
 
 const OUTCOME_LABEL: Record<ControlAction["outcome"], string> = {
   sending: "Sending…",
@@ -69,16 +73,13 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
   const hwm = f.finite(strategy.high_water_mark);
   const drawdownNow = f.finite(strategy.drawdown);
 
-  return (
-    <div className="controls">
-      {refused
-        ? <Notice>The backend refuses controls: it was started read-only. Modes and limits can only be changed through a backend that accepts them.</Notice>
-        : controlsEnabled
-          ? <Notice tone="warning">Changes here go to the live strategy. Each one asks for confirmation first; a reset is confirmed by holding its button.</Notice>
-          : <Notice>This console is read-only. Start it with <code>WHITEROSE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
-      {controlsEnabled && !refused && reason ? <Notice tone={busy ? "info" : "warning"}>{reason}.</Notice> : null}
+  // Slots: one full width, two side by side, one full width. A card dropped
+  // on another trades places with it and takes that slot's width.
+  const sortable = useSortable("controls", actions.length ? CONTROL_CARDS : CONTROL_CARDS.filter(id => id !== "sent"), { label: id => CONTROL_LABEL[id], swap: true });
+  const cards: Record<string, ReactNode> = {
+    mode: (
       <Card flush>
-        <CardHeader title="Mode" subtitle={pending ? `Now ${f.modeLabel(strategy.mode)} · ${pendingLabel(pending)}` : `Now ${f.modeLabel(strategy.mode)}`} />
+        <CardHeader reorder={sortable.reorder("mode")} title="Mode" subtitle={pending ? `Now ${f.modeLabel(strategy.mode)} · ${pendingLabel(pending)}` : `Now ${f.modeLabel(strategy.mode)}`} />
         <div className="mode-options" role="radiogroup" aria-label="Mode" onKeyDown={onModeKey}>
           {MODE_CHOICES.map((choice, i) => {
             const checked = current === choice.mode;
@@ -104,52 +105,68 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
           })}
         </div>
       </Card>
-      <div className="controls__pair">
-        <Card flush>
-          <CardHeader title="Drawdown limits" subtitle={`Drawdown now ${strategy.drawdown == null ? "unknown (mark invalid)" : f.fixed(strategy.drawdown, 2)} · 0 turns a limit off`} />
-          <form className="limits" onSubmit={submit}>
-            <TextField label={inUnit("Reduce at")} type="number" step="any" min="0" value={reduce} error={errors.reduce} onChange={e => { setReduce(e.target.value); setErrors({}); }} disabled={locked} />
-            <TextField label={inUnit("Shutdown at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
-            <Button type="submit" variant="primary" disabled={locked || unchanged} title={unchanged ? "These are the limits in effect" : undefined}>
-              {pending?.kind === "limits" ? "Applying…" : "Apply limits"}
-            </Button>
-          </form>
-        </Card>
-        <Card flush>
-          <CardHeader title="High water mark" subtitle={inUnit(f.fixed(strategy.high_water_mark, 2))} />
-          <div className="hwm">
-            {/* Holding skips the dialog, so what the reset does is spelled out here. */}
-            <p className="muted">
-              Resetting moves it from {hwm == null ? "—" : f.fixed(hwm, 2)} to the current PnL, {f.signed(strategy.pnl, 2)},
-              so drawdown goes from {drawdownNow == null ? "—" : f.fixed(drawdownNow, 2)} to 0. That loosens the limits in effect.
-            </p>
-            <HoldButton
-              disabled={locked}
-              doneLabel="Sent"
-              onConfirm={() => control.resetHighWaterMark(strategy, true)}
-              onKeyboard={() => control.resetHighWaterMark(strategy)}
-            >
-              Hold to reset high water mark
-            </HoldButton>
-          </div>
-        </Card>
+    ),
+    limits: (
+      <Card flush>
+        <CardHeader reorder={sortable.reorder("limits")} title="Drawdown limits" subtitle={`Drawdown now ${strategy.drawdown == null ? "unknown (mark invalid)" : f.fixed(strategy.drawdown, 2)} · 0 turns a limit off`} />
+        <form className="limits" onSubmit={submit}>
+          <TextField label={inUnit("Reduce at")} type="number" step="any" min="0" value={reduce} error={errors.reduce} onChange={e => { setReduce(e.target.value); setErrors({}); }} disabled={locked} />
+          <TextField label={inUnit("Shutdown at")} type="number" step="any" min="0" value={shutdown} error={errors.shutdown} onChange={e => { setShutdown(e.target.value); setErrors({}); }} disabled={locked} />
+          <Button type="submit" variant="primary" disabled={locked || unchanged} title={unchanged ? "These are the limits in effect" : undefined}>
+            {pending?.kind === "limits" ? "Applying…" : "Apply limits"}
+          </Button>
+        </form>
+      </Card>
+    ),
+    hwm: (
+      <Card flush>
+        <CardHeader reorder={sortable.reorder("hwm")} title="High water mark" subtitle={inUnit(f.fixed(strategy.high_water_mark, 2))} />
+        <div className="hwm">
+          {/* Holding skips the dialog, so what the reset does is spelled out here. */}
+          <p className="muted">
+            Resetting moves it from {hwm == null ? "—" : f.fixed(hwm, 2)} to the current PnL, {f.signed(strategy.pnl, 2)},
+            so drawdown goes from {drawdownNow == null ? "—" : f.fixed(drawdownNow, 2)} to 0. That loosens the limits in effect.
+          </p>
+          <HoldButton
+            disabled={locked}
+            doneLabel="Sent"
+            onConfirm={() => control.resetHighWaterMark(strategy, true)}
+            onKeyboard={() => control.resetHighWaterMark(strategy)}
+          >
+            Hold to reset high water mark
+          </HoldButton>
+        </div>
+      </Card>
+    ),
+    sent: (
+      <Card flush>
+        <CardHeader reorder={sortable.reorder("sent")} title="Sent from this console" subtitle="This session only" />
+        <ol className="actions-log">
+          {actions.map(action => (
+            <li key={`${action.at}-${action.what}`} className="actions-log__item">
+              <span className="actions-log__time">{f.clock(action.at)}</span>
+              <span className="actions-log__what">{action.what}</span>
+              <span className={cx("actions-log__outcome", OUTCOME_TONE[action.outcome] && `actions-log__outcome--${OUTCOME_TONE[action.outcome]}`)}>
+                {OUTCOME_LABEL[action.outcome]}{action.detail ? `: ${action.detail}` : ""}
+              </span>
+            </li>
+          ))}
+        </ol>
+      </Card>
+    ),
+  };
+  return (
+    <div className="controls">
+      {refused
+        ? <Notice>The backend refuses controls: it was started read-only. Modes and limits can only be changed through a backend that accepts them.</Notice>
+        : controlsEnabled
+          ? <Notice tone="warning">Changes here go to the live strategy. Each one asks for confirmation first; a reset is confirmed by holding its button.</Notice>
+          : <Notice>This console is read-only. Start it with <code>WHITEROSE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
+      {controlsEnabled && !refused && reason ? <Notice tone={busy ? "info" : "warning"}>{reason}.</Notice> : null}
+      <div ref={sortable.container} className="card-slots">
+        {sortable.order.map((id, index) => <div key={id} {...sortable.slot((index === 1 || index === 2) && "card-slots__half")}>{cards[id]}</div>)}
+        {sortable.live}
       </div>
-      {actions.length ? (
-        <Card flush>
-          <CardHeader title="Sent from this console" subtitle="This session only" />
-          <ol className="actions-log">
-            {actions.map(action => (
-              <li key={`${action.at}-${action.what}`} className="actions-log__item">
-                <span className="actions-log__time">{f.clock(action.at)}</span>
-                <span className="actions-log__what">{action.what}</span>
-                <span className={cx("actions-log__outcome", OUTCOME_TONE[action.outcome] && `actions-log__outcome--${OUTCOME_TONE[action.outcome]}`)}>
-                  {OUTCOME_LABEL[action.outcome]}{action.detail ? `: ${action.detail}` : ""}
-                </span>
-              </li>
-            ))}
-          </ol>
-        </Card>
-      ) : null}
     </div>
   );
 }

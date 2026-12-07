@@ -5,7 +5,7 @@ export { cx } from "./cx.ts";
 export { Avatar, AvatarPair } from "./Avatar.tsx";
 export { Icon, type IconName } from "./Icon.tsx";
 export { Button, IconButton } from "./Button.tsx";
-export { Card, CardHeader, CardBody } from "./Card.tsx";
+export { Card, CardHeader, CardBody, type Reorderable } from "./Card.tsx";
 export { StatusDot, Tag, Badge, Kbd, type StatusTone } from "./Status.tsx";
 export { StatGroup, Stat } from "./Stat.tsx";
 export {
@@ -22,6 +22,7 @@ export {
 export { ResizeHandle } from "./ResizeHandle.tsx";
 export { HoldButton } from "./HoldButton.tsx";
 export { ScrollRow } from "./ScrollRow.tsx";
+export { Grip } from "./Grip.tsx";
 export { TooltipLayer } from "./Tooltip.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
 export { useReorder } from "./useReorder.ts";

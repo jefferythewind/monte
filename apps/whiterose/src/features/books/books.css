@@ -17,34 +17,12 @@
   overflow: hidden;
 }
 .ladder-card__head { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-3); }
-.ladder-card__head--movable { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
-/* Figures can be selected and copied; the card is picked up by its title row. */
-.ladder-card__head--movable [data-selectable] { cursor: auto; user-select: text; -webkit-user-select: text; }
-:root[data-reordering], :root[data-reordering] * { cursor: grabbing !important; }
 .ladder-card__title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .ladder-card__name { display: flex; flex: 1; min-width: 0; overflow: hidden; }
 .ladder-card__name .market-name, .ladder-card__name .market-name__text { min-width: 0; }
 /* The pair gives way last, and then with an ellipsis rather than under its neighbours. */
 .ladder-card__name .market-name__pair { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ladder-card__end { margin-left: auto; display: flex; align-items: center; gap: var(--space-1); flex: none; }
-.ladder-card__grip {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 24px;
-  margin-left: -6px;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-subtle);
-  cursor: inherit;
-  transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
-}
-@media (hover: hover) and (pointer: fine) {
-  .ladder-card__head--movable:hover .ladder-card__grip { color: var(--color-text-muted); }
-}
-.ladder-card__grip[aria-pressed="true"] { color: var(--color-accent); background: var(--color-accent-soft); }
 .ladder-card--reference .market-name__pair { color: var(--color-text-muted); }
 .ladder-card__facts { gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* One line: what does not fit scrolls sideways (ScrollRow) rather than pushing the book down. */
@@ -181,22 +159,8 @@
   .ladder { font-size: var(--text-md); }
 }
 
-/* ---- Strategy books, traded first: the traded book wide and complete, references lean ---- */
+/* ---- Strategy books ---- */
 .books__actions { display: flex; align-items: center; gap: var(--space-3); }
-.books--focus { grid-template-columns: repeat(var(--books-cols, 4), minmax(0, 1fr)); }
-.books--focus > .ladder-card--traded { grid-column: span 2; }
-@container main (max-width: 1100px) {
-  .books--focus { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@container main (max-width: 640px) {
-  .books--focus { grid-template-columns: minmax(0, 1fr); }
-  .books--focus > .ladder-card--traded { grid-column: auto; }
-}
-.books--focus .ladder-card--reference .ladder { --ladder-cols: minmax(0, 1fr) minmax(0, 1fr); }
-.books--focus .ladder-card--reference :is(.ladder__own, .ladder__trade) { display: none; }
-.books--focus .ladder-card--reference .ladder__mid { grid-column: 2; }
-/* The empty line keeps its height, so every card's ladder starts at the same place. */
-.books--focus .ladder-card--reference .ladder-card__none { visibility: hidden; }
 
 /* ---- Picker, chart button, zoom ---- */
 .ladder-card__picker {

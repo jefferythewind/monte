@@ -2,8 +2,13 @@ import { Card, CardHeader, DataTable, EmptyState, Tag, type Column } from "../..
 import * as f from "../../lib/format.ts";
 import { botAgeMs, state } from "../../lib/store.ts";
 import type { Actor, Order, Strategy } from "../../lib/types.ts";
+import type { ReactNode } from "react";
 import { MarketName } from "../assets/MarketIdentity.tsx";
+import { useSortable } from "../../app/sortable.tsx";
 import { FundsCard } from "./Funds.tsx";
+
+const ORDER_CARDS = ["open", "fills", "actors", "funds"];
+const ORDER_LABEL: Record<string, string> = { open: "Open orders", fills: "Recent fills", actors: "Actors", funds: "Funds" };
 
 const side = (order: Order) => <Tag tone={order.side === "buy" ? "bid" : "ask"}>{order.side === "buy" ? "Buy" : "Sell"}</Tag>;
 
@@ -48,26 +53,39 @@ export function OrdersTab({ strategy }: { strategy: Strategy }) {
   // What this console saw fill, partial fills included; the bot itself only lists the last few seconds.
   const filled = (state.fillTape.get(strategy.strategy_id) ?? []).slice().reverse();
   const orderKey = (o: Order) => `${o.side}|${o.instrument}|${o.price}|${o.created_timestamp}|${o.actor_id}`;
-  return (
-    <div className="orders">
+  const sortable = useSortable("orders", ORDER_CARDS, { label: id => ORDER_LABEL[id], swap: true });
+  const cards: Record<string, ReactNode> = {
+    open: (
       <Card flush>
-        <CardHeader title="Open orders" subtitle={String(active.length)} />
+        <CardHeader title="Open orders" subtitle={String(active.length)} reorder={sortable.reorder("open")} />
         <DataTable label="Open orders" dense height={40 + 6 * 40} scope={strategy.strategy_id} columns={openColumns(strategy)} rows={active} rowKey={orderKey} empty={<EmptyState title="No open orders" />} />
       </Card>
+    ),
+    fills: (
       <Card flush>
-        <CardHeader title="Recent fills" subtitle={filled.length ? `Last ${filled.length} seen by this console` : "Since this console opened"} />
+        <CardHeader title="Recent fills" subtitle={filled.length ? `Last ${filled.length} seen by this console` : "Since this console opened"} reorder={sortable.reorder("fills")} />
         <DataTable label="Recent fills" dense height={40 + 8 * 40} scope={strategy.strategy_id} columns={fillColumns} rows={filled} rowKey={o => `${orderKey(o)}|${o.updated_timestamp}|${o.filled_quantity}`} empty={<EmptyState title="No fills since this console opened" />} />
       </Card>
-      <div className="orders__pair">
-        <Card flush>
-          <CardHeader title="Actors" subtitle="Where each part of the strategy values its market" />
-          <DataTable label="Actors" dense columns={actorColumns} rows={strategy.actors ?? []} rowKey={a => a.actor_id} empty={<EmptyState title="No actors reported" />} />
-        </Card>
-        <Card flush>
-          <CardHeader title="Funds" subtitle="Deposit value, gas and balances per wallet" />
-          <FundsCard strategy={strategy} />
-        </Card>
-      </div>
+    ),
+    actors: (
+      <Card flush>
+        <CardHeader title="Actors" subtitle="Where each part of the strategy values its market" reorder={sortable.reorder("actors")} />
+        <DataTable label="Actors" dense columns={actorColumns} rows={strategy.actors ?? []} rowKey={a => a.actor_id} empty={<EmptyState title="No actors reported" />} />
+      </Card>
+    ),
+    funds: (
+      <Card flush>
+        <CardHeader title="Funds" subtitle="Deposit value, gas and balances per wallet" reorder={sortable.reorder("funds")} />
+        <FundsCard strategy={strategy} />
+      </Card>
+    ),
+  };
+  // Slots: two full width, then two side by side. A card dropped on another
+  // trades places with it and takes that slot's width.
+  return (
+    <div ref={sortable.container} className="orders card-slots">
+      {sortable.order.map((id, index) => <div key={id} {...sortable.slot((index === 2 || index === 3) && "card-slots__half")}>{cards[id]}</div>)}
+      {sortable.live}
     </div>
   );
 }

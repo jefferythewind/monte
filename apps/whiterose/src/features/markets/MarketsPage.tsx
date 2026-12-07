@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type React from "react";
 import {
-  Button, EmptyState, IconButton, cx, PageHeader, Popover, ScrollRow, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast,
+  Button, EmptyState, Grip, IconButton, cx, PageHeader, Popover, ScrollRow, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast, type Reorderable,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import {
@@ -33,7 +33,7 @@ function tradedFirst(panels: { instrument: string }[]) {
 function PriceTile({ instrument, actions, reorder }: {
   instrument: string;
   actions: React.ReactNode;
-  reorder: { handle: React.HTMLAttributes<HTMLElement>; grip: React.HTMLAttributes<HTMLButtonElement> };
+  reorder: Reorderable;
 }) {
   const book = state.books.get(instrument);
   const strategyId = cardStrategy(instrument);
@@ -44,7 +44,8 @@ function PriceTile({ instrument, actions, reorder }: {
   const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   return (
     <section className="price-tile" aria-label={instrument}>
-      <header className="price-tile__head ladder-card__head--movable" {...reorder.handle}>
+      <header className="price-tile__head ds-movable" {...reorder.handle}>
+        <Grip {...reorder.grip} />
         <MarketName instrument={instrument} size="sm" />
         <ScrollRow as="span" className="price-tile__facts" data-selectable>
           {book?.spread_bps != null ? <span data-tip="Spread"><span className="sr-only">Spread </span>{f.bps(book.spread_bps, 1)}</span> : null}

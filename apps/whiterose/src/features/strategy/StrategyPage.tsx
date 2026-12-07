@@ -2,7 +2,7 @@
 // the market), then its figures, charts, orders, log and controls.
 
 import {
-  Badge, Button, Card, CardHeader, EmptyState, IconButton, PageHeader, Segmented, Stepper, Tabs, cx, type TabItem,
+  Badge, Button, Card, CardHeader, EmptyState, Grip, IconButton, PageHeader, Stepper, Tabs, cx, type Reorderable, type TabItem,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
@@ -23,6 +23,7 @@ import { ControlsTab } from "./ControlsTab.tsx";
 import { AlertSlot } from "./AlertSlot.tsx";
 import { MarketChart } from "./MarketChart.tsx";
 import { openSection } from "./openSection.ts";
+import { useSortable } from "../../app/sortable.tsx";
 import "./strategy.css";
 
 export const STRATEGY_TABS: { value: StrategyTab; label: string }[] = [
@@ -47,53 +48,39 @@ export function neighbour(id: string, step: number): string | null {
   return list[Math.min(list.length - 1, Math.max(0, index < 0 ? 0 : index + step))].strategy_id;
 }
 
-function Books({ strategy }: { strategy: Strategy }) {
+/** A strategy's books, every one the same width, in the order they were dragged into. */
+function Books({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderable }) {
   useTopics("books", "prefs", "tick");
   const traded = new Set(tradedInstruments(strategy));
-  let instruments = strategyInstruments(strategy);
+  const instruments = strategyInstruments(strategy);
   const references = instruments.length - traded.size;
-  // Focus only means something with both kinds: the books it trades in are
-  // where its orders rest; the references are context for the price.
-  const mixed = traded.size > 0 && references > 0;
-  const focus = mixed && state.prefs.booksLayout === "focus";
-  if (focus) instruments = instruments.filter(i => traded.has(i)).concat(instruments.filter(i => !traded.has(i)));
+  const sortable = useSortable(`books:${strategy.strategy_id}`, instruments, { label: instrument => instrument });
   const subtitle = `${traded.size} traded · ${references} reference`;
-  const stepper = (
-    <>
-      {mixed ? (
-        <Segmented
-          label="Books layout"
-          value={state.prefs.booksLayout}
-          onChange={value => setPref("booksLayout", value)}
-          options={[
-            { value: "focus", label: "Traded first", title: "The traded book wide and complete, references with price and size only" },
-            { value: "even", label: "Even", title: "Every book the same width, with every column" },
-          ]}
-        />
-      ) : null}
-      <Stepper label="Levels" value={state.prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />
-    </>
-  );
+  const stepper = <Stepper label="Levels" value={state.prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />;
   const grid = (
-    <div className={cx("ladder-grid books", focus && "books--focus")} style={{ ["--books-cols" as string]: Math.max(1, Math.min(4, traded.size * 2 + references)) }}>
+    <div ref={sortable.container} className="ladder-grid books">
       {instruments.length === 0 ? <EmptyState icon="book" title="This strategy reports no markets" /> : null}
-      {instruments.map(instrument => (
-        <LadderCard
-          key={instrument}
-          instrument={instrument}
-          strategyId={strategy.strategy_id}
-          levels={state.prefs.bookLevels}
-          role={traded.has(instrument) ? "traded" : "reference"}
-          expanded={state.prefs.expanded.includes(instrument)}
-          onToggleChart={() => toggleExpanded(instrument)}
-        />
+      {sortable.order.map(instrument => (
+        <div key={instrument} {...sortable.slot()}>
+          <LadderCard
+            instrument={instrument}
+            strategyId={strategy.strategy_id}
+            levels={state.prefs.bookLevels}
+            role={traded.has(instrument) ? "traded" : "reference"}
+            expanded={state.prefs.expanded.includes(instrument)}
+            onToggleChart={() => toggleExpanded(instrument)}
+            reorder={instruments.length > 1 ? sortable.reorder(instrument) : undefined}
+          />
+        </div>
       ))}
+      {sortable.live}
     </div>
   );
   if (design.flatBooks) {
     return (
       <section className="books-flat" aria-labelledby="books-title">
-        <header className="books-flat__head">
+        <header className={cx("books-flat__head", reorder && "ds-movable")} {...reorder?.handle}>
+          {reorder ? <Grip {...reorder.grip} /> : null}
           <h2 id="books-title">Books</h2>
           <span className="muted">{subtitle}</span>
           <span className="books-flat__actions">{stepper}</span>
@@ -104,9 +91,54 @@ function Books({ strategy }: { strategy: Strategy }) {
   }
   return (
     <Card aria-labelledby="books-title">
-      <CardHeader id="books-title" title="Books" subtitle={subtitle} actions={<span className="books__actions">{stepper}</span>} />
+      <CardHeader id="books-title" title="Books" subtitle={subtitle} actions={<span className="books__actions">{stepper}</span>} reorder={reorder} />
       {grid}
     </Card>
+  );
+}
+
+/** The tabbed group: performance, orders, log and controls. */
+function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderable }) {
+  const id = strategy.strategy_id;
+  const tab = state.prefs.strategyTab;
+  const unread = state.unreadErrors.get(id) ?? 0;
+  const tabs: TabItem<StrategyTab>[] = STRATEGY_TABS.map(item => ({
+    ...item,
+    badge: item.value === "log" && unread ? <Badge title={`${unread} unread errors`}>{unread}</Badge> : undefined,
+  }));
+  return (
+    <section className="strategy__sections" aria-label="Strategy sections">
+      <div className={cx("strategy__tabs-bar", reorder && "ds-movable")} {...reorder?.handle}>
+        {reorder ? <Grip {...reorder.grip} /> : null}
+        <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => setPref("strategyTab", value)} />
+      </div>
+      <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined}>
+        {tab === "performance" ? <PerformanceTab strategyId={id} /> : null}
+        {tab === "orders" ? <OrdersTab strategy={strategy} /> : null}
+        {tab === "log" ? <LogTab strategyId={id} /> : null}
+        {tab === "controls" ? <ControlsTab strategy={strategy} /> : null}
+      </div>
+    </section>
+  );
+}
+
+const SECTION_LABEL: Record<string, string> = { market: "Market", books: "Books", tabs: "Performance, orders, log and controls" };
+
+/** The page's sections, in the order they were dragged into. */
+function Sections({ strategy }: { strategy: Strategy }) {
+  const ids = design.priceChart ? ["market", "books", "tabs"] : ["books", "tabs"];
+  const sortable = useSortable("strategy", ids, { label: id => SECTION_LABEL[id] ?? id });
+  return (
+    <div ref={sortable.container} className="strategy__stack">
+      {sortable.order.map(id => (
+        <div key={id} {...sortable.slot()}>
+          {id === "market" ? <MarketChart strategy={strategy} reorder={sortable.reorder(id)} /> : null}
+          {id === "books" ? <Books strategy={strategy} reorder={sortable.reorder(id)} /> : null}
+          {id === "tabs" ? <SectionTabs strategy={strategy} reorder={sortable.reorder(id)} /> : null}
+        </div>
+      ))}
+      {sortable.live}
+    </div>
   );
 }
 
@@ -138,14 +170,8 @@ export function StrategyPage({ id }: { id: string }) {
       </div>
     );
   }
-  const tab = state.prefs.strategyTab;
   const tele = telemetry(strategy, dataNow());
   const start = runStart(id);
-  const unread = state.unreadErrors.get(id) ?? 0;
-  const tabs: TabItem<StrategyTab>[] = STRATEGY_TABS.map(item => ({
-    ...item,
-    badge: item.value === "log" && unread ? <Badge title={`${unread} unread errors`}>{unread}</Badge> : undefined,
-  }));
   const prev = neighbour(id, -1);
   const next = neighbour(id, 1);
   const order = walkOrder();
@@ -200,18 +226,8 @@ export function StrategyPage({ id }: { id: string }) {
       <div className="strategy-layout">
         <div className="strategy">
           {alertsInline ? <AlertSlot strategyId={id} /> : null}
-          {design.priceChart ? <MarketChart strategy={strategy} /> : null}
-          <Books strategy={strategy} />
           {design.stats === "card" || (design.stats === "rail" && (!design.rail || state.prefs.railCollapsed)) ? <StatsCard strategy={strategy} /> : null}
-          <section className="strategy__sections" aria-label="Strategy sections">
-            <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => setPref("strategyTab", value)} />
-            <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined}>
-              {tab === "performance" ? <PerformanceTab strategyId={id} /> : null}
-              {tab === "orders" ? <OrdersTab strategy={strategy} /> : null}
-              {tab === "log" ? <LogTab strategyId={id} /> : null}
-              {tab === "controls" ? <ControlsTab strategy={strategy} /> : null}
-            </div>
-          </section>
+          <Sections strategy={strategy} />
         </div>
       </div>
     </div>

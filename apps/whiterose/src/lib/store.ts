@@ -41,8 +41,12 @@ export interface Prefs {
   workspace: { instrument: string }[];
   levels: number;
   bookLevels: number;
-  /** Strategy books: the traded book wide with references lean, or all the same. */
-  booksLayout: "focus" | "even";
+  /**
+   * The order cards were dragged into, by section (strategy sections, a
+   * strategy's books, performance, orders, controls). Cards a section has
+   * that are not listed go after those that are, in their own order.
+   */
+  layouts: Record<string, string[]>;
   sidebarCollapsed: boolean;
   /** The strategy side panel folded to a strip of icons. */
   railCollapsed: boolean;
@@ -83,7 +87,7 @@ const DEFAULT_PREFS: Prefs = {
   workspace: [],
   levels: 12,
   bookLevels: 8,
-  booksLayout: "focus",
+  layouts: {},
   sidebarCollapsed: false,
   railCollapsed: false,
   railWidth: RAIL_WIDTH.initial,
@@ -120,7 +124,9 @@ function validPrefs(prefs: Prefs): Prefs {
   if (!["performance", "orders", "log", "controls"].includes(out.strategyTab)) out.strategyTab = DEFAULT_PREFS.strategyTab;
   if (!["overview", "risk", "execution", "markouts"].includes(out.tableView)) out.tableView = DEFAULT_PREFS.tableView;
   if (!Array.isArray(out.workspace)) out.workspace = [];
-  if (out.booksLayout !== "focus" && out.booksLayout !== "even") out.booksLayout = DEFAULT_PREFS.booksLayout;
+  if (!out.layouts || typeof out.layouts !== "object" || Array.isArray(out.layouts)) out.layouts = {};
+  out.layouts = Object.fromEntries(Object.entries(out.layouts).filter(([, ids]) => Array.isArray(ids) && ids.every(id => typeof id === "string")));
+  delete (out as Partial<Prefs> & { booksLayout?: unknown }).booksLayout;
   if (!STRATEGY_VIEWS.includes(out.strategyView)) out.strategyView = DEFAULT_PREFS.strategyView;
   if (!MARKET_VIEWS.includes(out.marketView)) out.marketView = DEFAULT_PREFS.marketView;
   if (!MARKET_WINDOWS.some(w => w.value === out.marketWindow)) out.marketWindow = DEFAULT_PREFS.marketWindow;

@@ -5,6 +5,12 @@
 // is dropped, so the layout never jumps under the pointer. Each card is moved
 // with a transform only, measured against where the cards were when the drag
 // started.
+//
+// Two ways to land: `insert` (the default) takes the card out and puts it
+// back at the drop, the cards in between closing up; `swap` trades places
+// with the card dropped on, every other card staying put. Swap suits a
+// layout of slots of different sizes, where each card takes the size of the
+// slot it lands in.
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { reducedMotion } from "./motion.ts";
@@ -23,12 +29,14 @@ interface Drag {
 
 const SETTLE_MS = 250;
 
-export function useReorder<T extends HTMLElement>({ count, onMove, label }: {
+export function useReorder<T extends HTMLElement>({ count, onMove, label, swap = false }: {
   count: number;
-  /** Commit: move the item at `from` to `to`. */
+  /** Commit: move the item at `from` to `to` (or, with `swap`, trade the two). */
   onMove: (from: number, to: number) => void;
   /** Names the item at an index, for announcements. */
   label: (index: number) => string;
+  /** The dropped card trades places with the one under it instead of being inserted. */
+  swap?: boolean;
 }) {
   const container = useRef<T | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -59,6 +67,13 @@ export function useReorder<T extends HTMLElement>({ count, onMove, label }: {
   const shift = (d: Drag) => {
     d.items.forEach((el, i) => {
       if (i === d.from) return;
+      if (swap) {
+        // Only the card under the drop moves, to where the dragged one was.
+        const dx = i === d.to ? d.homes[d.from].left - d.homes[i].left : 0;
+        const dy = i === d.to ? d.homes[d.from].top - d.homes[i].top : 0;
+        el.style.transform = dx || dy ? `translate(${dx}px, ${dy}px)` : "";
+        return;
+      }
       // Where this item ends up if the dragged one lands at `to`.
       let slot = i;
       if (d.from < d.to && i > d.from && i <= d.to) slot = i - 1;
@@ -171,6 +186,7 @@ export function useReorder<T extends HTMLElement>({ count, onMove, label }: {
       if (key === "Escape") {
         event.preventDefault();
         const start = keyboardStart.current;
+        // A swap is its own undo; an insert is undone by moving it back.
         if (start != null && start !== index) {
           keyboardMoving.current = true;
           onMove(index, start);
@@ -191,7 +207,16 @@ export function useReorder<T extends HTMLElement>({ count, onMove, label }: {
       if (to === index) return;
       // From the keyboard the move is immediate.
       keyboardMoving.current = true;
-      onMove(index, to);
+      if (swap) {
+        // As with a drop: the card trades places with the one at `to` only.
+        // Undo the trade made by the previous arrow first, so the cards it
+        // passed over go back where they were.
+        const start = keyboardStart.current ?? index;
+        if (index !== start) onMove(start, index);
+        if (to !== start) onMove(start, to);
+      } else {
+        onMove(index, to);
+      }
       setGrabbed(to);
       setMessage(`${label(index)} moved to position ${to + 1} of ${count}`);
       refocus(to);

@@ -3,7 +3,7 @@
 // sell against the price?", which the books (only now) cannot.
 
 import { useState } from "react";
-import { Card, CardHeader, Legend, Segmented, TimeChart, type Marker } from "../../ds/index.ts";
+import { Card, CardHeader, Legend, Segmented, TimeChart, type Marker, type Reorderable } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { botTimeMs, now, state, tradedInstruments, useTopics } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
@@ -15,7 +15,7 @@ const WINDOWS = [
   { value: 30 * 60_000, label: "30m" },
 ];
 
-export function MarketChart({ strategy }: { strategy: Strategy }) {
+export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderable }) {
   useTopics("tick");
   const markets = tradedInstruments(strategy);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -45,6 +45,7 @@ export function MarketChart({ strategy }: { strategy: Strategy }) {
   return (
     <Card flush>
       <CardHeader
+        reorder={reorder}
         title="Market"
         subtitle={`${market.pair} · ${venueName(market.venue)} · ${markers.length} fill${markers.length === 1 ? "" : "s"} shown`}
         actions={

@@ -5,6 +5,7 @@ import { netMarkouts } from "../../lib/health.ts";
 import { design } from "../../app/design.ts";
 import * as f from "../../lib/format.ts";
 import { setPref, state } from "../../lib/store.ts";
+import { useSortable } from "../../app/sortable.tsx";
 
 const RANGES = [
   { value: 15 * 60e3, label: "15m" },
@@ -16,6 +17,9 @@ const RANGES = [
 const DEFAULT_HORIZONS = [0, 1, 2, 4, 8, 16];
 const RAMP_STEPS = 6;
 const DRAWDOWN_PX = 64;
+
+const PERFORMANCE_CARDS = ["pnl", "markout", "horizon"];
+const PERFORMANCE_LABEL: Record<string, string> = { pnl: "PnL", markout: "Cumulative markout", horizon: "Markout by horizon" };
 
 /**
  * Horizons are ordered, so they share one hue from faint (at the fill) to
@@ -138,14 +142,21 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       ) : null}
     </div>
   );
-  const pnlCard = (
-    <Card flush className="performance__pnl">
+  // The first card takes the big slot (left, as tall as the other two in
+  // the mosaic; full width above them otherwise); dropping a card on another
+  // trades their slots, and each takes the size of the slot it is in.
+  const sortable = useSortable("performance", PERFORMANCE_CARDS, { label: id => PERFORMANCE_LABEL[id], swap: true });
+  const fill = (main: boolean) => main && mosaic;
+
+  const pnlCard = (main: boolean) => (
+    <Card flush className={cx("performance__pnl", fill(main) && "performance__main")}>
       <CardHeader
         title="PnL"
         subtitle={last != null ? <span className={f.tone(last)}>{f.signed(last, 2)}</span> : null}
         actions={range}
+        reorder={sortable.reorder("pnl")}
       />
-      <div className="chart-pad chart-pad--fill">
+      <div className={cx("chart-pad", fill(main) && "chart-pad--fill")}>
         {pnl.length > 1 ? (
           <ScrollRow as="dl" className="pnl-figures">
             <div><dt>High water</dt><dd>{f.fixed(lastHwm, 2)}</dd></div>
@@ -153,7 +164,7 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
             <div><dt>Worst drawdown in range</dt><dd>{f.fixed(worstDrawdown, 2)}</dd></div>
           </ScrollRow>
         ) : null}
-        {mosaic ? <FillHeight min={300}>{pnlCharts}</FillHeight> : pnlCharts(300)}
+        {fill(main) ? <FillHeight min={300}>{pnlCharts}</FillHeight> : pnlCharts(main ? 300 : 230)}
         <Legend items={[
           // Half and half: the line is green above zero and red below.
           { label: "PnL", color: "linear-gradient(90deg, var(--color-pos) 50%, var(--color-neg) 50%)", kind: "line" },
@@ -163,18 +174,21 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       </div>
     </Card>
   );
-  const markoutCard = (
-    <Card flush className="performance__markout">
-      <CardHeader title="Cumulative markout" subtitle="Net of fees" actions={design.markouts === "stacked" ? range : null} />
-      <div className="chart-pad">
-        <TimeChart
-          label="Cumulative markout by horizon"
-          height={mosaic ? 170 : 220}
-          format={money}
-          baseline={0}
-          series={markoutSeries}
-          emphasis={focus}
-        />
+  const markoutChart = (height: number) => (
+    <TimeChart
+      label="Cumulative markout by horizon"
+      height={height}
+      format={money}
+      baseline={0}
+      series={markoutSeries}
+      emphasis={focus}
+    />
+  );
+  const markoutCard = (main: boolean) => (
+    <Card flush className={cx("performance__markout", fill(main) && "performance__main")}>
+      <CardHeader title="Cumulative markout" subtitle="Net of fees" actions={design.markouts === "stacked" ? range : null} reorder={sortable.reorder("markout")} />
+      <div className={cx("chart-pad", fill(main) && "chart-pad--fill")}>
+        {fill(main) ? <FillHeight min={260}>{markoutChart}</FillHeight> : markoutChart(main ? 300 : mosaic ? 170 : 220)}
         <Legend
           items={markoutSeries.map(s => ({ key: s.key, label: s.label, color: s.color, kind: "line" }))}
           active={focus}
@@ -183,38 +197,32 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       </div>
     </Card>
   );
-  const horizonCard = (
-    <Card flush className="performance__horizon">
-      <CardHeader title="Markout by horizon" subtitle="This run, net of fees" />
-      <div className="chart-pad">
-        <HorizonChart
-          label="Net markout at each horizon after the fill"
-          height={mosaic ? 190 : 250}
-          format={v => f.signed(v, horizonDecimals)}
-          points={horizonPoints}
-          active={focus}
-          onHover={setFocus}
-        />
+  const horizonChart = (height: number) => (
+    <HorizonChart
+      label="Net markout at each horizon after the fill"
+      height={height}
+      format={v => f.signed(v, horizonDecimals)}
+      points={horizonPoints}
+      active={focus}
+      onHover={setFocus}
+    />
+  );
+  const horizonCard = (main: boolean) => (
+    <Card flush className={cx("performance__horizon", fill(main) && "performance__main")}>
+      <CardHeader title="Markout by horizon" subtitle="This run, net of fees" reorder={sortable.reorder("horizon")} />
+      <div className={cx("chart-pad", fill(main) && "chart-pad--fill")}>
+        {fill(main) ? <FillHeight min={260}>{horizonChart}</FillHeight> : horizonChart(main ? 300 : mosaic ? 190 : 250)}
       </div>
     </Card>
   );
+  const cards: Record<string, (main: boolean) => ReactNode> = { pnl: pnlCard, markout: markoutCard, horizon: horizonCard };
+  const layout = mosaic ? "mosaic" : design.markouts === "stacked" ? "stacked" : "split";
   return (
     <div className="performance">
-      {mosaic ? (
-        <div className="performance__mosaic">
-          {pnlCard}
-          {markoutCard}
-          {horizonCard}
-        </div>
-      ) : (
-        <>
-          {pnlCard}
-          <div className={cx("performance__pair", design.markouts === "stacked" && "performance__pair--stacked")}>
-            {markoutCard}
-            {horizonCard}
-          </div>
-        </>
-      )}
+      <div ref={sortable.container} className={cx("performance__cards", `performance__cards--${layout}`)}>
+        {sortable.order.map((id, index) => <div key={id} {...sortable.slot()}>{cards[id](index === 0)}</div>)}
+      </div>
+      {sortable.live}
       <p className="footnote">Markouts are marked to the strategy's PnL mark. Good for watching this run; not comparable with research markouts, which use the microprice.</p>
     </div>
   );

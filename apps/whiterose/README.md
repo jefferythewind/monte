@@ -34,9 +34,16 @@ anything need my attention right now?
   or the command menu. Its **books** come first: its
   orders on each price as `remaining / filled`, fills fading out where they
   happened, market trades, and its fair value against the midpoint. This is
-  what to read before changing anything. When it trades some markets and
-  only reads others, the books can put the traded one first, wide and with
-  every column, and the references lean beside it; or show them all evenly.
+  what to read before changing anything. Every book is the same width,
+  with every column.
+- **Cards move.** Any card can be dragged by its header (six dots before
+  its title) within its section, or from the keyboard: focus the dots,
+  `Space`, arrows, `Space` (`Esc` puts it back). The page's sections move
+  too: Market, Books and the tabbed group. In Performance, Orders and
+  Controls the slots keep their sizes: a card dropped on another trades
+  places with it, and each takes the size of the slot it lands in (move a
+  markout chart onto PnL and it becomes the big one, PnL takes its place).
+  The order is kept between sessions, per strategy for its books.
 - Under the books: status and run time, six key figures with trend lines,
   and sections for Performance (PnL green above zero and red below, against
   its high water mark, with the drawdown on the same clock underneath;
@@ -296,7 +303,9 @@ where it went, that a press registered. The rules, all in `src/ds/`:
   their depth bars glide and changed sizes flash, which is enough at that
   update rate.
 - Destructive actions without a dialog use `HoldButton`; panel edges use
-  `ResizeHandle`; reorderable grids use `useReorder`.
+  `ResizeHandle`; reorderable grids use `useReorder` (insert, or `swap`
+  for slots of different sizes), with `Grip` and a `ds-movable` header;
+  sections keep their order through `useSortable` (`app/sortable.tsx`).
 
 Feature code composes components from `src/ds/index.ts` and does not style
 raw elements itself. A new pattern used in more than one place becomes a

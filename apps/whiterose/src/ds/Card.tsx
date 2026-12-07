@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from "react";
 import { cx } from "./cx.ts";
+import { Grip } from "./Grip.tsx";
 import "./Card.css";
 
 export interface CardProps extends HTMLAttributes<HTMLElement> {
@@ -18,11 +19,20 @@ export interface CardHeaderProps {
   actions?: ReactNode;
   children?: ReactNode;
   id?: string;
+  /** Makes the header pick the card up, with six dots before the title (from `useReorder`). */
+  reorder?: Reorderable;
 }
 
-export function CardHeader({ title, subtitle, actions, children, id }: CardHeaderProps) {
+/** What `useReorder` gives one card: the element to drag it by, and its keyboard grip. */
+export interface Reorderable {
+  handle: HTMLAttributes<HTMLElement>;
+  grip: HTMLAttributes<HTMLButtonElement>;
+}
+
+export function CardHeader({ title, subtitle, actions, children, id, reorder }: CardHeaderProps) {
   return (
-    <header className="ds-card__header">
+    <header className={cx("ds-card__header", reorder && "ds-movable")} {...reorder?.handle}>
+      {reorder ? <Grip {...reorder.grip} /> : null}
       <div className="ds-card__titles">
         <h2 className="ds-card__title" id={id}>{title}</h2>
         {subtitle ? <span className="ds-card__subtitle">{subtitle}</span> : null}

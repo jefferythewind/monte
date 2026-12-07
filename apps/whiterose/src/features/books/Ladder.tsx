@@ -7,9 +7,9 @@
 // the same number of rows: depth bars glide from one update to the next, and
 // the page never changes height while a book moves.
 
-import type { HTMLAttributes, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useEffect, useRef } from "react";
-import { Button, Icon, IconButton, ScrollRow, StatusDot, Tag, cx } from "../../ds/index.ts";
+import { Button, Grip, Icon, IconButton, ScrollRow, StatusDot, Tag, cx, type Reorderable } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { feedProblems } from "../../lib/health.ts";
 import { ZOOM_STEPS } from "../../lib/priceGrid.ts";
@@ -305,7 +305,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
   role?: "traded" | "reference";
   actions?: ReactNode;
   /** Makes the header pick the card up, and adds a keyboard grip. */
-  reorder?: { handle: HTMLAttributes<HTMLElement>; grip: HTMLAttributes<HTMLButtonElement> };
+  reorder?: Reorderable;
   /** The chart and price grid are shown instead of the level list. */
   expanded?: boolean;
   /** Shows the chart button; absent when the page decides for every card. */
@@ -331,12 +331,10 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
   const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return (
     <section className={cx("ladder-card", role && `ladder-card--${role}`, expanded && "ladder-card--expanded")} data-instrument={instrument} aria-label={instrument}>
-      <header className={cx("ladder-card__head", reorder && "ladder-card__head--movable")} {...reorder?.handle}>
+      <header className={cx("ladder-card__head", reorder && "ds-movable")} {...reorder?.handle}>
         <div className="ladder-card__title">
           {reorder ? (
-            <button type="button" className="ladder-card__grip" data-tip="Drag to reorder, or Space then arrows" {...reorder.grip}>
-              <Icon name="grip" size={14} />
-            </button>
+            <Grip {...reorder.grip} />
           ) : null}
           <span className="ladder-card__name" data-tip={role ? `${instrument} · ${role === "traded" ? "traded by this strategy" : "read as a reference"}` : instrument}>
             <MarketName instrument={instrument} />
