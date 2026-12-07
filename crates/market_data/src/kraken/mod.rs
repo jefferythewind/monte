@@ -45,7 +45,10 @@ const VENUE: &str = "Kraken";
 /// Kraken sends a heartbeat every second a subscribed connection is
 /// otherwise quiet, so this long without any message means the connection
 /// is gone even though no Close came.
-const SILENCE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 15 });
+#[cfg(not(test))]
+const SILENCE_LIMIT: Duration = Duration::from_secs(15);
+#[cfg(test)]
+const SILENCE_LIMIT: Duration = Duration::from_millis(200);
 const TRADE_SIDE: ArchivedTradeSide = ArchivedTradeSide::Aggressor;
 /// Checksum mismatches with no verified update between them before the
 /// recorder gives up and exits. One is a lost message the resubscribe
@@ -118,7 +121,10 @@ impl App {
         self.subscribe(&mut ws, &pairs).await?;
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
+        #[cfg(not(test))]
         let mut rotate_tick = interval(Duration::from_secs(1));
+        #[cfg(test)]
+        let mut rotate_tick = interval(Duration::from_millis(50));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut image_tick = interval(IMAGE_TICK);
         image_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

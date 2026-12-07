@@ -59,6 +59,7 @@ fn replay_packets(instrument: &str, start_ns: u64, end_ns: u64) -> Vec<MarketDat
 }
 
 /// One envelope as the live stream delivers it, with when it arrives.
+#[derive(Clone)]
 struct Arrival {
     at_ns: u64,
     envelope: ParsedEnvelope,
@@ -199,11 +200,16 @@ fn mon_config(overrides: &str) -> RuntimeConfig {
 }
 
 fn mon_stream() -> Vec<Arrival> {
-    live_stream(
-        &["COINBASE.MONUSD", "KURU1.MONUSDC", "PERPL.MONAUSDP"],
-        MON_START_NS,
-        MON_END_NS,
-    )
+    static STREAM: std::sync::OnceLock<Vec<Arrival>> = std::sync::OnceLock::new();
+    STREAM
+        .get_or_init(|| {
+            live_stream(
+                &["COINBASE.MONUSD", "KURU1.MONUSDC", "PERPL.MONAUSDP"],
+                MON_START_NS,
+                MON_END_NS,
+            )
+        })
+        .clone()
 }
 
 /// What the strategy did, by the time it did it.

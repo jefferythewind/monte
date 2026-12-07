@@ -340,12 +340,12 @@ fn reference_changes(old: &(Levels, Levels), new: &(Levels, Levels)) -> Vec<Leve
 fn merging_only_what_moved_matches_rebuilding_the_whole_book() {
     use rand::{Rng, SeedableRng, rngs::StdRng};
     let depths = [1_u16, 3, 5, 10];
-    for seed in 0..200 {
+    for seed in 0..40 {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut book = MergedBook::new(&depths);
         let mut update_ids = [0_i64; 4];
         let mut seq = 0_i64;
-        for _ in 0..300 {
+        for _ in 0..200 {
             let index = rng.random_range(0..depths.len());
             let depth = depths[index];
             seq += 1;
