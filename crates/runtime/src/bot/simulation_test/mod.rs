@@ -19,16 +19,16 @@
 //!
 //! ```sh
 //! # One seed's plan; a failure prints the plan:
-//! SEED=0x2a cargo test -p monte-runtime --bin monte_bot simulation_test -- --ignored --nocapture
+//! SEED=0x2a cargo test -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # Every seed in a range, end excluded, in one process; a failure is
 //! # printed as it happens, and the run fails at the end if any did.
 //! # `--release` runs 6-8x faster, which pays for its build past a few seeds:
-//! SEEDS=1..1000 cargo test --release -p monte-runtime --bin monte_bot simulation_test -- --ignored --nocapture
+//! SEEDS=1..1000 cargo test --release -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
 //! # in `crates/runtime`, so give an absolute path or one relative to it:
-//! PLAN=plan.json cargo test -p monte-runtime --bin monte_bot simulation_test -- --ignored --nocapture
+//! PLAN=plan.json cargo test -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # Also run it a second time and check both runs agree:
-//! CHECK_DETERMINISM=1 SEED=0x2a cargo test -p monte-runtime --bin monte_bot simulation_test -- --ignored
+//! CHECK_DETERMINISM=1 SEED=0x2a cargo test -p monte-runtime --lib simulation_test -- --ignored
 //! ```
 //!
 //! `scenarios/` holds hand-written plans, each for one kind of fault. A
