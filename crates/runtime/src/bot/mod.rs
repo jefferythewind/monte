@@ -769,10 +769,27 @@ enum LiveRead {
     Idle,
 }
 
+/// Default duration to spin on the NATS socket and venue wake flag before
+/// falling back to `poll()` when `--busy-poll` is off. Catches market-data
+/// bursts and fast venue acks without kernel wakeup latency or dedicating a
+/// full core. Override with `MONTE_LIVE_SPIN_US` (`0` disables).
+const DEFAULT_HYBRID_SPIN_US: u64 = 100;
+
+fn hybrid_spin_duration() -> Duration {
+    static SPIN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
+    *SPIN.get_or_init(|| {
+        let us = std::env::var("MONTE_LIVE_SPIN_US")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(DEFAULT_HYBRID_SPIN_US);
+        Duration::from_micros(us)
+    })
+}
+
 /// Wait up to `timeout` for the next market data message, or for a venue
 /// thread to have something for the loop once the loop has installed
-/// `live_wake`: spinning on the socket with `busy_poll`, else sleeping in the
-/// kernel on the socket and the wake together.
+/// `live_wake`: spinning on the socket with `busy_poll`, else briefly
+/// hybrid-spinning before sleeping in the kernel on the socket and wake.
 fn next_live_message(
     client: &mut NatsClient,
     timeout: Duration,
@@ -786,15 +803,33 @@ fn next_live_message(
             None => client.next_message_busy_poll(deadline)?,
         }
     } else {
-        match wake {
-            #[cfg(target_os = "linux")]
-            Some(wake) => match client.wait_readable_or(wake.fd(), timeout)? {
-                Readiness::Connection => client.next_message_timeout(MESSAGE_START_WAIT)?,
-                Readiness::Other | Readiness::Timeout => None,
-            },
-            // Elsewhere the wake has no fd to sleep on, so venue events wait
-            // for the next message or the timeout, as they always did.
-            _ => client.next_message_timeout(timeout)?,
+        let spin = hybrid_spin_duration().min(timeout);
+        let mut msg = None;
+        let mut remaining = timeout;
+        if !spin.is_zero() {
+            let start = Instant::now();
+            let spin_deadline = start + spin;
+            msg = match wake {
+                Some(wake) => {
+                    client.next_message_busy_poll_until(spin_deadline, || wake.is_pending())?
+                }
+                None => client.next_message_busy_poll(spin_deadline)?,
+            };
+            remaining = timeout.saturating_sub(start.elapsed());
+        }
+        if msg.is_some() || wake.is_some_and(LiveWake::is_pending) || remaining.is_zero() {
+            msg
+        } else {
+            match wake {
+                #[cfg(target_os = "linux")]
+                Some(wake) => match client.wait_readable_or(wake.fd(), remaining)? {
+                    Readiness::Connection => client.next_message_timeout(MESSAGE_START_WAIT)?,
+                    Readiness::Other | Readiness::Timeout => None,
+                },
+                // Elsewhere the wake has no fd to sleep on, so venue events wait
+                // for the next message or the timeout, as they always did.
+                _ => client.next_message_timeout(remaining)?,
+            }
         }
     };
     Ok(match message {
