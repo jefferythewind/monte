@@ -8,8 +8,12 @@ use crate::test_env::{
 };
 use monte_core::{InstrumentId, Side};
 use monte_engine::{MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate};
+use monte_venues::gate;
 use serde_json::{Value as JsonValue, json};
 use std::sync::atomic::Ordering;
+use tokio::time::Duration;
+use futures_util::{SinkExt, StreamExt};
+use tokio_tungstenite::tungstenite::Message;
 
 fn rest_response(target: &str) -> (u16, JsonValue) {
     if target == "/api/v4/spot/currency_pairs" {
@@ -528,8 +532,16 @@ fn sequence_gap_invalidates_book_and_resubscribes() {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(snapshots.len(), 2, "expected initial + resynced snapshot");
-            assert_eq!(snapshots[1].1.bids[0].price, 45002.0);
+            assert_eq!(
+                snapshots.len(),
+                3,
+                "expected initial + empty unseed marker + resynced snapshot"
+            );
+            assert!(
+                snapshots[1].1.bids.is_empty() && snapshots[1].1.asks.is_empty(),
+                "expected empty snapshot unseed marker on sequence gap"
+            );
+            assert_eq!(snapshots[2].1.bids[0].price, 45002.0);
             // Only the contiguous delta u=21 after snap2 should be archived; neither gap nor unsynced
             let deltas: Vec<_> = updates
                 .iter()
@@ -539,7 +551,7 @@ fn sequence_gap_invalidates_book_and_resubscribes() {
 
             // Mid-recording replay seeding: start strictly after snap2's receive time
             // and verify seeds_from_snapshot rewinds to include snap2 before the delta.
-            let mid_start = snapshots[1].0 + 1;
+            let mid_start = snapshots[2].0 + 1;
             let seeded_packets = replay
                 .load_packets(&InstrumentId::from("GATE.BTCUSDT"), mid_start, after_ns)
                 .unwrap();

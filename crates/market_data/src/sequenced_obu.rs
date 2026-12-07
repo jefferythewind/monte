@@ -1,0 +1,866 @@
+//! Shared sequenced-OBU category recorder for venues whose public feeds pair
+//! a sequenced order-book channel (snapshot + incremental diffs with
+//! first/last sequence bounds) with a public trades channel on separate spot
+//! and linear-perpetual WebSocket connections (currently Gate and KuCoin).
+//!
+//! Each venue implements [`SequencedObuVenue`] to supply its config loader,
+//! wire parser, subscribe/resubscribe frames, and heartbeat ping frame. This
+//! module owns the category connection loop, `SequencedLocalBook` gap
+//! detection and empty-snapshot unseed markers, minute book images, hot-add
+//! config refresh, NATS live batching, and rotating Avro archival.
+
+use crate::background_avro_writer::BackgroundAvroWriter;
+use crate::config_refresh::{recv_refresh, spawn_config_watcher};
+use crate::instrument_metadata::InstrumentMetadataCatalog;
+use crate::level_events::{ArchivedTradeSide, Level, LevelChange, LevelPayload};
+use crate::live_publish::{
+    BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
+};
+use crate::local_book::{SequenceCheck, SequencedLocalBook as LocalBook};
+use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
+use crate::recorder_common::{
+    AvroCodecChoice, IMAGE_TICK, ShutdownSignal, env_var_any, initial_lookback_env,
+    market_data_root_env, next_image_ns, now_timestamp_ns, optional_long_value,
+    parse_segment_duration_env, run_seconds_env,
+};
+use crate::recorder_websocket::{ReadyFrames, connect_websocket};
+use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
+use anyhow::{Context, Result, bail};
+use apache_avro::{Codec, Schema, types::Value};
+use dotenvy::dotenv;
+use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
+use monte_core::Side;
+use std::collections::HashMap;
+use std::future::Future;
+use std::marker::PhantomData;
+use std::path::PathBuf;
+use std::pin::Pin;
+use tokio::time::{Duration, Instant, interval, sleep_until};
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+/// Exit if no WebSocket frame arrives within ~3x the ping cadence so the
+/// service manager restarts a silently half-open connection.
+const SILENCE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+/// Consecutive OBU sequence gaps on one market before exiting with an error
+/// rather than resubscribing forever.
+const MAX_CONSECUTIVE_GAPS: u32 = 3;
+
+pub(crate) type ObuPayload = LevelPayload<()>;
+
+#[derive(Clone, Debug)]
+pub(crate) struct MarketConfig {
+    pub(crate) category: &'static str,
+    /// Native venue symbol/pair, e.g. `BTC_USDT` or `XBTUSDTM`.
+    pub(crate) pair: String,
+    /// Normalized instrument symbol after `<VENUE>.`, e.g. `BTCUSDT` or `BTCUSDTP`.
+    pub(crate) instrument_symbol: String,
+    /// Full instrument ID, e.g. `GATE.BTCUSDT` or `KUCOIN.BTCUSDTP`.
+    pub(crate) instrument: String,
+    /// Serialized venue `MarketDefinition` written into each segment's Avro header.
+    pub(crate) definition_json: String,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ObuConfig {
+    pub(crate) data_dir: PathBuf,
+    pub(crate) spot_ws_url: String,
+    pub(crate) perp_ws_url: String,
+    pub(crate) obu_depth: String,
+    pub(crate) run_seconds: Option<Duration>,
+    pub(crate) segment_duration: Option<Duration>,
+    pub(crate) initial_lookback: Duration,
+    pub(crate) avro_codec: AvroCodecChoice,
+    pub(crate) category: Option<&'static str>,
+    pub(crate) markets: Vec<MarketConfig>,
+}
+
+impl ObuConfig {
+    pub(crate) fn ws_url_for(&self, category: &str) -> &str {
+        match category {
+            "spot" => &self.spot_ws_url,
+            _ => &self.perp_ws_url,
+        }
+    }
+}
+
+/// Shared environment settings parsed identically by every sequenced-OBU
+/// recorder before venue-specific REST market resolution.
+pub(crate) struct CommonObuEnv {
+    pub(crate) data_dir: PathBuf,
+    pub(crate) spot_ws_url: String,
+    pub(crate) perp_ws_url: String,
+    pub(crate) rest_url: String,
+    pub(crate) run_seconds: Option<Duration>,
+    pub(crate) segment_duration: Option<Duration>,
+    pub(crate) initial_lookback: Duration,
+    pub(crate) avro_codec: AvroCodecChoice,
+}
+
+impl CommonObuEnv {
+    pub(crate) fn from_env(
+        data_dir_name: &str,
+        spot_ws_envs: &[&str],
+        default_spot_ws_url: &str,
+        perp_ws_envs: &[&str],
+        default_perp_ws_url: &str,
+        rest_url_env: &str,
+        default_rest_url: &str,
+    ) -> Result<Self> {
+        crate::avro_files::require_segment_spool()?;
+        let data_dir = market_data_root_env().join(data_dir_name);
+        let spot_ws_url =
+            env_var_any(spot_ws_envs).unwrap_or_else(|| default_spot_ws_url.to_string());
+        let perp_ws_url =
+            env_var_any(perp_ws_envs).unwrap_or_else(|| default_perp_ws_url.to_string());
+        let rest_url =
+            env_var_any(&[rest_url_env]).unwrap_or_else(|| default_rest_url.to_string());
+        let run_seconds = run_seconds_env()?;
+        let segment_duration = parse_segment_duration_env()?;
+        let initial_lookback = initial_lookback_env()?;
+        let avro_codec = AvroCodecChoice::from_env()?;
+        Ok(Self {
+            data_dir,
+            spot_ws_url,
+            perp_ws_url,
+            rest_url,
+            run_seconds,
+            segment_duration,
+            initial_lookback,
+            avro_codec,
+        })
+    }
+
+    pub(crate) fn into_config(
+        self,
+        obu_depth: String,
+        category: Option<&'static str>,
+        markets: Vec<MarketConfig>,
+    ) -> ObuConfig {
+        ObuConfig {
+            data_dir: self.data_dir,
+            spot_ws_url: self.spot_ws_url,
+            perp_ws_url: self.perp_ws_url,
+            obu_depth,
+            run_seconds: self.run_seconds,
+            segment_duration: self.segment_duration,
+            initial_lookback: self.initial_lookback,
+            avro_codec: self.avro_codec,
+            category,
+            markets,
+        }
+    }
+}
+
+/// Verify that every contract-sized perpetual has a matching entry in
+/// `instrument-metadata.json` before starting the recorder.
+pub(crate) fn check_contract_multipliers(
+    venue_label: &str,
+    field_name: &str,
+    perps: &[(&str, f64)],
+) -> Result<()> {
+    if perps.is_empty() {
+        return Ok(());
+    }
+    let metadata = InstrumentMetadataCatalog::configured()
+        .with_context(|| format!("failed to load instrument metadata for {venue_label} perpetuals"))?;
+    for &(instrument, multiplier) in perps {
+        metadata
+            .check_contract_multiplier(instrument, multiplier)
+            .with_context(|| {
+                format!(
+                    "{venue_label} perpetual {instrument} ({field_name}={multiplier}) is missing \
+                     or mismatched in instrument-metadata.json"
+                )
+            })?;
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum ParsedMessage {
+    /// Optional welcome handshake carrying a venue-recommended ping interval in ms.
+    Welcome { ping_interval_ms: Option<u64> },
+    /// Subscription acknowledgement, pong, or other control frame with no market data.
+    Control,
+    /// Venue reported an error on a request (e.g. invalid symbol or channel).
+    Error(String),
+    /// An OBU book snapshot (`full == true`) or incremental diff (`full == false`).
+    Obu(ObuUpdate),
+    /// One or more public trades.
+    Trades(Vec<ParsedTrade>),
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ObuUpdate {
+    pub(crate) pair: String,
+    pub(crate) full: bool,
+    pub(crate) first_seq: i64,
+    pub(crate) last_seq: i64,
+    pub(crate) timestamp_ns: i64,
+    pub(crate) event_timestamp_ns: Option<i64>,
+    pub(crate) bids: Vec<Level>,
+    pub(crate) asks: Vec<Level>,
+}
+
+impl ObuUpdate {
+    pub(crate) fn into_changes(self) -> Vec<LevelChange> {
+        let mut changes = Vec::with_capacity(self.bids.len() + self.asks.len());
+        for level in self.bids {
+            changes.push(LevelChange {
+                side: Side::Buy,
+                price: level.price,
+                size: level.size,
+            });
+        }
+        for level in self.asks {
+            changes.push(LevelChange {
+                side: Side::Sell,
+                price: level.price,
+                size: level.size,
+            });
+        }
+        changes
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) struct ParsedTrade {
+    pub(crate) pair: String,
+    pub(crate) side: Side,
+    pub(crate) price: f64,
+    pub(crate) size: f64,
+    pub(crate) trade_id: String,
+    pub(crate) source_sequence: Option<i64>,
+    pub(crate) timestamp_ns: i64,
+    pub(crate) event_timestamp_ns: Option<i64>,
+}
+
+pub(crate) trait SequencedObuVenue: Send + Sync + 'static {
+    const LABEL: &'static str;
+    const VENUE_ID: &'static str;
+    const EXCHANGE_KEY: &'static str;
+    const WRITER_THREAD_NAME: &'static str;
+    const PUBLISHER_NAME: &'static str;
+    const AVRO_SCHEMA: &'static str;
+    const DEFAULT_HEARTBEAT_PERIOD: Duration;
+    const FIRST_SEQ_LABEL: &'static str;
+    const LAST_SEQ_LABEL: &'static str;
+
+    fn load_config() -> Pin<Box<dyn Future<Output = Result<ObuConfig>> + Send>>;
+    fn parse_message(text: &str) -> Result<ParsedMessage>;
+    fn subscribe_messages(
+        category: &str,
+        obu_depth: &str,
+        pairs: &[String],
+        next_req_id: &mut u64,
+    ) -> Vec<serde_json::Value>;
+    fn resubscribe_obu_messages(
+        category: &str,
+        obu_depth: &str,
+        pairs: &[String],
+        next_req_id: &mut u64,
+    ) -> Vec<serde_json::Value>;
+    fn ping_message(category: &str, next_req_id: &mut u64) -> serde_json::Value;
+}
+
+pub(crate) async fn run_from_env<V: SequencedObuVenue>() -> Result<()> {
+    dotenv().ok();
+
+    let config = V::load_config().await?;
+    match config.category {
+        Some(category) => crate::archive_lock::claim_category(&config.data_dir, category)?,
+        None => crate::archive_lock::claim(&config.data_dir)?,
+    }
+    let schema = Box::leak(Box::new(
+        Schema::parse_str(V::AVRO_SCHEMA)
+            .with_context(|| format!("failed to parse {} Avro schema", V::LABEL))?,
+    ));
+    let apps = CategoryApp::<V>::from_config(config, schema)?;
+    try_join_all(apps.into_iter().map(CategoryApp::run)).await?;
+    Ok(())
+}
+
+pub(crate) struct CategoryApp<V: SequencedObuVenue> {
+    category: &'static str,
+    ws_url: String,
+    obu_depth: String,
+    data_dir: PathBuf,
+    avro_codec: Codec,
+    segment_duration: Option<Duration>,
+    run_seconds: Option<Duration>,
+    schema: &'static Schema,
+    markets: HashMap<String, MarketRuntime>,
+    resubscribe: Vec<String>,
+    next_request_id: u64,
+    min_event_timestamp_ns: i64,
+    publisher: BestEffortNatsPublisher,
+    publisher_session_id: String,
+    _venue: PhantomData<V>,
+}
+
+impl<V: SequencedObuVenue> CategoryApp<V> {
+    pub(crate) fn from_config(config: ObuConfig, schema: &'static Schema) -> Result<Vec<Self>> {
+        let lookback_ns = config.initial_lookback.as_nanos().min(i64::MAX as u128) as i64;
+        let recording_start_ns = now_timestamp_ns()?;
+        let min_event_timestamp_ns = recording_start_ns.saturating_sub(lookback_ns);
+        let publisher = BestEffortNatsPublisher::from_env(V::PUBLISHER_NAME);
+        let publisher_session_id = new_publisher_session_id(V::EXCHANGE_KEY);
+        let mut apps = Vec::new();
+        for category in ["spot", "perp"] {
+            let markets = config
+                .markets
+                .iter()
+                .filter(|market| market.category == category)
+                .map(|market| {
+                    Ok((
+                        market.pair.clone(),
+                        MarketRuntime::new::<V>(
+                            market.clone(),
+                            schema,
+                            config.avro_codec.codec(),
+                            config.data_dir.clone(),
+                            recording_start_ns,
+                            config.segment_duration,
+                            publisher.clone(),
+                            &publisher_session_id,
+                        )?,
+                    ))
+                })
+                .collect::<Result<HashMap<_, _>>>()?;
+            if markets.is_empty() {
+                continue;
+            }
+            apps.push(Self {
+                category,
+                ws_url: config.ws_url_for(category).to_string(),
+                obu_depth: config.obu_depth.clone(),
+                data_dir: config.data_dir.clone(),
+                avro_codec: config.avro_codec.codec(),
+                segment_duration: config.segment_duration,
+                run_seconds: config.run_seconds,
+                schema,
+                markets,
+                resubscribe: Vec::new(),
+                next_request_id: 1,
+                min_event_timestamp_ns,
+                publisher: publisher.clone(),
+                publisher_session_id: publisher_session_id.clone(),
+                _venue: PhantomData,
+            });
+        }
+        if apps.is_empty() {
+            bail!("the recorded instruments list no {} market", V::LABEL);
+        }
+        Ok(apps)
+    }
+
+    pub(crate) async fn run(mut self) -> Result<()> {
+        let result = self.run_loop().await;
+        let flush_result = self.flush_live();
+        let close_result = self.close_writers();
+        result.and(flush_result).and(close_result)
+    }
+
+    async fn run_loop(&mut self) -> Result<()> {
+        let mut shutdown = ShutdownSignal::new()?;
+        let (mut ws, receive_clock) = connect_websocket(&self.ws_url)
+            .await
+            .with_context(|| format!("failed to connect {}", self.ws_url))?;
+
+        let mut pairs: Vec<String> = self.markets.keys().cloned().collect();
+        pairs.sort();
+        self.subscribe(&mut ws, &pairs).await?;
+
+        let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
+        let mut last_message = Instant::now();
+        let mut heartbeat = tokio::time::interval_at(
+            Instant::now() + V::DEFAULT_HEARTBEAT_PERIOD,
+            V::DEFAULT_HEARTBEAT_PERIOD,
+        );
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut image_tick = interval(IMAGE_TICK);
+        image_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut rotate_tick = interval(Duration::from_secs(1));
+        rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut config_refresh =
+            spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], V::load_config)?;
+
+        loop {
+            tokio::select! {
+                _ = rotate_tick.tick() => {
+                    if last_message.elapsed() > SILENCE_LIMIT {
+                        bail!(
+                            "{} {} websocket silent for {:?}",
+                            V::LABEL,
+                            self.category,
+                            last_message.elapsed()
+                        );
+                    }
+                    self.close_expired_writers(now_timestamp_ns()?)?;
+                }
+                _ = image_tick.tick() => {
+                    self.write_due_images(now_timestamp_ns()?)?;
+                }
+                refresh = recv_refresh(&mut config_refresh) => {
+                    if let Some(new_config) = refresh {
+                        self.refresh_config(&mut ws, new_config).await?;
+                    } else {
+                        config_refresh = None;
+                    }
+                }
+                _ = shutdown.recv() => break,
+                _ = async {
+                    if let Some(stop_at) = stop_at {
+                        sleep_until(stop_at).await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                } => break,
+                _ = heartbeat.tick() => {
+                    let ping = V::ping_message(self.category, &mut self.next_request_id);
+                    ws.send(Message::Text(ping.to_string().into()))
+                        .await
+                        .with_context(|| format!("failed to send {} {} ping", V::LABEL, self.category))?;
+                }
+                message = ws.next() => {
+                    let mut ready = ReadyFrames::new();
+                    let mut frame = (message, receive_clock.last_read_ns());
+                    loop {
+                        let (message, received_timestamp_ns) = frame;
+                        let Some(message) = message else {
+                            bail!("{} websocket closed for {}", V::LABEL, self.category);
+                        };
+                        last_message = Instant::now();
+                        match message.with_context(|| format!("{} websocket error", V::LABEL))? {
+                            Message::Text(text) => {
+                                self.handle_text(&text, received_timestamp_ns, &mut heartbeat)?
+                            }
+                            Message::Binary(bytes) => {
+                                let text = std::str::from_utf8(&bytes).with_context(|| {
+                                    format!("{} websocket binary message is not UTF-8", V::LABEL)
+                                })?;
+                                self.handle_text(text, received_timestamp_ns, &mut heartbeat)?;
+                            }
+                            Message::Ping(payload) => {
+                                ws.send(Message::Pong(payload))
+                                    .await
+                                    .with_context(|| format!("failed to send {} pong", V::LABEL))?;
+                            }
+                            Message::Close(frame) => bail!(
+                                "{} {} websocket closed by the venue: {frame:?}",
+                                V::LABEL,
+                                self.category
+                            ),
+                            Message::Pong(_) | Message::Frame(_) => {}
+                        }
+                        self.resubscribe_lost_books(&mut ws).await?;
+                        let Some(next) = ready.next(&mut ws, &receive_clock) else {
+                            break;
+                        };
+                        frame = (next.message, next.received_ns);
+                    }
+                }
+            }
+            self.flush_live()?;
+        }
+
+        Ok(())
+    }
+
+    async fn subscribe<S>(&mut self, ws: &mut S, pairs: &[String]) -> Result<()>
+    where
+        S: Sink<Message, Error = WsError> + Unpin,
+    {
+        let messages = V::subscribe_messages(
+            self.category,
+            &self.obu_depth,
+            pairs,
+            &mut self.next_request_id,
+        );
+        for body in messages {
+            self.send_ws(ws, body).await?;
+        }
+        Ok(())
+    }
+
+    async fn resubscribe_lost_books<S>(&mut self, ws: &mut S) -> Result<()>
+    where
+        S: Sink<Message, Error = WsError> + Unpin,
+    {
+        if self.resubscribe.is_empty() {
+            return Ok(());
+        }
+        let pairs = std::mem::take(&mut self.resubscribe);
+        let messages = V::resubscribe_obu_messages(
+            self.category,
+            &self.obu_depth,
+            &pairs,
+            &mut self.next_request_id,
+        );
+        for body in messages {
+            self.send_ws(ws, body).await?;
+        }
+        Ok(())
+    }
+
+    async fn send_ws<S>(&self, ws: &mut S, body: serde_json::Value) -> Result<()>
+    where
+        S: Sink<Message, Error = WsError> + Unpin,
+    {
+        ws.send(Message::Text(body.to_string().into()))
+            .await
+            .with_context(|| format!("failed to send {} {} request", V::LABEL, self.category))
+    }
+
+    async fn refresh_config<S>(&mut self, ws: &mut S, new_config: ObuConfig) -> Result<()>
+    where
+        S: Sink<Message, Error = WsError> + Unpin,
+    {
+        if new_config.ws_url_for(self.category) != self.ws_url
+            || new_config.obu_depth != self.obu_depth
+        {
+            eprintln!(
+                "{} websocket or OBU depth changed; restart required to apply settings",
+                V::LABEL
+            );
+            return Ok(());
+        }
+        let new_markets: Vec<MarketConfig> = new_config
+            .markets
+            .into_iter()
+            .filter(|m| m.category == self.category && !self.markets.contains_key(&m.pair))
+            .collect();
+        if new_markets.is_empty() {
+            return Ok(());
+        }
+        let recording_start_ns = now_timestamp_ns()?;
+        let mut added_pairs = Vec::with_capacity(new_markets.len());
+        for market in new_markets {
+            let pair = market.pair.clone();
+            let runtime = MarketRuntime::new::<V>(
+                market,
+                self.schema,
+                self.avro_codec,
+                self.data_dir.clone(),
+                recording_start_ns,
+                self.segment_duration,
+                self.publisher.clone(),
+                &self.publisher_session_id,
+            )?;
+            self.markets.insert(pair.clone(), runtime);
+            added_pairs.push(pair);
+        }
+        self.subscribe(ws, &added_pairs).await?;
+        eprintln!(
+            "hot-added {} {} markets: {}",
+            V::LABEL,
+            self.category,
+            added_pairs.join(", ")
+        );
+        Ok(())
+    }
+
+    fn handle_text(
+        &mut self,
+        text: &str,
+        received_timestamp_ns: i64,
+        heartbeat: &mut tokio::time::Interval,
+    ) -> Result<()> {
+        match V::parse_message(text)? {
+            ParsedMessage::Welcome { ping_interval_ms } => {
+                if let Some(ms) = ping_interval_ms {
+                    let period = Duration::from_millis(ms)
+                        .clamp(Duration::from_secs(5), Duration::from_secs(30));
+                    *heartbeat = tokio::time::interval_at(Instant::now() + period, period);
+                    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                }
+                Ok(())
+            }
+            ParsedMessage::Control => Ok(()),
+            ParsedMessage::Error(err) => {
+                bail!("{} {} websocket error: {err}", V::LABEL, self.category)
+            }
+            ParsedMessage::Obu(obu) => self.handle_obu(obu, received_timestamp_ns),
+            ParsedMessage::Trades(trades) => self.handle_trades(trades, received_timestamp_ns),
+        }
+    }
+
+    fn handle_obu(&mut self, obu: ObuUpdate, received_timestamp_ns: i64) -> Result<()> {
+        let Some(market) = self.markets.get_mut(&obu.pair) else {
+            return Ok(());
+        };
+        if obu.full {
+            market.book.reset(&obu.bids, &obu.asks, obu.last_seq);
+            market.next_image_ns = Some(next_image_ns(received_timestamp_ns));
+            market.append_event(
+                obu.timestamp_ns,
+                obu.event_timestamp_ns,
+                received_timestamp_ns,
+                Some(obu.last_seq),
+                ObuPayload::Snapshot {
+                    bids: obu.bids,
+                    asks: obu.asks,
+                },
+            )?;
+            return Ok(());
+        }
+        if !market.book.is_synced() {
+            return Ok(());
+        }
+        match market.book.check_sequence(obu.first_seq, obu.last_seq) {
+            None | Some(SequenceCheck::Stale) => return Ok(()),
+            Some(SequenceCheck::Gap {
+                expected_next,
+                got_first,
+            }) => {
+                market.consecutive_gaps += 1;
+                if market.consecutive_gaps >= MAX_CONSECUTIVE_GAPS {
+                    bail!(
+                        "{} {} {} OBU hit {} consecutive sequence gaps (expected {} <= {expected_next}, got {}={got_first}, {}={})",
+                        V::LABEL,
+                        self.category,
+                        obu.pair,
+                        market.consecutive_gaps,
+                        V::FIRST_SEQ_LABEL,
+                        V::FIRST_SEQ_LABEL,
+                        V::LAST_SEQ_LABEL,
+                        obu.last_seq
+                    );
+                }
+                eprintln!(
+                    "{} {} {} OBU sequence gap ({}/{}): expected {} <= {expected_next}, got {}={got_first} ({}={}); resubscribing",
+                    V::LABEL,
+                    self.category,
+                    obu.pair,
+                    market.consecutive_gaps,
+                    MAX_CONSECUTIVE_GAPS,
+                    V::FIRST_SEQ_LABEL,
+                    V::FIRST_SEQ_LABEL,
+                    V::LAST_SEQ_LABEL,
+                    obu.last_seq
+                );
+                market.book.invalidate();
+                market.next_image_ns = None;
+                // Emit an empty snapshot marker so live and replay consumers
+                // unseed the book until the resubscribe snapshot arrives.
+                market.append_event(
+                    obu.timestamp_ns,
+                    obu.event_timestamp_ns,
+                    received_timestamp_ns,
+                    None,
+                    ObuPayload::Snapshot {
+                        bids: Vec::new(),
+                        asks: Vec::new(),
+                    },
+                )?;
+                if !self.resubscribe.contains(&obu.pair) {
+                    self.resubscribe.push(obu.pair);
+                }
+                return Ok(());
+            }
+            Some(SequenceCheck::Apply) => {
+                market.consecutive_gaps = 0;
+            }
+        }
+        let timestamp_ns = obu.timestamp_ns;
+        let event_timestamp_ns = obu.event_timestamp_ns;
+        let last_seq = obu.last_seq;
+        let changes = obu.into_changes();
+        market.book.apply(&changes, last_seq);
+        if changes.is_empty() {
+            return Ok(());
+        }
+        market.append_event(
+            timestamp_ns,
+            event_timestamp_ns,
+            received_timestamp_ns,
+            Some(last_seq),
+            ObuPayload::L2Update { changes },
+        )
+    }
+
+    fn handle_trades(
+        &mut self,
+        trades: Vec<ParsedTrade>,
+        received_timestamp_ns: i64,
+    ) -> Result<()> {
+        for trade in trades {
+            if trade.timestamp_ns < self.min_event_timestamp_ns {
+                continue;
+            }
+            let Some(market) = self.markets.get_mut(&trade.pair) else {
+                continue;
+            };
+            market.append_event(
+                trade.timestamp_ns,
+                trade.event_timestamp_ns,
+                received_timestamp_ns,
+                trade.source_sequence,
+                ObuPayload::Trade {
+                    side: trade.side,
+                    price: trade.price,
+                    size: trade.size,
+                    trade_id: trade.trade_id,
+                    extra: (),
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn write_due_images(&mut self, now_ns: i64) -> Result<()> {
+        for market in self.markets.values_mut() {
+            if !market.book.is_synced()
+                || market.next_image_ns.is_none_or(|due_ns| now_ns < due_ns)
+            {
+                continue;
+            }
+            market.next_image_ns = Some(next_image_ns(now_ns));
+            let (bids, asks) = market.book.image();
+            // Synthetic minute image: timestamp_ns == received_timestamp_ns so
+            // replay::venue_time returns None, and event_timestamp_ns is None.
+            market.append_event(
+                now_ns,
+                None,
+                now_ns,
+                market.book.last_update_id(),
+                ObuPayload::Snapshot { bids, asks },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn close_expired_writers(&mut self, now_ns: i64) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.writer.close_expired(now_ns)?;
+        }
+        Ok(())
+    }
+
+    fn flush_live(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.live.flush();
+            market.writer.release()?;
+        }
+        Ok(())
+    }
+
+    fn close_writers(&mut self) -> Result<()> {
+        for market in self.markets.values_mut() {
+            market.writer.close()?;
+        }
+        Ok(())
+    }
+}
+
+struct MarketRuntime {
+    config: MarketConfig,
+    book: LocalBook,
+    consecutive_gaps: u32,
+    next_image_ns: Option<i64>,
+    live: LiveBatcher,
+    writer: BackgroundAvroWriter,
+}
+
+impl MarketRuntime {
+    #[allow(clippy::too_many_arguments)]
+    fn new<V: SequencedObuVenue>(
+        config: MarketConfig,
+        schema: &'static Schema,
+        codec: Codec,
+        data_dir: PathBuf,
+        recording_start_ns: i64,
+        segment_duration: Option<Duration>,
+        publisher: BestEffortNatsPublisher,
+        publisher_session_id: &str,
+    ) -> Result<Self> {
+        let live = LiveBatcher::new(
+            publisher,
+            LiveEnvelopeHeader::for_market(
+                V::VENUE_ID,
+                &config.instrument_symbol,
+                Some(config.category),
+                publisher_session_id,
+            ),
+        );
+        let writer = RotatingAvroWriter::spawn(
+            V::WRITER_THREAD_NAME,
+            RotatingWriterSpec {
+                schema,
+                codec,
+                dataset_dir: data_dir.join(config.category).join("events"),
+                market_dir: config.pair.clone(),
+                metadata: vec![
+                    ("dataset_kind".to_string(), "events".to_string()),
+                    ("exchange".to_string(), V::EXCHANGE_KEY.to_string()),
+                    ("category".to_string(), config.category.to_string()),
+                    ("pair".to_string(), config.pair.clone()),
+                    ("symbol".to_string(), config.instrument_symbol.clone()),
+                    ("instrument".to_string(), config.instrument.clone()),
+                    (
+                        "market_definition".to_string(),
+                        config.definition_json.clone(),
+                    ),
+                    ("schema_version".to_string(), "v1".to_string()),
+                ],
+                recording_start_ns,
+                segment_duration,
+                label: V::LABEL,
+            },
+        )?;
+        Ok(Self {
+            config,
+            book: LocalBook::default(),
+            consecutive_gaps: 0,
+            next_image_ns: None,
+            live,
+            writer,
+        })
+    }
+
+    fn append_event(
+        &mut self,
+        timestamp_ns: i64,
+        event_timestamp_ns: Option<i64>,
+        received_timestamp_ns: i64,
+        source_sequence: Option<i64>,
+        payload: ObuPayload,
+    ) -> Result<()> {
+        let updates = payload.live_updates(ArchivedTradeSide::Aggressor);
+        let sequence_number = self.live.add(
+            timestamp_ns,
+            received_timestamp_ns,
+            source_sequence,
+            updates,
+        );
+        let category = self.config.category.to_string();
+        let pair = self.config.pair.clone();
+        let symbol = self.config.instrument_symbol.clone();
+        self.writer.hold_with(received_timestamp_ns, move || {
+            let event_type = payload.event_type();
+            let payload_value = payload.to_avro();
+            Value::Record(vec![
+                ("eventType".to_string(), event_type),
+                ("sequenceNumber".to_string(), Value::Long(sequence_number)),
+                (
+                    "sourceSequence".to_string(),
+                    optional_long_value(source_sequence),
+                ),
+                (
+                    "eventTimestampNs".to_string(),
+                    optional_long_value(event_timestamp_ns),
+                ),
+                ("timestampNs".to_string(), Value::Long(timestamp_ns)),
+                (
+                    "receivedTimestampNs".to_string(),
+                    Value::Long(received_timestamp_ns),
+                ),
+                ("category".to_string(), Value::String(category)),
+                ("pair".to_string(), Value::String(pair)),
+                ("symbol".to_string(), Value::String(symbol)),
+                ("payload".to_string(), payload_value),
+            ])
+        });
+        Ok(())
+    }
+}

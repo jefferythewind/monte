@@ -51,6 +51,7 @@ mod recorder_websocket;
 pub mod replay;
 mod rotating_writer;
 pub mod segment_compaction;
+mod sequenced_obu;
 mod stale_orders;
 #[cfg(test)]
 mod test_env;

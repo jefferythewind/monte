@@ -25,6 +25,10 @@ use std::collections::BTreeMap;
 ///   on receive time.
 /// - **Kraken:** its recordings' delay runs negative and drifts by tens of
 ///   milliseconds within an hour, so its venue time disagrees with our clock.
+/// - **KuCoin:** ~9.9% of futures trades arrive after an OBU book message
+///   carrying a newer matching-engine timestamp (`d.M`), so monotonic clamping
+///   pushes late trades forward to the book message before them, matching as
+///   on receive time (and KuCoin is not yet a simulation venue).
 /// - **Lighter:** some trades' venue time is seconds before they arrive, not
 ///   when they matched.
 /// - **On chain and HelloTrade:** replay carries no venue time.

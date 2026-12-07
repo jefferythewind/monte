@@ -144,7 +144,10 @@ pub fn split_spot_pair(symbol: &str) -> Result<(&str, &str), String> {
 
 /// The instrument ID the naming rule gives a market.
 pub fn instrument_id(category: Category, base: &str, quote: &str) -> Result<String, String> {
-    let base = canonical_base(base);
+    let base = match category {
+        Category::Spot => base,
+        Category::Perp => canonical_base(base),
+    };
     if !is_symbol(base) || !is_symbol(quote) {
         return Err(format!(
             "KuCoin base {base:?} and quote {quote:?} must be uppercase ASCII letters and digits"
@@ -253,7 +256,7 @@ pub fn resolve_spot(
                 market.symbol, info.base_order_step
             ));
         }
-        let base = canonical_base(&info.base_currency).to_string();
+        let base = info.base_currency.clone();
         let instrument = instrument_id(Category::Spot, &base, &info.quote_currency)?;
         names.insert(&instrument, &market.symbol)?;
         let min_notional = normalize_optional_positive(info.min_quote_order_size.as_deref())
@@ -583,6 +586,7 @@ mod tests {
             (Category::Spot, "BTC", "USDT", "KUCOIN.BTCUSDT"),
             (Category::Spot, "ETH", "USDT", "KUCOIN.ETHUSDT"),
             (Category::Spot, "SOL", "USDT", "KUCOIN.SOLUSDT"),
+            (Category::Spot, "XBT", "USDT", "KUCOIN.XBTUSDT"),
             (Category::Perp, "XBT", "USDT", "KUCOIN.BTCUSDTP"),
             (Category::Perp, "XBT", "USDC", "KUCOIN.BTCUSDCP"),
             (Category::Perp, "ETH", "USDT", "KUCOIN.ETHUSDTP"),

@@ -1,13 +1,14 @@
 use super::*;
-use crate::recorder_common::AvroCodecChoice;
+use crate::recorder_common::{AvroCodecChoice, now_timestamp_ns};
 use crate::replay::HistoricalMarketDataReader;
-use apache_avro::{Reader, types::Value};
-use futures_util::{SinkExt, StreamExt};
+use crate::sequenced_obu::{CategoryApp, MarketConfig, ObuConfig};
+use apache_avro::{Reader, Schema, types::Value};
+use futures_util::{SinkExt, StreamExt, future::try_join_all};
 use monte_core::{InstrumentId, Side};
 use monte_engine::{
     MarketDataUpdate, MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate,
 };
-use monte_venues::kucoin::MarketDefinition;
+use monte_venues::kucoin::{Category, MarketDefinition};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use tokio::net::TcpListener;
@@ -76,7 +77,7 @@ fn test_market(
         min_notional: None,
     };
     MarketConfig {
-        category,
+        category: category.as_str(),
         pair: pair.to_string(),
         instrument_symbol: instrument_symbol.to_string(),
         instrument,
@@ -225,7 +226,7 @@ async fn records_spot_and_perp_binary_frames_and_replays_with_scaling() {
         tokio::time::sleep(Duration::from_millis(400)).await;
     });
 
-    let config = Config {
+    let config = ObuConfig {
         data_dir: data_dir.clone(),
         spot_ws_url: spot_url,
         perp_ws_url: perp_url,
@@ -241,7 +242,7 @@ async fn records_spot_and_perp_binary_frames_and_replays_with_scaling() {
         ],
     };
 
-    let apps = CategoryApp::from_config(config, test_schema()).unwrap();
+    let apps = CategoryApp::<KucoinVenue>::from_config(config, test_schema()).unwrap();
     assert_eq!(apps.len(), 2);
     try_join_all(apps.into_iter().map(CategoryApp::run))
         .await
@@ -434,7 +435,7 @@ async fn resubscribes_on_sequence_gap_and_exits_after_three_consecutive_gaps() {
         }
     });
 
-    let config = Config {
+    let config = ObuConfig {
         data_dir,
         spot_ws_url: ws_url.clone(),
         perp_ws_url: ws_url,
@@ -443,11 +444,11 @@ async fn resubscribes_on_sequence_gap_and_exits_after_three_consecutive_gaps() {
         segment_duration: Some(Duration::from_secs(900)),
         initial_lookback: Duration::from_secs(60),
         avro_codec: AvroCodecChoice::Zstandard { level: 3 },
-        category: Some(Category::Spot),
+        category: Some("spot"),
         markets: vec![test_market(Category::Spot, "BTC-USDT", "BTCUSDT", None)],
     };
 
-    let mut apps = CategoryApp::from_config(config, test_schema()).unwrap();
+    let mut apps = CategoryApp::<KucoinVenue>::from_config(config, test_schema()).unwrap();
     let err = apps.pop().unwrap().run().await.unwrap_err();
     assert!(
         err.to_string().contains("3 consecutive sequence gaps"),
@@ -498,7 +499,7 @@ async fn exits_with_error_on_websocket_close_frame() {
         ws.send(Message::Close(None)).await.unwrap();
     });
 
-    let config = Config {
+    let config = ObuConfig {
         data_dir,
         spot_ws_url: ws_url.clone(),
         perp_ws_url: ws_url,
@@ -507,11 +508,11 @@ async fn exits_with_error_on_websocket_close_frame() {
         segment_duration: Some(Duration::from_secs(900)),
         initial_lookback: Duration::from_secs(60),
         avro_codec: AvroCodecChoice::Zstandard { level: 3 },
-        category: Some(Category::Spot),
+        category: Some("spot"),
         markets: vec![test_market(Category::Spot, "BTC-USDT", "BTCUSDT", None)],
     };
 
-    let mut apps = CategoryApp::from_config(config, test_schema()).unwrap();
+    let mut apps = CategoryApp::<KucoinVenue>::from_config(config, test_schema()).unwrap();
     let err = apps.pop().unwrap().run().await.unwrap_err();
     assert!(
         err.to_string().contains("closed by the venue"),
@@ -627,8 +628,8 @@ fn config_from_env_filters_category_and_validates_depth() {
             ("KUCOIN_OBU_DEPTH", None),
         ],
         |_| {
-            let cfg = rt.block_on(Config::from_env()).unwrap();
-            assert_eq!(cfg.category, Some(Category::Spot));
+            let cfg = rt.block_on(config::load_config()).unwrap();
+            assert_eq!(cfg.category, Some("spot"));
             assert_eq!(cfg.markets.len(), 1);
             assert_eq!(cfg.markets[0].instrument, "KUCOIN.BTCUSDT");
         },
@@ -644,7 +645,7 @@ fn config_from_env_filters_category_and_validates_depth() {
             ("KUCOIN_OBU_DEPTH", Some("50")),
         ],
         |_| {
-            let err = rt.block_on(Config::from_env()).unwrap_err();
+            let err = rt.block_on(config::load_config()).unwrap_err();
             assert!(err.to_string().contains("KUCOIN_OBU_DEPTH"), "{err:#}");
         },
     );

@@ -103,9 +103,9 @@ Seeding is not a latch:
 - A snapshot with no levels on either side means the recorder has lost the
   book, not that the book is empty. It leaves the feed unseeded until the next
   snapshot with levels.
-- The Binance diff-depth and KuCoin OBU recorders send one when a diff goes
-  missing, and drop book deltas for that market until a fresh snapshot restores
-  the book, so the feed is invalid while the book is unknown.
+- The Binance diff-depth, Gate OBU, and KuCoin OBU recorders send one when a
+  diff goes missing, and drop book deltas for that market until a fresh snapshot
+  restores the book, so the feed is invalid while the book is unknown.
 - The Kraken recorder sends no such marker. When a book message fails its
   checksum it publishes that pair's trades alone until the snapshot its
   resubscribe brings replaces the book, so a seeded feed stays seeded and

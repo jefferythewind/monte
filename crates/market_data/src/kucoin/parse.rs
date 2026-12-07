@@ -1,78 +1,11 @@
 //! Wire parser for KuCoin UTA WebSocket V2 public channels (`obu` and `trade`).
 
-use crate::level_events::{Level, LevelChange, LevelPayload};
+use crate::level_events::Level;
+use crate::sequenced_obu::{ObuUpdate, ParsedMessage, ParsedTrade};
 use anyhow::{Context, Result, anyhow, bail};
 use monte_core::Side;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
-
-pub(crate) type KucoinPayload = LevelPayload<()>;
-
-#[derive(Debug, PartialEq)]
-pub(crate) enum ParsedMessage {
-    /// Welcome handshake carrying KuCoin's `pingInterval` in milliseconds.
-    Welcome { ping_interval_ms: Option<u64> },
-    /// Subscription ack, pong, or other control frame with no market data.
-    Control,
-    /// Server-reported subscription or protocol error (`result: false` or `type: "error"`).
-    Error(String),
-    /// Order-book snapshot or incremental delta from `obu.SPOT` / `obu.FUTURES`.
-    Obu(ObuUpdate),
-    /// Public trade from `trade.SPOT` / `trade.FUTURES`.
-    Trade(ParsedTrade),
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) struct ObuUpdate {
-    pub(crate) pair: String,
-    /// `true` for a `t: "snapshot"` full book image; `false` for `t: "delta"`.
-    pub(crate) full: bool,
-    /// First sequence number covered by this message (`d.O`).
-    pub(crate) first_seq: i64,
-    /// Last sequence number covered by this message (`d.C`).
-    pub(crate) last_seq: i64,
-    /// Matching-engine timestamp (`d.M`) in Unix epoch nanoseconds.
-    pub(crate) timestamp_ns: i64,
-    /// Outer publish/push timestamp (`P`) in Unix epoch nanoseconds.
-    pub(crate) event_timestamp_ns: Option<i64>,
-    pub(crate) bids: Vec<Level>,
-    pub(crate) asks: Vec<Level>,
-}
-
-impl ObuUpdate {
-    pub(crate) fn into_changes(self) -> Vec<LevelChange> {
-        let mut changes = Vec::with_capacity(self.bids.len() + self.asks.len());
-        for level in self.bids {
-            changes.push(LevelChange {
-                side: Side::Buy,
-                price: level.price,
-                size: level.size,
-            });
-        }
-        for level in self.asks {
-            changes.push(LevelChange {
-                side: Side::Sell,
-                price: level.price,
-                size: level.size,
-            });
-        }
-        changes
-    }
-}
-
-#[derive(Debug, PartialEq)]
-pub(crate) struct ParsedTrade {
-    pub(crate) pair: String,
-    pub(crate) side: Side,
-    pub(crate) price: f64,
-    pub(crate) size: f64,
-    pub(crate) trade_id: String,
-    pub(crate) source_sequence: Option<i64>,
-    /// Matching-engine timestamp (`d.M`) in Unix epoch nanoseconds.
-    pub(crate) timestamp_ns: i64,
-    /// Outer publish/push timestamp (`P`) in Unix epoch nanoseconds.
-    pub(crate) event_timestamp_ns: Option<i64>,
-}
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -219,7 +152,7 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage> {
             .trade_id
             .or_else(|| trade.event_seq.map(|id| id.to_string()))
             .unwrap_or_default();
-        return Ok(ParsedMessage::Trade(ParsedTrade {
+        return Ok(ParsedMessage::Trades(vec![ParsedTrade {
             pair: trade.symbol,
             side,
             price,
@@ -228,7 +161,7 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage> {
             source_sequence: trade.event_seq,
             timestamp_ns: normalize_ns(trade.match_ns),
             event_timestamp_ns: env.publish_ns.map(normalize_ns),
-        }));
+        }]));
     }
 
     Ok(ParsedMessage::Control)
@@ -290,6 +223,7 @@ fn normalize_ns(raw: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::level_events::LevelChange;
 
     #[test]
     fn parses_welcome_ack_pong_and_error() {
@@ -408,9 +342,11 @@ mod tests {
                 "ti": "25713189193138176"
             }
         }"#;
-        let ParsedMessage::Trade(trade) = parse_message(spot_trade).unwrap() else {
+        let ParsedMessage::Trades(trades) = parse_message(spot_trade).unwrap() else {
             panic!("expected trade");
         };
+        assert_eq!(trades.len(), 1);
+        let trade = &trades[0];
         assert_eq!(trade.pair, "BTC-USDT");
         assert_eq!(trade.side, Side::Buy);
         assert_eq!(trade.price, 47744.6);
@@ -434,9 +370,11 @@ mod tests {
                 "M": 1796658168057000000
             }
         }"#;
-        let ParsedMessage::Trade(trade) = parse_message(fut_trade).unwrap() else {
+        let ParsedMessage::Trades(trades) = parse_message(fut_trade).unwrap() else {
             panic!("expected trade");
         };
+        assert_eq!(trades.len(), 1);
+        let trade = &trades[0];
         assert_eq!(trade.pair, "XBTUSDTM");
         assert_eq!(trade.side, Side::Sell);
         assert_eq!(trade.price, 47730.8);

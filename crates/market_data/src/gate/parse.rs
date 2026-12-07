@@ -1,75 +1,15 @@
 //! Wire-format parsing for Gate v4 public WebSocket messages (`spot.obu`,
 //! `futures.obu`, `spot.trades`, `futures.trades`).
 
-use crate::level_events::{Level, LevelChange, LevelPayload};
+use crate::level_events::Level;
 use crate::recorder_common::{
     WsLevel, parse_decimal_f64, raw_field, raw_str, timestamp_ms_to_ns,
 };
-use monte_core::Side;
+use crate::sequenced_obu::{ObuUpdate, ParsedMessage, ParsedTrade};
 use anyhow::{Context, Result, anyhow, bail};
+use monte_core::Side;
 use serde::Deserialize;
 use serde_json::value::RawValue;
-
-pub(crate) type GatePayload = LevelPayload<()>;
-
-#[derive(Debug)]
-pub(crate) enum ParsedMessage {
-    /// Subscription acknowledgement, pong, or other control frame with no market data.
-    Control,
-    /// Venue reported an error on a request (e.g. invalid symbol or channel).
-    Error(String),
-    /// An OBU book snapshot (`full: true`) or incremental diff (`full` absent/false).
-    Obu(ObuUpdate),
-    /// One or more public trades.
-    Trades(Vec<ParsedTrade>),
-}
-
-#[derive(Debug)]
-pub(crate) struct ObuUpdate {
-    /// Native Gate pair/contract name extracted from `ob.<PAIR>.<DEPTH>`.
-    pub(crate) pair: String,
-    pub(crate) full: bool,
-    pub(crate) first_u: Option<i64>,
-    pub(crate) last_u: i64,
-    pub(crate) timestamp_ns: i64,
-    /// Outer envelope publish time (`time_us` / `time_ms` / `time`), when present.
-    pub(crate) event_timestamp_ns: Option<i64>,
-    pub(crate) bids: Vec<Level>,
-    pub(crate) asks: Vec<Level>,
-}
-
-impl ObuUpdate {
-    pub(crate) fn into_changes(self) -> Vec<LevelChange> {
-        let mut changes = Vec::with_capacity(self.bids.len() + self.asks.len());
-        for level in self.bids {
-            changes.push(LevelChange {
-                side: Side::Buy,
-                price: level.price,
-                size: level.size,
-            });
-        }
-        for level in self.asks {
-            changes.push(LevelChange {
-                side: Side::Sell,
-                price: level.price,
-                size: level.size,
-            });
-        }
-        changes
-    }
-}
-
-#[derive(Debug)]
-pub(crate) struct ParsedTrade {
-    pub(crate) pair: String,
-    pub(crate) timestamp_ns: i64,
-    /// Outer envelope publish time (`time_us` / `time_ms` / `time`), when present.
-    pub(crate) event_timestamp_ns: Option<i64>,
-    pub(crate) side: Side,
-    pub(crate) price: f64,
-    pub(crate) size: f64,
-    pub(crate) trade_id: String,
-}
 
 #[derive(Deserialize)]
 struct WsEnvelope<'a> {
@@ -291,8 +231,8 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
             Ok(ParsedMessage::Obu(ObuUpdate {
                 pair,
                 full: obu.full,
-                first_u: obu.first_u,
-                last_u: obu.u,
+                first_seq: obu.first_u.unwrap_or(obu.u),
+                last_seq: obu.u,
                 timestamp_ns,
                 event_timestamp_ns,
                 bids,
@@ -326,6 +266,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                 price,
                 size,
                 trade_id: trade.id.to_string(),
+                source_sequence: None,
             }]))
         }
         "futures.trades" => {
@@ -360,6 +301,7 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
                     price,
                     size,
                     trade_id: trade.id.to_string(),
+                    source_sequence: None,
                 });
             }
             Ok(ParsedMessage::Trades(parsed))
@@ -380,8 +322,8 @@ mod tests {
         };
         assert_eq!(obu.pair, "BTC_USDT");
         assert!(obu.full);
-        assert_eq!(obu.first_u, None);
-        assert_eq!(obu.last_u, 42499527040);
+        assert_eq!(obu.first_seq, 42499527040);
+        assert_eq!(obu.last_seq, 42499527040);
         assert_eq!(obu.timestamp_ns, 1_796_596_669_151_192_000);
         assert_eq!(obu.event_timestamp_ns, None);
         assert_eq!(obu.bids, vec![Level { price: 45818.8, size: 0.0071 }]);
@@ -395,8 +337,8 @@ mod tests {
             panic!("expected OBU");
         };
         assert!(!obu.full);
-        assert_eq!(obu.first_u, Some(42499527041));
-        assert_eq!(obu.last_u, 42499527062);
+        assert_eq!(obu.first_seq, 42499527041);
+        assert_eq!(obu.last_seq, 42499527062);
         assert_eq!(obu.timestamp_ns, 1_796_596_669_173_220_000);
         assert_eq!(obu.event_timestamp_ns, Some(1_796_596_669_173_709_000));
         assert!(obu.bids.is_empty());
