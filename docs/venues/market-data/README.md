@@ -29,5 +29,6 @@ changes the recorder.
 | [Kraken](kraken.md) | Off-chain | Levels | [Yes](../order-entry/kraken.md) |
 | [OKX](okx.md) | Off-chain | Levels | [Yes](../order-entry/okx.md) |
 | [Upbit](upbit.md) | Off-chain | Levels | No |
-| [Databento](databento.md) (US equities vendor) | Off-chain | Top of book, levels, order by order | No |
+| [NASDAQ](nasdaq.md) (via Databento) | Off-chain | Top of book, levels, order by order | No |
+| [Databento blended markets](databento.md) (`EQUS.MINI`) | Off-chain | Top of book | No |
 | [Kuru](kuru.md) (retired; archived data only) | Monad | Order by order | No |
