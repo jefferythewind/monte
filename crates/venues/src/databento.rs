@@ -141,6 +141,34 @@ pub const DATASETS: &[Dataset] = &[
         book_schema: BookSchema::Mbo,
         trade_publishers: &[],
     },
+    // NYSE Arca Integrated (`ARCX.PILLAR`) at 10-level depth (`mbp-10` + `trades`).
+    Dataset {
+        name: "ARCX.PILLAR",
+        namespace: "ARCXP",
+        book_schema: BookSchema::Mbp10,
+        trade_publishers: &[],
+    },
+    // NYSE Arca Integrated (`ARCX.PILLAR`) full order-by-order depth (`mbo`).
+    Dataset {
+        name: "ARCX.PILLAR",
+        namespace: "ARCXMBO",
+        book_schema: BookSchema::Mbo,
+        trade_publishers: &[],
+    },
+    // Cboe BZX Depth (`BATS.PITCH`) at 10-level depth (`mbp-10` + `trades`).
+    Dataset {
+        name: "BATS.PITCH",
+        namespace: "BATSP",
+        book_schema: BookSchema::Mbp10,
+        trade_publishers: &[],
+    },
+    // Cboe BZX Depth (`BATS.PITCH`) full order-by-order depth (`mbo`).
+    Dataset {
+        name: "BATS.PITCH",
+        namespace: "BATSMBO",
+        book_schema: BookSchema::Mbo,
+        trade_publishers: &[],
+    },
 ];
 
 /// The default subscription for dataset `name`, if a recorder may record it.
@@ -321,25 +349,38 @@ mod tests {
                 ("XNAS.BASIC", "XNASB", BookSchema::Cmbp1),
                 ("XNAS.ITCH", "XNASI", BookSchema::Mbp10),
                 ("XNAS.ITCH", "XNASMBO", BookSchema::Mbo),
+                ("ARCX.PILLAR", "ARCXP", BookSchema::Mbp10),
+                ("ARCX.PILLAR", "ARCXMBO", BookSchema::Mbo),
+                ("BATS.PITCH", "BATSP", BookSchema::Mbp10),
+                ("BATS.PITCH", "BATSMBO", BookSchema::Mbo),
             ]
         );
     }
 
     #[test]
-    fn xnas_itch_has_mbp10_and_mbo_namespaces() {
+    fn depth_datasets_have_mbp10_and_mbo_namespaces() {
         let raw = vec!["SPY".to_owned()];
-        assert_eq!(
-            define_with_schema(&raw, "XNAS.ITCH", None).unwrap()[0].instrument,
-            "DB.XNASI.SPY"
-        );
-        assert_eq!(
-            define_with_schema(&raw, "XNAS.ITCH", Some(BookSchema::Mbp10)).unwrap()[0].instrument,
-            "DB.XNASI.SPY"
-        );
-        assert_eq!(
-            define_with_schema(&raw, "XNAS.ITCH", Some(BookSchema::Mbo)).unwrap()[0].instrument,
-            "DB.XNASMBO.SPY"
-        );
+        for (dataset_name, mbp10_ns, mbo_ns) in [
+            ("XNAS.ITCH", "XNASI", "XNASMBO"),
+            ("ARCX.PILLAR", "ARCXP", "ARCXMBO"),
+            ("BATS.PITCH", "BATSP", "BATSMBO"),
+        ] {
+            assert_eq!(
+                define_with_schema(&raw, dataset_name, None).unwrap()[0].instrument,
+                format!("DB.{mbp10_ns}.SPY")
+            );
+            assert_eq!(
+                define_with_schema(&raw, dataset_name, Some(BookSchema::Mbp10)).unwrap()[0]
+                    .instrument,
+                format!("DB.{mbp10_ns}.SPY")
+            );
+            assert_eq!(
+                define_with_schema(&raw, dataset_name, Some(BookSchema::Mbo)).unwrap()[0]
+                    .instrument,
+                format!("DB.{mbo_ns}.SPY")
+            );
+            assert!(define_with_schema(&raw, dataset_name, Some(BookSchema::Cmbp1)).is_err());
+        }
         assert!(define_with_schema(&raw, "EQUS.MINI", Some(BookSchema::Mbo)).is_err());
     }
 

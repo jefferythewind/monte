@@ -110,7 +110,8 @@ command to inspect paths before `run`.
   reads no market config.
 - **`DATABENTO_MBO_SEED_START_NS`:** optional start of the MBO book-seeding
   window before `WRITE_START_NS` (defaults to the most recent `04:00 UTC` at
-  or before `WRITE_START_NS`, when Nasdaq ITCH is closed and empty year-round).
+  or before `WRITE_START_NS`, when the US equity MBO venues — Nasdaq ITCH,
+  NYSE Arca, and Cboe BZX — are closed and empty year-round).
 - **`DATABENTO_API_KEY`:** required.
 - **`DATABENTO_BACKFILL_CHUNK_SECONDS`:** bounds one API request window.
 - **`DATABENTO_BACKFILL_REQUEST_PAD_SECONDS`:** pads API requests; events are

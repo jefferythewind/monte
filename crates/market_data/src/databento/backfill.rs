@@ -17,9 +17,10 @@ use databento::dbn::{
 use std::io::Cursor;
 
 const NANOS_PER_DAY: i64 = 86_400_000_000_000;
-/// 04:00 UTC: Nasdaq TotalView-ITCH is closed and its book is empty from
-/// 20:00 ET (01:00 UTC in EST, 00:00 UTC in EDT) until 04:00 ET (09:00 UTC in
-/// EST, 08:00 UTC in EDT), so 04:00 UTC is empty year-round.
+/// 04:00 UTC: US equity MBO feeds (`XNAS.ITCH`, `ARCX.PILLAR`, `BATS.PITCH`)
+/// are closed and their books are empty from 20:00 ET (01:00 UTC in EST,
+/// 00:00 UTC in EDT) until 04:00 ET (09:00 UTC in EST, 08:00 UTC in EDT), so
+/// 04:00 UTC is empty year-round.
 const MBO_EMPTY_HOUR_UTC_NS: i64 = 4 * 3_600_000_000_000;
 
 pub(super) fn default_mbo_seed_start_ns(write_start_ns: i64) -> i64 {

@@ -46,7 +46,7 @@ corrections below.
 
 | | Coalesced level books | Order-by-order books |
 | --- | --- | --- |
-| Venues | Binance, Bitget, Bybit, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`DB.XNASMBO.*`), and Kuru (retired; archived data only) |
+| Venues | Binance, Bitget, Bybit, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`DB.XNASMBO.*`, `DB.ARCXMBO.*`, `DB.BATSMBO.*`), and Kuru (retired; archived data only) |
 | Book | Aggregate price levels, sent on a cadence | Rebuilt from each order's create, change, cancel, and fill, from finalized blocks |
 | Trades | A separate stream, so a trade can arrive before the book update it causes | Carried with the order change they cause |
 | Cadence | Fixed throttle, such as 100 ms | Block time |
@@ -87,7 +87,7 @@ are in [Timestamps](timestamps.md).
   capped, but wait for a book image.
 - **Databento** is not capped and applies no trade to its book; non-MBO
   Databento feeds do not wait for a book image, while Databento MBO
-  (`DB.XNASMBO.*`) waits for a snapshot like other order-by-order venues.
+  (`DB.XNASMBO.*`, `DB.ARCXMBO.*`, `DB.BATSMBO.*`) waits for a snapshot like other order-by-order venues.
 
 ## When A Feed Is Invalid
 

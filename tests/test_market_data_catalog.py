@@ -359,6 +359,10 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC", "events"),
             (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL", "events"),
             (("db", "xnasmbo", "snapshots", "SPY"), "DB.XNASMBO.SPY", "snapshots"),
+            (("db", "arcxp", "events", "SPY"), "DB.ARCXP.SPY", "events"),
+            (("db", "arcxmbo", "snapshots", "SPY"), "DB.ARCXMBO.SPY", "snapshots"),
+            (("db", "batsp", "events", "SPY"), "DB.BATSP.SPY", "events"),
+            (("db", "batsmbo", "snapshots", "SPY"), "DB.BATSMBO.SPY", "snapshots"),
             (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP", "events"),
             (("upbit", "events", "KRW-BTC"), "UPBIT.BTCKRW", "events"),
         ]

@@ -1238,3 +1238,25 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn every_databento_dataset_matches_engine_source_exchange() {
+    for dataset in monte_venues::databento::DATASETS {
+        let instrument = InstrumentId::from(format!("DB.{}.SPY", dataset.namespace).as_str());
+        let expected_mbo = dataset.book_schema.is_order_by_order();
+        let exchange = monte_engine::SourceExchange::from_instrument(&instrument);
+        assert_eq!(
+            exchange == monte_engine::SourceExchange::DatabentoMbo,
+            expected_mbo,
+            "SourceExchange::from_instrument mismatch for {} ({})",
+            dataset.name,
+            dataset.namespace
+        );
+        assert_eq!(
+            monte_engine::SourceExchange::instrument_is_order_by_order(&instrument),
+            expected_mbo,
+            "SourceExchange::instrument_is_order_by_order mismatch for {} ({})",
+            dataset.name,
+            dataset.namespace
+        );
+    }
+}

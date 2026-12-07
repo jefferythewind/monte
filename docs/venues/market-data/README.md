@@ -31,5 +31,7 @@ changes the recorder.
 | [OKX](okx.md) | Off-chain | Levels | [Yes](../order-entry/okx.md) |
 | [Upbit](upbit.md) | Off-chain | Levels | No |
 | [NASDAQ](nasdaq.md) (via Databento) | Off-chain | Top of book, levels, order by order | No |
+| [NYSE Arca](arca.md) (via Databento) | Off-chain | Levels, order by order | No |
+| [Cboe BZX (BATS)](bats.md) (via Databento) | Off-chain | Levels, order by order | No |
 | [Databento blended markets](databento.md) (`EQUS.MINI`) | Off-chain | Top of book | No |
 | [Kuru](kuru.md) (retired; archived data only) | Monad | Order by order | No |

@@ -72,9 +72,15 @@ pub enum SourceExchange {
     /// Uniswap v4 pools, drawn as a book of one-tick levels.
     Univ4,
     Upbit,
-    /// Databento Nasdaq TotalView-ITCH order-by-order (`DB.XNASMBO.*`).
+    /// Databento order-by-order subscriptions (`DB.XNASMBO.*`, `DB.ARCXMBO.*`,
+    /// `DB.BATSMBO.*`).
     DatabentoMbo,
     Other(String),
+}
+
+fn is_databento_mbo_namespace(rest: &str) -> bool {
+    rest.split_once('.')
+        .is_some_and(|(ns, _)| matches!(ns, "XNASMBO" | "ARCXMBO" | "BATSMBO"))
 }
 
 impl SourceExchange {
@@ -84,7 +90,7 @@ impl SourceExchange {
     pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
         match instrument.as_str().split_once('.') {
             Some(("KURU1" | "KURU2" | "PERPL" | "CRYSTAL", _)) => true,
-            Some(("DB", rest)) => rest.starts_with("XNASMBO."),
+            Some(("DB", rest)) => is_databento_mbo_namespace(rest),
             _ => false,
         }
     }
@@ -108,7 +114,7 @@ impl SourceExchange {
             Some(("UNIV3", _)) => Self::Univ3,
             Some(("UNIV4", _)) => Self::Univ4,
             Some(("UPBIT", _)) => Self::Upbit,
-            Some(("DB", rest)) if rest.starts_with("XNASMBO.") => Self::DatabentoMbo,
+            Some(("DB", rest)) if is_databento_mbo_namespace(rest) => Self::DatabentoMbo,
             Some((other, _)) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
@@ -225,9 +231,9 @@ impl SourceExchange {
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
     /// Databento subscriptions send a whole book as every message, so `Other`
-    /// leaves them where they already were; Databento MBO (`DB.XNASMBO.*`)
-    /// maps to `DatabentoMbo` and waits for a snapshot like every other
-    /// order-keyed venue.
+    /// leaves them where they already were; Databento MBO (`DB.XNASMBO.*`,
+    /// `DB.ARCXMBO.*`, `DB.BATSMBO.*`) maps to `DatabentoMbo` and waits for a
+    /// snapshot like every other order-keyed venue.
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::Binance
@@ -1302,7 +1308,15 @@ mod tests {
                 "{venue}"
             );
         }
-        for full in ["DB.EQUSM.SPY", "DB.XNASI.SPY", "DB.XNASMBO.SPY"] {
+        for full in [
+            "DB.EQUSM.SPY",
+            "DB.XNASI.SPY",
+            "DB.XNASMBO.SPY",
+            "DB.ARCXP.SPY",
+            "DB.ARCXMBO.SPY",
+            "DB.BATSP.SPY",
+            "DB.BATSMBO.SPY",
+        ] {
             let instrument = InstrumentId::from(full);
             assert_eq!(
                 SourceExchange::instrument_is_order_by_order(&instrument),
@@ -1314,18 +1328,26 @@ mod tests {
 
     #[test]
     fn databento_mbo_is_order_by_order_and_waits_for_a_snapshot() {
-        let mbo = exchange("DB.XNASMBO.SPY");
-        assert_eq!(mbo, SourceExchange::DatabentoMbo);
-        assert!(!mbo.is_onchain());
-        assert!(mbo.is_order_by_order());
-        assert!(!mbo.caps_book_depth());
-        assert!(mbo.feed_waits_for_a_snapshot());
-        assert!(!mbo.trades_lead_the_book());
+        for mbo_instrument in ["DB.XNASMBO.SPY", "DB.ARCXMBO.SPY", "DB.BATSMBO.SPY"] {
+            let mbo = exchange(mbo_instrument);
+            assert_eq!(mbo, SourceExchange::DatabentoMbo, "{mbo_instrument}");
+            assert!(!mbo.is_onchain());
+            assert!(mbo.is_order_by_order());
+            assert!(!mbo.caps_book_depth());
+            assert!(mbo.feed_waits_for_a_snapshot());
+            assert!(!mbo.trades_lead_the_book());
+        }
 
-        let mbp10 = exchange("DB.XNASI.SPY");
-        assert_eq!(mbp10, SourceExchange::Other("DB".to_owned()));
-        assert!(!mbp10.is_order_by_order());
-        assert!(!mbp10.feed_waits_for_a_snapshot());
+        for level_instrument in ["DB.XNASI.SPY", "DB.ARCXP.SPY", "DB.BATSP.SPY"] {
+            let mbp10 = exchange(level_instrument);
+            assert_eq!(
+                mbp10,
+                SourceExchange::Other("DB".to_owned()),
+                "{level_instrument}"
+            );
+            assert!(!mbp10.is_order_by_order());
+            assert!(!mbp10.feed_waits_for_a_snapshot());
+        }
     }
 
     fn exchange(instrument: &str) -> SourceExchange {

@@ -431,56 +431,71 @@ class DeploymentServicesTests(unittest.TestCase):
             "databento-equsm and databento both record databento_recorder EQUS.MINI:mbp-1", errors
         )
 
-    def test_validate_allows_xnas_itch_mbp10_and_mbo_together(self) -> None:
-        config = DeploymentConfig.from_dict(
-            {
-                "repo_path": "/srv/monte", "colo": "fal",
-                "recorders": [
+    def test_validate_allows_depth_datasets_mbp10_and_mbo_together(self) -> None:
+        for dataset, mbp10_name, mbo_name in (
+            ("XNAS.ITCH", "databento-xnasi", "databento-xnasmbo"),
+            ("ARCX.PILLAR", "databento-arcxp", "databento-arcxmbo"),
+            ("BATS.PITCH", "databento-batsp", "databento-batsmbo"),
+        ):
+            with self.subTest(dataset=dataset):
+                config = DeploymentConfig.from_dict(
                     {
-                        "name": "databento-xnasi",
-                        "binary": "databento_recorder",
-                        "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp-10"},
-                    },
-                    {
-                        "name": "databento-xnasmbo",
-                        "binary": "databento_recorder",
-                        "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbo"},
-                    },
-                ],
-            }
-        )
+                        "repo_path": "/srv/monte", "colo": "fal",
+                        "recorders": [
+                            {
+                                "name": mbp10_name,
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {
+                                    "DATABENTO_DATASET": dataset,
+                                    "DATABENTO_SCHEMA": "mbp-10",
+                                },
+                            },
+                            {
+                                "name": mbo_name,
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {
+                                    "DATABENTO_DATASET": dataset,
+                                    "DATABENTO_SCHEMA": "mbo",
+                                },
+                            },
+                        ],
+                    }
+                )
 
-        errors = validate_deployment(config, repo_root=".")
-        self.assertEqual([e for e in errors if "both record" in e], [])
+                errors = validate_deployment(config, repo_root=".")
+                self.assertEqual([e for e in errors if "both record" in e], [])
 
-        # Implicit (omitted) and explicit mbp-10 on XNAS.ITCH collide.
-        dup_config = DeploymentConfig.from_dict(
-            {
-                "repo_path": "/srv/monte", "colo": "fal",
-                "recorders": [
+                # Implicit (omitted) and explicit mbp-10 collide.
+                dup_config = DeploymentConfig.from_dict(
                     {
-                        "name": "databento-xnasi-default",
-                        "binary": "databento_recorder",
-                        "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH"},
-                    },
-                    {
-                        "name": "databento-xnasi-explicit",
-                        "binary": "databento_recorder",
-                        "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp10"},
-                    },
-                ],
-            }
-        )
-        dup_errors = validate_deployment(dup_config, repo_root=".")
-        self.assertIn(
-            "databento-xnasi-explicit and databento-xnasi-default both record "
-            "databento_recorder XNAS.ITCH:mbp-10",
-            dup_errors,
-        )
+                        "repo_path": "/srv/monte", "colo": "fal",
+                        "recorders": [
+                            {
+                                "name": f"{mbp10_name}-default",
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {"DATABENTO_DATASET": dataset},
+                            },
+                            {
+                                "name": f"{mbp10_name}-explicit",
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {
+                                    "DATABENTO_DATASET": dataset,
+                                    "DATABENTO_SCHEMA": "mbp10",
+                                },
+                            },
+                        ],
+                    }
+                )
+                dup_errors = validate_deployment(dup_config, repo_root=".")
+                self.assertIn(
+                    f"{mbp10_name}-explicit and {mbp10_name}-default both record "
+                    f"databento_recorder {dataset}:mbp-10",
+                    dup_errors,
+                )
 
         # Unsupported DATABENTO_SCHEMA for a dataset is rejected.
         with self.assertRaisesRegex(ValueError, "not supported for EQUS.MINI"):

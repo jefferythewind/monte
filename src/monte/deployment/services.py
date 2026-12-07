@@ -748,6 +748,10 @@ DATABENTO_SUBSCRIPTIONS: tuple[tuple[str, str], ...] = (
     ("XNAS.BASIC", "cmbp-1"),
     ("XNAS.ITCH", "mbp-10"),
     ("XNAS.ITCH", "mbo"),
+    ("ARCX.PILLAR", "mbp-10"),
+    ("ARCX.PILLAR", "mbo"),
+    ("BATS.PITCH", "mbp-10"),
+    ("BATS.PITCH", "mbo"),
 )
 DATABENTO_DATASETS = tuple(dict.fromkeys(dataset for dataset, _ in DATABENTO_SUBSCRIPTIONS))
 
