@@ -428,14 +428,16 @@ struct MarketRuntime {
 
 impl MarketRuntime {
     fn append_event(&mut self, event: HyperliquidEvent) -> Result<()> {
-        // Batch for the live stream first: it should not wait on the archive.
+        // Publish immediately so one coin's update never waits behind other
+        // coins' frames in the same socket read, and before queuing Avro.
         let sequence_number = self.publish_live_event(&event);
+        self.live.flush();
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
         // The writer thread builds the row: this thread reads the next
         // message once it returns.
-        // Held until the envelope is published (`flush_live`): queueing
-        // it wakes the writer thread, which the live stream must not wait on.
+        // Held until the burst finishes (`flush_live`): queueing it wakes
+        // the writer thread, which the live stream must not wait on.
         self.writer
             .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
         Ok(())
