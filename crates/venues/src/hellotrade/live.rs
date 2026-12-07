@@ -27,7 +27,7 @@ use super::signing::HelloTradeSigner;
 use crate::evm::eip712::Eip712Domain;
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
-    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json,
+    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, send_text,
     spawn_session_with, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
@@ -193,7 +193,7 @@ struct Session {
     output: WorkerOutput,
     /// Requests to send, oldest first, each with the strategy's requests it
     /// carries.
-    outbox: VecDeque<(Value, Vec<InternalOrderId>)>,
+    outbox: VecDeque<(String, Vec<InternalOrderId>)>,
     /// Requests taken but not yet timed: timed when their message goes out,
     /// or as soon as nothing will be sent for them.
     untimed: UntimedRequests,
@@ -353,10 +353,10 @@ impl Session {
 
     async fn flush(&mut self) -> Result<(), SessionEnd> {
         while let Some((message, requests)) = self.outbox.pop_front() {
-            // Signing is done: the time is the write's alone. The venue's
-            // reply is its answer, timed as each event is.
+            // Signing and serialization are done: the time is the write's alone.
+            // The venue's reply is its answer, timed as each event is.
             let started = now_timestamp_ns();
-            let sent = send_json(&mut self.socket, &message).await;
+            let sent = send_text(&mut self.socket, &message).await;
             let done = sent.is_ok().then(now_timestamp_ns);
             self.untimed.sent(&self.output, &requests, started, done);
             if let Err(error) = sent {
@@ -388,8 +388,8 @@ async fn cancel_all_on_new_session(
     result
 }
 
-async fn cancel_all(socket: &mut Socket, message: &Value) -> Result<(), String> {
-    send_json(socket, message).await?;
+async fn cancel_all(socket: &mut Socket, message: &str) -> Result<(), String> {
+    send_text(socket, message).await?;
     let reply = expect_reply(socket, "massCanceled", CANCEL_ALL_TIMEOUT).await?;
     eprintln!(
         "HelloTrade cancelled {} resting orders",

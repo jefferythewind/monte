@@ -72,7 +72,7 @@ impl HyperliquidOrders {
             })
             .collect();
         let action = Wire::Map(vec![
-            ("type", Wire::str("batchModify")),
+            ("type", Wire::StaticStr("batchModify")),
             ("modifies", Wire::Array(entries)),
         ]);
         for (parent, child) in &modifies {

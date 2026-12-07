@@ -84,13 +84,13 @@ pub(crate) struct Reaction {
     /// Each with the venue's time, where its message gave one.
     pub events: Vec<VenueEvent>,
     /// Each with the order it is for.
-    pub send: Vec<(InternalOrderId, Value)>,
+    pub send: Vec<(InternalOrderId, String)>,
 }
 
 /// What to do with a cancel request.
 #[derive(Debug, PartialEq)]
 pub(crate) enum CancelAction {
-    Send(Value),
+    Send(String),
     /// Waits for the placement's acknowledgment; nothing to send yet.
     Deferred,
     /// Nothing will be sent: the reason for a cancel rejection.
@@ -224,7 +224,9 @@ impl HelloTradeOrders {
         &mut self,
         request: &SubmitOrderRequest,
         now: Timestamp,
-    ) -> Result<Value, RejectReason> {
+    ) -> Result<String, RejectReason> {
+        use std::fmt::Write as _;
+
         if request.instrument != self.instrument {
             return Err(RejectReason::InvalidOrder(format!(
                 "HelloTrade venue trades {}, not {}",
@@ -274,20 +276,20 @@ impl HelloTradeOrders {
                 deadline: now / 1_000_000_000 + deadline_secs,
             })
             .map_err(RejectReason::InvalidOrder)?;
-        let mut message = json!({
-            "type": "placeOrder",
-            "traderOrderId": trader_order_id,
-            "orderType": "Limit",
-            "side": side_text(request.side),
-            "instrument": self.units.native_id,
-            "quantity": self.units.quantity_text(quantity),
-            "timeInForce": time_in_force,
-            "limitPrice": self.units.price_text(price),
-            "marginMode": "Cross",
-            "signature": signature.to_json(),
-        });
+        let mut message = String::with_capacity(896);
+        let _ = write!(
+            message,
+            r#"{{"type":"placeOrder","traderOrderId":{trader_order_id},"orderType":"Limit","side":"{}","instrument":"{}","quantity":"{}","timeInForce":"{time_in_force}","limitPrice":"{}","marginMode":"Cross","signature":"#,
+            side_text(request.side),
+            self.units.native_id,
+            self.units.quantity_text(quantity),
+            self.units.price_text(price),
+        );
+        signature.write_json(&mut message);
         if request.post_only {
-            message["instructions"] = json!(["PostOnly"]);
+            message.push_str(r#","instructions":["PostOnly"]}"#);
+        } else {
+            message.push('}');
         }
         self.next_trader_order_id = trader_order_id + 1;
         self.trader_order_ids
@@ -617,19 +619,24 @@ impl HelloTradeOrders {
         Ok(())
     }
 
-    fn cancel_message(&mut self, trader_order_id: u64, now: Timestamp) -> Result<Value, String> {
+    fn cancel_message(&mut self, trader_order_id: u64, now: Timestamp) -> Result<String, String> {
+        use std::fmt::Write as _;
+
         let signature = self.signer.cancel(
             self.units.market,
             trader_order_id,
             self.nonces.next(now / 1_000_000),
             now / 1_000_000_000 + CANCEL_DEADLINE_SECS,
         )?;
-        Ok(json!({
-            "type": "cancelOrder",
-            "traderOrderId": trader_order_id,
-            "instrument": self.units.native_id,
-            "signature": signature.to_json(),
-        }))
+        let mut out = String::with_capacity(640);
+        let _ = write!(
+            out,
+            r#"{{"type":"cancelOrder","traderOrderId":{trader_order_id},"instrument":"{}","signature":"#,
+            self.units.native_id
+        );
+        signature.write_json(&mut out);
+        out.push('}');
+        Ok(out)
     }
 
     fn allocate_trader_order_id(&self, now: Timestamp) -> Result<u64, String> {

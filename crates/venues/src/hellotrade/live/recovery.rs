@@ -170,8 +170,10 @@ impl Session {
         // reached the venue, and the cancel-all covers those cancels.
         let now = now_timestamp_ns();
         for (message, _) in std::mem::take(&mut self.outbox) {
-            if message["type"] == "placeOrder" {
-                let id = message["traderOrderId"]
+            let parsed: Value =
+                serde_json::from_str(&message).expect("outbox messages are valid JSON");
+            if parsed["type"] == "placeOrder" {
+                let id = parsed["traderOrderId"]
                     .as_u64()
                     .expect("placements carry an ID");
                 let rejected = self.orders.lose(id, now).map_err(fatal)?;

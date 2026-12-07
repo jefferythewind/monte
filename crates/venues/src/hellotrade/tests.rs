@@ -116,11 +116,17 @@ fn executed(trader_order_id: u64, quantity: &str, remaining: &str, match_id: u64
     )
 }
 
+fn parse_json(text: &str) -> Value {
+    serde_json::from_str(text).expect("outgoing HelloTrade message is valid JSON")
+}
+
 /// Place a buy and return its trader order ID, with the placement acknowledged.
 fn placed(orders: &mut HelloTradeOrders, id: &str) -> u64 {
-    let message = orders
-        .submit(&submit(id, Side::Buy, 65000.5, 0.015), NOW)
-        .unwrap();
+    let message = parse_json(
+        &orders
+            .submit(&submit(id, Side::Buy, 65000.5, 0.015), NOW)
+            .unwrap(),
+    );
     let trader_order_id = message["traderOrderId"].as_u64().unwrap();
     let reaction = orders
         .on_message(
@@ -245,9 +251,11 @@ fn quantities_follow_the_increment_and_minimum() {
 #[test]
 fn submits_a_signed_post_only_limit_order() {
     let mut orders = orders();
-    let message = orders
-        .submit(&submit("o1", Side::Sell, 65000.5, 0.015), NOW)
-        .unwrap();
+    let message = parse_json(
+        &orders
+            .submit(&submit("o1", Side::Sell, 65000.5, 0.015), NOW)
+            .unwrap(),
+    );
     assert_eq!(message["type"], "placeOrder");
     // Centiseconds since 2026-01-01.
     assert_eq!(message["traderOrderId"], 2_277_440_000u64);
@@ -265,9 +273,11 @@ fn submits_a_signed_post_only_limit_order() {
     assert!(payload.contains(&format!("{:064x}", 1_790_000_000 + 30 * 86_400)));
 
     // Each order gets the next ID, even within one centisecond.
-    let next = orders
-        .submit(&submit("o2", Side::Buy, 65000.0, 0.015), NOW)
-        .unwrap();
+    let next = parse_json(
+        &orders
+            .submit(&submit("o2", Side::Buy, 65000.0, 0.015), NOW)
+            .unwrap(),
+    );
     assert_eq!(next["traderOrderId"], 2_277_440_001u64);
 
     let mut ioc = submit("o3", Side::Buy, 65000.0, 0.015);
@@ -280,7 +290,7 @@ fn submits_a_signed_post_only_limit_order() {
             .contains("post-only")
     );
     ioc.post_only = false;
-    let ioc = orders.submit(&ioc, NOW).unwrap();
+    let ioc = parse_json(&orders.submit(&ioc, NOW).unwrap());
     assert_eq!(ioc["timeInForce"], "IOC");
     assert!(ioc.get("instructions").is_none());
 
@@ -366,6 +376,7 @@ fn cancels_name_the_trader_order_id_and_end_on_the_report() {
     let CancelAction::Send(message) = orders.cancel(&cancel("o1", Side::Buy), NOW) else {
         panic!("cancel not sent");
     };
+    let message = parse_json(&message);
     assert_eq!(message["type"], "cancelOrder");
     assert_eq!(message["traderOrderId"], id);
     assert_eq!(message["instrument"], "BTC");
@@ -410,9 +421,11 @@ fn shutdown_cancels_go_as_one_cancel_all() {
         orders.cancel(&cancel("o2", Side::Buy), NOW),
         CancelAction::Send(_)
     ));
-    let placing = orders
-        .submit(&submit("o3", Side::Buy, 65000.5, 0.015), NOW)
-        .unwrap()["traderOrderId"]
+    let placing = parse_json(
+        &orders
+            .submit(&submit("o3", Side::Buy, 65000.5, 0.015), NOW)
+            .unwrap(),
+    )["traderOrderId"]
         .as_u64()
         .unwrap();
 
@@ -425,7 +438,7 @@ fn shutdown_cancels_go_as_one_cancel_all() {
         ],
         NOW,
     );
-    let message = message.expect("cancelAll sent");
+    let message = parse_json(&message.expect("cancelAll sent"));
     assert_eq!(message["type"], "cancelAll");
     assert_eq!(message["targetScope"], "Instrument");
     assert_eq!(message["instrument"], "BTC");
@@ -451,7 +464,7 @@ fn shutdown_cancels_go_as_one_cancel_all() {
         )
         .unwrap();
     assert!(
-        matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["traderOrderId"] == placing)
+        matches!(reaction.send.as_slice(), [(_, cancel)] if parse_json(cancel)["traderOrderId"] == placing)
     );
 
     // Nothing left to cancel sends nothing.
@@ -462,9 +475,11 @@ fn shutdown_cancels_go_as_one_cancel_all() {
 #[test]
 fn a_cancel_before_the_placement_reply_waits_for_it() {
     let mut orders = orders();
-    let message = orders
-        .submit(&submit("o1", Side::Buy, 65000.5, 0.015), NOW)
-        .unwrap();
+    let message = parse_json(
+        &orders
+            .submit(&submit("o1", Side::Buy, 65000.5, 0.015), NOW)
+            .unwrap(),
+    );
     let id = message["traderOrderId"].as_u64().unwrap();
     assert_eq!(
         orders.cancel(&cancel("o1", Side::Buy), NOW),
@@ -476,7 +491,9 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
             NOW,
         )
         .unwrap();
-    assert!(matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["type"] == "cancelOrder"));
+    assert!(
+        matches!(reaction.send.as_slice(), [(_, cancel)] if parse_json(cancel)["type"] == "cancelOrder")
+    );
 
     // A report shows the placement was processed, even if its reply is late.
     orders
@@ -496,7 +513,9 @@ fn a_cancel_before_the_placement_reply_waits_for_it() {
         [VenueEvent { event: OrderEvent::Accepted { timestamp, .. }, venue_ts, .. }]
             if *timestamp == 1_790_000_001_000_000_000 && *venue_ts == Some(*timestamp)
     ));
-    assert!(matches!(reaction.send.as_slice(), [(_, cancel)] if cancel["traderOrderId"] == late));
+    assert!(
+        matches!(reaction.send.as_slice(), [(_, cancel)] if parse_json(cancel)["traderOrderId"] == late)
+    );
 
     // A placement that fails takes its waiting cancel with it.
     orders
@@ -700,9 +719,11 @@ fn settling_refuses_a_history_that_contradicts_the_reports() {
 #[test]
 fn an_order_the_history_never_shows_was_lost_only_if_unacknowledged() {
     let mut orders = orders();
-    let message = orders
-        .submit(&submit("o1", Side::Buy, 65000.5, 0.015), NOW)
-        .unwrap();
+    let message = parse_json(
+        &orders
+            .submit(&submit("o1", Side::Buy, 65000.5, 0.015), NOW)
+            .unwrap(),
+    );
     let unacknowledged = message["traderOrderId"].as_u64().unwrap();
     assert!(matches!(
         orders.lose(unacknowledged, NOW).unwrap(),
@@ -1528,9 +1549,11 @@ fn live_deployment_takes_our_signed_orders_and_cancels() {
         let mut request = submit("live-check", Side::Buy, 1000.0, 0.01);
         request.instrument = InstrumentId::from("HELLOTRADE.BTCUSDCP");
         let place = orders.submit(&request, now_timestamp_ns()).unwrap();
-        let trader_order_id = place["traderOrderId"].as_u64().unwrap();
+        let trader_order_id = parse_json(&place)["traderOrderId"].as_u64().unwrap();
         println!("sending {place}");
-        send_json(&mut socket, &place).await.unwrap();
+        crate::live_session::send_text(&mut socket, &place)
+            .await
+            .unwrap();
         let placed = reply_for(&mut socket, trader_order_id).await;
         assert_signature_accepted(&placed);
 

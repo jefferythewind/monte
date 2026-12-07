@@ -474,9 +474,9 @@ impl HyperliquidOrders {
             }
             let orders = batch.iter().map(|cloid| self.order_wire(*cloid)).collect();
             let action = Wire::Map(vec![
-                ("type", Wire::str("order")),
+                ("type", Wire::StaticStr("order")),
                 ("orders", Wire::Array(orders)),
-                ("grouping", Wire::str("na")),
+                ("grouping", Wire::StaticStr("na")),
             ]);
             for cloid in &batch {
                 self.orders
@@ -514,14 +514,14 @@ impl HyperliquidOrders {
         Wire::Map(vec![
             ("a", Wire::UInt(u64::from(self.units.asset))),
             ("b", Wire::Bool(order.side == Side::Buy)),
-            ("p", Wire::str(order.price.clone())),
-            ("s", Wire::str(self.units.quantity_text(order.quantity))),
+            ("p", Wire::Str(order.price.clone())),
+            ("s", Wire::Str(self.units.quantity_text(order.quantity))),
             ("r", Wire::Bool(false)),
             (
                 "t",
                 Wire::Map(vec![(
                     "limit",
-                    Wire::Map(vec![("tif", Wire::str(order.tif))]),
+                    Wire::Map(vec![("tif", Wire::StaticStr(order.tif))]),
                 )]),
             ),
             ("c", Wire::Str(cloid_text(cloid))),
@@ -539,7 +539,7 @@ impl HyperliquidOrders {
             })
             .collect();
         Wire::Map(vec![
-            ("type", Wire::str("cancelByCloid")),
+            ("type", Wire::StaticStr("cancelByCloid")),
             ("cancels", Wire::Array(cancels)),
         ])
     }
@@ -565,18 +565,17 @@ impl HyperliquidOrders {
             self.in_flight.insert(id, batch);
         }
         Ok(Post {
-            text: post_message(id, signed.payload()),
+            text: post_message(id, &signed),
             requests,
         })
     }
 
     /// The body of a POST to `/exchange` carrying `action`, signed now.
     pub(crate) fn exchange_body(&mut self, action: Wire, now: Timestamp) -> Result<String, String> {
-        Ok(self
-            .signer
-            .sign(action, now / 1_000_000)?
-            .payload()
-            .to_json())
+        let signed = self.signer.sign(action, now / 1_000_000)?;
+        let mut out = String::with_capacity(512);
+        signed.write_payload_json(&mut out);
+        Ok(out)
     }
 
     /// Apply one message from the websocket. An error is fatal: the venue did
@@ -1026,16 +1025,17 @@ impl HyperliquidOrders {
 }
 
 /// A websocket post of a signed action.
-fn post_message(id: u64, payload: Wire) -> String {
-    Wire::Map(vec![
-        ("method", Wire::str("post")),
-        ("id", Wire::UInt(id)),
-        (
-            "request",
-            Wire::Map(vec![("type", Wire::str("action")), ("payload", payload)]),
-        ),
-    ])
-    .to_json()
+fn post_message(id: u64, signed: &super::signing::SignedAction) -> String {
+    use std::fmt::Write as _;
+
+    let mut out = String::with_capacity(512);
+    let _ = write!(
+        out,
+        r#"{{"method":"post","id":{id},"request":{{"type":"action","payload":"#
+    );
+    signed.write_payload_json(&mut out);
+    out.push_str("}}");
+    out
 }
 
 pub(crate) fn cloid_text(cloid: Cloid) -> String {
