@@ -11,7 +11,6 @@
 //! resubscribes on a gap to trigger a fresh `full: true` snapshot, and writes a
 //! periodic minute book image so replay can seed close to any start time.
 
-mod book;
 mod config;
 mod parse;
 #[cfg(test)]
@@ -23,6 +22,7 @@ use crate::level_events::ArchivedTradeSide;
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
 };
+use crate::local_book::{SequenceCheck, SequencedLocalBook as LocalBook};
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns, optional_long_value,
@@ -32,7 +32,6 @@ use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use monte_venues::gate::{self, Category};
 use anyhow::{Context, Result, bail};
 use apache_avro::{Codec, Schema, types::Value};
-use book::{LocalBook, SequenceCheck};
 use config::{Config, MarketConfig};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};

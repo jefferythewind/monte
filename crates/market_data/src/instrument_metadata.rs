@@ -57,15 +57,20 @@ const BASE_UNIT_VENUES: &[&str] = &[
 /// Venues where an instrument can size in contracts, and which of their
 /// instruments do: each of those needs an entry, and a missing one is an
 /// error in replay and live consumption alike. Gate USDT perpetuals size in
-/// contracts of `quanto_multiplier` base units, and OKX swaps size in
-/// contracts of `ctVal` base units; both naming rules end a perpetual's
-/// symbol, and only a perpetual's, with `P`, while spot sizes in the base.
+/// contracts of `quanto_multiplier` base units, KuCoin linear perpetuals in
+/// contracts of `unitSize` base units, and OKX swaps in contracts of `ctVal`
+/// base units; all three naming rules end a perpetual's symbol, and only a
+/// perpetual's, with `P`, while spot sizes in the base.
 ///
 /// A venue in neither list is an error: a new venue has to choose.
 const CONTRACT_SIZED_VENUES: &[(&str, fn(&str) -> bool)] = &[
     (
         monte_venues::gate::VENUE,
         monte_venues::gate::sizes_in_contracts,
+    ),
+    (
+        monte_venues::kucoin::VENUE,
+        monte_venues::kucoin::sizes_in_contracts,
     ),
     (
         monte_venues::okx::VENUE,

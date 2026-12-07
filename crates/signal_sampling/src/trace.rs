@@ -620,6 +620,7 @@ fn trace_source_exchange(exchange: &SourceExchange) -> String {
         SourceExchange::Gate => "GATE".to_owned(),
         SourceExchange::Hyperliquid => "HYPERLIQUID".to_owned(),
         SourceExchange::Kraken => "KRAKEN".to_owned(),
+        SourceExchange::Kucoin => "KUCOIN".to_owned(),
         SourceExchange::Kuru => "KURU1".to_owned(),
         SourceExchange::Kuru2 => "KURU2".to_owned(),
         SourceExchange::Lighter => "LIGHTER".to_owned(),

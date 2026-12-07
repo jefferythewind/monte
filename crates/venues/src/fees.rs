@@ -10,8 +10,8 @@
 //! A venue with no fee confirmed has no default, so a simulation must give one.
 
 use crate::{
-    binance, bitget, bybit, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kuru, kuru2,
-    lighter, okx, perpl,
+    binance, bitget, bybit, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kucoin, kuru,
+    kuru2, lighter, okx, perpl,
 };
 use monte_execution::FeeBps;
 
@@ -39,6 +39,9 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // Gate's VIP 0 spot and USDT perpetual rates (gate.com/fee), 2026-12.
         gate::VENUE if perp => bps(2.0, 5.0),
         gate::VENUE => bps(10.0, 10.0),
+        // KuCoin's VIP 0 Class A spot and futures rates (kucoin.com/vip/privilege), 2026-12.
+        kucoin::VENUE if perp => bps(2.0, 6.0),
+        kucoin::VENUE => bps(10.0, 10.0),
         // OKX's regular-user Lv1 rates, 2026-11.
         okx::VENUE if perp => bps(2.0, 5.0),
         okx::VENUE => bps(8.0, 10.0),
@@ -107,6 +110,8 @@ mod tests {
             ("BYBIT.ETHGBP", (10.0, 10.0)),
             ("GATE.BTCUSDT", (10.0, 10.0)),
             ("GATE.BTCUSDTP", (2.0, 5.0)),
+            ("KUCOIN.BTCUSDT", (10.0, 10.0)),
+            ("KUCOIN.BTCUSDTP", (2.0, 6.0)),
             ("OKX.BTCUSDT", (8.0, 10.0)),
             ("OKX.BTCUSDTP", (2.0, 5.0)),
             ("COINBASE.BTCUSD", (50.0, 90.0)),

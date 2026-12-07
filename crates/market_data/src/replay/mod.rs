@@ -14,6 +14,7 @@ mod gate;
 pub(crate) mod hellotrade;
 pub(crate) mod hyperliquid;
 mod kraken;
+mod kucoin;
 mod kuru;
 pub(crate) mod level_archive;
 mod lighter;
@@ -60,6 +61,7 @@ use gate::GateHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
 use kraken::KrakenHistoricalSource;
+use kucoin::KucoinHistoricalSource;
 use kuru::KuruHistoricalSource;
 use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
@@ -706,6 +708,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "KRAKEN" => KrakenHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "KUCOIN" => KucoinHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

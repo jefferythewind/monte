@@ -57,6 +57,7 @@ pub enum SourceExchange {
     Gate,
     Hyperliquid,
     Kraken,
+    Kucoin,
     Kuru,
     /// Kuru's second-generation spot protocol (AccountCore custody, packed
     /// book and trade events). Separate from [`Self::Kuru`]: different
@@ -104,6 +105,7 @@ impl SourceExchange {
             Some(("GATE", _)) => Self::Gate,
             Some(("HYPERLIQUID", _)) => Self::Hyperliquid,
             Some(("KRAKEN", _)) => Self::Kraken,
+            Some(("KUCOIN", _)) => Self::Kucoin,
             Some(("KURU1", _)) => Self::Kuru,
             Some(("KURU2", _)) => Self::Kuru2,
             Some(("LIGHTER", _)) => Self::Lighter,
@@ -135,6 +137,7 @@ impl SourceExchange {
             | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
+            | Self::Kucoin
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
@@ -162,6 +165,7 @@ impl SourceExchange {
             | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
+            | Self::Kucoin
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
@@ -190,6 +194,7 @@ impl SourceExchange {
             | Self::Coinbase
             | Self::Gate
             | Self::Kraken
+            | Self::Kucoin
             | Self::Lighter
             | Self::Okx
             | Self::Univ3
@@ -219,14 +224,15 @@ impl SourceExchange {
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
     /// every book message, Binance's diff-depth recorder, Bitget's recorder,
-    /// Gate's OBU recorder, and the Kraken recorder archive an image of their
-    /// own book every minute and publish it as a venue snapshot (Bitget's,
-    /// Gate's, and Kraken's from their first recording), and the order-keyed
+    /// Gate's OBU recorder, KuCoin's OBU recorder, and the Kraken recorder
+    /// archive an image of their own book every minute and publish it as a
+    /// venue snapshot (Bitget's, Gate's, KuCoin's, and Kraken's from their
+    /// first recording), and the order-keyed
     /// recorders and the UNIV3 and UNIV4 recorders publish one a minute as a
     /// recorder snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All
     /// three wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance, Bitget, Gate, and Kraken are held back by this. Every other venue answering true
+    /// Only Binance, Bitget, Gate, KuCoin, and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
@@ -242,6 +248,7 @@ impl SourceExchange {
             | Self::Hyperliquid
             | Self::HelloTrade
             | Self::Kraken
+            | Self::Kucoin
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
@@ -273,6 +280,7 @@ impl SourceExchange {
             Self::Coinbase
             | Self::Gate
             | Self::Hyperliquid
+            | Self::Kucoin
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
@@ -1290,6 +1298,7 @@ mod tests {
             "GATE",
             "HYPERLIQUID",
             "KRAKEN",
+            "KUCOIN",
             "KURU1",
             "KURU2",
             "LIGHTER",
@@ -1434,6 +1443,19 @@ mod tests {
             assert!(bitget.caps_book_depth());
             assert!(bitget.feed_waits_for_a_snapshot());
             assert!(bitget.trades_lead_the_book());
+        }
+    }
+
+    #[test]
+    fn kucoin_is_capped_waits_for_snapshot_and_does_not_clean_book_on_trades() {
+        for instrument in ["KUCOIN.BTCUSDT", "KUCOIN.BTCUSDTP"] {
+            let kucoin = exchange(instrument);
+            assert_eq!(kucoin, SourceExchange::Kucoin);
+            assert!(!kucoin.is_onchain());
+            assert!(!kucoin.is_order_by_order());
+            assert!(kucoin.caps_book_depth());
+            assert!(kucoin.feed_waits_for_a_snapshot());
+            assert!(!kucoin.trades_lead_the_book());
         }
     }
 }

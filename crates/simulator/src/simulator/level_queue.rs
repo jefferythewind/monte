@@ -59,10 +59,12 @@ impl QueueModel {
                 crossing_spares_canceling: true,
             })),
             // A pool fills an order against its curve, not behind a queue,
-            // and it is recorded for its prices only. Upbit is market-data-only
-            // until its level-queue measurements are established.
+            // and it is recorded for its prices only. KuCoin and Upbit are
+            // market-data-only until their level-queue measurements are
+            // established.
             SourceExchange::Univ3
             | SourceExchange::Univ4
+            | SourceExchange::Kucoin
             | SourceExchange::Upbit
             | SourceExchange::DatabentoMbo
             | SourceExchange::Other(_) => None,

@@ -287,8 +287,8 @@ What you run — and where — depends on what changed:
 | Services config (new recorder, jobs, tuning) | Commit + `hosts.py --execute` *(control host)* | Helper restarts affected recorders; restart strategies manually |
 
 \*Recorders that pick up `instruments` file changes automatically without a
-restart: **Hyperliquid, Binance, Bitget, Bybit, Gate, OKX, Coinbase, Kraken, Upbit, and
-Lighter**.
+restart: **Hyperliquid, Binance, Bitget, Bybit, Gate, KuCoin, OKX, Coinbase,
+Kraken, Upbit, and Lighter**.
 
 ### Pull and rebuild
 
@@ -450,6 +450,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Bybit | `bybit_recorder` | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` | Must match unit's `BYBIT_CATEGORY`; hot-reloads |
 | Bitget | `bitget_recorder` | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` | Must match unit's `BITGET_CATEGORY`; hot-reloads |
 | Gate | `gate_recorder` | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` | Must match unit's `GATE_CATEGORY`; hot-reloads |
+| KuCoin | `kucoin_recorder` | `{"category": "spot" \| "perp", "symbol": "BTC-USDT" \| "XBTUSDTM"}` | Must match unit's `KUCOIN_CATEGORY`; hot-reloads |
 | OKX | `okx_recorder` | `{"inst_id": "BTC-USDT-SWAP"}` | Must match unit's `OKX_CATEGORY`; hot-reloads |
 | Coinbase | `coinbase_recorder` | `{"product_id": "MON-USD"}` | Hot-reloads |
 | Kraken | `kraken_recorder` | `{"pair": "BTC/USD"}` | Hot-reloads |

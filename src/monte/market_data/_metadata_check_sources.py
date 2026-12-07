@@ -58,4 +58,35 @@ def gate(client: Client, symbol: str) -> Observation:
     )
 
 
-FETCHERS = {'GATE': gate, 'OKX': okx}
+def kucoin(client: Client, symbol: str) -> Observation:
+    """A KuCoin linear perpetual's contract value (``unitSize``). The naming
+    rule in ``crates/venues/src/kucoin.rs`` names ``XBTUSDTM`` ``BTCUSDTP``
+    (mapping ``XBT`` -> ``BTC``) and ``ETHUSDTM`` ``ETHUSDTP``: canonical base,
+    quote, and ``P``."""
+    require(symbol.endswith('P'), f'KuCoin {symbol} is not a perpetual; spot sizes in the base and needs no entry')
+    payload = client.json('https://api.kucoin.com/api/ua/v1/market/instrument?' + urlencode({'tradeType': 'FUTURES'}))
+    equal(payload['code'], '200000', 'KuCoin response code')
+    rows = payload['data']['list']
+    require(isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+            'API instrument list must be an array of objects')
+
+    def canonical_symbol(row: dict) -> str:
+        base = 'BTC' if row.get('baseCurrency') == 'XBT' else row.get('baseCurrency')
+        return f"{base}{row.get('quoteCurrency')}P"
+
+    named = [
+        row for row in rows
+        if row.get('contractType') == '0'
+        and row.get('isInverse') is False
+        and row.get('settlementCurrency') == row.get('quoteCurrency')
+        and canonical_symbol(row) == symbol
+    ]
+    require(len(named) == 1, f'expected one KuCoin linear perpetual named {symbol}; found {len(named)}')
+    row = named[0]
+    return Observation(
+        number(row['unitSize']),
+        f"API unitSize of {row['symbol']} in underlying units",
+    )
+
+
+FETCHERS = {'GATE': gate, 'KUCOIN': kucoin, 'OKX': okx}

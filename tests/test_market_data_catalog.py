@@ -355,6 +355,8 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD", "events"),
             (("gate", "spot", "events", "BTC_USDT"), "GATE.BTCUSDT", "events"),
             (("gate", "perp", "events", "BTC_USDT"), "GATE.BTCUSDTP", "events"),
+            (("kucoin", "spot", "events", "BTC-USDT"), "KUCOIN.BTCUSDT", "events"),
+            (("kucoin", "perp", "events", "XBTUSDTM"), "KUCOIN.BTCUSDTP", "events"),
             (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD", "events"),
             (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC", "events"),
             (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL", "events"),

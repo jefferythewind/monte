@@ -2,7 +2,8 @@
 
 - **A backfill writes the same segments a recorder would,** so replay,
   signal sampling, and simulation read it like live recording.
-- **Live-only venues cannot be backfilled** (Binance, Bitget, Bybit, Coinbase, Gate,
+- **Live-only venues cannot be backfilled** (Binance, Bitget, Bybit, Coinbase,
+  Gate, KuCoin,
   HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). A stopped recorder
   there leaves a gap only an independent recording can fill.
 - **On-chain backfills run by block; Databento by timestamp.**
@@ -92,7 +93,8 @@ command to inspect paths before `run`.
   because the checked-in Kuru fixtures still reproduce from them.
 - **Other on-chain venues**, such as KURU2, backfill by running their recorder
   with `END_BLOCK`.
-- **Live-only venues cannot be backfilled** (Binance, Bitget, Bybit, Coinbase, Gate,
+- **Live-only venues cannot be backfilled** (Binance, Bitget, Bybit, Coinbase,
+  Gate, KuCoin,
   HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). Stopped recording
   leaves a gap that only an independent recording can fill. See
   [Live recording setup](../recorder-setup/README.md).

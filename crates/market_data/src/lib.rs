@@ -28,6 +28,7 @@ pub mod hyperliquid;
 pub mod instrument_list;
 pub mod instrument_metadata;
 pub mod kraken;
+pub mod kucoin;
 pub mod kuru;
 pub mod kuru2;
 #[cfg(test)]

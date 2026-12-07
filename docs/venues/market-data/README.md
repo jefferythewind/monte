@@ -28,6 +28,7 @@ changes the recorder.
 | [Coinbase](coinbase.md) | Off-chain | Levels | [Yes](../order-entry/coinbase.md) |
 | [Gate](gate.md) | Off-chain | Levels | No |
 | [Kraken](kraken.md) | Off-chain | Levels | [Yes](../order-entry/kraken.md) |
+| [KuCoin](kucoin.md) | Off-chain | Levels | No |
 | [OKX](okx.md) | Off-chain | Levels | [Yes](../order-entry/okx.md) |
 | [Upbit](upbit.md) | Off-chain | Levels | No |
 | [NASDAQ](nasdaq.md) (via Databento) | Off-chain | Top of book, levels, order by order | No |

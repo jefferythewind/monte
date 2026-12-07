@@ -11,6 +11,7 @@ pub mod gate;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod kraken;
+pub mod kucoin;
 pub mod kuru;
 pub mod kuru2;
 pub mod lighter;

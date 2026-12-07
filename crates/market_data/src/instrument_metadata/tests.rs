@@ -54,6 +54,7 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "UNIV3.143.MONUSDC_3000",
         "UNIV4.143.MONUSDC_500",
         "GATE.NEWUSDT",
+        "KUCOIN.NEWUSDT",
         "UPBIT.BTCKRW",
         "OKX.NEWUSDT",
     ] {
@@ -64,7 +65,7 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         );
         assert_eq!(catalog.quantity_multiplier(instrument).unwrap(), 1.0);
     }
-    for instrument in ["GATE.NEWUSDTP", "OKX.NEWUSDTP"] {
+    for instrument in ["GATE.NEWUSDTP", "KUCOIN.NEWUSDTP", "OKX.NEWUSDTP"] {
         assert_eq!(
             quantity_units(instrument).unwrap(),
             QuantityUnits::Contracts,

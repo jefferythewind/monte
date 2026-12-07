@@ -43,6 +43,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
         SourceExchange::Coinbase
         | SourceExchange::Gate
         | SourceExchange::Kraken
+        | SourceExchange::Kucoin
         | SourceExchange::Lighter
         | SourceExchange::Kuru
         | SourceExchange::Kuru2

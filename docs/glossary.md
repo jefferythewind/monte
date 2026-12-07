@@ -31,12 +31,12 @@ commit messages. Use these terms; do not introduce synonyms.
 ## Market Data Recording
 
 - **Recorder**: the long-running process, one per venue (one per category for
-  Binance, Bitget, Bybit, Gate, and OKX, and one per Databento dataset), that
-  subscribes to a venue, writes segments, and publishes the live stream.
+  Binance, Bitget, Bybit, Gate, KuCoin, and OKX, and one per Databento dataset),
+  that subscribes to a venue, writes segments, and publishes the live stream.
   **Recording** is what it does.
   - In code: the `<venue>_recorder` binaries in `market_data_recorder`, run as
     `monte-recorder-<venue>.service` units (`monte-recorder-<venue>-spot`
-    and `-perp` for those five) listed under `recorders` in the deployment
+    and `-perp` for those six) listed under `recorders` in the deployment
     config.
   - Replaces: listener, capture writer, capture service, market data writer,
     feed writer, `*_market_data_writer`, and, for Kuru and Perpl,
@@ -167,9 +167,9 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Native ID**: the venue's own identifier for an instrument: a contract
   address (Kuru, Crystal), `market_id` (Perpl), `product_id` (Coinbase),
   `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance,
-  Bitget, Bybit, and Gate need two fields, `category` and the venue's own `symbol`
-  (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists one symbol
-  in spot and perpetuals; there `symbol` is the venue's field name, not the
+  Bitget, Bybit, Gate, and KuCoin need two fields, `category` and the venue's
+  own `symbol` (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists
+  spot and perpetuals; there `symbol` is the venue's field name, not the
   canonical symbol.
   - Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
     when it holds the canonical symbol.
