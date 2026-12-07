@@ -71,8 +71,75 @@ const config = withMermaid({
         text: "Research Workflow",
         collapsed: true,
         items: [
-          { text: "Signal Library", link: "/signals/" },
-          { text: "Fit Signals", link: "/signals/fit-signals" },
+          {
+            text: "Signal Library",
+            link: "/signals/",
+            collapsed: true,
+            items: [
+              {
+                text: "Price and Depth",
+                collapsed: true,
+                items: [
+                  { text: "Midpoint", link: "/signals/midpoint" },
+                  { text: "Microprice", link: "/signals/microprice" },
+                  { text: "PriceForSize", link: "/signals/price-for-size" },
+                  { text: "PriceForNotional", link: "/signals/price-for-notional" },
+                  {
+                    text: "PriceForRestingQuantity",
+                    link: "/signals/price-for-resting-quantity",
+                  },
+                  { text: "BookField", link: "/signals/book-field" },
+                ],
+              },
+              {
+                text: "Trade and Metadata",
+                collapsed: true,
+                items: [
+                  { text: "TradeAttrImpulse", link: "/signals/trade-attr-impulse" },
+                  {
+                    text: "TradePacketAccumulatorImpulse",
+                    link: "/signals/trade-packet-accumulator-impulse",
+                  },
+                  { text: "BlockchainAttr", link: "/signals/blockchain-attr" },
+                  { text: "MarketDataCounter", link: "/signals/market-data-counter" },
+                ],
+              },
+              {
+                text: "Time and State",
+                collapsed: true,
+                items: [
+                  { text: "TimeClock", link: "/signals/time-clock" },
+                  { text: "Now", link: "/signals/now" },
+                  { text: "Hold", link: "/signals/hold" },
+                  { text: "PreviousPacket", link: "/signals/previous-packet" },
+                  { text: "Accumulator", link: "/signals/accumulator" },
+                  { text: "Aggregate", link: "/signals/aggregate" },
+                ],
+              },
+              {
+                text: "Smoothing and Bands",
+                collapsed: true,
+                items: [
+                  { text: "EMA", link: "/signals/ema" },
+                  { text: "WeightedEMA", link: "/signals/weighted-ema" },
+                  { text: "VolumeClockedEMA", link: "/signals/volume-clocked-ema" },
+                  { text: "BollingerBand", link: "/signals/bollinger-band" },
+                ],
+              },
+              {
+                text: "Math and Control Flow",
+                collapsed: true,
+                items: [
+                  { text: "Expression", link: "/signals/expression" },
+                  { text: "LinearCombination", link: "/signals/linear-combination" },
+                  { text: "Cond", link: "/signals/cond" },
+                  { text: "Constant", link: "/signals/constant" },
+                  { text: "Invalid", link: "/signals/invalid" },
+                ],
+              },
+              { text: "Fit Signals", link: "/signals/fit-signals" },
+            ],
+          },
           { text: "Sample Signals", link: "/core-workflow/signal-sampling" },
           { text: "Signal Viewer", link: "/core-workflow/signal-viewer" },
           { text: "Fit a Model", link: "/core-workflow/fitting-a-model" },
