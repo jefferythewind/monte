@@ -24,6 +24,8 @@ export interface Book {
   spread_bps?: Num;
   publisher_sequence?: Num;
   trades?: Trade[];
+  /** The backend's total of trades strictly inside the spread, which have no level of their own. */
+  spread_trades?: Omit<Trade, "price"> | null;
   valid?: boolean;
   /** Set by the store: the mid of the previous update, for tick direction. */
   previousMid?: number | null;
@@ -31,6 +33,9 @@ export interface Book {
 
 export interface Feed {
   instrument: string;
+  feed_id?: string;
+  /** Market data channel; "default" when the venue has one. */
+  channel?: string;
   valid?: boolean;
   stale?: boolean;
   crossed?: boolean;

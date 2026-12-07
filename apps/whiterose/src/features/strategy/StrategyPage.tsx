@@ -7,11 +7,11 @@ import {
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
 import {
-  dataNow, now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
+  LEVELS, dataNow, now, setPref, severityOf, state, strategyInstruments, tradedInstruments, useTopics, type StrategyTab,
 } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { navigate } from "../../app/router.ts";
-import { LadderCard } from "../books/Ladder.tsx";
+import { LadderCard, toggleExpanded } from "../books/Ladder.tsx";
 import { ModeState, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
 import { sortedStrategies } from "../strategies/model.tsx";
 import { StatsCard, StatsStrip } from "./StrategyStats.tsx";
@@ -32,8 +32,6 @@ export const STRATEGY_TABS: { value: StrategyTab; label: string }[] = [
   { value: "controls", label: "Controls" },
 ];
 
-export const MIN_BOOK_LEVELS = 3;
-export const MAX_BOOK_LEVELS = 25;
 
 /** The strategies previous / next walks through: the table as the overview shows it. */
 function walkOrder() {
@@ -50,7 +48,7 @@ export function neighbour(id: string, step: number): string | null {
 }
 
 function Books({ strategy }: { strategy: Strategy }) {
-  useTopics("books");
+  useTopics("books", "prefs", "tick");
   const traded = new Set(tradedInstruments(strategy));
   let instruments = strategyInstruments(strategy);
   const references = instruments.length - traded.size;
@@ -73,14 +71,22 @@ function Books({ strategy }: { strategy: Strategy }) {
           ]}
         />
       ) : null}
-      <Stepper label="Levels" value={state.prefs.bookLevels} min={MIN_BOOK_LEVELS} max={MAX_BOOK_LEVELS} onChange={value => setPref("bookLevels", value)} />
+      <Stepper label="Levels" value={state.prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />
     </>
   );
   const grid = (
     <div className={cx("ladder-grid books", focus && "books--focus")} style={{ ["--books-cols" as string]: Math.max(1, Math.min(4, traded.size * 2 + references)) }}>
       {instruments.length === 0 ? <EmptyState icon="book" title="This strategy reports no markets" /> : null}
       {instruments.map(instrument => (
-        <LadderCard key={instrument} instrument={instrument} strategyId={strategy.strategy_id} levels={state.prefs.bookLevels} role={traded.has(instrument) ? "traded" : "reference"} />
+        <LadderCard
+          key={instrument}
+          instrument={instrument}
+          strategyId={strategy.strategy_id}
+          levels={state.prefs.bookLevels}
+          role={traded.has(instrument) ? "traded" : "reference"}
+          expanded={state.prefs.expanded.includes(instrument)}
+          onToggleChart={() => toggleExpanded(instrument)}
+        />
       ))}
     </div>
   );

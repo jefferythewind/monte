@@ -2,18 +2,69 @@
 // The layout is saved, so the screen comes back the way it was left.
 
 import { useState } from "react";
+import type React from "react";
 import {
-  Button, EmptyState, IconButton, PageHeader, Popover, SearchField, Stepper, useReorder, useToast,
+  Button, EmptyState, IconButton, cx, PageHeader, Popover, SearchField, Segmented, Stepper, useReorder, useToast,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { setPref, state, strategyInstruments, useTopics } from "../../lib/store.ts";
-import { LadderCard } from "../books/Ladder.tsx";
+import {
+  LEVELS, MARKET_WINDOWS, now, setPref, state, strategiesOn, strategyInstruments, useTopics, type MarketView,
+} from "../../lib/store.ts";
+import { LadderCard, bookDecimals, cardStrategy, toggleExpanded } from "../books/Ladder.tsx";
+import { MarketCanvas } from "../books/MarketCanvas.tsx";
 import { MarketName, VenueLogo } from "../assets/MarketIdentity.tsx";
 import { venueName } from "../../lib/market.ts";
 import "./markets.css";
 
-const MIN_LEVELS = 4;
-const MAX_LEVELS = 40;
+const VIEWS: { value: MarketView; label: string; title: string }[] = [
+  { value: "ladders", label: "Ladders", title: "Order books; open a card's chart to see it over time" },
+  { value: "price", label: "Price", title: "Every market as a price chart" },
+  { value: "both", label: "Both", title: "Every book on its price grid with its chart" },
+];
+
+/** Markets with a running strategy first, keeping their order otherwise. */
+function tradedFirst(panels: { instrument: string }[]) {
+  const live = (instrument: string) => strategiesOn(instrument).some(s => String(s.mode ?? "").toLowerCase() !== "stopped");
+  return [...panels.filter(p => live(p.instrument)), ...panels.filter(p => !live(p.instrument))];
+}
+
+/** A market as a price chart only. */
+function PriceTile({ instrument, actions, reorder }: {
+  instrument: string;
+  actions: React.ReactNode;
+  reorder: { handle: React.HTMLAttributes<HTMLElement>; grip: React.HTMLAttributes<HTMLButtonElement> };
+}) {
+  const book = state.books.get(instrument);
+  const strategyId = cardStrategy(instrument);
+  const fair = strategyId ? state.strategies.get(strategyId)?.actors?.find(a => a.instrument === instrument && a.fair_value_is_valid) : undefined;
+  const fv = fair ? Number(fair.fair_value_number ?? fair.fair_value) : NaN;
+  const mid = Number(book?.mid);
+  const offset = Number.isFinite(fv) && mid > 0 ? ((fv - mid) / mid) * 1e4 : null;
+  const decimals = bookDecimals(book);
+  return (
+    <section className="price-tile" aria-label={instrument}>
+      <header className="price-tile__head ladder-card__head--movable" {...reorder.handle}>
+        <MarketName instrument={instrument} size="sm" />
+        <span className="price-tile__facts">
+          {book?.spread_bps != null ? <span data-tip="Spread">{f.bps(book.spread_bps, 1)}</span> : null}
+          {offset != null ? <span className={offset >= 0 ? "pos" : "neg"} data-tip="Fair value against the mid">Δ {f.signed(offset, 1)} bps</span> : null}
+        </span>
+        <span className="ladder-card__end">{actions}</span>
+      </header>
+      <MarketCanvas
+        className="market-canvas market-canvas--tile"
+        label={`${instrument} price over time`}
+        entry={state.market.get(instrument)}
+        strategies={strategyId ? [strategyId] : null}
+        windowMs={state.prefs.marketWindow}
+        nowMs={now()}
+        showOrders={state.prefs.marketOrders}
+        layout={{ kind: "free" }}
+        format={value => f.price(value, decimals)}
+      />
+    </section>
+  );
+}
 
 export function addPanels(instruments: string[]): number {
   const existing = new Set(state.prefs.workspace.map(panel => panel.instrument));
@@ -74,7 +125,7 @@ function Catalog({ onDone }: { onDone: () => void }) {
 }
 
 export function MarketsPage() {
-  useTopics("books", "prefs", "strategies");
+  useTopics("books", "prefs", "strategies", "tick");
   const [catalogOpen, setCatalogOpen] = useState(false);
   const toast = useToast();
   const panels = state.prefs.workspace;
@@ -90,6 +141,13 @@ export function MarketsPage() {
     },
   });
 
+  const view = state.prefs.marketView;
+  const charts = view !== "ladders";
+  const reorderTo = (next: { instrument: string }[]) => {
+    const changed = next.some((panel, i) => panel.instrument !== panels[i]?.instrument);
+    if (changed) setPref("workspace", next);
+    toast(changed ? "Reordered" : "Already in that order", "info", 1500);
+  };
   const addButton = (
     <Button variant="primary" icon="plus" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}>Add market</Button>
   );
@@ -98,10 +156,10 @@ export function MarketsPage() {
     <div className="page">
       <PageHeader
         title="Markets"
-        subtitle={`${panels.length} book${panels.length === 1 ? "" : "s"} · drag a card by its header to reorder`}
+        subtitle={`${panels.length} market${panels.length === 1 ? "" : "s"} · drag a card by its header to reorder`}
         actions={
           <>
-            <Stepper label="Levels" value={state.prefs.levels} min={MIN_LEVELS} max={MAX_LEVELS} onChange={value => setPref("levels", value)} />
+            <Stepper label="Levels" value={state.prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
             {panels.length ? (
               <Button
                 variant="ghost"
@@ -119,6 +177,26 @@ export function MarketsPage() {
           </>
         }
       />
+      {panels.length ? (
+        <div className="markets-toolbar" role="toolbar" aria-label="Markets view">
+          <Segmented label="View" value={view} onChange={value => setPref("marketView", value)} options={VIEWS} />
+          <Segmented label="Chart window" value={state.prefs.marketWindow} onChange={value => setPref("marketWindow", value)} options={MARKET_WINDOWS.map(w => ({ ...w, title: `The last ${w.label.replace("m", " min")}` }))} />
+          <Button
+            size="sm"
+            variant={state.prefs.marketOrders ? "secondary" : "ghost"}
+            icon="orders"
+            aria-pressed={state.prefs.marketOrders}
+            data-tip="Our orders' lifetimes and fills on the charts"
+            onClick={() => setPref("marketOrders", !state.prefs.marketOrders)}
+          >
+            Orders
+          </Button>
+          <span className="markets-toolbar__group" role="group" aria-label="Sort markets">
+            <Button size="sm" variant="ghost" data-tip="Sort the open markets by name" onClick={() => reorderTo([...panels].sort((a, b) => a.instrument.localeCompare(b.instrument)))}>A–Z</Button>
+            <Button size="sm" variant="ghost" data-tip="Markets a running strategy trades first, keeping their order otherwise" onClick={() => reorderTo(tradedFirst(panels))}>Traded first</Button>
+          </span>
+        </div>
+      ) : null}
       {panels.length === 0 ? (
         <div className="markets-empty">
           <EmptyState
@@ -130,25 +208,37 @@ export function MarketsPage() {
           </EmptyState>
         </div>
       ) : (
-        <div ref={reorder.container} className="ladder-grid markets">
-          {panels.map((panel, index) => (
-            <div key={panel.instrument} className="markets__slot" data-reorder-item>
-              <LadderCard
-                instrument={panel.instrument}
-                levels={state.prefs.levels}
-                reorder={{ handle: reorder.handle(index), grip: reorder.grip(index) }}
-                actions={
-                  <IconButton
-                    icon="close"
-                    size="sm"
-                    variant="ghost"
-                    label={`Remove ${panel.instrument}`}
-                    onClick={() => setPref("workspace", panels.filter((_, i) => i !== index))}
-                  />
-                }
+        <div ref={reorder.container} className={cx("ladder-grid", "markets", view === "price" && "markets--price")}>
+          {panels.map((panel, index) => {
+            const remove = (
+              <IconButton
+                icon="close"
+                size="sm"
+                variant="ghost"
+                label={`Remove ${panel.instrument}`}
+                onPointerDown={event => event.stopPropagation()}
+                onClick={() => setPref("workspace", panels.filter((_, i) => i !== index))}
               />
-            </div>
-          ))}
+            );
+            const handles = { handle: reorder.handle(index), grip: reorder.grip(index) };
+            const expanded = view === "both" || state.prefs.expanded.includes(panel.instrument);
+            return (
+              <div key={panel.instrument} className={cx("markets__slot", view !== "price" && expanded && "markets__slot--wide")} data-reorder-item>
+                {view === "price" ? (
+                  <PriceTile instrument={panel.instrument} actions={remove} reorder={handles} />
+                ) : (
+                  <LadderCard
+                    instrument={panel.instrument}
+                    levels={state.prefs.levels}
+                    reorder={handles}
+                    expanded={expanded}
+                    onToggleChart={charts ? undefined : () => toggleExpanded(panel.instrument)}
+                    actions={remove}
+                  />
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
       <div className="sr-only" aria-live="assertive">{reorder.message}</div>

@@ -1,63 +1,30 @@
-// One market's book as a price ladder: asks above, bids below, the spread in
-// between, with our own resting orders, recent trades and fair values marked.
+// A market's card: what it is and how it trades, our orders and fair value
+// there, and its book. The book is a level list (asks above, bids below, the
+// spread between) or, with the chart open, a fixed price grid whose rows the
+// chart beside it uses as its price axis.
 //
-// Rows are keyed by position, not price, and every ladder always has the same
-// number of rows: depth bars glide from one update to the next, and the page
-// never changes height while a book moves.
+// Level list rows are keyed by position, not price, and a ladder always has
+// the same number of rows: depth bars glide from one update to the next, and
+// the page never changes height while a book moves.
 
-import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
+import type { HTMLAttributes, ReactNode } from "react";
 import { useEffect, useRef } from "react";
-import { Icon, StatusDot, Tag, cx } from "../../ds/index.ts";
+import { Button, Icon, IconButton, StatusDot, Tag, cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
-import { fairValuesFor, now, ownOrdersAt, state, type OwnLevel } from "../../lib/store.ts";
-import type { Book, Level, Trade } from "../../lib/types.ts";
+import { ZOOM_STEPS } from "../../lib/priceGrid.ts";
+import {
+  fairValuesFor, now, ownKey, ownOrdersAt, setCardStrategy, setPref, setZoom, state, strategiesOn, ui, type OwnLevel,
+} from "../../lib/store.ts";
+import type { Book, Level } from "../../lib/types.ts";
 import { design } from "../../app/design.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
+import { MarketCanvas } from "./MarketCanvas.tsx";
+import { GRID_HEADER_PX, PriceLadder, useGrid } from "./PriceLadder.tsx";
+import { OrderStack, mergeOwn, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
+import { priceToY } from "../../lib/priceGrid.ts";
 import "./books.css";
 
-const TRADE_FADE_MS = 3000;
-
-type FadingTrade = Trade & { fade: number };
 type Side = "ask" | "bid";
-
-function tradesByPrice(book: Book, nowMs: number) {
-  const out = new Map<string, FadingTrade>();
-  for (const trade of book.trades ?? []) {
-    const ageMs = nowMs - Number(trade.last_trade_unix_ms || 0);
-    if (ageMs > TRADE_FADE_MS) continue;
-    out.set(`${trade.side}|${trade.price}`, { ...trade, fade: 1 - ageMs / TRADE_FADE_MS });
-  }
-  return out;
-}
-
-const vars = (values: Record<string, string | number>) => values as CSSProperties;
-
-function Own({ level, side }: { level?: OwnLevel; side: "buy" | "sell" }) {
-  if (!level) return <span className="ladder__own" />;
-  const filled = level.filled > 0 ? <span className="own__filled" data-tip="Filled">{f.compact(level.filled)}</span> : null;
-  if (level.count === 0) {
-    // Fully filled: only the fill remains, fading out where it happened.
-    return <span className="ladder__own"><span className="own own--done" style={vars({ "--fade": level.fade.toFixed(2) })}>0 / {filled}</span></span>;
-  }
-  const title = `${level.count} of our order${level.count === 1 ? "" : "s"}: remaining${level.filled ? " / filled" : ""}`;
-  return (
-    <span className="ladder__own">
-      <span className={cx("own", `own--${side}`, level.pending === level.count && "own--pending")} data-tip={title}>
-        {f.compact(level.remaining)}
-        {filled ? <> / {filled}</> : null}
-      </span>
-    </span>
-  );
-}
-
-function TradeMark({ trade, title }: { trade?: FadingTrade | null; title?: string }) {
-  if (!trade) return <span className="ladder__trade" />;
-  return (
-    <span className={cx("ladder__trade", `ladder__trade--${trade.side}`)} style={vars({ "--fade": trade.fade.toFixed(2) })} data-tip={title}>
-      {f.compact(trade.quantity)}
-    </span>
-  );
-}
 
 interface RowData {
   level: Level | null;
@@ -69,42 +36,29 @@ function Row({ data, side, own, trades, decimals }: {
   data: RowData;
   side: Side;
   own: Map<string, OwnLevel>;
-  trades: Map<string, FadingTrade>;
+  trades: Map<number, TradeMarkData>;
   decimals: number;
 }) {
   const { level, depth, flash } = data;
   if (!level) {
     return <div className={cx("ladder__row", `ladder__row--${side}`, "ladder__row--empty")}><span className="ladder__bar" style={vars({ "--depth": 0 })} /></div>;
   }
-  const orderSide = side === "ask" ? "sell" : "buy";
-  const mine = own.get(`${orderSide}|${level.price}`);
-  const buy = trades.get(`buy|${level.price}`);
-  const sell = trades.get(`sell|${level.price}`);
-  const trade = buy && sell ? (buy.fade > sell.fade ? buy : sell) : buy ?? sell;
+  // Orders and trades show at their price whichever side holds it now.
+  const mine = [own.get(ownKey("buy", level.price)), own.get(ownKey("sell", level.price))].filter((l): l is OwnLevel => !!l);
   return (
-    <div className={cx("ladder__row", `ladder__row--${side}`, (mine?.count ?? 0) > 0 && "ladder__row--mine")}>
+    <div className={cx("ladder__row", `ladder__row--${side}`, mine.some(l => l.count > 0) && "ladder__row--mine")}>
       <span className="ladder__bar" style={vars({ "--depth": depth.toFixed(4) })} />
-      <Own level={mine} side={orderSide} />
+      <span className="ladder__own"><OrderStack level={mergeOwn(mine)} /></span>
       <span className="ladder__price">{f.price(level.price, decimals)}</span>
       <span className="ladder__size">
         <span key={`${level.price}|${level.quantity}`} className={cx("ladder__qty", flash && `ladder__qty--${flash}`)}>{f.quantity(level.quantity)}</span>
       </span>
-      <TradeMark trade={trade} />
+      <TradeMark trade={trades.get(Number(level.price))} />
     </div>
   );
 }
 
-function Spread({ book, trades, decimals }: { book: Book; trades: Map<string, FadingTrade>; decimals: number }) {
-  // Trades inside the spread have no level row of their own; they share this one.
-  const bestBid = Number(book.best_bid?.price ?? book.bids?.[0]?.price);
-  const bestAsk = Number(book.best_ask?.price ?? book.asks?.[0]?.price);
-  let inside = null as FadingTrade | null;
-  for (const trade of trades.values()) {
-    const p = Number(trade.price);
-    if (!(p > bestBid && p < bestAsk)) continue;
-    const quantity: number = Number(inside?.quantity ?? 0) + Number(trade.quantity);
-    inside = !inside || trade.fade > inside.fade ? { ...trade, quantity } : { ...inside, quantity };
-  }
+function Spread({ book, decimals }: { book: Book; decimals: number }) {
   const move = book.previousMid != null && book.mid != null ? Math.sign(book.mid - book.previousMid) : 0;
   return (
     <div className="ladder__spread">
@@ -113,7 +67,8 @@ function Spread({ book, trades, decimals }: { book: Book; trades: Map<string, Fa
         {move ? <Icon name={move > 0 ? "arrowUp" : "arrowDown"} size={12} /> : null}
         {f.price(book.mid, decimals + 1).replace(/(\.\d*?)0$/, "$1")}
       </span>
-      <TradeMark trade={inside} title="Trades inside the spread" />
+      {/* Trades inside the spread have no level of their own: the backend totals them here. */}
+      <TradeMark trade={spreadTrades(book, now())} title="Inside the spread" />
     </div>
   );
 }
@@ -128,14 +83,19 @@ function depths(levels: Level[], scale: number, cumulative: boolean): number[] {
   });
 }
 
-/** The ladder for `instrument`, always `levels` rows on each side. */
+export function bookDecimals(book: Book | undefined): number {
+  const levels = [...(book?.asks ?? []), ...(book?.bids ?? [])];
+  return Math.max(...levels.map(level => f.priceDecimals(level.price)), f.priceDecimals(book?.mid));
+}
+
+/** The level list for `instrument`, always `levels` rows on each side. */
 export function Ladder({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
   const previous = useRef(new Map<string, string>());
   const book = state.books.get(instrument);
   const asks = (book?.asks ?? []).slice(0, levels);
   const bids = (book?.bids ?? []).slice(0, levels);
   const all = asks.concat(bids);
-  const decimals = Math.max(...all.map(level => f.priceDecimals(level.price)), f.priceDecimals(book?.mid));
+  const decimals = bookDecimals(book);
   const cumulative = design.depth === "cumulative";
   const sum = (side: Level[]) => side.reduce((total, level) => total + (Number(level.quantity) || 0), 0);
   const scale = Math.max(1e-12, cumulative ? Math.max(sum(asks), sum(bids)) : Math.max(...all.map(level => Number(level.quantity) || 0), 0));
@@ -144,8 +104,8 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
     const shares = depths(list, scale, cumulative);
     const out: RowData[] = list.map((level, i) => {
       const before = previous.current.get(`${side}|${level.price}`);
-      const now = String(level.quantity);
-      const flash = design.motion && before != null && before !== now ? (Number(now) > Number(before) ? "up" : "down") : null;
+      const current = String(level.quantity);
+      const flash = design.motion && before != null && before !== current ? (Number(current) > Number(before) ? "up" : "down") : null;
       return { level, depth: shares[i], flash };
     });
     while (out.length < levels) out.push({ level: null, depth: 0, flash: null });
@@ -164,7 +124,7 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
   });
 
   const own = ownOrdersAt(instrument, strategyId);
-  const trades = book ? tradesByPrice(book, now()) : new Map<string, FadingTrade>();
+  const trades = tradesByPrice(book, now());
   const props = { own, trades, decimals };
   return (
     <div
@@ -174,63 +134,170 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
       aria-busy={!book}
     >
       <div className="ladder__head">
-        <span className="ladder__own" data-tip="Our orders at the price: remaining / filled">Ours</span>
+        <span className="ladder__own" data-tip="Our orders at the price: remaining / filled; C is a cancel not yet acknowledged">Ours</span>
         <span className="ladder__price">Price</span>
         <span className="ladder__size">Size</span>
-        <span className="ladder__trade" data-tip="Market trades in the last 3 s">Trades</span>
+        <span className="ladder__trade" data-tip="Market trades at the price in the last 3 s, by aggressor: buys blue, sells orange">Trades</span>
       </div>
       {askRows.map((row, i) => <Row key={`a${i}`} data={row} side="ask" {...props} />)}
-      {book ? <Spread book={book} trades={trades} decimals={decimals} /> : <div className="ladder__spread ladder__spread--waiting"><StatusDot tone="accent" pulse />Waiting for book…</div>}
+      {book ? <Spread book={book} decimals={decimals} /> : <div className="ladder__spread ladder__spread--waiting"><StatusDot tone="accent" pulse />Waiting for book…</div>}
       {bidRows.map((row, i) => <Row key={`b${i}`} data={row} side="bid" {...props} />)}
     </div>
   );
 }
 
-/** Our open orders on each side, and every fair value held for the market. Always one line tall. */
+/** The strategy a card shows: the page's, the one picked, the only one trading here, or every one. */
+export function cardStrategy(instrument: string, fixed?: string): string | undefined {
+  if (fixed) return fixed;
+  const on = strategiesOn(instrument);
+  const picked = ui.cardStrategy.get(instrument);
+  if (picked && on.some(s => s.strategy_id === picked)) return picked;
+  return on.length === 1 ? on[0].strategy_id : undefined;
+}
+
+/** Per side, our open orders and what remains of them; fair values; our position here. */
 function OursLine({ instrument, book, strategyId }: { instrument: string; book?: Book; strategyId?: string }) {
   let bidCount = 0, bidQty = 0, askCount = 0, askQty = 0;
   for (const level of ownOrdersAt(instrument, strategyId).values()) {
     if (level.side === "buy") { bidCount += level.count; bidQty += level.remaining; }
     else { askCount += level.count; askQty += level.remaining; }
   }
-  const fair = fairValuesFor(instrument, strategyId);
-  const decimals = f.priceDecimals(book?.mid);
+  // One tag per distinct value; the actors holding it in its tip.
+  const fair = new Map<string, { value: number; who: string[] }>();
+  const decimals = bookDecimals(book);
+  for (const item of fairValuesFor(instrument, strategyId)) {
+    const label = f.price(item.value, decimals);
+    const entry = fair.get(label) ?? { value: item.value, who: [] };
+    entry.who.push(strategyId ? item.actor : `${f.strategyName(item.strategy)} · ${item.actor}`);
+    fair.set(label, entry);
+  }
+  const strategy = strategyId ? state.strategies.get(strategyId) : undefined;
+  const position = strategy?.positions?.find(p => p.instrument === instrument);
+  const held = position ? Number(position.position) : null;
+  const tip = "Open orders: count and remaining quantity, including those sent and not yet acknowledged and pending cancels";
   return (
     <div className="ladder-card__ours">
-      {bidCount ? <Tag tone="bid" title="Our open bids: count and remaining quantity">{bidCount} bid · {f.compact(bidQty)}</Tag> : null}
-      {askCount ? <Tag tone="ask" title="Our open asks: count and remaining quantity">{askCount} ask · {f.compact(askQty)}</Tag> : null}
-      {fair.map(item => {
+      <Tag tone={bidCount ? "bid" : "neutral"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
+      <Tag tone={askCount ? "ask" : "neutral"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
+      {held != null && Number.isFinite(held) ? (
+        <Tag tone={held > 0 ? "bid" : held < 0 ? "ask" : "neutral"} outline title={`${f.strategyName(strategyId!)} position on this market: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
+      ) : null}
+      {Array.from(fair, ([label, item]) => {
         const offset = book?.mid ? ((item.value - book.mid) / book.mid) * 1e4 : null;
         return (
-          <Tag key={`${item.strategy}|${item.actor}`} tone="accent" title={`${f.strategyName(item.strategy)} · ${item.actor} fair value`}>
-            FV {f.price(item.value, decimals)}
+          <Tag key={label} tone="accent" title={`${item.who.join(", ")} fair value`}>
+            FV {label}
             {offset != null ? <em className="fv-offset">{f.signed(offset, 1)}</em> : null}
           </Tag>
         );
       })}
-      {!bidCount && !askCount && !fair.length ? <span className="ladder-card__none">No orders or fair value here</span> : null}
     </div>
   );
 }
 
-/** A market card: what it is, mid and spread, our orders and fair value, the ladder. */
-export function LadderCard({ instrument, levels, role, actions, reorder, strategyId }: {
+function StrategyPicker({ instrument }: { instrument: string }) {
+  const on = strategiesOn(instrument);
+  if (on.length <= 1) return null;
+  const chosen = cardStrategy(instrument) ?? "";
+  return (
+    <select
+      className="ladder-card__picker"
+      value={chosen}
+      aria-label={`Strategy shown on ${instrument}`}
+      data-tip="Whose orders, fair value and fills to show"
+      onChange={event => setCardStrategy(instrument, event.target.value || null)}
+      onPointerDown={event => event.stopPropagation()}
+    >
+      <option value="">All strategies</option>
+      {on.map(s => <option key={s.strategy_id} value={s.strategy_id}>{f.strategyName(s.strategy_id)}</option>)}
+    </select>
+  );
+}
+
+function ZoomControls({ instrument, step, manual, onRecenter }: { instrument: string; step: number; manual: boolean; onRecenter: () => void }) {
+  const zoom = ZOOM_STEPS[step];
+  const stop = { onPointerDown: (event: { stopPropagation: () => void }) => event.stopPropagation() };
+  return (
+    <span className="ladder-card__zoom" role="group" aria-label="Rows">
+      <IconButton icon="minus" size="sm" variant="ghost" label="Show more prices" disabled={step >= ZOOM_STEPS.length - 1} onClick={() => setZoom(instrument, step + 1)} {...stop} />
+      <button
+        type="button"
+        className={cx("ladder-card__zoom-label", !manual && "is-auto")}
+        data-tip={manual ? "Set by hand: click to choose automatically again" : "Chosen to show at least four levels a side"}
+        onClick={() => setZoom(instrument, null)}
+        {...stop}
+      >
+        {zoom.group > 1 ? `${zoom.group}×` : "1×"}{manual ? "" : " auto"}
+      </button>
+      <IconButton icon="plus" size="sm" variant="ghost" label="Show fewer prices, larger" disabled={step <= 0} onClick={() => setZoom(instrument, step - 1)} {...stop} />
+      <IconButton icon="layers" size="sm" variant="ghost" label="Centre on the touch" onClick={onRecenter} {...stop} />
+    </span>
+  );
+}
+
+/** Height of the grid's rows: as tall as a level list of the same depth, spread included. */
+const gridHeight = (levels: number) => (2 * levels + 1) * 24;
+
+function GridBody({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
+  const book = state.books.get(instrument);
+  const height = gridHeight(levels);
+  const { grid, step, manual, recenter } = useGrid(instrument, book, height);
+  const decimals = bookDecimals(book);
+  const entry = state.market.get(instrument);
+  return (
+    <>
+      <div className="ladder-card__tools">
+        {grid ? <ZoomControls instrument={instrument} step={step} manual={manual} onRecenter={recenter} /> : null}
+      </div>
+      <div className="ladder-split">
+        <MarketCanvas
+          className="market-canvas market-canvas--aligned"
+          label={`${instrument}: best bid and ask${strategyId ? ", fair value" : ""}, our orders and fills over time, on the ladder's prices`}
+          entry={entry}
+          strategies={strategyId ? [strategyId] : null}
+          windowMs={state.prefs.marketWindow}
+          nowMs={now()}
+          showOrders={state.prefs.marketOrders}
+          layout={grid ? { kind: "aligned", yOf: priceToY(grid, GRID_HEADER_PX), top: GRID_HEADER_PX, bottom: GRID_HEADER_PX + grid.rows.length * grid.rowPx } : { kind: "free" }}
+          format={value => f.price(value, decimals)}
+        />
+        {book && grid ? (
+          <PriceLadder instrument={instrument} book={book} grid={grid} strategyId={strategyId} decimals={decimals} />
+        ) : (
+          <div className="ladder ladder--grid ladder--waiting" style={{ height: height + GRID_HEADER_PX }}>
+            <StatusDot tone="accent" pulse />{book ? "Waiting for two prices to tell the tick…" : "Waiting for book…"}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** A market card: what it is, mid and spread, our orders and fair value, the book. */
+export function LadderCard({ instrument, levels, role, actions, reorder, strategyId: fixed, expanded, onToggleChart }: {
   instrument: string;
-  /** Shows only this strategy's orders and fair values; every running strategy's otherwise. */
+  /** Shows only this strategy's orders and fair values, with no picker. */
   strategyId?: string;
   levels: number;
   role?: "traded" | "reference";
   actions?: ReactNode;
   /** Makes the header pick the card up, and adds a keyboard grip. */
   reorder?: { handle: HTMLAttributes<HTMLElement>; grip: HTMLAttributes<HTMLButtonElement> };
+  /** The chart and price grid are shown instead of the level list. */
+  expanded?: boolean;
+  /** Shows the chart button; absent when the page decides for every card. */
+  onToggleChart?: () => void;
 }) {
   const book = state.books.get(instrument);
   const feed = state.feeds.get(instrument);
+  const strategyId = cardStrategy(instrument, fixed);
   const valid = book ? book.valid !== false : null;
   const latencyMs = feed?.event_ts_ns && feed?.received_ts_ns
     ? (Number(feed.received_ts_ns) - Number(feed.event_ts_ns)) / 1e6 : null;
+  const channel = feed?.channel && feed.channel.toLowerCase() !== "default" ? feed.channel : null;
+  const stop = (event: { stopPropagation: () => void }) => event.stopPropagation();
   return (
-    <section className={cx("ladder-card", role && `ladder-card--${role}`)} data-instrument={instrument} aria-label={instrument}>
+    <section className={cx("ladder-card", role && `ladder-card--${role}`, expanded && "ladder-card--expanded")} data-instrument={instrument} aria-label={instrument}>
       <header className={cx("ladder-card__head", reorder && "ladder-card__head--movable")} {...reorder?.handle}>
         <div className="ladder-card__title">
           {reorder ? (
@@ -238,21 +305,48 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
               <Icon name="grip" size={14} />
             </button>
           ) : null}
-          <MarketName instrument={instrument} />
+          <span className="ladder-card__name" data-tip={role ? `${instrument} · ${role === "traded" ? "traded by this strategy" : "read as a reference"}` : instrument}>
+            <MarketName instrument={instrument} />
+          </span>
           <span className="ladder-card__end">
-            {role ? <Tag caps outline>{role === "traded" ? "Trades" : "Reference"}</Tag> : null}
+            {role ? <Tag caps outline className="ladder-card__role">{role === "traded" ? "Trades" : "Reference"}</Tag> : null}
+            {fixed ? null : <StrategyPicker instrument={instrument} />}
+            {onToggleChart ? (
+              <Button
+                size="sm"
+                variant={expanded ? "secondary" : "ghost"}
+                icon="chart"
+                className="ladder-card__chart"
+                aria-label="Chart"
+                data-tip={expanded ? "Back to the level list" : "Price grid with the market's chart"}
+                aria-pressed={!!expanded}
+                onClick={onToggleChart}
+                onPointerDown={stop}
+              >
+                <span className="ladder-card__chart-label">Chart</span>
+              </Button>
+            ) : null}
             {actions}
           </span>
         </div>
         <div className="ladder-card__facts">
           <StatusDot tone={valid == null ? "neutral" : valid ? "ok" : "warning"} title={valid == null ? "No book yet" : valid ? "Book valid" : "Not seeded: only what arrived since the viewer connected, not the resting book"} />
           <span className="ladder-card__fact" data-tip="Mid price">{book ? f.price(book.mid) : "—"}</span>
-          {latencyMs != null ? <span className="ladder-card__fact" data-tip="Venue to recorder latency">{latencyMs.toFixed(0)} ms</span> : null}
-          {book?.publisher_sequence != null ? <span className="ladder-card__fact subtle" data-tip="Publisher sequence">#{String(book.publisher_sequence)}</span> : null}
+          {book?.spread_bps != null ? <span className="ladder-card__fact" data-tip="Spread">{f.bps(book.spread_bps, 2)}</span> : null}
+          {latencyMs != null ? <span className="ladder-card__fact ladder-card__fact--extra" data-tip="Venue to recorder latency">{latencyMs.toFixed(0)} ms</span> : null}
+          {book?.publisher_sequence != null ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Publisher sequence">#{String(book.publisher_sequence)}</span> : null}
+          {channel ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Market data channel">{channel}</span> : null}
         </div>
         <OursLine instrument={instrument} book={book} strategyId={strategyId} />
       </header>
-      <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />
+      {valid === false ? <div className="ladder-card__note" role="note">Not seeded · waiting for a snapshot: only what arrived since the viewer connected</div> : null}
+      {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />}
     </section>
   );
+}
+
+/** Toggles a market's chart outside the view that opens every one. */
+export function toggleExpanded(instrument: string) {
+  const open = state.prefs.expanded.includes(instrument);
+  setPref("expanded", open ? state.prefs.expanded.filter(i => i !== instrument) : state.prefs.expanded.concat(instrument));
 }

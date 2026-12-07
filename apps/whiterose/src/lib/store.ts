@@ -14,6 +14,7 @@ import {
 import * as f from "./format.ts";
 import type { Alert, Book, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
 import { parseMarket } from "./market.ts";
+import { MarketHistory } from "./marketHistory.ts";
 
 export type Topic =
   | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
@@ -48,9 +49,27 @@ export interface Prefs {
   /** Width of the open side panel, in CSS pixels. */
   railWidth: number;
   strategyView: StrategyView;
+  /** Markets page: ladders, price charts, or ladders with their charts. */
+  marketView: MarketView;
+  /** Time shown by market charts, in ms. */
+  marketWindow: number;
+  /** Market charts draw our orders' lifetimes and fills. */
+  marketOrders: boolean;
+  /** Ladders shown with their chart, by instrument, outside the "both" view. */
+  expanded: string[];
   /** Desktop notifications for new critical alerts while the tab is in the background. */
   notify: boolean;
 }
+
+export type MarketView = "ladders" | "price" | "both";
+export const MARKET_VIEWS: MarketView[] = ["ladders", "price", "both"];
+export const MARKET_WINDOWS = [
+  { value: 60_000, label: "1m" },
+  { value: 5 * 60_000, label: "5m" },
+  { value: 15 * 60_000, label: "15m" },
+  { value: 30 * 60_000, label: "30m" },
+] as const;
+export const LEVELS = { min: 1, max: 200 } as const;
 
 export const RAIL_WIDTH = { min: 280, max: 520, initial: 340 } as const;
 
@@ -69,6 +88,10 @@ const DEFAULT_PREFS: Prefs = {
   railCollapsed: false,
   railWidth: RAIL_WIDTH.initial,
   strategyView: "online",
+  marketView: "ladders",
+  marketWindow: 5 * 60_000,
+  marketOrders: true,
+  expanded: [],
   notify: false,
 };
 
@@ -99,6 +122,15 @@ function validPrefs(prefs: Prefs): Prefs {
   if (!Array.isArray(out.workspace)) out.workspace = [];
   if (out.booksLayout !== "focus" && out.booksLayout !== "even") out.booksLayout = DEFAULT_PREFS.booksLayout;
   if (!STRATEGY_VIEWS.includes(out.strategyView)) out.strategyView = DEFAULT_PREFS.strategyView;
+  if (!MARKET_VIEWS.includes(out.marketView)) out.marketView = DEFAULT_PREFS.marketView;
+  if (!MARKET_WINDOWS.some(w => w.value === out.marketWindow)) out.marketWindow = DEFAULT_PREFS.marketWindow;
+  out.marketOrders = out.marketOrders !== false;
+  if (!Array.isArray(out.expanded)) out.expanded = [];
+  out.workspace = out.workspace.filter(panel => panel && typeof panel.instrument === "string");
+  for (const key of ["levels", "bookLevels"] as const) {
+    const value = Math.round(Number(out[key]));
+    out[key] = Number.isFinite(value) ? Math.min(LEVELS.max, Math.max(LEVELS.min, value)) : DEFAULT_PREFS[key];
+  }
   out.notify = out.notify === true;
   const width = Number(out.railWidth);
   out.railWidth = Number.isFinite(width) ? Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, width)) : RAIL_WIDTH.initial;
@@ -174,6 +206,8 @@ export const state = {
   errorTimes: new Map<string, number[]>(),
   /** Mid price and first fair value per market, one sample a second. */
   mids: new Map<string, MidSample[]>(),
+  /** Touch, fair values, order lifetimes and fills per market, for the ladder charts. */
+  market: new MarketHistory(),
   /** Our fills per strategy, newest last, kept beyond the backend's short window. */
   fillTape: new Map<string, Order[]>(),
   alerts: [] as Alert[],
@@ -375,8 +409,18 @@ export function applySnapshot(snapshot: Snapshot) {
     }
     topics.push("strategies");
   }
+  if (Array.isArray(snapshot.books) || Array.isArray(snapshot.strategies)) recordMarkets();
   recomputeAlerts();
   invalidate(...topics);
+}
+
+function recordMarkets() {
+  const t = now();
+  const contributors = Array.from(state.strategies.values(), strategy => ({
+    strategy,
+    online: telemetry(strategy, t).state === "online",
+  }));
+  state.market.record(t, state.books, contributors, (strategy, ns) => botTimeMs(strategy, ns));
 }
 
 /**
@@ -835,28 +879,45 @@ export function wantedInstruments(focusedStrategy: string | null, everyTraded = 
 
 const FILL_FADE_MS = 3000;
 
-export interface OwnLevel {
-  side: "buy" | "sell";
-  price: unknown;
-  remaining: number;
-  filled: number;
-  count: number;
-  pending: number;
-  fade: number;
+/** Where an order stands, as a ladder tells them apart. */
+export type OwnState = "submitted" | "resting" | "canceling";
+export const OWN_STATES: OwnState[] = ["submitted", "resting", "canceling"];
+
+export function ownState(status: unknown): OwnState {
+  const value = String(status ?? "").toLowerCase();
+  if (value === "pending_submit" || value === "submitted") return "submitted";
+  // An order whose cancel was refused for a fill on its way is leaving the book too.
+  if (value === "pending_cancel" || value === "pending_submit_and_cancel" || value === "pending_fill") return "canceling";
+  return "resting";
 }
 
+export interface OwnBucket { remaining: number; filled: number; count: number }
+
+export interface OwnLevel {
+  side: "buy" | "sell";
+  price: number;
+  /** Open orders at the price by state: remaining and already filled. */
+  states: Record<OwnState, OwnBucket>;
+  remaining: number;
+  count: number;
+  /** Orders that filled completely in the last few seconds, fading from 1 to 0. */
+  fills: { quantity: number; fade: number }[];
+}
+
+export const ownKey = (side: "buy" | "sell", price: unknown) => `${side}|${Number(price)}`;
+
 /**
- * Our orders at each price of an instrument, across strategies: what rests,
- * what of it has filled, and orders that filled in the last few seconds (with
- * `fade` going from 1 to 0), so a fill stays visible where it happened.
+ * Our orders at each price of an instrument: one strategy's, or every
+ * reporting one's. A fully filled order stays a few seconds where it filled.
  */
 export function ownOrdersAt(instrument: string, strategyId?: string): Map<string, OwnLevel> {
   const levels = new Map<string, OwnLevel>();
   const level = (side: "buy" | "sell", price: unknown) => {
-    const key = `${side}|${price}`;
+    const key = ownKey(side, price);
     let entry = levels.get(key);
     if (!entry) {
-      entry = { side, price, remaining: 0, filled: 0, count: 0, pending: 0, fade: 0 };
+      const bucket = () => ({ remaining: 0, filled: 0, count: 0 });
+      entry = { side, price: Number(price), states: { submitted: bucket(), resting: bucket(), canceling: bucket() }, remaining: 0, count: 0, fills: [] };
       levels.set(key, entry);
     }
     return entry;
@@ -864,22 +925,35 @@ export function ownOrdersAt(instrument: string, strategyId?: string): Map<string
   for (const strategy of contributing(strategyId)) {
     for (const order of strategy.active_orders ?? []) {
       if (order.instrument !== instrument) continue;
+      const remaining = Number(order.remaining_quantity ?? order.quantity) || 0;
+      if (remaining <= 0) continue;
       const entry = level(order.side, order.price);
-      entry.remaining += Number(order.remaining_quantity) || 0;
-      entry.filled += Number(order.filled_quantity) || 0;
+      const bucket = entry.states[ownState(order.status)];
+      bucket.remaining += remaining;
+      bucket.filled += Number(order.filled_quantity) || 0;
+      bucket.count += 1;
+      entry.remaining += remaining;
       entry.count += 1;
-      if (PENDING_STATUSES.has(String(order.status))) entry.pending += 1;
     }
     for (const order of strategy.recently_filled_orders ?? []) {
       if (order.instrument !== instrument) continue;
       const ageMs = botAgeMs(strategy, order.updated_timestamp) ?? Infinity;
-      if (!(ageMs >= 0 && ageMs < FILL_FADE_MS)) continue;
-      const entry = level(order.side, order.price);
-      entry.filled += Number(order.filled_quantity) || 0;
-      entry.fade = Math.max(entry.fade, 1 - ageMs / FILL_FADE_MS);
+      const quantity = Number(order.filled_quantity) || 0;
+      if (!(ageMs >= 0 && ageMs < FILL_FADE_MS) || quantity <= 0) continue;
+      level(order.side, order.price).fills.push({ quantity, fade: 1 - ageMs / FILL_FADE_MS });
     }
   }
   return levels;
+}
+
+const stopped = (strategy: Strategy) => String(strategy.mode ?? "").toLowerCase() === "stopped";
+
+/** The online strategies trading `instrument` (not only reading it), running ones first, by name. */
+export function strategiesOn(instrument: string): Strategy[] {
+  const t = dataNow();
+  return Array.from(state.strategies.values())
+    .filter(s => telemetry(s, t).state === "online" && tradedInstruments(s).includes(instrument))
+    .sort((a, b) => Number(stopped(a)) - Number(stopped(b)) || f.strategyName(a.strategy_id).localeCompare(f.strategyName(b.strategy_id)));
 }
 
 /**
@@ -914,7 +988,23 @@ export function fairValuesFor(instrument: string, strategyId?: string) {
 /** Choices that last for the session only. */
 export const ui = {
   healthFilter: null as Severity | null,
+  /** The strategy a market card shows orders and fair value for, when it is not every one. */
+  cardStrategy: new Map<string, string>(),
+  /** A zoom step chosen by hand for a market's grid, overriding the automatic one. */
+  zoom: new Map<string, number>(),
 };
+
+export function setCardStrategy(instrument: string, strategyId: string | null) {
+  if (strategyId) ui.cardStrategy.set(instrument, strategyId);
+  else ui.cardStrategy.delete(instrument);
+  invalidate("prefs");
+}
+
+export function setZoom(instrument: string, step: number | null) {
+  if (step == null) ui.zoom.delete(instrument);
+  else ui.zoom.set(instrument, step);
+  invalidate("prefs");
+}
 
 export function setHealthFilter(filter: Severity | null) {
   ui.healthFilter = filter;

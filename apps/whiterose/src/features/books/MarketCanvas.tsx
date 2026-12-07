@@ -1,0 +1,348 @@
+// A market over the last minutes: best bid and ask as steps, each strategy's
+// fair value, our orders as lines for as long as they rested (ending where
+// they filled, were canceled or moved), and our fills as arrows, partial ones
+// hollow. Beside a price grid it uses the grid's rows as its price axis, so a
+// line on the chart sits on the row of its price.
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import * as f from "../../lib/format.ts";
+import type { InstrumentHistory, MarketSample } from "../../lib/marketHistory.ts";
+
+export type ChartLayout =
+  | { kind: "aligned"; yOf: (price: number) => number; top: number; bottom: number }
+  | { kind: "free" };
+
+interface DrawOptions {
+  entry: InstrumentHistory | undefined;
+  /** Strategies whose fair values, orders and fills to draw; null for every one. */
+  strategies: string[] | null;
+  windowMs: number;
+  nowMs: number;
+  showOrders: boolean;
+  layout: ChartLayout;
+  format: (price: number) => string;
+  hoverX: number | null;
+}
+
+const FV_COLORS = ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"];
+
+/** Gridline prices a tick apart when ticks are far enough apart, labelled every few. */
+function priceTicks(min: number, max: number, tick: number | null, height: number) {
+  const span = Math.max(max - min, 1e-12);
+  let step: number;
+  let every = 1;
+  if (tick && tick > 0) {
+    const pxPerTick = (tick / span) * height;
+    step = Number(((pxPerTick >= 3 ? 1 : Math.ceil(3 / Math.max(pxPerTick, 1e-9))) * tick).toPrecision(10));
+    const pxPerStep = (step / span) * height;
+    if (pxPerStep < 13) {
+      const needed = Math.ceil(13 / Math.max(pxPerStep, 1e-9));
+      every = [2, 5, 10, 20, 25, 50, 100, 200, 500, 1000].find(n => n >= needed) ?? needed;
+    }
+  } else {
+    const raw = span / Math.max(1, Math.floor(height / 32));
+    const magnitude = 10 ** Math.floor(Math.log10(raw));
+    step = Number((([1, 2, 2.5, 5, 10].find(m => m * magnitude >= raw) ?? 10) * magnitude).toPrecision(10));
+  }
+  const out: { value: number; label: boolean }[] = [];
+  const first = Math.ceil(min / step - 1e-9);
+  const last = Math.floor(max / step + 1e-9);
+  if (last - first > 2000) return out;
+  for (let i = first; i <= last; i++) out.push({ value: Number((i * step).toPrecision(10)), label: every === 1 || ((i % every) + every) % every === 0 });
+  return out;
+}
+
+const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
+
+/** Draws the chart; returns what the hovered moment shows, as lines of text. */
+function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawOptions): string[] | null {
+  const ratio = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  const css = getComputedStyle(canvas);
+  const color = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+  const colors = {
+    bid: color("--color-bid", "#79aaff"),
+    ask: color("--color-ask", "#ffa86b"),
+    grid: color("--color-divider", "rgba(255,255,255,0.07)"),
+    muted: color("--color-text-subtle", "#888"),
+    panel: color("--color-surface-sunken", "#111"),
+    font: color("--font-mono", "monospace"),
+  };
+  ctx.font = `10px ${colors.font}`;
+
+  const { entry, windowMs, nowMs } = o;
+  const t1 = nowMs;
+  const t0 = nowMs - windowMs;
+  const aligned = o.layout.kind === "aligned";
+  const pad = aligned
+    ? { top: o.layout.kind === "aligned" ? o.layout.top : 0, right: 0, bottom: 0, left: 4 }
+    : { top: 8, right: 64, bottom: 18, left: 8 };
+  const plotW = Math.max(10, width - pad.left - pad.right);
+  const plotH = aligned && o.layout.kind === "aligned"
+    ? Math.max(10, o.layout.bottom - o.layout.top)
+    : Math.max(10, height - pad.top - pad.bottom);
+  const wanted = (strategy: string) => o.strategies == null || o.strategies.includes(strategy);
+
+  const samples = entry?.samples ?? [];
+  let start = 0;
+  while (start < samples.length && samples[start].t < t0) start++;
+  const from = Math.max(0, start - 1);
+  const spans = o.showOrders ? (entry?.spans ?? []).filter(s => wanted(s.strategy) && (s.end ?? t1) >= t0) : [];
+  const fills = (entry?.fills ?? []).filter(fill => wanted(fill.strategy) && fill.t >= t0 && fill.t <= t1);
+  const fvKeys = new Set<string>();
+  for (let i = from; i < samples.length; i++) for (const key of Object.keys(samples[i].fvs)) if (wanted(key)) fvKeys.add(key);
+  const fvColor = new Map(Array.from(fvKeys).sort().map((key, i) => [key, color(FV_COLORS[i % FV_COLORS.length], "#a78bfa")]));
+
+  let yOf: (price: number) => number;
+  if (o.layout.kind === "aligned") {
+    yOf = o.layout.yOf;
+  } else {
+    let min = Infinity;
+    let max = -Infinity;
+    const take = (v: number | null | undefined) => {
+      if (v == null || !Number.isFinite(v)) return;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    };
+    for (let i = from; i < samples.length; i++) {
+      take(samples[i].bid);
+      take(samples[i].ask);
+      for (const key of fvKeys) take(samples[i].fvs[key]);
+    }
+    for (const span of spans) take(span.price);
+    for (const fill of fills) take(fill.price);
+    if (!Number.isFinite(min)) {
+      ctx.fillStyle = colors.muted;
+      ctx.fillText("Collecting prices: the chart fills in as the page stays open", pad.left + 4, pad.top + 16);
+      return null;
+    }
+    const span = Math.max(max - min, entry?.tick ? entry.tick * 4 : Math.abs(min) * 1e-4 || 1e-6);
+    const center = (max + min) / 2;
+    const lo = center - span * 0.6;
+    const hi = center + span * 0.6;
+    yOf = v => pad.top + ((hi - v) / (hi - lo)) * plotH;
+    ctx.strokeStyle = colors.grid;
+    ctx.lineWidth = 1;
+    for (const tick of priceTicks(lo, hi, entry?.tick ?? null, plotH)) {
+      const y = Math.round(yOf(tick.value)) + 0.5;
+      if (y < pad.top + 3 || y > pad.top + plotH - 3) continue;
+      ctx.globalAlpha = tick.label ? 1 : 0.45;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + plotW, y);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      if (tick.label) {
+        ctx.fillStyle = colors.muted;
+        ctx.fillText(o.format(tick.value), pad.left + plotW + 6, y + 3);
+      }
+    }
+  }
+  const xOf = (t: number) => pad.left + ((t - t0) / (t1 - t0)) * plotW;
+
+  // Time: labels along the top in a grid's header, along the bottom otherwise.
+  ctx.strokeStyle = colors.grid;
+  ctx.lineWidth = 1;
+  const steps = width < 320 ? 2 : 4;
+  for (let i = 0; i <= steps; i++) {
+    const t = t0 + ((t1 - t0) * i) / steps;
+    const x = Math.round(xOf(t)) + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(x, pad.top);
+    ctx.lineTo(x, pad.top + plotH);
+    ctx.stroke();
+    const label = i === steps ? "now" : clock(t);
+    const lw = ctx.measureText(label).width;
+    const lx = Math.min(pad.left + plotW - lw - 2, Math.max(pad.left, x - lw / 2));
+    ctx.fillStyle = colors.muted;
+    ctx.fillText(label, lx, aligned ? pad.top - 8 : pad.top + plotH + 13);
+  }
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(pad.left, pad.top, plotW, plotH);
+  ctx.clip();
+
+  for (const span of spans) {
+    const end = span.end ?? t1;
+    const x1 = xOf(Math.max(span.start, t0));
+    const x2 = xOf(end);
+    const y = Math.round(yOf(span.price)) + 0.5;
+    const open = span.end == null;
+    ctx.strokeStyle = span.side === "buy" ? colors.bid : colors.ask;
+    ctx.globalAlpha = open ? 0.95 : 0.5;
+    ctx.lineWidth = open ? 2 : 1.5;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x2, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    if (open) {
+      ctx.fillStyle = colors.panel;
+      ctx.beginPath();
+      ctx.arc(x2 - 4, y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (span.outcome === "canceled" || span.outcome === "moved") {
+      // A short upright bar where it left without filling.
+      ctx.beginPath();
+      ctx.moveTo(x2, y - 3);
+      ctx.lineTo(x2, y + 3);
+      ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  const step = (value: (s: MarketSample) => number | null | undefined, stroke: string, width: number, dash?: number[]) => {
+    ctx.strokeStyle = stroke;
+    ctx.lineWidth = width;
+    ctx.setLineDash(dash ?? []);
+    ctx.beginPath();
+    let started = false;
+    let lastY = 0;
+    for (let i = from; i < samples.length; i++) {
+      const v = value(samples[i]);
+      if (v == null || !Number.isFinite(v)) {
+        started = false;
+        continue;
+      }
+      const x = xOf(samples[i].t);
+      const y = yOf(v);
+      if (!started) ctx.moveTo(x, y);
+      else {
+        ctx.lineTo(x, lastY);
+        ctx.lineTo(x, y);
+      }
+      started = true;
+      lastY = y;
+    }
+    const last = samples[samples.length - 1];
+    if (started && last && value(last) != null) ctx.lineTo(xOf(t1), lastY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  };
+  step(s => s.bid, colors.bid, 1.5);
+  step(s => s.ask, colors.ask, 1.5);
+  for (const [key, stroke] of fvColor) step(s => s.fvs[key], stroke, 1.75, [5, 3]);
+
+  // Fills: up for buys, down for sells; hollow while the order was only partly filled.
+  const r = aligned ? 5 : 4.5;
+  for (const fill of fills) {
+    const x = xOf(fill.t);
+    const y = yOf(fill.price);
+    const buy = fill.side === "buy";
+    ctx.beginPath();
+    if (buy) {
+      ctx.moveTo(x, y - r);
+      ctx.lineTo(x + r * 0.85, y + r * 0.75);
+      ctx.lineTo(x - r * 0.85, y + r * 0.75);
+    } else {
+      ctx.moveTo(x, y + r);
+      ctx.lineTo(x + r * 0.85, y - r * 0.75);
+      ctx.lineTo(x - r * 0.85, y - r * 0.75);
+    }
+    ctx.closePath();
+    ctx.lineWidth = 1.25;
+    if (fill.partial) {
+      ctx.fillStyle = colors.panel;
+      ctx.fill();
+      ctx.strokeStyle = buy ? colors.bid : colors.ask;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = buy ? colors.bid : colors.ask;
+      ctx.fill();
+      ctx.strokeStyle = colors.panel;
+      ctx.stroke();
+    }
+  }
+
+  let tip: string[] | null = null;
+  if (o.hoverX != null && o.hoverX >= pad.left && o.hoverX <= pad.left + plotW && samples.length) {
+    const t = t0 + ((o.hoverX - pad.left) / plotW) * (t1 - t0);
+    ctx.strokeStyle = colors.muted;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(Math.round(o.hoverX) + 0.5, pad.top);
+    ctx.lineTo(Math.round(o.hoverX) + 0.5, pad.top + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    // The state at that moment is the last sample at or before it.
+    let at: MarketSample | null = null;
+    for (let i = from; i < samples.length && samples[i].t <= t; i++) at = samples[i];
+    if (at) {
+      tip = [new Date(t).toTimeString().slice(0, 8)];
+      if (at.ask != null) tip.push(`Ask ${o.format(at.ask)}`);
+      if (at.bid != null) {
+        const bps = at.ask != null ? ` · ${(((at.ask - at.bid) / ((at.ask + at.bid) / 2)) * 1e4).toFixed(1)} bps` : "";
+        tip.push(`Bid ${o.format(at.bid)}${bps}`);
+      }
+      const mid = at.bid != null && at.ask != null ? (at.bid + at.ask) / 2 : null;
+      for (const key of fvColor.keys()) {
+        const fv = at.fvs[key];
+        const label = fvColor.size > 1 ? `FV ${f.strategyName(key)}` : "FV";
+        if (fv == null) tip.push(`${label} invalid`);
+        else tip.push(`${label} ${o.format(fv)}${mid ? ` · ${(((fv - mid) / mid) * 1e4 >= 0 ? "+" : "")}${(((fv - mid) / mid) * 1e4).toFixed(1)} bps` : ""}`);
+      }
+      const resting = spans.filter(s => s.start <= t && (s.end ?? t1) >= t);
+      if (resting.length) tip.push(`Orders ${resting.map(s => `${s.side === "buy" ? "B" : "S"} ${o.format(s.price)}`).join(", ")}`);
+      const near = Math.max(1000, (t1 - t0) * 0.015);
+      const nearFills = fills.filter(fill => Math.abs(fill.t - t) <= near);
+      if (nearFills.length) {
+        tip.push(`Fills ${nearFills.map(fill => `${fill.side === "buy" ? "▲" : "▼"}${f.quantity(fill.quantity)}${fill.partial ? " (part)" : ""} @ ${o.format(fill.price)}`).join(", ")}`);
+      }
+    }
+  }
+  ctx.restore();
+  return tip;
+}
+
+export function MarketCanvas(props: Omit<DrawOptions, "hoverX"> & { label: string; className?: string }) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const [hoverX, setHoverX] = useState<number | null>(null);
+  const [tip, setTip] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    const element = wrap.current;
+    if (!element) return;
+    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // Redrawn on every render: the parent re-renders on each book update and every second.
+  useLayoutEffect(() => {
+    if (!canvas.current || size.width < 10 || size.height < 10) return;
+    const lines = draw(canvas.current, size.width, size.height, { ...props, hoverX });
+    setTip(previous => (previous?.join("\n") === lines?.join("\n") ? previous : lines));
+  });
+
+  return (
+    <div
+      ref={wrap}
+      className={props.className ?? "market-canvas"}
+      onPointerMove={event => setHoverX(event.clientX - event.currentTarget.getBoundingClientRect().left)}
+      onPointerLeave={() => setHoverX(null)}
+    >
+      <canvas ref={canvas} role="img" aria-label={props.label} style={{ width: size.width, height: size.height }} />
+      {tip && hoverX != null ? (
+        <div className="market-canvas__tip" style={{ left: hoverX > size.width / 2 ? undefined : hoverX + 12, right: hoverX > size.width / 2 ? size.width - hoverX + 12 : undefined }}>
+          {tip.map((line, i) => <div key={i}>{line}</div>)}
+        </div>
+      ) : null}
+    </div>
+  );
+}
