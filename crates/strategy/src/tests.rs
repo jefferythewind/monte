@@ -5876,3 +5876,231 @@ fn mark_to_position_value_at_pauses_and_preserves_risk_state_on_non_finite_input
     assert_eq!(recovered.high_water_mark, 5.0);
     assert_eq!(recovered.drawdown, 0.0);
 }
+
+#[test]
+fn cancel_only_modes_retry_venue_error_cancel_rejection() {
+    for mode in [
+        StrategyMode::Stopped,
+        StrategyMode::NormalPaused,
+        StrategyMode::NormalOutsideTradingHours,
+    ] {
+        let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine");
+        let (mut engine, bid_id, _) = quote_with_ask_resting(options);
+        engine
+            .on_order_event(OrderEvent::Accepted {
+                timestamp: 7,
+                internal_order_id: bid_id.clone(),
+                venue_order_id: VenueOrderId::from("bid-venue"),
+                transaction_hash: None,
+            })
+            .unwrap();
+
+        engine
+            .strategy
+            .state
+            .drawdown_params
+            .pnl_mark_resume_delay_ns = 1_000_000_000;
+        engine.strategy.state.set_mode(mode, "cancel-only test");
+        let cancel_requests = engine
+            .order_manager
+            .apply_intents(
+                vec![OrderIntent::CancelAllForActor {
+                    actor_id: ActorId::from("Quoter:engine"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                }],
+                8,
+            )
+            .unwrap();
+        assert!(
+            cancel_requests.iter().any(|request| matches!(
+                request,
+                OrderRequest::Cancel(cancel) if cancel.internal_order_id == bid_id
+            )),
+            "initial cancel request for {mode:?}: {cancel_requests:?}"
+        );
+        assert_eq!(
+            engine.order_manager.live_order(&bid_id).unwrap().status,
+            monte_execution::OrderStatus::PendingCancel
+        );
+
+        let retry_cycle = engine
+            .on_order_event(OrderEvent::CancelRejected {
+                timestamp: 9,
+                internal_order_id: bid_id.clone(),
+                reason: RejectReason::VenueError("Hyperliquid: transient error".to_owned()),
+                transaction_hash: None,
+            })
+            .unwrap();
+
+        assert!(
+            matches!(
+                retry_cycle.order_requests.as_slice(),
+                [OrderRequest::Cancel(cancel)] if cancel.internal_order_id == bid_id
+            ),
+            "VenueError cancel rejection in {mode:?} must immediately retry cancel: {:?}",
+            retry_cycle.order_requests
+        );
+        assert_eq!(
+            engine.order_manager.live_order(&bid_id).unwrap().status,
+            monte_execution::OrderStatus::PendingCancel
+        );
+    }
+}
+
+#[test]
+fn stopped_rate_limited_cancel_rejection_still_respects_backoff() {
+    let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine");
+    let (mut engine, bid_id, _) = quote_with_ask_resting(options);
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 7,
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid-venue"),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    engine.request_shutdown_cancels(1_000_000_000).unwrap();
+
+    let reject_ts = 1_001_000_000;
+    let reject_cycle = engine
+        .on_order_event(OrderEvent::CancelRejected {
+            timestamp: reject_ts,
+            internal_order_id: bid_id.clone(),
+            reason: RejectReason::RateLimited("Hyperliquid: Rate limited".to_owned()),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    assert!(
+        reject_cycle.order_requests.is_empty(),
+        "rate-limited cancel rejection must wait for backoff: {:?}",
+        reject_cycle.order_requests
+    );
+    let (deadline_ns, trigger) = engine
+        .next_deadline()
+        .expect("rate-limit backoff deadline should be scheduled");
+    assert_eq!(trigger, ActionTriggerType::RateLimitBackoff);
+    assert!(deadline_ns > reject_ts);
+
+    let deadline_cycle = engine.on_deadline(deadline_ns, trigger).unwrap();
+    assert!(
+        matches!(
+            deadline_cycle.order_requests.as_slice(),
+            [OrderRequest::Cancel(cancel)] if cancel.internal_order_id == bid_id
+        ),
+        "backoff deadline must send the owed cancel: {:?}",
+        deadline_cycle.order_requests
+    );
+}
+
+#[test]
+fn stopped_already_filled_cancel_rejection_does_not_retry_cancel() {
+    let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine");
+    let (mut engine, bid_id, _) = quote_with_ask_resting(options);
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 7,
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid-venue"),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    engine.request_shutdown_cancels(8).unwrap();
+
+    let reject_cycle = engine
+        .on_order_event(OrderEvent::CancelRejected {
+            timestamp: 9,
+            internal_order_id: bid_id.clone(),
+            reason: RejectReason::OrderAlreadyFilled,
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    assert!(
+        reject_cycle.order_requests.is_empty(),
+        "OrderAlreadyFilled moves order to PendingFill and must not resend cancel: {:?}",
+        reject_cycle.order_requests
+    );
+    assert_eq!(
+        engine.order_manager.live_order(&bid_id).unwrap().status,
+        monte_execution::OrderStatus::PendingFill
+    );
+}
+
+#[test]
+fn runtime_reevaluates_only_rejected_actor_on_cancel_rejected_when_stopped() {
+    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    state.set_mode(StrategyMode::Stopped, "operator stop");
+    let mut runtime = StrategyRuntime::new(state);
+    runtime.add_actor(ActorSlot::new(
+        Box::new(StaticIntentActor::new(
+            "Actor:kuru",
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Actor:kuru"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+            }],
+        )),
+        "Midpoint:fair",
+        "KURU1.MONUSDC",
+        0.01,
+    ));
+    runtime.add_actor(ActorSlot::new(
+        Box::new(StaticIntentActor::new(
+            "Actor:perpl",
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Actor:perpl"),
+                instrument: InstrumentId::from("PERPL.MONAUSDP"),
+            }],
+        )),
+        "Midpoint:fair",
+        "PERPL.MONAUSDP",
+        0.01,
+    ));
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let books = BTreeMap::from([
+        (
+            InstrumentId::from("KURU1.MONUSDC"),
+            BookEvent::new(
+                "KURU1.MONUSDC",
+                vec![BookLevel::new(99.0, 1000.0)],
+                vec![BookLevel::new(101.0, 1000.0)],
+            ),
+        ),
+        (
+            InstrumentId::from("PERPL.MONAUSDP"),
+            BookEvent::new(
+                "PERPL.MONAUSDP",
+                vec![BookLevel::new(99.0, 1000.0)],
+                vec![BookLevel::new(101.0, 1000.0)],
+            ),
+        ),
+    ]);
+    let event = ActorOrderEvent {
+        timestamp: 42,
+        internal_order_id: InternalOrderId::from("Strategy:test|Actor:kuru|buy|1"),
+        actor_id: ActorId::from("Actor:kuru"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+        side: Side::Buy,
+        status: ActorOrderStatus::Resting,
+        remaining_quantity: 10.0,
+        filled_quantity: 0.0,
+        event: ActorOrderEventKind::CancelRejected {
+            reason: "Hyperliquid: transient error".to_owned(),
+        },
+    };
+
+    assert_eq!(
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books,
+            std::slice::from_ref(&event),
+            false
+        ),
+        vec![OrderIntent::CancelAllForActor {
+            actor_id: ActorId::from("Actor:kuru"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+        }]
+    );
+}
