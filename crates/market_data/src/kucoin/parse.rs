@@ -1,57 +1,58 @@
 //! Wire parser for KuCoin UTA WebSocket V2 public channels (`obu` and `trade`).
 
 use crate::level_events::{Level, TradeExtra};
-use crate::recorder_common::optional_bool_value;
+use crate::recorder_common::{WsLevel, optional_bool_value, raw_field, raw_str};
 use crate::sequenced_obu::{ObuUpdate, ParsedMessage, ParsedTrade};
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::types::Value;
 use monte_core::Side;
 use serde::Deserialize;
-use serde_json::Value as JsonValue;
+use serde_json::value::RawValue;
+use std::borrow::Cow;
 
 #[derive(Deserialize)]
-struct Envelope {
+struct Envelope<'a> {
     /// Topic (`"obu.SPOT"`, `"obu.FUTURES"`, `"trade.SPOT"`, `"trade.FUTURES"`).
-    #[serde(rename = "T", default)]
-    topic: Option<String>,
+    #[serde(rename = "T", default, borrow, deserialize_with = "raw_field")]
+    topic: Option<&'a RawValue>,
     /// OBU message kind (`"snapshot"` or `"delta"`).
-    #[serde(rename = "t", default)]
-    kind: Option<String>,
+    #[serde(rename = "t", default, borrow, deserialize_with = "raw_field")]
+    kind: Option<&'a RawValue>,
     /// Outer publish timestamp in Unix epoch nanoseconds.
     #[serde(rename = "P", default)]
     publish_ns: Option<i64>,
     /// Data payload for `obu` or `trade`.
-    #[serde(rename = "d", default)]
-    data: Option<JsonValue>,
+    #[serde(rename = "d", default, borrow, deserialize_with = "raw_field")]
+    data: Option<&'a RawValue>,
     /// Control frame type (`"pong"`, `"error"`).
-    #[serde(rename = "type", default)]
-    msg_type: Option<String>,
+    #[serde(rename = "type", default, borrow, deserialize_with = "raw_field")]
+    msg_type: Option<&'a RawValue>,
     /// Welcome handshake message (`"welcome"`).
-    #[serde(default)]
-    message: Option<String>,
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    message: Option<&'a RawValue>,
     /// Welcome handshake ping interval in milliseconds.
     #[serde(rename = "pingInterval", default)]
     ping_interval: Option<u64>,
     /// Subscribe/unsubscribe acknowledgement result (`true` / `false`).
     #[serde(default)]
     result: Option<bool>,
-    #[serde(default)]
-    code: Option<JsonValue>,
+    #[serde(default, borrow, deserialize_with = "raw_field")]
+    code: Option<&'a RawValue>,
     /// Error detail on `type: "error"` frames when `message` is absent.
-    #[serde(rename = "data", default)]
-    error_data: Option<JsonValue>,
+    #[serde(rename = "data", default, borrow, deserialize_with = "raw_field")]
+    error_data: Option<&'a RawValue>,
 }
 
-fn is_success_code(code: &JsonValue) -> bool {
-    match code {
-        JsonValue::Number(n) => matches!(n.as_u64(), Some(0 | 200 | 200_000)),
-        JsonValue::String(s) => matches!(s.trim(), "0" | "200" | "200000"),
-        _ => false,
+fn is_success_code(code: &RawValue) -> bool {
+    if let Some(s) = raw_str(code) {
+        matches!(s.trim(), "0" | "200" | "200000")
+    } else {
+        matches!(code.get().trim(), "0" | "200" | "200000")
     }
 }
 
 #[derive(Deserialize)]
-struct ObuData {
+struct ObuData<'a> {
     #[serde(rename = "s")]
     symbol: String,
     #[serde(rename = "O")]
@@ -60,24 +61,24 @@ struct ObuData {
     seq_end: i64,
     #[serde(rename = "M")]
     match_ns: i64,
-    #[serde(rename = "b", default)]
-    bids: Vec<Vec<String>>,
-    #[serde(rename = "a", default)]
-    asks: Vec<Vec<String>>,
+    #[serde(rename = "b", default, borrow)]
+    bids: Vec<WsLevel<'a>>,
+    #[serde(rename = "a", default, borrow)]
+    asks: Vec<WsLevel<'a>>,
 }
 
 #[derive(Deserialize)]
-struct TradeData {
+struct TradeData<'a> {
     #[serde(rename = "s")]
     symbol: String,
-    #[serde(rename = "S")]
-    side: String,
-    #[serde(rename = "p")]
-    price: String,
-    #[serde(rename = "q")]
-    size: String,
-    #[serde(rename = "ti", default)]
-    trade_id: Option<String>,
+    #[serde(rename = "S", borrow)]
+    side: Cow<'a, str>,
+    #[serde(rename = "p", borrow)]
+    price: Cow<'a, str>,
+    #[serde(rename = "q", borrow)]
+    size: Cow<'a, str>,
+    #[serde(rename = "ti", default, borrow)]
+    trade_id: Option<Cow<'a, str>>,
     #[serde(rename = "E", default)]
     event_seq: Option<i64>,
     #[serde(rename = "M")]
@@ -102,25 +103,32 @@ impl TradeExtra for KucoinTradeExtra {
 }
 
 pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>> {
-    let env: Envelope = serde_json::from_str(raw).context("invalid KuCoin websocket JSON")?;
+    let env: Envelope<'_> = serde_json::from_str(raw).context("invalid KuCoin websocket JSON")?;
 
-    if env.message.as_deref() == Some("welcome") {
+    let message = env.message.and_then(raw_str);
+    if message.as_deref() == Some("welcome") {
         return Ok(ParsedMessage::Welcome {
             ping_interval_ms: env.ping_interval,
         });
     }
-    if env.msg_type.as_deref() == Some("pong") {
+    let msg_type = env.msg_type.and_then(raw_str);
+    if msg_type.as_deref() == Some("pong") {
         return Ok(ParsedMessage::Control);
     }
-    let has_error_code = env.code.as_ref().is_some_and(|code| !is_success_code(code));
-    if env.msg_type.as_deref() == Some("error") || env.result == Some(false) || has_error_code {
-        let detail = env
-            .message
+    let has_error_code = env
+        .code
+        .is_some_and(|code| code.get() != "null" && !is_success_code(code));
+    if msg_type.as_deref() == Some("error") || env.result == Some(false) || has_error_code {
+        let detail = message
+            .map(Cow::into_owned)
             .or_else(|| {
-                env.error_data.map(|d| match d {
-                    JsonValue::String(s) => s,
-                    other => other.to_string(),
-                })
+                env.error_data
+                    .filter(|d| d.get() != "null")
+                    .map(|d| {
+                        raw_str(d)
+                            .map(Cow::into_owned)
+                            .unwrap_or_else(|| d.get().to_string())
+                    })
             })
             .unwrap_or_else(|| raw.to_string());
         return Ok(ParsedMessage::Error(detail));
@@ -129,7 +137,8 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>
         return Ok(ParsedMessage::Control);
     }
 
-    let Some(topic) = env.topic.as_deref() else {
+    let topic_cow = env.topic.and_then(raw_str);
+    let Some(topic) = topic_cow.as_deref() else {
         return Ok(ParsedMessage::Control);
     };
 
@@ -137,9 +146,10 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>
         let data = env
             .data
             .ok_or_else(|| anyhow!("KuCoin {topic} message missing d payload"))?;
-        let obu: ObuData = serde_json::from_value(data)
+        let obu: ObuData<'_> = serde_json::from_str(data.get())
             .with_context(|| format!("invalid KuCoin {topic} payload"))?;
-        let full = match env.kind.as_deref() {
+        let kind = env.kind.and_then(raw_str);
+        let full = match kind.as_deref() {
             Some("snapshot") => true,
             Some("delta") => false,
             other => bail!("unsupported KuCoin {topic} message kind {other:?}"),
@@ -162,13 +172,14 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>
         let data = env
             .data
             .ok_or_else(|| anyhow!("KuCoin {topic} message missing d payload"))?;
-        let trade: TradeData = serde_json::from_value(data)
+        let trade: TradeData<'_> = serde_json::from_str(data.get())
             .with_context(|| format!("invalid KuCoin {topic} payload"))?;
         let side = parse_side(&trade.side)?;
         let price = parse_f64(&trade.price, "KuCoin trade price")?;
         let size = parse_f64(&trade.size, "KuCoin trade size")?;
         let trade_id = trade
             .trade_id
+            .map(Cow::into_owned)
             .or_else(|| trade.event_seq.map(|id| id.to_string()))
             .unwrap_or_default();
         return Ok(ParsedMessage::Trades(vec![ParsedTrade {
@@ -187,14 +198,19 @@ pub(crate) fn parse_message(raw: &str) -> Result<ParsedMessage<KucoinTradeExtra>
     Ok(ParsedMessage::Control)
 }
 
-fn parse_levels(raw: &[Vec<String>], drop_zero: bool) -> Result<Vec<Level>> {
+fn parse_levels(raw: &[WsLevel<'_>], drop_zero: bool) -> Result<Vec<Level>> {
     let mut levels = Vec::with_capacity(raw.len());
     for entry in raw {
-        if entry.len() < 2 {
-            bail!("KuCoin OBU level must have at least [price, size], got {entry:?}");
-        }
-        let price = parse_f64(&entry[0], "KuCoin OBU price")?;
-        let size = parse_f64(&entry[1], "KuCoin OBU size")?;
+        let price_raw = entry
+            .price
+            .as_deref()
+            .ok_or_else(|| anyhow!("KuCoin OBU level missing price"))?;
+        let size_raw = entry
+            .size
+            .as_deref()
+            .ok_or_else(|| anyhow!("KuCoin OBU level missing size"))?;
+        let price = parse_f64(price_raw, "KuCoin OBU price")?;
+        let size = parse_f64(size_raw, "KuCoin OBU size")?;
         if price <= 0.0 || size < 0.0 {
             continue;
         }
@@ -277,6 +293,10 @@ mod tests {
         );
         assert_eq!(
             parse_message(r#"{"id":"1","code":"200000"}"#).unwrap(),
+            ParsedMessage::Control
+        );
+        assert_eq!(
+            parse_message(r#"{"id":"1","code":null,"result":true}"#).unwrap(),
             ParsedMessage::Control
         );
     }
