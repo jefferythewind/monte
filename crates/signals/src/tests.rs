@@ -486,3 +486,50 @@ fn every_built_in_signal_type_passes_config_validation() {
          (crates/config/src/validation.rs) must list the same signal types"
     );
 }
+
+#[test]
+fn validation_registry_includes_custom_signal_types() {
+    struct CustomSignal {
+        id: SignalId,
+    }
+    impl Signal for CustomSignal {
+        fn id(&self) -> &SignalId {
+            &self.id
+        }
+        fn dependencies(&self) -> &[SignalId] {
+            &[]
+        }
+        fn value(&self) -> SignalValue {
+            SignalValue::Number(42.0)
+        }
+        fn is_valid(&self) -> bool {
+            true
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register("PrivateAlpha", |config| {
+        Ok(Box::new(CustomSignal {
+            id: required_id(config)?,
+        }))
+    });
+
+    let validation = registry.validation_registry();
+    assert!(validation.contains_signal_type("PrivateAlpha"));
+    assert!(validation.contains_signal_type("Midpoint"));
+    assert!(validation.contains_sampler_type("BookSampler"));
+
+    let json = r#"{
+        "samplers": [],
+        "signals": [{"id": "PrivateAlpha:0123456789abcdef", "type": "PrivateAlpha"}],
+        "output_signals": ["PrivateAlpha:0123456789abcdef"]
+    }"#;
+    assert!(monte_config::SignalSamplingConfig::from_json(json).is_err());
+    let parsed =
+        monte_config::SignalSamplingConfig::from_json_with_registry(json, &validation).unwrap();
+    let graph = SignalGraph::from_configs(&parsed.signals, &registry).unwrap();
+    assert_eq!(
+        graph.signal_value(&SignalId::from("PrivateAlpha:0123456789abcdef")),
+        Some(SignalValue::Number(42.0))
+    );
+}

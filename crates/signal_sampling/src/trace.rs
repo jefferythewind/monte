@@ -145,10 +145,11 @@ struct TraceNotification {
 }
 
 impl HistoricalSignalTraceRun {
-    pub(crate) fn new(
+    pub(crate) fn new_with_registry(
         config: SignalSamplingConfig,
         market_data_root: Option<PathBuf>,
         viewer_instruments: Vec<InstrumentId>,
+        registry: &SignalRegistry,
     ) -> Result<Self> {
         let start_ns = required_timestamp_ns(config.start_ts.as_ref(), "start_ts")?;
         let end_ns = required_timestamp_ns(config.end_ts.as_ref(), "end_ts")?;
@@ -160,7 +161,6 @@ impl HistoricalSignalTraceRun {
             bail!("start_ts must be < end_ts");
         }
 
-        let registry = SignalRegistry::with_builtins();
         let mut instruments = feed_instruments_from_config(&config)?;
         let viewer_instruments = if viewer_instruments.is_empty() {
             instruments.iter().cloned().collect::<Vec<_>>()
@@ -181,7 +181,7 @@ impl HistoricalSignalTraceRun {
             EventLoopClockConfig::from_signal_configs(&config.signals)?,
         )?;
         let market_data =
-            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), &registry)?;
+            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
         let replay = HistoricalReplayRun::new(
             HistoricalMarketDataReader::new(market_data_root)?,
             instruments,

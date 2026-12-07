@@ -15,7 +15,7 @@ pub(crate) struct StrategyStatusContext {
     pub(crate) status_subject: String,
     pub(crate) control_subject: String,
     /// One per venue, in config order.
-    pub(crate) wallet_monitors: Vec<monte_runtime::wallet_telemetry::WalletMonitor>,
+    pub(crate) wallet_monitors: Vec<crate::wallet_telemetry::WalletMonitor>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,10 +49,10 @@ pub(crate) struct StrategyStatusSnapshot {
     pub(crate) sequence: u64,
     /// The first venue's wallet: what a viewer that knows one wallet shows.
     #[serde(default)]
-    pub(crate) wallet: Option<monte_runtime::wallet_telemetry::WalletSnapshot>,
+    pub(crate) wallet: Option<crate::wallet_telemetry::WalletSnapshot>,
     /// Every venue's wallet, in config order.
     #[serde(default)]
-    pub(crate) wallets: Vec<monte_runtime::wallet_telemetry::WalletSnapshot>,
+    pub(crate) wallets: Vec<crate::wallet_telemetry::WalletSnapshot>,
     pub(crate) mode: String,
     pub(crate) positions: Vec<StrategyPositionSnapshot>,
     pub(crate) pnl: Option<f64>,

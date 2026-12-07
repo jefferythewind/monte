@@ -1,7 +1,7 @@
 use monte_config::StrategyConfig;
 use monte_core::{InstrumentId, Side, SignalId, Timestamp};
 use monte_execution::OrderEvent;
-use monte_runtime::{RuntimeBuildError, markout_mark};
+use crate::{RuntimeBuildError, markout_mark};
 use monte_strategy::{StrategyEngine, StrategyEngineOrderEventCycle};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};

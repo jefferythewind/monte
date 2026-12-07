@@ -26,7 +26,14 @@ from .component import (
     WeightedEMA,
 )
 from .market_update import BlockchainAttr, MarketDataCounter
-from .serde import deserialize_signal, deserialize_signal_closure
+from .serde import (
+    SIGNAL_MODULES_ENV,
+    deserialize_signal,
+    deserialize_signal_closure,
+    register_signal_type,
+    registered_signal_types,
+    unregister_signal_type,
+)
 from .signal import JsonObject, Signal
 from .trade import TradeAttrImpulse, TradePacketAccumulatorImpulse
 
@@ -52,6 +59,7 @@ __all__ = [
     "PriceForRestingQuantity",
     "PriceForSize",
     "PreviousPacket",
+    "SIGNAL_MODULES_ENV",
     "Signal",
     "TimeClock",
     "TradeAttrImpulse",
@@ -60,4 +68,7 @@ __all__ = [
     "WeightedEMA",
     "deserialize_signal",
     "deserialize_signal_closure",
+    "register_signal_type",
+    "registered_signal_types",
+    "unregister_signal_type",
 ]

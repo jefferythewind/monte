@@ -163,7 +163,7 @@ fn live_runtime(config: &RuntimeConfig) -> LiveRuntime<ShadowExecutionVenue> {
     let engine =
         build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
             .unwrap();
-    let sink = open_post_trade_sink(&config, &crate::tests::test_output()).unwrap();
+    let sink = open_post_trade_sink(&config, &crate::bot::tests::test_output()).unwrap();
     let runner = StrategyRunner::new(engine, ShadowExecutionVenue::default(), sink);
     let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
     runtime.apply_initial_mode(Some(StrategyMode::Normal));
@@ -426,7 +426,7 @@ fn a_silent_offchain_feed_pulls_quotes_after_30s_and_requotes_when_it_returns() 
     let mut live = live_runtime(&config);
     assert_coinbase_outage_pulls_and_restores_quotes(&mut live);
 
-    let sink = open_post_trade_sink(&config, &crate::tests::test_output()).unwrap();
+    let sink = open_post_trade_sink(&config, &crate::bot::tests::test_output()).unwrap();
     let mut shadow = ShadowRuntime::from_config(&config, sink, 0).unwrap();
     shadow.apply_initial_mode(Some(StrategyMode::Normal));
     assert_coinbase_outage_pulls_and_restores_quotes(&mut shadow);

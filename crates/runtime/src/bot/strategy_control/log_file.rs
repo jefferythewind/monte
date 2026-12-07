@@ -32,7 +32,7 @@ impl StrategyLogFile {
             std::fs::create_dir_all(dir)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(path)?;
-        monte_runtime::output_access::grant_group_read_or_report(
+        crate::output_access::grant_group_read_or_report(
             path.parent()
                 .filter(|dir| !dir.as_os_str().is_empty())
                 .into_iter()

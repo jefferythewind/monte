@@ -1,11 +1,11 @@
-use crate::gas::{Gas, add_gas_to_summary, check_gas_marks};
+use super::gas::{Gas, add_gas_to_summary, check_gas_marks};
 #[cfg(feature = "profiling")]
-use crate::output::SimulationOutputCounts;
+use super::output::SimulationOutputCounts;
 #[cfg(feature = "profiling")]
-use crate::profile::{SimulationProfile, profile_start, record_profile_counter};
+use super::profile::{SimulationProfile, profile_start, record_profile_counter};
 #[cfg(feature = "profiling")]
-use crate::records::SimulationStateRecord;
-use crate::{
+use super::records::SimulationStateRecord;
+use super::{
     csv::write_state_csv_log,
     handler::{MultiSimulationReplayHandler, SimulationReplayHandler, SimulationStrategyCase},
     lookahead::{
@@ -43,15 +43,16 @@ const NS_PER_MS: Timestamp = 1_000_000;
 pub(crate) fn run_simulation(
     spec: SimulationSpec,
     profile_enabled: bool,
+    registry: &SignalRegistry,
 ) -> Result<SimulationRunSummary> {
     if spec.strategy_cases.len() == 1 {
         let case = &spec.strategy_cases[0];
-        let summary = run_single_simulation(&spec, case, profile_enabled)?;
+        let summary = run_single_simulation(&spec, case, profile_enabled, registry)?;
         write_summary_json(&case.output, &summary)?;
         return Ok(SimulationRunSummary::Single(summary));
     }
 
-    let strategies = run_multi_simulation(&spec, profile_enabled)?;
+    let strategies = run_multi_simulation(&spec, profile_enabled, registry)?;
     for case in &spec.strategy_cases {
         write_summary_json(&case.output, &strategies[&case.name])?;
     }
@@ -60,7 +61,7 @@ pub(crate) fn run_simulation(
 
 /// Writes a case's summary to its `summary_json`, if it names one: the same
 /// summary the run prints, so it outlives the process that ran it.
-fn write_summary_json(output: &crate::spec::OutputSpec, summary: &SimulationSummary) -> Result<()> {
+fn write_summary_json(output: &super::spec::OutputSpec, summary: &SimulationSummary) -> Result<()> {
     let Some(path) = &output.summary_json else {
         return Ok(());
     };
@@ -74,6 +75,7 @@ fn run_single_simulation(
     spec: &SimulationSpec,
     case: &SimulationStrategyCaseSpec,
     profile_enabled: bool,
+    registry: &SignalRegistry,
 ) -> Result<SimulationSummary> {
     #[cfg(not(feature = "profiling"))]
     let _ = profile_enabled;
@@ -88,11 +90,10 @@ fn run_single_simulation(
 
     let init_ns = init_ns(spec);
     let options = runtime_options(spec, case);
-    let registry = SignalRegistry::with_builtins();
 
     #[cfg(feature = "profiling")]
     let strategy_build_start = profile_start(profile.enabled());
-    let engine = StrategyEngine::from_config(&case.strategy, &options, &registry)?;
+    let engine = StrategyEngine::from_config(&case.strategy, &options, registry)?;
     #[cfg(feature = "profiling")]
     let engine = {
         let mut engine = engine;
@@ -217,6 +218,7 @@ fn run_single_simulation(
 fn run_multi_simulation(
     spec: &SimulationSpec,
     profile_enabled: bool,
+    registry: &SignalRegistry,
 ) -> Result<BTreeMap<String, SimulationSummary>> {
     #[cfg(not(feature = "profiling"))]
     let _ = profile_enabled;
@@ -230,12 +232,11 @@ fn run_multi_simulation(
     let total_start = profile_start(profile.enabled());
 
     let init_ns = init_ns(spec);
-    let registry = SignalRegistry::with_builtins();
     let signal_configs = combined_signal_configs(&spec.strategy_cases)?;
     let mut market_data = MarketDataEngine::from_signal_configs(
         &signal_configs,
         spec.instruments.clone(),
-        &registry,
+        registry,
     )?;
     // The shared engine holds the books every case reads, so it has to keep
     // what the cases' feed configs ask it to keep.
@@ -250,7 +251,7 @@ fn run_multi_simulation(
     let mut cases = Vec::with_capacity(spec.strategy_cases.len());
     for case in &spec.strategy_cases {
         let options = runtime_options(spec, case);
-        let engine = StrategyEngine::from_config(&case.strategy, &options, &registry)
+        let engine = StrategyEngine::from_config(&case.strategy, &options, registry)
             .with_context(|| format!("failed to build strategy case {}", case.name))?;
         #[cfg(feature = "profiling")]
         let engine = {
@@ -402,7 +403,7 @@ fn run_multi_simulation(
 
 fn summarize_single_case(
     handler: &mut SimulationReplayHandler,
-    output: &crate::spec::OutputSpec,
+    output: &super::spec::OutputSpec,
     gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {

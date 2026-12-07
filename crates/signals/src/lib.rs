@@ -12,7 +12,7 @@
 //! to `on_before_end_of_packet`, which runs after packet feed callbacks and
 //! before `on_after_packet`.
 
-use monte_config::SignalConfig;
+use monte_config::{SignalConfig, ValidationRegistry};
 use monte_core::{InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedSubscriptions, FeedTradeUpdate,
@@ -172,9 +172,9 @@ pub trait Signal {
     fn is_valid(&self) -> bool;
 }
 
-type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
+pub type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SignalRegistry {
     constructors: BTreeMap<String, SignalConstructor>,
 }
@@ -222,6 +222,16 @@ impl SignalRegistry {
 
     pub fn register(&mut self, signal_type: impl Into<String>, constructor: SignalConstructor) {
         self.constructors.insert(signal_type.into(), constructor);
+    }
+
+    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
+        self.constructors.keys().map(String::as_str)
+    }
+
+    /// Build a [`ValidationRegistry`] that accepts exactly the signal types
+    /// registered in `self` alongside the built-in sampler types.
+    pub fn validation_registry(&self) -> ValidationRegistry {
+        ValidationRegistry::with_default_samplers(self.signal_types())
     }
 
     fn build(&self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
@@ -1240,7 +1250,7 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) trait MutableSignalState {
+pub trait MutableSignalState {
     fn value_mut(&mut self) -> &mut SignalValue;
     fn valid_mut(&mut self) -> &mut bool;
 
@@ -1266,7 +1276,7 @@ pub(crate) trait MutableSignalState {
     }
 }
 
-pub(crate) fn required_id(config: &SignalConfig) -> Result<SignalId, BuildError> {
+pub fn required_id(config: &SignalConfig) -> Result<SignalId, BuildError> {
     config.id.clone().ok_or_else(|| BuildError::MissingField {
         signal: None,
         field: "id".to_owned(),
@@ -1283,10 +1293,7 @@ fn required_signal_type(config: &SignalConfig) -> Result<&str, BuildError> {
         })
 }
 
-pub(crate) fn required_string_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<String, BuildError> {
+pub fn required_string_param(config: &SignalConfig, field: &str) -> Result<String, BuildError> {
     match config.params.get(field) {
         Some(Value::String(value)) => Ok(value.clone()),
         Some(_) => Err(BuildError::InvalidField {
@@ -1301,7 +1308,7 @@ pub(crate) fn required_string_param(
     }
 }
 
-pub(crate) fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f64, BuildError> {
+pub fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f64, BuildError> {
     match config.params.get(field).and_then(Value::as_f64) {
         Some(value) => Ok(value),
         None if config.params.contains_key(field) => Err(BuildError::InvalidField {
@@ -1316,10 +1323,7 @@ pub(crate) fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f
     }
 }
 
-pub(crate) fn optional_f64_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Option<f64>, BuildError> {
+pub fn optional_f64_param(config: &SignalConfig, field: &str) -> Result<Option<f64>, BuildError> {
     match config.params.get(field).and_then(Value::as_f64) {
         Some(value) => Ok(Some(value)),
         None if config.params.contains_key(field) => Err(BuildError::InvalidField {
@@ -1331,7 +1335,7 @@ pub(crate) fn optional_f64_param(
     }
 }
 
-pub(crate) fn optional_bool_param(
+pub fn optional_bool_param(
     config: &SignalConfig,
     field: &str,
     default: bool,
@@ -1347,7 +1351,7 @@ pub(crate) fn optional_bool_param(
     }
 }
 
-pub(crate) fn optional_usize_param(
+pub fn optional_usize_param(
     config: &SignalConfig,
     field: &str,
     default: usize,
@@ -1367,10 +1371,7 @@ pub(crate) fn optional_usize_param(
     }
 }
 
-pub(crate) fn required_usize_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<usize, BuildError> {
+pub fn required_usize_param(config: &SignalConfig, field: &str) -> Result<usize, BuildError> {
     match config.params.get(field).and_then(Value::as_u64) {
         Some(value) => usize::try_from(value).map_err(|_| BuildError::InvalidField {
             signal: config.id.clone(),
@@ -1389,10 +1390,7 @@ pub(crate) fn required_usize_param(
     }
 }
 
-pub(crate) fn required_f64_array_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Vec<f64>, BuildError> {
+pub fn required_f64_array_param(config: &SignalConfig, field: &str) -> Result<Vec<f64>, BuildError> {
     let Some(Value::Array(values)) = config.params.get(field) else {
         return if config.params.contains_key(field) {
             Err(BuildError::InvalidField {
@@ -1420,7 +1418,7 @@ pub(crate) fn required_f64_array_param(
         .collect()
 }
 
-pub(crate) fn required_signal_id_array_param(
+pub fn required_signal_id_array_param(
     config: &SignalConfig,
     field: &str,
 ) -> Result<Vec<SignalId>, BuildError> {
@@ -1452,10 +1450,7 @@ pub(crate) fn required_signal_id_array_param(
         .collect()
 }
 
-pub(crate) fn required_signal_id_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<SignalId, BuildError> {
+pub fn required_signal_id_param(config: &SignalConfig, field: &str) -> Result<SignalId, BuildError> {
     match config.params.get(field) {
         Some(Value::String(value)) => Ok(SignalId::from(value.as_str())),
         Some(_) => Err(BuildError::InvalidField {

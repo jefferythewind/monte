@@ -1,4 +1,4 @@
-use crate::records::SimulationStateRecord;
+use super::records::SimulationStateRecord;
 use monte_post_trade::{CsvFile, CsvRow};
 use std::{
     io::{self, Write},

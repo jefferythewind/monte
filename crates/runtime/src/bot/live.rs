@@ -67,7 +67,8 @@ pub(super) fn run_live<V: LiveVenue>(
         ));
     }
 
-    let startup_line = monte_core::startup_line!();
+    let startup_line =
+        monte_core::build_info::startup_line("monte_bot", env!("MONTE_GIT_COMMIT"));
     println!("{startup_line}");
     println!(
         "live venue={} connecting to {} subscribed to {}",
@@ -1322,7 +1323,7 @@ pub(super) fn quoting_strategy_runtime<V: LiveVenue>(
     let engine =
         build_strategy_engine_with_prod_strategy_id(&config, &SignalRegistry::with_builtins(), 0)
             .unwrap();
-    let sink = open_post_trade_sink(&config, &crate::tests::test_output()).unwrap();
+    let sink = open_post_trade_sink(&config, &super::tests::test_output()).unwrap();
     let runner = StrategyRunner::new(engine, venue, sink);
     let mut runtime = LiveRuntime::new(runner, &config, Duration::ZERO).unwrap();
     runtime.apply_initial_mode(Some(StrategyMode::Normal));

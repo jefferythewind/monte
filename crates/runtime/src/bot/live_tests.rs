@@ -1,5 +1,5 @@
 use super::*;
-use crate::tests::runtime_config_json;
+use crate::bot::tests::runtime_config_json;
 use monte_execution::OrderStatus;
 use std::sync::{Arc, Mutex};
 

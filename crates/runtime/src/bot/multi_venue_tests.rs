@@ -1,5 +1,5 @@
 use super::*;
-use crate::live::{between_messages, quoting_strategy_runtime};
+use super::live::{between_messages, quoting_strategy_runtime};
 use std::sync::{Arc, Mutex};
 
 const KURU2: &str = "KURU2.CBBTCUSDC";
@@ -410,7 +410,7 @@ fn two_venue_config_json() -> &'static str {
 /// nor either key set.
 #[test]
 fn a_two_venue_config_validates_and_dry_runs_offline() {
-    let dir = crate::tests::test_dir("multi-venue-dry-run");
+    let dir = crate::bot::tests::test_dir("multi-venue-dry-run");
     let mut runtime: serde_json::Value = serde_json::from_str(two_venue_config_json()).unwrap();
     let strategy = runtime.as_object_mut().unwrap().remove("strategy").unwrap();
     let (config, strategy_path) = (dir.join("runtime.json"), dir.join("strategy.json"));
@@ -420,7 +420,7 @@ fn a_two_venue_config_validates_and_dry_runs_offline() {
         ("--validate-only", "valid runtime config"),
         ("--dry-run", "dry-run runtime assembled"),
     ] {
-        let output = crate::run([
+        let output = crate::bot::run([
             "--config".to_owned(),
             config.to_string_lossy().into_owned(),
             "--strategy".to_owned(),

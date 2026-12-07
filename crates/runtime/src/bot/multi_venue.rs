@@ -13,9 +13,9 @@ use super::live::{LiveRunner, LiveRuntime, LiveVenue};
 use super::*;
 use monte_config::KeyUse;
 use monte_execution::LiveOrder;
-use monte_runtime::venue_position::venue_starting_positions;
-use monte_runtime::worker_venue::{WorkerLiveExecutionVenue, build_worker_live_venue};
-use monte_runtime::{has_kuru2_fill_of, kuru2_unmatched_own_fills};
+use crate::venue_position::venue_starting_positions;
+use crate::worker_venue::{WorkerLiveExecutionVenue, build_worker_live_venue};
+use crate::{has_kuru2_fill_of, kuru2_unmatched_own_fills};
 use monte_venues::strategy_key;
 
 /// One venue of a live run, as built at startup.
@@ -455,6 +455,7 @@ pub(super) fn live_runtime(
     config: &RuntimeConfig,
     sink: RuntimePostTradeSink,
     prod_strategy_id: u64,
+    signal_registry: &SignalRegistry,
 ) -> Result<LiveRuntime<MultiLiveVenue>, CliError> {
     refuse_shared_signers(config)?;
     let mut venues = Vec::new();
@@ -492,7 +493,7 @@ pub(super) fn live_runtime(
     }
     let engine = build_strategy_engine_starting_at(
         config,
-        &SignalRegistry::with_builtins(),
+        signal_registry,
         prod_strategy_id,
         starting_positions,
         order_rules,
@@ -518,7 +519,7 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
     let mut by_address: BTreeMap<String, Vec<&VenueConfig>> = BTreeMap::new();
     for venue in &config.venues {
         let address = match venue {
-            VenueConfig::Kraken(_) => monte_runtime::kraken::kraken_account(venue)
+            VenueConfig::Kraken(_) => crate::kraken::kraken_account(venue)
                 .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?,
             VenueConfig::Okx(okx) => {
                 let key = strategy_key::from_env_named(okx.api_key_env())
@@ -538,7 +539,7 @@ fn refuse_shared_signers(config: &RuntimeConfig) -> Result<(), CliError> {
             VenueConfig::Coinbase(cb) => {
                 strategy_key::from_env_named(venue.private_key_env())
                     .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;
-                let key_name = monte_runtime::coinbase::coinbase_api_key_name(cb)
+                let key_name = crate::coinbase::coinbase_api_key_name(cb)
                     .map_err(|error| CliError::Live(format!("{}: {error}", venue.venue_type())))?;
                 format!("coinbase:{}", strategy_key::api_key_fingerprint(&key_name))
             }

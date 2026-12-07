@@ -6,7 +6,7 @@
 //! and charges each call's limit. Gas is paid in MON and valued at the ending
 //! PnL mark of `mark_instrument`, as the PnL values an open position.
 
-use crate::summary::SimulationSummary;
+use super::summary::SimulationSummary;
 use monte_core::InstrumentId;
 use monte_simulator::{GasLimits, SimulatedGas};
 use monte_venues::kuru::{plan_calls, v2::Kuru2Gas};

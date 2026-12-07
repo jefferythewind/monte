@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lib]
+name = "monte_signal_sampling"
+path = "src/lib.rs"
+
 [[bin]]
 name = "signal_sampling"
 path = "src/main.rs"

@@ -16,7 +16,7 @@ use super::plan::{Plan, TRADED};
 use super::venue::{Key, SimVenue, Venue};
 use super::*;
 use monte_core::clock::SimulatedClock;
-use monte_runtime::build_strategy_engine_starting_at;
+use crate::build_strategy_engine_starting_at;
 use monte_venues::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use std::cell::RefCell;
 use std::rc::Rc;

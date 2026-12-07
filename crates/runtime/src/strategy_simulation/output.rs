@@ -1,4 +1,4 @@
-use crate::{
+use super::{
     records::SimulationResponseRecord,
     spec::OutputSpec,
     summary::{SimulationSummary, SimulationSummaryBuilder},

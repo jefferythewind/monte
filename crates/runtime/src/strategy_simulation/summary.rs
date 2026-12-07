@@ -7,8 +7,8 @@ use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
-use crate::gas::InstrumentGas;
-use crate::records::SimulationResponseRecord;
+use super::gas::InstrumentGas;
+use super::records::SimulationResponseRecord;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]

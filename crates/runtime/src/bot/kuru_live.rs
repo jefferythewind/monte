@@ -2,8 +2,8 @@
 //! safety venue that keeps cancels of orders already gone off chain.
 
 use super::*;
-use monte_runtime::order_rules::kuru2_order_rules;
-use monte_runtime::{Kuru2PassiveFill, build_kuru_execution_limits};
+use crate::order_rules::kuru2_order_rules;
+use crate::{Kuru2PassiveFill, build_kuru_execution_limits};
 use monte_strategy::OrderSizeRules;
 use monte_venues::evm::fees::FeeCaps;
 use monte_venues::kuru::KuruRpcTransactionClientConfig;
@@ -52,7 +52,7 @@ pub(super) fn kuru2_live_venue(
         .map_err(|error| CliError::Live(error.to_string()))?;
     let mut tx_client = KuruRpcTransactionClient::try_new(tx_config)?;
     // Claim the signer's wallet before reading anything from chain.
-    monte_runtime::wallet_lock::claim(&tx_client.address_hex())?;
+    crate::wallet_lock::claim(&tx_client.address_hex())?;
     let params = fetch_kuru2_params(
         &tx_client,
         &market.market_address,
@@ -62,14 +62,14 @@ pub(super) fn kuru2_live_venue(
     check_kuru2_tick_size(&params, tick_size)?;
     // Other keys may trade the same account, so claim it as well as the
     // signer: two strategies on one account would net into one balance.
-    monte_runtime::wallet_lock::claim_account(&format!(
+    crate::wallet_lock::claim_account(&format!(
         "kuru2-{}-account-{}",
         tx_client.chain_id(),
         params.kuru2.account_id
     ))?;
     // Each extra trading key is a wallet like the signer: lock it too.
     for wallet in connect_kuru2_order_entry(&mut tx_client, &params, order_entry)? {
-        monte_runtime::wallet_lock::claim(&wallet)?;
+        crate::wallet_lock::claim(&wallet)?;
     }
     cancel_kuru2_resting_at_startup(&mut tx_client, &params)?;
     let order_rules = kuru2_order_rules(&params);

@@ -1,5 +1,5 @@
-use crate::gas::{Gas, GasSpec, resolve_gas};
-use monte_config::StrategyConfig;
+use super::gas::{Gas, GasSpec, resolve_gas};
+use monte_config::{StrategyConfig, ValidationRegistry};
 use monte_core::fees::{MAX_FEE_BPS, valid_fee_bps};
 use monte_core::{InstrumentId, Timestamp};
 use monte_execution::FeeBps;
@@ -119,7 +119,15 @@ pub(crate) struct SimulationStrategyCaseSpec {
 }
 
 impl SimulationSpec {
+    #[cfg(test)]
     pub(crate) fn from_path(path: &Path) -> Result<Self> {
+        Self::from_path_with_registry(path, &ValidationRegistry::default())
+    }
+
+    pub(crate) fn from_path_with_registry(
+        path: &Path,
+        validation_registry: &ValidationRegistry,
+    ) -> Result<Self> {
         let input = fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
         let raw: RawSimulationSpec = serde_json::from_str(&input)
@@ -144,7 +152,7 @@ impl SimulationSpec {
             fees: BTreeMap::new(),
             gas: BTreeMap::new(),
         };
-        spec.validate()?;
+        spec.validate_with_registry(validation_registry)?;
         let order_rules = spec.resolve_order_rules()?;
         let fees = resolve_fees(&spec.simulators, &raw.fees_bps)?;
         let simulated: BTreeSet<&InstrumentId> = spec
@@ -205,7 +213,7 @@ impl SimulationSpec {
         Ok(rules)
     }
 
-    fn validate(&self) -> Result<()> {
+    fn validate_with_registry(&self, validation_registry: &ValidationRegistry) -> Result<()> {
         if self.strategy_cases.is_empty() {
             bail!("simulation requires at least one strategy case");
         }
@@ -225,7 +233,7 @@ impl SimulationSpec {
             if !case_names.insert(case.name.clone()) {
                 bail!("duplicate simulation strategy case name {}", case.name);
             }
-            case.strategy.validate()?;
+            case.strategy.validate_with_registry(validation_registry)?;
             if let Some((instrument, position)) = case
                 .starting_positions
                 .iter()

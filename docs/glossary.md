@@ -428,6 +428,11 @@ telemetry, and accepting control commands, but not trading.
   (`deploy/hosts/<host>/`), and its prod strategies (`prod/`).
   `MONTE_CONTROL_REPO` names a control host's clone; start one from
   `control-repo-example/`.
+- **Extension repo**: a private repo that extends `monte` with custom Rust
+  Signals, Python Signal wrappers, fitting scripts, and strategy builders
+  without modifying `monte` itself. It may be the same repo as the control
+  repo or a separate one; start one from `examples/extension-repo/`. See
+  [Extension Repo](core-workflow/extension-repo.md).
 
 ## Tools And UIs
 
