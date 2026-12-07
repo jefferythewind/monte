@@ -69,7 +69,7 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | **Kraken** | [✓](docs/venues/market-data/kraken.md) | [✓](docs/venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
 | **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
 | **Upbit** | [✓](docs/venues/market-data/upbit.md) | | Off-chain | Spot | Levels |
-| **NASDAQ** (via Databento) | [✓](docs/venues/market-data/nasdaq.md) | | Off-chain | US equities | Top of book, levels, order by order |
+| **NASDAQ** | [✓](docs/venues/market-data/nasdaq.md) (Databento) | | Off-chain | US equities | Top of book, levels, order by order |
 | **Databento blended markets** (`EQUS.MINI`) | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
 
 ---
