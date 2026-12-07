@@ -30,8 +30,8 @@ pub(crate) use socket::WsForwarder;
 
 use super::{PerplCall, Result};
 use crate::evm::transport::SendWaker;
-use algo_mm_core::Side;
-use algo_mm_execution::{ExecutionError, RejectReason};
+use monte_core::Side;
+use monte_execution::{ExecutionError, RejectReason};
 use serde_json::{Value, json};
 
 /// Perpl's production API.
@@ -50,7 +50,7 @@ pub fn order_ttl_blocks(api_url: &str, perp_id: u64) -> Result<u64> {
     let context: Value = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .build()
-        .and_then(|client| client.get(&url).header("User-Agent", "algo-mm").send())
+        .and_then(|client| client.get(&url).header("User-Agent", "monte").send())
         .and_then(reqwest::blocking::Response::error_for_status)
         .and_then(reqwest::blocking::Response::json)
         .map_err(|error| super::error(format!("Perpl context: {}", error.without_url())))?;

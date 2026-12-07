@@ -40,7 +40,7 @@ same effect as many same-price smaller updates with the same total volume.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Constant, TradeAttrImpulse, VolumeClockedEMA
+from monte.signals import Constant, TradeAttrImpulse, VolumeClockedEMA
 
 # Volume-clocked trade price:
 vc_price = VolumeClockedEMA(

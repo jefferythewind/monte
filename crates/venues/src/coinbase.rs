@@ -238,7 +238,7 @@ mod tests {
     }
 
     /// The live products API still names every recorded market as before.
-    /// Run with `cargo test -p algo-mm-venues -- --ignored live_api`.
+    /// Run with `cargo test -p monte-venues -- --ignored live_api`.
     #[tokio::test]
     #[ignore = "calls the live Coinbase API"]
     async fn live_api_names_recorded_markets_as_before() {

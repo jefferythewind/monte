@@ -2,9 +2,9 @@ use super::*;
 use crate::test_env::{
     replay_recent, segment_definition, segment_files, segment_rows, with_recorder_env,
 };
-use algo_mm_core::Side;
-use algo_mm_engine::{MarketDataUpdatePayload, PublicTradeUpdate};
-use algo_mm_venues::databento::MarketDefinition;
+use monte_core::Side;
+use monte_engine::{MarketDataUpdatePayload, PublicTradeUpdate};
+use monte_venues::databento::MarketDefinition;
 use databento::dbn::{
     ErrorCode, ErrorMsg, Metadata, RecordRef, SymbolMappingMsg,
     encode::{DbnEncodable, EncodeRecord, dbn::Encoder},
@@ -403,7 +403,7 @@ fn equs_mini_sessions_wait_out_the_sunday_window() {
 fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
     let root = std::env::temp_dir().join(format!("databento_live_trf_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let definition = algo_mm_venues::databento::define(&["ANT".to_owned()], "XNAS.BASIC")
+    let definition = monte_venues::databento::define(&["ANT".to_owned()], "XNAS.BASIC")
         .unwrap()
         .remove(0);
     let market = MarketConfig::new(definition).unwrap();
@@ -568,7 +568,7 @@ fn a_nasdaq_itch_mbp10_backfill_records_and_replays_depth() {
             let replayed_trade = packets[1].updates()[0]
                 .as_trade_update()
                 .expect("expected trade update");
-            assert_eq!(replayed_trade.side, algo_mm_core::Side::Buy);
+            assert_eq!(replayed_trade.side, monte_core::Side::Buy);
             assert_eq!(replayed_trade.price, 500.02);
             assert_eq!(replayed_trade.size, 50.0);
         },
@@ -676,28 +676,28 @@ fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
 
             // Replay into a Feed and verify the book state matches every step.
             let packets = replay_recent(&market_data, "DB.XNASMBO.SPY").unwrap();
-            let mut feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
+            let mut feed = monte_feed::Feed::new("DB.XNASMBO.SPY");
             let mut trades = Vec::new();
             for packet in &packets {
                 for update in packet.updates() {
                     match &update.payload {
                         MarketDataUpdatePayload::Snapshot(
-                            algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                            monte_engine::SnapshotUpdate::BookSnapshot(snap),
                         ) => {
-                            feed = algo_mm_feed::Feed::from_levels(
+                            feed = monte_feed::Feed::from_levels(
                                 snap.instrument.clone(),
                                 snap.bids.clone(),
                                 snap.asks.clone(),
                             );
                         }
-                        MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
-                            algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                        MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Add(
+                            monte_engine::AddOrderUpdate::BookUpdate(order),
                         ))
-                        | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
-                            algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                        | MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Change(
+                            monte_engine::ChangeOrderUpdate::BookUpdate(order),
                         ))
-                        | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
-                            algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                        | MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Cancel(
+                            monte_engine::CancelOrderUpdate::BookUpdate(order),
                         )) => feed.apply_order_book_update(order),
                         MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
                             trades.push((t.side, t.price, t.size));
@@ -728,7 +728,7 @@ fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
 fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
     let root = std::env::temp_dir().join(format!("databento_live_mbo_{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let definition = algo_mm_venues::databento::define_with_schema(
+    let definition = monte_venues::databento::define_with_schema(
         &["SPY".to_owned()],
         "XNAS.ITCH",
         Some(BookSchema::Mbo),
@@ -811,27 +811,27 @@ fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
 fn mbo_clear_revalidates_on_next_add_and_preserves_fifo_queue_sequence() {
     let instrument = InstrumentId::from("DB.XNASMBO.SPY");
     let mut book = MboBookState::default();
-    let mut feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
-    let apply = |updates: Vec<MarketDataUpdate>, feed: &mut algo_mm_feed::Feed| {
+    let mut feed = monte_feed::Feed::new("DB.XNASMBO.SPY");
+    let apply = |updates: Vec<MarketDataUpdate>, feed: &mut monte_feed::Feed| {
         for update in updates {
             match update.payload {
                 MarketDataUpdatePayload::Snapshot(
-                    algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                    monte_engine::SnapshotUpdate::BookSnapshot(snap),
                 ) => {
-                    *feed = algo_mm_feed::Feed::from_levels(
+                    *feed = monte_feed::Feed::from_levels(
                         snap.instrument,
                         snap.bids,
                         snap.asks,
                     );
                 }
-                MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
-                    algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Add(
+                    monte_engine::AddOrderUpdate::BookUpdate(order),
                 ))
-                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
-                    algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                | MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Change(
+                    monte_engine::ChangeOrderUpdate::BookUpdate(order),
                 ))
-                | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
-                    algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                | MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Cancel(
+                    monte_engine::CancelOrderUpdate::BookUpdate(order),
                 )) => feed.apply_order_book_update(&order),
                 other => panic!("unexpected update: {other:?}"),
             }
@@ -986,11 +986,11 @@ fn a_snapshot_without_f_last_flushes_before_next_event_and_bare_add_is_not_compl
     assert_eq!(updates.len(), 2);
     assert!(matches!(
         updates[0].payload,
-        MarketDataUpdatePayload::Snapshot(algo_mm_engine::SnapshotUpdate::BookSnapshot(_))
+        MarketDataUpdatePayload::Snapshot(monte_engine::SnapshotUpdate::BookSnapshot(_))
     ));
     assert!(matches!(
         updates[1].payload,
-        MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(_))
+        MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Add(_))
     ));
 }
 
@@ -1004,7 +1004,7 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&root);
-    let definition = algo_mm_venues::databento::define_with_schema(
+    let definition = monte_venues::databento::define_with_schema(
         &["SPY".to_owned()],
         "XNAS.ITCH",
         Some(BookSchema::Mbo),
@@ -1149,14 +1149,14 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     runtime.writer.close().unwrap();
     runtime.snapshot_writer.take().unwrap().close().unwrap();
 
-    let live_feed = algo_mm_feed::Feed::from_levels(
+    let live_feed = monte_feed::Feed::from_levels(
         live_snapshot.instrument,
         live_snapshot.bids,
         live_snapshot.asks,
     );
     // Each level's orders, with their queue sequences, so a replay that
     // renumbered the queue would not match.
-    let book = |feed: &algo_mm_feed::Feed| -> [Vec<(f64, Vec<(String, f64, Option<u64>)>)>; 2] {
+    let book = |feed: &monte_feed::Feed| -> [Vec<(f64, Vec<(String, f64, Option<u64>)>)>; 2] {
         [feed.buy_book().levels(), feed.sell_book().levels()].map(|levels| {
             levels
                 .iter()
@@ -1188,28 +1188,28 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
             )
             .unwrap();
         assert!(!packets.is_empty());
-        let mut feed = algo_mm_feed::Feed::new("DB.XNASMBO.SPY");
+        let mut feed = monte_feed::Feed::new("DB.XNASMBO.SPY");
         let mut trades: Vec<(Side, f64, f64)> = Vec::new();
         for packet in &packets {
             for update in packet.updates() {
                 match &update.payload {
                     MarketDataUpdatePayload::Snapshot(
-                        algo_mm_engine::SnapshotUpdate::BookSnapshot(snap),
+                        monte_engine::SnapshotUpdate::BookSnapshot(snap),
                     ) => {
-                        feed = algo_mm_feed::Feed::from_levels(
+                        feed = monte_feed::Feed::from_levels(
                             snap.instrument.clone(),
                             snap.bids.clone(),
                             snap.asks.clone(),
                         );
                     }
-                    MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Add(
-                        algo_mm_engine::AddOrderUpdate::BookUpdate(order),
+                    MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Add(
+                        monte_engine::AddOrderUpdate::BookUpdate(order),
                     ))
-                    | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Change(
-                        algo_mm_engine::ChangeOrderUpdate::BookUpdate(order),
+                    | MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Change(
+                        monte_engine::ChangeOrderUpdate::BookUpdate(order),
                     ))
-                    | MarketDataUpdatePayload::Order(algo_mm_engine::OrderUpdate::Cancel(
-                        algo_mm_engine::CancelOrderUpdate::BookUpdate(order),
+                    | MarketDataUpdatePayload::Order(monte_engine::OrderUpdate::Cancel(
+                        monte_engine::CancelOrderUpdate::BookUpdate(order),
                     )) => feed.apply_order_book_update(order),
                     MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(t)) => {
                         trades.push((t.side, t.price, t.size));

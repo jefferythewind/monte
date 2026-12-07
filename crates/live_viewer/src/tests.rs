@@ -9,10 +9,10 @@ use crate::strategy_history::{HISTORY_CAPACITY, HISTORY_SAMPLE_INTERVAL_NS};
 use crate::strategy_log::StrategyLogBatch;
 use crate::trades::{LadderTrade, RecentTrades, TRADE_FADE};
 use crate::ui::{INDEX_HTML, index_html_from_source};
-use algo_mm_core::{InstrumentId, Side};
-use algo_mm_engine::MarketDataEngine;
-use algo_mm_market_data::live_consume::parse_market_data_envelope;
-use algo_mm_signals::{SignalGraph, SignalRegistry};
+use monte_core::{InstrumentId, Side};
+use monte_engine::MarketDataEngine;
+use monte_market_data::live_consume::parse_market_data_envelope;
+use monte_signals::{SignalGraph, SignalRegistry};
 use serde_json::json;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -715,7 +715,7 @@ fn send_msg(socket: &mut std::net::TcpStream, subject: &str, payload: serde_json
 /// never subscribes to the stream itself.
 #[test]
 fn discovery_stays_subscribed_to_the_publishers_instrument_lists() {
-    use algo_mm_market_data::instrument_list::instrument_list_subjects;
+    use monte_market_data::instrument_list::instrument_list_subjects;
     use std::io::BufRead;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut config = test_config();
@@ -1130,7 +1130,7 @@ fn negotiates_the_event_stream_encoding() {
 
 #[test]
 fn nats_idle_timeout_preserves_partial_protocol_lines() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1167,7 +1167,7 @@ fn nats_idle_timeout_preserves_partial_protocol_lines() {
 
 #[test]
 fn nats_reports_pending_data_without_blocking() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::{Duration, Instant};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1223,7 +1223,7 @@ fn nats_reports_pending_data_without_blocking() {
 
 #[test]
 fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1259,7 +1259,7 @@ fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
 
 #[test]
 fn a_payload_that_never_lands_fails_at_the_payload_read_timeout() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

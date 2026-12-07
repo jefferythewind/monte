@@ -1,7 +1,7 @@
 import { withMermaid } from "vitepress-plugin-mermaid";
 
 const config = withMermaid({
-  title: "Algo Trading",
+  title: "monte",
   description:
     "Open-source Rust & Python market-making framework across CEXs and on-chain order books.",
   srcDir: "./content",
@@ -16,6 +16,8 @@ const config = withMermaid({
     "(.*)/README.md": "(.*)/index.md",
   },
   themeConfig: {
+    logo: "/monte-logo.svg",
+    siteTitle: false,
     search: {
       provider: "local",
     },
@@ -128,7 +130,7 @@ const config = withMermaid({
       },
     ],
     socialLinks: [
-      { icon: "github", link: "https://github.com/monad-crypto/algo-trading" },
+      { icon: "github", link: "https://github.com/monad-crypto/monte" },
     ],
   },
 });

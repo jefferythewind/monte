@@ -10,14 +10,14 @@
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{
+use monte_config::{
     BinanceCategoryConfig, BinanceNetworkConfig, BinanceVenueConfig, VenueConfig,
 };
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::binance::{
+use monte_strategy::OrderSizeRules;
+use monte_venues::binance::{
     BinanceLiveConfig, BinanceNetwork, Category, connect_binance_live_venue,
 };
-use algo_mm_venues::{signing::api_key_fingerprint, strategy_key};
+use monte_venues::{signing::api_key_fingerprint, strategy_key};
 use std::time::Duration;
 
 /// Cancels are acknowledged within a round trip, with no chain to wait on.
@@ -107,13 +107,13 @@ pub fn build_binance_live_venue(
     match category {
         Category::Spot => {
             if let Some(uid) =
-                algo_mm_venues::binance::fetch_spot_account_uid(&rest_url, &api_key, &api_secret)
+                monte_venues::binance::fetch_spot_account_uid(&rest_url, &api_key, &api_secret)
                     .map_err(venue_error)?
             {
                 crate::wallet_lock::claim_binance_account("spot", uid)?;
             }
         }
-        Category::Perp => match algo_mm_venues::binance::fetch_spot_account_uid(
+        Category::Perp => match monte_venues::binance::fetch_spot_account_uid(
             network.rest_url(Category::Spot),
             &api_key,
             &api_secret,

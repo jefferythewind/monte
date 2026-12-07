@@ -3,8 +3,8 @@ use crate::{
     ActionRecord, ActionTriggerType, ActionType, BboRecord, FillRecord, PostTradeRecord,
     PostTradeSink,
 };
-use algo_mm_core::{OrderType, ResponseLifecycleTimestamps, TimeInForce, Timestamp};
-use algo_mm_execution::OrderEvent;
+use monte_core::{OrderType, ResponseLifecycleTimestamps, TimeInForce, Timestamp};
+use monte_execution::OrderEvent;
 use std::{
     collections::{BTreeMap, VecDeque},
     fs::File,
@@ -904,7 +904,7 @@ fn trigger_type_text(trigger_type: ActionTriggerType) -> &'static str {
 mod tests {
     use super::*;
     use crate::{BboRecord, PostTradeRecord, RecordStrategyMode};
-    use algo_mm_core::{
+    use monte_core::{
         ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId,
         ResponseLifecycleTimestamps, Side, SignalId, StrategyId, VenueOrderId,
     };
@@ -998,7 +998,7 @@ mod tests {
                 &OrderEvent::Rejected {
                     timestamp: 103,
                     internal_order_id: rejected_action.internal_order_id.clone().unwrap(),
-                    reason: algo_mm_execution::RejectReason::PostOnlyWouldCross(
+                    reason: monte_execution::RejectReason::PostOnlyWouldCross(
                         "post_only_would_cross_resting_liquidity".to_owned(),
                     ),
                     transaction_hash: Some("0xrejected".to_owned()),
@@ -1020,7 +1020,7 @@ mod tests {
                 &OrderEvent::CancelRejected {
                     timestamp: 105,
                     internal_order_id: cancel_action.internal_order_id.clone().unwrap(),
-                    reason: algo_mm_execution::RejectReason::OrderNotLive(
+                    reason: monte_execution::RejectReason::OrderNotLive(
                         "unknown_simulated_order".to_owned(),
                     ),
                     transaction_hash: Some("0xcancel-rejected".to_owned()),

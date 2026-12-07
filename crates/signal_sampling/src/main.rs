@@ -8,7 +8,7 @@ mod samplers;
 mod trace;
 mod util;
 
-use algo_mm_config::SignalSamplingConfig;
+use monte_config::SignalSamplingConfig;
 use anyhow::{Context, Result};
 use cli::{Args, create_output_parent, resolve_output_path};
 use run::HistoricalSignalSamplingRun;

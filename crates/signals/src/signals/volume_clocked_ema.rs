@@ -29,8 +29,8 @@
 //! - A large update has the same effect as many smaller same-price updates
 //!   whose weights sum to the same volume.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
@@ -186,8 +186,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::{Side, SignalId};
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_core::{Side, SignalId};
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     #[test]

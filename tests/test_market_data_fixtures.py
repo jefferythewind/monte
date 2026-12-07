@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.fixtures import (
+from monte.market_data.fixtures import (
     DEFAULT_END_PADDING_SECONDS,
     DEFAULT_SEGMENT_SECONDS,
     DEFAULT_START_PADDING_SECONDS,

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
-from algo_trading.signal_sampling.signal_viewer_sim import main
+from monte.signal_sampling.signal_viewer_sim import main
 
 
 if __name__ == "__main__":

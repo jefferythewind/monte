@@ -1,6 +1,6 @@
 use crate::MarketDataPacket;
-use algo_mm_config::SignalConfig;
-use algo_mm_core::Timestamp;
+use monte_config::SignalConfig;
+use monte_core::Timestamp;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
@@ -41,7 +41,7 @@ pub enum EventLoopConfigError {
     },
     /// A `TimeClock` config whose `interval_seconds` the signal itself would
     /// reject, with that error.
-    InvalidTimeClock(algo_mm_signals::BuildError),
+    InvalidTimeClock(monte_signals::BuildError),
     InvalidTimerClock {
         token: usize,
         interval_ns: Timestamp,
@@ -427,16 +427,16 @@ pub fn first_clock_tick_after(start_ns: Timestamp, interval_ns: Timestamp) -> Ti
 }
 
 fn time_clock_interval_ns(signal: &SignalConfig) -> Result<Timestamp, EventLoopConfigError> {
-    algo_mm_signals::time_clock_interval_ns(signal).map_err(EventLoopConfigError::InvalidTimeClock)
+    monte_signals::time_clock_interval_ns(signal).map_err(EventLoopConfigError::InvalidTimeClock)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{MarketDataPacket, MarketDataUpdate};
-    use algo_mm_config::SignalConfig;
-    use algo_mm_core::{Side, SignalId};
-    use algo_mm_feed::TradeUpdate;
+    use monte_config::SignalConfig;
+    use monte_core::{Side, SignalId};
+    use monte_feed::TradeUpdate;
     use serde_json::{Map, Value};
 
     #[derive(Default)]

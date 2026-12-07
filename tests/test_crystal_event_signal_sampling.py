@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import SignalSampling, SignalSamplingSpec
+from monte.signal_sampling import SignalSampling, SignalSamplingSpec
 from tests.test_crystal_signal_sampling import sampling_spec
 from tests.signal_sampling_fixture import assert_matches_fixture
 

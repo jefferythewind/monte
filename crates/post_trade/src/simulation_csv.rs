@@ -90,11 +90,11 @@ impl<W: Write> SimulationCsvWriter<W> {
 mod tests {
     use super::*;
     use crate::{ActionTriggerType, ActionType, BboRecord, FillRecord, RecordStrategyMode};
-    use algo_mm_core::{
+    use monte_core::{
         ActionLifecycleTimestamps, ActorId, InstrumentId, InternalOrderId, OrderType,
         ResponseLifecycleTimestamps, Side, SignalId, StrategyId, TimeInForce,
     };
-    use algo_mm_execution::FillLiquidity;
+    use monte_execution::FillLiquidity;
 
     const ORDER_ID: &str = "Strategy:s|Quoter:q|buy|1";
 

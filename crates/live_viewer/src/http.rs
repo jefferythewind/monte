@@ -455,7 +455,7 @@ pub(crate) fn ladder_instruments(raw: &str) -> BTreeSet<String> {
         })
         // Envelopes name instruments in upper case, and a renamed venue by its
         // current name; match them.
-        .map(|instrument| algo_mm_core::canonical_id(&instrument.to_ascii_uppercase()).into_owned())
+        .map(|instrument| monte_core::canonical_id(&instrument.to_ascii_uppercase()).into_owned())
         .take(256)
         .collect()
 }

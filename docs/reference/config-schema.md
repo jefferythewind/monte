@@ -3,7 +3,7 @@
 - **Strict parsing everywhere:** every config struct rejects unknown JSON keys
   (`deny_unknown_fields`), so typos fail at load time.
 - **Python generates, Rust validates:** prefer the Python helpers under
-  `src/algo_trading/` rather than hand-writing JSON; inspect emitted JSON for
+  `src/monte/` rather than hand-writing JSON; inspect emitted JSON for
   reproducibility.
 - **`runtime.json` never embeds `strategy`:** live runs keep strategy logic
   and venue/runtime wiring in separate files so the same strategy JSON runs in
@@ -88,7 +88,7 @@ names the key and the section, such as
 ## Runtime Config
 
 `RuntimeConfig` holds live or service runtime concerns such as venue and
-post-trade settings. For `algo_mm_bot`, the behavior-only `StrategyConfig` goes
+post-trade settings. For `monte_bot`, the behavior-only `StrategyConfig` goes
 in a separate strategy JSON file passed with `--strategy`; the strategy process injects it in
 memory before schema validation and runner construction. Runtime JSON files
 must not contain `strategy` or `strategy_path`.
@@ -99,7 +99,7 @@ must not contain `strategy` or `strategy_path`.
 | `venue` | one of `venue`, `venues` | Venue config, tagged by `type`: `Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, `Kraken`, `Lighter`, `Okx`, `Binance`, `Bybit`, or `Coinbase`. |
 | `venues` | one of `venue`, `venues` | A list of venue configs, for a strategy trading several venues: one per instrument its actors trade. Errors name each as `venues[i]`. See [Several Venues](../operations/live-strategies.md#several-venues). |
 | `onchain_blocks` | no | Which blocks on-chain feeds follow: `finalized` (the default) or `proposed`, on the live stream's proposed channel. See [Proposed Channel](market-data-spec/onchain-engine.md#proposed-channel). |
-| `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `algo_mm_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
+| `post_trade` | no | Post-trade writer settings: `async_queue_capacity`. Output paths are not config; `monte_bot` writes to `--output-dir` (see [Output Files](../operations/live-strategies.md#output-files)), and `jsonl_path`, `actions_csv_path`, and `responses_csv_path` are rejected. |
 | `max_feed_silence_seconds` | no | Instrument-to-seconds map: how long a feed may go without an envelope before the live runtime marks it stale, for feeds that should not use the default of 30 s (90 s for an on-chain feed). Each instrument must be one of the strategy's feeds, and each limit positive. See [Silent Feeds](../architecture/feed-validity.md#silent-feeds). |
 
 Every venue type also takes `private_key_env`, the environment variable its

@@ -15,7 +15,7 @@ other MON markets.
 | --- | --- | --- |
 | **Recording / trading server** | 1 Debian or Ubuntu server with SSH access | Hetzner Server Auction (~$30/mo) works well; mount a data volume at `/data`. |
 | **Postgres database** | 1 managed Postgres DB (e.g. Neon) | Stores the segment index and hourly stats for the Data Dashboard. |
-| **Private control repo** | 1 empty private Git repo | Holds your host and services configs (`deploy/colos.csv`, `production-host.json`, `production-services.json`); never committed to `algo-trading`. |
+| **Private control repo** | 1 empty private Git repo | Holds your host and services configs (`deploy/colos.csv`, `production-host.json`, `production-services.json`); never committed to `monte`. |
 | **Object storage** *(optional)* | S3-compatible bucket + `rclone.conf` | Needed only if you want remote backups or a separate research host. |
 | **Local tools** | Git, Rust `1.95+`, Python `3.10+` (`3.12` for notebooks), Node.js (for Dashboard) | — |
 
@@ -52,7 +52,7 @@ other MON markets.
 | LiveViewer | Prod, opened through an SSH tunnel | Show live ladders and strategy status, and send operator controls. |
 
 - Recorders (`<venue>_recorder`), signal sampling and strategy simulation,
-  the strategy process (`algo_mm_bot`), and LiveViewer are Rust binaries built
+  the strategy process (`monte_bot`), and LiveViewer are Rust binaries built
   from this repo on prod. Recorders run as systemd services; Binance, Bybit, and OKX get
   one per category (spot and perp).
 - The sample table can come back to the control host without copying the
@@ -65,8 +65,8 @@ other MON markets.
 ## 1. Check out the repo
 
 ```sh
-git clone https://github.com/monad-crypto/algo-trading.git
-cd algo-trading
+git clone https://github.com/monad-crypto/monte.git
+cd monte
 ```
 
 - You need Git, Python, and Rust.
@@ -114,7 +114,7 @@ the same SSH connection; access from your own terminal alone is not enough.
 
 > Run `ssh prod 'hostname'` to verify access. Read `AGENTS.md` and the deployment
 > docs, starting with "Set Up a Host". Set up this repository at
-> `/srv/algo-mm` on prod. Install the required Rust toolchain and build
+> `/srv/monte` on prod. Install the required Rust toolchain and build
 > dependencies there. Use the repo's host deployment helpers where possible.
 
 [Set Up a Host](deployment.md#set-up-a-host) walks through the
@@ -139,7 +139,7 @@ cp -n .env.example .env
 
 Set these values, replacing the placeholders. Local `.env` values do not reach
 remote systemd services: ask your AI to install the service values in
-`/etc/algo-mm/algo-mm.env` on prod as well.
+`/etc/monte/monte.env` on prod as well.
 
 ```dotenv
 # Local dashboard:
@@ -182,7 +182,7 @@ the prediction target, and the reference instruments the signals read:
 
 - First set up a control repo from
   [`control-repo-example/`](../../control-repo-example/README.md) and point
-  `ALGO_CONTROL_REPO` at it. Name the server's location as
+  `MONTE_CONTROL_REPO` at it. Name the server's location as
   a colo there: give it a row in `deploy/colos.csv`, ideally a three-letter
   abbreviation such as `fra`, then set that `colo` in the services config.
   See [Set Up a Host](deployment.md#set-up-a-host).

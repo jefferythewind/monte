@@ -1,20 +1,20 @@
-use algo_mm_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
-use algo_mm_core::{InstrumentId, InternalOrderId, VenueOrderId};
-use algo_mm_engine::{
+use monte_config::{ConfigError, KuruVenueConfig, RuntimeConfig, VenueConfig};
+use monte_core::{InstrumentId, InternalOrderId, VenueOrderId};
+use monte_engine::{
     EventLoopConfigError, MarketDataPacket, MarketDataUpdatePayload, SourceExchange,
     TradeOrderUpdate,
 };
-use algo_mm_execution::{
+use monte_execution::{
     CancelOrderIdentifier, ExecutionVenue, FillLiquidity, LiveOrder, OrderEvent, OrderStatus,
 };
-use algo_mm_post_trade::{AsyncPostTradeSink, PostTradeLogWriter, PostTradeSink};
-use algo_mm_signals::SignalRegistry;
-use algo_mm_strategy::{
+use monte_post_trade::{AsyncPostTradeSink, PostTradeLogWriter, PostTradeSink};
+use monte_signals::SignalRegistry;
+use monte_strategy::{
     OrderSizeRules, RuntimeBuildOptions, StrategyEngine, StrategyEngineBuildError,
     StrategyEngineOrderEventCycle, StrategyRunner, StrategyRunnerError,
     cancel_identifier_for_exchange,
 };
-use algo_mm_venues::kuru::{KuruExecutionLimits, KuruMarket};
+use monte_venues::kuru::{KuruExecutionLimits, KuruMarket};
 pub mod binance;
 pub mod bybit;
 pub mod coinbase;
@@ -125,7 +125,7 @@ fn kuru_market_data_order_fill_events(
 }
 
 /// The transaction a market data trade happened in, when the stream names it.
-fn trade_transaction_hash(update: &algo_mm_feed::OrderBookUpdate) -> Option<String> {
+fn trade_transaction_hash(update: &monte_feed::OrderBookUpdate) -> Option<String> {
     update
         .book_update
         .blockchain_attrs
@@ -137,8 +137,8 @@ fn trade_transaction_hash(update: &algo_mm_feed::OrderBookUpdate) -> Option<Stri
 /// unique within a market, and the fill id is the market's trade id, which a
 /// receipt names the same way.
 fn kuru2_market_data_order_fill(
-    update: &algo_mm_engine::MarketDataUpdate,
-    trade: &algo_mm_engine::Kuru2TradeOrderUpdate,
+    update: &monte_engine::MarketDataUpdate,
+    trade: &monte_engine::Kuru2TradeOrderUpdate,
     orders: &[&LiveOrder],
 ) -> Option<OrderEvent> {
     let fill = Kuru2PassiveFill::new(trade);
@@ -152,7 +152,7 @@ fn kuru2_market_data_order_fill(
 /// cancel and its market data arrived after the cancel's receipt. That fill
 /// still happened, so it applies to the canceled order.
 fn kuru2_fill_order<'a>(
-    update: &algo_mm_engine::MarketDataUpdate,
+    update: &monte_engine::MarketDataUpdate,
     venue_order_id: &VenueOrderId,
     orders: &[&'a LiveOrder],
 ) -> Option<&'a LiveOrder> {
@@ -173,7 +173,7 @@ pub struct Kuru2PassiveFill {
     pub venue_order_id: VenueOrderId,
     pub timestamp: u64,
     pub fill_id: String,
-    pub side: algo_mm_core::Side,
+    pub side: monte_core::Side,
     pub price: f64,
     pub quantity: f64,
     pub fee_quote: f64,
@@ -183,11 +183,11 @@ pub struct Kuru2PassiveFill {
 }
 
 impl Kuru2PassiveFill {
-    fn new(trade: &algo_mm_engine::Kuru2TradeOrderUpdate) -> Self {
+    fn new(trade: &monte_engine::Kuru2TradeOrderUpdate) -> Self {
         Self {
             venue_order_id: VenueOrderId::from(trade.order_id.to_string()),
             timestamp: trade.trade_update.timestamp,
-            fill_id: algo_mm_venues::kuru::v2::fill_id(trade.trade_id),
+            fill_id: monte_venues::kuru::v2::fill_id(trade.trade_id),
             side: trade.maker_side,
             price: trade.price,
             quantity: trade.filled_size,
@@ -573,15 +573,15 @@ fn ensure_kuru_venue(venue: &VenueConfig) -> Result<&KuruVenueConfig, RuntimeBui
 mod tests {
     use super::*;
 
-    use algo_mm_core::{Side, VenueOrderId};
-    use algo_mm_engine::{BookSnapshot, MarketDataUpdate};
-    use algo_mm_feed::{BlockchainAttrs, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
-    use algo_mm_post_trade::InMemoryPostTradeSink;
-    use algo_mm_venues::kuru::{
+    use monte_core::{Side, VenueOrderId};
+    use monte_engine::{BookSnapshot, MarketDataUpdate};
+    use monte_feed::{BlockchainAttrs, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+    use monte_post_trade::InMemoryPostTradeSink;
+    use monte_venues::kuru::{
         KuruCancelOrderRequest, KuruClientError, KuruIocOrderRequest, KuruLimitOrderRequest,
         KuruOrderEvent,
     };
-    use algo_mm_venues::kuru::{KuruExecutionClient, KuruExecutionVenue};
+    use monte_venues::kuru::{KuruExecutionClient, KuruExecutionVenue};
     use std::collections::VecDeque;
 
     #[derive(Clone, Debug, PartialEq)]
@@ -808,7 +808,7 @@ mod tests {
         let fill_leaving = |order_id: u64, trade_id: u64, remaining_size_raw: u128| {
             MarketDataUpdate::kuru2_trade_order(
                 "KURU2.MONUSDC",
-                algo_mm_engine::Kuru2TradeOrderUpdate {
+                monte_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
                         BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998)
                             .with_blockchain_attrs(
@@ -939,7 +939,7 @@ mod tests {
         // The trade was in the block before the cancel: 0.002 filled, 999.998 left.
         let trade = MarketDataUpdate::kuru2_trade_order(
             "KURU2.MONUSDC",
-            algo_mm_engine::Kuru2TradeOrderUpdate {
+            monte_engine::Kuru2TradeOrderUpdate {
                 order_book_update: OrderBookUpdate::new(
                     BookUpdate::new(4, Side::Buy, 99.0, 1000.0, 999.998).with_blockchain_attrs(
                         BlockchainAttrs::new(1_000, 4, 2).with_transaction_hash("0xtrade"),
@@ -1007,7 +1007,7 @@ mod tests {
         let fill = |order_id: u64, trade_id: u64, maker_account_id: u64, remaining: u128| {
             MarketDataUpdate::kuru2_trade_order(
                 "KURU2.MONUSDC",
-                algo_mm_engine::Kuru2TradeOrderUpdate {
+                monte_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
                         BookUpdate::new(5, Side::Buy, 99.0, 1.0, 0.0).with_blockchain_attrs(
                             BlockchainAttrs::new(1, 3, trade_id).with_transaction_hash("0xtrade"),

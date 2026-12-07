@@ -6,9 +6,9 @@ use crate::{
     PerplVenueConfig, PnlMarkSignalConfig, PnlMonitorParams, PostTradeConfig, PriceChangeMode,
     QuoterConfig, SamplerConfig, SignalConfig, StrategyConfig, VenueConfig,
 };
-use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
-use algo_mm_core::venue_capabilities::{ModifySupport, venue_capabilities};
-use algo_mm_core::{InstrumentId, SignalId, StrategyId};
+use monte_core::fees::{MAX_FEE_BPS, valid_fee_bps};
+use monte_core::venue_capabilities::{ModifySupport, venue_capabilities};
+use monte_core::{InstrumentId, SignalId, StrategyId};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -1410,7 +1410,7 @@ fn validate_okx_venue(venue: &OkxVenueConfig, errors: &mut Vec<ValidationError>)
     validate_required_string_option(venue.native_id.as_deref(), "venue.native_id", errors);
     if let (Some(instrument), Some(native_id)) = (venue.instrument.as_ref(), venue.native_id.as_deref()) {
         if let Some((_, symbol)) = instrument.as_str().split_once('.') {
-            let inst_perp = algo_mm_core::is_perp_symbol(symbol);
+            let inst_perp = monte_core::is_perp_symbol(symbol);
             let native_perp = native_id.ends_with("-SWAP");
             if inst_perp != native_perp {
                 errors.push(ValidationError::new(
@@ -1483,7 +1483,7 @@ fn validate_binance_venue(venue: &BinanceVenueConfig, errors: &mut Vec<Validatio
         .as_ref()
         .and_then(|id| id.as_str().strip_prefix("BINANCE."))
         .map(|sym| {
-            if algo_mm_core::is_perp_symbol(sym) {
+            if monte_core::is_perp_symbol(sym) {
                 BinanceCategoryConfig::Perp
             } else {
                 BinanceCategoryConfig::Spot
@@ -1971,14 +1971,14 @@ pub(crate) fn validate_post_trade(
     let Some(post_trade) = post_trade else {
         return;
     };
-    // Output paths moved to `algo_mm_bot --output-dir`. A config that still
+    // Output paths moved to `monte_bot --output-dir`. A config that still
     // names one is rejected rather than ignored, so nobody reads it as where
     // the files are.
     for key in ["jsonl_path", "actions_csv_path", "responses_csv_path"] {
         if post_trade.params.contains_key(key) {
             errors.push(ValidationError::new(
                 format!("post_trade.{key}"),
-                "was removed; algo_mm_bot writes every run's files to --output-dir, \
+                "was removed; monte_bot writes every run's files to --output-dir, \
                  by default /data/post_trade/<strategy name>",
             ));
         }

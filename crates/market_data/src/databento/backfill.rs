@@ -7,7 +7,7 @@ use super::events::{DatabentoEvent, DatabentoPayload};
 use super::mbo::{MboBookState, MboRecord, SNAPSHOT_INTERVAL_NS};
 use super::{dbn_book_schema, snapshot_writer_spec, writer_spec};
 use crate::rotating_writer::RotatingAvroWriter;
-use algo_mm_core::InstrumentId;
+use monte_core::InstrumentId;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::Schema as AvroSchema;
 use databento::dbn::{
@@ -114,7 +114,7 @@ impl BackfillApp {
             .ok_or_else(|| anyhow!("missing MBO snapshot schema"))?;
         let dataset_root = self.config.data_dir.join(&self.config.namespace_dir);
         let instrument = InstrumentId::from(
-            format!("{}.{}", algo_mm_venues::databento::VENUE, market.symbol).as_str(),
+            format!("{}.{}", monte_venues::databento::VENUE, market.symbol).as_str(),
         );
         let mut book = MboBookState::default();
         // Starting from the most recent 04:00 UTC overnight closed window (or

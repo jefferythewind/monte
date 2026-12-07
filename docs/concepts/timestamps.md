@@ -152,8 +152,8 @@ Beyond backfilled rows, two things stay on block time for on-chain venues:
 | Recorder stamping, archive and live | `crates/market_data/src/onchain/engine.rs` |
 | Replay restamping | `crates/market_data/src/replay/receive_time.rs` |
 | Live envelope parsing and restamping | `crates/market_data/src/live_consume.rs` |
-| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bin/algo_mm_bot.rs` and `crates/runtime/src/bin/algo_mm_bot/live.rs` |
-| Feed age | `update_feed_age` in `crates/runtime/src/bin/algo_mm_bot.rs` |
+| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bin/monte_bot.rs` and `crates/runtime/src/bin/monte_bot/live.rs` |
+| Feed age | `update_feed_age` in `crates/runtime/src/bin/monte_bot.rs` |
 | Per-venue field table, archive format | [Market data spec](../reference/market-data-spec/README.md) |
 
 [Replay vs Live](../architecture/overview.md#replay-vs-live) covers a separate question: how packets

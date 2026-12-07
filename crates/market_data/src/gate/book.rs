@@ -76,7 +76,7 @@ impl LocalBook {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::Side;
+    use monte_core::Side;
 
     #[test]
     fn reset_apply_and_sequence_checks() {

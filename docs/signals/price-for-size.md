@@ -49,7 +49,7 @@ instrument's aggregate order book.
 ## Python Usage
 
 ```python
-from algo_trading.signals import PriceForSize
+from monte.signals import PriceForSize
 
 pfs = PriceForSize(
     "COINBASE.MONUSD",

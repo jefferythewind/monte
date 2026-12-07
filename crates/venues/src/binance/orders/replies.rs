@@ -5,8 +5,8 @@ use super::{
     BinanceOrders, CancelState, EndKind, Ending, EventResult, InflightRequest, classify_reject,
 };
 use crate::worker::{Stamp, VenueEvent};
-use algo_mm_core::{InternalOrderId, Timestamp, VenueOrderId};
-use algo_mm_execution::{OrderEvent, RejectReason};
+use monte_core::{InternalOrderId, Timestamp, VenueOrderId};
+use monte_execution::{OrderEvent, RejectReason};
 use serde_json::Value;
 
 impl BinanceOrders {
@@ -469,7 +469,7 @@ impl BinanceOrders {
 
     /// A USD-M `order.modify` that Binance answered by ending the order: the
     /// parent is cancelled (once its fills are in) and the child never rests,
-    /// as [`algo_mm_execution::Replacement::canceled_without_child`] describes.
+    /// as [`monte_execution::Replacement::canceled_without_child`] describes.
     fn on_perp_modify_ended_order(
         &mut self,
         parent_id: &InternalOrderId,

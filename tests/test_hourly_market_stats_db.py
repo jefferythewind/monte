@@ -5,7 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_stats.hourly_market_stats_db import (
+from monte.market_stats.hourly_market_stats_db import (
     EXPECTED_COLUMNS,
     build_upsert_script,
     libpq_env_from_database_url,

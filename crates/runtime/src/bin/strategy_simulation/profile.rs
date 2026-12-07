@@ -1,9 +1,9 @@
 #[cfg(feature = "profiling")]
-use algo_mm_signals::TimedCounter;
+use monte_signals::TimedCounter;
 #[cfg(feature = "profiling")]
-use algo_mm_signals::write_profile_counter_line;
+use monte_signals::write_profile_counter_line;
 #[cfg(feature = "profiling")]
-pub(crate) use algo_mm_signals::{profile_start, record_profile_counter};
+pub(crate) use monte_signals::{profile_start, record_profile_counter};
 #[cfg(feature = "profiling")]
 use std::fmt::Write as _;
 

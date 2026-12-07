@@ -13,8 +13,8 @@ use crate::recorder_common::{
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::Side;
-use algo_mm_venues::lighter::{self, MarketDefinition, MarketKind};
+use monte_core::Side;
+use monte_venues::lighter::{self, MarketDefinition, MarketKind};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
@@ -525,7 +525,7 @@ impl Config {
 }
 
 /// One entry of the recorded instruments file: a Lighter market index, `91`.
-/// The instrument ID comes from the naming rule in `algo_mm_venues::lighter`,
+/// The instrument ID comes from the naming rule in `monte_venues::lighter`,
 /// never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

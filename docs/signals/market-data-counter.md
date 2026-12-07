@@ -28,7 +28,7 @@ one instrument.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Aggregate, MarketDataCounter
+from monte.signals import Aggregate, MarketDataCounter
 
 packet_count = MarketDataCounter("KURU2.MONUSDC", mode="packets")
 

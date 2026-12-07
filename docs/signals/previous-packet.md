@@ -26,7 +26,7 @@ previous packet.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Expression, Midpoint, PreviousPacket
+from monte.signals import Expression, Midpoint, PreviousPacket
 
 mid = Midpoint("KURU2.MONUSDC")
 prev_mid = PreviousPacket(mid)

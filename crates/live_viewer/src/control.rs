@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::state::{SharedState, ViewerStrategy};
-use algo_mm_core::strategy_subjects::default_control_subject;
-use algo_mm_market_data::live_consume::{NatsClient, PermissionsViolation};
+use monte_core::strategy_subjects::default_control_subject;
+use monte_market_data::live_consume::{NatsClient, PermissionsViolation};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value as JsonValue;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -55,7 +55,7 @@ fn request_control(nats_addr: &str, control_subject: &str, payload: &[u8]) -> Re
     );
     let mut client = NatsClient::connect(
         nats_addr,
-        "algo-mm-live-viewer-control",
+        "monte-live-viewer-control",
         std::slice::from_ref(&inbox),
     )?;
     client.publish_with_reply(control_subject, Some(&inbox), payload)?;

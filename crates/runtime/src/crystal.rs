@@ -6,8 +6,8 @@
 use crate::RuntimeBuildError;
 use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{CrystalVenueConfig, VenueConfig};
-use algo_mm_venues::crystal::{
+use monte_config::{CrystalVenueConfig, VenueConfig};
+use monte_venues::crystal::{
     CrystalExecutionVenue, CrystalLiveSettings, CrystalMarketParams, CrystalRpcConfig,
     DEFAULT_ROUTER, spawn_crystal_live_venue,
 };
@@ -96,20 +96,20 @@ fn check_tick_size(params: &CrystalMarketParams, tick_size: f64) -> Result<(), R
         })
 }
 
-fn venue_error(error: algo_mm_execution::ExecutionError) -> RuntimeBuildError {
+fn venue_error(error: monte_execution::ExecutionError) -> RuntimeBuildError {
     RuntimeBuildError::Venue(format!("Crystal: {error}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
 
     fn mon_usdc() -> CrystalMarketParams {
         // Mainnet MON/USDC as getMarket reports it.
         CrystalMarketParams {
             instrument: InstrumentId::from("CRYSTAL.MONUSDC"),
-            market_address: algo_mm_venues::crystal::MON_USDC_MARKET.to_owned(),
+            market_address: monte_venues::crystal::MON_USDC_MARKET.to_owned(),
             base_decimals: 18,
             quote_decimals: 6,
             scale_factor: 1_000_000_000_000_000_000_000,

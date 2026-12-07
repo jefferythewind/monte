@@ -29,7 +29,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-    image: algo-trading-sandbox:local
+    image: monte-sandbox:local
     command: ["coinbase_recorder"]
     depends_on:
       - nats
@@ -45,7 +45,7 @@ services:
     restart: unless-stopped
 
   lighter-recorder:
-    image: algo-trading-sandbox:local
+    image: monte-sandbox:local
     command: ["lighter_recorder"]
     depends_on:
       - nats
@@ -62,7 +62,7 @@ services:
     restart: unless-stopped
 
   kraken-recorder:
-    image: algo-trading-sandbox:local
+    image: monte-sandbox:local
     command: ["kraken_recorder"]
     depends_on:
       - nats
@@ -79,7 +79,7 @@ services:
     restart: unless-stopped
 
   hyperliquid-recorder:
-    image: algo-trading-sandbox:local
+    image: monte-sandbox:local
     command: ["hyperliquid_recorder"]
     depends_on:
       - nats
@@ -96,7 +96,7 @@ services:
     restart: unless-stopped
 
   kuru2-recorder:
-    image: algo-trading-sandbox:local
+    image: monte-sandbox:local
     command: ["kuru2_recorder"]
     depends_on:
       - nats
@@ -117,7 +117,7 @@ services:
     restart: unless-stopped
 
   live-viewer:
-    image: algo-trading-sandbox:local
+    image: monte-sandbox:local
     command: ["live_viewer"]
     depends_on:
       - nats

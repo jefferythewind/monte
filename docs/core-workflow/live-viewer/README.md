@@ -64,7 +64,7 @@ live stream itself (transport, subjects, envelope):
 ## Run Locally
 
 ```sh
-cargo run -p algo-mm-live-viewer --bin live_viewer -- \
+cargo run -p monte-live-viewer --bin live_viewer -- \
   --nats-url nats://127.0.0.1:4222 \
   --subject 'md.*.*.*' \
   --bind 127.0.0.1:8787
@@ -75,12 +75,12 @@ Then open `http://127.0.0.1:8787/`.
 ## Run On A Host
 
 - Managed host: set `viewer_service.enabled` in the deployment config and
-  install the generated `algo-mm-live-viewer.service`. See
+  install the generated `monte-live-viewer.service`. See
   [Deployment](../../operations/deployment.md#liveviewer).
 - Manual run on the same host as NATS and the recorders:
 
   ```sh
-  cargo run -p algo-mm-live-viewer --bin live_viewer -- \
+  cargo run -p monte-live-viewer --bin live_viewer -- \
     --nats-url nats://127.0.0.1:4222 \
     --subject 'md.*.*.*' \
     --bind 0.0.0.0:8787

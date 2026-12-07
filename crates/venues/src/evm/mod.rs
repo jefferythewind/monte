@@ -19,7 +19,7 @@ pub(crate) mod signer;
 pub(crate) mod sync_send;
 pub mod transport;
 
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 
 /// An EVM encoding, signing, or RPC failure, converted into each venue's own
 /// error type at the boundary.

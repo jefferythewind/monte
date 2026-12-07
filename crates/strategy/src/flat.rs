@@ -2,8 +2,8 @@
 //! moves it to `Stopped`.
 
 use crate::StrategyRuntime;
-use algo_mm_actors::{OrderSizeRules, StrategyMode};
-use algo_mm_core::InstrumentId;
+use monte_actors::{OrderSizeRules, StrategyMode};
+use monte_core::InstrumentId;
 use std::collections::BTreeMap;
 
 impl StrategyRuntime {

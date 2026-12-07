@@ -119,7 +119,7 @@
 ## Recording and Development
 
 - **Binary:** `upbit_recorder` (`crates/market_data/src/upbit.rs`), run as
-  `algo-mm-recorder-upbit`, generated from the production services config.
+  `monte-recorder-upbit`, generated from the production services config.
   Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **Subscriptions:** `orderbook` (`{code}.30`) and `trade`

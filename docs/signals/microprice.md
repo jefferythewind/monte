@@ -54,7 +54,7 @@ across live monitoring, simulation analysis, and research scripts. See
 ## Python Usage
 
 ```python
-from algo_trading.signals import Microprice
+from monte.signals import Microprice
 
 mark = Microprice("KURU2.MONUSDC", exclude_own_orders=True)
 ```

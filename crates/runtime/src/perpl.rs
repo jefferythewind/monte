@@ -9,15 +9,15 @@
 use crate::RuntimeBuildError;
 use crate::onchain::{self, OnchainSecrets};
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{PerplNetworkConfig, PerplVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::evm::fees::{self, FeeCaps};
-use algo_mm_venues::perpl::forward::{self, PerplApiConfig};
-use algo_mm_venues::perpl::{
+use monte_config::{PerplNetworkConfig, PerplVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::evm::fees::{self, FeeCaps};
+use monte_venues::perpl::forward::{self, PerplApiConfig};
+use monte_venues::perpl::{
     DEFAULT_EXCHANGE, PerplExecutionVenue, PerplLiveSettings, PerplMarketParams,
     PerplMinimumAmounts, PerplRpcConfig, spawn_perpl_live_venue,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 pub fn perpl_venue_config(venue: &VenueConfig) -> Result<&PerplVenueConfig, RuntimeBuildError> {
@@ -53,7 +53,7 @@ pub fn build_perpl_live_venue(
             .leverage
             .ok_or(RuntimeBuildError::MissingField("venue.leverage"))?,
     )?;
-    let perp_id = algo_mm_market_data::perpl::market_id(instrument.as_str()).ok_or_else(|| {
+    let perp_id = monte_market_data::perpl::market_id(instrument.as_str()).ok_or_else(|| {
         RuntimeBuildError::InvalidField {
             field: "venue.instrument",
             message: format!("{instrument} is not in Perpl's market list"),
@@ -109,7 +109,7 @@ pub fn build_perpl_live_venue(
 /// environment. Claims the account's wallet, so no other strategy trades it.
 fn build_forwarded(
     venue: &PerplVenueConfig,
-    instrument: algo_mm_core::InstrumentId,
+    instrument: monte_core::InstrumentId,
     tick_size: f64,
     leverage_hdths: u128,
     perp_id: u64,
@@ -220,14 +220,14 @@ fn check_tick_size(params: &PerplMarketParams, tick_size: f64) -> Result<(), Run
         })
 }
 
-fn venue_error(error: algo_mm_execution::ExecutionError) -> RuntimeBuildError {
+fn venue_error(error: monte_execution::ExecutionError) -> RuntimeBuildError {
     RuntimeBuildError::Venue(format!("Perpl: {error}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
 
     fn mon() -> PerplMarketParams {
         // Mainnet MON as getPerpetualInfo reports it.

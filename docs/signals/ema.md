@@ -33,7 +33,7 @@ ema   = alpha * input + (1.0 - alpha) * previous
 ## Python Usage
 
 ```python
-from algo_trading.signals import Constant, EMA, Midpoint, TimeClock
+from monte.signals import Constant, EMA, Midpoint, TimeClock
 
 mid_ema = EMA(
     input=Midpoint("COINBASE.MONUSD"),

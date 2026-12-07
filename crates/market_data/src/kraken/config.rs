@@ -7,7 +7,7 @@ use crate::recorder_common::{
     AvroCodecChoice, env_var_any, market_data_root_env, parse_segment_duration_env, rest_client,
     run_seconds_env,
 };
-use algo_mm_venues::kraken::{self, MarketDefinition};
+use monte_venues::kraken::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{env, path::PathBuf};
@@ -75,7 +75,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: a Kraken websocket v2 pair,
 /// `BTC/USD`. The instrument ID and the precisions come from the venue and
-/// the naming rule in `algo_mm_venues::kraken`, never from the host.
+/// the naming rule in `monte_venues::kraken`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedPair {
@@ -140,7 +140,7 @@ fn market_dir(pair: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_venues::kraken::AssetPair;
+    use monte_venues::kraken::AssetPair;
     use std::collections::BTreeMap;
 
     /// Each pair recorded before definitions, resolved as `AssetPairs` lists it,

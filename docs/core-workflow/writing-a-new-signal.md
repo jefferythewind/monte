@@ -10,7 +10,7 @@ with a signal sampling test.
 | --- | --- |
 | 1. Implement the `Signal` trait | `crates/signals/src/` |
 | 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/registry.rs` |
-| 3. Add the Python wrapper (deterministic ID) | `src/algo_trading/signals/` |
+| 3. Add the Python wrapper (deterministic ID) | `src/monte/signals/` |
 | 4. Document parameters & behavior | `docs/signals/<name>.md` and [Signal Library](../signals/README.md) |
 | 5. Add Rust unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
 
@@ -65,7 +65,7 @@ archive is needed. Tests replay checked-in data under
   library.
 
 ```sh
-cargo test -p algo-mm-signals          # Rust unit tests while iterating
+cargo test -p monte-signals          # Rust unit tests while iterating
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
 ```
 
@@ -157,9 +157,9 @@ For a parameter holding a list of Signal IDs, as in `LinearCombination`, use
 
 ## Python Wrapper
 
-Add a `Signal` subclass in the domain module under `src/algo_trading/signals/`
+Add a `Signal` subclass in the domain module under `src/monte/signals/`
 (`book.py`, `trade.py`, `market_update.py`, or `component.py` for building
-blocks), and export it from `src/algo_trading/signals/__init__.py`:
+blocks), and export it from `src/monte/signals/__init__.py`:
 
 ```python
 @dataclass(frozen=True)

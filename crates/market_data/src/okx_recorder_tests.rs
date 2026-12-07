@@ -197,7 +197,7 @@ fn a_recorded_market_replays_by_its_name_in_base_units() {
                     crate::replay::HistoricalMarketDataReader::new(Some(market_data)).unwrap();
                 let packets = reader
                     .load_packets(
-                        &algo_mm_core::InstrumentId::from(instrument),
+                        &monte_core::InstrumentId::from(instrument),
                         before_ns as u64,
                         after_ns as u64,
                     )

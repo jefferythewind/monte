@@ -31,7 +31,7 @@ zero-indexed aggregate order book level for one instrument.
 ## Python Usage
 
 ```python
-from algo_trading.signals import BookField
+from monte.signals import BookField
 
 best_bid = BookField("KURU2.MONUSDC", side="bid", field="price", level=0)
 best_ask_qty = BookField("KURU2.MONUSDC", side="ask", field="quantity", level=0)

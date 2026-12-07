@@ -2,7 +2,7 @@
 //! reports it: `published_ts_ns - received_ts_ns` of every envelope, over a
 //! synthetic BTC-USD `level2` and `market_trades` stream, one message per
 //! millisecond. Run with
-//! `cargo test -p algo-mm-market-data --release coinbase_recorder_latency -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release coinbase_recorder_latency -- --ignored --nocapture`.
 use super::tests::with_recorder_env;
 use super::*;
 use crate::latency_bench::{

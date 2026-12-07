@@ -7,8 +7,8 @@
 //! decided once, when the feed is built, rather than parsed from the ID again.
 
 use crate::market_data::SourceExchange;
-use algo_mm_core::InstrumentId;
-use algo_mm_feed::Feed;
+use monte_core::InstrumentId;
+use monte_feed::Feed;
 
 /// Where a feed sits in its Engine. Assigned when the feed is built and never
 /// changed: a feed built later goes after every existing one, so an index a

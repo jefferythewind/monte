@@ -2,7 +2,7 @@
 //!
 //! Each on-chain venue lists its markets in the recorded instruments file by
 //! native ID (a market address or market ID) and resolves each one with its
-//! resolver in `algo_mm_venues`, which reads contract views through
+//! resolver in `monte_venues`, which reads contract views through
 //! [`RpcViews`]. See `docs/architecture/market-definitions.md`.
 //!
 //! Following the chain, the views are read at the latest block. A bounded
@@ -13,8 +13,8 @@
 //! then either is refused.
 
 use crate::evm_rpc::EvmRpcClient;
-use algo_mm_venues::evm::hex::hex_data;
-use algo_mm_venues::evm::market_definition::ViewCall;
+use monte_venues::evm::hex::hex_data;
+use monte_venues::evm::market_definition::ViewCall;
 use anyhow::{Context, Result, anyhow, ensure};
 use serde_json::{Value as JsonValue, json};
 use std::future::Future;
@@ -128,7 +128,7 @@ pub(crate) fn listed_chain(venue: &str, listed: &[u64]) -> Result<u64> {
 /// [`ensure_rpc_chain`] checks.
 pub(crate) fn chain_rpc(chain_id: u64, timeout_secs: u64) -> Result<EvmRpcClient> {
     let (http, ws, default_http, default_ws) = match chain_id {
-        algo_mm_venues::clmm::MONAD_CHAIN_ID => (
+        monte_venues::clmm::MONAD_CHAIN_ID => (
             "RPC_URL",
             "RPC_WEBSOCKET_URL",
             "https://rpc.monad.xyz",
@@ -137,7 +137,7 @@ pub(crate) fn chain_rpc(chain_id: u64, timeout_secs: u64) -> Result<EvmRpcClient
         other => anyhow::bail!(
             "no RPC is configured for chain {other}: only Monad ({}), read from RPC_URL, is \
              supported",
-            algo_mm_venues::clmm::MONAD_CHAIN_ID
+            monte_venues::clmm::MONAD_CHAIN_ID
         ),
     };
     let read = |name: &str, default: &str| {

@@ -71,7 +71,7 @@ Fair value is the Strategy's estimate of the base/quote exchange rate:
 - Python builds the same Signal graph the Strategy config uses:
 
 ```python
-from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
+from monte.signals import LinearCombination, Midpoint, PriceForSize
 
 coinbase_depth = PriceForSize(
     instrument="COINBASE.MONUSD",

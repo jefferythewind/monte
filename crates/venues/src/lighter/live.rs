@@ -50,8 +50,8 @@ use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
-use algo_mm_core::InstrumentId;
-use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason};
+use monte_core::InstrumentId;
+use monte_execution::{ExecutionError, OrderEvent, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 pub(crate) use rest::Rest;
 use serde_json::{Value, json};
@@ -85,14 +85,14 @@ const SHUTDOWN_SEND_GRACE: Duration = Duration::from_secs(5);
 type SendTaskOutput = (
     OutgoingBatch,
     Result<SendReply, String>,
-    Option<algo_mm_core::Timestamp>,
+    Option<monte_core::Timestamp>,
 );
 
 /// An in-flight REST batch send. Aborts its background task automatically if
 /// dropped on any exit path.
 struct InFlightSend {
-    requests: Vec<algo_mm_core::InternalOrderId>,
-    started: algo_mm_core::Timestamp,
+    requests: Vec<monte_core::InternalOrderId>,
+    started: monte_core::Timestamp,
     handle: tokio::task::JoinHandle<SendTaskOutput>,
 }
 
@@ -562,9 +562,9 @@ impl Session {
     fn finish_send(
         &mut self,
         batch: &OutgoingBatch,
-        started: algo_mm_core::Timestamp,
+        started: monte_core::Timestamp,
         reply: Result<super::orders::SendReply, String>,
-        done: Option<algo_mm_core::Timestamp>,
+        done: Option<monte_core::Timestamp>,
     ) -> Result<(), SessionEnd> {
         self.untimed
             .sent(&self.output, &batch.requests, started, done);

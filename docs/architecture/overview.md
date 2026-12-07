@@ -70,9 +70,9 @@ models. The JSON is the contract between them; see
 | Backfill | Historical API or chain logs | Segments for replay |
 | `signal_sampling` | Segments and a signal sampling spec | Sample table (`samples.csv`) or a Signal Viewer trace |
 | `strategy_simulation` | Segments, strategy JSON, and simulation JSON | Summary JSON (printed, and written to `summary_json` when its output names one), plus whichever of the actions, responses, fills, and states CSVs it asks for |
-| `algo_mm_bot` | Live stream, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
+| `monte_bot` | Live stream, runtime JSON, and strategy JSON | Order requests, post-trade records, and strategy status |
 | `live_viewer` | Live market data and strategy status from NATS | Browser order books and strategy controls |
-| Spool ingest (`algo-mm-spool-ingest`) | Segment spool | Segment index (Postgres) |
+| Spool ingest (`monte-spool-ingest`) | Segment spool | Segment index (Postgres) |
 | Upload job | Local segments and catalog state | Object-store segments |
 | Data Dashboard | Segment index and hourly market stats tables | Coverage and statistics pages |
 
@@ -212,7 +212,7 @@ replay. Only the packet source, the clock, and the execution venue differ.
 Which clock each venue's timestamps come from:
 [Timestamps](../concepts/timestamps.md).
 
-| | Replay (signal sampling, simulation) | Live (`algo_mm_bot`) |
+| | Replay (signal sampling, simulation) | Live (`monte_bot`) |
 | --- | --- | --- |
 | Entry point | `VenueEventLoop::run_replay` over packets from `HistoricalReplayRun` | `VenueEventLoop::process_live_packet`, one packet per call |
 | Packet time | Packet timestamp from the segment | The time this process received the packet; it stands in for the packet timestamp everywhere the strategy reads time (`now_ns`, strategy cycles). The first packet starts the clocks |
@@ -233,7 +233,7 @@ Which clock each venue's timestamps come from:
   stamped from the market data that causes them. See
   [Execution and Simulator Semantics](../concepts/execution-and-simulator-semantics.md).
 - **Live subjects** are `md.<exchange>.<instrument>.<channel>`, with channel
-  `default`. `algo_mm_bot` derives them from the strategy's instruments
+  `default`. `monte_bot` derives them from the strategy's instruments
   unless subjects are given.
 - **The live stream is best-effort.** A missing or slow NATS server does not
   stop recording, and a published record may never reach storage. Never
@@ -278,10 +278,10 @@ Each Rust crate's responsibility and the dependency rules between them are in
 
 | If you want to… | Start here |
 | --- | --- |
-| Add or modify a **Signal** | `crates/signals/` (Rust impl + registries), `src/algo_trading/signals/` (Python wrapper), `tests/test_*signal_sampling*.py` ([Write a New Signal](../core-workflow/writing-a-new-signal.md)) |
-| Change **Actor** (`Quoter`/`Aggressor`) or **Strategy** logic | `crates/strategy/` + `crates/core/`, `src/algo_trading/strategy/`, `tests/test_strategy_simulation.py` |
+| Add or modify a **Signal** | `crates/signals/` (Rust impl + registries), `src/monte/signals/` (Python wrapper), `tests/test_*signal_sampling*.py` ([Write a New Signal](../core-workflow/writing-a-new-signal.md)) |
+| Change **Actor** (`Quoter`/`Aggressor`) or **Strategy** logic | `crates/strategy/` + `crates/core/`, `src/monte/strategy/`, `tests/test_strategy_simulation.py` |
 | Change **Exchange Simulator** fill or latency behavior | `crates/simulator/`, `docs/concepts/simulator-fill-model/README.md` |
-| Add a **Market Data Venue / Recorder** | `crates/market_data/` + `crates/market_data_recorder/` + `crates/venues/`, `src/algo_trading/market_data/catalog.py` ([New Market Data Sources](../checklists/new-market-data-source.md)) |
+| Add a **Market Data Venue / Recorder** | `crates/market_data/` + `crates/market_data_recorder/` + `crates/venues/`, `src/monte/market_data/catalog.py` ([New Market Data Sources](../checklists/new-market-data-source.md)) |
 | Add a **Live Order-Entry Venue** | `crates/venues/` + `crates/core/src/venue_capabilities.rs` + `crates/runtime/` ([New Trading Venues](../checklists/new-trading-venue.md)) |
-| Change **Deployment** scripts or systemd generation | `scripts/deployment/`, `src/algo_trading/deployment/` |
+| Change **Deployment** scripts or systemd generation | `scripts/deployment/`, `src/monte/deployment/` |
 | Change **LiveViewer** or **Docs site** | `apps/live-viewer/`, `apps/docs/` |

@@ -279,7 +279,7 @@ fn write_integer(out: &mut Vec<u8>, value: u64) {
 mod tests {
     use super::super::*;
     use super::*;
-    use algo_mm_feed::{BookUpdate, MultiLevelBookUpdate};
+    use monte_feed::{BookUpdate, MultiLevelBookUpdate};
     use rand::{Rng, SeedableRng, rngs::StdRng};
 
     /// The encoder this module replaced, kept verbatim as the reference.

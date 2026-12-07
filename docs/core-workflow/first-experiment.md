@@ -54,7 +54,7 @@ skew_edge_6bps                -1.05      10       36,035    -10,897
 skew_edge_8bps                -0.67       8       16,035    -10,897
 ```
 
-> **Tip:** Prefix with `ALGO_MM_CARGO_PROFILE=release` when running larger
+> **Tip:** Prefix with `MONTE_CARGO_PROFILE=release` when running larger
 > datasets (5–7× faster, identical output).
 
 ### What the numbers teach you
@@ -77,7 +77,7 @@ skew_edge_8bps                -0.67       8       16,035    -10,897
 ## 2. How the valuations are built
 
 ```python
-from algo_trading.signals import (
+from monte.signals import (
     BookField,
     Cond,
     Expression,
@@ -129,7 +129,7 @@ analysis) and see which files answer which debugging questions, see
 ## 4. Ideas to try next
 
 - **Remove the basis offset properly:** try `AutoRatioRelativePriceFitSignal`
-  from `algo_trading.fit_signals` or fit weights on the first 15 minutes using
+  from `monte.fit_signals` or fit weights on the first 15 minutes using
   `examples/build_strategy.ipynb` and [Fitting A Model](fitting-a-model.md).
 - **Add an `Aggressor`:** pair an [Aggressor](../concepts/actors/aggressor.md)
   with `Quoter` inside `Strategy(actors=[...])` so the strategy takes liquidity

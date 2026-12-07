@@ -180,7 +180,7 @@ fn fixture_parses_without_losing_live_trade_multiplicity() {
 #[test]
 fn archive_rotation_has_book_checkpoint_and_replay_matches() {
     use crate::replay::hellotrade::HelloTradeHistoricalSource;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
     let root = env::temp_dir().join(format!(
         "hellotrade-test-{}-{}",
         std::process::id(),
@@ -286,7 +286,7 @@ fn typed_avro_round_trips_every_payload_without_json_fields() {
 #[test]
 fn replay_cancellations_respect_interval_and_preserve_book_seed() {
     use crate::replay::hellotrade::HelloTradeHistoricalSource;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
     let root = env::temp_dir().join(format!(
         "hellotrade-cancellations-{}-{}",
         std::process::id(),
@@ -346,7 +346,7 @@ fn replay_cancellations_respect_interval_and_preserve_book_seed() {
 #[test]
 fn live_stream_subject_matches_the_strategy_subscription() {
     use crate::live_consume::market_data_subject_for_instrument;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
     let root = env::temp_dir().join(format!(
         "hellotrade-subject-test-{}-{}",
         std::process::id(),
@@ -493,7 +493,7 @@ fn the_recorded_instruments_file_lists_symbols_once() {
 #[test]
 fn a_replay_inside_a_segment_seeds_from_its_opening_checkpoint() {
     use crate::replay::hellotrade::HelloTradeHistoricalSource;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
     let root = env::temp_dir().join(format!(
         "hellotrade-checkpoint-{}-{}",
         std::process::id(),

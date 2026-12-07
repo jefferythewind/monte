@@ -11,7 +11,7 @@ use crate::live_session::{
     reject_command_during_recovery, retry_until,
 };
 use crate::worker::{Stamp, WorkerCommand, WorkerOutput, now_timestamp_ns};
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 use futures_util::StreamExt;
 use serde_json::Value;
 use std::collections::HashMap;

@@ -15,7 +15,7 @@ use crate::clmm::venue::{ClmmPool, ClmmProtocol};
 use crate::clmm::{ClmmMarket, EventContext, PoolChange};
 use crate::evm_rpc::{EvmRpcClient, RpcLog};
 use crate::onchain::resolve::{ResolveAt, listed_once};
-use algo_mm_venues::univ3::definition::{self, MarketDefinition};
+use monte_venues::univ3::definition::{self, MarketDefinition};
 use anyhow::{Result, anyhow};
 use apache_avro::Schema;
 use serde::Deserialize;
@@ -25,7 +25,7 @@ pub(crate) struct Univ3;
 
 /// One entry of the recorded instruments file: a chain and a pool address on
 /// it. The instrument ID comes from the naming rule in
-/// `algo_mm_venues::univ3::definition`, never from the host.
+/// `monte_venues::univ3::definition`, never from the host.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RecordedPool {
@@ -82,7 +82,7 @@ impl ClmmProtocol for Univ3 {
         chain_id: u64,
         entries: Vec<RecordedPool>,
     ) -> Result<Vec<MarketDefinition>> {
-        let factory = algo_mm_venues::univ3::factory(chain_id).map_err(|error| anyhow!(error))?;
+        let factory = monte_venues::univ3::factory(chain_id).map_err(|error| anyhow!(error))?;
         let addresses = listed_once(
             "UNIV3 pool address",
             entries

@@ -1,20 +1,20 @@
 use crate::feeds::{FeedIndex, Feeds};
 use crate::market_data::*;
-use algo_mm_config::{FeedConfig, FeedSettings, SignalConfig};
-use algo_mm_core::{BookEvent, InstrumentId, SignalId, Timestamp};
-use algo_mm_feed::{
+use monte_config::{FeedConfig, FeedSettings, SignalConfig};
+use monte_core::{BookEvent, InstrumentId, SignalId, Timestamp};
+use monte_feed::{
     BookUpdate, CrossingEvidence, DEFAULT_MAX_BOOK_DEPTH_BPS, Feed, FeedBookUpdate,
     FeedMultiLevelBookUpdate, FeedTradeUpdate, MultiLevelBookUpdate, OrderBookUpdate,
     StaleOrderRemoval, TradeUpdate,
 };
-use algo_mm_signals::{
+use monte_signals::{
     BuildError as SignalGraphBuildError, OwnRestingOrders, SignalGraph, SignalNotification,
     SignalRegistry, SignalSnapshot,
 };
 #[cfg(feature = "profiling")]
-use algo_mm_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
+use monte_signals::{SignalEventPhaseProfile, SignalGraphProfile, TimedCounter};
 #[cfg(feature = "profiling")]
-use algo_mm_signals::{
+use monte_signals::{
     format_profile_duration as format_duration, format_profile_ns as format_ns,
     write_indented_profile_counter_line, write_profile_counter_line as write_counter_line,
 };
@@ -1373,14 +1373,14 @@ impl MarketDataEngine {
     pub fn book_quantity_at(
         &self,
         instrument: &InstrumentId,
-        side: algo_mm_core::Side,
+        side: monte_core::Side,
         price: f64,
     ) -> f64 {
         self.feeds
             .get(instrument)
             .map(|feed| match side {
-                algo_mm_core::Side::Buy => feed.buy_book().quantity_at(price),
-                algo_mm_core::Side::Sell => feed.sell_book().quantity_at(price),
+                monte_core::Side::Buy => feed.buy_book().quantity_at(price),
+                monte_core::Side::Sell => feed.sell_book().quantity_at(price),
             })
             .unwrap_or(0.0)
     }
@@ -1545,7 +1545,7 @@ fn remove_stale_orders(
 #[cfg(test)]
 mod depth_cap_tests {
     use super::*;
-    use algo_mm_config::FeedConfig;
+    use monte_config::FeedConfig;
     use serde_json::json;
 
     fn engine(instrument: &str, settings: Option<f64>) -> MarketDataEngine {
@@ -1609,8 +1609,8 @@ mod depth_cap_tests {
 mod aggregate_books_for_tests {
     use super::*;
     use crate::BookSnapshot;
-    use algo_mm_config::FeedConfig;
-    use algo_mm_feed::FeedBookLevel;
+    use monte_config::FeedConfig;
+    use monte_feed::FeedBookLevel;
     use serde_json::json;
 
     fn engine(instruments: &[&str]) -> MarketDataEngine {
@@ -1670,7 +1670,7 @@ mod aggregate_books_for_tests {
 #[cfg(test)]
 mod now_ns_tests {
     use super::*;
-    use algo_mm_core::Side;
+    use monte_core::Side;
     use serde_json::json;
 
     fn engine() -> MarketDataEngine {
@@ -1688,7 +1688,7 @@ mod now_ns_tests {
 
     fn now_signal(engine: &MarketDataEngine) -> Option<i128> {
         match engine.signal_snapshot(&SignalId::from("Now"))?.value {
-            algo_mm_signals::SignalValue::Integer(value) => Some(value),
+            monte_signals::SignalValue::Integer(value) => Some(value),
             _ => None,
         }
     }
@@ -1819,7 +1819,7 @@ mod now_ns_tests {
             engine
                 .signal_snapshot(&SignalId::from("TimeClock:100ms"))
                 .map(|snapshot| snapshot.value),
-            Some(algo_mm_signals::SignalValue::Number(1.0))
+            Some(monte_signals::SignalValue::Number(1.0))
         );
         assert_eq!(engine.now_ns(), 1_130_000_123);
         assert_eq!(now_signal(&engine), Some(1_130_000_123));
@@ -1830,7 +1830,7 @@ mod now_ns_tests {
 #[cfg(test)]
 mod feed_index_tests {
     use super::*;
-    use algo_mm_feed::FeedBookLevel;
+    use monte_feed::FeedBookLevel;
     use serde_json::json;
 
     const COINBASE: &str = "COINBASE.ETHUSD";
@@ -1935,7 +1935,7 @@ mod feed_index_tests {
 #[cfg(test)]
 mod packet_signal_notifications_tests {
     use super::*;
-    use algo_mm_core::Side;
+    use monte_core::Side;
     use serde_json::json;
 
     const BYBIT: &str = "BYBIT.ETHUSDT";

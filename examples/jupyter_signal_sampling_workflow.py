@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from algo_trading.signal_sampling import BookSampler, SignalSamplingSpec, TimeLookahead
-from algo_trading.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
-from algo_trading.signals import Midpoint
+from monte.signal_sampling import BookSampler, SignalSamplingSpec, TimeLookahead
+from monte.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
+from monte.signals import Midpoint
 
 
 client = HistoricalResearchClient(
     # Which colo's recordings to replay; its trees are /data/market_data/fal
-    # and /data/algo-mm-catalog/fal unless given.
+    # and /data/monte-catalog/fal unless given.
     HistoricalResearchConfig(
         colo="fal",
         remote="hetzner:your-bucket-name",

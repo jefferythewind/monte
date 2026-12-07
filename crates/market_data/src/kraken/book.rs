@@ -12,7 +12,7 @@
 //! as Kraken's guide specifies, rather than a value formatted back.
 
 use crate::level_events::{Level, LevelChange};
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
 

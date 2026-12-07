@@ -13,7 +13,7 @@ use crate::{
     binance, bybit, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kuru, kuru2, lighter,
     okx, perpl,
 };
-use algo_mm_execution::FeeBps;
+use monte_execution::FeeBps;
 
 const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
     Some(FeeBps { maker, taker })
@@ -23,9 +23,9 @@ const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
 /// to: a venue that is not a trading venue (Databento), or one this does not
 /// know.
 pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
-    let instrument = algo_mm_core::canonical_id(instrument);
+    let instrument = monte_core::canonical_id(instrument);
     let (venue, symbol) = instrument.split_once('.')?;
-    let perp = algo_mm_core::is_perp_symbol(symbol);
+    let perp = monte_core::is_perp_symbol(symbol);
     match venue {
         // binance.com/en/fee/schedule (VIP 0) and the USDⓈ-M FAQ, 2026-11.
         binance::VENUE if perp => bps(2.0, 5.0),

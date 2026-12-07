@@ -53,7 +53,7 @@ supporting arithmetic, comparisons, standard math functions, and lazy
 ## Python Usage
 
 ```python
-from algo_trading.signals import BookField, Expression
+from monte.signals import BookField, Expression
 
 bid = BookField("KURU2.MONUSDC", side="bid", field="price")
 ask = BookField("KURU2.MONUSDC", side="ask", field="price")

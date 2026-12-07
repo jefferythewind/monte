@@ -1,19 +1,19 @@
 [package]
-name = "algo-mm-post-trade"
+name = "monte-post-trade"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_post_trade"
+name = "monte_post_trade"
 path = "src/lib.rs"
 
 [dependencies]
-algo-mm-actors.workspace = true
-algo-mm-core.workspace = true
-algo-mm-execution.workspace = true
-algo-mm-signals.workspace = true
+monte-actors.workspace = true
+monte-core.workspace = true
+monte-execution.workspace = true
+monte-signals.workspace = true
 ryu.workspace = true
 serde.workspace = true
 serde_json.workspace = true

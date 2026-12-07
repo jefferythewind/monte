@@ -242,7 +242,7 @@ async fn finalized_after_takes_every_notification_already_waiting() {
 }
 
 /// Live check against `RPC_URL` and `RPC_WEBSOCKET_URL`:
-/// `cargo test -p algo-mm-market-data live_tracker -- --ignored`.
+/// `cargo test -p monte-market-data live_tracker -- --ignored`.
 #[tokio::test]
 #[ignore]
 async fn live_tracker_follows_finalized_blocks() {

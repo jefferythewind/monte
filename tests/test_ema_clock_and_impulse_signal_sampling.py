@@ -18,10 +18,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
-from algo_trading.signals import (
+from monte.signals import (
     BollingerBand, BookField, Cond, Constant, EMA, Expression, Invalid,
     Microprice, TradeAttrImpulse, VolumeClockedEMA, WeightedEMA,
 )

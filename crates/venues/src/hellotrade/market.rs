@@ -348,7 +348,7 @@ mod tests {
     }
 
     /// The live channel still names every recorded market as before. Run
-    /// with `cargo test -p algo-mm-venues -- --ignored live_api`.
+    /// with `cargo test -p monte-venues -- --ignored live_api`.
     #[tokio::test]
     #[ignore = "calls the live HelloTrade market-data websocket"]
     async fn live_api_names_recorded_markets_as_before() {

@@ -31,7 +31,7 @@ selected attribute for each trade on an instrument.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Hold, TradeAttrImpulse
+from monte.signals import Hold, TradeAttrImpulse
 
 trade_price = TradeAttrImpulse("COINBASE.MONUSD", attr="price")
 trade_qty = TradeAttrImpulse("COINBASE.MONUSD", attr="quantity")

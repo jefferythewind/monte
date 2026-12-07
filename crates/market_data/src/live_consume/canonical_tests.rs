@@ -267,7 +267,7 @@ fn numbers_read_by_hand_are_serdes_to_the_bit() {
 }
 
 /// Every envelope of a recorded live stream, one JSON envelope a line, named
-/// by `CAPTURE`. Run with `CAPTURE=<file> cargo test -p algo-mm-market-data
+/// by `CAPTURE`. Run with `CAPTURE=<file> cargo test -p monte-market-data
 /// --release hand_read_parse_matches_on_a_capture -- --ignored --nocapture`.
 #[test]
 #[ignore]

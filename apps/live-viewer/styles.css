@@ -64,9 +64,17 @@ header {
 }
 
 h1 {
+  align-items: center;
+  display: flex;
   font-size: 15px;
   font-weight: 650;
+  gap: 10px;
   margin: 0;
+}
+
+.brand-logo {
+  display: block;
+  flex: none;
 }
 
 button, input { font: inherit; }

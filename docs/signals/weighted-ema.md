@@ -36,7 +36,7 @@ weighted_ema = num / den
 ## Python Usage
 
 ```python
-from algo_trading.signals import Constant, Expression, TradeAttrImpulse, WeightedEMA
+from monte.signals import Constant, Expression, TradeAttrImpulse, WeightedEMA
 
 trade_price = TradeAttrImpulse("COINBASE.MONUSD", attr="price")
 trade_qty = TradeAttrImpulse("COINBASE.MONUSD", attr="quantity")

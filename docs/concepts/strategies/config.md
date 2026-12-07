@@ -63,8 +63,8 @@ One Quoter per instrument, sharing a reference price and a
   [Several Venues](../../operations/live-strategies.md#several-venues).
 
 ```python
-from algo_trading.signals import Midpoint
-from algo_trading.strategy import LinearProjector, Quoter, Strategy
+from monte.signals import Midpoint
+from monte.strategy import LinearProjector, Quoter, Strategy
 
 KURU2_INSTRUMENT = "KURU2.MONUSDC"
 PERPL_INSTRUMENT = "PERPL.MONAUSDP"
@@ -197,7 +197,7 @@ wall-clock time in an IANA time zone, so it follows daylight saving time:
 ```
 
 ```python
-from algo_trading.strategy import Strategy, TradingHours
+from monte.strategy import Strategy, TradingHours
 
 Strategy(
     actors=[quoter],

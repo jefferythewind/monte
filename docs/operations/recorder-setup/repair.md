@@ -33,7 +33,7 @@ restarting it, or for a venue that is not running, use `--unfinalized-only`:
 - **Check with `--dry-run` first**, then apply:
 
 ```sh
-cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
+cargo run -q -p monte-market-data-backfill --bin finalize_market_data_files -- \
   --apply \
   --unfinalized-only \
   --root "$MARKET_DATA_ROOT/<venue>"
@@ -48,7 +48,7 @@ lsof -Fn -c hyperliquid_recorder \
   | awk '/^n.*\.avro$/ {print substr($0,2)}' \
   > /tmp/open-avro.txt
 
-cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
+cargo run -q -p monte-market-data-backfill --bin finalize_market_data_files -- \
   --apply \
   --unfinalized-only \
   --root "$MARKET_DATA_ROOT/hyperliquid" \
@@ -63,7 +63,7 @@ run it on current recordings: their rotated files are meant to start on the
 window boundary.
 
 ```sh
-cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
+cargo run -q -p monte-market-data-backfill --bin finalize_market_data_files -- \
   --apply \
   --start-from-first-record \
   --root "$MARKET_DATA_ROOT/hyperliquid"

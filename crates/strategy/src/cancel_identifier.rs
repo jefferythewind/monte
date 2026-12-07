@@ -1,10 +1,10 @@
-use algo_mm_core::InstrumentId;
-use algo_mm_core::venue_capabilities::{venue_capabilities, venue_capabilities_for_instrument};
-use algo_mm_engine::SourceExchange;
-use algo_mm_execution::CancelOrderIdentifier;
+use monte_core::InstrumentId;
+use monte_core::venue_capabilities::{venue_capabilities, venue_capabilities_for_instrument};
+use monte_engine::SourceExchange;
+use monte_execution::CancelOrderIdentifier;
 
 /// How a venue's orders are cancelled, from the venue capability table
-/// (`algo_mm_core::venue_capabilities`). The live runtime and strategy
+/// (`monte_core::venue_capabilities`). The live runtime and strategy
 /// simulation both read it, so a simulated order waits for its ack exactly
 /// when a live order on its venue does: Kuru, KURU2, and Perpl cancel by an ID
 /// only the ack provides; Crystal, HelloTrade, Hyperliquid, and Lighter by one

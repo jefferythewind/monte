@@ -12,9 +12,9 @@ import time
 def find_repo_root(start: Path) -> Path:
     current = start.resolve()
     for candidate in [current, *current.parents]:
-        if (candidate / "src" / "algo_trading" / "signal_sampling" / "sampling.py").exists():
+        if (candidate / "src" / "monte" / "signal_sampling" / "sampling.py").exists():
             return candidate
-    raise RuntimeError("Run this script from inside the algo-mm repo.")
+    raise RuntimeError("Run this script from inside the monte repo.")
 
 
 REPO_ROOT = find_repo_root(Path.cwd())
@@ -24,7 +24,7 @@ if str(SRC_DIR) not in sys.path:
 
 import pandas as pd
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler,
     ClockSampler,
     SignalSampling,
@@ -32,18 +32,18 @@ from algo_trading.signal_sampling import (
     TimeLookahead,
     TradeSampler,
 )
-from algo_trading.deployment.research_files import research_deploy_files
-from algo_trading.signal_sampling.historical_research import (
+from monte.deployment.research_files import research_deploy_files
+from monte.signal_sampling.historical_research import (
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
 )
-from algo_trading.market_data.availability import (
+from monte.market_data.availability import (
     AvailabilityWindow,
     copy_remote_manifests_to_local_catalog,
     select_available_window,
 )
-from algo_trading.fit_signals import FitSignal, SpreadFilteredMidpointFitSignal
-from algo_trading.fitting import (
+from monte.fit_signals import FitSignal, SpreadFilteredMidpointFitSignal
+from monte.fitting import (
     add_price_change_targets,
     build_regression_features,
     build_target_columns,
@@ -56,10 +56,10 @@ from algo_trading.fitting import (
     short_family_label,
     signal_sampling_timestamp,
 )
-from algo_trading.signal_families.book import get_midpoint_signal, get_pfn_signals, get_pfrq_signals
-from algo_trading.signal_families.relative_price import get_relative_price_signals_static_ratio
-from algo_trading.signal_families.trade_price import get_event_weighted_ema_trade_price_signals
-from algo_trading.signals import LinearCombination, Signal
+from monte.signal_families.book import get_midpoint_signal, get_pfn_signals, get_pfrq_signals
+from monte.signal_families.relative_price import get_relative_price_signals_static_ratio
+from monte.signal_families.trade_price import get_event_weighted_ema_trade_price_signals
+from monte.signals import LinearCombination, Signal
 
 
 TARGET_INSTRUMENT = "KURU1.XAUT0USDC"
@@ -372,7 +372,7 @@ def select_data_available_fit_window(
 
     if args.local_market_data_root:
         catalog_root = args.availability_catalog_root or (
-            Path(args.local_market_data_root).expanduser().parent / "algo-mm-catalog"
+            Path(args.local_market_data_root).expanduser().parent / "monte-catalog"
         )
     else:
         remote_sampling = RemoteHistoricalResearchClient(

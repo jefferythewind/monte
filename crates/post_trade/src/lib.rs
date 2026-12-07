@@ -10,13 +10,13 @@ pub use csv::{
 pub use csv_writer::{CsvFile, CsvRow};
 pub use simulation_csv::SimulationCsvWriter;
 
-use algo_mm_actors::StrategyMode;
-use algo_mm_core::{
+use monte_actors::StrategyMode;
+use monte_core::{
     ActionLifecycleTimestamps, ActorId, BookEvent, InstrumentId, InternalOrderId, OrderType,
     ResponseLifecycleTimestamps, Side, SignalId, StrategyId, TimeInForce, Timestamp, VenueOrderId,
 };
-use algo_mm_execution::{FillLiquidity, LiveOrder, OrderEvent, OrderRequest};
-use algo_mm_signals::SignalSnapshot;
+use monte_execution::{FillLiquidity, LiveOrder, OrderEvent, OrderRequest};
+use monte_signals::SignalSnapshot;
 use serde::{Deserialize, Serialize};
 use std::io::{self, Write};
 
@@ -565,14 +565,14 @@ impl<W: Write> PostTradeSink for JsonlPostTradeWriter<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_actors::OrderIntent;
-    use algo_mm_core::{BookLevel, VenueOrderId};
-    use algo_mm_execution::OrderManager;
-    use algo_mm_signals::SignalValue;
+    use monte_actors::OrderIntent;
+    use monte_core::{BookLevel, VenueOrderId};
+    use monte_execution::OrderManager;
+    use monte_signals::SignalValue;
 
     #[test]
     fn action_record_captures_submit_request_context() {
-        let request = OrderRequest::Submit(algo_mm_execution::SubmitOrderRequest {
+        let request = OrderRequest::Submit(monte_execution::SubmitOrderRequest {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             actor_id: ActorId::from("Quoter:q"),
@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn cancel_action_record_captures_live_order_details() {
         let live_order = live_order(Side::Buy, 900.0);
-        let request = OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {
+        let request = OrderRequest::Cancel(monte_execution::CancelOrderRequest {
             timestamp: 300,
             internal_order_id: live_order.internal_order_id.clone(),
             venue_order_id: live_order.venue_order_id.clone(),
@@ -661,8 +661,8 @@ mod tests {
     fn modify_action_record_names_the_new_order_and_its_parent() {
         let live_order = live_order(Side::Buy, 900.0);
         let child = InternalOrderId::from("Strategy:s|Quoter:q|buy|2");
-        let request = OrderRequest::Replace(algo_mm_execution::ReplaceOrderRequest {
-            cancel: algo_mm_execution::CancelOrderRequest {
+        let request = OrderRequest::Replace(monte_execution::ReplaceOrderRequest {
+            cancel: monte_execution::CancelOrderRequest {
                 timestamp: 320,
                 internal_order_id: live_order.internal_order_id.clone(),
                 venue_order_id: live_order.venue_order_id.clone(),
@@ -670,7 +670,7 @@ mod tests {
                 instrument: live_order.instrument.clone(),
                 side: live_order.side,
             },
-            submit: algo_mm_execution::SubmitOrderRequest {
+            submit: monte_execution::SubmitOrderRequest {
                 timestamp: 320,
                 internal_order_id: child.clone(),
                 actor_id: live_order.actor_id.clone(),
@@ -716,10 +716,10 @@ mod tests {
     #[test]
     fn jsonl_writer_writes_one_serialized_record_per_line() {
         let action = ActionRecord::from_order_request(
-            &OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {
+            &OrderRequest::Cancel(monte_execution::CancelOrderRequest {
                 timestamp: 300,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
+                venue_order_id: Some(monte_core::VenueOrderId::from("11560335")),
                 actor_id: ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,
@@ -740,10 +740,10 @@ mod tests {
     #[test]
     fn jsonl_writer_flushes_after_each_record() {
         let action = ActionRecord::from_order_request(
-            &OrderRequest::Cancel(algo_mm_execution::CancelOrderRequest {
+            &OrderRequest::Cancel(monte_execution::CancelOrderRequest {
                 timestamp: 300,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
-                venue_order_id: Some(algo_mm_core::VenueOrderId::from("11560335")),
+                venue_order_id: Some(monte_core::VenueOrderId::from("11560335")),
                 actor_id: ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU1.MONUSDC"),
                 side: Side::Buy,

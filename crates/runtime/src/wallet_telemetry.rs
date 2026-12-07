@@ -1,8 +1,8 @@
 //! Periodic read-only wallet telemetry, independent of order processing.
-use algo_mm_config::{HelloTradeNetworkConfig, VenueConfig};
-use algo_mm_core::InstrumentId;
-use algo_mm_strategy::StrategyEngine;
-use algo_mm_venues::{
+use monte_config::{HelloTradeNetworkConfig, VenueConfig};
+use monte_core::InstrumentId;
+use monte_strategy::StrategyEngine;
+use monte_venues::{
     evm::fees,
     hellotrade::HelloTradeNetwork,
     wallet_balances::{BalanceReader, BalanceSource, WalletBalance},
@@ -193,7 +193,7 @@ pub(crate) fn balance_reader(
             router: v
                 .router_address
                 .clone()
-                .unwrap_or_else(|| algo_mm_venues::crystal::DEFAULT_ROUTER.into()),
+                .unwrap_or_else(|| monte_venues::crystal::DEFAULT_ROUTER.into()),
             deposited: v.deposited_balances.ok_or("Missing balance source")?,
         },
         VenueConfig::Perpl(v) => {
@@ -206,8 +206,8 @@ pub(crate) fn balance_reader(
                 exchange: v
                     .exchange_address
                     .clone()
-                    .unwrap_or_else(|| algo_mm_venues::perpl::DEFAULT_EXCHANGE.into()),
-                market_id: algo_mm_market_data::perpl::market_id(&instrument)
+                    .unwrap_or_else(|| monte_venues::perpl::DEFAULT_EXCHANGE.into()),
+                market_id: monte_market_data::perpl::market_id(&instrument)
                     .ok_or("Unknown Perpl instrument")?,
                 instrument,
             }
@@ -232,7 +232,7 @@ pub(crate) fn balance_reader(
                 .ok_or("Invalid Kraken pair (expected BASE/QUOTE)")?;
             let creds = crate::kraken::kraken_credentials(config)?;
             BalanceSource::Kraken {
-                rest_url: algo_mm_venues::kraken::DEFAULT_REST_URL.into(),
+                rest_url: monte_venues::kraken::DEFAULT_REST_URL.into(),
                 base: base.to_owned(),
                 quote: quote.to_owned(),
                 creds,
@@ -258,9 +258,9 @@ pub(crate) fn balance_reader(
             let rest_url = crate::binance::binance_network(v)
                 .rest_url(category)
                 .to_owned();
-            let api_key = algo_mm_venues::strategy_key::from_env_named(v.api_key_env())?;
-            let api_secret = algo_mm_venues::strategy_key::from_env_named(v.api_secret_env())?;
-            let def = algo_mm_venues::binance::fetch_definition_blocking(
+            let api_key = monte_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = monte_venues::strategy_key::from_env_named(v.api_secret_env())?;
+            let def = monte_venues::binance::fetch_definition_blocking(
                 &rest_url, category, &symbol,
             )?;
             BalanceSource::Binance {
@@ -280,9 +280,9 @@ pub(crate) fn balance_reader(
             let symbol = v.symbol.clone().ok_or("Missing Bybit symbol")?;
             let rest_url = crate::bybit::bybit_network(v).rest_url().to_owned();
             let definition =
-                algo_mm_venues::bybit::fetch_definition_blocking(&rest_url, category, &symbol)?;
-            let api_key = algo_mm_venues::strategy_key::from_env_named(v.api_key_env())?;
-            let api_secret = algo_mm_venues::strategy_key::from_env_named(v.api_secret_env())?;
+                monte_venues::bybit::fetch_definition_blocking(&rest_url, category, &symbol)?;
+            let api_key = monte_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = monte_venues::strategy_key::from_env_named(v.api_secret_env())?;
             BalanceSource::Bybit {
                 rest_url,
                 category,
@@ -298,7 +298,7 @@ pub(crate) fn balance_reader(
             let (base_currency, quote_currency) = crate::coinbase::coinbase_currencies(product_id)?;
             let signer = crate::coinbase::coinbase_signer(config, v)?;
             BalanceSource::Coinbase {
-                rest_url: algo_mm_venues::coinbase::DEFAULT_BROKERAGE_REST_URL.to_owned(),
+                rest_url: monte_venues::coinbase::DEFAULT_BROKERAGE_REST_URL.to_owned(),
                 base_currency,
                 quote_currency,
                 signer,

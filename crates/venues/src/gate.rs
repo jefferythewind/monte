@@ -48,7 +48,7 @@ impl Category {
 /// the dot) sizes in contracts: a perpetual's does, and the naming rule ends a
 /// perpetual's symbol, and only a perpetual's, with `P`.
 pub fn sizes_in_contracts(symbol: &str) -> bool {
-    algo_mm_core::is_perp_symbol(symbol)
+    monte_core::is_perp_symbol(symbol)
 }
 
 /// A market as a host lists it: one entry of a Gate recorder's recorded

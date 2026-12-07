@@ -113,7 +113,7 @@ impl MarketKind {
 /// the dot) sizes in contracts: a swap's does, and the naming rule ends a
 /// swap's symbol, and only a swap's, with `P`.
 pub fn sizes_in_contracts(symbol: &str) -> bool {
-    algo_mm_core::is_perp_symbol(symbol)
+    monte_core::is_perp_symbol(symbol)
 }
 
 /// A market as a host lists it: one entry of the OKX recorder's recorded
@@ -529,7 +529,7 @@ mod tests {
 
     /// The live venue still names every recorded market as before, with
     /// the contract values `instrument-metadata.json` holds. Run with
-    /// `cargo test -p algo-mm-venues -- --ignored okx::tests::live_api`.
+    /// `cargo test -p monte-venues -- --ignored okx::tests::live_api`.
     #[tokio::test]
     #[ignore = "calls the live OKX API"]
     async fn live_api_names_recorded_markets_as_before() {

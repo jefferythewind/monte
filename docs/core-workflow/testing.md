@@ -56,7 +56,7 @@ Narrower runs while iterating:
 
 | What you changed | Fast command |
 | --- | --- |
-| Rust Signal or crate logic | `cargo test -p algo-mm-signals` (or `-p <crate>`) |
+| Rust Signal or crate logic | `cargo test -p monte-signals` (or `-p <crate>`) |
 | Signal or venue parser behavior | `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'` |
 | Actor, Strategy, or Simulator logic | `PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation` |
 | Docs only (`*.md`) | `python3 scripts/docs/check_links.py` and `npm --prefix apps/docs run build` |
@@ -93,7 +93,7 @@ regenerate a fixture to make a test pass without explaining every change.
 
 `tests/test_*signal_sampling*.py`. Each runs signal sampling over test data
 through the production API (`SignalSampling.run` in
-`algo_trading.signal_sampling`), which builds the `signal_sampling` binary
+`monte.signal_sampling`), which builds the `signal_sampling` binary
 with cargo, and compares the sample table to a CSV fixture. Tests that
 exercise a venue parser end to end (HelloTrade, Perpl) first run that
 venue's recorder over test data to produce segments.
@@ -129,7 +129,7 @@ exist yet.
 ## Simulation Tests
 
 `tests/test_strategy_simulation.py` runs strategy simulation
-(`cargo run -p algo-mm-runtime --bin strategy_simulation`) over
+(`cargo run -p monte-runtime --bin strategy_simulation`) over
 `tests/fixtures/market_data`. Each case is a directory under
 `tests/fixtures/simulations/` holding its inputs (`simulation.json`,
 `strategy.json`) and fixtures:

@@ -101,7 +101,7 @@ fn chunked_read_errors_propagate_even_after_streaming_output() {
     // An unsupported feed makes the deferred reader fail on its first chunk.
     run.replay = HistoricalReplayRun::new(
         HistoricalMarketDataReader::new(Some(fixture_root())).unwrap(),
-        [algo_mm_core::InstrumentId::from("UNKNOWN.TEST")],
+        [monte_core::InstrumentId::from("UNKNOWN.TEST")],
         1_782_694_800_000_000_000,
         1_782_694_860_000_000_000,
     )

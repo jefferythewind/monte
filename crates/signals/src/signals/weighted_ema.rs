@@ -13,8 +13,8 @@
 //! - Maintains decayed numerator `EMA(input * weight)` and denominator
 //!   `EMA(weight)`, then emits `numerator / denominator`.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
@@ -169,8 +169,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::Side;
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_core::Side;
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     #[test]
@@ -409,7 +409,7 @@ mod tests {
         .unwrap();
 
         apply_trade(&mut runtime, 1, 1e200, 1e200);
-        assert!(!runtime.is_valid(&algo_mm_core::SignalId::from("WeightedEMA:a")));
+        assert!(!runtime.is_valid(&monte_core::SignalId::from("WeightedEMA:a")));
     }
 
     #[test]

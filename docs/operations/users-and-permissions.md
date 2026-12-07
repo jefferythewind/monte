@@ -1,10 +1,10 @@
 # Users And Permissions
 
-- **One service user runs everything.** `algo` (`user` and `group` in the
+- **One service user runs everything.** `monte` (`user` and `group` in the
   services config) owns the checkout, the data, and every unit's process. It
   is a system account with no login shell; nobody logs in as it.
 - **Operators read through the service group.** An operator's account is a
-  member of the `algo` group: it can read records, configs, logs, and market
+  member of the `monte` group: it can read records, configs, logs, and market
   data, and can write none of them.
 - **Root changes the host.** Installing units, editing a strategy's files, and
   anything touching secrets go through root (the deploy helper's `ssh_user`,
@@ -31,11 +31,11 @@ files).
 
 | Account | What it is | How it gets there |
 | --- | --- | --- |
-| `algo` (service user and group) | System user, `/usr/sbin/nologin`, home `0750`. Owns `/srv/algo-mm`, its `target/`, the Rust toolchain, and the deploy key. Runs every recorder, job, and strategy unit. | The deploy helper (`groupadd --system`, `useradd --system`). |
-| Operator (personal account, or a shared `ops`) | SSH login with a member of the `algo` group, for reading records and debugging. No sudo. | `usermod -aG algo <operator>`, as root. Takes effect at the next login. |
+| `monte` (service user and group) | System user, `/usr/sbin/nologin`, home `0750`. Owns `/srv/monte`, its `target/`, the Rust toolchain, and the deploy key. Runs every recorder, job, and strategy unit. | The deploy helper (`groupadd --system`, `useradd --system`). |
+| Operator (personal account, or a shared `ops`) | SSH login with a member of the `monte` group, for reading records and debugging. No sudo. | `usermod -aG monte <operator>`, as root. Takes effect at the next login. |
 | `root` | Installs units and the services bundle, edits strategy directories, holds secrets. | The deploy helper's `ssh_user`, or `sudo` from an admin account. |
 
-- Run commands as the service user with `sudo -u algo -H`, as the deploy
+- Run commands as the service user with `sudo -u monte -H`, as the deploy
   helper does, never by giving it a shell. A build or pull as anyone else
   leaves files the service user cannot replace.
 - Keep operator accounts out of `sudo`. Reading what a strategy did never
@@ -47,26 +47,26 @@ files).
 
 | Path | Owner | Mode | Why |
 | --- | --- | --- | --- |
-| `/srv/algo-mm` (checkout) | `algo:algo` | helper default | The service user pulls and builds. Root never runs code from it. |
+| `/srv/monte` (checkout) | `monte:monte` | helper default | The service user pulls and builds. Root never runs code from it. |
 | `/data/runtime` | `root:root` | `0755` | Holds one directory per strategy. |
-| `/data/runtime/<strategy>/`, and each run directory under it | `algo:algo` | `0750` | Group can list and read the configs. |
-| `strategy.json`, `runtime.json`, and their dated backups | `algo:algo` | `0640` | Operators diff and review configs. They hold no secrets. |
-| `secrets.env` | `algo:algo` | `0600` | Private key and RPC URL. Never group-readable. |
-| `/data/post_trade/<strategy name>/` | `algo:algo` | `0750` | The strategy process adds group read and traverse when it opens a run. |
-| Post-trade and strategy log files in it | `algo:algo` | `0640` | The strategy process adds group read when it creates each file. |
-| `/etc/systemd/system/algo-mm-*.service` | `root:root` | `0644` | Units hold no secrets; operators read them to see how a strategy runs. |
+| `/data/runtime/<strategy>/`, and each run directory under it | `monte:monte` | `0750` | Group can list and read the configs. |
+| `strategy.json`, `runtime.json`, and their dated backups | `monte:monte` | `0640` | Operators diff and review configs. They hold no secrets. |
+| `secrets.env` | `monte:monte` | `0600` | Private key and RPC URL. Never group-readable. |
+| `/data/post_trade/<strategy name>/` | `monte:monte` | `0750` | The strategy process adds group read and traverse when it opens a run. |
+| Post-trade and strategy log files in it | `monte:monte` | `0640` | The strategy process adds group read when it creates each file. |
+| `/etc/systemd/system/monte-*.service` | `root:root` | `0644` | Units hold no secrets; operators read them to see how a strategy runs. |
 
 - A `runtime.json` must not hold secrets, which is what lets it be `0640`.
   Keys and RPC credentials go in `secrets.env` only; see
   [Secrets](live-strategies.md#secrets).
 - Files a strategy process built before group read was added left at `0600` stay that way.
-  Fix them once, as root or `algo`:
+  Fix them once, as root or `monte`:
   `chmod g+r /data/post_trade/<strategy name>/*`.
 
 ## Strategy Units
 
 Strategy units are written by hand, one per strategy, named
-`algo-mm-strategy-<name>-<id>.service`. The generated bundle does not write
+`monte-strategy-<name>-<id>.service`. The generated bundle does not write
 them. Start from this:
 
 ```ini
@@ -77,11 +77,11 @@ After=network-online.target nats-server.service
 
 [Service]
 Type=simple
-User=algo
-Group=algo
+User=monte
+Group=monte
 UMask=0077
-WorkingDirectory=/srv/algo-mm
-ExecStart=/srv/algo-mm/target/release/algo_mm_bot \
+WorkingDirectory=/srv/monte
+ExecStart=/srv/monte/target/release/monte_bot \
   --config /data/runtime/<strategy>/<id>/runtime.json \
   --strategy /data/runtime/<strategy>/<id>/strategy.json \
   --secrets-env /data/runtime/<strategy>/<id>/secrets.env \
@@ -95,7 +95,7 @@ WantedBy=multi-user.target
 ```
 
 - `User` and `Group` are the service user, so the strategy reads its
-  `0600` secrets and writes its records as `algo`.
+  `0600` secrets and writes its records as `monte`.
 - `UMask=0077` keeps anything else the process creates private. Do not loosen
   it to make records readable; the strategy process already grants group read on its
   output files, and a looser umask would apply to everything it creates.
@@ -123,8 +123,8 @@ edit never leaves a file the strategy process cannot read or the group cannot re
 ```sh
 dir=/data/runtime/<strategy>/<id>
 cp -p "$dir/strategy.json" "$dir/strategy.json.bak-$(date -u +%Y%m%dT%H%M%SZ)"
-install -o algo -g algo -m 0640 strategy.json "$dir/strategy.json"
-install -o algo -g algo -m 0600 secrets.env "$dir/secrets.env"   # secrets only
+install -o monte -g monte -m 0640 strategy.json "$dir/strategy.json"
+install -o monte -g monte -m 0600 secrets.env "$dir/secrets.env"   # secrets only
 ```
 
 - `cp -p` keeps the backup's owner and mode. An editor that writes a new file,
@@ -135,9 +135,9 @@ install -o algo -g algo -m 0600 secrets.env "$dir/secrets.env"   # secrets only
 ## Checking A Host
 
 ```sh
-id <operator>                                  # lists the algo group
+id <operator>                                  # lists the monte group
 stat -c '%A %U:%G %n' /data/runtime/*/ /data/runtime/*/*/* /data/post_trade/*/*
-grep -L '^UMask=0077' /etc/systemd/system/algo-mm-strategy-*.service
+grep -L '^UMask=0077' /etc/systemd/system/monte-strategy-*.service
 ```
 
 Anything owned by `root` under a strategy directory, a `secrets.env` that is

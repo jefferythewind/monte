@@ -13,22 +13,22 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from algo_trading.deployment.hosts import (
+from monte.deployment.hosts import (
     HostDeployConfig,
     build_host_deploy_plan,
     execute_host_deploy_plan,
     host_config_placeholders,
     main,
 )
-from algo_trading.deployment.services import DeploymentConfig
-from algo_trading.deployment.staging import Staging, local_commit as staging_local_commit
+from monte.deployment.services import DeploymentConfig
+from monte.deployment.staging import Staging, local_commit as staging_local_commit
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-STAGE = "/tmp/algo-mm-deploy-test"
+STAGE = "/tmp/monte-deploy-test"
 BUNDLE = f"{STAGE}/bundle"
 
 
-def _as_service_user(command: str, user: str = "algo") -> str:
+def _as_service_user(command: str, user: str = "monte") -> str:
     """Return the command a `sudo -u <user> -H sh -c` wrapper runs."""
     argv = shlex.split(command)
     if argv[:6] != ["sudo", "-u", user, "-H", "sh", "-c"] or len(argv) != 7:
@@ -60,7 +60,7 @@ def _control_repo(root: Path, *, host: dict | None = None) -> tuple[Path, Path]:
         encoding="utf-8",
     )
     services_path.write_text(
-        json.dumps({"repo_path": "/srv/algo-mm", "colo": "fal"}), encoding="utf-8"
+        json.dumps({"repo_path": "/srv/monte", "colo": "fal"}), encoding="utf-8"
     )
     return host_path, services_path
 
@@ -69,13 +69,13 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_build_host_deploy_plan_bootstraps_and_installs_services(self) -> None:
         services = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
-                "user": "algo",
-                "group": "algo",
+                "repo_path": "/srv/monte", "colo": "fal",
+                "user": "monte",
+                "group": "monte",
                 "market_data_root": "/data/market_data",
                 "catalog_root": "/data/catalog",
                 "rclone_remote": "hetzner:team-bucket",
-                "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                "rclone_config_path": "/etc/monte/rclone.conf",
                 "market_stats_job": {
                     "enabled": True,
                     "output_root": "/data/hourly-market-stats",
@@ -94,9 +94,9 @@ class DeploymentHostsTests(unittest.TestCase):
                 "host": "203.0.113.10",
                 "ssh_user": "root",
                 "ssh_args": ["-o", "BatchMode=yes"],
-                "repo_url": "git@example.com:team/algo-mm.git",
+                "repo_url": "git@example.com:team/monte.git",
                 "branch": "main",
-                "git_ssh_command": "ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes",
+                "git_ssh_command": "ssh -i ~/.ssh/monte-deploy -o IdentitiesOnly=yes",
                 "local_rclone_config_path": "rclone.conf",
             }
         )
@@ -113,7 +113,7 @@ class DeploymentHostsTests(unittest.TestCase):
             descriptions,
             [
                 "bootstrap host packages and directories",
-                "checkout algo-mm repository",
+                "checkout monte repository",
                 "check host checkout is at the bundle's commit",
                 "create local staging directory",
                 "generate services bundle",
@@ -136,16 +136,16 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("apt-get install -y", bootstrap)
         self.assertIn("postgresql-client", bootstrap)
         self.assertIn("/data/hourly-market-stats", bootstrap)
-        self.assertIn("chown -R algo:algo", bootstrap)
+        self.assertIn("chown -R monte:monte", bootstrap)
         # The service user owns the checkout, even when root deploys, and the
         # toolchain lives in that user's home, which older users may lack.
-        self.assertIn("chown -R algo:algo /srv/algo-mm", bootstrap)
+        self.assertIn("chown -R monte:monte /srv/monte", bootstrap)
         self.assertIn(
-            'install -d -m 0750 -o algo -g algo "$(getent passwd algo | cut -d: -f6)"',
+            'install -d -m 0750 -o monte -g monte "$(getent passwd monte | cut -d: -f6)"',
             bootstrap,
         )
         self.assertIn(
-            "sudo -u algo -H sh -c "
+            "sudo -u monte -H sh -c "
             + shlex.quote(
                 '(if [ ! -x "$HOME/.cargo/bin/rustup" ]; then '
                 "curl https://sh.rustup.rs -sSf | sh -s -- -y --no-modify-path "
@@ -156,18 +156,18 @@ class DeploymentHostsTests(unittest.TestCase):
             bootstrap,
         )
         self.assertIn("/data/catalog", bootstrap)
-        self.assertIn("/data/algo-mm-segment-spool", bootstrap)
-        # Package upgrades never restart algo-mm services: a strategy would come
+        self.assertIn("/data/monte-segment-spool", bootstrap)
+        # Package upgrades never restart monte services: a strategy would come
         # back up Stopped, and a recorder would split its segments.
         self.assertIn(
             "if [ -d /etc/needrestart/conf.d ]; then printf %s "
             + shlex.quote(
-                "# Never restart algo-mm services automatically after package upgrades.\n"
+                "# Never restart monte services automatically after package upgrades.\n"
                 "# Strategies come back up Stopped, and recording splits segments mid-window;\n"
                 "# restart what a rebuild replaced yourself instead.\n"
-                "$nrconf{override_rc}->{qr(^algo-mm-)} = 0;\n"
+                "$nrconf{override_rc}->{qr(^monte-)} = 0;\n"
             )
-            + " | tee /etc/needrestart/conf.d/algo-mm.conf >/dev/null; fi",
+            + " | tee /etc/needrestart/conf.d/monte.conf >/dev/null; fi",
             bootstrap,
         )
         # NATS carries the live stream. Its GOMAXPROCS drop-in is written only
@@ -189,9 +189,9 @@ class DeploymentHostsTests(unittest.TestCase):
         )
 
         checkout = _as_service_user(plan.actions[1].argv[-1])
-        self.assertIn("GIT_SSH_COMMAND='ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes' git clone --branch main", checkout)
-        self.assertIn("/srv/algo-mm", checkout)
-        self.assertIn("git config core.sshCommand 'ssh -i ~/.ssh/algo-trading-deploy -o IdentitiesOnly=yes'", checkout)
+        self.assertIn("GIT_SSH_COMMAND='ssh -i ~/.ssh/monte-deploy -o IdentitiesOnly=yes' git clone --branch main", checkout)
+        self.assertIn("/srv/monte", checkout)
+        self.assertIn("git config core.sshCommand 'ssh -i ~/.ssh/monte-deploy -o IdentitiesOnly=yes'", checkout)
 
         upload = plan.actions[6].argv
         self.assertEqual(upload[0], "scp")
@@ -201,22 +201,22 @@ class DeploymentHostsTests(unittest.TestCase):
         build = _as_service_user(plan.actions[10].argv[-1])
         self.assertEqual(
             build,
-            "cd /srv/algo-mm && ($HOME/.cargo/bin/rustup default 1.95.0) && "
+            "cd /srv/monte && ($HOME/.cargo/bin/rustup default 1.95.0) && "
             "(scripts/deployment/build-release.sh)",
         )
 
         install = plan.actions[12].argv[-1]
         self.assertIn(
-            f"install -m 0755 {BUNDLE}/bin/algo-mm-hourly-market-stats.sh /opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
+            f"install -m 0755 {BUNDLE}/bin/monte-hourly-market-stats.sh /opt/monte/bin/monte-hourly-market-stats.sh",
             install,
         )
         self.assertIn(
-            f"install -m 0755 {BUNDLE}/bin/algo-mm-manifest-export.sh /opt/algo-mm/bin/algo-mm-manifest-export.sh",
+            f"install -m 0755 {BUNDLE}/bin/monte-manifest-export.sh /opt/monte/bin/monte-manifest-export.sh",
             install,
         )
         # The CPU weight drop-ins go in before the reload that applies them.
         for dropin in (
-            "algo-mm-strategy-.service.d",
+            "monte-strategy-.service.d",
             "nats-server.service.d",
             "user.slice.d",
         ):
@@ -229,13 +229,13 @@ class DeploymentHostsTests(unittest.TestCase):
                 install.index(command),
                 install.index("systemctl daemon-reload", install.index(command)),
             )
-        self.assertIn("systemctl enable --now algo-mm-spool-ingest.timer", install)
-        self.assertIn(f"install -m 0755 {BUNDLE}/bin/algo-mm-spool-ingest.sh /opt/algo-mm/bin/algo-mm-spool-ingest.sh", install)
-        self.assertIn("systemctl enable --now algo-mm-catalog-upload.timer", install)
-        self.assertIn("systemctl enable --now algo-mm-manifest-export.timer", install)
-        self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", install)
-        self.assertIn("systemctl enable algo-mm-recorder-coinbase.service", install)
-        self.assertIn("systemctl restart algo-mm-recorder-coinbase.service", install)
+        self.assertIn("systemctl enable --now monte-spool-ingest.timer", install)
+        self.assertIn(f"install -m 0755 {BUNDLE}/bin/monte-spool-ingest.sh /opt/monte/bin/monte-spool-ingest.sh", install)
+        self.assertIn("systemctl enable --now monte-catalog-upload.timer", install)
+        self.assertIn("systemctl enable --now monte-manifest-export.timer", install)
+        self.assertIn("systemctl enable --now monte-hourly-market-stats.timer", install)
+        self.assertIn("systemctl enable monte-recorder-coinbase.service", install)
+        self.assertIn("systemctl restart monte-recorder-coinbase.service", install)
 
     def test_install_starts_the_compactor_before_recorders_restart_into_its_spool(self) -> None:
         def install_command(enabled: bool) -> str:
@@ -243,7 +243,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
                 services_config=DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "segment_compaction": {"enabled": enabled},
                         "recorders": [
                             {
@@ -264,13 +264,13 @@ class DeploymentHostsTests(unittest.TestCase):
 
         install = install_command(True)
         self.assertIn(
-            "install -d -m 0755 -o algo -g algo /data/algo-mm-compaction-spool", install
+            "install -d -m 0755 -o monte -g monte /data/monte-compaction-spool", install
         )
         self.assertLess(
-            install.index("systemctl restart algo-mm-segment-compactor.service"),
-            install.index("systemctl restart algo-mm-recorder-coinbase.service"),
+            install.index("systemctl restart monte-segment-compactor.service"),
+            install.index("systemctl restart monte-recorder-coinbase.service"),
         )
-        self.assertNotIn("algo-mm-segment-compactor", install_command(False))
+        self.assertNotIn("monte-segment-compactor", install_command(False))
 
     def test_install_checks_the_host_cpus_then_isolates_them_before_reloading(self) -> None:
         def install_command(isolation) -> str:
@@ -280,7 +280,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 "extra_env": {"BINANCE_CATEGORY": "perp"},
                 "instruments": [{"category": "perp", "symbol": "BTCUSDT"}],
             }
-            data = {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [recorder]}
+            data = {"repo_path": "/srv/monte", "colo": "fal", "recorders": [recorder]}
             if isolation is not None:
                 recorder["busy_poll_cpu"] = 7
                 data["cpu_isolation"] = isolation
@@ -299,17 +299,17 @@ class DeploymentHostsTests(unittest.TestCase):
             {
                 "cpu_count": 8,
                 "isolated_cpus": [6, 7],
-                "strategies": {"algo-mm-strategy-example-00001.service": 6},
+                "strategies": {"monte-strategy-example-00001.service": 6},
             }
         )
         check = '[ "$(nproc --all)" = 8 ]'
         self.assertIn(check, install)
-        self.assertLess(install.index(check), install.index("install -d -m 0755 /opt/algo-mm/bin"))
+        self.assertLess(install.index(check), install.index("install -d -m 0755 /opt/monte/bin"))
         for directory in (
             "system.slice.d",
             "user.slice.d",
             "init.scope.d",
-            "algo-mm-strategy-example-00001.service.d",
+            "monte-strategy-example-00001.service.d",
         ):
             target = f"/etc/systemd/system/{directory}/cpu-isolation.conf"
             self.assertIn(target, install)
@@ -326,7 +326,7 @@ class DeploymentHostsTests(unittest.TestCase):
                 host_config=HostDeployConfig.from_dict({"host": "example.invalid"}),
                 services_config=DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [
                             {
                                 "name": "kuru2",
@@ -348,7 +348,7 @@ class DeploymentHostsTests(unittest.TestCase):
         listed = install_command([{"market_address": "0xc9de"}])
         copy = (
             f"install -m 0644 {BUNDLE}/etc/recorded-instruments/kuru2.json "
-            "/etc/algo-mm/recorded-instruments/"
+            "/etc/monte/recorded-instruments/"
         )
         self.assertIn(copy, listed)
         self.assertLess(listed.index(copy), listed.index("systemctl restart"))
@@ -362,7 +362,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_host_config_rejects_the_removed_bundle_dir_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "bundle_dir was removed"):
             HostDeployConfig.from_dict(
-                {"host": "host.example.com", "bundle_dir": "/tmp/algo-mm-production-services"}
+                {"host": "host.example.com", "bundle_dir": "/tmp/monte-production-services"}
             )
 
     def _recording_plan(self, **kwargs: object):
@@ -370,7 +370,7 @@ class DeploymentHostsTests(unittest.TestCase):
             host_config=HostDeployConfig.from_dict(
                 {
                     "host": "prod.example.com",
-                    "repo_url": "git@example.com:team/algo-mm.git",
+                    "repo_url": "git@example.com:team/monte.git",
                     "local_rclone_config_path": "/secrets/rclone.conf",
                 }
             ),
@@ -397,18 +397,18 @@ class DeploymentHostsTests(unittest.TestCase):
                 continue
             with self.subTest(action=action.description):
                 command = action.argv[-1]
-                if command.startswith("sudo -u algo -H sh -c"):
+                if command.startswith("sudo -u monte -H sh -c"):
                     continue  # the service user's own pull and build
                 self.assertNotIn("services.py", command)
                 self.assertNotIn("PYTHONPATH", command)
-                self.assertNotIn("cd /srv/algo-mm", command)
+                self.assertNotIn("cd /srv/monte", command)
 
     def test_root_installs_staged_files_by_name_from_a_private_directory(self) -> None:
         plan = self._recording_plan()
         actions = {action.description: action for action in plan.actions}
 
         create = actions["create private staging directory"].argv[-1]
-        match = re.fullmatch(r"mkdir -m 0700 (/tmp/algo-mm-deploy-[0-9a-f]{32})", create)
+        match = re.fullmatch(r"mkdir -m 0700 (/tmp/monte-deploy-[0-9a-f]{32})", create)
         self.assertIsNotNone(match, create)
         stage = match.group(1)
         # Each plan gets its own unguessable directory.
@@ -446,12 +446,12 @@ class DeploymentHostsTests(unittest.TestCase):
         # Every file is named exactly; nothing is globbed.
         self.assertEqual(re.findall(r"\S*\*\S*", install), [])
         self.assertIn(
-            f"{stage}/bundle/systemd/algo-mm-recorder-coinbase.service "
-            f"{stage}/bundle/systemd/algo-mm-recorder-crystal.service",
+            f"{stage}/bundle/systemd/monte-recorder-coinbase.service "
+            f"{stage}/bundle/systemd/monte-recorder-crystal.service",
             install,
         )
         self.assertIn(f"{stage}/bundle/etc/recorded-instruments/kuru2.json", install)
-        self.assertNotIn("/tmp/algo-mm-production-services", " ".join(
+        self.assertNotIn("/tmp/monte-production-services", " ".join(
             " ".join(action.argv) for action in plan.actions
         ))
 
@@ -459,7 +459,7 @@ class DeploymentHostsTests(unittest.TestCase):
         token = f"test-{os.getpid()}-{id(self)}"
         plan = self._recording_plan(staging_token=token)
         actions = {action.description: action for action in plan.actions}
-        stage = f"/tmp/algo-mm-deploy-{token}"
+        stage = f"/tmp/monte-deploy-{token}"
         local_stage = actions["create local staging directory"].argv[-1]
         self.addCleanup(subprocess.run, ["rm", "-rf", local_stage], check=False)
 
@@ -489,15 +489,15 @@ class DeploymentHostsTests(unittest.TestCase):
             stage = Staging.create("same")
         finally:
             tempfile.tempdir = saved
-        self.assertEqual(stage.local_dir, "/tmp/algo-mm-bundle-same")
-        self.assertEqual(stage.remote_dir, "/tmp/algo-mm-deploy-same")
+        self.assertEqual(stage.local_dir, "/tmp/monte-bundle-same")
+        self.assertEqual(stage.remote_dir, "/tmp/monte-deploy-same")
 
     def test_refuses_to_install_units_from_another_commit_than_the_host_checkout(self) -> None:
         plan = self._recording_plan(bundle_commit="a" * 40)
         descriptions = [action.description for action in plan.actions]
         check_index = descriptions.index("check host checkout is at the bundle's commit")
         # Right after the checkout, before anything is generated or uploaded.
-        self.assertEqual(descriptions[check_index - 1], "checkout algo-mm repository")
+        self.assertEqual(descriptions[check_index - 1], "checkout monte repository")
         self.assertLess(check_index, descriptions.index("generate services bundle"))
         check = _as_service_user(plan.actions[check_index].argv[-1])
 
@@ -515,7 +515,7 @@ class DeploymentHostsTests(unittest.TestCase):
             ).stdout.strip()
 
             def run(commit: str) -> subprocess.CompletedProcess[str]:
-                command = check.replace("/srv/algo-mm", str(repo)).replace("a" * 40, commit)
+                command = check.replace("/srv/monte", str(repo)).replace("a" * 40, commit)
                 return subprocess.run(["sh", "-c", command], capture_output=True, text=True)
 
             same = run(head)
@@ -539,7 +539,7 @@ class DeploymentHostsTests(unittest.TestCase):
         )
 
     def test_cli_can_allow_a_commit_mismatch(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MONTE_CONTROL_REPO": tmp}):
             host_path, services_path = _control_repo(Path(tmp), host={"host": "host.example.com"})
             descriptions = {}
             for flag in ((), ("--allow-commit-mismatch",)):
@@ -564,7 +564,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_stats_only_host_does_not_check_recorder_names_it_never_installs(self) -> None:
         services = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "rclone_remote": "hetzner:team-bucket",
                 "market_stats_job": {"enabled": True},
                 "recorders": [
@@ -601,7 +601,7 @@ class DeploymentHostsTests(unittest.TestCase):
                     host_config=HostDeployConfig.from_dict({"host": "prod.example.com"}),
                     services_config=DeploymentConfig.from_dict(
                         {
-                            "repo_path": "/srv/algo-mm", "colo": "fal",
+                            "repo_path": "/srv/monte", "colo": "fal",
                             "recorders": [
                                 {
                                     "name": name,
@@ -617,7 +617,7 @@ class DeploymentHostsTests(unittest.TestCase):
     def test_research_host_builds_without_installing_services(self) -> None:
         services = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
                         "name": "coinbase",
@@ -630,7 +630,7 @@ class DeploymentHostsTests(unittest.TestCase):
         host = HostDeployConfig.from_dict(
             {
                 "host": "research.example.com",
-                "repo_url": "git@example.com:team/algo-mm.git",
+                "repo_url": "git@example.com:team/monte.git",
                 "local_rclone_config_path": "/tmp/rclone.conf",
                 "install_services": False,
             }
@@ -646,7 +646,7 @@ class DeploymentHostsTests(unittest.TestCase):
             [action.description for action in plan.actions],
             [
                 "bootstrap host packages and directories",
-                "checkout algo-mm repository",
+                "checkout monte repository",
                 "create private staging directory",
                 "upload rclone config",
                 "install rclone config",
@@ -657,20 +657,20 @@ class DeploymentHostsTests(unittest.TestCase):
         # directory, whether or not it succeeds.
         self.assertRegex(
             plan.actions[4].argv[-1],
-            r"; status=\$\?; rm -rf /tmp/algo-mm-deploy-[0-9a-f]{32}; exit \$status$",
+            r"; status=\$\?; rm -rf /tmp/monte-deploy-[0-9a-f]{32}; exit \$status$",
         )
         commands = "\n".join(" ".join(action.argv) for action in plan.actions)
         self.assertNotIn("nats", commands)
         self.assertNotIn("systemctl", commands)
         self.assertNotIn("production-services", commands)
-        self.assertIn("/srv/algo-mm", plan.actions[0].argv[-1])
+        self.assertIn("/srv/monte", plan.actions[0].argv[-1])
 
     def _stats_services(self, *, enabled: bool = True) -> DeploymentConfig:
         return DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "rclone_remote": "hetzner:team-bucket",
-                "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                "rclone_config_path": "/etc/monte/rclone.conf",
                 "market_stats_job": {"enabled": enabled, "database_upload": True},
                 "recorders": [
                     {
@@ -686,7 +686,7 @@ class DeploymentHostsTests(unittest.TestCase):
         host = HostDeployConfig.from_dict(
             {
                 "host": "research.example.com",
-                "repo_url": "git@example.com:team/algo-mm.git",
+                "repo_url": "git@example.com:team/monte.git",
                 "install_services": False,
                 "market_stats_job": True,
             }
@@ -703,7 +703,7 @@ class DeploymentHostsTests(unittest.TestCase):
             [action.description for action in plan.actions],
             [
                 "bootstrap host packages and directories",
-                "checkout algo-mm repository",
+                "checkout monte repository",
                 "check host checkout is at the bundle's commit",
                 "create local staging directory",
                 "generate services bundle",
@@ -719,12 +719,12 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(generate[-2:], ("--market-stats-job", "fetch"))
         install = plan.actions[-1].argv[-1]
         self.assertIn(
-            "test -f /etc/algo-mm/algo-mm.env || install -m 0640 -o root -g algo "
-            f"{BUNDLE}/etc/algo-mm-market-stats.env.example "
-            "/etc/algo-mm/algo-mm.env",
+            "test -f /etc/monte/monte.env || install -m 0640 -o root -g monte "
+            f"{BUNDLE}/etc/monte-market-stats.env.example "
+            "/etc/monte/monte.env",
             install,
         )
-        self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", install)
+        self.assertIn("systemctl enable --now monte-hourly-market-stats.timer", install)
         commands = "\n".join(" ".join(action.argv) for action in plan.actions)
         # Still no live stream, recorders, or upload from this host.
         self.assertNotIn("nats", commands)
@@ -759,20 +759,20 @@ class DeploymentHostsTests(unittest.TestCase):
 
         generate, default = install({})
         self.assertIn("--market-stats-job config", generate)
-        self.assertIn("systemctl enable --now algo-mm-hourly-market-stats.timer", default)
+        self.assertIn("systemctl enable --now monte-hourly-market-stats.timer", default)
 
         generate, off = install({"market_stats_job": False})
         self.assertIn("--market-stats-job off", generate)
-        self.assertNotIn("bin/algo-mm-hourly-market-stats.sh /opt", off)
+        self.assertNotIn("bin/monte-hourly-market-stats.sh /opt", off)
         # Units are installed by name from a bundle generated without the job.
-        self.assertNotIn("systemd/algo-mm-hourly-market-stats.timer", off)
-        self.assertNotIn("enable --now algo-mm-hourly-market-stats.timer", off)
+        self.assertNotIn("systemd/monte-hourly-market-stats.timer", off)
+        self.assertNotIn("enable --now monte-hourly-market-stats.timer", off)
         self.assertIn(
-            "if [ -e /etc/systemd/system/algo-mm-hourly-market-stats.timer ]; then "
-            "systemctl disable --now algo-mm-hourly-market-stats.timer && rm -f "
-            "/etc/systemd/system/algo-mm-hourly-market-stats.timer "
-            "/etc/systemd/system/algo-mm-hourly-market-stats.service "
-            "/opt/algo-mm/bin/algo-mm-hourly-market-stats.sh && "
+            "if [ -e /etc/systemd/system/monte-hourly-market-stats.timer ]; then "
+            "systemctl disable --now monte-hourly-market-stats.timer && rm -f "
+            "/etc/systemd/system/monte-hourly-market-stats.timer "
+            "/etc/systemd/system/monte-hourly-market-stats.service "
+            "/opt/monte/bin/monte-hourly-market-stats.sh && "
             "systemctl daemon-reload; fi",
             off,
         )
@@ -794,7 +794,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertNotIn("systemctl", "\n".join(" ".join(a.argv) for a in plan.actions))
 
     def test_non_root_user_uses_sudo_and_custom_port(self) -> None:
-        services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
+        services = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal"})
         host = HostDeployConfig.from_dict(
             {
                 "host": "host.example.com",
@@ -826,14 +826,14 @@ class DeploymentHostsTests(unittest.TestCase):
         # The SSH user made the staging directory, but root takes it before
         # installing from it, and removes it after.
         install = actions["install systemd services"][-1]
-        self.assertTrue(install.startswith("((sudo chown -R root:root /tmp/algo-mm-deploy-"))
-        self.assertRegex(install, r"; sudo rm -rf /tmp/algo-mm-deploy-[0-9a-f]{32}; exit \$status$")
+        self.assertTrue(install.startswith("((sudo chown -R root:root /tmp/monte-deploy-"))
+        self.assertRegex(install, r"; sudo rm -rf /tmp/monte-deploy-[0-9a-f]{32}; exit \$status$")
 
         bootstrap_host = HostDeployConfig.from_dict(
             {
                 "host": "host.example.com",
                 "ssh_user": "deployer",
-                "repo_url": "git@example.com:team/algo-mm.git",
+                "repo_url": "git@example.com:team/monte.git",
             }
         )
         bootstrap_plan = build_host_deploy_plan(
@@ -841,19 +841,19 @@ class DeploymentHostsTests(unittest.TestCase):
             services_config=services,
             services_config_path="services.json",
         )
-        self.assertIn("sudo chown -R algo:algo /srv/algo-mm", bootstrap_plan.actions[0].argv[-1])
+        self.assertIn("sudo chown -R monte:monte /srv/monte", bootstrap_plan.actions[0].argv[-1])
         _as_service_user(bootstrap_plan.actions[1].argv[-1])
 
     def test_build_release_script_builds_every_service_binary_package(self) -> None:
         script = REPO_ROOT / "scripts" / "deployment" / "build-release.sh"
         text = script.read_text(encoding="utf-8")
         for package in (
-            "algo-mm-market-data",
-            "algo-mm-market-data-recorder",
-            "algo-mm-market-data-backfill",
-            "algo-mm-signal-sampling",
-            "algo-mm-runtime",
-            "algo-mm-live-viewer",
+            "monte-market-data",
+            "monte-market-data-recorder",
+            "monte-market-data-backfill",
+            "monte-signal-sampling",
+            "monte-runtime",
+            "monte-live-viewer",
         ):
             self.assertRegex(text, rf'-p {re.escape(package)}[\s"]')
         self.assertIn("refusing to build as root", text)
@@ -867,7 +867,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("usage: build-release.sh [--pull]", result.stderr)
 
     def test_execute_host_deploy_plan_runs_each_action(self) -> None:
-        services = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
+        services = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal"})
         host = HostDeployConfig.from_dict(
             {
                 "host": "203.0.113.10",
@@ -915,7 +915,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(calls[-3], list(failing))
         self.assertEqual(calls[-2:], [list(action.argv) for action in plan.cleanup])
         remote, local = plan.cleanup
-        self.assertRegex(remote.argv[-1], r"^rm -rf /tmp/algo-mm-deploy-[0-9a-f]{32}$")
+        self.assertRegex(remote.argv[-1], r"^rm -rf /tmp/monte-deploy-[0-9a-f]{32}$")
         self.assertEqual(local.argv[:2], ("rm", "-rf"))
 
     def test_cli_refuses_host_configs_with_example_values(self) -> None:
@@ -926,7 +926,7 @@ class DeploymentHostsTests(unittest.TestCase):
         )
         for host_config in host_configs:
             with self.subTest(host_config=host_config.name), patch.dict(
-                os.environ, {"ALGO_CONTROL_REPO": str(EXAMPLE)}
+                os.environ, {"MONTE_CONTROL_REPO": str(EXAMPLE)}
             ):
                 stderr = io.StringIO()
                 with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit):
@@ -958,7 +958,7 @@ class DeploymentHostsTests(unittest.TestCase):
         host = HostDeployConfig.from_dict(
             {
                 "host": "46.224.0.10",
-                "repo_url": "git@github.com:team/algo-trading.git",
+                "repo_url": "git@github.com:team/monte.git",
                 "local_rclone_config_path": "/tmp/rclone.conf",
             }
         )
@@ -966,7 +966,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertEqual(host_config_placeholders(host), [])
 
     def test_cli_plan_outputs_actions(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MONTE_CONTROL_REPO": tmp}):
             host_path, services_path = _control_repo(Path(tmp))
             _git(Path(tmp), "init", "-q")
             _git(Path(tmp), "add", ".")
@@ -998,15 +998,15 @@ class DeploymentHostsTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             host_path, services_path = _control_repo(Path(tmp))
             argv = ["--host-config", str(host_path), "--services-config", str(services_path)]
-            with patch.dict(os.environ, {"ALGO_CONTROL_REPO": ""}):
-                self.assertIn("ALGO_CONTROL_REPO is not set", self._cli_error(argv))
+            with patch.dict(os.environ, {"MONTE_CONTROL_REPO": ""}):
+                self.assertIn("MONTE_CONTROL_REPO is not set", self._cli_error(argv))
             # Configs from anywhere else are refused, even with a colos file given.
-            with TemporaryDirectory() as other, patch.dict(os.environ, {"ALGO_CONTROL_REPO": other}):
+            with TemporaryDirectory() as other, patch.dict(os.environ, {"MONTE_CONTROL_REPO": other}):
                 message = self._cli_error([*argv, "--colos", str(EXAMPLE_COLOS)])
                 self.assertIn("is not in the control repo", message)
 
     def test_cli_executes_only_committed_configs(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MONTE_CONTROL_REPO": tmp}):
             root = Path(tmp)
             host_path, services_path = _control_repo(root)
             argv = ["--host-config", str(host_path), "--services-config", str(services_path), "--execute"]
@@ -1034,16 +1034,16 @@ class EnvFileRootsCheckTests(unittest.TestCase):
     refuses one left pointing outside the colo's tree."""
 
     def _check(self, content: str) -> subprocess.CompletedProcess[str]:
-        from algo_trading.deployment.services import DeploymentConfig
+        from monte.deployment.services import DeploymentConfig
         # Joined as the install joins it: `((` there once read as arithmetic.
-        from algo_trading.deployment.hosts import _join_remote_commands
-        from algo_trading.deployment.staging import env_file_roots_check
+        from monte.deployment.hosts import _join_remote_commands
+        from monte.deployment.staging import env_file_roots_check
 
         with tempfile.TemporaryDirectory() as tmp:
-            env_file = Path(tmp) / "algo-mm.env"
+            env_file = Path(tmp) / "monte.env"
             env_file.write_text(content, encoding="utf-8")
             config = DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "colo": "fal", "env_file": str(env_file)}
+                {"repo_path": "/srv/monte", "colo": "fal", "env_file": str(env_file)}
             )
             return subprocess.run(
                 ["bash", "-c", _join_remote_commands([env_file_roots_check(config, ""), "echo next"])], capture_output=True, text=True
@@ -1060,7 +1060,7 @@ class EnvFileRootsCheckTests(unittest.TestCase):
         self.assertEqual(
             self._check(
                 "MARKET_DATA_ROOT=/data/market_data/fal\n"
-                "ALGO_MM_CATALOG_ROOT=/data/algo-mm-catalog/fal\n"
+                "MONTE_CATALOG_ROOT=/data/monte-catalog/fal\n"
             ).returncode,
             0,
         )

@@ -3,7 +3,7 @@
 - **Build with `--features profiling`.** The profiler is compile-time gated:
   without it there are no counters, and `strategy_simulation --profile`
   exits with an error.
-- **Turn it on per run:** `ALGO_MM_PROFILE=1` for `signal_sampling`,
+- **Turn it on per run:** `MONTE_PROFILE=1` for `signal_sampling`,
   `--profile` for `strategy_simulation`. The summary goes to stderr; outputs
   are unchanged.
 - **Counters nest, so they do not sum to wall time.** Use the profile to find
@@ -38,8 +38,8 @@ Repository rules for optimizations: [Performance Optimization Workflow](../check
 Signal sampling:
 
 ```sh
-ALGO_MM_PROFILE=1 cargo run -q \
-  -p algo-mm-signal-sampling \
+MONTE_PROFILE=1 cargo run -q \
+  -p monte-signal-sampling \
   --features profiling \
   --bin signal_sampling -- \
   --spec /path/to/spec.json \
@@ -50,7 +50,7 @@ Strategy simulation:
 
 ```sh
 cargo run -q \
-  -p algo-mm-runtime \
+  -p monte-runtime \
   --features profiling \
   --bin strategy_simulation -- \
   --config tests/fixtures/simulations/kuru2_monusdc_20261204/simulation.json \
@@ -63,13 +63,13 @@ cargo run -q \
   flags, so Cargo startup and incremental compilation are not measured:
 
   ```sh
-  cargo build --release -p algo-mm-signal-sampling --features profiling --bin signal_sampling
-  cargo build --release -p algo-mm-runtime --features profiling --bin strategy_simulation
+  cargo build --release -p monte-signal-sampling --features profiling --bin signal_sampling
+  cargo build --release -p monte-runtime --features profiling --bin strategy_simulation
   ```
 
 ## Enabling Profiling
 
-- `signal_sampling` reads `ALGO_MM_PROFILE`:
+- `signal_sampling` reads `MONTE_PROFILE`:
   - on: `1`, `true`, `yes`.
   - off, even in a profiling build: `0`, `false`, `off`, `no`.
 - `strategy_simulation` takes `--profile` instead, and exits with an error if
@@ -187,9 +187,9 @@ regressions are unambiguous:
 
 ```sh
 CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release \
-  -p algo-mm-signal-sampling --bin signal_sampling
+  -p monte-signal-sampling --bin signal_sampling
 CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release \
-  -p algo-mm-runtime --bin strategy_simulation
+  -p monte-runtime --bin strategy_simulation
 
 valgrind --tool=callgrind --callgrind-out-file=/tmp/callgrind.out \
   target/release/signal_sampling --spec /path/to/spec.json --output-path /tmp/out.csv

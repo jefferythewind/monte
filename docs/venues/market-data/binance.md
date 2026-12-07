@@ -177,7 +177,7 @@ since, so counts and reach there are lower bounds.
 ### Recorder
 
 - **Binary:** `binance_recorder` (`crates/market_data/src/binance/`), run as
-  `algo-mm-recorder-binance-spot` and `algo-mm-recorder-binance-perp`, one
+  `monte-recorder-binance-spot` and `monte-recorder-binance-perp`, one
   unit per category, generated from the production services config. Shared
   settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).

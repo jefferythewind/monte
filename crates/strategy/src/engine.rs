@@ -6,18 +6,18 @@ use crate::{
     StrategyMetrics, StrategyRuntime, rate_limit_backoff::RateLimitBackoff,
     submit_reject_policy::SubmitRejectPolicy,
 };
-use algo_mm_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
-use algo_mm_config::{PnlMarkSignalConfig, StrategyConfig};
-use algo_mm_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::max_book_depth_bps_from_settings;
-use algo_mm_execution::{
+use monte_actors::{ActorOrderEvent, ActorOrderEventKind, OrderIntent, StrategyMode};
+use monte_config::{PnlMarkSignalConfig, StrategyConfig};
+use monte_core::{ActorId, BookEvent, InstrumentId, SignalId, Timestamp};
+use monte_engine::max_book_depth_bps_from_settings;
+use monte_execution::{
     LiveOrder, OrderEvent, OrderManager, OrderManagerError, OrderRequest, actor_order_status,
 };
-use algo_mm_feed::{BookUpdate, TradeUpdate};
-use algo_mm_post_trade::{
+use monte_feed::{BookUpdate, TradeUpdate};
+use monte_post_trade::{
     ActionRecord, ActionTriggerType, BboRecord, DecisionContextRecord, FillRecord, SignalRecord,
 };
-use algo_mm_signals::{
+use monte_signals::{
     BuildError as SignalGraphBuildError, OwnRestingOrders, SignalNotification, SignalRegistry,
     SignalSnapshot,
 };

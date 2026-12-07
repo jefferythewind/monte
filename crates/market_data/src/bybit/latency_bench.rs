@@ -2,7 +2,7 @@
 //! reports it: `published_ts_ns - received_ts_ns` of every envelope, over a
 //! synthetic BTCUSDT perp stream at every depth Bybit serves, paced at ten
 //! times Bybit's cadence. Run with
-//! `cargo test -p algo-mm-market-data --release bybit_recorder_latency -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release bybit_recorder_latency -- --ignored --nocapture`.
 use super::recorder_tests::with_bybit_vars;
 use super::*;
 use crate::latency_bench::{

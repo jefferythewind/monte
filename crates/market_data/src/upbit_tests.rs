@@ -2,7 +2,7 @@ use super::*;
 use crate::test_env::{
     replay_recent, scripted_socket, segment_definition, segment_files, segment_rows, serve_json,
 };
-use algo_mm_engine::MarketDataUpdatePayload;
+use monte_engine::MarketDataUpdatePayload;
 use serde_json::Value as JsonValue;
 use std::path::Path;
 
@@ -276,7 +276,7 @@ fn a_recording_carries_definition_venue_timestamps_and_replays() {
             );
             match &updates[0].payload {
                 MarketDataUpdatePayload::Snapshot(
-                    algo_mm_engine::SnapshotUpdate::BookSnapshot(snapshot),
+                    monte_engine::SnapshotUpdate::BookSnapshot(snapshot),
                 ) => {
                     assert_eq!(snapshot.bids.len(), 2);
                     assert_eq!(snapshot.asks.len(), 2);
@@ -295,7 +295,7 @@ fn a_recording_carries_definition_venue_timestamps_and_replays() {
             );
             match &updates[1].payload {
                 MarketDataUpdatePayload::PublicTrade(
-                    algo_mm_engine::PublicTradeUpdate::TradeUpdate(trade),
+                    monte_engine::PublicTradeUpdate::TradeUpdate(trade),
                 ) => {
                     assert_eq!(trade.side, Side::Buy);
                     assert_eq!(trade.price, 63700000.0);
@@ -311,7 +311,7 @@ fn a_recording_carries_definition_venue_timestamps_and_replays() {
             );
             match &updates[2].payload {
                 MarketDataUpdatePayload::PublicTrade(
-                    algo_mm_engine::PublicTradeUpdate::TradeUpdate(trade),
+                    monte_engine::PublicTradeUpdate::TradeUpdate(trade),
                 ) => {
                     assert_eq!(trade.side, Side::Sell);
                     assert_eq!(trade.price, 63677000.0);
@@ -485,7 +485,7 @@ fn binary_frames_and_lookback_filter_work_as_specified() {
             assert_eq!(updates.len(), 2);
             match &updates[0].payload {
                 MarketDataUpdatePayload::Snapshot(
-                    algo_mm_engine::SnapshotUpdate::BookSnapshot(snapshot),
+                    monte_engine::SnapshotUpdate::BookSnapshot(snapshot),
                 ) => {
                     assert_eq!(snapshot.bids.len(), 2);
                     assert_eq!(snapshot.asks.len(), 1);

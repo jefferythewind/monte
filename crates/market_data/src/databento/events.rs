@@ -1,6 +1,6 @@
 use crate::live_publish::LiveBookLevel;
 use crate::recorder_common::optional_long_value;
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::{Context, Result};
 use apache_avro::types::Value;
 use databento::dbn::{
@@ -424,7 +424,7 @@ impl DatabentoTradeSideInferer {
 /// Whether a trade archived with `publisher_id` is the market data of an
 /// instrument recorded from `dataset`. Live publishing and replay both ask.
 pub(crate) fn carries_trade(
-    dataset: &algo_mm_venues::databento::Dataset,
+    dataset: &monte_venues::databento::Dataset,
     publisher_id: i32,
 ) -> bool {
     u16::try_from(publisher_id).is_ok_and(|publisher_id| dataset.takes_trade(publisher_id))

@@ -39,11 +39,11 @@ them: [Signal Callbacks](signal-callbacks.md). Implementing one:
 Signals are ordinary Python objects until they are serialized into a Strategy
 or signal sampling spec. Nested Signals serialize as deterministic ID
 references; the top-level spec includes the full Signal definitions. The
-Python wrappers live under `src/algo_trading/signals/`, and the Rust
+Python wrappers live under `src/monte/signals/`, and the Rust
 implementations in the `signals` crate.
 
 ```python
-from algo_trading.signals import (
+from monte.signals import (
     BookField,
     Expression,
     LinearCombination,

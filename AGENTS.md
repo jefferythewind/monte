@@ -106,7 +106,7 @@
 ## Research Runs
 
 - Run signal sampling and strategy simulations over real market data with
-  `ALGO_MM_CARGO_PROFILE=release`, so the Python wrappers build and run
+  `MONTE_CARGO_PROFILE=release`, so the Python wrappers build and run
   release binaries: identical output, 5-7x faster.
 - Leave it unset (`dev`) for tests, locally and in CI: `dev` compiles faster
   and keeps overflow checks and `debug_assert!`s.

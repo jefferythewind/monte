@@ -11,9 +11,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from typing import Any
 
-from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
-from algo_trading.signals import Midpoint
-from algo_trading.strategy import (
+from monte.fit_signals import SpreadFilteredMidpointFitSignal
+from monte.signals import Midpoint
+from monte.strategy import (
     Aggressor,
     LinearProjector,
     Quoter,
@@ -26,7 +26,7 @@ from algo_trading.strategy import (
     StrategySimulationBatch,
     TradingHours,
 )
-from algo_trading.strategy.simulation import run_strategy_simulation_binary
+from monte.strategy.simulation import run_strategy_simulation_binary
 
 
 class StrategySimulationTests(unittest.TestCase):

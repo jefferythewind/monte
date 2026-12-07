@@ -9,260 +9,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
-name = "algo-mm-actors"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "algo-mm-signals",
-]
-
-[[package]]
-name = "algo-mm-config"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "chrono",
- "chrono-tz",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-core"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-engine"
-version = "0.1.0"
-dependencies = [
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-feed",
- "algo-mm-signals",
- "rustc-hash",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-execution"
-version = "0.1.0"
-dependencies = [
- "algo-mm-actors",
- "algo-mm-core",
- "libc",
- "serde",
-]
-
-[[package]]
-name = "algo-mm-feed"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-live-viewer"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-feed",
- "algo-mm-market-data",
- "algo-mm-signals",
- "anyhow",
- "flate2",
- "serde",
- "serde_json",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "algo-mm-market-data"
-version = "0.1.0"
-dependencies = [
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-execution",
- "algo-mm-feed",
- "algo-mm-post-trade",
- "algo-mm-signals",
- "algo-mm-simulator",
- "algo-mm-strategy",
- "algo-mm-venues",
- "anyhow",
- "apache-avro",
- "chrono",
- "crc32fast",
- "databento",
- "dotenvy",
- "flate2",
- "futures-util",
- "hex",
- "libc",
- "num-bigint",
- "num-traits",
- "rand 0.9.4",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "tokio-tungstenite",
- "zstd 0.13.6",
-]
-
-[[package]]
-name = "algo-mm-market-data-backfill"
-version = "0.1.0"
-dependencies = [
- "algo-mm-market-data",
- "anyhow",
- "apache-avro",
- "dotenvy",
- "tokio",
-]
-
-[[package]]
-name = "algo-mm-market-data-recorder"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "algo-mm-market-data",
- "anyhow",
- "tokio",
-]
-
-[[package]]
-name = "algo-mm-post-trade"
-version = "0.1.0"
-dependencies = [
- "algo-mm-actors",
- "algo-mm-core",
- "algo-mm-execution",
- "algo-mm-signals",
- "ryu",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-runtime"
-version = "0.1.0"
-dependencies = [
- "algo-mm-actors",
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-execution",
- "algo-mm-feed",
- "algo-mm-market-data",
- "algo-mm-post-trade",
- "algo-mm-signals",
- "algo-mm-simulator",
- "algo-mm-strategy",
- "algo-mm-venues",
- "anyhow",
- "chrono",
- "dotenvy",
- "libc",
- "serde",
- "serde_json",
- "tikv-jemallocator",
-]
-
-[[package]]
-name = "algo-mm-signal-sampling"
-version = "0.1.0"
-dependencies = [
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-feed",
- "algo-mm-market-data",
- "algo-mm-signals",
- "anyhow",
- "chrono",
- "dotenvy",
- "ryu",
- "serde",
- "serde_json",
- "tikv-jemallocator",
-]
-
-[[package]]
-name = "algo-mm-signals"
-version = "0.1.0"
-dependencies = [
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-feed",
- "rustc-hash",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-simulator"
-version = "0.1.0"
-dependencies = [
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-execution",
- "algo-mm-feed",
-]
-
-[[package]]
-name = "algo-mm-strategy"
-version = "0.1.0"
-dependencies = [
- "algo-mm-actors",
- "algo-mm-config",
- "algo-mm-core",
- "algo-mm-engine",
- "algo-mm-execution",
- "algo-mm-feed",
- "algo-mm-post-trade",
- "algo-mm-signals",
- "serde_json",
-]
-
-[[package]]
-name = "algo-mm-venues"
-version = "0.1.0"
-dependencies = [
- "algo-mm-actors",
- "algo-mm-core",
- "algo-mm-execution",
- "base64",
- "chrono",
- "ed25519-dalek",
- "futures-util",
- "getrandom 0.3.4",
- "goldilocks-crypto",
- "hex",
- "num-bigint",
- "num-traits",
- "poseidon-hash",
- "rand 0.9.4",
- "reqwest",
- "ring",
- "secp256k1",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sha3",
- "tokio",
- "tokio-tungstenite",
- "zeroize",
-]
-
-[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1398,6 +1144,260 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "monte-actors"
+version = "0.1.0"
+dependencies = [
+ "monte-core",
+ "monte-signals",
+]
+
+[[package]]
+name = "monte-config"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "chrono-tz",
+ "monte-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-engine"
+version = "0.1.0"
+dependencies = [
+ "monte-config",
+ "monte-core",
+ "monte-feed",
+ "monte-signals",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-execution"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "monte-actors",
+ "monte-core",
+ "serde",
+]
+
+[[package]]
+name = "monte-feed"
+version = "0.1.0"
+dependencies = [
+ "monte-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-live-viewer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flate2",
+ "monte-core",
+ "monte-engine",
+ "monte-feed",
+ "monte-market-data",
+ "monte-signals",
+ "serde",
+ "serde_json",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "monte-market-data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "apache-avro",
+ "chrono",
+ "crc32fast",
+ "databento",
+ "dotenvy",
+ "flate2",
+ "futures-util",
+ "hex",
+ "libc",
+ "monte-config",
+ "monte-core",
+ "monte-engine",
+ "monte-execution",
+ "monte-feed",
+ "monte-post-trade",
+ "monte-signals",
+ "monte-simulator",
+ "monte-strategy",
+ "monte-venues",
+ "num-bigint",
+ "num-traits",
+ "rand 0.9.4",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "zstd 0.13.6",
+]
+
+[[package]]
+name = "monte-market-data-backfill"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "apache-avro",
+ "dotenvy",
+ "monte-market-data",
+ "tokio",
+]
+
+[[package]]
+name = "monte-market-data-recorder"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "monte-core",
+ "monte-market-data",
+ "tokio",
+]
+
+[[package]]
+name = "monte-post-trade"
+version = "0.1.0"
+dependencies = [
+ "monte-actors",
+ "monte-core",
+ "monte-execution",
+ "monte-signals",
+ "ryu",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dotenvy",
+ "libc",
+ "monte-actors",
+ "monte-config",
+ "monte-core",
+ "monte-engine",
+ "monte-execution",
+ "monte-feed",
+ "monte-market-data",
+ "monte-post-trade",
+ "monte-signals",
+ "monte-simulator",
+ "monte-strategy",
+ "monte-venues",
+ "serde",
+ "serde_json",
+ "tikv-jemallocator",
+]
+
+[[package]]
+name = "monte-signal-sampling"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dotenvy",
+ "monte-config",
+ "monte-core",
+ "monte-engine",
+ "monte-feed",
+ "monte-market-data",
+ "monte-signals",
+ "ryu",
+ "serde",
+ "serde_json",
+ "tikv-jemallocator",
+]
+
+[[package]]
+name = "monte-signals"
+version = "0.1.0"
+dependencies = [
+ "monte-config",
+ "monte-core",
+ "monte-feed",
+ "rustc-hash",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-simulator"
+version = "0.1.0"
+dependencies = [
+ "monte-core",
+ "monte-engine",
+ "monte-execution",
+ "monte-feed",
+]
+
+[[package]]
+name = "monte-strategy"
+version = "0.1.0"
+dependencies = [
+ "monte-actors",
+ "monte-config",
+ "monte-core",
+ "monte-engine",
+ "monte-execution",
+ "monte-feed",
+ "monte-post-trade",
+ "monte-signals",
+ "serde_json",
+]
+
+[[package]]
+name = "monte-venues"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "ed25519-dalek",
+ "futures-util",
+ "getrandom 0.3.4",
+ "goldilocks-crypto",
+ "hex",
+ "monte-actors",
+ "monte-core",
+ "monte-execution",
+ "num-bigint",
+ "num-traits",
+ "poseidon-hash",
+ "rand 0.9.4",
+ "reqwest",
+ "ring",
+ "secp256k1",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sha3",
+ "tokio",
+ "tokio-tungstenite",
+ "zeroize",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
-use algo_mm_actors::StrategyMode;
-use algo_mm_config::{TradingHours, TradingHoursStatus};
-use algo_mm_core::{Side, Timestamp};
+use monte_actors::StrategyMode;
+use monte_config::{TradingHours, TradingHoursStatus};
+use monte_core::{Side, Timestamp};
 use std::collections::VecDeque;
 
 pub const DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS: f64 = 10.0;

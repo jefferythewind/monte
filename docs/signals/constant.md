@@ -24,7 +24,7 @@ Always emits a fixed numeric value.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Constant
+from monte.signals import Constant
 
 ema_length = Constant(100)
 ```

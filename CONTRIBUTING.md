@@ -1,4 +1,4 @@
-# Contributing to Algo Trading
+# Contributing to monte
 
 Thank you for your interest in contributing! This guide covers how to set up your environment, run tests, review fixtures, and submit pull requests.
 
@@ -23,8 +23,8 @@ By submitting a pull request, you agree that your contributions are licensed und
 ### Local Installation
 
 ```sh
-git clone https://github.com/monad-crypto/algo-trading.git
-cd algo-trading
+git clone https://github.com/monad-crypto/monte.git
+cd monte
 
 python3 -m venv .venv
 source .venv/bin/activate
@@ -50,7 +50,7 @@ python -m unittest discover -s tests
 
 Why both? The Python signal sampling and strategy simulation tests compile and run the Rust `recorder` and `signal_sampling` binaries, so a Rust-only change can break Python fixture tests.
 
-- Keep `ALGO_MM_CARGO_PROFILE` unset (`dev`) when running tests so overflow checks and `debug_assert!`s stay active.
+- Keep `MONTE_CARGO_PROFILE` unset (`dev`) when running tests so overflow checks and `debug_assert!`s stay active.
 - Changes that touch only Markdown (`*.md`) or non-doctest comments can skip running the suites locally (CI still runs them).
 - CI runs `cargo test --workspace --locked`, the full Python suite, and `cargo deny check advisories` on every pull request (see [.github/workflows/tests.yml](.github/workflows/tests.yml) and [.github/workflows/advisories.yml](.github/workflows/advisories.yml)).
 

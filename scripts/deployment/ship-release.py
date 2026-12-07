@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
-from algo_trading.deployment.release_ship import main
+from monte.deployment.release_ship import main
 
 
 if __name__ == "__main__":

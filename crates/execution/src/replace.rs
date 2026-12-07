@@ -5,7 +5,7 @@
 //! replace as one native request reports its outcome as one event for each.
 
 use crate::{OrderEvent, RejectReason};
-use algo_mm_core::{InternalOrderId, Timestamp, VenueOrderId};
+use monte_core::{InternalOrderId, Timestamp, VenueOrderId};
 
 /// The two orders of one replace: the parent it cancels and the child it rests.
 #[derive(Clone, Debug, PartialEq, Eq)]

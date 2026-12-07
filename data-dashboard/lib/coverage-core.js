@@ -8,7 +8,7 @@ const { cachedCatalogValue, invalidateCatalogCache } = require("./coverage-cache
 // Each colo records its own copy of a market, under its own prefixes and
 // with its own rows in the segment index; coverage shows one colo at a time.
 // An installation names its own colos; the name rule matches
-// `src/algo_trading/market_data/colo.py`.
+// `src/monte/market_data/colo.py`.
 const COLO_NAME = /^[a-z][a-z0-9]{1,15}$/;
 const DEFAULT_COLO = "fal";
 

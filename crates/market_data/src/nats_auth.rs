@@ -544,8 +544,8 @@ mod tests {
     #[test]
     fn connect_line_carries_only_the_given_credentials() {
         assert_eq!(
-            connect_line("algo-mm-live-bot", None),
-            r#"CONNECT {"verbose":false,"pedantic":false,"name":"algo-mm-live-bot"}"#
+            connect_line("monte-live-bot", None),
+            r#"CONNECT {"verbose":false,"pedantic":false,"name":"monte-live-bot"}"#
         );
         assert_eq!(
             connect_line("c", user("bot", "a\"b").as_ref()),

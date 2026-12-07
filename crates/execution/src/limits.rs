@@ -4,7 +4,7 @@ use crate::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
     ReplaceOrderRequest, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
 };
-use algo_mm_core::InternalOrderId;
+use monte_core::InternalOrderId;
 use serde::{Deserialize, Serialize};
 
 /// Caps on a single order; `None` leaves that dimension unchecked.

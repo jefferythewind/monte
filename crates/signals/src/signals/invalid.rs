@@ -7,8 +7,8 @@
 //! - Has no dependencies or feed subscriptions.
 //! - Useful as a `Cond` branch when the selected output should become invalid.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{BuildError, Signal, SignalValue, required_id};
 

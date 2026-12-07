@@ -17,21 +17,21 @@ use crate::{
         SimulationRunSummary, SimulationSummary, final_pnl_marks, final_pnl_marks_from_snapshots,
     },
 };
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, SignalId, Timestamp};
-use algo_mm_engine::{
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, SignalId, Timestamp};
+use monte_engine::{
     EventLoopClockConfig, MarketDataEngine, MarketDataPacket, VenueEventLoop,
     max_book_depth_bps_from_settings,
 };
-use algo_mm_market_data::replay::{
+use monte_market_data::replay::{
     CONTINUOUS_REPLAY_WINDOW_NS, HistoricalMarketDataReader, HistoricalReplayRun,
 };
-use algo_mm_signals::SignalRegistry;
-use algo_mm_simulator::{
+use monte_signals::SignalRegistry;
+use monte_simulator::{
     DEFAULT_LEVEL_CANCEL_AHEAD_EXPONENT, MultiInstrumentOrderBookExchangeSimulator,
     OrderBookExchangeSimulatorConfig, SimulatorTimeline, venue_time_packets,
 };
-use algo_mm_strategy::{
+use monte_strategy::{
     RuntimeBuildOptions, StrategyEngine, StrategyRunner, cancel_identifier_for_instrument,
 };
 use anyhow::{Context, Result, bail};
@@ -462,7 +462,7 @@ fn summarize_single_case(
 fn summarize_multi_case(
     case: &mut SimulationStrategyCase,
     case_spec: &SimulationStrategyCaseSpec,
-    final_fair_values: &BTreeMap<SignalId, algo_mm_signals::SignalSnapshot>,
+    final_fair_values: &BTreeMap<SignalId, monte_signals::SignalSnapshot>,
     gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {

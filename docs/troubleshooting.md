@@ -14,8 +14,8 @@ simulation, deployment, and live trading.
 
 | Symptom / Error | Likely Cause | Fix |
 | --- | --- | --- |
-| `SignalSampling.run` or `StrategySimulation` is very slow on real data | Running with default Cargo `dev` profile (debug build). | Prefix commands with `ALGO_MM_CARGO_PROFILE=release` (5–7× faster, identical output). Leave unset for unit tests. |
-| `ModuleNotFoundError: No module named 'algo_trading'` | `PYTHONPATH` is not pointing at `src`. | Prefix Python commands with `PYTHONPATH=src` (e.g. `PYTHONPATH=src python3 ...`). |
+| `SignalSampling.run` or `StrategySimulation` is very slow on real data | Running with default Cargo `dev` profile (debug build). | Prefix commands with `MONTE_CARGO_PROFILE=release` (5–7× faster, identical output). Leave unset for unit tests. |
+| `ModuleNotFoundError: No module named 'monte'` | `PYTHONPATH` is not pointing at `src`. | Prefix Python commands with `PYTHONPATH=src` (e.g. `PYTHONPATH=src python3 ...`). |
 | Signal values are blank in `samples.csv` or Actor places no orders | A Signal's `is_valid` is `false` (book not yet seeded, spread wider than filter, or insufficient depth). | Add warmup (`init_ts` before `start_ts`), check spread/depth limits (`max_depth_bps`), and inspect invalid rates before fitting ([Signals](concepts/signals.md#validity)). |
 | Simulation PnL ignores on-chain gas | Simulator charges default venue trading fees (`fees_bps`), not EVM gas. | Account for gas separately on on-chain venues (KURU2, Crystal, Perpl); see [Build A Strategy](core-workflow/build-a-strategy.md). |
 | `Quoter` or `Strategy` fails to build on `quantity` | Configured `quantity` is off the venue's size grid or below its minimum quantity. | Use a valid grid multiple above the venue minimum; `quantity` is never auto-rounded ([Order size rules](concepts/actors/README.md#order-size-rules-and-minimums)). |
@@ -24,14 +24,14 @@ simulation, deployment, and live trading.
 
 | Symptom / Error | Likely Cause | Fix |
 | --- | --- | --- |
-| `hosts.py` / `ship-release.py` prints a plan and changes nothing | Dry-run is the default safety mode. | Review the plan, commit config changes in `$ALGO_CONTROL_REPO`, and re-run with `--execute` ([Deployment](operations/deployment.md)). |
-| `hosts.py --execute` refuses to run ("uncommitted changes") | Config files in `$ALGO_CONTROL_REPO` differ from the committed `HEAD`. | Commit your changes in `$ALGO_CONTROL_REPO` first (`git -C "$ALGO_CONTROL_REPO" commit ...`). |
-| `hosts.py` fails on a brand-new host with a private repo | `~algo/.ssh/algo-trading-deploy` deploy key isn't installed yet. | Expected on first run: the first run creates `~algo`, then fails at `git clone`. Install the deploy key and `known_hosts` on the server, then re-run `--execute`. |
-| Recorder exits at startup mentioning `MARKET_DATA_SEGMENT_SPOOL` | The spool env var is required so segments are never recorded unregistered by accident. | Set `MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool` in prod, or `MARKET_DATA_SEGMENT_SPOOL=none` for local smoke tests ([Live Recording Setup](operations/recorder-setup/README.md#shared-environment)). |
-| `build-release.sh` fails with permission denied under `target/release/.fingerprint` | A previous build or pull was run as `root`, leaving root-owned files in `/srv/algo-mm`. | Never build as `root`. Always run `sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull` (re-running `hosts.py` bootstrap repairs ownership). |
+| `hosts.py` / `ship-release.py` prints a plan and changes nothing | Dry-run is the default safety mode. | Review the plan, commit config changes in `$MONTE_CONTROL_REPO`, and re-run with `--execute` ([Deployment](operations/deployment.md)). |
+| `hosts.py --execute` refuses to run ("uncommitted changes") | Config files in `$MONTE_CONTROL_REPO` differ from the committed `HEAD`. | Commit your changes in `$MONTE_CONTROL_REPO` first (`git -C "$MONTE_CONTROL_REPO" commit ...`). |
+| `hosts.py` fails on a brand-new host with a private repo | `~monte/.ssh/monte-deploy` deploy key isn't installed yet. | Expected on first run: the first run creates `~algo`, then fails at `git clone`. Install the deploy key and `known_hosts` on the server, then re-run `--execute`. |
+| Recorder exits at startup mentioning `MARKET_DATA_SEGMENT_SPOOL` | The spool env var is required so segments are never recorded unregistered by accident. | Set `MARKET_DATA_SEGMENT_SPOOL=/data/monte-segment-spool` in prod, or `MARKET_DATA_SEGMENT_SPOOL=none` for local smoke tests ([Live Recording Setup](operations/recorder-setup/README.md#shared-environment)). |
+| `build-release.sh` fails with permission denied under `target/release/.fingerprint` | A previous build or pull was run as `root`, leaving root-owned files in `/srv/monte`. | Never build as `root`. Always run `sudo -u monte -H /srv/monte/scripts/deployment/build-release.sh --pull` (re-running `hosts.py` bootstrap repairs ownership). |
 | Rebuilt binaries, but service still logs old `git_commit=` | Rebuilds never auto-restart services; running processes keep old inodes. | Restart the unit explicitly (`sudo systemctl restart <unit>`) and verify via `journalctl` ([Running commit](operations/deployment.md#running-commit)). |
-| Data Dashboard shows no coverage for a newly recorded instrument | `MARKET_DATA_SEGMENTS_DATABASE_URL` is missing in `/etc/algo-mm/algo-mm.env`, or the 15-min window hasn't closed yet. | Set `MARKET_DATA_SEGMENTS_DATABASE_URL` on the host and check `journalctl -u algo-mm-spool-ingest.service` ([Segment Pipeline](operations/segment-pipeline.md)). |
-| Upload timers fail on a host without object storage | `algo-mm-catalog-upload.timer` and `algo-mm-manifest-export.timer` are enabled by default. | Disable them with `sudo systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer`. |
+| Data Dashboard shows no coverage for a newly recorded instrument | `MARKET_DATA_SEGMENTS_DATABASE_URL` is missing in `/etc/monte/monte.env`, or the 15-min window hasn't closed yet. | Set `MARKET_DATA_SEGMENTS_DATABASE_URL` on the host and check `journalctl -u monte-spool-ingest.service` ([Segment Pipeline](operations/segment-pipeline.md)). |
+| Upload timers fail on a host without object storage | `monte-catalog-upload.timer` and `monte-manifest-export.timer` are enabled by default. | Disable them with `sudo systemctl disable --now monte-catalog-upload.timer monte-manifest-export.timer`. |
 
 ## Live Trading
 

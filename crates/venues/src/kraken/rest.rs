@@ -8,7 +8,7 @@
 use super::signing::{KrakenCredentials, next_nonce};
 use super::units::OrderUnits;
 use super::{AssetPairsResponse, MarketDefinition, resolve};
-use algo_mm_core::Timestamp;
+use monte_core::Timestamp;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;

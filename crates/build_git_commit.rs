@@ -1,5 +1,5 @@
-//! Shared build script for the deployed binaries (recorders, `algo_mm_bot`,
-//! LiveViewer): sets `ALGO_MM_GIT_COMMIT` to the checkout's commit so
+//! Shared build script for the deployed binaries (recorders, `monte_bot`,
+//! LiveViewer): sets `MONTE_GIT_COMMIT` to the checkout's commit so
 //! each binary can log which code it runs. The value is a 12-character hash,
 //! with `-dirty` when anything under `crates/` or the workspace manifests
 //! differs from it, or `unknown` when the build is not inside a git checkout.
@@ -13,7 +13,7 @@ const SOURCE_PATHS: [&str; 3] = ["crates", "Cargo.toml", "Cargo.lock"];
 
 fn main() {
     let commit = git_commit().unwrap_or_else(|| "unknown".to_owned());
-    println!("cargo:rustc-env=ALGO_MM_GIT_COMMIT={commit}");
+    println!("cargo:rustc-env=MONTE_GIT_COMMIT={commit}");
 }
 
 fn git_commit() -> Option<String> {

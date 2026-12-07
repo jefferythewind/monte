@@ -11,12 +11,12 @@
 use crate::RuntimeBuildError;
 pub use crate::order_rules::bybit_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{BybitCategoryConfig, BybitNetworkConfig, BybitVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::bybit::{
+use monte_config::{BybitCategoryConfig, BybitNetworkConfig, BybitVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::bybit::{
     BybitLiveConfig, BybitNetwork, Category, connect_bybit_live_venue,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 /// Cancels execute within a round trip over REST / WebSocket.
@@ -90,7 +90,7 @@ pub fn build_bybit_live_venue(
     // strategy on the same key or subaccount fails before touching resting
     // orders or leverage.
     crate::wallet_lock::claim_bybit_api_key(&api_key)?;
-    let uid = algo_mm_venues::bybit::query_api_uid_blocking(
+    let uid = monte_venues::bybit::query_api_uid_blocking(
         network.rest_url(),
         &api_key,
         &api_secret,
@@ -130,7 +130,7 @@ fn venue_error(message: String) -> RuntimeBuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_venues::bybit::MarketDefinition;
+    use monte_venues::bybit::MarketDefinition;
 
     #[test]
     fn order_rules_come_from_the_market_definition() {

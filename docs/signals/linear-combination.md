@@ -28,7 +28,7 @@ model.
 ## Python Usage
 
 ```python
-from algo_trading.signals import LinearCombination, PriceForNotional
+from monte.signals import LinearCombination, PriceForNotional
 
 fair_value = LinearCombination(
     weights=[0.7, 0.3],

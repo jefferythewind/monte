@@ -8,8 +8,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
-from algo_trading.market_data.metadata_db import (
+from monte.market_data.legacy_market import render_sidecar, sidecar_payload
+from monte.market_data.metadata_db import (
     SEGMENT_COLUMNS,
     build_manifest_export_query_script,
     build_schema_sql,

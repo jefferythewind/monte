@@ -8,9 +8,9 @@ import time
 def find_repo_root(start: Path) -> Path:
     current = start.resolve()
     for candidate in [current, *current.parents]:
-        if (candidate / "src" / "algo_trading" / "signal_sampling" / "sampling.py").exists():
+        if (candidate / "src" / "monte" / "signal_sampling" / "sampling.py").exists():
             return candidate
-    raise RuntimeError("Run this script from inside the algo-mm repo.")
+    raise RuntimeError("Run this script from inside the monte repo.")
 
 
 REPO_ROOT = find_repo_root(Path.cwd())
@@ -18,10 +18,10 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from algo_trading.deployment.research_files import research_deploy_files
-from algo_trading.signal_sampling import BookSampler, SignalSamplingSpec, TimeLookahead, TradeSampler
-from algo_trading.signal_sampling.historical_research import RemoteHistoricalResearchClient, RemoteHistoricalResearchConfig
-from algo_trading.signals import Constant, EMA, Expression, Midpoint, PriceForSize, TradeAttrImpulse
+from monte.deployment.research_files import research_deploy_files
+from monte.signal_sampling import BookSampler, SignalSamplingSpec, TimeLookahead, TradeSampler
+from monte.signal_sampling.historical_research import RemoteHistoricalResearchClient, RemoteHistoricalResearchConfig
+from monte.signals import Constant, EMA, Expression, Midpoint, PriceForSize, TradeAttrImpulse
 
 
 REFERENCE_INSTRUMENTS = {

@@ -1,7 +1,7 @@
 //! A strategy's feeds as `FeedIndex`es into the engine a cycle runs against.
 
 use crate::MarketDataEngine;
-use algo_mm_engine::FeedIndex;
+use monte_engine::FeedIndex;
 
 /// This strategy's feeds, in its own engine's index order, as indices into
 /// its own engine and into the shared engine of a batch run. A feed the

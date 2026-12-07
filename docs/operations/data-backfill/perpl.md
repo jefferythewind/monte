@@ -115,7 +115,7 @@ Four ignored tests run against a live RPC:
 
 ```bash
 PERPL_RPC_HTTP_URL=<archive rpc> \
-  cargo test -p algo-mm-market-data perpl::seed -- --ignored --nocapture
+  cargo test -p monte-market-data perpl::seed -- --ignored --nocapture
 ```
 
 | Test | Checks |
@@ -130,7 +130,7 @@ is what a backfill of old data walks:
 
 ```bash
 PERPL_RPC_HTTP_URL=<archive rpc> PERPL_SEED_TEST_BLOCK=79515828 \
-  cargo test -p algo-mm-market-data perpl::seed::tests::a_walked_book \
+  cargo test -p monte-market-data perpl::seed::tests::a_walked_book \
   -- --ignored --nocapture
 ```
 

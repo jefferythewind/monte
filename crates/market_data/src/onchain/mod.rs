@@ -21,7 +21,7 @@ pub(crate) mod test_chain;
 pub(crate) mod window_writer;
 
 use crate::evm_rpc::RpcLog;
-use algo_mm_engine::MarketDataUpdate;
+use monte_engine::MarketDataUpdate;
 use anyhow::Result;
 use apache_avro::{Schema, types::Value as AvroValue};
 use serde_json::Value as JsonValue;

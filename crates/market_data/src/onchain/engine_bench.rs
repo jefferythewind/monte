@@ -1,12 +1,12 @@
 //! Throughput of the per-row buffer path, and live receive-to-publish
 //! latency. Run with
-//! `cargo test -p algo-mm-market-data --release engine_row_throughput -- --ignored --nocapture`
+//! `cargo test -p monte-market-data --release engine_row_throughput -- --ignored --nocapture`
 //! or `engine_live_latency`.
 use super::*;
 use crate::onchain::{BlockOutput, DatasetSpec, Datasets, MarketKey, Seed};
-use algo_mm_core::Side;
-use algo_mm_engine::MarketDataUpdate;
-use algo_mm_feed::TradeUpdate;
+use monte_core::Side;
+use monte_engine::MarketDataUpdate;
+use monte_feed::TradeUpdate;
 use apache_avro::Schema;
 use serde_json::{Value as JsonValue, json};
 use std::{

@@ -1,24 +1,24 @@
 [package]
-name = "algo-mm-strategy"
+name = "monte-strategy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_strategy"
+name = "monte_strategy"
 path = "src/lib.rs"
 
 [features]
-profiling = ["algo-mm-engine/profiling", "algo-mm-signals/profiling"]
+profiling = ["monte-engine/profiling", "monte-signals/profiling"]
 
 [dependencies]
-algo-mm-actors.workspace = true
-algo-mm-config.workspace = true
-algo-mm-core.workspace = true
-algo-mm-engine.workspace = true
-algo-mm-execution.workspace = true
-algo-mm-feed.workspace = true
-algo-mm-post-trade.workspace = true
-algo-mm-signals.workspace = true
+monte-actors.workspace = true
+monte-config.workspace = true
+monte-core.workspace = true
+monte-engine.workspace = true
+monte-execution.workspace = true
+monte-feed.workspace = true
+monte-post-trade.workspace = true
+monte-signals.workspace = true
 serde_json.workspace = true

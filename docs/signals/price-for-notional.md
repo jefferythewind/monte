@@ -52,7 +52,7 @@ instrument's aggregate order book.
 ## Python Usage
 
 ```python
-from algo_trading.signals import PriceForNotional
+from monte.signals import PriceForNotional
 
 pfn = PriceForNotional(
     "KURU2.XAUT0USDC",

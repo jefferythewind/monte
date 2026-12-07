@@ -8,7 +8,7 @@
   callgrind instruction counts (`valgrind --tool=callgrind` +
   `callgrind_annotate` on a release binary, which removes wall-clock noise and
   shows exact per-function instruction cost) **and** wall-clock timing paired
-  with the built-in `--features profiling` counters (`ALGO_MM_PROFILE=1` /
+  with the built-in `--features profiling` counters (`MONTE_PROFILE=1` /
   `--profile`); see `docs/core-workflow/profiling.md`. Record the baseline
   instruction counts, wall time, and profile breakdown.
 - Make the optimization, then rerun both callgrind instruction counts and

@@ -12,7 +12,7 @@ use crate::recorder_common::{
     AvroCodecChoice, env_var_any, market_data_root_env, parse_segment_duration_env, run_seconds_env,
 };
 use ::databento::dbn::{ErrorCode, ErrorMsg, RecordRef, SymbolMappingMsg};
-use algo_mm_venues::databento::{self as definitions, MarketDefinition};
+use monte_venues::databento::{self as definitions, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{collections::BTreeSet, env, path::PathBuf};
@@ -74,7 +74,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: a Databento raw symbol,
 /// `SPY`, in the dataset `DATABENTO_DATASET` names. The instrument ID comes
-/// from the naming rule in `algo_mm_venues::databento`, never from the host.
+/// from the naming rule in `monte_venues::databento`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedSymbol {

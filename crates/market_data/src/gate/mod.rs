@@ -29,7 +29,7 @@ use crate::recorder_common::{
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_venues::gate::{self, Category};
+use monte_venues::gate::{self, Category};
 use anyhow::{Context, Result, bail};
 use apache_avro::{Codec, Schema, types::Value};
 use book::{LocalBook, SequenceCheck};

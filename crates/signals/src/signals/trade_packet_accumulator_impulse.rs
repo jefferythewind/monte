@@ -22,9 +22,9 @@
 //! - After the packet, resets its accumulator and value to `0.0`, or to
 //!   invalid for `min_price` and `max_price`.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::FeedTradeUpdate;
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::FeedTradeUpdate;
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
@@ -207,8 +207,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::Side;
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_core::Side;
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     #[test]

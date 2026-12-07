@@ -7,8 +7,8 @@ use super::live::{
 use super::orders::{CancelAction, HelloTradeOrders};
 use super::signing::{HelloTradeSigner, OrderFields};
 use crate::worker::VenueEvent;
-use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
-use algo_mm_execution::{
+use monte_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
+use monte_execution::{
     CancelOrderRequest, ExecutionVenue, FeeBps, FillLiquidity, OrderEvent, OrderRequest,
     RejectReason, SubmitOrderRequest,
 };
@@ -1012,7 +1012,7 @@ fn the_live_venue_trades_and_replaces() {
         .unwrap();
     let id = mock.expect("placeOrder")["traderOrderId"].as_u64().unwrap();
     // A replace goes out as a cancel, then the new order.
-    let replace = algo_mm_execution::ReplaceOrderRequest {
+    let replace = monte_execution::ReplaceOrderRequest {
         cancel: cancel("o1", Side::Buy),
         submit: submit("o2", Side::Buy, 65001.0, 0.01),
     };
@@ -1073,7 +1073,7 @@ fn every_request_is_timed_sent_or_not() {
     mock.send(report("Add", id, json!({})));
     assert_eq!(wait_for_timings(&mut venue, 1), [("o3".to_owned(), true)]);
     venue
-        .replace(algo_mm_execution::ReplaceOrderRequest {
+        .replace(monte_execution::ReplaceOrderRequest {
             cancel: cancel("o3", Side::Buy),
             submit: submit("o4", Side::Buy, 65001.0, 0.01),
         })
@@ -1379,7 +1379,7 @@ fn startup_fails_for_a_tick_off_the_price_grid() {
 /// earlier, with 4001, so the 4015 shows the server accepted the signature.
 /// Sends no order. HelloTrade refuses trading connections from some regions
 /// (`region_restricted`), so run it from a host allowed to trade, with
-/// `cargo test -p algo-mm-venues hellotrade::tests::live_deployment -- --ignored`.
+/// `cargo test -p monte-venues hellotrade::tests::live_deployment -- --ignored`.
 #[test]
 #[ignore = "connects to a live HelloTrade deployment"]
 fn live_deployment_accepts_our_authentication_signature() {
@@ -1452,7 +1452,7 @@ fn rand_key() -> [u8; 32] {
 /// market, so it cannot fill), and cancels it. An unfunded wallet gets
 /// `4100 Insufficient margin`; either way the venue must not refuse the
 /// signature (4001) or nonce (4002). Prints every reply. Run with
-/// `HELLOTRADE_TEST_KEY=0x... cargo test -p algo-mm-venues
+/// `HELLOTRADE_TEST_KEY=0x... cargo test -p monte-venues
 /// hellotrade::tests::live_deployment_takes -- --ignored --nocapture`.
 #[test]
 #[ignore = "trades on a live HelloTrade deployment"]
@@ -1625,7 +1625,7 @@ fn apply_invite(api_url: &str, signer: &HelloTradeSigner, wallet: &str, code: &s
 /// collateral and no resting BTC orders): two post-only BTC buys at $1,000
 /// and $1,001 that cannot fill, then the shutdown's cancels, which go as one
 /// `cancelAll`. Each order must come back `CancelAccepted`. Prints every
-/// event. Run with `HELLOTRADE_TEST_KEY=0x... cargo test -p algo-mm-venues
+/// event. Run with `HELLOTRADE_TEST_KEY=0x... cargo test -p monte-venues
 /// hellotrade::tests::live_deployment_reports_each_order_a_cancel_all_removes
 /// -- --ignored --nocapture`.
 #[test]
@@ -1682,7 +1682,7 @@ fn live_deployment_reports_each_order_a_cancel_all_removes() {
 /// $1,000 that cannot fill, then its cancel. HelloTrade's own `Add` and
 /// `Cancelled` reports must come back as `Accepted` and `CancelAccepted`.
 /// Prints every event. Run with `HELLOTRADE_TEST_KEY=0x... cargo test -p
-/// algo-mm-venues hellotrade::tests::live_deployment_round_trips -- --ignored
+/// monte-venues hellotrade::tests::live_deployment_round_trips -- --ignored
 /// --nocapture`.
 #[test]
 #[ignore = "trades on a live HelloTrade deployment"]

@@ -156,6 +156,10 @@ h1 {
   font-weight: 500;
   margin: 0;
 }
+.brand-logo {
+  display: block;
+  flex: none;
+}
 .read-only-tag {
   border: 1px solid currentColor;
   border-radius: 4px;

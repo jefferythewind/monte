@@ -5,9 +5,9 @@ use super::orders::{
 use super::signing::HyperliquidSigner;
 use super::units::OrderUnits;
 use crate::worker::VenueEvent;
-use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
-use algo_mm_execution::VenueTime;
-use algo_mm_execution::{
+use monte_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
+use monte_execution::VenueTime;
+use monte_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectKind, RejectReason,
     ReplaceOrderRequest, SubmitOrderRequest,
 };
@@ -1736,7 +1736,7 @@ fn live_config(socket: &MockSocket, api: &MockApi) -> HyperliquidLiveConfig {
 fn spawn(
     config: HyperliquidLiveConfig,
     settle: Duration,
-) -> Result<crate::worker::WorkerVenue, algo_mm_execution::ExecutionError> {
+) -> Result<crate::worker::WorkerVenue, monte_execution::ExecutionError> {
     spawn_live_venue_with(
         config,
         HyperliquidSigner::new(KEY, true).unwrap(),
@@ -2200,8 +2200,8 @@ fn every_request_is_timed_sent_or_not() {
 #[test]
 fn cancelling_unsent_order_at_in_flight_cap_skips_wire_and_updates_order_manager() {
     use crate::worker::wait_for_timings;
-    use algo_mm_actors::OrderIntent;
-    use algo_mm_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
+    use monte_actors::OrderIntent;
+    use monte_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
 
     let socket = MockSocket::start();
     let api = MockApi::start();
@@ -2292,7 +2292,7 @@ fn dropping_the_venue_with_orders_open_cancels_them() {
 /// The live testnet accepts our signatures: an order far from the market
 /// rests, and its cancel lands. Needs a funded testnet account's key in
 /// `HYPERLIQUID_TESTNET_KEY`. Run with
-/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet`.
+/// `cargo test -p monte-venues -- --ignored hyperliquid_testnet`.
 #[test]
 #[ignore = "trades on the Hyperliquid testnet"]
 fn hyperliquid_testnet_takes_our_signed_orders_and_cancels() {
@@ -2335,7 +2335,7 @@ fn hyperliquid_testnet_takes_our_signed_orders_and_cancels() {
 /// rests the new one under its own cloid, and a replace of a new order whose
 /// modify is unanswered still lands on it. Needs a funded testnet account's
 /// key in `HYPERLIQUID_TESTNET_KEY`. Run with
-/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet_takes_our_modifies`.
+/// `cargo test -p monte-venues -- --ignored hyperliquid_testnet_takes_our_modifies`.
 #[test]
 #[ignore = "trades on the Hyperliquid testnet"]
 fn hyperliquid_testnet_takes_our_modifies() {
@@ -2404,7 +2404,7 @@ fn hyperliquid_testnet_takes_our_modifies() {
 /// order signed by a fresh key that holds no account comes back naming the
 /// address the exchange recovered, which must be the key's. A wrong hash or
 /// signature recovers some other address. No funds needed. Run with
-/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet_recovers`.
+/// `cargo test -p monte-venues -- --ignored hyperliquid_testnet_recovers`.
 #[test]
 #[ignore = "calls the Hyperliquid testnet"]
 fn hyperliquid_testnet_recovers_our_signer_from_our_signature() {

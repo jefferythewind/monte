@@ -13,9 +13,9 @@
 //! - Emits `TransactionHash` as a text value.
 //! - Becomes invalid when the feed does not currently have that attribute.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, SignalId};
+use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
@@ -140,8 +140,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},
     };
-    use algo_mm_core::Side;
-    use algo_mm_feed::{BlockchainAttrs, BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+    use monte_core::Side;
+    use monte_feed::{BlockchainAttrs, BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
     use serde_json::Value;
 
     #[test]

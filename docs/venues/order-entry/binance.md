@@ -18,7 +18,7 @@ and User Data Streams.
 ## Orders
 
 - **Client order IDs:** every order gets a run-scoped `newClientOrderId`
-  (`algo_<run_hex>_<seq>`, <= 26 ASCII characters) before it is sent. Cancels
+  (`monte_<run_hex>_<seq>`, <= 27 ASCII characters) before it is sent. Cancels
   and modifies name it via `origClientOrderId`, so an order can be cancelled
   before its placement acknowledgement arrives. If an early cancel races ahead
   of its placement (`-2011 Unknown order sent`), the adapter defers it and

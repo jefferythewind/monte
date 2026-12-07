@@ -21,8 +21,8 @@ def recorded_instruments(root):
 
 
 def build_binaries():
-    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-recorder',
-                    '--bin', 'hellotrade_recorder', '-p', 'algo-mm-signal-sampling',
+    subprocess.run(['cargo', 'build', '-q', '-p', 'monte-market-data-recorder',
+                    '--bin', 'hellotrade_recorder', '-p', 'monte-signal-sampling',
                     '--bin', 'signal_sampling'],
                    cwd=REPO, check=True)
 
@@ -61,8 +61,8 @@ class HelloTradeWireRecordingTests(unittest.TestCase):
 
 def sample_recorded_data(data_root, output_dir, diagnostics=None):
     import csv
-    from algo_trading.signal_sampling import BookSampler, TradeSampler, SignalSampling, SignalSamplingSpec
-    from algo_trading.signals import BookField, TradeAttrImpulse
+    from monte.signal_sampling import BookSampler, TradeSampler, SignalSampling, SignalSamplingSpec
+    from monte.signals import BookField, TradeAttrImpulse
     repo = REPO
     rows = []
     columns = ['timestamp', 'BP', 'BQ', 'AQ', 'AP', 'trade_signed_quantity', 'trade_price', 'book', 'trade']
@@ -174,7 +174,7 @@ class HelloTradeSamplingTests(unittest.TestCase):
         # the catalog names them with no sidecar.
         from tempfile import TemporaryDirectory
         import os
-        from algo_trading.market_data.catalog import classify_partition
+        from monte.market_data.catalog import classify_partition
         build_binaries()
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

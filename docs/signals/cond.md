@@ -27,7 +27,7 @@ the unselected branch does not affect output validity.
 ## Python Usage
 
 ```python
-from algo_trading.signals import BookField, Cond, Expression, Invalid, Midpoint
+from monte.signals import BookField, Cond, Expression, Invalid, Midpoint
 
 instrument = "KURU2.MONUSDC"
 bid = BookField(instrument, side="bid", field="price")

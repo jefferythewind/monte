@@ -1,7 +1,7 @@
 from pathlib import Path
 import unittest
 
-from algo_trading.market_data.catalog import classify_partition
+from monte.market_data.catalog import classify_partition
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "market_data"
 MONUSDC_ADDRESS = "0x39fae95717cfd4bda22317f1c124660a166b6bec"

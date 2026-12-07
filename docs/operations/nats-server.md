@@ -31,7 +31,7 @@ Related docs:
 ```mermaid
 flowchart LR
     Rec["Recorders"] -->|"md.<venue>.*"| NATS["nats-server (127.0.0.1:4222)"]
-    NATS -->|"md.<venue>.*"| Strat["Strategies (algo_mm_bot)"]
+    NATS -->|"md.<venue>.*"| Strat["Strategies (monte_bot)"]
     NATS -->|"md.<venue>.*"| Viewer["LiveViewer"]
     Strat <-->|"strategy.<id>.{status,log,control}"| NATS
     Viewer <-->|"strategy.*.{status,log,control}"| NATS
@@ -106,7 +106,7 @@ Always restart in this order:
 
 1. Set each live strategy to `Stopped` in LiveViewer and confirm zero active
    orders.
-2. Stop the strategy units: `sudo systemctl stop algo-mm-strategy-<id>`.
+2. Stop the strategy units: `sudo systemctl stop monte-strategy-<id>`.
 3. Restart NATS: `sudo systemctl restart nats-server`.
 4. Confirm recorders reconnected (count should match your recorder units):
    `curl -s 127.0.0.1:8222/connz | grep -c market-data-writer`
@@ -119,11 +119,11 @@ connection:
 
 | Client name | Process |
 | --- | --- |
-| `algo-mm-<venue>-market-data-writer` | Recorder (Binance, Bybit, OKX run one per category) |
-| `algo-mm-live-bot` | Live strategy (distinguished by subscriptions) |
-| `algo-mm-shadow-bot` | Shadow-live strategy |
-| `algo-mm-live-viewer`, `algo-mm-live-viewer-strategy` | LiveViewer |
-| `algo-mm-strategy-status-publisher` | Strategy status publisher |
+| `monte-<venue>-market-data-writer` | Recorder (Binance, Bybit, OKX run one per category) |
+| `monte-live-bot` | Live strategy (distinguished by subscriptions) |
+| `monte-shadow-bot` | Shadow-live strategy |
+| `monte-live-viewer`, `monte-live-viewer-strategy` | LiveViewer |
+| `monte-strategy-status-publisher` | Strategy status publisher |
 
 A subscriber whose `pending_bytes` stays above zero is falling behind; `/varz`
 counts disconnects due to slowness under `slow_consumers`.
@@ -250,14 +250,14 @@ authorization {
   `ws://`, `?`, `#`, or extra `@` are rejected. NKeys, JWTs, and `.creds` are
   not supported.
 - Every client redacts passwords/tokens to `***` in logs and LiveViewer status
-  (`algo_mm_market_data::nats_auth::parse_nats_url`).
+  (`monte_market_data::nats_auth::parse_nats_url`).
 - Put `MARKET_DATA_NATS_URL` (recorders) and `NATS_URL` (strategies,
   LiveViewer) in an `EnvironmentFile`, never `--nats-url` (which leaks in `ps`).
 - **Per-unit identities:** because generated units share one `EnvironmentFile`,
   override a unit's URL via a drop-in adding a second `EnvironmentFile=` after
   the shared one (e.g. `/etc/systemd/system/<unit>.service.d/nats.conf` →
-  `EnvironmentFile=/etc/algo-mm/nats-<unit>.env`). Note that units share the
-  `algo` OS user, so per-identity auth constrains NATS subject access rather
+  `EnvironmentFile=/etc/monte/nats-<unit>.env`). Note that units share the
+  `monte` OS user, so per-identity auth constrains NATS subject access rather
   than OS-level file isolation.
 
 ### Failures

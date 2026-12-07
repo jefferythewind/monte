@@ -1,20 +1,20 @@
 use super::*;
 use crate::feed_indices::FeedIndices;
-use algo_mm_actors::{
+use monte_actors::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, ActorOrderStatus, ActorParams,
     Aggressor, InFlightIoc, OrderIntent, Quoter, RestingOrder,
 };
-use algo_mm_config::{SignalConfig, StrategyConfig};
-use algo_mm_core::{
+use monte_config::{SignalConfig, StrategyConfig};
+use monte_core::{
     ActorId, BookEvent, BookLevel, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
-use algo_mm_execution::{
+use monte_execution::{
     CancelOrderIdentifier, FillLiquidity, OrderEvent, OrderManager, OrderRequest,
     RecordingExecutionVenue, RejectReason,
 };
-use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
-use algo_mm_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
-use algo_mm_signals::{
+use monte_feed::{BookOrder, BookUpdate, FeedBookLevel, TradeUpdate};
+use monte_post_trade::{ActionTriggerType, ActionType, InMemoryPostTradeSink, PostTradeRecord};
+use monte_signals::{
     SignalNotification, SignalRegistry, SignalSnapshot, SignalUpdate, SignalValue,
 };
 use serde_json::{Map, Value};
@@ -887,7 +887,7 @@ fn valuation_becoming_valid_with_unchanged_value_wakes_quoter_and_aggressor() {
             "Aggressor:a1",
             "KURU1.MONUSDC",
             1000.0,
-            algo_mm_actors::IterationLimits::aggressor(100.0),
+            monte_actors::IterationLimits::aggressor(100.0),
             1.0,
             0.0,
             0.0,
@@ -1601,7 +1601,7 @@ fn market_data_engine_does_not_clean_unsupported_feed_books_on_trade() {
 fn on_packet_with_feeds(
     engine: &mut MarketDataEngine,
     packet: MarketDataPacket,
-) -> (Vec<MarketDataEngineCycle>, Vec<algo_mm_feed::Feed>) {
+) -> (Vec<MarketDataEngineCycle>, Vec<monte_feed::Feed>) {
     let mut cycles = Vec::new();
     let mut feeds = Vec::new();
     for update in packet.into_updates() {
@@ -1797,7 +1797,7 @@ fn market_data_engine_uncrosses_what_a_batch_leaves_crossed() {
 
     engine.on_packet(MarketDataPacket::multi_level_book_update(
         instrument.clone(),
-        algo_mm_feed::MultiLevelBookUpdate::new(
+        monte_feed::MultiLevelBookUpdate::new(
             2,
             vec![
                 BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
@@ -1865,7 +1865,7 @@ fn market_data_engine_lets_a_batch_cancel_the_levels_its_own_bid_crosses() {
         };
         engine.on_packet(MarketDataPacket::multi_level_book_update(
             instrument.clone(),
-            algo_mm_feed::MultiLevelBookUpdate::new(2, updates),
+            monte_feed::MultiLevelBookUpdate::new(2, updates),
         ));
 
         assert_eq!(
@@ -1891,7 +1891,7 @@ fn market_data_engine_reads_no_crossing_from_a_level_the_batch_undid() {
 
     engine.on_packet(MarketDataPacket::multi_level_book_update(
         instrument.clone(),
-        algo_mm_feed::MultiLevelBookUpdate::new(
+        monte_feed::MultiLevelBookUpdate::new(
             2,
             vec![
                 BookUpdate::new(2, Side::Sell, 0.0213, 0.0, 5.0),
@@ -1931,7 +1931,7 @@ fn level_batch_outcome(
     engine.record_stale_order_removals();
     engine.on_packet(MarketDataPacket::multi_level_book_update(
         instrument.clone(),
-        algo_mm_feed::MultiLevelBookUpdate::new(
+        monte_feed::MultiLevelBookUpdate::new(
             2,
             batch
                 .iter()
@@ -2011,8 +2011,8 @@ fn market_data_engine_removes_orders_a_new_resting_order_crosses() {
         &mut engine,
         MarketDataPacket::single(MarketDataUpdate::perpl_order_update(
             instrument.clone(),
-            algo_mm_engine::PerplSourceEventType::OrderPlaced,
-            algo_mm_feed::OrderBookUpdate::new(
+            monte_engine::PerplSourceEventType::OrderPlaced,
+            monte_feed::OrderBookUpdate::new(
                 BookUpdate::new(2, Side::Buy, 0.0213, 0.0, 5.0),
                 "b3",
                 5.0,
@@ -2031,7 +2031,7 @@ fn market_data_engine_removes_orders_a_new_resting_order_crosses() {
     assert_eq!(removals.len(), 1);
     assert_eq!(
         removals[0].evidence,
-        algo_mm_feed::CrossingEvidence::RestingOrder {
+        monte_feed::CrossingEvidence::RestingOrder {
             side: Side::Buy,
             price: 0.0213
         }
@@ -2049,8 +2049,8 @@ fn market_data_engine_removes_orders_a_fill_crosses_in_the_fill_book_cycle() {
         &mut engine,
         MarketDataPacket::single(MarketDataUpdate::crystal_maker_order_filled(
             instrument.clone(),
-            algo_mm_engine::CrystalTradeOrderUpdate {
-                order_book_update: algo_mm_feed::OrderBookUpdate::new(
+            monte_engine::CrystalTradeOrderUpdate {
+                order_book_update: monte_feed::OrderBookUpdate::new(
                     BookUpdate::new(2, Side::Buy, 0.0212, 7.0, 6.0),
                     "b2",
                     6.0,
@@ -2095,8 +2095,8 @@ fn market_data_engine_judges_a_fill_by_its_makers_resting_price() {
     engine.on_packet(MarketDataPacket::single(
         MarketDataUpdate::perpl_maker_order_filled(
             instrument.clone(),
-            algo_mm_engine::PerplMakerOrderFilledUpdate {
-                order_book_update: algo_mm_feed::OrderBookUpdate::new(
+            monte_engine::PerplMakerOrderFilledUpdate {
+                order_book_update: monte_feed::OrderBookUpdate::new(
                     BookUpdate::new(2, Side::Buy, 0.0212, 7.0, 6.0),
                     "b2",
                     6.0,
@@ -2214,7 +2214,7 @@ fn a_non_finite_starting_position_is_rejected() {
 #[test]
 fn a_configured_quantity_off_the_venue_grid_is_refused() {
     let config = starting_position_config(&[quoter_config_json("Quoter:kuru", "KURU1.MONUSDC")]);
-    let rules = |size_units| algo_mm_actors::OrderSizeRules {
+    let rules = |size_units| monte_actors::OrderSizeRules {
         size_units: Some(size_units),
         min_notional: 0.0,
         min_quantity: 0.0,
@@ -2226,7 +2226,7 @@ fn a_configured_quantity_off_the_venue_grid_is_refused() {
 
     let under_minimum = RuntimeBuildOptions::new(0.01).with_order_rules(
         "KURU1.MONUSDC",
-        algo_mm_actors::OrderSizeRules {
+        monte_actors::OrderSizeRules {
             min_quantity: 2000.0,
             ..rules(1.0)
         },
@@ -2320,7 +2320,7 @@ fn an_aggressor_is_refused_a_side_valuation() {
     }"#;
     let mut config = starting_position_config(&[aggressor.to_owned()]);
     // Config validation refuses it too; the runtime build checks on its own.
-    let algo_mm_config::ActorConfig::Aggressor(aggressor) = &mut config.actors[0] else {
+    let monte_config::ActorConfig::Aggressor(aggressor) = &mut config.actors[0] else {
         panic!("expected an Aggressor");
     };
     aggressor.ask_valuation = Some(SignalId::from("Midpoint:fair"));
@@ -5218,7 +5218,7 @@ fn mark_at(
     position: f64,
     starting_position: f64,
     fair_value: SignalSnapshot,
-    timestamp: algo_mm_core::Timestamp,
+    timestamp: monte_core::Timestamp,
 ) -> Option<StrategyMetrics> {
     let Some(value) = fair_value.value.as_f64().filter(|_| fair_value.is_valid) else {
         state.mark_invalid_pnl_marks();
@@ -5256,7 +5256,7 @@ fn sample_quoter() -> Quoter {
             "Quoter:q1",
             "KURU1.MONUSDC",
             1000.0,
-            algo_mm_actors::IterationLimits::quoter(50.0, 100.0, 0.0),
+            monte_actors::IterationLimits::quoter(50.0, 100.0, 0.0),
             2.0,
             0.5,
             0.25,
@@ -5270,7 +5270,7 @@ fn sample_aggressor() -> Aggressor {
         "Aggressor:a1",
         "KURU1.MONUSDC",
         1000.0,
-        algo_mm_actors::IterationLimits::aggressor(100.0),
+        monte_actors::IterationLimits::aggressor(100.0),
         1.0,
         0.5,
         0.25,

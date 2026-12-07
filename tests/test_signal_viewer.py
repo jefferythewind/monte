@@ -12,24 +12,24 @@ from tempfile import TemporaryDirectory
 import unittest
 from urllib.request import urlopen
 
-from algo_trading.signal_sampling import build_signal_viewer
-from algo_trading.signal_sampling.signal_viewer._html import _viewer_html
-from algo_trading.signal_sampling.signal_viewer._server import (
+from monte.signal_sampling import build_signal_viewer
+from monte.signal_sampling.signal_viewer._html import _viewer_html
+from monte.signal_sampling.signal_viewer._server import (
     _IndexedTrace,
     copy_signal_viewer_trace_index,
     _trace_index_path,
     serve_signal_viewer_trace,
 )
-from algo_trading.signal_sampling.signal_viewer._simulation import (
+from monte.signal_sampling.signal_viewer._simulation import (
     _simulation_response_paths,
     _annotate_viewer_trace,
     _enrich_viewer_trace_signal_tree_from_strategy,
 )
-from algo_trading.signal_sampling.signal_viewer_sim import (
+from monte.signal_sampling.signal_viewer_sim import (
     build_simulation_viewer_request,
     serve_simulation_viewer,
 )
-from algo_trading.signals import Constant, Expression, PriceForSize
+from monte.signals import Constant, Expression, PriceForSize
 
 
 class SignalViewerTests(unittest.TestCase):
@@ -1844,7 +1844,7 @@ def _run_order_book_js(script: str) -> dict[str, object]:
 
     asset_path = (
         Path(__file__).resolve().parents[1]
-        / "src/algo_trading/signal_sampling/signal_viewer/assets/order_book.js"
+        / "src/monte/signal_sampling/signal_viewer/assets/order_book.js"
     )
     wrapper = f"""
 const fs = require("fs");

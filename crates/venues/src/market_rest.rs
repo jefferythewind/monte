@@ -12,7 +12,7 @@ pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
 ) -> Result<T, String> {
     let response = http
         .get(url)
-        .header(reqwest::header::USER_AGENT, "algo-mm-market-data")
+        .header(reqwest::header::USER_AGENT, "monte-market-data")
         .send()
         .await
         .map_err(|error| format!("{venue} request {url} failed: {error}"))?;

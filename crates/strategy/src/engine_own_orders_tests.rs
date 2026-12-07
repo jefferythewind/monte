@@ -1,10 +1,10 @@
 use super::*;
 use crate::RuntimeBuildOptions;
-use algo_mm_core::{Side, VenueOrderId};
-use algo_mm_engine::BookSnapshot;
-use algo_mm_execution::{OrderEvent, OrderRequest};
-use algo_mm_feed::{BookUpdate, FeedBookLevel};
-use algo_mm_signals::{SignalRegistry, SignalValue};
+use monte_core::{Side, VenueOrderId};
+use monte_engine::BookSnapshot;
+use monte_execution::{OrderEvent, OrderRequest};
+use monte_feed::{BookUpdate, FeedBookLevel};
+use monte_signals::{SignalRegistry, SignalValue};
 
 const QUOTED: &str = "KURU1.MONUSDC";
 const WHOLE: &str = "Microprice:whole";
@@ -181,7 +181,7 @@ fn a_packet_after_no_order_change_skips_the_handoff() {
     // shows whether the next packet hands them over again.
     engine.market_data.set_own_resting_orders(
         &InstrumentId::from(QUOTED),
-        algo_mm_signals::OwnRestingOrders::default(),
+        monte_signals::OwnRestingOrders::default(),
     );
     engine
         .on_book_update(
@@ -301,11 +301,11 @@ fn book_packet_with_dirty_own_orders_propagates_once_matching_simulation() {
 
     // Single book packet on QUOTED removes our bid and adds market bid 100 x 10,000.
     let packet = MarketDataPacket::new(vec![
-        algo_mm_engine::MarketDataUpdate::book_update(
+        monte_engine::MarketDataUpdate::book_update(
             QUOTED,
             BookUpdate::new(6, Side::Buy, bid_price, 1_000.0, 0.0),
         ),
-        algo_mm_engine::MarketDataUpdate::book_update(
+        monte_engine::MarketDataUpdate::book_update(
             QUOTED,
             BookUpdate::new(6, Side::Buy, 100.0, 0.0, 10_000.0),
         ),

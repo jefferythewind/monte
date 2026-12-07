@@ -88,8 +88,8 @@ pool the touch is about 61 bp wide, the fee either side plus a tick.
 Shared on-chain recorder settings:
 [On-chain Venue Recording](../../operations/recorder-setup/onchain.md).
 
-- **Binary**: `univ3_recorder` (package `algo-mm-market-data-recorder`), run
-  as `algo-mm-recorder-univ3.service` from a `recorders` entry in the
+- **Binary**: `univ3_recorder` (package `monte-market-data-recorder`), run
+  as `monte-recorder-univ3.service` from a `recorders` entry in the
   production services config.
 - **Code**: `crates/market_data/src/univ3/` holds what v3 differs in: its
   events, its archive rows, its storage reads, and its `ClmmProtocol`
@@ -135,7 +135,7 @@ serve that chain (`eth_chainId`), or the recorder refuses to start.
 own variables (such as `ETHEREUM_RPC_URL`), added with the chain's support in
 `onchain::resolve::chain_rpc`; until then any chain but Monad (143) is
 refused. Keep the URL, which can carry a key, in the host's environment file
-(`/etc/algo-mm/algo-mm.env`), not in the unit's `extra_env`, which deployment
+(`/etc/monte/monte.env`), not in the unit's `extra_env`, which deployment
 copies into the checked-in services config's generated example.
 
 The factory listed pools must come from is Uniswap's on the chain: Monad's is

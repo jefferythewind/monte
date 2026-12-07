@@ -12,9 +12,9 @@
 //! to `on_before_end_of_packet`, which runs after packet feed callbacks and
 //! before `on_after_packet`.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, SignalId};
-use algo_mm_feed::{
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, SignalId};
+use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedSubscriptions, FeedTradeUpdate,
 };
 use pending::PendingSignals;
@@ -1536,8 +1536,8 @@ fn display_signal(signal: &Option<SignalId>) -> String {
 #[cfg(test)]
 pub(crate) mod test_support {
     use super::*;
-    use algo_mm_core::Side;
-    use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+    use monte_core::Side;
+    use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 
     pub(crate) fn signal_config(
         id: &str,

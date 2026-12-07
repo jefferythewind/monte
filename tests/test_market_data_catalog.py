@@ -8,15 +8,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.avro_header import read_avro_metadata
-from algo_trading.market_data.catalog import (
+from monte.market_data.avro_header import read_avro_metadata
+from monte.market_data.catalog import (
     header_symbol,
     UnresolvedMarketError,
     build_catalog,
     classify_partition,
     main,
 )
-from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
+from monte.market_data.legacy_market import render_sidecar, sidecar_payload
 
 
 class MarketDataCatalogTests(unittest.TestCase):
@@ -310,7 +310,7 @@ class MarketDataCatalogTests(unittest.TestCase):
                 / "100_200.avro",
                 b"resolved",
             )
-            with self.assertLogs("algo_trading.market_data.catalog", level="ERROR") as logs:
+            with self.assertLogs("monte.market_data.catalog", level="ERROR") as logs:
                 summary = build_catalog(market_data_root=market_data_root, catalog_root=catalog_root)
             self.assertEqual(summary.scanned_files, 3)
             self.assertEqual(summary.cataloged_segments, 1)

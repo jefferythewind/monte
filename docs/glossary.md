@@ -35,14 +35,14 @@ commit messages. Use these terms; do not introduce synonyms.
   subscribes to a venue, writes segments, and publishes the live stream.
   **Recording** is what it does.
   - In code: the `<venue>_recorder` binaries in `market_data_recorder`, run as
-    `algo-mm-recorder-<venue>.service` units (`algo-mm-recorder-<venue>-spot`
+    `monte-recorder-<venue>.service` units (`monte-recorder-<venue>-spot`
     and `-perp` for those four) listed under `recorders` in the deployment
     config.
   - Replaces: listener, capture writer, capture service, market data writer,
     feed writer, `*_market_data_writer`, and, for Kuru and Perpl,
     `kuru_historical_market_data_writer` and `perpl_backfill`
     (production runs these as recorders), the `market_data_archive` crate, the
-    `capture_services` deployment key, and `algo-mm-capture-<venue>` units.
+    `capture_services` deployment key, and `monte-capture-<venue>` units.
     Retire "capture" entirely; it also named the research tool now called
     [signal sampling](#activities-replay-vs-live).
 - **Backfill**: a bounded run that records a past time range. A backfill writes
@@ -82,7 +82,7 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Segment spool**: the directory where recorders announce finalized segments
   (`MARKET_DATA_SEGMENT_SPOOL`).
 - **Segment index**: the Postgres table `market_data_segments`, filled from the
-  spool by `algo-mm-spool-ingest`.
+  spool by `monte-spool-ingest`.
   - Replaces: metadata catalog, Postgres index, segment database.
 - **Colo**: a location an installation runs servers in, such as a data
   center or cloud region, named by a short abbreviation (ideally three
@@ -90,14 +90,14 @@ commit messages. Use these terms; do not introduce synonyms.
   control repo's `deploy/colos.csv`. Each colo's recordings are a separate
   copy, under its own trees:
   `{colo}/market-data/v1/` and `{colo}/catalog/v1/` in object storage,
-  `/data/market_data/{colo}` and `/data/algo-mm-catalog/{colo}` on disk. Every
+  `/data/market_data/{colo}` and `/data/monte-catalog/{colo}` on disk. Every
   segment index row names its colo, and replay always names the colo it reads.
   See [Colos](architecture/segment-index.md#colos).
 - **Catalog**: one colo's local manifest tree (`catalog.py`,
-  `/data/algo-mm-catalog/{colo}`).
+  `/data/monte-catalog/{colo}`).
   Not the segment index.
 - **Upload**: copying segments to object storage. The unit is currently
-  `algo-mm-catalog-upload`; it uploads segments, not the catalog.
+  `monte-catalog-upload`; it uploads segments, not the catalog.
 - **Live stream**: normalized market data a recorder publishes on NATS.
   - Replaces: live feed, live publication, feed publisher.
 - **Proposed channel**: the live stream an on-chain recorder publishes from
@@ -250,7 +250,7 @@ Name each activity by what it does, and qualify it with **replay** or
     `SignalSampling.run(spec)`.
   - Replaces: SignalDump, `signal_dump`, data capture, `DataCaptureSpec`,
     `Capturer.capture_data()`, capture mode, `capture.csv`,
-    `SIGNAL_CAPTURE_ROOT`, the `algo_trading.capture` package, signal table.
+    `SIGNAL_CAPTURE_ROOT`, the `monte.capture` package, signal table.
 - **Sampler**: decides when signal sampling writes a sample (`TradeSampler`,
   `ClockSampler`, `EOPSignalSampler`, ...). Not a "trigger".
 - **Lookahead**: a column holding a signal's value at a later time, used as a
@@ -303,7 +303,7 @@ Name each activity by what it does, and qualify it with **replay** or
   conversion explicitly.
 - **Position value**: positions marked to their PnL mark signals and summed in
   the quote currency. This is what PnL uses.
-- **Strategy process**: the `algo_mm_bot` process running one strategy.
+- **Strategy process**: the `monte_bot` process running one strategy.
   - Replaces: bot, live runner.
 
 ## Strategy Status
@@ -377,7 +377,7 @@ telemetry, and accepting control commands, but not trading.
   order that names it (`parent_internal_order_id`). The new order has its own
   internal order ID. Only a venue with a **native modify**, which sends both as
   one request, takes modifies; the venue capability table
-  (`algo_mm_core::venue_capabilities`) says which.
+  (`monte_core::venue_capabilities`) says which.
   - Replaces: `ModifyOrderRequest`, `PendingModify`, `ModifyAccepted`, and
     `ModifyRejected`.
 - **Send times**: when the venue client starts sending a request, after
@@ -423,15 +423,15 @@ telemetry, and accepting control commands, but not trading.
   sends them research jobs. There can be several; each must be configured as
   in `docs/operations/host-roles.md`.
 - **Control repo**: an installation's private configuration repo, separate
-  from `algo-trading`: its colos (`deploy/colos.csv`), each host's configs
+  from `monte`: its colos (`deploy/colos.csv`), each host's configs
   (`deploy/hosts/<host>/`), and its prod strategies (`prod/`).
-  `ALGO_CONTROL_REPO` names a control host's clone; start one from
+  `MONTE_CONTROL_REPO` names a control host's clone; start one from
   `control-repo-example/`.
 
 ## Tools And UIs
 
 - **LiveViewer**: the live ladder and strategy telemetry UI. It has two parts:
-  the **viewer server** (`crates/live_viewer`, unit `algo-mm-live-viewer`) and
+  the **viewer server** (`crates/live_viewer`, unit `monte-live-viewer`) and
   the **viewer web app** (`apps/live-viewer`).
   - Replaces: Market Data Viewer, market data viewer, `market_data_viewer`.
 - **Data Dashboard**: `data-dashboard`: segment availability and market stats.

@@ -8,7 +8,7 @@
 
 use crate::live_publish::{LiveBookLevel, LiveMarketDataUpdate};
 use crate::recorder_common::side_avro_enum;
-use algo_mm_core::Side;
+use monte_core::Side;
 use apache_avro::types::Value;
 
 #[derive(Clone, Debug, PartialEq)]

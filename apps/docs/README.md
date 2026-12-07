@@ -1,4 +1,4 @@
-# Algo Trading Docs & Interactive Demo Site
+# monte Docs & Interactive Demo Site
 
 VitePress site built directly from `docs/` and bundling the static Signal Viewer replay from `demo/` at `/demo/`.
 
@@ -13,7 +13,7 @@ npm run preview
 
 ## Deploying on Vercel
 
-Create a Vercel project linked to `monad-crypto/algo-trading` with:
+Create a Vercel project linked to `monad-crypto/monte` with:
 
 - **Root Directory:** `apps/docs`
 - **Build Command:** `npm run build`

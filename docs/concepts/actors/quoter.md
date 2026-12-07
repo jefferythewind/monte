@@ -68,7 +68,7 @@ Otherwise it stays; the band edges are inclusive.
 ## Worked example
 
 ```python
-from algo_trading.strategy import Quoter
+from monte.strategy import Quoter
 
 quoter = Quoter(
     valuation=fair_value,

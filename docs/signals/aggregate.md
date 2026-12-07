@@ -45,7 +45,7 @@ window's summary statistics in a single row.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Aggregate, MarketDataCounter, Midpoint, TimeClock
+from monte.signals import Aggregate, MarketDataCounter, Midpoint, TimeClock
 
 mid = Midpoint("KURU2.MONUSDC")
 clock = TimeClock(interval_seconds=1.0)

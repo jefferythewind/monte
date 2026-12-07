@@ -1,6 +1,6 @@
 import unittest
 
-from algo_trading.deployment.pool_keys import keccak256, univ4_pool_id
+from monte.deployment.pool_keys import keccak256, univ4_pool_id
 
 
 class PoolKeyTests(unittest.TestCase):

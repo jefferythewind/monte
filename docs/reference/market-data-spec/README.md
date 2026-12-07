@@ -9,7 +9,7 @@
 - **Quantity conversion happens at read time:** raw venue quantities stay in
   Avro segments and are converted to base units on replay and live consumption.
 
-The implementation contract for the `algo-mm-market-data` crate, for
+The implementation contract for the `monte-market-data` crate, for
 contributors changing a recorder, a venue parser, or replay. Read
 [Recording](../../architecture/recording.md) first for the recorder model.
 

@@ -1,7 +1,7 @@
 use super::live::{CoinbaseLiveConfig, RecoveryLimits, spawn_live_venue_with};
 use super::signing::CoinbaseSigner;
-use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
-use algo_mm_execution::{
+use monte_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId};
+use monte_execution::{
     CancelOrderRequest, ExecutionVenue, OrderEvent, RejectReason, ReplaceOrderRequest,
     SubmitOrderRequest, TimedActionLifecycle,
 };
@@ -152,7 +152,7 @@ impl FakeCoinbase {
         }
     }
 
-    fn connect(&self) -> Result<crate::WorkerVenue, algo_mm_execution::ExecutionError> {
+    fn connect(&self) -> Result<crate::WorkerVenue, monte_execution::ExecutionError> {
         let cfg = self.config();
         let signer = CoinbaseSigner::new(&cfg.api_key_name, &cfg.private_key).unwrap();
         spawn_live_venue_with(
@@ -478,7 +478,7 @@ fn submit_req(id: &str, side: Side, price: f64, qty: f64, post_only: bool) -> Su
     SubmitOrderRequest {
         timestamp: 0,
         internal_order_id: InternalOrderId::from(id),
-        actor_id: algo_mm_core::ActorId::from("Quoter:test"),
+        actor_id: monte_core::ActorId::from("Quoter:test"),
         instrument: InstrumentId::from(INSTRUMENT),
         side,
         order_type: OrderType::Limit,
@@ -493,7 +493,7 @@ fn cancel_req(id: &str, venue_order_id: Option<VenueOrderId>) -> CancelOrderRequ
     CancelOrderRequest {
         timestamp: 0,
         internal_order_id: InternalOrderId::from(id),
-        actor_id: algo_mm_core::ActorId::from("Quoter:test"),
+        actor_id: monte_core::ActorId::from("Quoter:test"),
         instrument: InstrumentId::from(INSTRUMENT),
         side: Side::Buy,
         venue_order_id,

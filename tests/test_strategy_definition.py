@@ -3,10 +3,10 @@ from __future__ import annotations
 import json
 import unittest
 
-from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
-from algo_trading.strategy import Aggressor, LinearProjector, Quoter
-from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
-from algo_trading.strategy import Strategy, StrategyRun, TradingHours
+from monte.fit_signals import SpreadFilteredMidpointFitSignal
+from monte.strategy import Aggressor, LinearProjector, Quoter
+from monte.signals import LinearCombination, Midpoint, PriceForSize
+from monte.strategy import Strategy, StrategyRun, TradingHours
 
 
 class StrategyDefinitionTests(unittest.TestCase):

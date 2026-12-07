@@ -45,7 +45,7 @@ def main() -> int:
     if not SIGNAL_SAMPLING_BINARY.exists():
         raise FileNotFoundError(
             f"{SIGNAL_SAMPLING_BINARY} does not exist; run "
-            "`cargo build -p algo-mm-signal-sampling --bin signal_sampling` first."
+            "`cargo build -p monte-signal-sampling --bin signal_sampling` first."
         )
 
     OUTPUT_PATH.parent.mkdir(parents=True, exist_ok=True)

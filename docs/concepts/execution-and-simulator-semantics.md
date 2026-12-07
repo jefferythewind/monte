@@ -180,7 +180,7 @@ Rows without a venue time keep the clock moving rather than jumping it:
   made in that order.
 
 Venue time is supported only where it is useful: Hyperliquid, Binance perps,
-Bybit, and OKX (`algo_mm_simulator::supports_venue_time`). The simulation spec
+Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
 refuses `clock: "venue"` everywhere else. Venue time adds to receive time only
 where the delay from the venue to the recorder varies. A steady delay is a
 latency that receive time already models: a negative `fill_delta_vs_md_ms`
@@ -263,7 +263,7 @@ Cancels:
 
 Modifies (a new order with its own internal order ID and the old order's
 exchange order ID) follow the instrument's venue, from the venue capability
-table (`algo_mm_core::venue_capabilities`):
+table (`monte_core::venue_capabilities`):
 
 - At visibility time the old order leaves the book (`CancelAccepted`) and the
   new one rests at the back of its price level (`Accepted`). A crossing

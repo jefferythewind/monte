@@ -1,7 +1,7 @@
 # Fit Signals
 
 Common Signal wrappers and multi-Signal recipes live in
-[`algo_trading.fit_signals`](../../src/algo_trading/fit_signals).
+[`monte.fit_signals`](../../src/monte/fit_signals).
 
 A **FitSignal** is a small parameterized Python class that wraps a built-in
 [Signal](README.md) (or composes several of them) to add two things needed for
@@ -156,7 +156,7 @@ These compose a nontrivial graph from lower-level Signals.
 Use as a PnL mark signal or as the current price column in a fit:
 
 ```python
-from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
+from monte.fit_signals import SpreadFilteredMidpointFitSignal
 
 baseline = SpreadFilteredMidpointFitSignal(
     "KURU2.MONUSDC",
@@ -169,7 +169,7 @@ baseline = SpreadFilteredMidpointFitSignal(
 Use when trades, not time, should drive the update:
 
 ```python
-from algo_trading.fit_signals import EventWeightedEMATradePriceFitSignal
+from monte.fit_signals import EventWeightedEMATradePriceFitSignal
 
 recent_trade_price = EventWeightedEMATradePriceFitSignal(
     instrument="COINBASE.MONUSD",
@@ -182,7 +182,7 @@ recent_trade_price = EventWeightedEMATradePriceFitSignal(
 Use when a reference instrument should explain moves in the traded instrument:
 
 ```python
-from algo_trading.fit_signals import StaticRatioRelativePriceFitSignal
+from monte.fit_signals import StaticRatioRelativePriceFitSignal
 
 relative = StaticRatioRelativePriceFitSignal(
     instrument="KURU2.MONUSDC",

@@ -39,8 +39,8 @@ sampling locally with zero setup, see the bundled-fixture example in
 ```python
 from pathlib import Path
 
-from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec
-from algo_trading.signals import PriceForNotional
+from monte.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec
+from monte.signals import PriceForNotional
 
 instrument = "KURU2.MONUSDC"
 market_data_root = Path("/data/market_data/fal")  # the fal colo's recordings
@@ -71,25 +71,25 @@ print(f"wrote {output_path}")
 ```
 
 `SignalSampling.run` builds `signal_sampling` with the Cargo profile
-`ALGO_MM_CARGO_PROFILE` names: `dev` by default, for tests. Set it to
+`MONTE_CARGO_PROFILE` names: `dev` by default, for tests. Set it to
 `release` for a replay over real data: the output is identical and the run
 is 5-7x faster.
 
 To run a spec JSON directly:
 
 ```sh
-cargo run --release -p algo-mm-signal-sampling --bin signal_sampling -- \
+cargo run --release -p monte-signal-sampling --bin signal_sampling -- \
   --spec /path/to/spec.json \
   --output-path /tmp/kuru2-depth.csv
 ```
 
 ## Samplers
 
-Exported from `algo_trading.signal_sampling`; implemented in
-[`src/algo_trading/signal_sampling/samplers.py`](../../src/algo_trading/signal_sampling/samplers.py).
+Exported from `monte.signal_sampling`; implemented in
+[`src/monte/signal_sampling/samplers.py`](../../src/monte/signal_sampling/samplers.py).
 
 ```python
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler,
     ClockSampler,
     EOPSignalSampler,
@@ -144,11 +144,11 @@ which waits for its condition and then writes the Signal's value into that row.
 - Use lookaheads as fitting targets. Never use future observations as live
   model inputs.
 
-Exported from `algo_trading.signal_sampling`; implemented in
-[`src/algo_trading/signal_sampling/lookaheads.py`](../../src/algo_trading/signal_sampling/lookaheads.py).
+Exported from `monte.signal_sampling`; implemented in
+[`src/monte/signal_sampling/lookaheads.py`](../../src/monte/signal_sampling/lookaheads.py).
 
 ```python
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BBOPriceChangeLookahead,
     BBOQuantityChangeLookahead,
     SignalLookahead,
@@ -206,8 +206,8 @@ Where each sampler writes:
 ## Signal Sampling Specs
 
 Build specs with Python `SignalSamplingSpec`, exported from
-`algo_trading.signal_sampling` and implemented in
-[`src/algo_trading/signal_sampling/sampling.py`](../../src/algo_trading/signal_sampling/sampling.py).
+`monte.signal_sampling` and implemented in
+[`src/monte/signal_sampling/sampling.py`](../../src/monte/signal_sampling/sampling.py).
 The Rust `signal_sampling` binary consumes the JSON it produces.
 
 - Arguments: `signals`, `output_signals`, `samplers`, `lookaheads`, `init_ts`,
@@ -223,8 +223,8 @@ The Rust `signal_sampling` binary consumes the JSON it produces.
   and emits them as the JSON `feeds` field; `feeds` is not a constructor
   argument.
 
-Common output Signals, from `algo_trading.signals` (grouped under
-[`src/algo_trading/signals/`](../../src/algo_trading/signals)):
+Common output Signals, from `monte.signals` (grouped under
+[`src/monte/signals/`](../../src/monte/signals)):
 
 - `BookField`: `price` or `quantity` of a bid or ask book level.
 - `BlockchainAttr`: on-chain venue metadata such as block number, transaction

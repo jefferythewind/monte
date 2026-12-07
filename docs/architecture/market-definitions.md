@@ -96,9 +96,9 @@ dot. A rule must:
 | Reading the recorded instruments file | `recorded_instruments::load_recorded` |
 | Writing the header | the recorder's writer metadata |
 | Replay lookup | `replay::recorded_markets::recorded_market` (header, then sidecar) |
-| Catalog lookup | `classify_partition` in `src/algo_trading/market_data/catalog.py` (header, then sidecar) |
-| Sidecar reader | `replay::recorded_markets::LegacyMarket`, `src/algo_trading/market_data/legacy_market.py` |
-| Deployment shape check | `NATIVE_ID_RECORDERS` in `src/algo_trading/deployment/recorded_instruments.py` |
+| Catalog lookup | `classify_partition` in `src/monte/market_data/catalog.py` (header, then sidecar) |
+| Sidecar reader | `replay::recorded_markets::LegacyMarket`, `src/monte/market_data/legacy_market.py` |
+| Deployment shape check | `NATIVE_ID_RECORDERS` in `src/monte/deployment/recorded_instruments.py` |
 
 Hyperliquid is the reference implementation: `crates/venues/src/hyperliquid/mod.rs`
 and `crates/market_data/src/hyperliquid.rs`.

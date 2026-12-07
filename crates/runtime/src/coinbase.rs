@@ -10,13 +10,13 @@
 use crate::RuntimeBuildError;
 use crate::order_rules::coinbase_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{CoinbaseVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::coinbase::{
+use monte_config::{CoinbaseVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::coinbase::{
     CoinbaseLiveConfig, CoinbaseSigner, DEFAULT_BROKERAGE_REST_URL, DEFAULT_USER_WS_URL,
     connect_coinbase_live_venue, fetch_brokerage_product_blocking, fetch_portfolio_id_blocking,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);

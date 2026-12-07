@@ -200,6 +200,6 @@ Spot:
   private stream & fee handling), `live.rs` and `live/recovery.rs` (`bybit-oe`
   worker session and recovery), and `order_entry_tests.rs`. Runtime assembly is
   in `crates/runtime/src/bybit.rs`.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `BYBIT`): client order
+- **Capabilities** (`monte_core::venue_capabilities`, `BYBIT`): client order
   IDs (`orderLinkId`), no native modify (`ModifySupport::Unsupported`),
   `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: true`.

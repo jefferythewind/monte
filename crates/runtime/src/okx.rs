@@ -12,12 +12,12 @@
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{OkxNetworkConfig, OkxVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::okx::{
+use monte_config::{OkxNetworkConfig, OkxVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::okx::{
     OkxCredentials, OkxLiveConfig, OkxNetwork, connect_okx_live_venue, fetch_okx_account_uid,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);

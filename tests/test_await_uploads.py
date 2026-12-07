@@ -6,7 +6,7 @@ import io
 import subprocess
 import unittest
 
-from algo_trading.market_data.await_uploads import await_uploads, count_not_uploaded
+from monte.market_data.await_uploads import await_uploads, count_not_uploaded
 
 URL = "postgresql://user:secret@db.example.com:5432/segments?sslmode=require"
 

@@ -213,6 +213,6 @@ Shutdown:
   `executions` ~50–100 µs later (`Expired`), or emit `executions` first
   (`Rejected(PostOnlyWouldCross)`). Both transitions are valid for the order
   manager.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `KRAKEN`):
+- **Capabilities** (`monte_core::venue_capabilities`, `KRAKEN`):
   `client_order_ids: true`, `modify: ModifySupport::Unsupported`,
   `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false`.

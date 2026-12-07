@@ -96,14 +96,14 @@
   exception is the on-chain proposed channel, which can publish an abandoned
   proposal's updates before resyncing; keep it to the shared engine.
 - Add the recorder's on-disk layout of market directories to
-  `classify_partition` in `src/algo_trading/market_data/catalog.py`. It, like
+  `classify_partition` in `src/monte/market_data/catalog.py`. It, like
   replay, names a market from its segments' headers, then from its market
   directory's `legacy-market.json` sidecar, which exists only for segments
   recorded before their venue wrote definitions. Spool ingestion leaves
   unmapped events queued.
 - Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
   example one generated from the production services config (currently under
-  `recorders`, as `algo-mm-recorder-<name>.service`). Then confirm
+  `recorders`, as `monte-recorder-<name>.service`). Then confirm
   its rows appear in `market_data_segments` with status `uploaded`.
 - Document it: a page under `docs/venues/market-data/`, written for someone
   learning what the venue publishes (instruments, book and trades, gaps and

@@ -25,7 +25,7 @@
   fixture whose fills are checked against the recorded trades (#204 is
   the model).
 - Add the venue to the venue capability table
-  (`algo_mm_core::venue_capabilities`), with a comment that says how each
+  (`monte_core::venue_capabilities`), with a comment that says how each
   value was established (venue docs, or measured on testnet), and to
   `each_venue_has_its_rules`. Live config validation, the order manager,
   cancel identifiers, and the simulator all read it, so a wrong entry makes

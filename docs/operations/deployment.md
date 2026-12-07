@@ -37,19 +37,19 @@ Related docs:
 ## How Deployment Works
 
 Deployment is driven from your **control host** using two repositories: this
-repo (`algo-trading`) for code and deployment scripts, and a separate private
-**control repo** (`$ALGO_CONTROL_REPO`) that holds your host and service
+repo (`monte`) for code and deployment scripts, and a separate private
+**control repo** (`$MONTE_CONTROL_REPO`) that holds your host and service
 configs.
 
 ```mermaid
 flowchart LR
     subgraph Control["Control host (laptop / sandbox)"]
-        Repo["algo-trading (scripts)"]
-        Ctrl["$ALGO_CONTROL_REPO (configs)"]
+        Repo["monte (scripts)"]
+        Ctrl["$MONTE_CONTROL_REPO (configs)"]
     end
     subgraph Target["Target host (prod / research)"]
-        Code["/srv/algo-mm (owned by algo)"]
-        Units["/etc/algo-mm + systemd units"]
+        Code["/srv/monte (owned by monte)"]
+        Units["/etc/monte + systemd units"]
         Data["/data/market_data/{colo}"]
     end
     Repo -->|hosts.py / ship-release.py over SSH| Target
@@ -63,18 +63,18 @@ flowchart LR
 | `deploy/colos.csv` | Control repo | Lists valid colo names (e.g. `fal`, `tok`) so typos never create rogue data trees. |
 | `deploy/hosts/<alias>/production-host.json` | Control repo | **How to reach & bootstrap a host:** SSH settings, git repo/branch, `rclone.conf` path, and install flags. (`research-host.json` for a research host.) |
 | `deploy/hosts/<alias>/production-services.json` | Control repo | **What runs on a host:** its `colo`, recorder units and their `instruments`, upload remote, and optional jobs/tuning. |
-| `scripts/deployment/services.py` | `algo-trading` | Validates a services config and previews the systemd bundle locally (control host). |
-| `scripts/deployment/hosts.py` | `algo-trading` | Provisions packages, Rust, `algo` user, NATS, checkout, build, and systemd units over SSH (control host). |
-| `scripts/deployment/ship-release.py` | `algo-trading` | Builds release binaries on one host (usually a research host) and ships them to target hosts (control host). |
-| `scripts/deployment/build-release.sh` | `algo-trading` | Pulls and builds release binaries in place on a host (target host, as `algo`). |
+| `scripts/deployment/services.py` | `monte` | Validates a services config and previews the systemd bundle locally (control host). |
+| `scripts/deployment/hosts.py` | `monte` | Provisions packages, Rust, `monte` user, NATS, checkout, build, and systemd units over SSH (control host). |
+| `scripts/deployment/ship-release.py` | `monte` | Builds release binaries on one host (usually a research host) and ships them to target hosts (control host). |
+| `scripts/deployment/build-release.sh` | `monte` | Pulls and builds release binaries in place on a host (target host, as `monte`). |
 
 ### Key rules
 
 - **Dry-run by default:** `hosts.py` and `ship-release.py` only print their plan
   until you pass `--execute`.
 - **Committed configs only:** `--execute` refuses uncommitted changes in
-  `$ALGO_CONTROL_REPO`, so every deploy corresponds to a commit.
-- **Never build as `root`:** the `algo` user owns `/srv/algo-mm` and builds all
+  `$MONTE_CONTROL_REPO`, so every deploy corresponds to a commit.
+- **Never build as `root`:** the `monte` user owns `/srv/monte` and builds all
   binaries; `root` only installs systemd units and OS-level config.
 - **Rebuilds never auto-restart services:** pull and build safely while
   recorders and strategies run, then restart units explicitly. Live strategies
@@ -84,7 +84,7 @@ flowchart LR
 ## Set Up a Host
 
 Each step below notes whether it runs on your **control host** (inside your
-`algo-trading` checkout, configured as in
+`monte` checkout, configured as in
 [Control Hosts](host-roles.md#control-hosts)) or on the **target host** over
 SSH.
 
@@ -92,16 +92,16 @@ SSH.
 
 1. **Create your control repo** *(control host)*. Copy
    [`control-repo-example/`](../../control-repo-example/README.md) into a new
-   private repo beside this checkout and point `ALGO_CONTROL_REPO` at it:
+   private repo beside this checkout and point `MONTE_CONTROL_REPO` at it:
 
    ```sh
-   cp -R control-repo-example ~/git/algo-control
-   git -C ~/git/algo-control init -b main
-   export ALGO_CONTROL_REPO=~/git/algo-control
+   cp -R control-repo-example ~/git/monte-control
+   git -C ~/git/monte-control init -b main
+   export MONTE_CONTROL_REPO=~/git/monte-control
    ```
 
    Its `AGENTS.md` documents the rules for editing it. All `deploy/...` paths
-   below live inside `$ALGO_CONTROL_REPO`.
+   below live inside `$MONTE_CONTROL_REPO`.
 
 2. **Provision the server** *(cloud provider)*. The helper targets Debian or
    Ubuntu. Size CPU, memory, and disk for the instruments you will record, and
@@ -126,7 +126,7 @@ SSH.
 
 ### Phase 2: Configure and run the installer
 
-All commands in this phase run on your **control host** from your `algo-trading`
+All commands in this phase run on your **control host** from your `monte`
 checkout.
 
 4. **Write the host config.** Create `deploy/hosts/<alias>/` (for example
@@ -163,7 +163,7 @@ checkout.
 
    ```sh
    PYTHONPATH=src python3 scripts/deployment/services.py validate \
-     --config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
+     --config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
      --repo-root .
    ```
 
@@ -172,13 +172,13 @@ checkout.
 
    ```sh
    PYTHONPATH=src python3 scripts/deployment/hosts.py \
-     --host-config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-host.json" \
-     --services-config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json"
+     --host-config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-host.json" \
+     --services-config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json"
    ```
 
-   Commit the configs in `$ALGO_CONTROL_REPO`, then re-run the same command with
+   Commit the configs in `$MONTE_CONTROL_REPO`, then re-run the same command with
    `--execute`. The helper installs build packages, Rust, and NATS; creates the
-   `algo` user; clones and builds the repo as `algo`; generates and installs the
+   `monte` user; clones and builds the repo as `monte`; generates and installs the
    systemd bundle; and enables timers and recorders (see
    [What the helper installs](#what-the-helper-installs)).
 
@@ -186,11 +186,11 @@ checkout.
      host's checkout is not at your local checkout's `HEAD` (pass
      `--allow-commit-mismatch` to bypass).
    - **Private repositories:** require a deploy key at
-     `~algo/.ssh/algo-trading-deploy` and `github.com` in
-     `~algo/.ssh/known_hosts`. On a brand-new host, the first `--execute` run
-     creates `~algo` and then fails at `git clone`; install the key by hand on
+     `~monte/.ssh/monte-deploy` and `github.com` in
+     `~monte/.ssh/known_hosts`. On a brand-new host, the first `--execute` run
+     creates `~monte` and then fails at `git clone`; install the key by hand on
      the server and re-run `--execute`.
-   - **Re-running is safe:** it installs `/etc/algo-mm/algo-mm.env` only if
+   - **Re-running is safe:** it installs `/etc/monte/monte.env` only if
      missing, never restarts a running NATS server, and never overwrites an
      edited NATS config.
 
@@ -198,8 +198,8 @@ checkout.
 
 SSH into the **target host** for the remaining steps.
 
-7. **Fill in `/etc/algo-mm/algo-mm.env` and restart recorders.** The first run
-   installs a template readable by the `algo` group and never overwrites it.
+7. **Fill in `/etc/monte/monte.env` and restart recorders.** The first run
+   installs a template readable by the `monte` group and never overwrites it.
    Set:
    - `MARKET_DATA_SEGMENTS_DATABASE_URL`: Postgres segment index URL. Without
      it, spool ingestion skips every run and nothing appears on the Data
@@ -214,7 +214,7 @@ SSH into the **target host** for the remaining steps.
    Restart the recorders so they pick up the env file:
 
    ```sh
-   sudo systemctl restart 'algo-mm-recorder-*'
+   sudo systemctl restart 'monte-recorder-*'
    ```
 
 8. **Disable upload timers if you do not use object storage.** Upload and
@@ -222,7 +222,7 @@ SSH into the **target host** for the remaining steps.
    `rclone_remote`:
 
    ```sh
-   sudo systemctl disable --now algo-mm-catalog-upload.timer algo-mm-manifest-export.timer
+   sudo systemctl disable --now monte-catalog-upload.timer monte-manifest-export.timer
    ```
 
 9. **Verify recording and spool ingestion.** Each recorder logs its commit at
@@ -231,9 +231,9 @@ SSH into the **target host** for the remaining steps.
    closing:
 
    ```sh
-   systemctl list-units 'algo-mm-recorder-*'
-   journalctl -u algo-mm-recorder-<name> -o cat --no-pager | grep git_commit= | tail -1
-   journalctl -u algo-mm-spool-ingest.service -n 50 --no-pager
+   systemctl list-units 'monte-recorder-*'
+   journalctl -u monte-recorder-<name> -o cat --no-pager | grep git_commit= | tail -1
+   journalctl -u monte-spool-ingest.service -n 50 --no-pager
    ```
 
 10. **Run strategies in shadow mode first**, on this host alongside NATS and the
@@ -245,8 +245,8 @@ SSH into the **target host** for the remaining steps.
 
 A research host runs historical signal sampling and simulations dispatched by
 `RemoteHistoricalResearchClient`. It uses the same directory layout as a prod
-host (`/srv/algo-mm` owned by `algo`, `target/release` binaries,
-`/data/market_data`, `/etc/algo-mm/rclone.conf`) so research jobs need no
+host (`/srv/monte` owned by `monte`, `target/release` binaries,
+`/data/market_data`, `/etc/monte/rclone.conf`) so research jobs need no
 per-host path overrides.
 
 On your **control host**:
@@ -255,7 +255,7 @@ On your **control host**:
    `deploy/hosts/fal1/research-host.json` and set `host`, `repo_url`, and
    `local_rclone_config_path`.
 2. Notice the example sets `"install_services": false`. That tells `hosts.py` to
-   bootstrap packages, directories, `algo`, Rust, checkout, rclone config, and
+   bootstrap packages, directories, `monte`, Rust, checkout, rclone config, and
    release build, and stop there — installing no NATS, env file, timers, or
    recorders, so the research host never uploads to the shared bucket.
 3. Run `hosts.py` (passing any prod host's services config so the helper knows
@@ -263,8 +263,8 @@ On your **control host**:
 
    ```sh
    PYTHONPATH=src python3 scripts/deployment/hosts.py \
-     --host-config "$ALGO_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
-     --services-config "$ALGO_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
+     --host-config "$MONTE_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
+     --services-config "$MONTE_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
    ```
 
    Commit the config and re-run with `--execute`. Rebuild later using
@@ -293,23 +293,23 @@ restart: **Hyperliquid, Binance, Bybit, OKX, Coinbase, Kraken, and Lighter**.
 
 *Run on the **target host** over SSH.*
 
-The service user (`algo` in production) owns `/srv/algo-mm` and `target/`.
-Anyone SSHed in — including `root` — must run pulls and builds as `algo`:
+The service user (`monte` in production) owns `/srv/monte` and `target/`.
+Anyone SSHed in — including `root` — must run pulls and builds as `monte`:
 
 ```sh
-sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
+sudo -u monte -H /srv/monte/scripts/deployment/build-release.sh --pull
 ```
 
 - `--pull` fast-forwards the checkout before building; omit it to build the
   current checkout. Cargo replaces binaries under new inodes, so running
   services keep their old binaries until restarted.
 - The script refuses to run as `root` (a root build leaves root-owned files
-  under `target/release/.fingerprint` that break future `algo` builds).
-- The `algo` user needs only its own home (`~/.cargo`, `~/.rustup`,
-  `~/.ssh/algo-trading-deploy`, `~/.ssh/known_hosts`), so operators only need
-  `sudo -u algo`, not full root.
-- Re-running `hosts.py` bootstrap creates `~algo` if missing, installs Rust, and
-  `chown -R`s the checkout back to `algo` (repairing any mixed ownership).
+  under `target/release/.fingerprint` that break future `monte` builds).
+- The `monte` user needs only its own home (`~/.cargo`, `~/.rustup`,
+  `~/.ssh/monte-deploy`, `~/.ssh/known_hosts`), so operators only need
+  `sudo -u monte`, not full root.
+- Re-running `hosts.py` bootstrap creates `~monte` if missing, installs Rust, and
+  `chown -R`s the checkout back to `monte` (repairing any mixed ownership).
 
 ### Build on another host
 
@@ -322,14 +322,14 @@ ship the binaries to one or more target hosts:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/ship-release.py \
-  --build-host-config "$ALGO_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
-  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/fal0/production-host.json" \
-  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/tok0/production-host.json" \
-  --services-config "$ALGO_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
+  --build-host-config "$MONTE_CONTROL_REPO/deploy/hosts/fal1/research-host.json" \
+  --host-config "$MONTE_CONTROL_REPO/deploy/hosts/fal0/production-host.json" \
+  --host-config "$MONTE_CONTROL_REPO/deploy/hosts/tok0/production-host.json" \
+  --services-config "$MONTE_CONTROL_REPO/deploy/hosts/fal0/production-services.json"
 ```
 
 Preview the plan, then add `--execute` (with committed configs in
-`$ALGO_CONTROL_REPO`). Repeat `--host-config` for multiple targets. Any host's
+`$MONTE_CONTROL_REPO`). Repeat `--host-config` for multiple targets. Any host's
 services config works here since `ship-release.py` reads only the shared user
 and repo path.
 
@@ -351,14 +351,14 @@ and repo path.
 
 *Run on the **target host** over SSH.*
 
-Recorders, `algo_mm_bot`, and LiveViewer stamp their git commit at build time
+Recorders, `monte_bot`, and LiveViewer stamp their git commit at build time
 and log `<binary> git_commit=<12-char hash> exe=<path>` at startup (`-dirty` if
 `crates/` or workspace manifests had uncommitted changes; `unknown` outside a
-git checkout). `algo_mm_bot` also posts this line to the strategy log shown in
+git checkout). `monte_bot` also posts this line to the strategy log shown in
 LiveViewer.
 
 ```sh
-journalctl -u algo-mm-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
+journalctl -u monte-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
 ```
 
 ## Reference
@@ -371,12 +371,12 @@ without touching any host:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/services.py generate \
-  --config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
+  --config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
   --output-dir "$(mktemp -d)"
 ```
 
 A generated bundle can include:
-- Recorder units (`algo-mm-recorder-<name>.service`) and their recorded
+- Recorder units (`monte-recorder-<name>.service`) and their recorded
   instrument files
 - Independent spool ingestion timer (runs one minute after each completed run)
 - Catalog/upload timer and daily manifest export timer
@@ -385,14 +385,14 @@ A generated bundle can include:
 - Optional segment compactor ([Segment compaction](host-tuning.md#segment-compaction))
 - [CPU weight](host-tuning.md#cpu-weights) and
   [CPU isolation](host-tuning.md#cpu-isolation) drop-ins
-- `/etc/algo-mm/algo-mm.env` template and install instructions
+- `/etc/monte/monte.env` template and install instructions
 
 ### Recorded instruments
 
 To add or remove instruments on a host:
 
 1. **Edit the host's services config in your control repo:**
-   `$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json`
+   `$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json`
 2. **Find the venue's entry under `"recorders"`** (for example `"kraken"` or
    `"binance-perp"`) and append the venue's **native ID** object to its
    `"instruments"` array. There is no `"all"` option, and canonical instrument
@@ -420,12 +420,12 @@ To add or remove instruments on a host:
 
    ```sh
    PYTHONPATH=src python3 scripts/deployment/services.py validate \
-     --config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
+     --config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
      --repo-root .
-   git -C "$ALGO_CONTROL_REPO" commit -am "Add SOL/USD to kraken recorder"
+   git -C "$MONTE_CONTROL_REPO" commit -am "Add SOL/USD to kraken recorder"
    PYTHONPATH=src python3 scripts/deployment/hosts.py \
-     --host-config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-host.json" \
-     --services-config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
+     --host-config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-host.json" \
+     --services-config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
      --execute
    ```
 
@@ -434,13 +434,13 @@ To add or remove instruments on a host:
    other venues, restart the unit:
 
    ```sh
-   sudo systemctl restart algo-mm-recorder-<name>
+   sudo systemctl restart monte-recorder-<name>
    ```
 
 #### Exact entry shape by venue
 
 Defined by `NATIVE_ID_RECORDERS` in
-`src/algo_trading/deployment/recorded_instruments.py`:
+`src/monte/deployment/recorded_instruments.py`:
 
 | Venue(s) | Recorder binary | Entry to add to `"instruments"` | Notes |
 | --- | --- | --- | --- |
@@ -468,7 +468,7 @@ Defined by `NATIVE_ID_RECORDERS` in
   duplicates, and single-category matches (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`,
   `OKX_CATEGORY`); whether an ID exists on the venue is checked by the recorder
   at startup. `generate` writes each unit's list to
-  `/etc/algo-mm/recorded-instruments/<name>.json` and sets
+  `/etc/monte/recorded-instruments/<name>.json` and sets
   `MARKET_DATA_RECORDED_INSTRUMENTS` on that unit only (never in the shared env
   file).
 
@@ -476,15 +476,15 @@ Defined by `NATIVE_ID_RECORDERS` in
 
 | Piece | Needed for | Installed by `hosts.py` |
 | --- | --- | --- |
-| `/etc/algo-mm/algo-mm.env` | Everything | Template if missing; fill in values by hand |
-| `algo-mm-recorder-<name>.service` | Recording | Yes, one per entry under `recorders` |
-| `algo-mm-spool-ingest.timer` | Segment index and Data Dashboard coverage | Yes; skips runs until `MARKET_DATA_SEGMENTS_DATABASE_URL` is set |
+| `/etc/monte/monte.env` | Everything | Template if missing; fill in values by hand |
+| `monte-recorder-<name>.service` | Recording | Yes, one per entry under `recorders` |
+| `monte-spool-ingest.timer` | Segment index and Data Dashboard coverage | Yes; skips runs until `MARKET_DATA_SEGMENTS_DATABASE_URL` is set |
 | `nats-server` (`127.0.0.1:4222`) | Live stream for strategies and LiveViewer | Yes (Ubuntu `nats-server` package) |
-| Strategy process (`algo_mm_bot`) | Live trading | No; see [Running Live Strategies](live-strategies.md) |
-| `algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer` | Object-storage backup and historical fetch | Always enabled; disable if not using `rclone_remote` |
-| `algo-mm-hourly-market-stats.timer` | Hourly stats on Data Dashboard | When `market_stats_job.enabled` and host `market_stats_job` is unset/true |
-| `algo-mm-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
-| `/etc/needrestart/conf.d/algo-mm.conf` | Prevent OS upgrades from restarting `algo-mm-*` | Yes, where `needrestart` is installed |
+| Strategy process (`monte_bot`) | Live trading | No; see [Running Live Strategies](live-strategies.md) |
+| `monte-catalog-upload.timer`, `monte-manifest-export.timer` | Object-storage backup and historical fetch | Always enabled; disable if not using `rclone_remote` |
+| `monte-hourly-market-stats.timer` | Hourly stats on Data Dashboard | When `market_stats_job.enabled` and host `market_stats_job` is unset/true |
+| `monte-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
+| `/etc/needrestart/conf.d/monte.conf` | Prevent OS upgrades from restarting `monte-*` | Yes, where `needrestart` is installed |
 
 - The minimum needed to record is the env file, recorders, and spool ingestion.
   The Data Dashboard reads locally finalized segments from Postgres without
@@ -498,7 +498,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 ### LiveViewer
 
 Set `viewer_service.enabled: true` in `production-services.json` to generate
-`algo-mm-live-viewer.service`.
+`monte-live-viewer.service`.
 
 - **Not read-only:** anyone reaching its HTTP port can send strategy controls
   (mode, drawdown limits, high-water mark reset). Keep it bound to loopback or
@@ -510,7 +510,7 @@ Set `viewer_service.enabled: true` in `production-services.json` to generate
   strategies:
 
   ```sh
-  systemctl restart algo-mm-live-viewer
+  systemctl restart monte-live-viewer
   curl -s http://127.0.0.1:8787/healthz
   ```
 
@@ -526,21 +526,21 @@ For flags and UI usage, see [LiveViewer](../core-workflow/live-viewer/README.md)
 
 ### What root installs
 
-Because `algo` owns `/srv/algo-mm` and parses untrusted network data, `root`
-never executes code from the checkout or installs from `algo`-writable paths
-(`src/algo_trading/deployment/staging.py`):
+Because `monte` owns `/srv/monte` and parses untrusted network data, `root`
+never executes code from the checkout or installs from `monte`-writable paths
+(`src/monte/deployment/staging.py`):
 
 - The services bundle is generated locally on the control host into a temporary
-  `algo-mm-bundle-<random>` directory, after verifying the host checkout matches
+  `monte-bundle-<random>` directory, after verifying the host checkout matches
   local `HEAD` (`--allow-commit-mismatch` skips this check).
 - Files are uploaded into a fresh `0700` staging directory
-  (`/tmp/algo-mm-deploy-<random>`) on the target host. Uploaded configs are
+  (`/tmp/monte-deploy-<random>`) on the target host. Uploaded configs are
   deleted immediately after install whether or not the step succeeds.
 - Before installing, `root` takes ownership (`chown -R root:root`), installs
   each unit, script, and recorded-instruments file by exact name (never by
   glob), and deletes the staging directory. Non-plain recorder unit names fail
   before anything runs.
-- `ship-release.py` stages release bundles the same way and feeds them to `algo`
+- `ship-release.py` stages release bundles the same way and feeds them to `monte`
   over stdin.
 
 Failed runs clean up both staging directories best-effort; only a hard kill or
@@ -551,16 +551,16 @@ dropped SSH connection can leave one behind.
 Ubuntu unattended upgrades run `needrestart`, which restarts services whose
 binary or libraries changed. Because rebuilding replaces binaries in place,
 without an exclusion the 06:00–07:00 UTC upgrade window would restart every
-`algo-mm-*` service still running an older binary (returning strategies to
+`monte-*` service still running an older binary (returning strategies to
 `Stopped` and splitting recorder segments mid-window).
 
-`hosts.py` writes `/etc/needrestart/conf.d/algo-mm.conf`:
+`hosts.py` writes `/etc/needrestart/conf.d/monte.conf`:
 
 ```perl
-$nrconf{override_rc}->{qr(^algo-mm-)} = 0;
+$nrconf{override_rc}->{qr(^monte-)} = 0;
 ```
 
-- `needrestart` then reports `algo-mm-*` units under "Service restarts being
+- `needrestart` then reports `monte-*` units under "Service restarts being
   deferred" (inspect with `sudo needrestart -r l`).
 - Restart services yourself when convenient: recorders at a 15-minute window
   boundary, strategies when an operator can re-enable their mode.

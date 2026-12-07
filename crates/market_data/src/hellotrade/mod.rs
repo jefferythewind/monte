@@ -17,8 +17,8 @@ use crate::live_publish::{
 use crate::recorded_instruments::load_recorded;
 use crate::recorder_websocket::ReadyFrames;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_venues::hellotrade::HelloTradeNetwork;
-use algo_mm_venues::hellotrade::market::{self, InstrumentListing, MarketDefinition};
+use monte_venues::hellotrade::HelloTradeNetwork;
+use monte_venues::hellotrade::market::{self, InstrumentListing, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema};
 use event::{Event, MarketState, Payload};
@@ -177,7 +177,7 @@ impl Settings {
 /// One entry of the recorded instruments file: HelloTrade's own symbol,
 /// `BTC`, under the name a strategy's HelloTrade venue block gives it
 /// (`native_id`). The instrument ID comes from the naming rule in
-/// `algo_mm_venues::hellotrade::market`, never from the host.
+/// `monte_venues::hellotrade::market`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedSymbol {

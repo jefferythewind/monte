@@ -3,8 +3,8 @@ use crate::{
     SignalGraph, SignalRegistry,
     test_support::{assert_notification, signal_config},
 };
-use algo_mm_core::Side;
-use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+use monte_core::Side;
+use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 use serde_json::Value;
 
 #[test]

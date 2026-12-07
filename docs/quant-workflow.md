@@ -14,7 +14,7 @@ flowchart LR
     Val --> Sim["strategy_simulation (Rust)"]
     Seg --> Sim
     Sim --> PTA[Post-Trade & Markout Analysis]
-    Val --> Live["algo_mm_bot (--shadow-live → --live)"]
+    Val --> Live["monte_bot (--shadow-live → --live)"]
     Live --> LivePTA[Live Post-Trade & Latencies]
     LivePTA -.->|calibrate latencies & parity| Sim
     LivePTA -.->|iterate signals & actors| Fit
@@ -26,16 +26,16 @@ flowchart LR
 | Stage | Tool / Module | Output | Canonical Doc |
 | --- | --- | --- | --- |
 | Explore data | `SignalSampling`, Data Dashboard, Segment Index, `market_stats` | Market data tables, coverage, spreads, volume | [Signal Sampling](core-workflow/signal-sampling.md), [Segment Index](architecture/segment-index.md), [Dashboard](operations/dashboard.md), [Market Stats](operations/market-stats.md) |
-| Build Signals | `algo_trading.signals`, `fit_signals` | Signal graph spec | [Signal Library](signals/README.md), [Fit Signals](signals/fit-signals.md) |
-| Sample & targets | `signal_sampling` (`ALGO_MM_CARGO_PROFILE=release`) | `samples.csv` (features + lookaheads) | [Signal Sampling](core-workflow/signal-sampling.md), [Signal Viewer](core-workflow/signal-viewer.md) |
+| Build Signals | `monte.signals`, `fit_signals` | Signal graph spec | [Signal Library](signals/README.md), [Fit Signals](signals/fit-signals.md) |
+| Sample & targets | `signal_sampling` (`MONTE_CARGO_PROFILE=release`) | `samples.csv` (features + lookaheads) | [Signal Sampling](core-workflow/signal-sampling.md), [Signal Viewer](core-workflow/signal-viewer.md) |
 | Fit & validate | Python (`pandas`, any modeling library) | Runtime Signal valuation | [Fitting A Model](core-workflow/fitting-a-model.md) |
 | Simulate & sweep | `StrategySimulation`, `StrategySimulationBatch` | `result.json`, `actions.csv`, `responses.csv`, `fills.csv` | [Build A Strategy](core-workflow/build-a-strategy.md), [Fill Model](concepts/simulator-fill-model/README.md) |
-| Deploy & monitor | `algo_mm_bot`, `LiveViewer`, strategy repo | Live post-trade CSV/JSONL, telemetry | [Live Strategies](operations/live-strategies.md), [LiveViewer](core-workflow/live-viewer/README.md), [Strategy Repo](operations/strategy-repo.md) |
+| Deploy & monitor | `monte_bot`, `LiveViewer`, strategy repo | Live post-trade CSV/JSONL, telemetry | [Live Strategies](operations/live-strategies.md), [LiveViewer](core-workflow/live-viewer/README.md), [Strategy Repo](operations/strategy-repo.md) |
 | Measure & profile | Post-trade analysis, `--profile` / callgrind | Markouts, hop latencies, CPU profile | [Post-Trade Analysis](core-workflow/post-trade-analysis.md), [Profiling](core-workflow/profiling.md) |
 
 ## Practical Rules Before You Start
 
-- **Use release builds for real-data runs:** set `ALGO_MM_CARGO_PROFILE=release`
+- **Use release builds for real-data runs:** set `MONTE_CARGO_PROFILE=release`
   for `signal_sampling` and `strategy_simulation` (identical output, 5–7×
   faster). Leave it unset (`dev`) for tests.
 - **Keep fit and simulation periods separate:** fit on one window and evaluate

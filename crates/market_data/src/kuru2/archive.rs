@@ -7,8 +7,8 @@ use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::onchain::run::{RunConfig, run, run_with_source};
 use crate::onchain::source::ClickHouseLogSource;
 use crate::recorded_instruments::load_recorded;
-use algo_mm_venues::evm::market_definition::ensure_distinct_names;
-use algo_mm_venues::kuru2::definition::{self, MarketDefinition};
+use monte_venues::evm::market_definition::ensure_distinct_names;
+use monte_venues::kuru2::definition::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::{env, path::Path};
@@ -147,7 +147,7 @@ pub async fn run_from_env() -> Result<()> {
 
 /// One entry of the recorded instruments file: an OrderBook address. The
 /// instrument ID comes from the naming rule in
-/// `algo_mm_venues::kuru2::definition`, never from the host.
+/// `monte_venues::kuru2::definition`, never from the host.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct RecordedMarket {

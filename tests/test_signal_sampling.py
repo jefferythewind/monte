@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BBOPriceChangeLookahead,
     BBOQuantityChangeLookahead,
     BookSampler,
@@ -27,8 +27,8 @@ from algo_trading.signal_sampling import (
     TradeSampler,
     VolumeLookahead,
 )
-from algo_trading.fit_signals import CumulativeTradeVolumeFitSignal
-from algo_trading.signals import (
+from monte.fit_signals import CumulativeTradeVolumeFitSignal
+from monte.signals import (
     Accumulator,
     BlockchainAttr,
     BollingerBand,

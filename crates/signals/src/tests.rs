@@ -1,7 +1,7 @@
 use super::test_support::{apply_book, apply_book_from_levels, assert_notification, signal_config};
 use super::*;
-use algo_mm_core::Side;
-use algo_mm_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
+use monte_core::Side;
+use monte_feed::{BookUpdate, Feed, FeedBookLevel, FeedBookUpdate};
 use std::collections::BTreeSet;
 
 #[test]
@@ -477,7 +477,7 @@ fn every_built_in_signal_type_passes_config_validation() {
     // `unknown signal type`, and one listed only there fails to build.
     let registry = SignalRegistry::with_builtins();
     let built: BTreeSet<&str> = registry.constructors.keys().map(String::as_str).collect();
-    let validation = algo_mm_config::ValidationRegistry::default();
+    let validation = monte_config::ValidationRegistry::default();
     let validated: BTreeSet<&str> = validation.signal_types().collect();
 
     assert_eq!(

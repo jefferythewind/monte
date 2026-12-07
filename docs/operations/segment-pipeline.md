@@ -18,23 +18,23 @@ underlying schema and lifecycle, see
 
 ## Segment ingestion and uploads
 
-- **`algo-mm-spool-ingest.timer`** registers finalized segments in the Postgres
-  segment index independently of **`algo-mm-catalog-upload.timer`**, so upload
+- **`monte-spool-ingest.timer`** registers finalized segments in the Postgres
+  segment index independently of **`monte-catalog-upload.timer`**, so upload
   backlogs do not delay new metadata or Data Dashboard coverage.
 - The ingestion script locks the spool to prevent overlapping runs.
 - Without `MARKET_DATA_SEGMENTS_DATABASE_URL`, ingestion skips its run and the
   upload job keeps the filesystem catalog workflow.
 - **Upgrading an older deployment:** the upload script no longer ingests spool
-  entries, so install and enable `algo-mm-spool-ingest.timer`. Let any old
+  entries, so install and enable `monte-spool-ingest.timer`. Let any old
   combined job finish its ingestion phase before starting the new timer; an
   in-progress upload can continue while the new ingestion service runs.
 
 Check the jobs on the target host:
 
 ```sh
-systemctl list-timers algo-mm-spool-ingest.timer algo-mm-catalog-upload.timer
-systemctl status algo-mm-spool-ingest.service algo-mm-catalog-upload.service
-journalctl -u algo-mm-spool-ingest.service -n 50 --no-pager
+systemctl list-timers monte-spool-ingest.timer monte-catalog-upload.timer
+systemctl status monte-spool-ingest.service monte-catalog-upload.service
+journalctl -u monte-spool-ingest.service -n 50 --no-pager
 ```
 
 An inactive ingestion service between timer runs is normal; check its last
@@ -42,12 +42,12 @@ result and next run. To trigger ingestion immediately using the unit's
 environment and spool lock:
 
 ```sh
-sudo systemctl start algo-mm-spool-ingest.service
+sudo systemctl start monte-spool-ingest.service
 ```
 
 - The upload service may stay active meanwhile; its current batch does not
   include newly ingested rows, which later upload runs pick up.
-- The daily object-store manifest export (`algo-mm-manifest-export.timer`) is
+- The daily object-store manifest export (`monte-manifest-export.timer`) is
   separate and normally exports only yesterday, so new PostgreSQL rows do not
   immediately update manifests.
 
@@ -61,7 +61,7 @@ recorder.
 - The spool decouples recording from database availability: events accumulate as
   files and the ingest job drains them on its next run.
 - Diagnostic ingestion runs after segment ingestion in
-  `algo-mm-spool-ingest.service` and cannot fail segment ingestion (segments are
+  `monte-spool-ingest.service` and cannot fail segment ingestion (segments are
   already committed by then). An unparseable event stays in the spool.
 - Summaries are written to `market_data_diagnostics`, keyed by
   `(exchange, kind, detail_key, first_block, first_log_index)`, so re-ingesting

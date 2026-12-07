@@ -16,12 +16,12 @@ from strategy_recipe import (  # noqa: E402
     TARGET_INSTRUMENT,
     build_strategy,
 )
-from algo_trading.deployment.research_files import research_deploy_files  # noqa: E402
-from algo_trading.signal_sampling.historical_research import (  # noqa: E402
+from monte.deployment.research_files import research_deploy_files  # noqa: E402
+from monte.signal_sampling.historical_research import (  # noqa: E402
     RemoteHistoricalResearchClient,
     RemoteHistoricalResearchConfig,
 )
-from algo_trading.strategy import (  # noqa: E402
+from monte.strategy import (  # noqa: E402
     SimulationBatchResult,
     SimulationCase,
     SimulationOutput,

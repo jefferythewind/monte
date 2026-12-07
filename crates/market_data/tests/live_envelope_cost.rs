@@ -2,17 +2,17 @@
 //! live stream: the parse, the feed apply alone, and the whole strategy cycle,
 //! and the wait each envelope would have spent queued behind the ones before
 //! it. Run with
-//! `LIVE_CAPTURE=<capture> LIVE_STRATEGY=<strategy.json> cargo test -p algo-mm-market-data --release --test live_envelope_cost -- --ignored --nocapture`.
+//! `LIVE_CAPTURE=<capture> LIVE_STRATEGY=<strategy.json> cargo test -p monte-market-data --release --test live_envelope_cost -- --ignored --nocapture`.
 //!
 //! A capture is a sequence of records, each the receive time in nanoseconds
 //! (`u64` LE), the subject's length (`u32` LE) and bytes, and the payload's
 //! length (`u32` LE) and bytes.
-use algo_mm_config::StrategyConfig;
-use algo_mm_core::InstrumentId;
-use algo_mm_engine::MarketDataEngine;
-use algo_mm_market_data::live_consume::parse_market_data_envelope;
-use algo_mm_signals::{SignalGraph, SignalRegistry};
-use algo_mm_strategy::{RuntimeBuildOptions, StrategyEngine};
+use monte_config::StrategyConfig;
+use monte_core::InstrumentId;
+use monte_engine::MarketDataEngine;
+use monte_market_data::live_consume::parse_market_data_envelope;
+use monte_signals::{SignalGraph, SignalRegistry};
+use monte_strategy::{RuntimeBuildOptions, StrategyEngine};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -102,7 +102,7 @@ fn live_envelope_cost() {
             SignalGraph::from_configs(&[], &registry).unwrap(),
             instruments.iter().cloned(),
         );
-        bare.set_max_book_depth_bps(algo_mm_engine::max_book_depth_bps_from_settings(
+        bare.set_max_book_depth_bps(monte_engine::max_book_depth_bps_from_settings(
             &config.feed_settings,
         ));
         let mut timed = 0;

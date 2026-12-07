@@ -1149,7 +1149,7 @@ mod tests {
             .collect();
         let (command_tx, command_rx) = mpsc::channel();
         let (submitted_tx, _submitted_rx) = mpsc::channel();
-        let (fatal_tx, _fatal_rx) = algo_mm_execution::live_wake::channel();
+        let (fatal_tx, _fatal_rx) = monte_execution::live_wake::channel();
         let pool = spawn(relays, command_rx, submitted_tx, fatal_tx);
 
         thread::sleep(Duration::from_millis(20));

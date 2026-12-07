@@ -10,7 +10,7 @@
 
 use super::*;
 #[cfg(test)]
-use algo_mm_execution::CANCEL_BATCH_ROLLBACK_REASON;
+use monte_execution::CANCEL_BATCH_ROLLBACK_REASON;
 
 pub(super) const REVERTED_REASON: &str = "transaction reverted";
 /// Bounds how long a reject waits on the trace before it is reported undecoded.

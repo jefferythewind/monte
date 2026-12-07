@@ -314,7 +314,7 @@ one on chain and pays its gas. The host holds no wallet key.
 - **Gas limits** (`direct`, `crates/venues/src/perpl/abi.rs`) come from
   mainnet simulation: place 450,000, change 400,000, cancel 300,000, IOC
   1,500,000 (which matches at most 8 makers).
-- **Capabilities** (`algo_mm_core::venue_capabilities`): no client order IDs
+- **Capabilities** (`monte_core::venue_capabilities`): no client order IDs
   (`Change` names the exchange's order ID, which only the ack provides),
   post-only required, a refused modify keeps the old order, no cancel-all.
 - **Forwarded mode, checked live**: the request signing, the socket, and the

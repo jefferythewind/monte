@@ -1,5 +1,5 @@
 #[cfg(feature = "profiling")]
-use algo_mm_core::SignalId;
+use monte_core::SignalId;
 #[cfg(feature = "profiling")]
 use std::collections::BTreeMap;
 #[cfg(feature = "profiling")]

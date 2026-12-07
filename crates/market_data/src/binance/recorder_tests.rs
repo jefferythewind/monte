@@ -187,7 +187,7 @@ fn a_newly_listed_market_records_and_replays() {
             let reader = crate::replay::HistoricalMarketDataReader::new(Some(market_data)).unwrap();
             let packets = reader
                 .load_packets(
-                    &algo_mm_core::InstrumentId::from("BINANCE.DOGEUSDTP"),
+                    &monte_core::InstrumentId::from("BINANCE.DOGEUSDTP"),
                     before_ns as u64,
                     after_ns as u64,
                 )

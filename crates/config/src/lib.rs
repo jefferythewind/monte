@@ -1,5 +1,5 @@
-use algo_mm_core::venue_capabilities::venue_capabilities;
-use algo_mm_core::{InstrumentId, SignalId, StrategyId};
+use monte_core::venue_capabilities::venue_capabilities;
+use monte_core::{InstrumentId, SignalId, StrategyId};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -304,7 +304,7 @@ impl<'de> Deserialize<'de> for VenueConfig {
 
 /// Fee settings a venue config may not hold. A live config sets fees only
 /// on a venue whose fills do not report them (`fills_report_fees` in
-/// `algo_mm_core::venue_capabilities`); elsewhere a fee setting would change
+/// `monte_core::venue_capabilities`); elsewhere a fee setting would change
 /// nothing, and whoever set it would think it did. HelloTrade's fees were
 /// once fractions of notional and are now bps, so an old name is refused
 /// rather than read 10,000 times too small.
@@ -723,7 +723,7 @@ pub struct HelloTradeVenueConfig {
     pub network: Option<HelloTradeNetworkConfig>,
     /// Fees in bps of notional (2 is 0.02%). Fills do not report their fee,
     /// so each one is charged these; a side left out takes the instrument's
-    /// default (`algo_mm_venues::fees::default_fee_bps`), HelloTrade's tier
+    /// default (`monte_venues::fees::default_fee_bps`), HelloTrade's tier
     /// 0, which every fill pays at execution.
     #[serde(default)]
     pub maker_fee_bps: Option<f64>,
@@ -972,7 +972,7 @@ impl OkxVenueConfig {
         self.instrument
             .as_ref()
             .and_then(|id| id.as_str().split_once('.'))
-            .is_some_and(|(_, sym)| algo_mm_core::is_perp_symbol(sym))
+            .is_some_and(|(_, sym)| monte_core::is_perp_symbol(sym))
     }
 }
 
@@ -1285,7 +1285,7 @@ impl BinanceVenueConfig {
             .as_ref()?
             .as_str()
             .strip_prefix("BINANCE.")?;
-        Some(if algo_mm_core::is_perp_symbol(symbol) {
+        Some(if monte_core::is_perp_symbol(symbol) {
             BinanceCategoryConfig::Perp
         } else {
             BinanceCategoryConfig::Spot

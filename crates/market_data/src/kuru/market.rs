@@ -1,7 +1,7 @@
 //! Per-market helpers shared by the Kuru venue: building the normalizer from
 //! resting orders, and turning a decoded event into a normalized action.
 use super::*;
-use algo_mm_core::Side as CoreSide;
+use monte_core::Side as CoreSide;
 
 pub(super) fn normalizer_from_active_orders<'a>(
     orders: impl IntoIterator<Item = &'a ActiveOrder>,
@@ -109,22 +109,22 @@ pub(super) fn incremental_action_from_decoded_event(
 
 pub(super) fn blockchain_attrs_from_decoded_event(
     event: &DecodedEvent,
-) -> algo_mm_feed::BlockchainAttrs {
-    algo_mm_feed::BlockchainAttrs::new(event.block_number, event.transaction_index, event.log_index)
+) -> monte_feed::BlockchainAttrs {
+    monte_feed::BlockchainAttrs::new(event.block_number, event.transaction_index, event.log_index)
         .with_transaction_hash(hash_hex(&event.transaction_hash))
 }
 
 fn engine_kuru_source_event_type(
     source_event_type: SourceEventType,
-) -> algo_mm_engine::KuruSourceEventType {
+) -> monte_engine::KuruSourceEventType {
     match source_event_type {
-        SourceEventType::OrderCreated => algo_mm_engine::KuruSourceEventType::OrderCreated,
-        SourceEventType::FlipOrderCreated => algo_mm_engine::KuruSourceEventType::FlipOrderCreated,
+        SourceEventType::OrderCreated => monte_engine::KuruSourceEventType::OrderCreated,
+        SourceEventType::FlipOrderCreated => monte_engine::KuruSourceEventType::FlipOrderCreated,
         SourceEventType::FlippedOrderCreated => {
-            algo_mm_engine::KuruSourceEventType::FlippedOrderCreated
+            monte_engine::KuruSourceEventType::FlippedOrderCreated
         }
-        SourceEventType::OrderCanceled => algo_mm_engine::KuruSourceEventType::OrderCanceled,
-        SourceEventType::Trade => algo_mm_engine::KuruSourceEventType::Trade,
+        SourceEventType::OrderCanceled => monte_engine::KuruSourceEventType::OrderCanceled,
+        SourceEventType::Trade => monte_engine::KuruSourceEventType::Trade,
     }
 }
 

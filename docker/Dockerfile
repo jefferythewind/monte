@@ -10,13 +10,13 @@ COPY crates ./crates
 COPY apps/live-viewer/market-filters.css apps/live-viewer/market-filters.js ./apps/live-viewer/
 
 RUN cargo build --release --locked \
-    -p algo-mm-market-data-recorder \
+    -p monte-market-data-recorder \
         --bin coinbase_recorder \
         --bin hyperliquid_recorder \
         --bin kuru2_recorder \
         --bin lighter_recorder \
         --bin kraken_recorder \
-    -p algo-mm-live-viewer --bin live_viewer
+    -p monte-live-viewer --bin live_viewer
 
 FROM debian:bookworm-slim AS runtime
 

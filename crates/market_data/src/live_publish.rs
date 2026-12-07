@@ -1,6 +1,6 @@
 use crate::instrument_list::ListedMarket;
-use algo_mm_core::Side;
-use algo_mm_engine::MarketDataUpdate;
+use monte_core::Side;
+use monte_engine::MarketDataUpdate;
 #[cfg(test)]
 use serde_json::{Value as JsonValue, json};
 use std::{
@@ -487,13 +487,13 @@ fn env_var_any(names: &[&str]) -> Option<String> {
 mod tests {
     use super::*;
     use crate::live_consume::parse_market_data_envelope;
-    use algo_mm_core::InstrumentId;
-    use algo_mm_engine::BookSnapshot;
-    use algo_mm_engine::{
+    use monte_core::InstrumentId;
+    use monte_engine::BookSnapshot;
+    use monte_engine::{
         Kuru2TradeOrderUpdate, KuruTradeOrderUpdate, MarketDataUpdate, MarketDataUpdatePayload,
         PerplSourceEventType, TradeOrderUpdate,
     };
-    use algo_mm_feed::{
+    use monte_feed::{
         BlockchainAttrs, BookCurves, BookOrder, BookUpdate, CurveRange, FeedBookLevel, LevelCurve,
         MultiLevelBookUpdate, OrderBookUpdate, TradeUpdate,
     };
@@ -658,7 +658,7 @@ mod tests {
 
     /// Kuru, KURU2 trade, and Perpl updates for the round trip below.
     fn typed_cases() -> Vec<(&'static str, &'static str, MarketDataUpdate)> {
-        use algo_mm_engine::{
+        use monte_engine::{
             KuruAddOrderUpdate, KuruCancelOrderUpdate, KuruSourceEventType,
             PerplMakerOrderFilledUpdate,
         };
@@ -788,7 +788,7 @@ mod tests {
     /// part a JSON number would round.
     #[test]
     fn every_update_round_trips_through_the_live_envelope() {
-        use algo_mm_engine::{
+        use monte_engine::{
             CrystalSourceEventType, CrystalTradeOrderUpdate, Kuru2SourceEventType,
         };
         let mut cases = typed_cases();
@@ -1054,7 +1054,7 @@ mod tests {
     /// time it was built with. Other venues' updates arrive as sent.
     #[test]
     fn an_onchain_update_goes_live_on_its_receive_time() {
-        use algo_mm_engine::CrystalTradeOrderUpdate;
+        use monte_engine::CrystalTradeOrderUpdate;
         const RECEIVED: u64 = T + 1_400_000_000;
         let deliver = |exchange: &str, symbol: &str, update: MarketDataUpdate| {
             let envelope = market_data_envelope(
@@ -1121,7 +1121,7 @@ mod tests {
         let left = 0.00123 - filled;
         MarketDataUpdate::perpl_maker_order_filled(
             "PERPL.BTCAUSDP",
-            algo_mm_engine::PerplMakerOrderFilledUpdate {
+            monte_engine::PerplMakerOrderFilledUpdate {
                 order_book_update: OrderBookUpdate::new(
                     BookUpdate::new(1_792_783_860_000_000_000, Side::Buy, 81252.6, 0.00123, left),
                     "8:42",
@@ -1153,10 +1153,10 @@ mod tests {
     #[test]
     fn perpl_maker_fills_from_the_live_envelope_fill_the_resting_order() {
         let instrument = InstrumentId::from("PERPL.BTCAUSDP");
-        let mut engine = algo_mm_engine::MarketDataEngine::from_signal_configs(
+        let mut engine = monte_engine::MarketDataEngine::from_signal_configs(
             &[],
             vec![instrument.clone()],
-            &algo_mm_signals::SignalRegistry::new(),
+            &monte_signals::SignalRegistry::new(),
         )
         .unwrap();
         let placed = MarketDataUpdate::perpl_order_update(
@@ -1183,7 +1183,7 @@ mod tests {
         {
             fill.remaining_lot = Some(0.00073);
         }
-        let resting = |engine: &algo_mm_engine::MarketDataEngine| -> Vec<(String, f64)> {
+        let resting = |engine: &monte_engine::MarketDataEngine| -> Vec<(String, f64)> {
             engine.feeds[&instrument]
                 .buy_book()
                 .levels()

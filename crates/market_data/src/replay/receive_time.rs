@@ -15,8 +15,8 @@
 //! window can be received after the window ends. A continuous replay defers
 //! such a packet to the window its receive time falls in, rather than
 //! dropping it as past the end.
-use algo_mm_core::Timestamp;
-use algo_mm_engine::{MarketDataPacket, MarketDataUpdate};
+use monte_core::Timestamp;
+use monte_engine::{MarketDataPacket, MarketDataUpdate};
 
 /// One on-chain feed's receive clock, carried across a continuous replay's
 /// windows.

@@ -8,10 +8,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler, ClockSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
-from algo_trading.signals import BookField, PriceForNotional, TradeAttrImpulse
+from monte.signals import BookField, PriceForNotional, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 

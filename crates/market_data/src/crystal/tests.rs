@@ -1,5 +1,5 @@
 use super::*;
-use algo_mm_core::{InstrumentId, Side};
+use monte_core::{InstrumentId, Side};
 
 fn market() -> CrystalMarket {
     CrystalMarket {
@@ -122,7 +122,7 @@ fn order_by_order_archive_round_trip() {
         StoredEvent, StoredEventType, StoredSide, StoredSnapshot, StoredSnapshotOrder,
         write_test_file,
     };
-    use algo_mm_engine::{MarketDataUpdatePayload, TradeOrderUpdate};
+    use monte_engine::{MarketDataUpdatePayload, TradeOrderUpdate};
 
     let dir = std::env::temp_dir().join(format!(
         "crystal-obo-{}-{}",
@@ -273,11 +273,11 @@ fn order_by_order_archive_round_trip() {
     assert_eq!(f.fee_quote, None);
 
     // Replay the stream into a Feed and confirm the resulting order-by-order book.
-    let mut feed = algo_mm_feed::Feed::new("CRYSTAL.MONUSDC");
+    let mut feed = monte_feed::Feed::new("CRYSTAL.MONUSDC");
     for packet in &packets {
         for update in packet.updates() {
             if let Some(snapshot) = update.as_book_snapshot() {
-                feed = algo_mm_feed::Feed::from_levels(
+                feed = monte_feed::Feed::from_levels(
                     "CRYSTAL.MONUSDC",
                     snapshot.bids.clone(),
                     snapshot.asks.clone(),
@@ -496,8 +496,8 @@ fn a_continuous_replay_runs_on_receive_time() {
     let packets: Vec<_> = stream.by_ref().collect();
     stream.take_error().unwrap();
 
-    let ms = |packet: &algo_mm_engine::MarketDataPacket| (packet.timestamp() as i64 - base) / MS;
-    let order_ids = |packet: &algo_mm_engine::MarketDataPacket| {
+    let ms = |packet: &monte_engine::MarketDataPacket| (packet.timestamp() as i64 - base) / MS;
+    let order_ids = |packet: &monte_engine::MarketDataPacket| {
         packet
             .updates()
             .iter()

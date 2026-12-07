@@ -105,7 +105,7 @@ It takes none of the Quoter's order-maintenance parameters: `prop_maintain`,
 `prop_improve`, `price_change_mode`, or `post_only`.
 
 ```python
-from algo_trading.strategy import Aggressor
+from monte.strategy import Aggressor
 
 aggressor = Aggressor(
     valuation=fair_value,

@@ -12,9 +12,9 @@
 //! the trading host and pass it as a file, never as arguments. Optional:
 //! `KURU_RELAY_URL`, `KURU_ACCOUNT_CORE`, `KURU_TRADING_WALLET_DELEGATE`.
 
-use algo_mm_venues::evm::fees;
-use algo_mm_venues::kuru::v2::onboard::{OnboardPlan, Onboarding};
-use algo_mm_venues::strategy_key;
+use monte_venues::evm::fees;
+use monte_venues::kuru::v2::onboard::{OnboardPlan, Onboarding};
+use monte_venues::strategy_key;
 use std::env;
 use std::process::ExitCode;
 
@@ -47,7 +47,7 @@ fn run(args: Vec<String>) -> Result<String, String> {
         }
     }
     let secrets = secrets.ok_or(USAGE)?;
-    algo_mm_runtime::secrets_env::load(std::path::Path::new(&secrets))?;
+    monte_runtime::secrets_env::load(std::path::Path::new(&secrets))?;
     let rpc_url = fees::rpc_url_from_env().map_err(|error| error.to_string())?;
     let owner_key = env::var(OWNER_KEY)
         .ok()

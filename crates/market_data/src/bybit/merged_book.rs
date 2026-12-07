@@ -27,7 +27,7 @@
 //! time, against at most 11% for the 1000-level book alone.
 
 use crate::level_events::{Level, LevelChange};
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::{Result, bail};
 use std::collections::BTreeMap;
 

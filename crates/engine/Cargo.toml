@@ -1,22 +1,22 @@
 [package]
-name = "algo-mm-engine"
+name = "monte-engine"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_engine"
+name = "monte_engine"
 path = "src/lib.rs"
 
 [features]
-profiling = ["algo-mm-signals/profiling"]
+profiling = ["monte-signals/profiling"]
 
 [dependencies]
 rustc-hash = "2.1"
-algo-mm-config.workspace = true
-algo-mm-core.workspace = true
-algo-mm-feed.workspace = true
-algo-mm-signals.workspace = true
+monte-config.workspace = true
+monte-core.workspace = true
+monte-feed.workspace = true
+monte-signals.workspace = true
 serde.workspace = true
 serde_json.workspace = true

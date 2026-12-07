@@ -12,10 +12,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler, ClockSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
-from algo_trading.signals import BookField, Expression, Now, TimeClock, TradeAttrImpulse
+from monte.signals import BookField, Expression, Now, TimeClock, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]

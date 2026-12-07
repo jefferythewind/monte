@@ -24,7 +24,7 @@ use crate::live_session::{
     read_frame, reject_command_during_recovery, retry_until,
 };
 use crate::worker::now_timestamp_ns;
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 use futures_util::StreamExt;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

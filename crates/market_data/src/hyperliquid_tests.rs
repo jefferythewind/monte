@@ -196,7 +196,7 @@ fn a_newly_listed_market_replays_from_its_segments() {
                     .unwrap();
             let packets = reader
                 .load_packets(
-                    &algo_mm_core::InstrumentId::from("HYPERLIQUID.XYZ.TSLAUSDCP"),
+                    &monte_core::InstrumentId::from("HYPERLIQUID.XYZ.TSLAUSDCP"),
                     before_ns as u64,
                     after_ns as u64,
                 )
@@ -204,7 +204,7 @@ fn a_newly_listed_market_replays_from_its_segments() {
             assert_eq!(packets.len(), 1, "the one book");
             let error = reader
                 .load_packets(
-                    &algo_mm_core::InstrumentId::from("HYPERLIQUID.NVDAUSDCPXYZ"),
+                    &monte_core::InstrumentId::from("HYPERLIQUID.NVDAUSDCPXYZ"),
                     before_ns as u64,
                     after_ns as u64,
                 )
@@ -321,7 +321,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         // The moving bbo reaches the live book; the repeat publishes nothing.
         assert_eq!(live.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0, 1]);
         let moved = live[1][0].as_book_snapshot().expect("a book snapshot");
-        let prices = |levels: &[algo_mm_feed::FeedBookLevel]| {
+        let prices = |levels: &[monte_feed::FeedBookLevel]| {
             levels.iter().map(|level| level.price).collect::<Vec<_>>()
         };
         assert_eq!(prices(&moved.bids), [0.009403, 0.0094, 0.009399]);

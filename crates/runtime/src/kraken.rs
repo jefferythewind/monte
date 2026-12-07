@@ -12,13 +12,13 @@
 use crate::RuntimeBuildError;
 use crate::order_rules::kraken_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{KrakenVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::kraken::{
+use monte_config::{KrakenVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::kraken::{
     DEFAULT_REST_URL, DEFAULT_WS_AUTH_URL, KrakenCredentials, KrakenLiveConfig,
     api_key_fingerprint, connect_kraken_live_venue,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 /// Cancels are acknowledged within a WebSocket round trip.

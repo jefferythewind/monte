@@ -151,7 +151,7 @@ Recovery:
 - Logs `live feed <instrument> fresh again: data arrived <age>s old (under
   2s)`, written as info to the strategy log.
 
-Limits: `STALE_FEED_AGE_NS` and `FRESH_FEED_AGE_NS` in `algo_mm_bot`.
+Limits: `STALE_FEED_AGE_NS` and `FRESH_FEED_AGE_NS` in `monte_bot`.
 
 #### Silent feeds
 
@@ -191,7 +191,7 @@ coming; the silent-feed tests replay both.
 - The check runs only when no message is waiting, so a packet already
   received counts before its feed is judged silent.
 - Limits: `OFFCHAIN_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
-  in `crates/runtime/src/bin/algo_mm_bot/feed_silence.rs`.
+  in `crates/runtime/src/bin/monte_bot/feed_silence.rs`.
 
 When a feed goes silent, the live runtime does what late data does: marks
 the feed stale, cancels every open order with action trigger `stale_feed`,
@@ -279,7 +279,7 @@ Recovery:
   waiting, rather than at the next packet.
 - The hold runs on the live loop's own clock, not on arriving data, so a feed
   that goes quiet right after its gap still comes back on time: the loop
-  wakes when the hold runs out. Limit: `FEED_GAP_HOLD_NS` in `algo_mm_bot`.
+  wakes when the hold runs out. Limit: `FEED_GAP_HOLD_NS` in `monte_bot`.
 - A gap that lands while a feed is already held is logged in its own right and
   pushes the hold out from when it arrived.
 - The hold is a wait, not a repair. Most gaps are one message in a busy book,

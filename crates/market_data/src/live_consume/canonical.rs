@@ -27,7 +27,7 @@
 //! gives. The header is always serde's: it is short, and is parsed from the
 //! payload with the updates cut out.
 use super::wire::{FlatLevel, FlatUpdate, WireEnvelope, WireUpdate};
-use algo_mm_core::Side;
+use monte_core::Side;
 use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};

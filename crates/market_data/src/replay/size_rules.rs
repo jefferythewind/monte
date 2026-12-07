@@ -95,20 +95,20 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "CRYSTAL" => ("crystal/incremental", crystal_rules),
         "HELLOTRADE" => ("hellotrade/events", hellotrade_rules),
         "HYPERLIQUID" => ("hyperliquid/events", hyperliquid_rules),
-        "LIGHTER" if algo_mm_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
+        "LIGHTER" if monte_core::is_perp_symbol(symbol) => ("lighter/perp/events", lighter_rules),
         "LIGHTER" => ("lighter/spot/events", lighter_rules),
         "KRAKEN" => ("kraken/events", kraken_rules),
-        "OKX" if algo_mm_core::is_perp_symbol(symbol) => ("okx/swap/events", okx_rules),
+        "OKX" if monte_core::is_perp_symbol(symbol) => ("okx/swap/events", okx_rules),
         "OKX" => ("okx/spot/events", okx_rules),
-        "BINANCE" if algo_mm_core::is_perp_symbol(symbol) => ("binance/usdm/events", binance_rules),
+        "BINANCE" if monte_core::is_perp_symbol(symbol) => ("binance/usdm/events", binance_rules),
         "BINANCE" => ("binance/spot/events", binance_rules),
-        "BYBIT" if algo_mm_core::is_perp_symbol(symbol) => ("bybit/linear/events", bybit_rules),
+        "BYBIT" if monte_core::is_perp_symbol(symbol) => ("bybit/linear/events", bybit_rules),
         "BYBIT" => ("bybit/spot/events", bybit_rules),
         "COINBASE" => ("coinbase/events", coinbase_rules),
         _ => return Ok(None),
     };
     // Recordings name a market as its venue's archive does: `KURU1` is `KURU`.
-    let recorded_name = format!("{}.{symbol}", algo_mm_core::persisted_venue(venue));
+    let recorded_name = format!("{}.{symbol}", monte_core::persisted_venue(venue));
     Ok(
         recorded_market::<Value, Value>(&market_data_root.join(stream), &recorded_name)?
             .map(|(dir, found)| (stream, dir, found, read)),

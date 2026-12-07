@@ -1,12 +1,12 @@
 //! Hex and ABI-word decoding the EVM log venues (Kuru, Perpl) share.
-//! The hex and word parsing is `algo_mm_venues::evm`, the same code order
+//! The hex and word parsing is `monte_venues::evm`, the same code order
 //! entry uses; what remains here is recording-only.
 //!
 //! Integer word decoders stay with each venue: they differ on purpose, for
 //! example Perpl saturates caller-chosen fields rather than halting recording.
 
-pub(crate) use algo_mm_venues::evm::abi::abi_words;
-pub(crate) use algo_mm_venues::evm::hex::{
+pub(crate) use monte_venues::evm::abi::abi_words;
+pub(crate) use monte_venues::evm::hex::{
     address_hex, hash_hex, parse_address, parse_hash32, parse_hex_bytes,
 };
 use anyhow::{Context, Result, anyhow, bail};
@@ -20,7 +20,7 @@ pub(crate) fn word_u128(data: &[u8], index: usize) -> Result<u128> {
     let word = data
         .get(index * 32..index * 32 + 32)
         .with_context(|| format!("ABI data has no word {index}"))?;
-    algo_mm_venues::evm::abi::word_to_u128(word)
+    monte_venues::evm::abi::word_to_u128(word)
         .with_context(|| format!("ABI word {index} exceeds u128"))
 }
 

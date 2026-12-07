@@ -3,11 +3,11 @@
 
 /// `<binary> git_commit=<hash> exe=<path>` for the calling binary. Expands in
 /// the binary's own crate, which must use `crates/build_git_commit.rs` as its
-/// build script to define `ALGO_MM_GIT_COMMIT`.
+/// build script to define `MONTE_GIT_COMMIT`.
 #[macro_export]
 macro_rules! startup_line {
     () => {
-        $crate::build_info::startup_line(env!("CARGO_BIN_NAME"), env!("ALGO_MM_GIT_COMMIT"))
+        $crate::build_info::startup_line(env!("CARGO_BIN_NAME"), env!("MONTE_GIT_COMMIT"))
     };
 }
 

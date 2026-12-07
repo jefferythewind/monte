@@ -632,7 +632,7 @@ mod tests {
 
     /// The live venue still names every market recorded before definitions
     /// as before. Binance refuses some regions (HTTP 451). Run with
-    /// `cargo test -p algo-mm-venues -- --ignored binance::tests::live_api`.
+    /// `cargo test -p monte-venues -- --ignored binance::tests::live_api`.
     #[tokio::test]
     #[ignore = "calls the live Binance API"]
     async fn live_api_names_recorded_markets_as_before() {

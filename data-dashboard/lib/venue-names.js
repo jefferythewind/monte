@@ -3,7 +3,7 @@
 // Venue IDs renamed after data was recorded under the old name, as
 // old -> new. Postgres rows and catalog paths keep the old name; the
 // dashboard shows the current one. Mirrors RENAMED_VENUES in
-// crates/core/src/lib.rs and src/algo_trading/market_data/venue_names.py.
+// crates/core/src/lib.rs and src/monte/market_data/venue_names.py.
 const RENAMED_VENUES = { KURU: "KURU1" };
 const PERSISTED_VENUES = Object.fromEntries(
   Object.entries(RENAMED_VENUES).map(([oldName, newName]) => [newName, oldName]));

@@ -24,7 +24,7 @@ None.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Now
+from monte.signals import Now
 
 now_ns = Now()
 ```

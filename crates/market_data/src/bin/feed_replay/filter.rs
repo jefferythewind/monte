@@ -1,4 +1,4 @@
-use algo_mm_feed::Feed;
+use monte_feed::Feed;
 use anyhow::{Result, bail};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

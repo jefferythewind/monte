@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
-from algo_trading.market_data.metadata_db import ingest_segment_spool
+from monte.market_data.legacy_market import render_sidecar, sidecar_payload
+from monte.market_data.metadata_db import ingest_segment_spool
 
 
 class SegmentSpoolRetryTests(unittest.TestCase):
@@ -98,7 +98,7 @@ class SegmentSpoolRetryTests(unittest.TestCase):
 
     def test_permission_error_remains_fatal(self):
         _, event = self.event("100")
-        with patch("algo_trading.market_data.metadata_db.segment_from_path", side_effect=PermissionError("denied")):
+        with patch("monte.market_data.metadata_db.segment_from_path", side_effect=PermissionError("denied")):
             with self.assertRaises(PermissionError):
                 self.ingest()
         self.assertTrue(event.exists())
@@ -106,7 +106,7 @@ class SegmentSpoolRetryTests(unittest.TestCase):
 
     def test_unrelated_missing_file_remains_fatal(self):
         _, event = self.event("100")
-        with patch("algo_trading.market_data.metadata_db.segment_from_path", side_effect=FileNotFoundError(2, "missing config", "/config.json")):
+        with patch("monte.market_data.metadata_db.segment_from_path", side_effect=FileNotFoundError(2, "missing config", "/config.json")):
             with self.assertRaises(FileNotFoundError):
                 self.ingest()
         self.assertTrue(event.exists())

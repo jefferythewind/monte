@@ -25,7 +25,7 @@ Key rules:
   CSVs, not in `states.csv`.
 - **Check [Simulating Each Venue](#simulating-each-venue)** for the clock
   and latencies that have matched live on a venue.
-- **Set `ALGO_MM_CARGO_PROFILE=release` for simulations over real data.**
+- **Set `MONTE_CARGO_PROFILE=release` for simulations over real data.**
   The wrapper otherwise runs a `dev` build, which gives identical results
   5-7x slower.
 
@@ -56,9 +56,9 @@ Signals, Actors, risk parameters, and PnL monitor parameters.
 ## Configure Actors and Strategy
 
 ```python
-from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
-from algo_trading.signals import LinearCombination, Midpoint, PriceForSize
-from algo_trading.strategy import Quoter, Strategy
+from monte.fit_signals import SpreadFilteredMidpointFitSignal
+from monte.signals import LinearCombination, Midpoint, PriceForSize
+from monte.strategy import Quoter, Strategy
 
 instrument = "KURU2.MONUSDC"
 
@@ -111,7 +111,7 @@ fitted research Signals and live deployment.
 
 `StrategySimulation` builds the simulation spec, writes it as a JSON config
 next to the requested outputs, and runs the `strategy_simulation` binary from
-`algo-mm-runtime`. The spec holds:
+`monte-runtime`. The spec holds:
 
 - The generated Strategy config. The PnL mark comes from it
   (`pnl_mark_signal`), not from the simulation spec.
@@ -133,8 +133,8 @@ above), or both.
 import csv
 from pathlib import Path
 
-from algo_trading.signals import Midpoint
-from algo_trading.strategy import (
+from monte.signals import Midpoint
+from monte.strategy import (
     Quoter,
     SimulationOutput,
     SimulatorConfig,
@@ -230,7 +230,7 @@ fans the signal context out to each case; each case has its own order manager
 and simulator copy, so cases do not take each other's simulated liquidity.
 
 ```python
-from algo_trading.strategy import SimulationCase, StrategySimulationBatch
+from monte.strategy import SimulationCase, StrategySimulationBatch
 
 cases = []
 for edge_bps in [1, 2, 4, 8]:

@@ -18,9 +18,9 @@
 //! balances the dashboard shows.
 
 use crate::wallet_telemetry::balance_reader;
-use algo_mm_config::VenueConfig;
-use algo_mm_core::InstrumentId;
-use algo_mm_venues::{strategy_key, wallet_balances::WalletBalance};
+use monte_config::VenueConfig;
+use monte_core::InstrumentId;
+use monte_venues::{strategy_key, wallet_balances::WalletBalance};
 use std::collections::BTreeMap;
 
 /// Where the strategy starts in `config`'s instrument, read from the account.
@@ -35,7 +35,7 @@ pub fn venue_starting_positions(
         VenueConfig::Okx(venue) if venue.is_perp() => AccountRead::Position,
         VenueConfig::Binance(venue) if venue.is_perp() => AccountRead::Position,
         VenueConfig::Bybit(venue)
-            if venue.category == Some(algo_mm_config::BybitCategoryConfig::Linear) =>
+            if venue.category == Some(monte_config::BybitCategoryConfig::Linear) =>
         {
             AccountRead::Position
         }
@@ -165,7 +165,7 @@ fn amount(balance: &WalletBalance) -> Result<f64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_config::RuntimeConfig;
+    use monte_config::RuntimeConfig;
 
     fn balance(asset: &str, amount: &str, kind: &str) -> WalletBalance {
         WalletBalance {
@@ -254,7 +254,7 @@ mod tests {
         let weth = InstrumentId::from("KURU2.WETHUSDC");
         let engine = crate::build_strategy_engine_starting_at(
             &config,
-            &algo_mm_signals::SignalRegistry::with_builtins(),
+            &monte_signals::SignalRegistry::with_builtins(),
             3,
             BTreeMap::from([(weth.clone(), 0.006)]),
             BTreeMap::new(),

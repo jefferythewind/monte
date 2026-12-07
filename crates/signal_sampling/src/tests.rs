@@ -6,14 +6,14 @@ use crate::{
     trace::{packet_exchanges, packet_instruments, trace_end_of_packet_update},
     util::init_ns_from_config,
 };
-use algo_mm_config::SignalSamplingConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId, Timestamp};
-use algo_mm_engine::{
+use monte_config::SignalSamplingConfig;
+use monte_core::{InstrumentId, Side, SignalId, Timestamp};
+use monte_engine::{
     BookSnapshot, KuruTradeOrderUpdate, MarketDataEngine, MarketDataPacket, MarketDataUpdate,
     VenueEventLoop,
 };
-use algo_mm_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
-use algo_mm_signals::SignalRegistry;
+use monte_feed::{BookOrder, BookUpdate, FeedBookLevel, OrderBookUpdate, TradeUpdate};
+use monte_signals::SignalRegistry;
 use std::collections::BTreeSet;
 
 /// Without `init_ts`, warmup starts ten seconds before `start_ts`, or at zero
@@ -1121,7 +1121,7 @@ fn end_sampler_writes_one_row_at_end_ts_with_the_window_aggregate() {
 #[test]
 fn numbers_keep_fifteen_significant_digits_without_arithmetic_noise() {
     use crate::formatting::format_signal_value;
-    use algo_mm_signals::SignalValue;
+    use monte_signals::SignalValue;
     let cases = [
         (1582.2599999999998, "1582.26"),
         (0.1 + 0.2, "0.3"),

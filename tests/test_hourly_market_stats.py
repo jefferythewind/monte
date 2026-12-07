@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
-from algo_trading.market_stats.hourly_market_stats import (
+from monte.market_stats.hourly_market_stats import (
     DEFAULT_WARMUP_SECONDS,
     default_catalog_root,
     default_market_data_root,
@@ -25,7 +25,7 @@ from algo_trading.market_stats.hourly_market_stats import (
     remote_hourly_market_stats_command,
     render_csv,
 )
-from algo_trading.signal_sampling.historical_research import HistoricalResearchClient
+from monte.signal_sampling.historical_research import HistoricalResearchClient
 
 ROOT = Path(__file__).resolve().parents[1]
 DAY = date(2026, 6, 21)
@@ -355,11 +355,11 @@ class HourlyMarketStatsTests(unittest.TestCase):
 
         self.assertEqual(command[:2], ["ssh", "hetzner"])
         remote = command[-1]
-        self.assertIn("cd /srv/algo-mm", remote)
+        self.assertIn("cd /srv/monte", remote)
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py", remote)
         # Defaults to the colo's trees, and the remote run replays the same colo.
         self.assertIn("--market-data-root /data/market_data/fal", remote)
-        self.assertIn("--catalog-root /data/algo-mm-catalog/fal", remote)
+        self.assertIn("--catalog-root /data/monte-catalog/fal", remote)
         self.assertIn("--colo fal", remote)
         self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument KURU1.MONUSDC", remote)
@@ -401,7 +401,7 @@ class HourlyMarketStatsReplayTests(unittest.TestCase):
         binary = os.environ.get("KURU2_TEST_SIGNAL_SAMPLING_BINARY")
         if binary is None:
             subprocess.run(
-                ["cargo", "build", "-q", "-p", "algo-mm-signal-sampling", "--bin", "signal_sampling"],
+                ["cargo", "build", "-q", "-p", "monte-signal-sampling", "--bin", "signal_sampling"],
                 cwd=ROOT,
                 check=True,
                 capture_output=True,

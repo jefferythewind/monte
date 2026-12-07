@@ -102,7 +102,7 @@ Orders are keyed by `(market_address, order_id)`.
 
 ## Recording and Development
 
-- **Binary**: `kuru_recorder` (package `algo-mm-market-data-recorder`),
+- **Binary**: `kuru_recorder` (package `monte-market-data-recorder`),
   which still runs backfills (`backfill.py --exchange kuru`). Like the other
   on-chain recorders it reads no checked-in config; its recorded instruments
   list OrderBook addresses (`market_address`), and it re-reads the markets'

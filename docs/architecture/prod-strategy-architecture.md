@@ -1,6 +1,6 @@
 # Prod Strategy Architecture
 
-- **A live strategy is one long-running process** (`algo_mm_bot --live`): it
+- **A live strategy is one long-running process** (`monte_bot --live`): it
   reads the live stream from NATS, runs the same Engine, Signals, and Actors
   as simulation, and sends orders through a venue adapter: one per venue,
   each trading one instrument, when a strategy trades several.
@@ -67,14 +67,14 @@ Production artifacts belong in the owning team's repo, not this one; see
 | Artifact | Contents | Notes |
 | --- | --- | --- |
 | `strategy.json` | Behavior only: feeds, signals, actors, PnL mark, drawdown defaults. | Shared by simulation, shadow live, and live. Its canonical JSON hash is the strategy identity across runs. |
-| `runtime.json` | Venue wiring (`venue`, or `venues` for several), strategy id, tick size, runtime limits and order guardrails, and `onchain_blocks`: whether on-chain feeds follow `finalized` blocks (the default) or `proposed` ones. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `algo_mm_bot --output-dir`, not here. |
+| `runtime.json` | Venue wiring (`venue`, or `venues` for several), strategy id, tick size, runtime limits and order guardrails, and `onchain_blocks`: whether on-chain feeds follow `finalized` blocks (the default) or `proposed` ones. | Does not embed the strategy and must not contain `strategy_path`. Output files go to `monte_bot --output-dir`, not here. |
 | `secrets.env` | `STRATEGY_PRIVATE_KEY`, RPC URL, chain settings, fee overrides. | Host-local, never in a repo. |
 
 The strategy process takes each separately, so the same strategy payload runs in simulation
 and production while host paths, limits, and secrets stay in the runtime layer:
 
 ```sh
-target/release/algo_mm_bot \
+target/release/monte_bot \
   --config /data/runtime/<strategy_slug>/runtime.json \
   --strategy /data/runtime/<strategy_slug>/strategy.json \
   --secrets-env /data/runtime/<strategy_slug>/secrets.env \
@@ -118,7 +118,7 @@ serialized with strategy state changes rather than mutating state from another
 thread.
 
 - **Venue events wake the loop.** Every venue thread that queues an ack, fill,
-  timing, or failure for the loop wakes it (`algo_mm_execution::live_wake`,
+  timing, or failure for the loop wakes it (`monte_execution::live_wake`,
   an eventfd the loop waits on beside the NATS socket, or a flag it checks
   while busy polling). So an answer is applied as soon as the venue has it,
   not when the next market data message arrives.

@@ -8,11 +8,16 @@ const repoRoot = path.resolve(appRoot, "../..");
 const docsSrc = path.join(repoRoot, "docs");
 const demoSrc = path.join(repoRoot, "demo");
 const contentDir = path.join(appRoot, "content");
-const publicDemoDir = path.join(contentDir, "public", "demo");
+const publicDir = path.join(contentDir, "public");
+const publicSrc = path.join(appRoot, "public");
+const publicDemoDir = path.join(publicDir, "demo");
 
 fs.rmSync(contentDir, { recursive: true, force: true });
 fs.cpSync(docsSrc, contentDir, { recursive: true });
 fs.mkdirSync(publicDemoDir, { recursive: true });
+if (fs.existsSync(publicSrc)) {
+  fs.cpSync(publicSrc, publicDir, { recursive: true });
+}
 
 for (const filename of ["index.html", "trace.json"]) {
   const src = path.join(demoSrc, filename);

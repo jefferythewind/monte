@@ -227,7 +227,7 @@ Funding and account:
   `tx.rs` (transactions), and `units.rs`. `crates/venues/src/lighter.rs` holds
   the market definition and naming rule shared with the recorder. Tests are
   in `order_entry_tests.rs`.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `LIGHTER`): client
+- **Capabilities** (`monte_core::venue_capabilities`, `LIGHTER`): client
   order indexes, no modify, cancels before the ack, fills report fees, and
   `cancel_all: true` (`CancelAllOrders` scoped to the market).
 - **Tests**: the adapter is tested against a local stand-in for Lighter,

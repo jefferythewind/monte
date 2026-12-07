@@ -42,7 +42,7 @@ levels of one side and walking the opposite side's depth for that quantity.
 ## Python Usage
 
 ```python
-from algo_trading.signals import PriceForRestingQuantity
+from monte.signals import PriceForRestingQuantity
 
 pfrq = PriceForRestingQuantity(
     "KURU2.MONUSDC",

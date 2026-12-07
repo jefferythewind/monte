@@ -138,8 +138,8 @@ Shared on-chain recorder settings, recorded-instruments lookup, and
 environment: [On-chain Venue Recording](../../operations/recorder-setup/onchain.md).
 The engine: [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md).
 
-- **Binary**: `crystal_recorder` (package `algo-mm-market-data-recorder`),
-  run as `algo-mm-recorder-crystal.service` from the `recorders` entry in the
+- **Binary**: `crystal_recorder` (package `monte-market-data-recorder`),
+  run as `monte-recorder-crystal.service` from the `recorders` entry in the
   production services config.
 - **Code**: `crates/market_data/src/crystal/` (decoding, the event book, the
   seed walk, normalization, and replay).

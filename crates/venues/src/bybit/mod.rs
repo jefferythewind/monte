@@ -552,7 +552,7 @@ mod tests {
 
     /// The live venue still names every market recorded before definitions
     /// as before. Bybit refuses some regions (HTTP 403). Run with
-    /// `cargo test -p algo-mm-venues -- --ignored bybit::tests::live_api`.
+    /// `cargo test -p monte-venues -- --ignored bybit::tests::live_api`.
     #[tokio::test]
     #[ignore = "calls the live Bybit API"]
     async fn live_api_names_recorded_markets_as_before() {

@@ -1,13 +1,13 @@
-# Algo Trading
+# monte
 
 An open-source Rust and Python framework for recording market data, researching microstructure signals, running queue-accurate simulations, and operating live algorithmic market-making strategies across centralized exchanges and on-chain order books.
 
 **One code path from tick replay to live trading:** signal sampling, strategy simulation, shadow live, and live execution all run the same Rust packet loop, `MarketDataEngine`, `SignalGraph`, and `StrategyEngine`. Python builds deterministic JSON configurations, runs research and model fitting, and analyzes post-trade results.
 
-**[Documentation](https://algo-trading-docs.vercel.app)** · **[Trading Primer (New to Quant?)](docs/trading-primer.md)** · **[Interactive Signal Viewer Demo](https://algo-trading-docs.vercel.app/demo/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
+**[Documentation](https://monte-docs.vercel.app)** · **[Trading Primer (New to Quant?)](docs/trading-primer.md)** · **[Interactive Signal Viewer Demo](https://monte-docs.vercel.app/demo/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
 
 ![LiveViewer showing ladder-aligned live price charts, resting order lifetimes, fill arrows, and multi-venue order-book ladders across Hyperliquid, Lighter, KURU2, Binance, Bybit, Coinbase, and OKX](docs/assets/live-viewer.jpg)
-*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://algo-trading-docs.vercel.app/demo/)).*
+*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://monte-docs.vercel.app/demo/)).*
 
 ---
 
@@ -84,8 +84,8 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 ### 1. Run the 5-Minute Local Quickstart (No Server, DB, or API Keys)
 
 ```sh
-git clone https://github.com/monad-crypto/algo-trading.git
-cd algo-trading
+git clone https://github.com/monad-crypto/monte.git
+cd monte
 
 python3 examples/local_quickstart.py
 ```
@@ -114,7 +114,7 @@ cargo test --workspace
 PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
-> **Tip:** For research runs over large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the Python wrappers build and run release binaries (5–7× faster, identical output). Leave it unset for test runs.
+> **Tip:** For research runs over large real datasets, set `MONTE_CARGO_PROFILE=release` so the Python wrappers build and run release binaries (5–7× faster, identical output). Leave it unset for test runs.
 
 ### 3. Run the Live Stack Locally (Docker Compose)
 
@@ -149,8 +149,8 @@ Follow the [Production Setup Guide](docs/operations/production-setup.md) to depl
 | Path | Description |
 | :--- | :--- |
 | `crates/` | Rust workspace: market data, feeds, signals, engine, actors, strategy, simulator, execution, venues, recorders, `signal_sampling`, `live_viewer`, and `runtime`. See [crates/README.md](crates/README.md). |
-| `src/algo_trading/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
-| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([algo-trading-docs.vercel.app](https://algo-trading-docs.vercel.app)). |
+| `src/monte/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
+| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([monte-docs.vercel.app](https://monte-docs.vercel.app)). |
 | `apps/live-viewer/` | Real-time browser UI for order-book ladders, strategy status, and operator controls. |
 | `data-dashboard/` | Web dashboard for market-data segment coverage and hourly market statistics. |
 | `docs/` | Comprehensive documentation covering concepts, architecture, venues, workflows, and operations. Start at [docs/README.md](docs/README.md). |

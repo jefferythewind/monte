@@ -5,7 +5,7 @@
 //! loop's five-second tick. A message held up behind archive work on the
 //! recorder thread counts as received when it was due, so it counts the
 //! wait, as a frame left in the socket would. Run with
-//! `cargo test -p algo-mm-market-data --release hellotrade_recorder_latency -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release hellotrade_recorder_latency -- --ignored --nocapture`.
 use super::tests::fixture_markets;
 use super::*;
 use crate::latency_bench::{bench_vars, fake_nats, report};

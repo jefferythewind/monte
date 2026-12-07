@@ -14,29 +14,29 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from algo_trading.deployment.hosts import HostDeployConfig
-from algo_trading.deployment.release_ship import (
+from monte.deployment.hosts import HostDeployConfig
+from monte.deployment.release_ship import (
     build_release_ship_plan,
     install_bundle_script,
     main,
 )
-from algo_trading.deployment.services import DeploymentConfig
+from monte.deployment.services import DeploymentConfig
 
 SERVICES = {
-    "repo_path": "/srv/algo-mm", "colo": "fal",
-    "user": "algo",
-    "group": "algo",
+    "repo_path": "/srv/monte", "colo": "fal",
+    "user": "monte",
+    "group": "monte",
     "market_data_root": "/data/market_data",
     "catalog_root": "/data/catalog",
     "rclone_remote": "remote:bucket",
-    "rclone_config_path": "/etc/algo-mm/rclone.conf",
+    "rclone_config_path": "/etc/monte/rclone.conf",
 }
 
 
 def _service_user_command(command: str) -> str:
     argv = shlex.split(command)
-    if argv[:6] != ["sudo", "-u", "algo", "-H", "sh", "-c"] or len(argv) != 7:
-        raise AssertionError(f"not run as algo: {command}")
+    if argv[:6] != ["sudo", "-u", "monte", "-H", "sh", "-c"] or len(argv) != 7:
+        raise AssertionError(f"not run as monte: {command}")
     return argv[6]
 
 
@@ -98,14 +98,14 @@ class ReleaseShipPlanTests(unittest.TestCase):
         self.assertEqual(build_ssh[:4], ("ssh", "-o", "BatchMode=yes", "root@build.example"))
         # Both the build and the bundle are the service user's, which owns
         # the checkout and its target/.
-        build_part, bundle_part = build_ssh[-1].split(" && sudo -u algo", 1)
+        build_part, bundle_part = build_ssh[-1].split(" && sudo -u monte", 1)
         build_inner = _service_user_command(build_part)
         self.assertIn("rustup default 1.95.0", build_inner)
         self.assertIn(
-            "scripts/deployment/build-release.sh --pull --stage /srv/algo-mm/target/ship-release",
+            "scripts/deployment/build-release.sh --pull --stage /srv/monte/target/ship-release",
             build_inner,
         )
-        bundle_inner = _service_user_command("sudo -u algo" + bundle_part)
+        bundle_inner = _service_user_command("sudo -u monte" + bundle_part)
         self.assertIn(
             "tar -czf target/ship-release.tar.gz -C target/ship-release COMMIT bin",
             bundle_inner,
@@ -115,7 +115,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
             plan.actions[1].argv,
             (
                 "scp", "-o", "BatchMode=yes",
-                "root@build.example:/srv/algo-mm/target/ship-release.tar.gz",
+                "root@build.example:/srv/monte/target/ship-release.tar.gz",
                 "/tmp/bundle.tar.gz",
             ),
         )
@@ -123,19 +123,19 @@ class ReleaseShipPlanTests(unittest.TestCase):
         # not a fixed path another account could create first.
         self.assertEqual(
             plan.actions[2].argv,
-            ("ssh", "-p", "2222", "root@prod-a.example", "mkdir -m 0700 /tmp/algo-mm-deploy-test"),
+            ("ssh", "-p", "2222", "root@prod-a.example", "mkdir -m 0700 /tmp/monte-deploy-test"),
         )
         self.assertEqual(
             plan.actions[3].argv,
             (
                 "scp", "-P", "2222", "/tmp/bundle.tar.gz",
-                "root@prod-a.example:/tmp/algo-mm-deploy-test/release.tar.gz",
+                "root@prod-a.example:/tmp/monte-deploy-test/release.tar.gz",
             ),
         )
         install = plan.actions[4].argv
         self.assertEqual(install[:4], ("ssh", "-p", "2222", "root@prod-a.example"))
         self.assertTrue(
-            install[-1].endswith("; status=$?; rm -rf /tmp/algo-mm-deploy-test; exit $status")
+            install[-1].endswith("; status=$?; rm -rf /tmp/monte-deploy-test; exit $status")
         )
         # The service user cannot open the SSH user's directory, so it reads
         # the bundle on stdin.
@@ -143,18 +143,18 @@ class ReleaseShipPlanTests(unittest.TestCase):
             install[-1].split("; status=$?", 1)[0].removeprefix("(").removesuffix(")")
             .rsplit(" < ", 1)
         )
-        self.assertEqual(redirect, "/tmp/algo-mm-deploy-test/release.tar.gz")
+        self.assertEqual(redirect, "/tmp/monte-deploy-test/release.tar.gz")
         self.assertEqual(
             _service_user_command(as_service_user),
-            "cd /srv/algo-mm && " + install_bundle_script("main"),
+            "cd /srv/monte && " + install_bundle_script("main"),
         )
         self.assertIn("tar -xzf - -C target/ship-incoming", install_bundle_script("main"))
         # A run that stops between upload and install still removes each.
         self.assertEqual(
             [(action.argv[-2], action.argv[-1]) for action in plan.cleanup],
             [
-                ("root@prod-a.example", "rm -rf /tmp/algo-mm-deploy-test"),
-                ("ops@prod-b.example", "rm -rf /tmp/algo-mm-deploy-test"),
+                ("root@prod-a.example", "rm -rf /tmp/monte-deploy-test"),
+                ("ops@prod-b.example", "rm -rf /tmp/monte-deploy-test"),
             ],
         )
         self.assertEqual(plan.actions[7].argv[1], "ops@prod-b.example")
@@ -164,7 +164,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
                 plan.actions[7].argv[-1].split("; status=$?", 1)[0]
                 .removeprefix("(").removesuffix(")").rsplit(" < ", 1)[0]
             ),
-            "cd /srv/algo-mm && " + install_bundle_script("release"),
+            "cd /srv/monte && " + install_bundle_script("release"),
         )
 
     def test_requires_a_target_host(self) -> None:
@@ -176,7 +176,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
             )
 
     def test_main_prints_plan_and_refuses_example_configs(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"ALGO_CONTROL_REPO": tmp}):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {"MONTE_CONTROL_REPO": tmp}):
             root = Path(tmp)
             (root / "services.json").write_text(json.dumps(SERVICES))
             (root / "build.json").write_text(json.dumps({"host": "build.example"}))
@@ -198,7 +198,7 @@ class ReleaseShipPlanTests(unittest.TestCase):
                 main([*common, "--host-config", str(root / "prod.json"), "--execute"])
             self.assertIn("is not a git repository with a commit", err.getvalue())
 
-            with TemporaryDirectory() as other, patch.dict(os.environ, {"ALGO_CONTROL_REPO": other}):
+            with TemporaryDirectory() as other, patch.dict(os.environ, {"MONTE_CONTROL_REPO": other}):
                 with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
                     main([*common, "--host-config", str(root / "prod.json")])
                 self.assertIn("is not in the control repo", err.getvalue())
@@ -233,7 +233,7 @@ class InstallBundleScriptTests(unittest.TestCase):
         _git(self.checkout, "reset", "-q", "--hard", self.first)
         release = self.checkout / "target" / "release"
         release.mkdir(parents=True)
-        (release / "algo_mm_bot").write_text("old")
+        (release / "monte_bot").write_text("old")
         (release / "untouched").write_text("keep")
         self.bundle = root / "bundle.tar.gz"
         self.fake_bin = root / "fake-bin"
@@ -247,7 +247,7 @@ class InstallBundleScriptTests(unittest.TestCase):
         (stage / "bin").mkdir(parents=True, exist_ok=True)
         (stage / "COMMIT").write_text(commit + "\n")
         # A real dynamic executable, so the real ldd resolves it.
-        shutil.copy(shutil.which("true"), stage / "bin" / "algo_mm_bot")
+        shutil.copy(shutil.which("true"), stage / "bin" / "monte_bot")
         with tarfile.open(self.bundle, "w:gz") as tar:
             tar.add(stage / "COMMIT", "COMMIT")
             tar.add(stage / "bin", "bin")
@@ -269,14 +269,14 @@ class InstallBundleScriptTests(unittest.TestCase):
 
     def test_fast_forwards_and_renames_binaries_into_place(self) -> None:
         self._write_bundle(self.second)
-        old_inode = self._release("algo_mm_bot").stat().st_ino
+        old_inode = self._release("monte_bot").stat().st_ino
 
         result = self._install()
 
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("installed release binaries for", result.stdout)
         self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.second)
-        installed = self._release("algo_mm_bot")
+        installed = self._release("monte_bot")
         self.assertEqual(installed.read_bytes(), Path(shutil.which("true")).read_bytes())
         self.assertNotEqual(installed.stat().st_ino, old_inode)
         self.assertEqual(self._release("untouched").read_text(), "keep")
@@ -290,7 +290,7 @@ class InstallBundleScriptTests(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ahead of the bundle", result.stderr)
-        self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+        self.assertEqual(self._release("monte_bot").read_text(), "old")
 
     def test_refuses_a_bundle_not_on_the_hosts_branch(self) -> None:
         # A fast-forward to it would succeed: it is a descendant of main.
@@ -301,7 +301,7 @@ class InstallBundleScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"bundle commit {self.feature} is not on origin/main", result.stderr)
         self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.first)
-        self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+        self.assertEqual(self._release("monte_bot").read_text(), "old")
 
     def test_refuses_a_checkout_on_another_branch(self) -> None:
         _git(self.checkout, "checkout", "-qb", "scratch")
@@ -312,7 +312,7 @@ class InstallBundleScriptTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("checkout is not on branch main", result.stderr)
         self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.first)
-        self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+        self.assertEqual(self._release("monte_bot").read_text(), "old")
 
     def test_refuses_a_binary_this_host_cannot_link(self) -> None:
         self._write_bundle(self.second)
@@ -325,11 +325,11 @@ class InstallBundleScriptTests(unittest.TestCase):
         result = self._install()
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("algo_mm_bot cannot run on this host", result.stderr)
+        self.assertIn("monte_bot cannot run on this host", result.stderr)
         self.assertIn("GLIBC_2.99", result.stderr)
         # Refused before the checkout or any binary changed.
         self.assertEqual(_git(self.checkout, "rev-parse", "HEAD"), self.first)
-        self.assertEqual(self._release("algo_mm_bot").read_text(), "old")
+        self.assertEqual(self._release("monte_bot").read_text(), "old")
 
 
 @unittest.skipIf(os.geteuid() == 0, "build-release.sh refuses root")

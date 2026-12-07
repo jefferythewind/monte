@@ -28,7 +28,7 @@ time-clock cleanup.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Constant, EMA, Midpoint, TimeClock
+from monte.signals import Constant, EMA, Midpoint, TimeClock
 
 clock = TimeClock(interval_seconds=0.5)
 mid_ema = EMA(

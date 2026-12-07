@@ -239,14 +239,14 @@ fn sidecar_naming(stream_root: &Path, instrument: &str) -> Result<Option<(String
 /// archived name under a renamed venue (`KURU.MONUSDC`) matches its current
 /// name (`KURU1.MONUSDC`).
 fn names(raw: &[u8], instrument: &str) -> bool {
-    let instrument = algo_mm_core::canonical_id(instrument);
+    let instrument = monte_core::canonical_id(instrument);
     serde_json::from_slice::<serde_json::Value>(raw)
         .ok()
         .and_then(|value| {
             value
                 .get("instrument")
                 .and_then(|name| name.as_str())
-                .map(|name| algo_mm_core::canonical_id(name) == instrument)
+                .map(|name| monte_core::canonical_id(name) == instrument)
         })
         .unwrap_or(false)
 }

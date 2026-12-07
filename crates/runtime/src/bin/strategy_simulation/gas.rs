@@ -2,14 +2,14 @@
 //! order entry (through Relay, Kuru pays). Monad charges a transaction's gas
 //! limit, not the gas it uses, so the cost of each call follows from the venue
 //! config's limits and the gas price alone: the simulator splits each cycle's
-//! requests into calls as the live venue does (`algo_mm_venues::kuru::plan_calls`)
+//! requests into calls as the live venue does (`monte_venues::kuru::plan_calls`)
 //! and charges each call's limit. Gas is paid in MON and valued at the ending
 //! PnL mark of `mark_instrument`, as the PnL values an open position.
 
 use crate::summary::SimulationSummary;
-use algo_mm_core::InstrumentId;
-use algo_mm_simulator::{GasLimits, SimulatedGas};
-use algo_mm_venues::kuru::{plan_calls, v2::Kuru2Gas};
+use monte_core::InstrumentId;
+use monte_simulator::{GasLimits, SimulatedGas};
+use monte_venues::kuru::{plan_calls, v2::Kuru2Gas};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

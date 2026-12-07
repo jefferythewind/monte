@@ -25,8 +25,8 @@ use crate::recorder_common::{
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::Side;
-use algo_mm_venues::bybit;
+use monte_core::Side;
+use monte_venues::bybit;
 use anyhow::{Context, Result, bail};
 use apache_avro::{Codec, Schema, types::Value};
 use config::{BybitCategory, Config, MarketConfig};
@@ -967,7 +967,7 @@ mod tests {
 
     #[test]
     fn replay_seeds_from_the_newest_minute_image() {
-        use algo_mm_core::InstrumentId;
+        use monte_core::InstrumentId;
 
         const SECOND: i64 = 1_000_000_000;
         // 2026-10-29 00:00 UTC, a segment boundary.
@@ -1018,7 +1018,7 @@ mod tests {
         assert_eq!(packets.len(), 1);
         assert_eq!(packets[0].timestamp() as i64, segment + 60 * SECOND);
         let snapshot = packets[0].updates()[0].as_book_snapshot().unwrap();
-        let prices = |levels: &[algo_mm_feed::FeedBookLevel]| {
+        let prices = |levels: &[monte_feed::FeedBookLevel]| {
             levels.iter().map(|level| level.price).collect::<Vec<_>>()
         };
         assert_eq!(prices(&snapshot.bids), vec![100.0, 99.0, 98.0]);

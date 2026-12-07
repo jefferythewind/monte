@@ -27,7 +27,7 @@ use super::{
 };
 use crate::level_events::{Level, LevelChange};
 use crate::recorder_common::{next_image_ns, now_timestamp_ns, timestamp_ms_to_ns};
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::Result;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Duration, Instant};

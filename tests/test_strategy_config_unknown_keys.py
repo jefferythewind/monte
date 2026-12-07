@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from typing import Any, Callable
 
-from algo_trading.strategy.simulation import run_strategy_simulation_binary
+from monte.strategy.simulation import run_strategy_simulation_binary
 
 
 FIXTURES = Path(__file__).parent / "fixtures"

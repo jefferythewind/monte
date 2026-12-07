@@ -6,7 +6,7 @@
 //! `[base_min_size, base_max_size]`, or a notional below `quote_min_size` fails
 //! fast with a local `RejectReason`.
 
-use algo_mm_execution::RejectReason;
+use monte_execution::RejectReason;
 use serde::Deserialize;
 
 /// Tolerance for checking whether a floating-point price or size lands on a

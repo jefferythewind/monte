@@ -13,7 +13,7 @@ use crate::live_session::{
     Interrupt, drain_commands_during_recovery, position_confirmed, retry_until,
 };
 use crate::worker::now_timestamp_ns;
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 use tokio::time::{Instant, sleep};
 
 impl Session {

@@ -44,8 +44,8 @@ use super::signing::LighterSigner;
 use super::tx::{SignedTx, TimeInForce, Tx, TxContext};
 use super::units::MarketUnits;
 use crate::worker::{Stamp, VenueEvent};
-use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, Timestamp};
-use algo_mm_execution::{
+use monte_core::{InstrumentId, InternalOrderId, OrderType, Side, Timestamp};
+use monte_execution::{
     CancelOrderRequest, ExecutionError, OrderEvent, RejectReason, SubmitOrderRequest,
 };
 use serde_json::Value;
@@ -304,7 +304,7 @@ impl LighterOrders {
         }
         let resting = matches!(
             (request.order_type, request.time_in_force),
-            (OrderType::Limit, algo_mm_core::TimeInForce::Gtc)
+            (OrderType::Limit, monte_core::TimeInForce::Gtc)
         );
         let time_in_force = match (resting, request.post_only) {
             (true, true) => TimeInForce::PostOnly,

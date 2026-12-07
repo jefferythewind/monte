@@ -6,10 +6,10 @@ use crate::{
     RuntimeBuildError, binance, bybit, coinbase, crystal, hellotrade, hyperliquid, kraken, lighter,
     okx, perpl,
 };
-use algo_mm_config::VenueConfig;
-use algo_mm_execution::{ExecutionLimits, GuardedExecutionVenue};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::WorkerVenue;
+use monte_config::VenueConfig;
+use monte_execution::{ExecutionLimits, GuardedExecutionVenue};
+use monte_strategy::OrderSizeRules;
+use monte_venues::WorkerVenue;
 use std::time::Duration;
 
 /// A worker venue as the live runner drives it: off-thread, behind limits.

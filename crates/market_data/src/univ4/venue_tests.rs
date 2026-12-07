@@ -5,7 +5,7 @@ use crate::clmm::math::sqrt_price_x96_at_tick;
 use crate::clmm::venue::{PoolStates, PoolVenue};
 use crate::onchain::{BlockRef, HeldMarkets, OnchainVenue};
 use crate::univ4::store::{StoredSnapshot, from_stored_event};
-use algo_mm_engine::MarketDataUpdate;
+use monte_engine::MarketDataUpdate;
 
 const POOL: &str = "0x18a9fc874581f3ba12b7898f80a683c66fd5877fd74b26a85ba9a3a79c549954";
 const OTHER_POOL: &str = "0x2855ec761217ba0606d84a9f7baf22e2663b0ba4dfce1036030a1bb400dbde3e";
@@ -14,7 +14,7 @@ const TICK: i32 = -323_000;
 const L: i128 = 6_000_000_000_000_000_000;
 
 fn word_int(value: i128) -> String {
-    hex::encode(algo_mm_venues::evm::abi::int_word(value))
+    hex::encode(monte_venues::evm::abi::int_word(value))
 }
 
 fn word_big(value: &num_bigint::BigUint) -> String {
@@ -23,7 +23,7 @@ fn word_big(value: &num_bigint::BigUint) -> String {
 
 fn log(topic0: &str, pool: &str, data: String, index: u64) -> RpcLog {
     RpcLog {
-        address: Some(algo_mm_venues::univ4::MONAD_POOL_MANAGER.to_owned()),
+        address: Some(monte_venues::univ4::MONAD_POOL_MANAGER.to_owned()),
         topics: vec![topic0.to_owned(), pool.to_owned(), SENDER.to_owned()],
         data,
         block_number: "0x10".to_owned(),
@@ -68,9 +68,9 @@ fn mon_usdc() -> Univ4Market {
     Univ4Market {
         instrument: "UNIV4.143.MONUSDC_500".to_owned(),
         symbol: "143.MONUSDC_500".to_owned(),
-        pool_manager: algo_mm_venues::univ4::MONAD_POOL_MANAGER.to_owned(),
+        pool_manager: monte_venues::univ4::MONAD_POOL_MANAGER.to_owned(),
         pool_id: POOL.to_owned(),
-        pool: algo_mm_venues::evm::hex::parse_hash32(POOL).unwrap(),
+        pool: monte_venues::evm::hex::parse_hash32(POOL).unwrap(),
         base_decimals: 18,
         quote_decimals: 6,
         lp_fee: 500,
@@ -160,7 +160,7 @@ fn the_filter_asks_for_the_pools_events() {
     assert_eq!(filters.len(), 1);
     assert_eq!(
         filters[0]["address"],
-        algo_mm_venues::univ4::MONAD_POOL_MANAGER
+        monte_venues::univ4::MONAD_POOL_MANAGER
     );
     assert_eq!(filters[0]["topics"][1], serde_json::json!([POOL]));
     assert_eq!(filters[0]["topics"][0].as_array().unwrap().len(), 3);

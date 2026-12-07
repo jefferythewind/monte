@@ -1,4 +1,4 @@
-use algo_mm_market_data::nats_auth::redact_nats_url;
+use monte_market_data::nats_auth::redact_nats_url;
 use anyhow::{Context, Result, anyhow, bail};
 use std::env;
 
@@ -212,7 +212,7 @@ fn nats_addr_from_url(value: &str) -> Result<String> {
     if value.trim().is_empty() {
         bail!("NATS address must be non-empty");
     }
-    algo_mm_market_data::live_publish::nats_addr_from_url(value)
+    monte_market_data::live_publish::nats_addr_from_url(value)
         .map_err(|error| anyhow!("invalid NATS address {}: {error}", redact_nats_url(value)))
 }
 

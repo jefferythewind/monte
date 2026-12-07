@@ -8,8 +8,8 @@
 //! - Starts valid and remains valid.
 //! - Has no dependencies or feed subscriptions.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Signal, SignalContext, SignalUpdate, SignalValue, required_f64_param, required_id,

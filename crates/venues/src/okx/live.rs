@@ -29,8 +29,8 @@ use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
-use algo_mm_core::InstrumentId;
-use algo_mm_execution::{ExecutionError, OrderEvent};
+use monte_core::InstrumentId;
+use monte_execution::{ExecutionError, OrderEvent};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -358,7 +358,7 @@ impl Session {
         }
     }
 
-    fn handle_cancel(&mut self, request: &algo_mm_execution::CancelOrderRequest, now: u64) {
+    fn handle_cancel(&mut self, request: &monte_execution::CancelOrderRequest, now: u64) {
         let mut extra = Vec::new();
         match self.orders.queue_cancel(request, now, &mut extra) {
             CancelAction::Queued | CancelAction::Deferred => {

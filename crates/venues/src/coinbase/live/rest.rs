@@ -6,7 +6,7 @@ use super::super::orders::{
 use super::super::signing::CoinbaseSigner;
 use super::super::units::BrokerageProduct;
 use crate::worker::now_timestamp_ns;
-use algo_mm_core::Timestamp;
+use monte_core::Timestamp;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -433,7 +433,7 @@ fn first_non_empty<'a>(candidates: &[&'a str]) -> &'a str {
         .unwrap_or("")
 }
 
-fn parse_http_error_reason(body: &str) -> algo_mm_execution::RejectReason {
+fn parse_http_error_reason(body: &str) -> monte_execution::RejectReason {
     if let Ok(value) = serde_json::from_str::<Value>(body) {
         let code = value["error"].as_str().unwrap_or("");
         let msg = value["message"].as_str().unwrap_or("");

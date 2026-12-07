@@ -20,7 +20,7 @@ None.
 ## Python Usage
 
 ```python
-from algo_trading.signals import Cond, Invalid, Midpoint
+from monte.signals import Cond, Invalid, Midpoint
 
 gated_mid = Cond(spread_ok, Midpoint("KURU2.MONUSDC"), Invalid())
 ```

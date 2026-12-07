@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use algo_mm_config::StrategyConfig;
+use monte_config::StrategyConfig;
 
 fn strategy_configs(dir: &Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {

@@ -261,7 +261,7 @@ fn params_that_disagree_with_the_tokens_are_refused() {
 
 /// The live chain still names every market recorded before the rule as before, with the
 /// scales recorded above. The markets are retired but still deployed. Run
-/// with `cargo test -p algo-mm-venues -- --ignored kuru::definition`.
+/// with `cargo test -p monte-venues -- --ignored kuru::definition`.
 #[tokio::test]
 #[ignore = "calls the live Monad RPC"]
 async fn live_chain_names_recorded_markets_as_before() {

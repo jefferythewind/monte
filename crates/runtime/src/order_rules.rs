@@ -4,11 +4,11 @@
 //! Only venues whose rules are known exactly set them. Crystal sets none yet,
 //! which leaves its sizes as the strategy computes them.
 
-use algo_mm_market_data::replay::units_per_step;
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::hellotrade::Instrument as HelloTradeInstrument;
-use algo_mm_venues::kuru::KuruOrderBookParams;
-use algo_mm_venues::perpl::PerplMarketParams;
+use monte_market_data::replay::units_per_step;
+use monte_strategy::OrderSizeRules;
+use monte_venues::hellotrade::Instrument as HelloTradeInstrument;
+use monte_venues::kuru::KuruOrderBookParams;
+use monte_venues::perpl::PerplMarketParams;
 
 /// KURU2: `size_precision` raw size units per unit of base, and the
 /// market's minimum order value in quote atoms.
@@ -40,7 +40,7 @@ pub fn perpl_order_rules(params: &PerplMarketParams) -> OrderSizeRules {
 pub fn hyperliquid_order_rules(sz_decimals: u32) -> OrderSizeRules {
     OrderSizeRules {
         size_units: Some(10f64.powi(sz_decimals as i32)),
-        min_notional: algo_mm_venues::hyperliquid::MIN_ORDER_NOTIONAL,
+        min_notional: monte_venues::hyperliquid::MIN_ORDER_NOTIONAL,
         min_quantity: 0.0,
     }
 }
@@ -75,7 +75,7 @@ pub fn hellotrade_order_rules(instrument: &HelloTradeInstrument) -> Result<Order
 /// (`ordermin`), and worth at least `min_quote_amount` (`costmin`), matching
 /// what simulation reads from the recorded market definition.
 pub fn kraken_order_rules(
-    definition: &algo_mm_venues::kraken::MarketDefinition,
+    definition: &monte_venues::kraken::MarketDefinition,
 ) -> OrderSizeRules {
     OrderSizeRules {
         size_units: Some(10f64.powi(definition.qty_precision as i32)),
@@ -87,7 +87,7 @@ pub fn kraken_order_rules(
 /// OKX: whole multiples of `lotSz * ctVal` (`1 / base_lot_step`), and at least
 /// `minSz * ctVal`, matching what `recorded_size_rules` reads from OKX segment
 /// headers.
-pub fn okx_order_rules(info: &algo_mm_venues::okx::OkxStartupInfo) -> OrderSizeRules {
+pub fn okx_order_rules(info: &monte_venues::okx::OkxStartupInfo) -> OrderSizeRules {
     let size_units = (info.base_lot_step.is_finite() && info.base_lot_step > 0.0)
         .then_some(1.0 / info.base_lot_step);
     let min_quantity = if info.min_base_quantity.is_finite() && info.min_base_quantity >= 0.0 {
@@ -106,7 +106,7 @@ pub fn okx_order_rules(info: &algo_mm_venues::okx::OkxStartupInfo) -> OrderSizeR
 /// least the `NOTIONAL` / `MIN_NOTIONAL` minimum, matching what simulation
 /// reads from the recorded market definition.
 pub fn binance_order_rules(
-    definition: &algo_mm_venues::binance::MarketDefinition,
+    definition: &monte_venues::binance::MarketDefinition,
 ) -> Result<OrderSizeRules, String> {
     step_order_rules(
         "step_size",
@@ -119,7 +119,7 @@ pub fn binance_order_rules(
 /// Bybit: whole steps of `qty_step`, at least `min_order_qty`, and worth at
 /// least `min_notional`, matching what `recorded_size_rules` gives simulation.
 pub fn bybit_order_rules(
-    definition: &algo_mm_venues::bybit::MarketDefinition,
+    definition: &monte_venues::bybit::MarketDefinition,
 ) -> Result<OrderSizeRules, String> {
     step_order_rules(
         "qty_step",
@@ -159,7 +159,7 @@ fn minimum(text: &Option<String>) -> f64 {
 /// worth at least `quote_min_size`, matching what simulation reads from the
 /// recorded market definition.
 pub fn coinbase_order_rules(
-    units: &algo_mm_venues::coinbase::MarketUnits,
+    units: &monte_venues::coinbase::MarketUnits,
 ) -> Result<OrderSizeRules, String> {
     let size_units = units_per_step(units.base_increment).ok_or_else(|| {
         format!(
@@ -177,13 +177,13 @@ pub fn coinbase_order_rules(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::InstrumentId;
+    use monte_core::InstrumentId;
 
     /// The KURU2 cbBTC market: 1e8 size units and a minimum of 10,000,000
     /// quote atoms at six decimals, so 10 USDC.
     #[test]
     fn kuru2_rules_come_from_the_market_scales() {
-        use algo_mm_venues::kuru::v2::{Kuru2Context, Kuru2Gas, slots::SlotBook};
+        use monte_venues::kuru::v2::{Kuru2Context, Kuru2Gas, slots::SlotBook};
         let params = KuruOrderBookParams {
             price_precision: 10,
             size_precision: 100_000_000,
@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn kraken_rules_use_qty_precision_ordermin_and_costmin() {
-        let definition = algo_mm_venues::kraken::MarketDefinition {
+        let definition = monte_venues::kraken::MarketDefinition {
             schema_version: 2,
             instrument: "KRAKEN.BTCUSD".to_owned(),
             pair: "BTC/USD".to_owned(),
@@ -308,10 +308,10 @@ mod tests {
 
     #[test]
     fn binance_rules_use_step_size_min_qty_and_min_notional() {
-        let definition = algo_mm_venues::binance::MarketDefinition {
+        let definition = monte_venues::binance::MarketDefinition {
             schema_version: 2,
             instrument: "BINANCE.BTCUSDT".into(),
-            category: algo_mm_venues::binance::Category::Spot,
+            category: monte_venues::binance::Category::Spot,
             symbol: "BTCUSDT".into(),
             base: "BTC".into(),
             quote: "USDT".into(),
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn coinbase_rules_use_base_increment_and_minimums() {
-        let units = algo_mm_venues::coinbase::MarketUnits {
+        let units = monte_venues::coinbase::MarketUnits {
             product_id: "MON-USD".to_owned(),
             base_currency: "MON".to_owned(),
             quote_currency: "USD".to_owned(),

@@ -49,7 +49,7 @@ percent_b = (input - lower) / (upper - lower)
 ## Python Usage
 
 ```python
-from algo_trading.signals import BollingerBand, Constant, Midpoint, TimeClock
+from monte.signals import BollingerBand, Constant, Midpoint, TimeClock
 
 mid = Midpoint("COINBASE.MONUSD")
 clock = TimeClock(interval_seconds=1.0)

@@ -200,7 +200,7 @@ Funding and account:
 - **Instrument parameters** (numeric ID, price and quantity precision,
   minimum size, quantity increment) are read from the public `instruments`
   channel at startup.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `HELLOTRADE`): client
+- **Capabilities** (`monte_core::venue_capabilities`, `HELLOTRADE`): client
   order IDs, no modify, `fills_report_fees: false`, and `cancel_all: true`.
   The `cancelAll` is signed with `targetScope` `Instrument`, and the adapter
   marks every order it covers as cancel-requested (`cancel_all_of`), so each

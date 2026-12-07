@@ -43,8 +43,8 @@ impl Fees {
     pub(crate) fn swap_fees(&self, protocol_fee: u32) -> (u32, u32) {
         match *self {
             Self::Univ4 { lp_fee } => (
-                algo_mm_venues::univ4::zero_for_one_fee(protocol_fee, lp_fee),
-                algo_mm_venues::univ4::one_for_zero_fee(protocol_fee, lp_fee),
+                monte_venues::univ4::zero_for_one_fee(protocol_fee, lp_fee),
+                monte_venues::univ4::one_for_zero_fee(protocol_fee, lp_fee),
             ),
             Self::Univ3 { fee } => (fee, fee),
         }

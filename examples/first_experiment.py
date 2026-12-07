@@ -29,7 +29,7 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from algo_trading.signals import (
+from monte.signals import (
     BookField,
     Cond,
     Expression,
@@ -40,7 +40,7 @@ from algo_trading.signals import (
     PriceForSize,
     Signal,
 )
-from algo_trading.strategy import (
+from monte.strategy import (
     Quoter,
     SimulationCase,
     SimulationOutput,

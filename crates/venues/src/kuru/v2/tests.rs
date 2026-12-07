@@ -1,5 +1,5 @@
 use super::*;
-use algo_mm_execution::{CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON};
+use monte_execution::{CANCEL_BATCH_ROLLBACK_REASON, ORDER_ALREADY_FILLED_REASON};
 
 const MARKET: &str = "0xc9de998e272d59a19cea3783c8dd44f87a86405d";
 const ACCOUNT: u64 = 7;
@@ -2697,7 +2697,7 @@ fn a_relay_transaction_the_chain_ran_whose_receipt_cannot_be_read_is_fatal() {
     .unwrap();
     let (command_tx, command_rx) = mpsc::channel();
     let (submitted_tx, submitted_rx) = mpsc::channel();
-    let (fatal_tx, fatal_rx) = algo_mm_execution::live_wake::channel();
+    let (fatal_tx, fatal_rx) = monte_execution::live_wake::channel();
     let pool = relay_send::spawn(vec![relay], command_rx, submitted_tx, fatal_tx);
     command_tx
         .send(KuruAsyncSendCommand::Send(Box::new(request)))

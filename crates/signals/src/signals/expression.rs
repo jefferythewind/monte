@@ -22,8 +22,8 @@
 //! - Recomputes during after-packet cleanup when any dependency changes during
 //!   that phase.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,

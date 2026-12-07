@@ -42,7 +42,7 @@ Market data: [Coinbase Market Data](../market-data/coinbase.md).
   for idempotency and WebSocket correlation. Coinbase's `batch_cancel` takes
   exchange-assigned `order_id`s, so an order cannot be cancelled until its
   submit reply (or an earlier `user` WebSocket update) provides its `order_id`
-  (`client_order_ids: false` in `algo_mm_core::venue_capabilities`).
+  (`client_order_ids: false` in `monte_core::venue_capabilities`).
 - **Order types**:
   - Limit GTC (`OrderType::Limit`, `TimeInForce::Gtc`) sends `limit_limit_gtc`
     with `post_only` as configured.
@@ -180,7 +180,7 @@ Shutdown:
   `live/rest.rs`, `live/recovery.rs`. `crates/venues/src/coinbase.rs` holds the
   market definition shared with the recorder. Runtime wiring is in
   `crates/runtime/src/coinbase.rs`.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `COINBASE`):
+- **Capabilities** (`monte_core::venue_capabilities`, `COINBASE`):
   `client_order_ids: false`, `modify: ModifySupport::Unsupported`,
   `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false`.
 - **Tests**: `crates/venues/src/coinbase/order_entry_tests.rs` tests signing,

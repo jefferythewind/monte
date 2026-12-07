@@ -2,17 +2,17 @@ use crate::{
     DEFAULT_PNL_VALUATION_RESUME_DELAY_SECONDS, DrawdownParams, StrategyBuildError, StrategyState,
     SubmitRejectPolicyConfig,
 };
-use algo_mm_actors::{
+use monte_actors::{
     Actor, ActorContext, ActorOrderEvent, ActorOrderEventKind, InFlightIoc, OrderIntent,
     OrderSizeRules, QuoterPriceChangeMode, RestingOrder, StrategyMode, preferred_resting_order,
 };
-use algo_mm_config::{
+use monte_config::{
     ActorConfig, ActorFields, GlobalPositionProjectorConfig, IterationConfig, PnlMonitorParams,
     PriceChangeMode, QuoterConfig, StrategyConfig,
 };
-use algo_mm_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
-use algo_mm_execution::{CancelOrderIdentifier, OrderManager};
-use algo_mm_signals::{SignalNotification, SignalSnapshot};
+use monte_core::{ActorId, BookEvent, InstrumentId, Side, SignalId, StrategyId};
+use monte_execution::{CancelOrderIdentifier, OrderManager};
+use monte_signals::{SignalNotification, SignalSnapshot};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -678,7 +678,7 @@ impl StrategyRuntime {
             let side_fair_value = |signal_id: &Option<SignalId>| {
                 signal_id.as_ref().map(|signal_id| {
                     snapshot_for(signal_id).unwrap_or(SignalSnapshot {
-                        value: algo_mm_signals::SignalValue::Number(f64::NAN),
+                        value: monte_signals::SignalValue::Number(f64::NAN),
                         is_valid: false,
                     })
                 })
@@ -1001,7 +1001,7 @@ fn build_actor_slot(
             let (num_levels, level_spacing) =
                 quoter_levels(quoter, &owner, price_change_mode, tick_size)?;
             Box::new(
-                algo_mm_actors::Quoter::with_price_change_mode_prop_improve_and_post_only(
+                monte_actors::Quoter::with_price_change_mode_prop_improve_and_post_only(
                     params,
                     finite(quoter.prop_maintain, &owner, "prop_maintain")?,
                     finite(quoter.prop_improve, &owner, "prop_improve")?,
@@ -1011,7 +1011,7 @@ fn build_actor_slot(
                 .with_levels(num_levels, level_spacing),
             )
         }
-        ActorConfig::Aggressor(_) => Box::new(algo_mm_actors::Aggressor::new(params)),
+        ActorConfig::Aggressor(_) => Box::new(monte_actors::Aggressor::new(params)),
     };
 
     let mut slot = ActorSlot::new(actor, valuation, instrument, tick_size)
@@ -1031,7 +1031,7 @@ fn build_actor_slot(
 fn actor_params(
     fields: &ActorFields<'_>,
     is_quoter: bool,
-) -> Result<algo_mm_actors::ActorParams, StrategyBuildError> {
+) -> Result<monte_actors::ActorParams, StrategyBuildError> {
     let owner = fields.id.to_string();
     let quantity = finite(fields.quantity, &owner, "quantity")?;
     if !(quantity > 0.0) {
@@ -1042,7 +1042,7 @@ fn actor_params(
             message: "must be positive".to_owned(),
         });
     }
-    let mut params = algo_mm_actors::ActorParams::new(
+    let mut params = monte_actors::ActorParams::new(
         fields.id.clone(),
         fields.instrument.clone(),
         quantity,
@@ -1106,7 +1106,7 @@ fn iteration_limits(
     owner: &str,
     is_quoter: bool,
     [iterations_widen, iterations_max, widen, with_inflights]: [&'static str; 4],
-) -> Result<algo_mm_actors::IterationLimits, StrategyBuildError> {
+) -> Result<monte_actors::IterationLimits, StrategyBuildError> {
     let invalid = |field: &'static str, message: &str| StrategyBuildError::InvalidField {
         owner: owner.to_owned(),
         field,
@@ -1129,7 +1129,7 @@ fn iteration_limits(
             ));
         }
         return Ok(
-            algo_mm_actors::IterationLimits::aggressor(limit).with_inflights(with_inflights_limit)
+            monte_actors::IterationLimits::aggressor(limit).with_inflights(with_inflights_limit)
         );
     }
     let full_at = required(config.iterations_widen, owner, iterations_widen)?;
@@ -1146,7 +1146,7 @@ fn iteration_limits(
     if !(extra >= 0.0) {
         return Err(invalid(widen, "must be non-negative"));
     }
-    Ok(algo_mm_actors::IterationLimits::quoter(
+    Ok(monte_actors::IterationLimits::quoter(
         full_at, limit, extra,
     ))
 }

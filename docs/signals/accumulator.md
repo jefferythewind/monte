@@ -30,7 +30,7 @@ end-of-packet boundary whenever `snap_signal` is nonzero, with an optional
 ## Python Usage
 
 ```python
-from algo_trading.signals import Accumulator, TradePacketAccumulatorImpulse
+from monte.signals import Accumulator, TradePacketAccumulatorImpulse
 
 packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
 cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)

@@ -1,6 +1,6 @@
 //! Pure order state machine for Binance Spot and USD-M perpetuals (no I/O).
 //!
-//! Each order gets a client order ID `algo_<run_hex>_<seq>` (<= 26 ASCII chars,
+//! Each order gets a client order ID `monte_<run_hex>_<seq>` (<= 27 ASCII chars,
 //! well within Binance's 36-char limit) before it is sent, so cancels and
 //! modifies can name it before the placement ack arrives and updates from an
 //! earlier run are never confused with ours.
@@ -28,8 +28,8 @@ use super::Category;
 use super::signing::BinanceSigner;
 use super::units::OrderUnits;
 use crate::worker::{Stamp, VenueEvent};
-use algo_mm_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
-use algo_mm_execution::{
+use monte_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Timestamp};
+use monte_execution::{
     CancelOrderRequest, ExecutionError, FillLiquidity, OrderEvent, RejectReason,
     ReplaceOrderRequest, SubmitOrderRequest,
 };
@@ -245,7 +245,7 @@ impl BinanceOrders {
     fn next_cloid(&mut self) -> String {
         let seq = self.next_cloid_seq;
         self.next_cloid_seq += 1;
-        format!("algo_{:016x}_{seq}", self.run_id)
+        format!("monte_{:016x}_{seq}", self.run_id)
     }
 
     fn next_req_id(&mut self) -> String {

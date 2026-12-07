@@ -185,7 +185,7 @@
 
 - **Binary:** `databento_recorder` (`crates/market_data/src/databento.rs`).
   One recorder records one `(dataset, schema)` subscription, over its own live
-  session, so each runs as its own unit (`algo-mm-recorder-<name>`), generated
+  session, so each runs as its own unit (`monte-recorder-<name>`), generated
   from the production services config. Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **`DATABENTO_API_KEY`** must be set in the recorder environment.
@@ -225,7 +225,7 @@ MARKET_DATA_ROOT/
 
 ### Backfill
 
-`databento_backfill` in `algo-mm-market-data-backfill` backfills a timestamp
+`databento_backfill` in `monte-market-data-backfill` backfills a timestamp
 range:
 
 - **Range:** `WRITE_START_NS` and `WRITE_END_NS`. For `MBO` backfills, the

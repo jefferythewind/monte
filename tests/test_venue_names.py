@@ -1,7 +1,7 @@
 import unittest
 
-from algo_trading.market_data.venue_names import canonical_instrument_id, persisted_venue
-from algo_trading.signal_sampling.historical_dispatch import split_instrument
+from monte.market_data.venue_names import canonical_instrument_id, persisted_venue
+from monte.signal_sampling.historical_dispatch import split_instrument
 
 
 class VenueNamesTests(unittest.TestCase):

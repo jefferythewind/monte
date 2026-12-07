@@ -14,8 +14,8 @@ use crate::recorder_common::{
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::replay::level_archive::{LevelEvent, LevelEventKind};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::{InstrumentId, Side};
-use algo_mm_venues::upbit::{self, MarketDefinition};
+use monte_core::{InstrumentId, Side};
+use monte_venues::upbit::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
@@ -580,7 +580,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: an Upbit market code,
 /// `KRW-BTC`. The instrument ID comes from the naming rule in
-/// `algo_mm_venues::upbit`, never from the host.
+/// `monte_venues::upbit`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedMarket {

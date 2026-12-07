@@ -10,7 +10,7 @@
 //! levels it was built from.
 
 use crate::FeedBookLevel;
-use algo_mm_core::BookLevel as AggregateBookLevel;
+use monte_core::BookLevel as AggregateBookLevel;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::Arc;

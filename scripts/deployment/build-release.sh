@@ -3,7 +3,7 @@
 #
 # Run as the service user, which owns the checkout and its Rust toolchain:
 #
-#   sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
+#   sudo -u monte -H /srv/monte/scripts/deployment/build-release.sh --pull
 #
 # --pull fast-forwards the checkout first. A build as root leaves files in
 # target/ that the service user cannot replace, breaking every later build,
@@ -18,9 +18,9 @@
 # change the script mid-run: sh has read all of it before main starts.
 set -eu
 
-PACKAGES="-p algo-mm-market-data -p algo-mm-market-data-recorder
-    -p algo-mm-market-data-backfill -p algo-mm-signal-sampling
-    -p algo-mm-runtime -p algo-mm-live-viewer"
+PACKAGES="-p monte-market-data -p monte-market-data-recorder
+    -p monte-market-data-backfill -p monte-signal-sampling
+    -p monte-runtime -p monte-live-viewer"
 
 usage() {
     echo "usage: build-release.sh [--pull] [--stage DIR]" >&2
@@ -29,7 +29,7 @@ usage() {
 
 main() {
     if [ "$(id -u)" -eq 0 ]; then
-        echo "build-release.sh: refusing to build as root; run it as the service user (sudo -u algo -H ...)" >&2
+        echo "build-release.sh: refusing to build as root; run it as the service user (sudo -u monte -H ...)" >&2
         exit 1
     fi
     pull=false

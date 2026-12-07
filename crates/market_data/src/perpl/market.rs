@@ -1,8 +1,8 @@
 //! Helpers the Perpl venue and book share: timestamps, sides, and the chain
 //! attributes an event carries.
 use super::*;
-use algo_mm_core::{Side as CoreSide, Timestamp};
-use algo_mm_feed::BlockchainAttrs;
+use monte_core::{Side as CoreSide, Timestamp};
+use monte_feed::BlockchainAttrs;
 
 pub(super) fn timestamp_from_i64(timestamp_ns: i64) -> Result<Timestamp> {
     Timestamp::try_from(timestamp_ns).context("market-data timestamp is negative")

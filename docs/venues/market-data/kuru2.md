@@ -182,12 +182,12 @@ Shared on-chain recorder settings, recorded-instruments lookup, and
 environment: [On-chain Venue Recording](../../operations/recorder-setup/onchain.md).
 The engine: [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md).
 
-- **Binary**: `kuru2_recorder` (package `algo-mm-market-data-recorder`), run
-  as `algo-mm-recorder-kuru2.service` from the `recorders` entry in the
+- **Binary**: `kuru2_recorder` (package `monte-market-data-recorder`), run
+  as `monte-recorder-kuru2.service` from the `recorders` entry in the
   production services config.
 - **Code**: the recorder's venue, book, passive bands, archive, and replay
   parser are in `crates/market_data/src/kuru2/`; events are decoded with the
-  packed codec in `algo_mm_venues::kuru2::packed`
+  packed codec in `monte_venues::kuru2::packed`
   (`crates/venues/src/kuru2/packed.rs`), which order entry also uses.
 - **Backfill**: run the recorder with `END_BLOCK`. A bounded backfill reads
   logs from the ClickHouse mirror when `CLICKHOUSE_URL` is set, which has no

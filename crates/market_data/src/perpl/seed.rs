@@ -32,7 +32,7 @@ use super::*;
 use crate::evm_abi::word_u128;
 use crate::evm_rpc::is_contract_revert;
 use crate::evm_rpc::to_hex_quantity;
-use algo_mm_venues::evm::abi::function_selector_hex as selector;
+use monte_venues::evm::abi::function_selector_hex as selector;
 use anyhow::ensure;
 use serde_json::json;
 

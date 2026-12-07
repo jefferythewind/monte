@@ -6,7 +6,7 @@ use crate::live_publish::{
     BestEffortNatsPublisher, LiveEnvelopeMeta, live_updates_from_market_data_updates,
     new_publisher_session_id,
 };
-use algo_mm_engine::MarketDataUpdate;
+use monte_engine::MarketDataUpdate;
 use std::collections::HashMap;
 
 pub(crate) trait LiveSink {

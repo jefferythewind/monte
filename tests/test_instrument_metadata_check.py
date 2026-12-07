@@ -10,9 +10,9 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from algo_trading.market_data import instrument_metadata_check as checker
-from algo_trading.market_data import _metadata_check_sources as sources
-from algo_trading.market_data._metadata_check_common import CheckError, Client, Observation
+from monte.market_data import instrument_metadata_check as checker
+from monte.market_data import _metadata_check_sources as sources
+from monte.market_data._metadata_check_common import CheckError, Client, Observation
 
 
 class FakeClient:
@@ -109,11 +109,11 @@ class MetadataCheckTests(unittest.TestCase):
 
     def test_http_success_and_errors_are_cached(self):
         client = Client()
-        with patch('algo_trading.market_data._metadata_check_common.urlopen', return_value=io.BytesIO(b'{"value":0.001}')) as opened:
+        with patch('monte.market_data._metadata_check_common.urlopen', return_value=io.BytesIO(b'{"value":0.001}')) as opened:
             self.assertEqual(client.json('https://example.test')['value'], Decimal('0.001'))
             client.json('https://example.test')
             self.assertEqual(opened.call_count, 1)
-        with patch('algo_trading.market_data._metadata_check_common.urlopen', side_effect=HTTPError('https://example.test/secret', 403, '', {}, None)) as opened:
+        with patch('monte.market_data._metadata_check_common.urlopen', side_effect=HTTPError('https://example.test/secret', 403, '', {}, None)) as opened:
             for _ in range(2):
                 with self.assertRaisesRegex(CheckError, 'HTTP 403'):
                     client.json('https://example.test/secret')

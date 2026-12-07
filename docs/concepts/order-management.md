@@ -8,7 +8,7 @@ trading, shadow trading, and simulation.
 - **Two order IDs:** every order gets our own internal order ID (which venues
   never see, including the new order created by a modify) and a venue order ID
   once acknowledged.
-- **Venue capabilities live in one table** (`algo_mm_core::venue_capabilities`):
+- **Venue capabilities live in one table** (`monte_core::venue_capabilities`):
   pre-ack cancels, native modifies, pipelined modifies, and required post-only.
   Live validation, the order manager, and the simulator all read it so
   simulation matches live behavior.
@@ -161,10 +161,10 @@ cancels:
   by internal order ID and can cancel an order before the ack. HelloTrade
   and Hyperliquid hold such a cancel until the ack, so it cannot reach the
   exchange before the order.
-- The venue capability table (`algo_mm_core::venue_capabilities`,
+- The venue capability table (`monte_core::venue_capabilities`,
   `client_order_ids`: whether orders are named by an ID assigned before
   sending) holds these rules, and
-  `algo_mm_strategy::cancel_identifier_for_exchange` turns them into a
+  `monte_strategy::cancel_identifier_for_exchange` turns them into a
   `CancelOrderIdentifier`. The live runtime reads it for each venue config, and
   strategy simulation reads it for each simulated instrument
   (`cancel_identifier_for_instrument`). So a simulated Kuru, KURU2 or Perpl

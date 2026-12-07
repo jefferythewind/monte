@@ -1,5 +1,5 @@
 [package]
-name = "algo-mm-runtime"
+name = "monte-runtime"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,24 +8,24 @@ build = "../build_git_commit.rs"
 
 [features]
 profiling = [
-    "algo-mm-engine/profiling",
-    "algo-mm-market-data/profiling",
-    "algo-mm-strategy/profiling",
-    "algo-mm-signals/profiling",
+    "monte-engine/profiling",
+    "monte-market-data/profiling",
+    "monte-strategy/profiling",
+    "monte-signals/profiling",
 ]
 
 [dependencies]
-algo-mm-config.workspace = true
-algo-mm-core.workspace = true
-algo-mm-engine.workspace = true
-algo-mm-execution.workspace = true
-algo-mm-feed.workspace = true
-algo-mm-market-data.workspace = true
-algo-mm-post-trade.workspace = true
-algo-mm-simulator.workspace = true
-algo-mm-strategy.workspace = true
-algo-mm-venues.workspace = true
-algo-mm-signals.workspace = true
+monte-config.workspace = true
+monte-core.workspace = true
+monte-engine.workspace = true
+monte-execution.workspace = true
+monte-feed.workspace = true
+monte-market-data.workspace = true
+monte-post-trade.workspace = true
+monte-simulator.workspace = true
+monte-strategy.workspace = true
+monte-venues.workspace = true
+monte-signals.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 dotenvy.workspace = true
@@ -35,4 +35,4 @@ tikv-jemallocator.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
-algo-mm-actors.workspace = true
+monte-actors.workspace = true

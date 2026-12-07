@@ -5,7 +5,7 @@
 //! against these rules before any order is sent, so a strategy that violates
 //! them fails fast with a specific local-check [`RejectReason`].
 
-use algo_mm_execution::RejectReason;
+use monte_execution::RejectReason;
 
 /// Units and order limits for one Kraken spot pair, read from `AssetPairs`.
 #[derive(Clone, Debug)]

@@ -46,8 +46,8 @@ jobs:
       - name: Build binaries for Python tests
         run: |
           cargo build --locked \
-            -p algo-mm-signal-sampling --bin signal_sampling \
-            -p algo-mm-runtime --bin strategy_simulation
+            -p monte-signal-sampling --bin signal_sampling \
+            -p monte-runtime --bin strategy_simulation
       - name: Python tests
         run: python -m pytest -n auto --dist loadscope tests
         env:

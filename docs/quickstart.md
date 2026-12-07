@@ -19,8 +19,8 @@ Python packages required**.
 ## 1. Clone and run
 
 ```sh
-git clone https://github.com/monad-crypto/algo-trading.git
-cd algo-trading
+git clone https://github.com/monad-crypto/monte.git
+cd monte
 
 python3 examples/local_quickstart.py
 ```
@@ -49,7 +49,7 @@ baseline_midpoint         -1.26     ...
 fitted_nnls                6.46     ...
 ```
 
-> **Tip:** On large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the
+> **Tip:** On large real datasets, set `MONTE_CARGO_PROFILE=release` so the
 > Python wrappers build and run release binaries (5–7× faster, identical output).
 
 ### Reading the output
@@ -113,7 +113,7 @@ signals (`Midpoint` and `PriceForSize` at 25k and 100k quantity) across the CEX
 venues:
 
 ```python
-from algo_trading.signals import Midpoint, PriceForSize
+from monte.signals import Midpoint, PriceForSize
 
 target_midpoint = Midpoint("KURU2.MONUSDC")
 coinbase_mid = Midpoint("COINBASE.MONUSD")
@@ -129,7 +129,7 @@ predict) and a `TradeSampler` on each reference venue so we record a row
 whenever a reference trade prints:
 
 ```python
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     SignalSampling,
     SignalSamplingSpec,
     TimeLookahead,
@@ -161,8 +161,8 @@ you can use ordinary linear regression, Lasso, Ridge, decision trees, etc.), and
 wraps the result into a `LinearCombination` signal:
 
 ```python
-from algo_trading.fitting import save_signal
-from algo_trading.signals import LinearCombination
+from monte.fitting import save_signal
+from monte.signals import LinearCombination
 
 valuation = LinearCombination(weights=comb_weights, signals=comb_signals)
 save_signal(out_dir / "valuation.json", valuation)
@@ -178,7 +178,7 @@ midpoint, and one quoting around our fitted `valuation` — and run both in
 parallel over the held-out 15-minute window with realistic 400 ms order latency:
 
 ```python
-from algo_trading.strategy import (
+from monte.strategy import (
     Quoter,
     SimulationCase,
     SimulatorConfig,
@@ -215,8 +215,8 @@ fit together:
 
 | Path | Language | Role |
 | --- | --- | --- |
-| `src/algo_trading/` | Python (stdlib) | Builds deterministic JSON configs for Signals, sampling specs, and Strategies; launches Rust binaries; post-trade & fitting helpers. |
-| `crates/` | Rust | Performance-critical engine: `market_data` (recorders & normalizers), `signals` (reactive Signal DAG), `simulator` (queue-accurate exchange sim), `runtime` (`algo_mm_bot`), `venues` (live order entry). |
+| `src/monte/` | Python (stdlib) | Builds deterministic JSON configs for Signals, sampling specs, and Strategies; launches Rust binaries; post-trade & fitting helpers. |
+| `crates/` | Rust | Performance-critical engine: `market_data` (recorders & normalizers), `signals` (reactive Signal DAG), `simulator` (queue-accurate exchange sim), `runtime` (`monte_bot`), `venues` (live order entry). |
 | `examples/` | Python / Jupyter | Runnable end-to-end scripts (`local_quickstart.py`, `build_strategy.ipynb`). |
 | `scripts/` | Python / Shell | CLI entry points for deployment (`scripts/deployment/`), market stats, backfills, and research. |
 | `apps/` | TypeScript / Rust | `apps/live-viewer` (real-time order-book & strategy UI) and `apps/docs` (this docs site). |
@@ -236,7 +236,7 @@ fit together:
 
 - **Interactive Signal Viewer Demo (no build required):** step through a real
   `signal_sampling` + `strategy_simulation` trace in your browser at
-  [algo-trading-docs.vercel.app/demo/](https://algo-trading-docs.vercel.app/demo/),
+  [monte-docs.vercel.app/demo/](https://monte-docs.vercel.app/demo/),
   or locally with `python3 -m http.server 8000 --directory demo`.
 - **Run the test suites:**
 

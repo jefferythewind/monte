@@ -27,9 +27,9 @@
 //!   positive, or the book is crossed. A locked book (bid == ask) gives the
 //!   shared price.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::{Feed, FeedBookLevel, FeedBookUpdate, FeedMultiLevelBookUpdate};
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::{Feed, FeedBookLevel, FeedBookUpdate, FeedMultiLevelBookUpdate};
 
 use crate::own_orders::OwnRestingOrders;
 use crate::{
@@ -215,7 +215,7 @@ pub(crate) fn build_microprice_signal(
 mod tests {
     use crate::test_support::{apply_book_from_levels, assert_notification, signal_config};
     use crate::{OwnRestingOrders, SignalGraph, SignalId, SignalRegistry, SignalValue};
-    use algo_mm_core::{InstrumentId, Side};
+    use monte_core::{InstrumentId, Side};
     use serde_json::json;
 
     const ID: &str = "Microprice:test";

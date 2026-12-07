@@ -2,7 +2,7 @@
 //! does not take, so a misspelt key fails to load instead of leaving its
 //! setting at the default.
 
-use algo_mm_core::{ActorId, InstrumentId, SignalId};
+use monte_core::{ActorId, InstrumentId, SignalId};
 use serde::de::{self, DeserializeOwned};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;

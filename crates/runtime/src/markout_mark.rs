@@ -14,8 +14,8 @@
 //! with that signal does not compute it twice.
 
 use crate::RuntimeBuildError;
-use algo_mm_config::{SignalConfig, StrategyConfig};
-use algo_mm_core::{InstrumentId, SignalId};
+use monte_config::{SignalConfig, StrategyConfig};
+use monte_core::{InstrumentId, SignalId};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,7 +135,7 @@ fn added_signal_config(instrument: &InstrumentId) -> SignalConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_config::RuntimeConfig;
+    use monte_config::RuntimeConfig;
 
     /// A Quoter on KURU2.XAUT0USDC, with `signals` beside the `Midpoint:fair`
     /// it values with.

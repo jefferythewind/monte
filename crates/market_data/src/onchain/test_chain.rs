@@ -1,8 +1,8 @@
 //! A fake chain for running an on-chain recorder end to end in a test: a
 //! JSON-RPC endpoint answering contract views from a table, with no logs, and
 //! one block per second from `first_block` at `first_timestamp_s`.
-use algo_mm_venues::evm::abi::{Word, encode_call};
-use algo_mm_venues::evm::hex::hex_data;
+use monte_venues::evm::abi::{Word, encode_call};
+use monte_venues::evm::hex::hex_data;
 use serde_json::{Value as JsonValue, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};

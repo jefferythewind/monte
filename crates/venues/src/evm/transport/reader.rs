@@ -18,7 +18,7 @@
 use super::Result;
 use crate::evm::rpc::JsonRpc;
 use crate::evm::transport::SendWaker;
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;

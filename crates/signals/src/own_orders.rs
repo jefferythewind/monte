@@ -6,7 +6,7 @@
 //! sampling and simulation hand it none, since the recorded books they replay
 //! never show this strategy's orders.
 
-use algo_mm_core::Side;
+use monte_core::Side;
 
 /// Prices within this relative distance are one level: an order's price and
 /// the book's can differ in the last bits after tick rounding.

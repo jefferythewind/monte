@@ -1,5 +1,5 @@
 [package]
-name = "algo-mm-market-data-recorder"
+name = "monte-market-data-recorder"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -7,7 +7,7 @@ license.workspace = true
 build = "../build_git_commit.rs"
 
 [dependencies]
-algo-mm-core.workspace = true
-algo-mm-market-data.workspace = true
+monte-core.workspace = true
+monte-market-data.workspace = true
 anyhow.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

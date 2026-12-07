@@ -10,11 +10,11 @@
 //! editing the config takes effect without rewriting a checkpoint.
 use super::*;
 use crate::stale_orders::remove_stale_orders;
-use algo_mm_core::InstrumentId;
-use algo_mm_engine::BookSnapshot;
-use algo_mm_engine::{MarketDataUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType};
-use algo_mm_feed::OrderKeyedBook;
-use algo_mm_feed::{BlockchainAttrs, BookOrder as FeedBookOrder, FeedBookLevel, TradeUpdate};
+use monte_core::InstrumentId;
+use monte_engine::BookSnapshot;
+use monte_engine::{MarketDataUpdate, PerplMakerOrderFilledUpdate, PerplSourceEventType};
+use monte_feed::OrderKeyedBook;
+use monte_feed::{BlockchainAttrs, BookOrder as FeedBookOrder, FeedBookLevel, TradeUpdate};
 
 /// The order-event payload variants, in the archive's union order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -272,9 +272,9 @@ fn update(
     order_qty_after: f64,
     previous_location: Option<(BookSide, f64)>,
     attrs: Option<&BlockchainAttrs>,
-) -> Result<algo_mm_feed::OrderBookUpdate> {
-    let mut update = algo_mm_feed::OrderBookUpdate::new(
-        algo_mm_feed::BookUpdate::new(
+) -> Result<monte_feed::OrderBookUpdate> {
+    let mut update = monte_feed::OrderBookUpdate::new(
+        monte_feed::BookUpdate::new(
             timestamp_from_i64(timestamp_ns)?,
             core_side(side),
             price,
@@ -618,7 +618,7 @@ impl PerplMarketState {
 impl OrderKeyedBook for PerplMarketState {
     type OrderKey = OrderKey;
 
-    fn resting_orders(&self) -> impl Iterator<Item = (&OrderKey, algo_mm_core::Side, f64)> {
+    fn resting_orders(&self) -> impl Iterator<Item = (&OrderKey, monte_core::Side, f64)> {
         self.orders
             .iter()
             .map(|(key, order)| (key, core_side(order.side), order.price))

@@ -5,7 +5,7 @@
 
 use super::MarketDefinition;
 use crate::units::{decimal_text, to_raw};
-use algo_mm_execution::RejectReason;
+use monte_execution::RejectReason;
 
 /// How Binance quantizes prices and quantities on one symbol.
 #[derive(Clone, Debug)]

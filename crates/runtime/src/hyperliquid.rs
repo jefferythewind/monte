@@ -13,12 +13,12 @@
 use crate::RuntimeBuildError;
 use crate::order_rules::hyperliquid_order_rules;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{HyperliquidNetworkConfig, HyperliquidVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::hyperliquid::{
+use monte_config::{HyperliquidNetworkConfig, HyperliquidVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::hyperliquid::{
     HyperliquidLiveConfig, HyperliquidNetwork, connect_hyperliquid_live_venue,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 /// Cancels are acknowledged within a round trip, with no chain to wait on.

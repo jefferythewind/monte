@@ -12,13 +12,13 @@ from tempfile import TemporaryDirectory
 import csv
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler,
     SignalSampling,
     SignalSamplingSpec,
     TradeSampler,
 )
-from algo_trading.signals import BookField, PriceForNotional, TradeAttrImpulse
+from monte.signals import BookField, PriceForNotional, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'

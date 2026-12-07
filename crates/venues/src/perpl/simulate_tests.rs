@@ -12,8 +12,8 @@ use super::*;
 use crate::evm::abi::{address_word, encode_call};
 use crate::evm::hex::parse_contract_address;
 use crate::evm::transport::{ChainLog, JsonRpc, mock::Mock};
-use algo_mm_core::{InternalOrderId, OrderType, Side, TimeInForce};
-use algo_mm_execution::{CancelOrderRequest, ExecutionVenue, OrderEvent, SubmitOrderRequest};
+use monte_core::{InternalOrderId, OrderType, Side, TimeInForce};
+use monte_execution::{CancelOrderRequest, ExecutionVenue, OrderEvent, SubmitOrderRequest};
 use serde_json::{Value, json};
 use std::time::Duration;
 

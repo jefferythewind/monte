@@ -117,8 +117,8 @@ segments fall back to `legacy-market.json`; see
 Build the recorder and finalizer binaries:
 
 ```sh
-cargo build -p algo-mm-market-data-recorder --release --bins
-cargo build -p algo-mm-market-data-backfill --release --bin finalize_market_data_files
+cargo build -p monte-market-data-recorder --release --bins
+cargo build -p monte-market-data-backfill --release --bin finalize_market_data_files
 ```
 
 Run a 60-second unregistered smoke test for one venue:
@@ -130,14 +130,14 @@ MARKET_DATA_SEGMENT_SPOOL=none \
 MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/smoke-instruments.json \
 AVRO_CODEC=null \
 RUN_SECONDS=60 \
-cargo run -q -p algo-mm-market-data-recorder --bin hyperliquid_recorder
+cargo run -q -p monte-market-data-recorder --bin hyperliquid_recorder
 ```
 
 Confirm segments were written and cleanly finalized:
 
 ```sh
 find /tmp/market_data-smoke/hyperliquid -name '*.avro' -type f -print
-cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
+cargo run -q -p monte-market-data-backfill --bin finalize_market_data_files -- \
   --dry-run \
   --unfinalized-only \
   --root /tmp/market_data-smoke/hyperliquid

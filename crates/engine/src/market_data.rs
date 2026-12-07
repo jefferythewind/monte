@@ -1,5 +1,5 @@
-use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_feed::{
+use monte_core::{InstrumentId, Side, Timestamp};
+use monte_feed::{
     BookCurves, BookUpdate, CrossingEvidence, FeedBookLevel, MultiLevelBookUpdate, OrderBookUpdate,
     TradeUpdate,
 };
@@ -13,7 +13,7 @@ pub struct BookSnapshot {
     pub asks: Vec<FeedBookLevel>,
     /// The curve range each level covers, for a book drawn from an AMM pool;
     /// `None` for every other venue's, and in envelopes from before it
-    /// existed. See `algo_mm_feed::CurveRange`.
+    /// existed. See `monte_feed::CurveRange`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub curves: Option<Box<BookCurves>>,
 }

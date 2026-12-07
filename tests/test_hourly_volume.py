@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_stats.hourly_volume import (
+from monte.market_stats.hourly_volume import (
     aggregate_sampling_csv,
     arg_parser,
     compute_daily_hourly_volume,
@@ -170,7 +170,7 @@ class HourlyVolumeTests(unittest.TestCase):
                 "--market-data-root",
                 "/data/market_data/fal",
                 "--catalog-root",
-                "/data/algo-mm-catalog/fal",
+                "/data/monte-catalog/fal",
                 "--date",
                 "2026-06-21",
                 "--instrument",
@@ -184,10 +184,10 @@ class HourlyVolumeTests(unittest.TestCase):
 
         self.assertEqual(command[:2], ["ssh", "hetzner"])
         remote = command[-1]
-        self.assertIn("cd /srv/algo-mm", remote)
+        self.assertIn("cd /srv/monte", remote)
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_volume.py", remote)
         self.assertIn("--market-data-root /data/market_data/fal", remote)
-        self.assertIn("--catalog-root /data/algo-mm-catalog/fal", remote)
+        self.assertIn("--catalog-root /data/monte-catalog/fal", remote)
         self.assertIn("--colo fal", remote)
         self.assertIn("--signal-sampling-binary target/release/signal_sampling", remote)
         self.assertIn("--instrument PERPL.MONAUSDP", remote)

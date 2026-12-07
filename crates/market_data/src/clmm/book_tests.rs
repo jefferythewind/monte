@@ -1,7 +1,7 @@
 use super::*;
 use crate::clmm::{ClmmMarket, Fees};
-use algo_mm_engine::MarketDataUpdatePayload;
-use algo_mm_feed::CurveRange;
+use monte_engine::MarketDataUpdatePayload;
+use monte_feed::CurveRange;
 use num_bigint::BigUint;
 
 /// MON/USDC 0.05% on Uniswap v4, as resolved on mainnet.
@@ -267,7 +267,7 @@ fn the_snapshot_lists_best_first() {
 fn changes_take_one_snapshot_to_the_next() {
     let mut book = book();
     let seed = book.book_snapshot(0);
-    let mut feed = algo_mm_feed::Feed::from_levels("UNIV4.143.MONUSDC_500", seed.bids, seed.asks)
+    let mut feed = monte_feed::Feed::from_levels("UNIV4.143.MONUSDC_500", seed.bids, seed.asks)
         .with_curves(seed.curves.as_deref());
     for (block, event) in [
         swap_to(TICK + 7, 5, -1),
@@ -292,10 +292,10 @@ fn changes_take_one_snapshot_to_the_next() {
         // book's snapshot does.
         let snapshot = book.book_snapshot(0);
         let expected =
-            algo_mm_feed::Feed::from_levels("UNIV4.143.MONUSDC_500", snapshot.bids, snapshot.asks)
+            monte_feed::Feed::from_levels("UNIV4.143.MONUSDC_500", snapshot.bids, snapshot.asks)
                 .with_curves(snapshot.curves.as_deref());
         let levels = |levels: &std::collections::VecDeque<FeedBookLevel>,
-                      curves: &algo_mm_feed::CurveTable|
+                      curves: &monte_feed::CurveTable|
          -> Vec<(f64, f64, Option<CurveRange>)> {
             levels
                 .iter()

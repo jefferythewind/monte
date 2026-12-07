@@ -32,9 +32,9 @@ use std::sync::OnceLock;
 use zeroize::Zeroize;
 
 /// Separates these nonces from any other use of the key's hash.
-const NONCE_DOMAIN: &[u8] = b"algo-mm/lighter/schnorr-nonce/v1";
+const NONCE_DOMAIN: &[u8] = b"monte/lighter/schnorr-nonce/v1";
 /// Separates a nonce's fingerprint from any other hash of it.
-const FINGERPRINT_DOMAIN: &[u8] = b"algo-mm/lighter/nonce-fingerprint/v1";
+const FINGERPRINT_DOMAIN: &[u8] = b"monte/lighter/nonce-fingerprint/v1";
 /// The ECgFp5 group order `n`, big-endian hex.
 const ORDER_HEX: &str =
     "7ffffffd800000077ffffff1000000167fffffe6cfb80639e8885c39d724a09ce80fd996948bffe1";

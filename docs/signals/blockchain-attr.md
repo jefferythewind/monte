@@ -27,7 +27,7 @@ Exposes blockchain metadata carried by an on-chain instrument's feed.
 ## Python Usage
 
 ```python
-from algo_trading.signals import BlockchainAttr
+from monte.signals import BlockchainAttr
 
 block_num = BlockchainAttr("KURU2.MONUSDC", attr="BlockNumber")
 tx_hash = BlockchainAttr("KURU2.MONUSDC", attr="TransactionHash")

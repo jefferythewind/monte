@@ -281,12 +281,12 @@ def quantiles(values: list[float]) -> list[float]:
 def midpoints(group: Group) -> dict[str, list[tuple[int, float]]]:
     """Each instrument's midpoint once a second over the window, from the
     replay engine, so on-chain books are read as replay reads them."""
-    from algo_trading.signal_sampling import (  # type: ignore[import-not-found]
+    from monte.signal_sampling import (  # type: ignore[import-not-found]
         ClockSampler,
         SignalSampling,
         SignalSamplingSpec,
     )
-    from algo_trading.signals import Midpoint  # type: ignore[import-not-found]
+    from monte.signals import Midpoint  # type: ignore[import-not-found]
 
     def stamp(ns: int) -> str:
         return datetime.fromtimestamp(ns // 1_000_000_000, UTC).strftime("%Y-%m-%dT%H:%M:%S GMT")

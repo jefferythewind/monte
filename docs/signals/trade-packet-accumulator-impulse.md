@@ -37,7 +37,7 @@ Aggregates every trade for `instrument` observed within the current packet:
 ## Python Usage
 
 ```python
-from algo_trading.signals import Accumulator, TradePacketAccumulatorImpulse
+from monte.signals import Accumulator, TradePacketAccumulatorImpulse
 
 packet_qty = TradePacketAccumulatorImpulse("COINBASE.MONUSD", attr="quantity")
 cumulative_qty = Accumulator(input_signal=packet_qty, snap_signal=packet_qty)

@@ -50,7 +50,7 @@ impl NatsPublisher {
     /// published at startup is lost to the connect; if that fails, keep
     /// retrying in the background. None if the thread cannot start.
     pub(super) fn connect(addr: String, name: &str, backlog_limit: usize) -> Option<Arc<Self>> {
-        let client_name = format!("algo-mm-{name}");
+        let client_name = format!("monte-{name}");
         let mut connection = Connection::new(backlog_limit);
         let reader = match connect_nats(&addr, &client_name) {
             Ok((reader, socket)) => {

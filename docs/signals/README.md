@@ -5,7 +5,7 @@ Python without writing Rust. New to how Signals work (validity, impulses,
 callbacks)? Read [Signals](../concepts/signals.md) first.
 
 Every Signal config has an `id` and a `type`; the Python wrappers in
-`src/algo_trading/signals` compute deterministic IDs as:
+`src/monte/signals` compute deterministic IDs as:
 
 ```text
 {SignalType}:{first_16_hex_chars_of_sha256(sorted_json_params)}
@@ -26,7 +26,7 @@ Key rules:
 - **The unselected branch does not count.** An invalid unselected branch of
   [`Cond`](cond.md) or of [`Expression`](expression.md)'s `if(...)` does not
   make the result invalid.
-- **Fit signals** (`algo_trading.fit_signals`) add fitting metadata and a
+- **Fit signals** (`monte.fit_signals`) add fitting metadata and a
   stable feature name around a Signal or recipe; `get_signal()` returns the
   concrete graph. See [Fit Signals](fit-signals.md).
 - **Limit book walks on thin books with `max_depth_bps`.** Without it a stray
@@ -154,7 +154,7 @@ signal sampling, and strategy simulation all see it. Patterns:
 Example spread-filtered midpoint:
 
 ```python
-from algo_trading.signals import BookField, Cond, Expression, Invalid, Midpoint
+from monte.signals import BookField, Cond, Expression, Invalid, Midpoint
 
 instrument = "KURU2.MONUSDC"
 bid = BookField(instrument, side="bid", field="price")

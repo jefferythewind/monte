@@ -219,7 +219,7 @@ Spot example:
   swap contract/lot/tick conversions), `orders.rs` with `orders/replies.rs` and
   `orders/settle.rs`, `live.rs` with `live/recovery.rs`, and
   `order_entry_tests.rs`. Runtime wiring is in `crates/runtime/src/okx.rs`.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `OKX`):
+- **Capabilities** (`monte_core::venue_capabilities`, `OKX`):
   `client_order_ids: true`, `modify: ModifySupport::Supported`,
   `rejected_modify_keeps_parent: true`, `modify_pipelining: None`,
   `requires_post_only: false`, `fills_report_fees: true`, `cancel_all: false`.

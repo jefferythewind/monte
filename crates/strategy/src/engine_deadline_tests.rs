@@ -1,10 +1,10 @@
 use super::*;
 use crate::{DrawdownParams, RuntimeBuildOptions, StrategyState};
-use algo_mm_core::{Side, VenueOrderId};
-use algo_mm_engine::BookSnapshot;
-use algo_mm_execution::OrderRequest;
-use algo_mm_feed::{BookUpdate, FeedBookLevel};
-use algo_mm_signals::SignalRegistry;
+use monte_core::{Side, VenueOrderId};
+use monte_engine::BookSnapshot;
+use monte_execution::OrderRequest;
+use monte_feed::{BookUpdate, FeedBookLevel};
+use monte_signals::SignalRegistry;
 
 const RESUME_DELAY_NS: Timestamp = 5_000_000_000;
 
@@ -357,7 +357,7 @@ fn a_deadline_cycle_quotes_again_when_a_rate_limit_mute_ends() {
             .on_order_event(OrderEvent::Rejected {
                 timestamp: resumed_ns,
                 internal_order_id: request.internal_order_id().clone(),
-                reason: algo_mm_execution::RejectReason::RateLimited("rate limited".to_owned()),
+                reason: monte_execution::RejectReason::RateLimited("rate limited".to_owned()),
                 transaction_hash: None,
             })
             .unwrap();

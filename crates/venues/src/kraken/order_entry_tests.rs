@@ -3,10 +3,10 @@
 
 use super::live::{KrakenLiveConfig, RecoveryLimits, spawn_live_venue_with};
 use super::signing::KrakenCredentials;
-use algo_mm_core::{
+use monte_core::{
     ActorId, InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, VenueOrderId,
 };
-use algo_mm_execution::{
+use monte_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectReason,
     SubmitOrderRequest, TimedOrderEvent,
 };
@@ -191,7 +191,7 @@ impl FakeKraken {
         }
     }
 
-    fn connect(&self) -> Result<crate::WorkerVenue, algo_mm_execution::ExecutionError> {
+    fn connect(&self) -> Result<crate::WorkerVenue, monte_execution::ExecutionError> {
         let creds = KrakenCredentials::new(TEST_API_KEY, TEST_API_SECRET).unwrap();
         let limits = RecoveryLimits {
             reconnect: Duration::from_secs(5),
@@ -1137,7 +1137,7 @@ fn trades_history_sends_consolidate_taker_false_and_errors_on_page_cap() {
 /// Kraken Spot has no public testnet; these tests run against mainnet at
 /// minimum order size using `KRAKEN_API_KEY` and `STRATEGY_PRIVATE_KEY` from
 /// the environment. Run individually with:
-/// `cargo test -p algo-mm-venues -- --ignored --nocapture kraken_live_`
+/// `cargo test -p monte-venues -- --ignored --nocapture kraken_live_`
 mod live_tests {
     use super::*;
     use crate::kraken::rest::Rest;

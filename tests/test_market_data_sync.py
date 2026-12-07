@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Callable
 import unittest
 
-from algo_trading.market_data.sync import (
+from monte.market_data.sync import (
     DatabaseSegmentRow,
     ObjectStore,
     UploadState,

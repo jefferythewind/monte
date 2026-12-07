@@ -1,13 +1,13 @@
 # Repository Instructions
 
 This is a control repo: the private configuration of one
-[algo-trading](https://github.com/monad-crypto/algo-trading) installation. It
-holds no code. algo-trading is the code; this repo says which hosts run it,
+[monte](https://github.com/monad-crypto/monte) installation. It
+holds no code. monte is the code; this repo says which hosts run it,
 what they record, and which strategies they trade.
 
 A control host is any machine you work from (a laptop, or a sandbox) with a
-clone of this repo and of algo-trading. There can be several; each sets
-`ALGO_CONTROL_REPO` to its clone of this repo. See algo-trading's
+clone of this repo and of monte. There can be several; each sets
+`MONTE_CONTROL_REPO` to its clone of this repo. See monte's
 `docs/operations/host-roles.md` ("Control Hosts") and
 `docs/operations/deployment.md`.
 
@@ -51,7 +51,7 @@ prod/
   names; check `git status` before committing anyway.
 - Each control host keeps its own `deploy/rclone.conf` (copied from
   `rclone.conf.example`, and pointed at by `local_rclone_config_path`).
-- Service secrets live on each host in `/etc/algo-mm/algo-mm.env`, and a
+- Service secrets live on each host in `/etc/monte/monte.env`, and a
   strategy's in `secrets.env` beside its configs on the host. Neither belongs
   here.
 - Wallet addresses and venue account numbers are public and may be recorded
@@ -59,19 +59,19 @@ prod/
 
 ## Deploying
 
-Run every command from an algo-trading checkout on a control host, with
-`ALGO_CONTROL_REPO` set to this clone. The helpers read `deploy/colos.csv`
+Run every command from an monte checkout on a control host, with
+`MONTE_CONTROL_REPO` set to this clone. The helpers read `deploy/colos.csv`
 from it, refuse configs from anywhere else, and execute a plan only when the
 configs it reads are committed here:
 
 ```sh
 PYTHONPATH=src python3 scripts/deployment/services.py validate \
-  --config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
+  --config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json" \
   --repo-root .
 
 PYTHONPATH=src python3 scripts/deployment/hosts.py \
-  --host-config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-host.json" \
-  --services-config "$ALGO_CONTROL_REPO/deploy/hosts/<host>/production-services.json"
+  --host-config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-host.json" \
+  --services-config "$MONTE_CONTROL_REPO/deploy/hosts/<host>/production-services.json"
 ```
 
 - **Deploy only committed, pushed configs, after pulling.** A deploy installs
@@ -106,12 +106,12 @@ PYTHONPATH=src python3 scripts/deployment/hosts.py \
 
 - Each recorder's `instruments` lists the venue's native IDs (Hyperliquid
   coins, market addresses, Binance categories and symbols), never instrument
-  IDs. Entry shapes: algo-trading's `docs/architecture/market-definitions.md`.
+  IDs. Entry shapes: monte's `docs/architecture/market-definitions.md`.
 - An entry may carry a `comment` naming the market for readers; keep one on
   every address or numeric ID.
 - A change to `instruments` takes effect when the helper is re-run with
   `--execute`. Most recorders pick up their list's changes; the others need
-  their unit restarted (algo-trading's `docs/operations/deployment.md`,
+  their unit restarted (monte's `docs/operations/deployment.md`,
   "Update a Host"). Say in the commit body which instruments start or stop.
 
 ## Strategies
@@ -129,8 +129,8 @@ the workflow. In short:
 - **Every deployed version gets a `changelog.md` entry** in the format
   `prod/README.md` gives.
 - **Don't record which binary a unit runs**, in a changelog or the registry:
-  the shared `/srv/algo-mm` build, or a release pinned under
-  `/home/algo/releases/`, or moving a unit between them. A pin only runs a
+  the shared `/srv/monte` build, or a release pinned under
+  `/home/monte/releases/`, or moving a unit between them. A pin only runs a
   temporary release, and the commit a process ran is in its `git_commit=`
   log line, which each entry already records. Pinning or unpinning gets no
   entry of its own.
@@ -144,22 +144,22 @@ the workflow. In short:
 
 ## Research
 
-Scripts under algo-trading's `scripts/research/` and `examples/` find the host
+Scripts under monte's `scripts/research/` and `examples/` find the host
 to send jobs to from two variables; relative paths are in this repo. A
 research host has no services config, so use a prod host's:
 
 ```sh
-export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/fal1/research-host.json
-export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/fal0/production-services.json
+export MONTE_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/fal1/research-host.json
+export MONTE_RESEARCH_SERVICES_CONFIG=deploy/hosts/fal0/production-services.json
 ```
 
-## Keeping Up With algo-trading
+## Keeping Up With monte
 
-- This repo started as a copy of algo-trading's `control-repo-example/`.
-  When you update the algo-trading a host runs, check what changed there
+- This repo started as a copy of monte's `control-repo-example/`.
+  When you update the monte a host runs, check what changed there
   (`git diff <old>..<new> -- control-repo-example/`), update every host's
   file here to match, and validate each one.
-- Use the terms in algo-trading's `docs/glossary.md` here too (colo, prod
+- Use the terms in monte's `docs/glossary.md` here too (colo, prod
   host, research host, control host, recorded instruments).
 
 ## Commit Messages

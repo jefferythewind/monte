@@ -1,6 +1,6 @@
 # Running Live Strategies
 
-This page covers launching, verifying, and operating `algo_mm_bot` on a
+This page covers launching, verifying, and operating `monte_bot` on a
 production host — from offline validation and shadow mode to live trading,
 startup safety checks, and output logs.
 
@@ -102,7 +102,7 @@ Start the recorders with live NATS enabled
 (`MARKET_DATA_NATS_URL=nats://127.0.0.1:4222`), then on the same prod host:
 
 ```sh
-target/release/algo_mm_bot \
+target/release/monte_bot \
   --config /path/to/runtime.json \
   --strategy /path/to/strategy.json \
   --prod-strategy-id 0 \
@@ -132,7 +132,7 @@ subjects such as `md.okx.>` alongside `md.*.*.default`.
   strategy assembly, and subject derivation without connecting to NATS:
 
   ```sh
-  target/release/algo_mm_bot \
+  target/release/monte_bot \
     --config /path/to/runtime.json \
     --strategy /path/to/strategy.json \
     --shadow-live \
@@ -211,7 +211,7 @@ are uniform across venues:
 1. **Offline check** (no secrets, network, or output files):
 
    ```sh
-   algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
+   monte_bot --config runtime.json --strategy strategy.json --dry-run
    ```
 
    Rejects unknown config keys by name (so a misspelt limit like
@@ -223,14 +223,14 @@ are uniform across venues:
    NATS):
 
    ```sh
-   algo_mm_bot --config runtime.json --strategy strategy.json \
+   monte_bot --config runtime.json --strategy strategy.json \
      --secrets-env secrets.env --live --max-messages 0
    ```
 
 3. **Launch live:**
 
    ```sh
-   target/release/algo_mm_bot \
+   target/release/monte_bot \
      --config /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/runtime.json \
      --strategy /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
      --secrets-env /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
@@ -329,7 +329,7 @@ KURU2.WETHUSDC: starting from the account's position 0.006
   shared fallback). Two strategies on one wallet race on nonces and net their
   positions into one balance.
 - Live startup takes an exclusive lock on the signer address under
-  `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`). A
+  `/run/lock/monte-wallets` (override with `MONTE_WALLET_LOCK_DIR`). A
   second strategy or `--live --max-messages 0` check using the same key refuses
   to start and names the lock holder.
 - KURU2 also locks its AccountCore `account_id` because multiple keys can be

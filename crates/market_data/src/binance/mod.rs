@@ -15,8 +15,8 @@ use crate::recorder_common::{
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::Side;
-use algo_mm_venues::binance;
+use monte_core::Side;
+use monte_venues::binance;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
@@ -1331,7 +1331,7 @@ mod tests {
 
     #[test]
     fn an_archived_trade_replays_only_when_it_printed_on_the_book() {
-        use algo_mm_core::InstrumentId;
+        use monte_core::InstrumentId;
 
         let schema =
             Schema::parse_str(include_str!("../../schemas/binance_market_event.avsc")).unwrap();
@@ -1428,8 +1428,8 @@ mod tests {
 
     #[test]
     fn replay_seeds_from_the_newest_snapshot_before_the_start() {
-        use algo_mm_core::InstrumentId;
-        use algo_mm_engine::MarketDataPacket;
+        use monte_core::InstrumentId;
+        use monte_engine::MarketDataPacket;
 
         const SECOND: i64 = 1_000_000_000;
         // 2026-10-26 00:00 UTC, a segment boundary.

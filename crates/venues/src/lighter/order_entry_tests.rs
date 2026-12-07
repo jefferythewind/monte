@@ -8,8 +8,8 @@ use super::tx::TxContext;
 use super::units::MarketUnits;
 use super::units::tests::mon;
 use crate::worker::VenueEvent;
-use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
-use algo_mm_execution::{
+use monte_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
+use monte_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectKind, RejectReason,
     SubmitOrderRequest,
 };
@@ -1520,7 +1520,7 @@ fn live_config(socket: &MockSocket, api: &MockApi) -> LighterLiveConfig {
 fn spawn(
     config: LighterLiveConfig,
     settle: Duration,
-) -> Result<crate::worker::WorkerVenue, algo_mm_execution::ExecutionError> {
+) -> Result<crate::worker::WorkerVenue, monte_execution::ExecutionError> {
     spawn_live_venue_with(
         config,
         LighterSigner::new(TEST_KEY).unwrap(),
@@ -2001,8 +2001,8 @@ fn every_request_is_timed_sent_or_not() {
 /// `Canceled`, sends nothing on the wire for it, and times both requests.
 #[test]
 fn cancelling_unsent_order_while_in_flight_skips_wire_and_updates_order_manager() {
-    use algo_mm_actors::OrderIntent;
-    use algo_mm_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
+    use monte_actors::OrderIntent;
+    use monte_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
 
     let socket = MockSocket::start();
     let api = MockApi::start();
@@ -2210,12 +2210,12 @@ fn shutdown_waits_for_in_flight_send_and_flushes_queued_cancels() {
 /// Each order must come back `CancelAccepted`. Prints every event. Lighter
 /// refuses transactions from some jurisdictions. Run with
 /// `LIGHTER_TEST_ACCOUNT=... LIGHTER_TEST_KEY=0x... cargo test -p
-/// algo-mm-venues lighter::order_entry_tests::live_venue_reports_each_order_a_cancel_all_removes
+/// monte-venues lighter::order_entry_tests::live_venue_reports_each_order_a_cancel_all_removes
 /// -- --ignored --nocapture`.
 #[test]
 #[ignore = "trades on Lighter mainnet"]
 fn live_venue_reports_each_order_a_cancel_all_removes() {
-    use algo_mm_execution::OrderRequest;
+    use monte_execution::OrderRequest;
     const REST: &str = "https://mainnet.zklighter.elliot.ai";
     let definition = crate::lighter::fetch_definition_blocking(REST, MARKET).unwrap();
     let book: Value = reqwest::blocking::get(format!(

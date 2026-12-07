@@ -6,8 +6,8 @@ use crate::test_env::{
     run_until_done, scripted_socket, segment_definition, segment_files, serve_json,
     with_recorder_env,
 };
-use algo_mm_core::{InstrumentId, Side};
-use algo_mm_engine::{MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate};
+use monte_core::{InstrumentId, Side};
+use monte_engine::{MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate};
 use serde_json::{Value as JsonValue, json};
 use std::sync::atomic::Ordering;
 

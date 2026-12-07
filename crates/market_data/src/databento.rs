@@ -6,9 +6,9 @@ use crate::live_publish::{
 use crate::recorder_common::{ShutdownSignal, now_timestamp_ns};
 use crate::recorder_websocket::MAX_READY_FRAMES;
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::{InstrumentId, Timestamp};
-use algo_mm_engine::MarketDataUpdate;
-use algo_mm_venues::databento::BookSchema;
+use monte_core::{InstrumentId, Timestamp};
+use monte_engine::MarketDataUpdate;
+use monte_venues::databento::BookSchema;
 use anyhow::{Context, Result, anyhow, bail};
 use apache_avro::{Codec, Schema as AvroSchema};
 use backfill::BackfillApp;
@@ -139,7 +139,7 @@ impl App {
             .iter()
             .map(|market| {
                 let instrument = InstrumentId::from(
-                    format!("{}.{}", algo_mm_venues::databento::VENUE, market.symbol).as_str(),
+                    format!("{}.{}", monte_venues::databento::VENUE, market.symbol).as_str(),
                 );
                 let snapshot_writer = match snapshot_schema {
                     Some(snap_schema) => Some(new_snapshot_background(
@@ -161,7 +161,7 @@ impl App {
                             publisher.clone(),
                             LiveEnvelopeHeader::new(
                                 &LiveEnvelopeMeta::new(
-                                    algo_mm_venues::databento::VENUE,
+                                    monte_venues::databento::VENUE,
                                     market.symbol.clone(),
                                     0,
                                     &publisher_session_id,
@@ -714,7 +714,7 @@ fn stream_writer_spec(
             ("dataset_kind".to_string(), stream.to_string()),
             (
                 "exchange".to_string(),
-                algo_mm_venues::databento::ARCHIVE_DIR.to_string(),
+                monte_venues::databento::ARCHIVE_DIR.to_string(),
             ),
             ("raw_symbol".to_string(), market.raw_symbol.clone()),
             ("market_symbol".to_string(), market.symbol.clone()),

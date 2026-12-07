@@ -1,7 +1,7 @@
 //! The Binance recorder on USD-M diffs as large as BTCUSDT's, against a book
 //! as deep: hundreds to thousands of level changes a diff, where the
 //! receive-to-publish time grows with the diff. Run with
-//! `cargo test -p algo-mm-market-data --release binance_large_diff -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release binance_large_diff -- --ignored --nocapture`.
 //!
 //! - `binance_large_diff_stage_cost` times each stage of a diff's path
 //!   alone, and the minute image's.

@@ -27,7 +27,7 @@ Best bid/ask midpoint for a single instrument:
 ## Python Usage
 
 ```python
-from algo_trading.signals import Midpoint
+from monte.signals import Midpoint
 
 mid = Midpoint("KURU2.MONUSDC")
 ```
