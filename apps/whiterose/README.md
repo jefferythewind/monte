@@ -44,7 +44,40 @@ anything need my attention right now?
   errors and warnings.
 - **Markets workspace.** Ladders chosen from a catalog, reordered by
   dragging their header (or from the keyboard: focus the grip, `Space`,
-  arrows, `Space` to drop, `Esc` to undo), kept between sessions.
+  arrows, `Space` to drop, `Esc` to undo), sorted by name or with the
+  markets a running strategy trades first, kept between sessions. Each
+  strategy row of the overview opens its markets here. Three views:
+  **Ladders** (level lists; any card can open its chart), **Price** (every
+  market as a chart) and **Both** (every card with its chart). Charts show
+  1, 5, 15 or 30 minutes; **Orders** turns our orders and fills on them on
+  or off. 1 to 200 levels a side.
+- **Ladder card.** Mid, spread, venue latency, publisher sequence and
+  channel; our open bids and asks (count and remaining); fair value per
+  value held, against the mid; with one strategy chosen, its position
+  there. When several strategies trade a market, the card picks whose
+  orders, fair value and fills it shows, or all of them. An unseeded book
+  says so above the rows. Our orders at each price show by state: sent and
+  not acknowledged (outlined), resting, and pending cancel (boxed `C`), each
+  as `remaining / filled`; an order that filled completely stays 3 s where
+  it filled. Market trades show 3 s by aggressor side, from the backend's
+  totals, including those inside the spread.
+- **Price grid and chart.** With the chart open the book is laid out on a
+  fixed price grid: one row per tick, the empty ones and those inside the
+  spread included, so equal distances mean equal prices. The tick is the
+  smallest price step seen in the book. Rows stay where they are while the
+  touch moves inside them and recentre only when it nears an edge (or on
+  the centre button). The zoom is chosen to show at least four levels a
+  side and the room the touch used in the last 15 s, grouping several ticks
+  a row when needed (sizes summed); `−` and `+` set it by hand, the label
+  goes back to automatic. A spread too wide to show tick by tick folds into
+  one row. Prices deeper than the book the backend sends show `·`, not
+  empty. Sizes far above the typical one on screen are marked. The chart
+  beside it uses the grid's rows as its price axis: best bid and ask, fair
+  value per strategy, each of our orders as a line for as long as it
+  rested at a price (with a bar where it was canceled or moved), and our
+  fills as arrows, hollow when only part of the order filled. The history
+  is kept in the browser for 30 minutes from the stream; nothing more is
+  asked of the backend.
 - **Top bar** with pages, a strategy switcher, fleet health counts that
   stay in view on every page, connection and control state.
 - **Side panel** on a strategy page, full height, resizable by its left
@@ -58,8 +91,10 @@ anything need my attention right now?
   strategy reads balances every 30 s; one that failed or is older than 90 s
   shows as unavailable, not as a number that may no longer hold.
 - **Links keep the view.** The URL carries the columns, the view and the
-  health filter of the overview (`#/overview?columns=risk&show=all&health=critical`)
-  and the section of a strategy page (`#/strategy/<id>?tab=log`).
+  health filter of the overview (`#/overview?columns=risk&show=all&health=critical`),
+  the section of a strategy page (`#/strategy/<id>?tab=log`), and the
+  markets, view, chart window, orders, levels and open charts of the
+  Markets page (`#/markets?markets=KURU2.MONUSDC,OKX.BTCUSDTP&view=both&window=15m&levels=12`).
 
 ### When something goes wrong
 
@@ -174,6 +209,8 @@ when the console is built or served.
 | `src/lib/format.ts` | Number, time and label formatting (pure, tested) |
 | `src/features/` | One folder per screen area: overview, strategy, books, markets, assets |
 | `src/lib/market.ts` | Instrument names split into venue, base, quote and kind (pure, tested) |
+| `src/lib/marketHistory.ts` | Touch, fair values, order lifetimes and fills per market, 30 minutes (pure, tested) |
+| `src/lib/priceGrid.ts` | A book on a fixed price grid: rows, zoom, recentring, price to height (pure, tested) |
 | `src/app/design.ts` | Layout and motion options the debug panel switches live |
 | `src/app/` | Shell, routes and URL state, keyboard, command menu, confirmed controls, tab title and notifications |
 | `mock/backend.mjs` | Synthetic backend for development |
@@ -240,6 +277,6 @@ changes what it sends, update the mock and `src/lib/types.ts` too.
 ## Test
 
 ```sh
-npm test            # unit tests of the alert rules and formatting
+npm test            # unit tests: alert rules, formatting, markets, price grid, market history
 npm run typecheck
 ```
