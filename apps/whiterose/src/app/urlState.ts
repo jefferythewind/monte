@@ -3,7 +3,10 @@
 // written back, so the address bar can always be shared as it is.
 
 import { useEffect, useRef } from "react";
-import { setHealthFilter, setPref, state, ui, useTopics, STRATEGY_VIEWS, type StrategyTab, type StrategyView, type TableView } from "../lib/store.ts";
+import {
+  LEVELS, MARKET_VIEWS, MARKET_WINDOWS, setHealthFilter, setPref, state, ui, useTopics, STRATEGY_VIEWS,
+  type StrategyTab, type StrategyView, type TableView,
+} from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
 import { hashParams, parseRoute, replaceParams, useHash } from "./router.ts";
 
@@ -30,6 +33,28 @@ function applyFromUrl(hash: string) {
   } else if (route.page === "strategy") {
     const tab = pick(params.get("tab"), TABS);
     if (tab && tab !== state.prefs.strategyTab) setPref("strategyTab", tab);
+  } else if (route.page === "markets") {
+    const list = (name: string) => (params.get(name) ?? "").split(",").map(item => item.trim()).filter(Boolean);
+    if (params.has("markets")) {
+      const markets = Array.from(new Set(list("markets")));
+      if (markets.join(",") !== state.prefs.workspace.map(panel => panel.instrument).join(",")) {
+        setPref("workspace", markets.map(instrument => ({ instrument })));
+      }
+    }
+    const view = pick(params.get("view"), MARKET_VIEWS);
+    if (view && view !== state.prefs.marketView) setPref("marketView", view);
+    const window = MARKET_WINDOWS.find(w => w.label === params.get("window"));
+    if (window && window.value !== state.prefs.marketWindow) setPref("marketWindow", window.value);
+    if (params.has("orders")) {
+      const orders = params.get("orders") !== "0";
+      if (orders !== state.prefs.marketOrders) setPref("marketOrders", orders);
+    }
+    const levels = Math.round(Number(params.get("levels")));
+    if (params.has("levels") && levels >= LEVELS.min && levels <= LEVELS.max && levels !== state.prefs.levels) setPref("levels", levels);
+    if (params.has("expanded")) {
+      const expanded = list("expanded");
+      if (expanded.join(",") !== state.prefs.expanded.join(",")) setPref("expanded", expanded);
+    }
   }
 }
 
@@ -43,6 +68,15 @@ function currentParams(hash: string): URLSearchParams {
     if (ui.healthFilter) params.set("health", ui.healthFilter);
   } else if (route.page === "strategy") {
     params.set("tab", state.prefs.strategyTab);
+  } else if (route.page === "markets") {
+    if (state.prefs.workspace.length) params.set("markets", state.prefs.workspace.map(panel => panel.instrument).join(","));
+    if (state.prefs.marketView !== "ladders") params.set("view", state.prefs.marketView);
+    const window = MARKET_WINDOWS.find(w => w.value === state.prefs.marketWindow);
+    if (window && window.value !== 5 * 60_000) params.set("window", window.label);
+    if (!state.prefs.marketOrders) params.set("orders", "0");
+    params.set("levels", String(state.prefs.levels));
+    const open = state.prefs.expanded.filter(i => state.prefs.workspace.some(panel => panel.instrument === i));
+    if (open.length && state.prefs.marketView === "ladders") params.set("expanded", open.join(","));
   }
   return params;
 }

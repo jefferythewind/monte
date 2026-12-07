@@ -30,7 +30,8 @@ export function hashParams(hash: string): URLSearchParams {
 
 export function routeHref(route: Route, params?: URLSearchParams): string {
   const path = route.page === "strategy" ? `#/strategy/${encodeURIComponent(route.id)}` : `#/${route.page}`;
-  const query = params?.toString();
+  // Commas stay readable: they are safe in a query and lists of markets use them.
+  const query = params?.toString().replace(/%2C/gi, ",");
   return query ? `${path}?${query}` : path;
 }
 

@@ -68,3 +68,8 @@
 tr:hover .mode-cell__select, tr[aria-selected="true"] .mode-cell__select, .mode-cell__select:focus-visible { opacity: 1; }
 @media (hover: none) { .mode-cell__select { opacity: 1; } }
 .mode-cell__select:disabled { cursor: not-allowed; }
+
+/* Quiet until the row is looked at, like the mode menu; always there on touch. */
+.ladder-button { opacity: 0; }
+tr:hover .ladder-button, tr[aria-selected="true"] .ladder-button, .ladder-button:focus-visible, .ladder-button.is-open { opacity: 1; color: var(--color-accent); }
+@media (hover: none) { .ladder-button { opacity: 1; } }

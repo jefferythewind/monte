@@ -19,6 +19,7 @@ import { navigate } from "../../app/router.ts";
 import { COLUMNS, VIEWS, VIEW_KEYS, VIEW_LABEL, firstDirection, inView, sortedStrategies } from "../strategies/model.tsx";
 import { ModeState, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
 import { MODE_CHOICES, controlState, settableMode, useStrategyControl } from "../../app/controls.tsx";
+import { addPanels } from "../markets/MarketsPage.tsx";
 import "./overview.css";
 
 function fleetTotals() {
@@ -127,6 +128,28 @@ function ModeCell({ strategy }: { strategy: Strategy }) {
   );
 }
 
+/** Opens the markets a strategy trades and reads on the Markets page. */
+function LadderButton({ strategy }: { strategy: Strategy }) {
+  const instruments = strategyInstruments(strategy);
+  if (!instruments.length) return null;
+  const open = instruments.every(i => state.prefs.workspace.some(panel => panel.instrument === i));
+  const name = f.strategyName(strategy.strategy_id);
+  return (
+    <IconButton
+      icon="markets"
+      size="sm"
+      variant="ghost"
+      className={cx("ladder-button", open && "is-open")}
+      label={open ? `Show the markets of ${name}` : `Open the ${instruments.length} market${instruments.length === 1 ? "" : "s"} of ${name}`}
+      onClick={event => {
+        event.stopPropagation();
+        addPanels(instruments);
+        navigate({ page: "markets" });
+      }}
+    />
+  );
+}
+
 function AlertRow({ alert, fresh }: { alert: Alert; fresh: boolean }) {
   return (
     <li className={cx("alert-item", fresh && "is-new", alert.acked && "alert-item--acked")}>
@@ -209,6 +232,7 @@ function StrategiesCard() {
       const column = COLUMNS[key];
       return { key, header: column.label, title: column.title, sortable: true, align: column.align ?? "left", render: column.render } satisfies Column<Strategy>;
     }),
+    { key: "ladder", header: <span className="sr-only">Ladders</span>, width: 40, align: "right", render: s => <LadderButton strategy={s} /> },
   ];
 
   const onSort = (key: string) => {
