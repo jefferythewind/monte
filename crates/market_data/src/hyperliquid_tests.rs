@@ -300,12 +300,54 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         let mut live = Vec::new();
         for event in events {
             let updates = recorder.live_updates(&event);
+            let ts = u64::try_from(event.received_timestamp_ns).unwrap();
+            let inst = market.instrument();
+            let venue_ts = crate::replay::venue_time(event.timestamp_ns, event.received_timestamp_ns)
+                .map(|t| u64::try_from(t).unwrap());
             live.push(
                 updates
                     .into_iter()
-                    .map(|update| match update {
-                        LiveMarketDataUpdate::Update(update) => *update,
-                        other => panic!("not a normalized update: {other:?}"),
+                    .map(|update| {
+                        let mut out = match update {
+                            LiveMarketDataUpdate::Update(update) => *update,
+                            LiveMarketDataUpdate::BookSnapshot { bids, asks } => {
+                                let to_feed = |levels: Vec<crate::live_publish::LiveBookLevel>| {
+                                    levels
+                                        .into_iter()
+                                        .map(|l| {
+                                            monte_feed::FeedBookLevel::aggregate(l.price, l.quantity)
+                                                .with_order_count(l.order_count)
+                                        })
+                                        .collect::<Vec<_>>()
+                                };
+                                monte_engine::MarketDataUpdate::book_snapshot(
+                                    monte_engine::BookSnapshot::new(
+                                        ts,
+                                        inst.clone(),
+                                        to_feed(bids),
+                                        to_feed(asks),
+                                    ),
+                                )
+                            }
+                            LiveMarketDataUpdate::Trade {
+                                side,
+                                price,
+                                quantity,
+                                ..
+                            } => {
+                                let side = match side {
+                                    crate::live_publish::LiveSide::Buy => monte_core::Side::Buy,
+                                    crate::live_publish::LiveSide::Sell => monte_core::Side::Sell,
+                                };
+                                monte_engine::MarketDataUpdate::trade_update(
+                                    inst.clone(),
+                                    monte_feed::TradeUpdate::new(ts, side, price, quantity),
+                                )
+                            }
+                            other => panic!("not a normalized update: {other:?}"),
+                        };
+                        out.header.venue_timestamp_ns = venue_ts;
+                        out
                     })
                     .collect::<Vec<_>>(),
             );

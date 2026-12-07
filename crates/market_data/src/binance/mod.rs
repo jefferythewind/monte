@@ -414,6 +414,8 @@ impl CategoryApp {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())

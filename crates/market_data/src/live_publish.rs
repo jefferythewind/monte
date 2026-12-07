@@ -268,6 +268,60 @@ pub fn live_updates_from_market_data_updates(
         .collect()
 }
 
+/// Convert normalized updates into the flat wire variants where lossless, so
+/// publishers use the hand-written serializer and consumers stay on the fast
+/// canonical parser instead of falling back to `serde_json`.
+pub fn flat_live_updates_from_market_data_updates(
+    updates: Vec<MarketDataUpdate>,
+) -> Vec<LiveMarketDataUpdate> {
+    use monte_engine::{
+        GenericSourceEventType, MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate,
+        SourceEventType,
+    };
+    updates
+        .into_iter()
+        .map(|update| match update.payload {
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot))
+                if update.header.source_event_type
+                    == SourceEventType::Generic(GenericSourceEventType::BookSnapshot)
+                    && snapshot.bids.iter().all(|l| l.orders().is_empty())
+                    && snapshot.asks.iter().all(|l| l.orders().is_empty()) =>
+            {
+                LiveMarketDataUpdate::BookSnapshot {
+                    bids: snapshot
+                        .bids
+                        .into_iter()
+                        .map(|level| {
+                            LiveBookLevel::new(level.price, level.quantity())
+                                .with_order_count(level.order_count)
+                        })
+                        .collect(),
+                    asks: snapshot
+                        .asks
+                        .into_iter()
+                        .map(|level| {
+                            LiveBookLevel::new(level.price, level.quantity())
+                                .with_order_count(level.order_count)
+                        })
+                        .collect(),
+                }
+            }
+            MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(trade)) => {
+                LiveMarketDataUpdate::Trade {
+                    side: LiveSide::from(trade.side),
+                    price: trade.price,
+                    quantity: trade.size,
+                    trade_id: None,
+                }
+            }
+            payload => LiveMarketDataUpdate::Update(Box::new(MarketDataUpdate::new(
+                update.header,
+                payload,
+            ))),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiveBookLevel {
     pub price: f64,

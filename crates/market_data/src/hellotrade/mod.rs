@@ -12,7 +12,7 @@ use crate::avro_files::live_segment_start_for;
 use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveEnvelopeMeta,
-    LiveMarketDataUpdate, live_updates_from_market_data_updates, new_publisher_session_id,
+    LiveMarketDataUpdate, flat_live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use crate::recorded_instruments::load_recorded;
 use crate::recorder_websocket::ReadyFrames;
@@ -299,7 +299,7 @@ impl Recording {
             .state
             .parse(&message, receive_ns, sequence, &self.session)?;
         let updates = match event.updates(&market.instrument) {
-            Ok(updates) => live_updates_from_market_data_updates(updates),
+            Ok(updates) => flat_live_updates_from_market_data_updates(updates),
             Err(error) => {
                 eprintln!("{error:#}");
                 vec![LiveMarketDataUpdate::Status {
@@ -346,6 +346,8 @@ impl Recording {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())
