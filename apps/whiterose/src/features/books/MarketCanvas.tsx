@@ -1,11 +1,13 @@
-// A market over the last minutes: best bid and ask as steps, each strategy's
-// fair value, our orders as lines for as long as they rested (ending where
-// they filled, were canceled or moved), and our fills as arrows, partial ones
-// hollow. Beside a price grid it uses the grid's rows as its price axis, so a
+// A market over the last minutes: the spread as a shaded band between best
+// bid and ask, each strategy's fair value, our orders as lines for as long as
+// they rested (ending where they filled, were canceled or moved), and our
+// fills as arrows, partial ones hollow. Time before the page opened is
+// hatched: the history is kept in the page, so it starts there. Beside a price grid it uses the grid's rows as its price axis, so a
 // line on the chart sits on the row of its price.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import * as f from "../../lib/format.ts";
+import { timeTicks } from "../../lib/timeTicks.ts";
 import type { InstrumentHistory, MarketSample } from "../../lib/marketHistory.ts";
 
 export type ChartLayout =
@@ -52,8 +54,6 @@ function priceTicks(min: number, max: number, tick: number | null, height: numbe
   return out;
 }
 
-const clock = (t: number) => new Date(t).toTimeString().slice(0, 5);
-
 /** Draws the chart; returns what the hovered moment shows, as lines of text. */
 function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawOptions): string[] | null {
   const ratio = window.devicePixelRatio || 1;
@@ -73,6 +73,8 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     grid: color("--color-divider", "rgba(255,255,255,0.07)"),
     muted: color("--color-text-subtle", "#888"),
     panel: color("--color-surface-sunken", "#111"),
+    surface: color("--color-surface", "#1a1a1a"),
+    text: color("--color-text", "#eee"),
     font: color("--font-mono", "monospace"),
   };
   ctx.font = `10px ${colors.font}`;
@@ -139,7 +141,9 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
       ctx.lineTo(pad.left + plotW, y);
       ctx.stroke();
       ctx.globalAlpha = 1;
-      if (tick.label) {
+      const last = samples[samples.length - 1];
+      const underTag = [last?.ask, last?.bid].some(v => v != null && Number.isFinite(v) && Math.abs(yOf(v) - y) < 12);
+      if (tick.label && !underTag) {
         ctx.fillStyle = colors.muted;
         ctx.fillText(o.format(tick.value), pad.left + plotW + 6, y + 3);
       }
@@ -147,22 +151,57 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
   }
   const xOf = (t: number) => pad.left + ((t - t0) / (t1 - t0)) * plotW;
 
-  // Time: labels along the top in a grid's header, along the bottom otherwise.
+  // Before the first sample there is nothing to show: the page was not open.
+  const firstT = samples.length ? samples[0].t : t1;
+  if (firstT > t0) {
+    const x2 = Math.min(pad.left + plotW, xOf(firstT));
+    const w = x2 - pad.left;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pad.left, pad.top, w, plotH);
+    ctx.clip();
+    ctx.strokeStyle = colors.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let d = -plotH; d < w; d += 8) {
+      ctx.moveTo(pad.left + d, pad.top + plotH);
+      ctx.lineTo(pad.left + d + plotH, pad.top);
+    }
+    ctx.stroke();
+    ctx.restore();
+    const note = samples.length ? "Before this page opened" : "Collecting since this page opened";
+    const nw = ctx.measureText(note).width;
+    if (w > nw + 24) {
+      const nx = pad.left + (w - nw) / 2;
+      const ny = pad.top + plotH / 2;
+      ctx.fillStyle = colors.surface;
+      ctx.fillRect(nx - 6, ny - 10, nw + 12, 16);
+      ctx.fillStyle = colors.muted;
+      ctx.fillText(note, nx, ny + 2);
+    }
+  }
+
+  // Time: round clock times (UTC, like the rest of the app), along the top in
+  // a grid's header and along the bottom otherwise; "now" at the right edge.
   ctx.strokeStyle = colors.grid;
   ctx.lineWidth = 1;
-  const steps = width < 320 ? 2 : 4;
-  for (let i = 0; i <= steps; i++) {
-    const t = t0 + ((t1 - t0) * i) / steps;
+  const time = timeTicks(t0, t1, width < 320 ? 2 : Math.max(3, Math.floor(plotW / 90)));
+  const labelY = aligned ? pad.top - 8 : pad.top + plotH + 13;
+  const nowLabel = "now";
+  const nowW = ctx.measureText(nowLabel).width;
+  ctx.fillStyle = colors.muted;
+  ctx.fillText(nowLabel, pad.left + plotW - nowW - 2, labelY);
+  for (const t of time.ticks) {
     const x = Math.round(xOf(t)) + 0.5;
     ctx.beginPath();
     ctx.moveTo(x, pad.top);
     ctx.lineTo(x, pad.top + plotH);
     ctx.stroke();
-    const label = i === steps ? "now" : clock(t);
+    const label = time.format(t);
     const lw = ctx.measureText(label).width;
-    const lx = Math.min(pad.left + plotW - lw - 2, Math.max(pad.left, x - lw / 2));
-    ctx.fillStyle = colors.muted;
-    ctx.fillText(label, lx, aligned ? pad.top - 8 : pad.top + plotH + 13);
+    const lx = x - lw / 2;
+    if (lx < pad.left || lx + lw > pad.left + plotW - nowW - 8) continue;
+    ctx.fillText(label, lx, labelY);
   }
 
   ctx.save();
@@ -176,22 +215,29 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     const x2 = xOf(end);
     const y = Math.round(yOf(span.price)) + 0.5;
     const open = span.end == null;
-    ctx.strokeStyle = span.side === "buy" ? colors.bid : colors.ask;
-    ctx.globalAlpha = open ? 0.95 : 0.5;
-    ctx.lineWidth = open ? 2 : 1.5;
-    ctx.setLineDash([2, 3]);
+    const sideColor = span.side === "buy" ? colors.bid : colors.ask;
+    ctx.strokeStyle = sideColor;
+    ctx.globalAlpha = open ? 0.9 : 0.4;
+    ctx.lineWidth = open ? 3 : 2;
+    ctx.lineCap = "round";
     ctx.beginPath();
-    ctx.moveTo(x1, y);
-    ctx.lineTo(x2, y);
+    ctx.moveTo(x1 + 1, y);
+    ctx.lineTo(Math.max(x1 + 1, x2 - 1), y);
     ctx.stroke();
-    ctx.setLineDash([]);
+    ctx.lineCap = "butt";
     if (open) {
-      ctx.fillStyle = colors.panel;
+      // Still resting: a dot at "now" with a soft halo.
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = sideColor;
+      ctx.beginPath();
+      ctx.arc(x2 - 4, y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(x2 - 4, y, 3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
     } else if (span.outcome === "canceled" || span.outcome === "moved") {
+      ctx.lineWidth = 1.5;
       // A short upright bar where it left without filling.
       ctx.beginPath();
       ctx.moveTo(x2, y - 3);
@@ -229,9 +275,39 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     ctx.stroke();
     ctx.setLineDash([]);
   };
-  step(s => s.bid, colors.bid, 1.5);
-  step(s => s.ask, colors.ask, 1.5);
-  for (const [key, stroke] of fvColor) step(s => s.fvs[key], stroke, 1.75, [5, 3]);
+  // The spread: the band between best ask and best bid, as steps. A gap in
+  // the quotes ends one band; the last runs on to now.
+  ctx.fillStyle = colors.muted;
+  ctx.globalAlpha = 0.12;
+  type Quote = { x: number; ask: number; bid: number };
+  const band = (run: Quote[], endX: number) => {
+    if (!run.length) return;
+    const last = run[run.length - 1];
+    ctx.beginPath();
+    ctx.moveTo(run[0].x, run[0].ask);
+    for (let i = 1; i < run.length; i++) { ctx.lineTo(run[i].x, run[i - 1].ask); ctx.lineTo(run[i].x, run[i].ask); }
+    ctx.lineTo(endX, last.ask);
+    ctx.lineTo(endX, last.bid);
+    for (let i = run.length - 1; i > 0; i--) { ctx.lineTo(run[i].x, run[i].bid); ctx.lineTo(run[i].x, run[i - 1].bid); }
+    ctx.lineTo(run[0].x, run[0].bid);
+    ctx.closePath();
+    ctx.fill();
+  };
+  let run: Quote[] = [];
+  for (let i = from; i < samples.length; i++) {
+    const { bid, ask, t } = samples[i];
+    if (bid == null || ask == null || !Number.isFinite(bid) || !Number.isFinite(ask)) {
+      band(run, xOf(t));
+      run = [];
+      continue;
+    }
+    run.push({ x: xOf(t), ask: yOf(ask), bid: yOf(bid) });
+  }
+  band(run, xOf(t1));
+  ctx.globalAlpha = 1;
+  step(s => s.bid, colors.bid, 1.25);
+  step(s => s.ask, colors.ask, 1.25);
+  for (const [key, stroke] of fvColor) step(s => s.fvs[key], stroke, 1.5);
 
   // Fills: up for buys, down for sells; hollow while the order was only partly filled.
   const r = aligned ? 5 : 4.5;
@@ -279,7 +355,7 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     let at: MarketSample | null = null;
     for (let i = from; i < samples.length && samples[i].t <= t; i++) at = samples[i];
     if (at) {
-      tip = [new Date(t).toTimeString().slice(0, 8)];
+      tip = [`${f.clock(t)} UTC`];
       if (at.ask != null) tip.push(`Ask ${o.format(at.ask)}`);
       if (at.bid != null) {
         const bps = at.ask != null ? ` · ${(((at.ask - at.bid) / ((at.ask + at.bid) / 2)) * 1e4).toFixed(1)} bps` : "";
@@ -302,6 +378,28 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     }
   }
   ctx.restore();
+
+  // On its own price axis, the latest bid and ask sit in tags at the edge.
+  const latest = samples[samples.length - 1];
+  if (!aligned && latest) {
+    const tags = [
+      { v: latest.ask, fill: colors.ask },
+      { v: latest.bid, fill: colors.bid },
+    ].filter((tag): tag is { v: number; fill: string } => tag.v != null && Number.isFinite(tag.v));
+    let previousY = -Infinity;
+    for (const tag of tags) {
+      // Ask first: it is the higher price, so it sits above.
+      const y = Math.max(yOf(tag.v), previousY + 16);
+      previousY = y;
+      const x = pad.left + plotW + 2;
+      ctx.fillStyle = tag.fill;
+      ctx.beginPath();
+      ctx.roundRect(x, y - 8, pad.right - 4, 16, 3);
+      ctx.fill();
+      ctx.fillStyle = colors.surface;
+      ctx.fillText(o.format(tag.v), x + 4, y + 3.5);
+    }
+  }
   return tip;
 }
 
