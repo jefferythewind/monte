@@ -89,6 +89,7 @@ const config = withMermaid({
                     link: "/signals/price-for-resting-quantity",
                   },
                   { text: "BookField", link: "/signals/book-field" },
+                  { text: "PassiveOFIImpulse", link: "/signals/passive-ofi-impulse" },
                 ],
               },
               {
