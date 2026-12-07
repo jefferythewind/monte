@@ -74,7 +74,20 @@
   Hyperliquid recorder is the reference.
 - Add the venue to `BASE_UNIT_VENUES` or `CONTRACT_SIZED_VENUES` in
   `crates/market_data/src/instrument_metadata.rs`; a venue in neither cannot
-  replay or be consumed live.
+  replay or be consumed live. For `CONTRACT_SIZED_VENUES`, also populate
+  `crates/market_data/config/instrument-metadata.json`, add a live-API fetcher
+  in `src/monte/market_data/_metadata_check_sources.py`, and refuse to start
+  the recorder when a recorded contract's multiplier is missing or mismatched
+  (e.g. via `check_contract_multipliers`).
+- Add a `SourceExchange` variant in `crates/engine/src/market_data.rs` and set
+  `caps_book_depth`, `feed_waits_for_a_snapshot`, and `trades_lead_the_book`
+  from live-recording measurements (documenting `trades_lead_the_book` in
+  `docs/analysis/leading-trades.md`). Sequenced diff/OBU recorders whose feeds
+  wait for a snapshot should emit an empty-snapshot unseed marker on a
+  sequence gap so live and replay consumers hold the feed invalid until the
+  resubscribe snapshot arrives; see `docs/architecture/feed-validity.md`.
+- Add the venue's lowest-tier (VIP 0) default maker/taker fees with source and
+  date (or an explicit `None`) in `crates/venues/src/fees.rs`.
 - Publish the frames of one socket read as one envelope per market, as
   replay merges their rows into one packet: add each event to the market's
   `LiveBatcher`, hold its archive row with `BackgroundAvroWriter::hold_with`,
@@ -106,6 +119,15 @@
   directory's `legacy-market.json` sidecar, which exists only for segments
   recorded before their venue wrote definitions. Spool ingestion leaves
   unmapped events queued.
+- Wire the recorder into deployment and UI lists:
+  `src/monte/deployment/recorded_instruments.py`,
+  `src/monte/deployment/services.py`, `src/monte/deployment/cpu_isolation.py`,
+  and `supportedExchanges` in `data-dashboard/index.html`.
+- Validate against a live recording before opening a PR: commit a short live
+  fixture under `tests/fixtures/market_data/<venue>/`, confirm deterministic
+  `feed_replay` and book/trade invariants (no crossed or locked books,
+  monotonic depth spreads, trade notional/size reconciliation), and add a
+  `tests/test_<venue>_signal_sampling.py` fixture test.
 - Run the recorder as a service that sets `MARKET_DATA_SEGMENT_SPOOL`, for
   example one generated from the production services config (currently under
   `recorders`, as `monte-recorder-<name>.service`). Then confirm
