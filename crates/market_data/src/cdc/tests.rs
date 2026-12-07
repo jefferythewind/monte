@@ -122,7 +122,9 @@ fn parses_book_snapshot_delta_trades_heartbeat_and_errors() {
     // Book snapshot
     let snap = r#"{"id":-1,"method":"subscribe","code":0,"result":{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book","depth":50,"data":[{"asks":[["47562.9","0.2727","2"]],"bids":[["47555.3","0.0001","1"]],"t":1796661110523,"tt":1796661110518,"u":401942755191904,"cs":1608688936}]}}"#;
     match parse_message(snap).expect("parse snap") {
-        ParsedMessage::BookSnapshot(s) => {
+        ParsedMessage::BookSnapshots(snaps) => {
+            assert_eq!(snaps.len(), 1);
+            let s = &snaps[0];
             assert_eq!(s.instrument_name, "BTCUSD-PERP");
             assert_eq!(s.update_id, 401942755191904);
             assert_eq!(s.timestamp_ns, 1_796_661_110_518_000_000);
@@ -130,13 +132,15 @@ fn parses_book_snapshot_delta_trades_heartbeat_and_errors() {
             assert_eq!(s.bids, vec![Level { price: 47555.3, size: 0.0001 }]);
             assert_eq!(s.asks, vec![Level { price: 47562.9, size: 0.2727 }]);
         }
-        other => panic!("expected BookSnapshot, got {other:?}"),
+        other => panic!("expected BookSnapshots, got {other:?}"),
     }
 
-    // Book delta
-    let delta = r#"{"id":-1,"method":"subscribe","code":0,"result":{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book.update","depth":50,"data":[{"update":{"asks":[["47562.9","0","0"]],"bids":[["47555.3","0.5000","2"]]},"t":1796661110533,"tt":1796661110527,"u":401942755302592,"pu":401942755191904,"cs":355880647}]}}"#;
+    // Book delta (including multi-entry batch in `data`)
+    let delta = r#"{"id":-1,"method":"subscribe","code":0,"result":{"instrument_name":"BTCUSD-PERP","subscription":"book.BTCUSD-PERP.50","channel":"book.update","depth":50,"data":[{"update":{"asks":[["47562.9","0","0"]],"bids":[["47555.3","0.5000","2"]]},"t":1796661110533,"tt":1796661110527,"u":401942755302592,"pu":401942755191904,"cs":355880647},{"update":{"bids":[["47555.4","1.0000","1"]]},"t":1796661110543,"tt":1796661110537,"u":401942755302593,"pu":401942755302592,"cs":355880648}]}}"#;
     match parse_message(delta).expect("parse delta") {
-        ParsedMessage::BookDelta(d) => {
+        ParsedMessage::BookDeltas(deltas) => {
+            assert_eq!(deltas.len(), 2);
+            let d = &deltas[0];
             assert_eq!(d.instrument_name, "BTCUSD-PERP");
             assert_eq!(d.prev_update_id, 401942755191904);
             assert_eq!(d.update_id, 401942755302592);
@@ -144,8 +148,11 @@ fn parses_book_snapshot_delta_trades_heartbeat_and_errors() {
             assert_eq!(d.event_timestamp_ns, Some(1_796_661_110_533_000_000));
             assert_eq!(d.bids, vec![Level { price: 47555.3, size: 0.5 }]);
             assert_eq!(d.asks, vec![Level { price: 47562.9, size: 0.0 }]);
+            assert_eq!(deltas[1].prev_update_id, 401942755302592);
+            assert_eq!(deltas[1].update_id, 401942755302593);
+            assert_eq!(deltas[1].bids, vec![Level { price: 47555.4, size: 1.0 }]);
         }
-        other => panic!("expected BookDelta, got {other:?}"),
+        other => panic!("expected BookDeltas, got {other:?}"),
     }
 }
 
@@ -285,7 +292,9 @@ async fn records_from_fake_websocket_and_replays_from_segment_header() {
             .await
             .expect("send trade");
 
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Hold the socket open until the client closes at run_seconds so CI
+        // scheduling jitter cannot race a fixed server sleep.
+        while ws.next().await.is_some() {}
     });
 
     let config = Config {
@@ -294,7 +303,7 @@ async fn records_from_fake_websocket_and_replays_from_segment_header() {
         book_depth: 50,
         book_update_frequency_ms: 10,
         subscribe_delay: Duration::ZERO,
-        run_seconds: Some(Duration::from_millis(250)),
+        run_seconds: Some(Duration::from_millis(400)),
         segment_duration: Some(Duration::from_secs(900)),
         initial_lookback: Duration::from_secs(5),
         avro_codec: AvroCodecChoice::Zstandard { level: 0 },

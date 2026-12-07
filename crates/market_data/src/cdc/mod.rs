@@ -422,10 +422,18 @@ impl App {
                 Ok(())
             }
             ParsedMessage::Error(err) => bail!("CDC websocket error: {err}"),
-            ParsedMessage::BookSnapshot(snap) => {
-                self.handle_book_snapshot(snap, received_timestamp_ns)
+            ParsedMessage::BookSnapshots(snaps) => {
+                for snap in snaps {
+                    self.handle_book_snapshot(snap, received_timestamp_ns)?;
+                }
+                Ok(())
             }
-            ParsedMessage::BookDelta(delta) => self.handle_book_delta(delta, received_timestamp_ns),
+            ParsedMessage::BookDeltas(deltas) => {
+                for delta in deltas {
+                    self.handle_book_delta(delta, received_timestamp_ns)?;
+                }
+                Ok(())
+            }
             ParsedMessage::Trades(trades) => self.handle_trades(trades, received_timestamp_ns),
         }
     }

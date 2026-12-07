@@ -23,10 +23,10 @@ pub(crate) enum ParsedMessage {
     Heartbeat(i64),
     /// Venue reported a non-zero error code.
     Error(String),
-    /// Full book snapshot (`channel == "book"`).
-    BookSnapshot(BookSnapshotMsg),
-    /// Incremental book delta (`channel == "book.update"`).
-    BookDelta(BookDeltaMsg),
+    /// Full book snapshot(s) (`channel == "book"`).
+    BookSnapshots(Vec<BookSnapshotMsg>),
+    /// Incremental book delta(s) (`channel == "book.update"`).
+    BookDeltas(Vec<BookDeltaMsg>),
     /// One or more live public trades (`channel == "trade"`, `id == -1`).
     Trades(Vec<ParsedTrade>),
 }
@@ -280,44 +280,52 @@ pub(crate) fn parse_message(text: &str) -> Result<ParsedMessage> {
         "book" => {
             let entries: Vec<WsBookSnapshotData<'_>> = serde_json::from_str(data_raw.get())
                 .context("failed to parse CDC book snapshot data")?;
-            let Some(entry) = entries.into_iter().next() else {
+            if entries.is_empty() {
                 return Ok(ParsedMessage::Control);
-            };
-            let (timestamp_ns, event_timestamp_ns) = book_timestamps(entry.tt, entry.t)?;
-            let bids = parse_levels(&entry.bids, "book.bids")?;
-            let asks = parse_levels(&entry.asks, "book.asks")?;
-            Ok(ParsedMessage::BookSnapshot(BookSnapshotMsg {
-                instrument_name,
-                update_id: entry.u,
-                timestamp_ns,
-                event_timestamp_ns,
-                bids,
-                asks,
-            }))
+            }
+            let mut snapshots = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let (timestamp_ns, event_timestamp_ns) = book_timestamps(entry.tt, entry.t)?;
+                let bids = parse_levels(&entry.bids, "book.bids")?;
+                let asks = parse_levels(&entry.asks, "book.asks")?;
+                snapshots.push(BookSnapshotMsg {
+                    instrument_name: instrument_name.clone(),
+                    update_id: entry.u,
+                    timestamp_ns,
+                    event_timestamp_ns,
+                    bids,
+                    asks,
+                });
+            }
+            Ok(ParsedMessage::BookSnapshots(snapshots))
         }
         "book.update" => {
             let entries: Vec<WsBookDeltaData<'_>> = serde_json::from_str(data_raw.get())
                 .context("failed to parse CDC book.update data")?;
-            let Some(entry) = entries.into_iter().next() else {
+            if entries.is_empty() {
                 return Ok(ParsedMessage::Control);
-            };
-            let (timestamp_ns, event_timestamp_ns) = book_timestamps(entry.tt, entry.t)?;
-            let (bids, asks) = match entry.update {
-                Some(sides) => (
-                    parse_levels(&sides.bids, "book.update.bids")?,
-                    parse_levels(&sides.asks, "book.update.asks")?,
-                ),
-                None => (Vec::new(), Vec::new()),
-            };
-            Ok(ParsedMessage::BookDelta(BookDeltaMsg {
-                instrument_name,
-                prev_update_id: entry.pu,
-                update_id: entry.u,
-                timestamp_ns,
-                event_timestamp_ns,
-                bids,
-                asks,
-            }))
+            }
+            let mut deltas = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let (timestamp_ns, event_timestamp_ns) = book_timestamps(entry.tt, entry.t)?;
+                let (bids, asks) = match entry.update {
+                    Some(sides) => (
+                        parse_levels(&sides.bids, "book.update.bids")?,
+                        parse_levels(&sides.asks, "book.update.asks")?,
+                    ),
+                    None => (Vec::new(), Vec::new()),
+                };
+                deltas.push(BookDeltaMsg {
+                    instrument_name: instrument_name.clone(),
+                    prev_update_id: entry.pu,
+                    update_id: entry.u,
+                    timestamp_ns,
+                    event_timestamp_ns,
+                    bids,
+                    asks,
+                });
+            }
+            Ok(ParsedMessage::BookDeltas(deltas))
         }
         "trade" => {
             // Subscribing to `trade.<instrument>` immediately replies with the
