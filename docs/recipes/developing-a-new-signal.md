@@ -16,7 +16,7 @@ real multi-venue recordings.
 - [2. Design Around the Packet Lifecycle](#2-design-around-the-packet-lifecycle)
 - [3. Isolate Passive Flow Across Every Venue Archetype](#3-isolate-passive-flow-across-every-venue-archetype)
 - [4. Build a Minimal v1 and Compose It in Python](#4-build-a-minimal-v1-and-compose-it-in-python)
-- [5. Iterate on Real Data — Not Synthetic Fixtures](#5-iterate-on-real-data--not-synthetic-fixtures)
+- [5. Iterate on Real Data, Not Synthetic Fixtures](#5-iterate-on-real-data-not-synthetic-fixtures)
 - [6. Pin Behavior With Unit Tests and a Sampling Fixture](#6-pin-behavior-with-unit-tests-and-a-sampling-fixture)
 - [Checklist for Your Next Signal](#checklist-for-your-next-signal)
 
@@ -213,12 +213,15 @@ for the next interval.
 
 ---
 
-## 5. Iterate on Real Data — Not Synthetic Fixtures
+## 5. Iterate on Real Data, Not Synthetic Fixtures
 
 With v1 compiling in release mode (`ALGO_MM_CARGO_PROFILE=release`), we ran
-the research loop on real multi-venue MON recordings from `2026-12-05` on a
-research host, using strict chronological train/test splits (first half train,
-second half out-of-sample test).
+the research loop on 48 hours of real multi-venue MON recordings
+(`2026-12-05` and `2026-12-06`, `n = 169,168` aligned 1-second rows) on a
+research host, following
+[Signal Research Best Practices](../core-workflow/signal-research-best-practices.md):
+strictly training on Day 1 (`2026-12-05`, `83,376` rows) and evaluating out
+of sample on Day 2 (`2026-12-06`, `85,792` rows).
 
 Four concrete lessons emerged directly from inspecting the regression outputs
 and diagnostics:
@@ -237,17 +240,17 @@ bands cleanly, and needs no ad-hoc clipping.
 
 ### Lesson 2: Verify the contemporaneous phenomenon first
 
-On 8 hours of real `2026-12-05` recordings (`06:00–14:00 UTC`, `N = 2,879`
-non-overlapping 10-second windows), `PassiveOFIImpulse` reproduced and
-exceeded the motivating contemporaneous R² across every venue:
+Over 48 hours (`2026-12-05` and `2026-12-06`, `N = 17,218` non-overlapping
+10-second windows per venue), `PassiveOFIImpulse` reproduced and exceeded the
+motivating contemporaneous R² across every CEX venue:
 
-| Venue | Trade Flow R² | `PassiveOFI(band=15, notional)` | `PassiveOFI(band=15, normalized)` | `PassiveOFI(band=0, normalized)` |
-| --- | ---: | ---: | ---: | ---: |
-| `BINANCE.MONUSDTP` | 25.3% | **62.7%** | 55.6% | 49.8% |
-| `BYBIT.MONUSDTP` | 9.4% | **58.1%** | 39.2% | 48.0% |
-| `BYBIT.MONUSDT` | 5.5% | **51.0%** | 45.9% | 46.3% |
-| `COINBASE.MONUSD` | 1.5% | 18.0% | **33.2%** | 18.0% |
-| `OKX.MONUSDT` | 3.0% | 50.3% | **57.8%** | 33.4% |
+| Venue | Trade Flow R² | `PassiveOFI(band=15, notional)` | `PassiveOFI(band=15, normalized)` | `PassiveOFI(band=0, normalized)` | `Trade + b15_norm` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `BINANCE.MONUSDTP` | 16.5% | **54.6%** | 44.9% | 44.1% | 51.0% |
+| `BYBIT.MONUSDTP` | 11.8% | **52.7%** | 29.1% | 39.3% | 42.8% |
+| `BYBIT.MONUSDT` | 6.8% | **42.3%** | 37.5% | 38.1% | 41.6% |
+| `COINBASE.MONUSD` | 3.4% | 12.4% | **19.2%** | 12.0% | **23.6%** |
+| `OKX.MONUSDT` | 2.8% | 41.8% | **51.6%** | 30.1% | **52.9%** |
 
 ### Lesson 3: Choose the right regression target
 
@@ -270,26 +273,29 @@ fleeing adverse selection) carry a consistent positive forward beta, whereas
 passive adds partially mean-revert. Summing them into `component="net"` lets
 opposite-sign effects cancel out.
 
-On 2 hours of real 250ms-sampled multi-venue data (`2026-12-05 10:00–12:00
-UTC`, `n = 28,655`, 1h train / 1h OOS test), using `BINANCE.MONUSDTP`,
-`BYBIT.MONUSDTP`, and `OKX.MONUSDT` as leaders (`500ms` / `2s` / `5s` EMAs):
+On the full 48-hour aligned dataset (`n = 169,168`, Day 1 train `83,376` →
+Day 2 OOS `85,792`), using `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and
+`OKX.MONUSDT` as leaders (`1s` / `2s` / `5s` EMAs):
 
-| Target (Horizon) | `lead_trades` ONLY (OOS) | `lead_b15_ofi` ONLY (OOS) | `lead_add+can` ONLY (OOS) | `own_imb + lead_mids` (OOS) | `+ lead_trades` (OOS) | `+ lead_b15_ofi` (OOS) |
+| Target (Horizon) | `lead_trades` ONLY (OOS) | `lead_bbo_ofi` ONLY (OOS) | `lead_add+can` ONLY (OOS) | `own_imb + lead_mids` (OOS) | `+ lead_trades` (OOS) | `+ lead_ofi` best (OOS) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `KURU2.MONUSDC` (1s) | 2.16% | 5.61% | **9.25%** | 76.21% | 76.81% (+0.60%) | **77.67% (+1.46%)** |
-| `KURU2.MONUSDC` (2s) | 1.80% | 5.53% | **8.94%** | 64.99% | 65.24% (+0.25%) | **66.00% (+1.01%)** |
-| `KURU2.MONUSDC` (5s) | 1.93% | 4.74% | **6.84%** | 45.46% | 45.97% (+0.51%) | **46.26% (+0.80%)** |
-| `COINBASE.MONUSD` (1s) | 1.37% | 2.49% | **2.53%** | 5.86% | 7.84% (+1.98%) | **10.12% (+4.26%)** |
-| `COINBASE.MONUSD` (2s) | 1.16% | **2.27%** | 2.21% | 4.65% | 5.91% (+1.26%) | **7.88% (+3.23%)** |
-| `BYBIT.MONUSDTP` (1s) | 1.07% | 3.32% | **10.87%** | 57.49% | 57.96% (+0.47%) | **58.86% (+1.37%)** |
-| `BYBIT.MONUSDTP` (2s) | 0.82% | 3.86% | **8.75%** | 40.85% | 41.24% (+0.39%) | **42.45% (+1.60%)** |
-| `BINANCE.MONUSDTP` (1s) | 0.47% | 0.37% | **0.97%** (`bbo`: **1.38%**) | 39.58% | 40.25% (+0.67%) | **40.69% (+1.11%)** |
+| `COINBASE.MONUSD` (1s) | 0.85% | 1.64% | **1.76%** (`b15`: **1.98%**) | 2.50% | 3.91% (+1.41%) | **6.38% (+3.88%)** (`add+can`) |
+| `COINBASE.MONUSD` (2s) | 0.76% | 1.50% | **1.54%** (`b15`: **1.75%**) | -0.78% | 0.40% (+1.18%) | **2.99% (+3.77%)** (`add+can`) |
+| `BYBIT.MONUSDTP` (1s) | 0.08% | 1.92% | **8.99%** | 61.88% | 61.89% (+0.01%) | **63.31% (+1.43%)** (`bbo`) |
+| `BYBIT.MONUSDTP` (2s) | 0.09% | 1.86% | **7.04%** | 48.92% | 48.95% (+0.03%) | **50.34% (+1.42%)** (`bbo`) |
+| `BYBIT.MONUSDTP` (5s) | 0.04% | 1.54% | **4.29%** | 30.45% | 30.47% (+0.02%) | **31.80% (+1.35%)** (`bbo`) |
+| `BINANCE.MONUSDTP` (1s) | 0.24% | **0.79%** | 0.60% | 63.99% | 64.24% (+0.25%) | **65.10% (+1.11%)** (`bbo`) |
+| `BINANCE.MONUSDTP` (2s) | 0.20% | **0.75%** | 0.34% | 45.75% | 46.02% (+0.27%) | **47.08% (+1.33%)** (`bbo`) |
+| `BINANCE.MONUSDTP` (5s) | 0.13% | **0.61%** | 0.03% | 23.08% | 23.26% (+0.18%) | **24.35% (+1.27%)** (`bbo`) |
+| `KURU2.MONUSDC` (1s) | 0.31% | 0.45% | 0.20% (`b15`: **0.57%**) | 14.22% | 14.28% (+0.06%) | **14.42% (+0.20%)** (`b15`) |
+| `KURU2.MONUSDC` (2s) | 0.25% | 0.46% | 0.30% (`b15`: **0.57%**) | 4.75% | 4.73% (-0.02%) | **4.82% (+0.07%)** (`b15`) |
 
-Leader passive OFI delivered **2x–4x** the incremental OOS R² lift of leader
-aggressive trades on `KURU2.MONUSDC`, `COINBASE.MONUSD`, `BYBIT.MONUSDTP`, and
-`BINANCE.MONUSDTP`, and splitting `add` vs `cancel` boosted standalone OOS R²
-from `5.61%` to `9.25%` on `KURU2.MONUSDC` and from `3.32%` to `10.87%` on
-`BYBIT.MONUSDTP`.
+Across Day 1 → Day 2 out-of-sample evaluation, leader `PassiveOFIImpulse`
+delivered **2.7x–7x** the incremental OOS R² lift of leader aggressive trades
+on `COINBASE.MONUSD`, `BYBIT.MONUSDTP`, `BINANCE.MONUSDTP`, and
+`KURU2.MONUSDC`, and splitting `add` vs `cancel` boosted standalone Day 2 OOS
+R² on `BYBIT.MONUSDTP` from `1.92%` to `8.99%` (1s) and `1.86%` to `7.04%`
+(2s).
 
 ---
 

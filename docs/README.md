@@ -111,6 +111,7 @@ and process layout.
   [Sample Signals](core-workflow/signal-sampling.md),
   [Use Signal Viewer](core-workflow/signal-viewer.md)
 - Models and strategies:
+  [Signal Research Best Practices](core-workflow/signal-research-best-practices.md),
   [Fit a Model](core-workflow/fitting-a-model.md),
   [Build a Strategy and Simulate](core-workflow/build-a-strategy.md),
   [Conduct Post-Trade Analysis](core-workflow/post-trade-analysis.md)

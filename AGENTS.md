@@ -110,6 +110,11 @@
   release binaries: identical output, 5-7x faster.
 - Leave it unset (`dev`) for tests, locally and in CI: `dev` compiles faster
   and keeps overflow checks and `debug_assert!`s.
+- Follow `docs/core-workflow/signal-research-best-practices.md` when
+  researching or validating new Signals: evaluate on real recorded data (never
+  synthetic fixtures), use at least 100k rows across multiple days with strict
+  chronological train/test splits, separate contemporaneous from forward OOS
+  R², and verify incremental lift over realistic baselines.
 
 ## Performance Optimization Workflow
 
