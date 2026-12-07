@@ -6,8 +6,9 @@
 //! (`drive_live`) then runs on a simulated clock (`world.rs`), reading
 //! envelopes from a simulated feed (`feed.rs`) built from a simulated
 //! market (`market.rs`), and trading on one generic simulated venue
-//! (`venue.rs`). Nothing leaves the test thread: no threads, files,
-//! sockets, or environment variables.
+//! (`venue.rs`). Nothing leaves the run's thread: no threads, files,
+//! sockets, or environment variables. The clock is the thread's, so a
+//! sweep runs its seeds on several threads at once.
 //!
 //! The venue is the source of truth, and every run is checked against it:
 //! - the strategy's position is the account's, less fills still on their
@@ -22,6 +23,7 @@
 //! SEED=0x2a cargo test -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # Every seed in a range, end excluded, in one process; a failure is
 //! # printed as it happens, and the run fails at the end if any did.
+//! # Seeds run on one thread per core; `THREADS=2` runs at most two at once.
 //! # `--release` runs 6-8x faster, which pays for its build past a few seeds:
 //! SEEDS=1..1000 cargo test --release -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
@@ -72,33 +74,79 @@ fn run_plan(plan: &Plan, determinism: bool) {
     }
 }
 
-/// Every seed in `seeds`, `START..END`. A run that panics fails like any
-/// other, and the sweep goes on.
+/// Every seed in `seeds`, `START..END`, spread over `THREADS` threads (by
+/// default, one per core). A run that panics fails like any other, and the
+/// sweep goes on.
 fn sweep(seeds: &str, determinism: bool) {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     let (start, end) = seeds
         .split_once("..")
         .map(|(start, end)| (parse_seed(start), parse_seed(end)))
         .unwrap_or_else(|| panic!("SEEDS={seeds}: expected START..END"));
-    let mut failed = Vec::new();
-    for seed in start..end {
-        let plan = Plan::from_seed(seed);
-        let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&plan, determinism)))
-                .unwrap_or_else(|payload| {
-                    Err(format!("panicked: {}", panic_message(payload.as_ref())))
-                });
-        if let Err(problems) = result {
-            println!("SEED={seed:#x} failed: {problems}");
-            failed.push(format!("{seed:#x}"));
+    let count = end.saturating_sub(start);
+    let threads = sweep_threads()
+        .min(usize::try_from(count).unwrap_or(usize::MAX))
+        .max(1);
+    let next = AtomicU64::new(start);
+    let failed = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for thread in 0..threads {
+            std::thread::Builder::new()
+                .name(format!("sweep-{thread}"))
+                .spawn_scoped(scope, || {
+                    loop {
+                        let seed = next.fetch_add(1, Ordering::Relaxed);
+                        if seed >= end {
+                            break;
+                        }
+                        let plan = Plan::from_seed(seed);
+                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            check(&plan, determinism)
+                        }))
+                        .unwrap_or_else(|payload| {
+                            Err(format!("panicked: {}", panic_message(payload.as_ref())))
+                        });
+                        if let Err(problems) = result {
+                            println!("SEED={seed:#x} failed: {problems}");
+                            failed
+                                .lock()
+                                .expect("no sweep thread panics holding it")
+                                .push(seed);
+                        }
+                    }
+                })
+                .expect("a sweep thread starts");
         }
-    }
+    });
+    // Threads finish seeds in any order; report them in seed order.
+    let mut failed = failed
+        .into_inner()
+        .expect("no sweep thread panics holding it");
+    failed.sort_unstable();
     assert!(
         failed.is_empty(),
-        "{} of {} seeds failed: {}",
+        "{} of {count} seeds failed: {}",
         failed.len(),
-        end.saturating_sub(start),
-        failed.join(", ")
+        failed
+            .iter()
+            .map(|seed| format!("{seed:#x}"))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
+}
+
+/// `THREADS`, else one per core.
+fn sweep_threads() -> usize {
+    match env::var("THREADS") {
+        Ok(threads) => threads
+            .parse()
+            .ok()
+            .filter(|threads| *threads > 0)
+            .unwrap_or_else(|| panic!("THREADS={threads}: expected a positive number")),
+        Err(_) => std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+    }
 }
 
 fn load_plan(path: &Path) -> Plan {
