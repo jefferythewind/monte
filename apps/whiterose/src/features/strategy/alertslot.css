@@ -31,7 +31,7 @@
 @keyframes alert-slot-in { from { opacity: 0; translate: 0 3px; } }
 
 .alert-slot__pager { display: flex; align-items: center; flex: none; }
-.alert-slot__count { margin-right: 2px; color: var(--color-text-muted); font-family: var(--font-label); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.alert-slot__count { margin-right: 2px; color: var(--color-text-muted); font-family: var(--font-label); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
 
 @media (prefers-reduced-motion: reduce) {
   .alert-slot, .alert-slot__icon { transition: none; }

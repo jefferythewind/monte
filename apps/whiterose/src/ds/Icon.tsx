@@ -27,6 +27,7 @@ const PATHS = {
   arrowUp: "M12 19V5M6 11l6-6 6 6",
   arrowDown: "M12 5v14M18 13l-6 6-6-6",
   stop: "M7 7h10v10H7z",
+  target: "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16zM12 2v4M12 18v4M2 12h4M18 12h4M12 11.5v1",
   play: "M8 5l11 7-11 7z",
   shield: "M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z",
   bolt: "M13 3L5 14h6l-1 7 8-11h-6z",

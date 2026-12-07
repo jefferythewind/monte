@@ -38,6 +38,21 @@ export function Popover({ trigger, open, onClose, align = "end", children, label
   label: string;
 }) {
   const ref = useDismiss(open, onClose);
+  // The trigger says it opens a panel and whether it is open; on closing, focus
+  // that was inside the panel goes back to it instead of to the page.
+  useEffect(() => {
+    const trigger = ref.current?.querySelector<HTMLElement>("button, [role=button]");
+    if (!trigger) return;
+    trigger.setAttribute("aria-haspopup", "dialog");
+    trigger.setAttribute("aria-expanded", String(open));
+    if (!open) return;
+    return () => {
+      const active = document.activeElement;
+      const lost = active == null || active === document.body || !document.contains(active);
+      const wasInside = ref.current?.querySelector(".ds-popover")?.contains(active) ?? false;
+      if (lost || wasInside) trigger.focus({ preventScroll: true });
+    };
+  }, [open, ref]);
   return (
     <div className="ds-popover-anchor" ref={ref}>
       {trigger}

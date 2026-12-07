@@ -175,6 +175,8 @@
 }
 .ds-field input:focus { outline: 0; border-color: var(--color-accent); }
 .ds-field input:disabled { opacity: 0.55; }
+.ds-field--invalid input { border-color: var(--color-critical); }
+.ds-field__error { color: var(--color-critical); font-size: var(--text-xs); }
 
 /* ---- Notice ---- */
 .ds-notice {
@@ -200,3 +202,4 @@
 .ds-empty__title { color: var(--color-text); font-weight: var(--weight-semibold); font-size: var(--text-base); }
 .ds-empty__text { max-width: 44ch; font-size: var(--text-md); }
 .ds-empty__action { margin-top: var(--space-3); }
+.ds-search:focus-within { outline: 2px solid var(--color-focus); outline-offset: 1px; }

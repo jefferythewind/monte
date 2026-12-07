@@ -180,7 +180,10 @@ export function useReorder<T extends HTMLElement>({ count, onMove, label }: {
         refocus(start ?? index);
         return;
       }
-      const step = key === "ArrowLeft" || key === "ArrowUp" ? -1 : key === "ArrowRight" || key === "ArrowDown" ? 1 : 0;
+      // Left and Right move one place; Up and Down a whole row of the grid.
+      const firstTop = items()[0]?.getBoundingClientRect().top;
+      const perRow = Math.max(1, items().filter(el => Math.abs(el.getBoundingClientRect().top - (firstTop ?? 0)) < 2).length);
+      const step = key === "ArrowLeft" ? -1 : key === "ArrowRight" ? 1 : key === "ArrowUp" ? -perRow : key === "ArrowDown" ? perRow : 0;
       if (!step) return;
       event.preventDefault();
       const to = Math.min(count - 1, Math.max(0, index + step));

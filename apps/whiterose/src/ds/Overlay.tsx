@@ -26,6 +26,15 @@ export function Modal({ onClose, children, label, wide, className }: {
         event.preventDefault();
         event.stopPropagation();
         onClose();
+      } else if (event.key === "Tab" && panel.current) {
+        // Focus stays in the dialog: Tab from its last control goes to its first.
+        const focusable = [...panel.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex='-1'])")];
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const inside = panel.current.contains(document.activeElement);
+        if (event.shiftKey && (document.activeElement === first || !inside)) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && (document.activeElement === last || !inside)) { event.preventDefault(); first.focus(); }
       }
     };
     document.addEventListener("keydown", onKey, true);

@@ -97,7 +97,7 @@
   animation: rail-peek-in var(--duration-fast) var(--ease-out);
 }
 @keyframes rail-peek-in { from { opacity: 0; translate: 4px 0; } }
-.rail-peek__title { font-family: var(--font-label); font-size: 10.5px; letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--color-text-subtle); margin-bottom: var(--space-1); }
+.rail-peek__title { font-family: var(--font-label); font-size: var(--text-2xs); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--color-text-subtle); margin-bottom: var(--space-1); }
 .rail-peek__body { display: flex; flex-direction: column; gap: var(--space-2); animation: rail-peek-swap var(--duration-fast) var(--ease-out); }
 @keyframes rail-peek-swap { from { opacity: 0; } }
 .rail-peek__value { font-size: var(--text-base); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
@@ -114,7 +114,7 @@
   background: var(--color-surface-active); color: var(--color-text);
   font-size: var(--text-2xs); font-weight: var(--weight-semibold); line-height: 16px; text-align: center;
 }
-.rail-strip__badge--critical { background: var(--color-critical); color: #fff; }
+.rail-strip__badge--critical { background: var(--color-critical-fill); color: #fff; }
 .rail-strip__badge--warning { background: var(--color-warning); color: var(--gray-950); }
 .rail-strip__dot { position: absolute; top: 7px; right: 7px; display: flex; }
 .rail__stop { display: flex; flex-direction: column; align-items: stretch; margin-top: var(--space-3); }

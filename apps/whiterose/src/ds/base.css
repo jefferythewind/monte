@@ -56,7 +56,7 @@ svg { display: block; }
 /* Small uppercase labels share one voice: mono, tight, quiet. */
 .ds-section-label, .ds-table th, .ladder__head, .ds-menu__label, .ds-command__group, .sidebar__section, .stats-strip dt, .ds-tag--caps {
   font-family: var(--font-label);
-  font-size: 10.5px;
+  font-size: var(--text-2xs);
   letter-spacing: var(--tracking-caps);
 }
 

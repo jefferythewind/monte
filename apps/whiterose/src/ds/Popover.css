@@ -38,6 +38,8 @@
   text-align: left;
 }
 .ds-menu__item:hover, .ds-menu__item:focus-visible { background: var(--color-surface-active); outline: 0; }
+/* The background alone barely changes: a ring says which item has focus. */
+.ds-menu__item:focus-visible { box-shadow: inset 0 0 0 2px var(--color-focus); }
 .ds-menu__item[aria-checked="true"] { color: var(--color-text); }
 .ds-menu__item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ds-menu__item-hint { color: var(--color-text-muted); font-size: var(--text-sm); }
