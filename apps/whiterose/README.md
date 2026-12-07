@@ -38,8 +38,11 @@ anything need my attention right now?
   only reads others, the books can put the traded one first, wide and with
   every column, and the references lean beside it; or show them all evenly.
 - Under the books: status and run time, six key figures with trend lines,
-  and sections for Performance (PnL against its high
-  water mark, with drawdown shaded, and cumulative markouts), Orders (open
+  and sections for Performance (PnL green above zero and red below, against
+  its high water mark, with the drawdown on the same clock underneath;
+  cumulative markouts and markout by horizon in one ramp of a colour, from
+  the fill to the longest horizon, so pointing at a horizon in either
+  brings it forward in both), Orders (open
   orders, the fills this console saw, partial ones included, actors, funds),
   Log and Controls. The log keeps milliseconds, colours order actions by
   side, links transactions to the explorer, and its Problems filter shows
@@ -74,12 +77,14 @@ anything need my attention right now?
   goes back to automatic. A spread too wide to show tick by tick folds into
   one row. Prices deeper than the book the backend sends show `·`, not
   empty. Sizes far above the typical one on screen are marked. The chart
-  beside it uses the grid's rows as its price axis: best bid and ask, fair
-  value per strategy, each of our orders as a line for as long as it
-  rested at a price (with a bar where it was canceled or moved), and our
-  fills as arrows, hollow when only part of the order filled. The history
-  is kept in the browser for 30 minutes from the stream; nothing more is
-  asked of the backend.
+  beside it uses the grid's rows as its price axis: the spread as a band
+  between best bid and ask, fair value per strategy, each of our orders as
+  a line for as long as it rested at a price (with a dot while it still
+  rests, a bar where it was canceled or moved), and our fills as arrows,
+  hollow when only part of the order filled. Time ticks fall on round UTC
+  times. The history is kept in the browser for 30 minutes from the
+  stream, so time before the page opened is hatched; nothing more is asked
+  of the backend.
 - **Top bar** with pages, a strategy switcher, fleet health counts that
   stay in view on every page, connection and control state.
 - **Side panel** on a strategy page, full height, resizable by its left
@@ -212,6 +217,7 @@ when the console is built or served.
 | `src/features/` | One folder per screen area: overview, strategy, books, markets, assets |
 | `src/lib/market.ts` | Instrument names split into venue, base, quote and kind (pure, tested) |
 | `src/lib/marketHistory.ts` | Touch, fair values, order lifetimes and fills per market, 30 minutes (pure, tested) |
+| `src/lib/timeTicks.ts` | Time axis ticks on round UTC clock times (pure, tested) |
 | `src/lib/priceGrid.ts` | A book on a fixed price grid: rows, zoom, recentring, price to height (pure, tested) |
 | `src/app/design.ts` | Layout and motion options the debug panel switches live |
 | `src/app/` | Shell, routes and URL state, keyboard, command menu, confirmed controls, tab title and notifications |
