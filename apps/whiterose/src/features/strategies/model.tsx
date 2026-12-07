@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Meter, Sparkline } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { netMarkouts, telemetry, SEVERITY_RANK, DRAWDOWN_WARN_SHARE } from "../../lib/health.ts";
-import { dataNow, severityOf, state, totalPosition, tradedInstruments, type StrategyView, type TableView } from "../../lib/store.ts";
+import { dataNow, midOffsets, severityOf, state, totalPosition, tradedInstruments, ui, type StrategyView, type TableView } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { parseMarket, quoteOf } from "../../lib/market.ts";
 
@@ -26,8 +26,10 @@ function drawdownShare(s: Strategy): number | null {
   return Math.max(0, drawdown) / shutdown;
 }
 
+/** For sorting: the offset furthest from the mid among the strategy's actors. */
 function midOffsetBps(s: Strategy): number | null {
-  return state.midOffset.get(s.strategy_id)?.value ?? null;
+  const values = midOffsets(s.strategy_id).map(group => group.value);
+  return values.length ? values.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a)) : null;
 }
 
 const numeric = (
@@ -105,7 +107,26 @@ export const COLUMNS: Record<string, MetricColumn> = {
   fills: numeric("Fills", s => f.finite(s.fills), count),
   volume: numeric("Volume", s => f.finite(s.fill_volume_quote), (v, s) => f.money(v, quoteOf(tradedInstruments(s))), "Quote amount filled this run"),
   fairValue: numeric("Fair value", s => f.finite(s.fair_value), (v, s) => (s.pnl_mark_valid === false ? <span className="warning-text">invalid</span> : f.price(v))),
-  midOffset: numeric("Δ mid", midOffsetBps, v => `${f.signed(v, 2)} bps`, "Fair value against the book midpoint, averaged over about 10 s (positive: above the mid)"),
+  midOffset: {
+    label: "Δ mid",
+    title: "Each actor's fair value against its book's midpoint, in bps, averaged over about 10 s (positive: above the mid). Sorts by the one furthest from the mid.",
+    align: "right",
+    value: midOffsetBps,
+    render: s => {
+      const groups = midOffsets(s.strategy_id);
+      if (!groups.length) return <span className="subtle">—</span>;
+      return (
+        <span className="mid-offsets">
+          {groups.map(group => (
+            <span key={`${group.instrument}|${group.value}`} data-tip={`${group.instrument}: ${group.actors.join(", ")}`}>
+              {f.signed(group.value, 2)}
+            </span>
+          ))}
+          {groups.length === 1 ? <span className="subtle"> bps</span> : null}
+        </span>
+      );
+    },
+  },
   hwm: numeric("High water", s => f.finite(s.high_water_mark), v => f.fixed(v, 2)),
   reduce: numeric("Reduce at", s => f.finite(s.drawdown_reduce), v => f.limit(v, 0)),
   shutdown: numeric("Shutdown at", s => f.finite(s.drawdown_shutdown), v => f.limit(v, 0)),
@@ -167,13 +188,18 @@ export function inView(s: Strategy, view: StrategyView): boolean {
   return view === "online" || s.mode !== "Stopped";
 }
 
+/** Whether a strategy trades one of the markets the table is narrowed to (any, with no filter). */
+export function onChosenMarkets(s: Strategy, chosen: Set<string> | null = ui.instrumentFilter): boolean {
+  return chosen == null || tradedInstruments(s).some(instrument => chosen.has(instrument));
+}
+
 /**
  * Strategies in table order: optionally only those of one severity, and only
- * those in one view (every one by default).
+ * those in one view (every one by default) on the markets chosen.
  */
 export function sortedStrategies(filter: string | null, view: StrategyView = "all"): Strategy[] {
   const { key, dir } = state.prefs.sort;
-  let list = Array.from(state.strategies.values()).filter(s => inView(s, view));
+  let list = Array.from(state.strategies.values()).filter(s => inView(s, view) && onChosenMarkets(s));
   if (filter) list = list.filter(s => severityOf(s.strategy_id) === filter);
   return list.sort((a, b) => {
     const va = sortValue(a, key);

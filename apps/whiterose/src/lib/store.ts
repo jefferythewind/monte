@@ -152,6 +152,9 @@ export interface Sample {
 
 export interface MidSample { t: number; mid: number; fv: number | null }
 
+/** One actor's fair value against its book's midpoint, averaged. */
+export interface MidOffset { actor: string; instrument: string; value: number; t: number }
+
 export type ConnectionState = "connecting" | "live" | "degraded" | "down";
 
 /** One control this console sent, and what came of it. */
@@ -215,8 +218,8 @@ export const state = {
   /** Alerts the operator has acknowledged, by `ackId`. */
   acks: loadAcks(),
   pending: new Map<string, Pending>(),
-  /** Fair value against the book midpoint, in bps, averaged per strategy. */
-  midOffset: new Map<string, { value: number; t: number }>(),
+  /** Fair value against the book midpoint, in bps, averaged per actor, by strategy. */
+  midOffset: new Map<string, Map<string, MidOffset>>(),
   /** The last mode change each strategy logged, with its cause. */
   modeChanges: new Map<string, ModeChange>(),
   /** Session id per strategy, to notice restarts. */
@@ -424,26 +427,53 @@ function recordMarkets() {
 }
 
 /**
- * Fair value against the midpoint, averaged with a 10 s half-life so a
- * jittery book does not make it unreadable. Missing data or a strategy that
- * went quiet starts the average again.
+ * Each actor's fair value against its book's midpoint, averaged with a 10 s
+ * half-life so a jittery book does not make it unreadable. Missing data, a
+ * strategy gone quiet or a restart starts an actor's average again.
  */
 function updateMidOffsets() {
   const t = now();
   for (const strategy of state.strategies.values()) {
     const id = strategy.strategy_id;
-    const actor = (strategy.actors ?? []).find(a => a.fair_value_is_valid && a.instrument);
-    const book = actor?.instrument ? state.books.get(actor.instrument) : undefined;
-    const mid = Number(book?.mid);
-    const fv = Number(actor?.fair_value_number ?? actor?.fair_value);
-    if (!book || book.valid === false || !(mid > 0) || !Number.isFinite(fv) || telemetry(strategy, t).state !== "online") {
-      state.midOffset.delete(id);
-      continue;
-    }
-    const raw = ((fv - mid) / mid) * 1e4;
     const previous = state.midOffset.get(id);
-    state.midOffset.set(id, { value: emaStep(previous?.value ?? null, raw, previous ? t - previous.t : 0, MID_OFFSET_HALF_LIFE_MS), t });
+    const next = new Map<string, MidOffset>();
+    if (telemetry(strategy, t).state === "online") {
+      for (const actor of strategy.actors ?? []) {
+        if (!actor.instrument || !actor.fair_value_is_valid) continue;
+        const book = state.books.get(actor.instrument);
+        const mid = Number(book?.mid);
+        const fv = Number(actor.fair_value_number ?? actor.fair_value);
+        if (!book || book.valid === false || !(mid > 0) || !Number.isFinite(fv)) continue;
+        const raw = ((fv - mid) / mid) * 1e4;
+        const key = JSON.stringify([strategy.session_id ?? "", actor.actor_id, actor.instrument, actor.valuation ?? ""]);
+        const before = previous?.get(key);
+        next.set(key, {
+          actor: actor.actor_id,
+          instrument: actor.instrument,
+          value: emaStep(before?.value ?? null, raw, before ? t - before.t : 0, MID_OFFSET_HALF_LIFE_MS),
+          t,
+        });
+      }
+    }
+    if (next.size) state.midOffset.set(id, next);
+    else state.midOffset.delete(id);
   }
+}
+
+/**
+ * A strategy's averaged offsets, one per market and value shown (rounded to
+ * 0.01 bps), with the actors holding each.
+ */
+export function midOffsets(strategyId: string): { instrument: string; value: number; actors: string[] }[] {
+  const groups = new Map<string, { instrument: string; value: number; actors: string[] }>();
+  for (const offset of state.midOffset.get(strategyId)?.values() ?? []) {
+    const value = Math.round(offset.value * 100) / 100;
+    const key = `${offset.instrument}|${value}`;
+    const group = groups.get(key) ?? { instrument: offset.instrument, value, actors: [] };
+    group.actors.push(offset.actor);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values()).sort((a, b) => a.instrument.localeCompare(b.instrument) || a.value - b.value);
 }
 
 /** A new session id means the strategy process restarted; the first one seen is not news. */
@@ -988,11 +1018,18 @@ export function fairValuesFor(instrument: string, strategyId?: string) {
 /** Choices that last for the session only. */
 export const ui = {
   healthFilter: null as Severity | null,
+  /** Markets the strategies table is narrowed to; null for every one. */
+  instrumentFilter: null as Set<string> | null,
   /** The strategy a market card shows orders and fair value for, when it is not every one. */
   cardStrategy: new Map<string, string>(),
   /** A zoom step chosen by hand for a market's grid, overriding the automatic one. */
   zoom: new Map<string, number>(),
 };
+
+export function setInstrumentFilter(filter: Set<string> | null) {
+  ui.instrumentFilter = filter;
+  invalidate("prefs");
+}
 
 export function setCardStrategy(instrument: string, strategyId: string | null) {
   if (strategyId) ui.cardStrategy.set(instrument, strategyId);

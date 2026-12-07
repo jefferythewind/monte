@@ -4,7 +4,7 @@
 
 import { useEffect, useRef } from "react";
 import {
-  LEVELS, MARKET_VIEWS, MARKET_WINDOWS, setHealthFilter, setPref, state, ui, useTopics, STRATEGY_VIEWS,
+  LEVELS, MARKET_VIEWS, MARKET_WINDOWS, setHealthFilter, setInstrumentFilter, setPref, state, ui, useTopics, STRATEGY_VIEWS,
   type StrategyTab, type StrategyView, type TableView,
 } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
@@ -29,6 +29,12 @@ function applyFromUrl(hash: string) {
     if (params.has("health")) {
       const health = pick(params.get("health"), SEVERITIES);
       if (health !== ui.healthFilter) setHealthFilter(health);
+    }
+    if (params.has("market")) {
+      // An empty value is an empty choice (nothing shown), not every market.
+      const markets = new Set((params.get("market") ?? "").split(",").map(item => item.trim()).filter(Boolean));
+      const current = ui.instrumentFilter;
+      if (!current || current.size !== markets.size || [...markets].some(m => !current.has(m))) setInstrumentFilter(markets);
     }
   } else if (route.page === "strategy") {
     const tab = pick(params.get("tab"), TABS);
@@ -66,6 +72,7 @@ function currentParams(hash: string): URLSearchParams {
     if (state.prefs.tableView !== "overview") params.set("columns", state.prefs.tableView);
     if (state.prefs.strategyView !== "online") params.set("show", state.prefs.strategyView);
     if (ui.healthFilter) params.set("health", ui.healthFilter);
+    if (ui.instrumentFilter) params.set("market", [...ui.instrumentFilter].sort().join(","));
   } else if (route.page === "strategy") {
     params.set("tab", state.prefs.strategyTab);
   } else if (route.page === "markets") {

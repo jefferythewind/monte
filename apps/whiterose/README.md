@@ -23,7 +23,9 @@ anything need my attention right now?
   ones, from where they can be undone. A strategy stopped on purpose or
   retired is the usual case.
 - **Strategies table** with four column views (Overview, Risk, Execution,
-  Markouts), sortable, with a five-minute PnL trend per row. With controls
+  Markouts), sortable, with a five-minute PnL trend per row, narrowed by
+  market if wanted (search, `Only`, counts per market). Δ mid is each
+  actor's fair value against its book's mid, one figure per value. With controls
   on, each row's mode can be changed from the table, behind the same
   confirmation as on the strategy page. Fleet totals leave out strategies
   that stopped reporting (the backend keeps them listed); their alert still
@@ -91,7 +93,7 @@ anything need my attention right now?
   strategy reads balances every 30 s; one that failed or is older than 90 s
   shows as unavailable, not as a number that may no longer hold.
 - **Links keep the view.** The URL carries the columns, the view and the
-  health filter of the overview (`#/overview?columns=risk&show=all&health=critical`),
+  health and market filters of the overview (`#/overview?columns=risk&show=all&health=critical&market=OKX.BTCUSDTP`),
   the section of a strategy page (`#/strategy/<id>?tab=log`), and the
   markets, view, chart window, orders, levels and open charts of the
   Markets page (`#/markets?markets=KURU2.MONUSDC,OKX.BTCUSDTP&view=both&window=15m&levels=12`).

@@ -73,3 +73,26 @@ tr:hover .mode-cell__select, tr[aria-selected="true"] .mode-cell__select, .mode-
 .ladder-button { opacity: 0; }
 tr:hover .ladder-button, tr[aria-selected="true"] .ladder-button, .ladder-button:focus-visible, .ladder-button.is-open { opacity: 1; color: var(--color-accent); }
 @media (hover: none) { .ladder-button { opacity: 1; } }
+
+/* Market filter */
+.instrument-filter__trigger { display: inline-flex; align-items: center; gap: 2px; }
+.instrument-filter { width: min(320px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: var(--space-2); }
+.instrument-filter__bulk { display: flex; justify-content: flex-end; gap: var(--space-2); }
+.instrument-filter__bulk button, .instrument-filter__option > button {
+  height: 24px; padding: 0 var(--space-2);
+  border: 0; border-radius: var(--radius-xs);
+  background: transparent; color: var(--color-text-muted);
+  font: inherit; font-size: var(--text-sm); cursor: pointer;
+}
+.instrument-filter__bulk button:hover, .instrument-filter__option > button:hover { background: var(--color-surface-active); color: var(--color-text); }
+.instrument-filter__list { max-height: 320px; overflow: auto; }
+.instrument-filter__option { display: flex; align-items: center; gap: var(--space-2); padding: 2px 0; }
+.instrument-filter__option label { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; }
+.instrument-filter__option input { accent-color: var(--color-accent); }
+.instrument-filter__option > button { opacity: 0; }
+.instrument-filter__option:hover > button, .instrument-filter__option > button:focus-visible { opacity: 1; }
+@media (hover: none) { .instrument-filter__option > button { opacity: 1; } }
+.instrument-filter__venue { color: var(--color-text-muted); font-size: var(--text-sm); white-space: nowrap; }
+.instrument-filter__count { margin-left: auto; color: var(--color-text-subtle); font-variant-numeric: tabular-nums; }
+.instrument-filter__none { color: var(--color-text-subtle); padding: var(--space-2); }
+.mid-offsets { display: inline-flex; gap: var(--space-2); justify-content: flex-end; }

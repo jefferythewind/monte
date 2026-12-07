@@ -3,20 +3,21 @@
 
 import { useState, type ReactNode } from "react";
 import { useArrivals,
-  Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Segmented, Select, Stat, StatGroup, Tag, cx,
+  Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, Tag, cx,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { feedProblems, telemetry } from "../../lib/health.ts";
 import {
-  dataNow, notConnected, now, setAcked, setHealthFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
+  dataNow, notConnected, now, setAcked, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
   STRATEGY_VIEWS, type StrategyView, type TableView,
 } from "../../lib/store.ts";
-import { quoteOf, sumByCurrency } from "../../lib/market.ts";
+import { parseMarket, quoteOf, sumByCurrency, venueName } from "../../lib/market.ts";
 import type { Alert, Severity, Strategy } from "../../lib/types.ts";
 import { backendLabel, controlsEnabled } from "../../lib/api.ts";
 import { navigate } from "../../app/router.ts";
-import { COLUMNS, VIEWS, VIEW_KEYS, VIEW_LABEL, firstDirection, inView, sortedStrategies } from "../strategies/model.tsx";
+import { COLUMNS, VIEWS, VIEW_KEYS, VIEW_LABEL, firstDirection, inView, onChosenMarkets, sortedStrategies } from "../strategies/model.tsx";
+import { MarketName } from "../assets/MarketIdentity.tsx";
 import { ModeState, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
 import { MODE_CHOICES, controlState, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { addPanels } from "../markets/MarketsPage.tsx";
@@ -210,6 +211,67 @@ function AlertsCard() {
   );
 }
 
+/**
+ * Narrows the table to strategies trading chosen markets. Each market shows
+ * how many strategies in the current view trade it.
+ */
+function InstrumentFilter({ shown }: { shown: StrategyView }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const chosen = ui.instrumentFilter;
+  const strategies = Array.from(state.strategies.values()).filter(s => inView(s, shown));
+  const all = Array.from(new Set([
+    ...Array.from(state.strategies.values()).flatMap(s => tradedInstruments(s)),
+    ...(chosen ?? []),
+  ])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const needle = query.trim().toLowerCase();
+  const options = all.filter(instrument => !needle || instrument.toLowerCase().includes(needle));
+  const summary = chosen == null ? "All" : chosen.size === 1 ? parseMarket([...chosen][0]).pair : `${chosen.size} markets`;
+  const toggle = (instrument: string, on: boolean) => {
+    const next = new Set(chosen ?? all);
+    if (on) next.add(instrument);
+    else next.delete(instrument);
+    setInstrumentFilter(next.size === all.length && all.every(i => next.has(i)) ? null : next);
+  };
+  const trigger = (
+    <span className="instrument-filter__trigger">
+      <FilterPill pressed={chosen != null} onClick={() => setOpen(!open)} title={chosen ? [...chosen].join(", ") : "Every market"}>
+        Market: {summary}
+        <Icon name="chevronDown" size={12} />
+      </FilterPill>
+      {chosen ? <IconButton icon="close" size="sm" variant="ghost" label="Every market" onClick={() => setInstrumentFilter(null)} /> : null}
+    </span>
+  );
+  return (
+    <Popover open={open} onClose={() => { setOpen(false); setQuery(""); }} label="Filter by market" trigger={trigger} align="start">
+      <div className="instrument-filter">
+        <SearchField value={query} onChange={setQuery} placeholder="Search markets" aria-label="Search markets" autoFocus />
+        <div className="instrument-filter__bulk">
+          <button type="button" onClick={() => setInstrumentFilter(new Set())}>Deselect all</button>
+          <button type="button" onClick={() => setInstrumentFilter(null)}>Select all</button>
+        </div>
+        <div className="instrument-filter__list">
+          {options.length === 0 ? <p className="instrument-filter__none">No markets match</p> : null}
+          {options.map(instrument => {
+            const count = strategies.filter(s => tradedInstruments(s).includes(instrument)).length;
+            return (
+              <div key={instrument} className="instrument-filter__option">
+                <label>
+                  <input type="checkbox" checked={chosen == null || chosen.has(instrument)} onChange={event => toggle(instrument, event.target.checked)} />
+                  <MarketName instrument={instrument} size="sm" />
+                  <span className="instrument-filter__venue">{venueName(parseMarket(instrument).venue)}</span>
+                  <span className="instrument-filter__count">{count}</span>
+                </label>
+                <button type="button" aria-label={`Only ${instrument}`} onClick={() => setInstrumentFilter(new Set([instrument]))}>Only</button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </Popover>
+  );
+}
+
 function StrategiesCard() {
   const { prefs } = state;
   const filter = ui.healthFilter;
@@ -217,9 +279,9 @@ function StrategiesCard() {
   const shown = prefs.strategyView;
   const rows = sortedStrategies(filter, shown);
   const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
-  const listed = Array.from(state.strategies.values()).filter(s => inView(s, shown));
+  const listed = Array.from(state.strategies.values()).filter(s => inView(s, shown) && onChosenMarkets(s));
   for (const s of listed) counts[severityOf(s.strategy_id)] += 1;
-  const viewCounts = Object.fromEntries(STRATEGY_VIEWS.map(v => [v, Array.from(state.strategies.values()).filter(s => inView(s, v)).length])) as Record<StrategyView, number>;
+  const viewCounts = Object.fromEntries(STRATEGY_VIEWS.map(v => [v, Array.from(state.strategies.values()).filter(s => inView(s, v) && onChosenMarkets(s)).length])) as Record<StrategyView, number>;
   const hidden = state.strategies.size - listed.length;
 
   const columns: Column<Strategy>[] = [
@@ -254,6 +316,7 @@ function StrategiesCard() {
               onChange={value => setPref("strategyView", value)}
               options={STRATEGY_VIEWS.map(v => ({ value: v, label: <>{VIEW_LABEL[v].label} <span className="subtle">{viewCounts[v]}</span></>, title: VIEW_LABEL[v].hint }))}
             />
+            <InstrumentFilter shown={shown} />
             <div className="filter-row" role="group" aria-label="Filter by health">
               {filters.map(key => (
                 <FilterPill
@@ -292,7 +355,8 @@ function StrategiesCard() {
               ? <EmptyState icon="pulse" title="Cannot reach the backend">Nothing has arrived from {backendLabel} yet. The console keeps trying; strategies appear as soon as it answers.</EmptyState>
               : <EmptyState icon="pulse" title="No strategies reporting">Strategies appear here as soon as they publish their status.</EmptyState>
             : <EmptyState icon="check" title={`No ${filter ? SEVERITY_LABEL[filter].toLowerCase() : ""} strategies ${shown === "all" ? "" : VIEW_LABEL[shown].label.toLowerCase()}`.replace(/\s+/g, " ").trim()}>
-                {hidden ? `${hidden} more under All.` : null}
+                {ui.instrumentFilter ? "Other markets are filtered out. " : null}
+                {hidden ? `${hidden} more under All${ui.instrumentFilter ? " markets" : ""}.` : null}
               </EmptyState>
         }
       />
