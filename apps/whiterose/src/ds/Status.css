@@ -54,6 +54,7 @@
   font-variant-numeric: tabular-nums;
 }
 .ds-badge--muted { background: var(--color-surface-active); color: var(--color-text-muted); }
+.ds-badge--warning { background: var(--color-warning); color: var(--gray-950); }
 
 .ds-kbd {
   display: inline-grid;

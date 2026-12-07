@@ -2,7 +2,7 @@
 // Alerts, risk against the limits, position by market, mode, our latest fills.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, Segmented, StatusDot, Tag, cx, reducedMotion, type IconName } from "../../ds/index.ts";
+import { Badge, Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHandle, Segmented, StatusDot, Tag, cx, reducedMotion, type IconName } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { drawdownLevel } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
@@ -259,7 +259,7 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const items: { id: string; icon: IconName; title: string; label: string; mark?: ReactNode }[] = [
-    { id: "rail-alerts", title: "Alerts", icon: "bell", label: `${alerts.length} alert${alerts.length === 1 ? "" : "s"}`, mark: alerts.length ? <span className={cx("rail-strip__badge", worst && `rail-strip__badge--${worst}`)}>{alerts.length}</span> : null },
+    { id: "rail-alerts", title: "Alerts", icon: "bell", label: `${alerts.length} alert${alerts.length === 1 ? "" : "s"}`, mark: alerts.length ? <Badge className="rail-strip__badge" tone={worst ?? "neutral"}>{alerts.length}</Badge> : null },
     { id: "rail-risk", title: "Risk", icon: "shield", label: "Drawdown", mark: level !== "ok" ? <span className="rail-strip__dot"><StatusDot tone={level} /></span> : null },
     { id: "rail-mode", title: "Mode", icon: "sliders", label: "Mode", mark: strategy.mode !== "Normal" ? <span className="rail-strip__dot"><StatusDot tone={strategy.mode === "Stopped" ? "critical" : "warning"} /></span> : null },
     { id: "rail-position", title: "Position", icon: "layers", label: `Position ${f.compact(totalPosition(strategy))}` },

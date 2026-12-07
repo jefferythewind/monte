@@ -107,15 +107,8 @@
   .rail-peek { transition: none; }
   .rail-peek, .rail-peek__body { animation-name: rail-peek-swap; }
 }
-.rail-strip__badge {
-  position: absolute; top: 4px; right: 3px;
-  min-width: 16px; height: 16px; padding: 0 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-active); color: var(--color-text);
-  font-size: var(--text-2xs); font-weight: var(--weight-semibold); line-height: 16px; text-align: center;
-}
-.rail-strip__badge--critical { background: var(--color-critical-fill); color: #fff; }
-.rail-strip__badge--warning { background: var(--color-warning); color: var(--gray-950); }
+/* The alert count, a design-system badge, pinned to the strip button's corner and a little smaller. */
+.rail-strip__badge { position: absolute; top: 4px; right: 3px; min-width: 16px; height: 16px; padding: 0 4px; }
 .rail-strip__dot { position: absolute; top: 7px; right: 7px; display: flex; }
 .rail__stop { display: flex; flex-direction: column; align-items: stretch; margin-top: var(--space-3); }
 .rail__stop .ds-hold { width: 100%; }

@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useArrivals,
-  Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, Tag, cx,
+  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
@@ -224,10 +224,9 @@ function AlertsCard() {
         {listed.map(alert => <AlertRow key={alert.key} alert={alert} fresh={fresh.has(alert.key)} />)}
         {acked ? (
           <li className="alert-list__fold">
-            <button type="button" className="alert-list__fold-button" aria-expanded={showAcked} onClick={() => setShowAcked(!showAcked)}>
-              <Icon name={showAcked ? "chevronUp" : "chevronDown"} size={14} />
+            <Button size="sm" variant="ghost" icon={showAcked ? "chevronUp" : "chevronDown"} aria-expanded={showAcked} onClick={() => setShowAcked(!showAcked)}>
               {showAcked ? "Hide acknowledged" : `${acked} acknowledged`}
-            </button>
+            </Button>
           </li>
         ) : null}
       </ul>
@@ -271,8 +270,8 @@ function InstrumentFilter({ shown }: { shown: StrategyView }) {
       <div className="instrument-filter">
         <SearchField value={query} onChange={setQuery} placeholder="Search markets" aria-label="Search markets" autoFocus />
         <div className="instrument-filter__bulk">
-          <button type="button" onClick={() => setInstrumentFilter(new Set())}>Deselect all</button>
-          <button type="button" onClick={() => setInstrumentFilter(null)}>Select all</button>
+          <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(new Set())}>Deselect all</Button>
+          <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(null)}>Select all</Button>
         </div>
         <div className="instrument-filter__list">
           {options.length === 0 ? <p className="instrument-filter__none">No markets match</p> : null}
@@ -286,7 +285,7 @@ function InstrumentFilter({ shown }: { shown: StrategyView }) {
                   <span className="instrument-filter__venue">{venueName(parseMarket(instrument).venue)}</span>
                   <span className="instrument-filter__count">{count}</span>
                 </label>
-                <button type="button" aria-label={`Only ${instrument}`} onClick={() => setInstrumentFilter(new Set([instrument]))}>Only</button>
+                <Button size="sm" variant="ghost" className="instrument-filter__only" aria-label={`Only ${instrument}`} onClick={() => setInstrumentFilter(new Set([instrument]))}>Only</Button>
               </div>
             );
           })}
@@ -357,7 +356,7 @@ function StrategiesCard() {
                   onClick={() => setHealthFilter(filter === key ? null : key)}
                   count={key ? counts[key] : listed.length}
                 >
-                  {key ? <span className={`filter-dot filter-dot--${key}`} /> : null}
+                  {key ? <StatusDot tone={key} /> : null}
                   {key ? SEVERITY_LABEL[key] : "All"}
                 </FilterPill>
               ))}
