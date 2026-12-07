@@ -2,7 +2,7 @@
 // and the market's recent trades there. Shared by the level list and the
 // price grid.
 
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { OWN_STATES, type OwnLevel, type OwnState } from "../../lib/store.ts";
@@ -106,43 +106,74 @@ export function mergeOwn(levels: OwnLevel[]): OwnLevel | null {
   return out;
 }
 
-/**
- * Our orders on a row, one stack per side: a row can hold both (a grouped
- * row, or the folded spread with a bid and an ask not yet acknowledged), and
- * merged they would read as one number in one side's colour.
- */
-export function OwnStacks({ levels }: { levels: OwnLevel[] }) {
-  if (!levels.length) return null;
-  const buys = mergeOwn(levels.filter(level => level.side === "buy"));
-  const sells = mergeOwn(levels.filter(level => level.side !== "buy"));
-  return <><OrderStack level={buys} /><OrderStack level={sells} /></>;
-}
+/** Chips a row's Ours cell shows; past this the rest fold into "+N". */
+const OWN_CHIPS = 2;
+
+interface Chip { key: string; tip: string; node: ReactNode }
 
 /**
  * Our orders at a price: per state, what remains and (after a slash) what
  * already filled; a pending cancel is boxed "C". An order that filled
  * completely shows its quantity fading where it filled.
  */
-export function OrderStack({ level }: { level?: OwnLevel | null }) {
-  if (!level) return null;
-  const entries = OWN_STATES.filter(state => level.states[state].count > 0).map(state => {
+function chipsOf(level: OwnLevel | null): Chip[] {
+  if (!level) return [];
+  const side = level.side === "buy" ? "Buy" : "Sell";
+  const chips: Chip[] = OWN_STATES.filter(state => level.states[state].count > 0).map(state => {
     const bucket = level.states[state];
     const orders = `${bucket.count} order${bucket.count === 1 ? "" : "s"}`;
-    return (
-      <span key={state} className={cx("own", `own--${level.side}`, `own--${state}`)} data-tip={`${STATE_TIP[state]} · ${orders}: remaining${bucket.filled > 0 ? " / filled" : ""}`}>
-        {state === "canceling" ? <span className="own__cancel" aria-label="Pending cancel">C</span> : null}
-        {f.compact(bucket.remaining)}
-        {bucket.filled > 0 ? <span className="own__filled">/ {f.compact(bucket.filled)}</span> : null}
-      </span>
-    );
+    const tip = `${side} · ${STATE_TIP[state]} · ${orders}: ${f.compact(bucket.remaining)} remaining${bucket.filled > 0 ? `, ${f.compact(bucket.filled)} filled` : ""}`;
+    return {
+      key: `${level.side}|${state}`,
+      tip,
+      node: (
+        <span key={`${level.side}|${state}`} className={cx("own", `own--${level.side}`, `own--${state}`)} data-tip={tip}>
+          {state === "canceling" ? <span className="own__cancel" aria-label="Pending cancel">C</span> : null}
+          {f.compact(bucket.remaining)}
+          {bucket.filled > 0 ? <span className="own__filled">/ {f.compact(bucket.filled)}</span> : null}
+        </span>
+      ),
+    };
   });
-  const fills = level.fills.map((fill, i) => (
-    <span key={`f${i}`} className="own own--done" style={vars({ "--fade": fill.fade.toFixed(2) })} data-tip="Filled completely">
-      0<span className="own__filled">/ {f.compact(fill.quantity)}</span>
-    </span>
-  ));
-  if (!entries.length && !fills.length) return null;
-  return <>{entries}{fills}</>;
+  level.fills.forEach((fill, i) => {
+    const tip = `${side} · filled completely: ${f.compact(fill.quantity)}`;
+    chips.push({
+      key: `${level.side}|f${i}`,
+      tip,
+      node: (
+        <span key={`${level.side}|f${i}`} className="own own--done" style={vars({ "--fade": fill.fade.toFixed(2) })} data-tip={tip}>
+          0<span className="own__filled">/ {f.compact(fill.quantity)}</span>
+        </span>
+      ),
+    });
+  });
+  return chips;
+}
+
+/**
+ * Our orders on a row, one stack per side: a row can hold both (a grouped
+ * row, or the folded spread with a bid and an ask not yet acknowledged), and
+ * merged they would read as one number in one side's colour. Past two chips
+ * the rest fold into "+N", whose tip lists them, so the column never spills
+ * into the price beside it.
+ */
+export function OwnStacks({ levels }: { levels: OwnLevel[] }) {
+  if (!levels.length) return null;
+  const chips = [
+    ...chipsOf(mergeOwn(levels.filter(level => level.side === "buy"))),
+    ...chipsOf(mergeOwn(levels.filter(level => level.side !== "buy"))),
+  ];
+  if (chips.length <= OWN_CHIPS) return <>{chips.map(chip => chip.node)}</>;
+  const shown = chips.slice(0, OWN_CHIPS - 1);
+  const rest = chips.slice(OWN_CHIPS - 1);
+  return (
+    <>
+      {shown.map(chip => chip.node)}
+      <span className="own own--more" data-tip={rest.map(chip => chip.tip).join("\n")}>
+        +{rest.length}<span className="sr-only">: {rest.map(chip => chip.tip).join("; ")}</span>
+      </span>
+    </>
+  );
 }
 
 /** The mid can fall half a tick between prices: one decimal more, without a trailing zero. */

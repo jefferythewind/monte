@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ZOOM_STEPS, autoZoom, buildGrid, priceToY, rowOf } from "../src/lib/priceGrid.ts";
+import { ZOOM_STEPS, autoZoom, buildGrid, guessTick, priceToY, rowOf } from "../src/lib/priceGrid.ts";
 
 const lv = (price: number, quantity: number) => ({ price, quantity });
 const book = {
@@ -89,4 +89,28 @@ test("a market that moved a lot lately gets more price a row, so the grid holds 
   const grid = buildGrid(book, 0.01, Math.floor((24 * 28) / ZOOM_STEPS[fast].rowPx), ZOOM_STEPS[fast]);
   const span = grid.rows[0].price - grid.rows[grid.rows.length - 1].price;
   assert.ok(span >= 0.5, `grid spans ${span}, the touch moved 0.5`);
+});
+
+test("a crossed book keeps its bids above the best ask, and marks the rows it crosses", () => {
+  // Best ask 10.00 below best bid 10.02: bids at 10.01 and 10.02 sit on ask prices.
+  const crossed = { asks: [lv(10.0, 3), lv(10.01, 4), lv(10.03, 1)], bids: [lv(10.02, 5), lv(10.01, 6), lv(9.99, 2)] };
+  const grid = buildGrid(crossed, 0.01, 9, fine);
+  const at = (price: number) => grid.rows.find(row => Math.abs(row.price - price) < 1e-9);
+  assert.equal(at(10.02)?.side, "bid");
+  assert.equal(at(10.02)?.quantity, 5);
+  assert.equal(at(10.01)?.side, "ask");
+  assert.equal(at(10.01)?.quantity, 4);
+  assert.equal(at(10.01)?.crossedBid, 6);
+  assert.equal(at(10.0)?.crossedBid, 0);
+  assert.equal(at(10.03)?.crossedBid, undefined);
+  assert.equal(at(9.99)?.side, "bid");
+  const bids = grid.rows.reduce((sum, row) => sum + (row.side === "bid" ? row.quantity : 0) + (row.crossedBid ?? 0), 0);
+  assert.equal(bids, 13);
+});
+
+test("a book with one price gets a tick from how its price is written", () => {
+  assert.equal(guessTick({ bids: [lv(2.5, 1)] }), 0.1);
+  assert.equal(guessTick({ asks: [{ price: "100", quantity: "1" }] }), 1);
+  assert.equal(guessTick({ asks: [{ price: "0.002340", quantity: "1" }] }), 0.00001);
+  assert.equal(guessTick({}), null);
 });

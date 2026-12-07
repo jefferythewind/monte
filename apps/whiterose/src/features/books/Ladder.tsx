@@ -183,7 +183,7 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
   const held = position ? Number(position.position) : null;
   const tip = "Open orders: count and remaining quantity, including those sent and not yet acknowledged and pending cancels";
   return (
-    <div className="ladder-card__ours">
+    <div className="ladder-card__ours" data-selectable>
       <Tag tone={bidCount ? "bid" : "neutral"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
       <Tag tone={askCount ? "ask" : "neutral"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
       {held != null && Number.isFinite(held) ? (
@@ -224,7 +224,9 @@ function StrategyPicker({ instrument }: { instrument: string }) {
 /** The row heights of the one-tick steps, from the tallest. */
 const ROW_SIZE = ["L", "M", "S", "XS"];
 
-function ZoomControls({ instrument, step, manual, onRecenter }: { instrument: string; step: number; manual: boolean; onRecenter: () => void }) {
+function ZoomControls({ instrument, step, manual, guessed, onRecenter }: {
+  instrument: string; step: number; manual: boolean; guessed: boolean; onRecenter: () => void;
+}) {
   const zoom = ZOOM_STEPS[step];
   const stop = { onPointerDown: (event: { stopPropagation: () => void }) => event.stopPropagation() };
   return (
@@ -233,9 +235,10 @@ function ZoomControls({ instrument, step, manual, onRecenter }: { instrument: st
       <button
         type="button"
         className={cx("ladder-card__zoom-label", !manual && "is-auto")}
-        data-tip={manual
+        data-tip={(manual
           ? `${zoom.rowPx} px rows. Set by hand: click to choose automatically again`
-          : `${zoom.rowPx} px rows, chosen to show at least four levels a side`}
+          : `${zoom.rowPx} px rows, chosen to show at least four levels a side`)
+          + (guessed ? "\nThe book has shown one price only: its tick is guessed from how the price is written" : "")}
         disabled={!manual}
         onClick={() => setZoom(instrument, null)}
         {...stop}
@@ -261,13 +264,13 @@ const gridHeight = (levels: number) => Math.min(GRID_MAX_PX, (2 * levels + 1) * 
 function GridBody({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
   const book = state.books.get(instrument);
   const height = gridHeight(levels);
-  const { grid, step, manual, recenter } = useGrid(instrument, book, height);
+  const { grid, step, manual, guessed, recenter } = useGrid(instrument, book, height);
   const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   const entry = state.market.get(instrument);
   return (
     <>
       <div className="ladder-card__tools">
-        {grid ? <ZoomControls instrument={instrument} step={step} manual={manual} onRecenter={recenter} /> : null}
+        {grid ? <ZoomControls instrument={instrument} step={step} manual={manual} guessed={guessed} onRecenter={recenter} /> : null}
       </div>
       <div className="ladder-split">
         <MarketCanvas
@@ -285,7 +288,7 @@ function GridBody({ instrument, levels, strategyId }: { instrument: string; leve
           <PriceLadder instrument={instrument} book={book} grid={grid} strategyId={strategyId} decimals={decimals} />
         ) : (
           <div className="ladder ladder--grid ladder--waiting" style={{ height: height + GRID_HEADER_PX }}>
-            <StatusDot tone="accent" pulse />{book ? "Waiting for two prices to tell the tick…" : "Waiting for book…"}
+            <StatusDot tone="accent" pulse />{book ? "Waiting for prices…" : "Waiting for book…"}
           </div>
         )}
       </div>
@@ -359,7 +362,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
             {actions}
           </span>
         </div>
-        <div className="ladder-card__facts">
+        <div className="ladder-card__facts" data-selectable>
           <StatusDot tone={health.tone} title={health.title} />
           <span className="ladder-card__fact" data-tip="Mid price">{book ? midText(book.mid, decimals) : "—"}</span>
           {book?.spread_bps != null ? <span className="ladder-card__fact" data-tip="Spread">{f.bps(book.spread_bps, 2)}</span> : null}

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { cx } from "../../ds/index.ts";
 import { design } from "../../app/design.ts";
 import * as f from "../../lib/format.ts";
-import { ZOOM_STEPS, autoZoom, buildGrid, rowOf, type Grid, type GridRow } from "../../lib/priceGrid.ts";
+import { ZOOM_STEPS, autoZoom, buildGrid, guessTick, rowOf, type Grid, type GridRow } from "../../lib/priceGrid.ts";
 import { now, ownOrdersAt, state, ui, type OwnLevel } from "../../lib/store.ts";
 import type { Book } from "../../lib/types.ts";
 import { OwnStacks, midText, mergeTrades, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
@@ -43,7 +43,10 @@ export function useGrid(instrument: string, book: Book | undefined, heightPx: nu
   const auto = useRef<number | null>(null);
   const [, setRecentered] = useState(0);
   const history = state.market.get(instrument);
-  const tick = history?.tick ?? null;
+  // A book that has shown one price has no gap to tell the tick: lay it out
+  // on its prices' last decimal until a second price does.
+  const tick = history?.tick ?? (book ? guessTick(book) : null);
+  const guessed = history?.tick == null && tick != null;
   let grid: Grid | null = null;
   let step = 0;
   const manual = ui.zoom.get(instrument);
@@ -61,6 +64,8 @@ export function useGrid(instrument: string, book: Book | undefined, heightPx: nu
     grid,
     step,
     manual: manual != null,
+    /** The tick is a guess from how prices are written, not seen in the book yet. */
+    guessed,
     recenter: () => {
       anchor.current = null;
       setRecentered(n => n + 1);
@@ -176,6 +181,7 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
               `ladder__row--${row.side}`,
               row.quantity === 0 && "ladder__row--empty",
               row.beyond && "ladder__row--beyond",
+              row.crossedBid != null && "ladder__row--crossed",
               (row === bestAsk || row === bestBid) && "ladder__row--touch",
               split && "ladder__row--split",
               mine.some(level => level.count > 0) && "ladder__row--mine",
@@ -196,6 +202,12 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
                   data-tip={wall ? `${f.quantity(row.quantity)}: ${(row.quantity / median).toFixed(0)}× the typical size here` : row.levels > 1 ? `${row.levels} levels` : undefined}
                 >
                   {f.quantity(row.quantity)}
+                </span>
+              ) : null}
+              {row.crossedBid ? (
+                // A bid resting at an ask's price in a crossed book: shown, not dropped.
+                <span className="ladder__qty ladder__qty--crossed" data-tip={`Bid at the same price: the book is crossed`}>
+                  <span className="sr-only">bid </span>{f.quantity(row.crossedBid)}
                 </span>
               ) : null}
             </span>

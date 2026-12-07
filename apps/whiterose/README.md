@@ -49,7 +49,8 @@ anything need my attention right now?
   errors and warnings.
 - **Markets workspace.** Ladders chosen from a catalog, reordered by
   dragging their header (or from the keyboard: focus the grip, `Space`,
-  arrows, `Space` to drop, `Esc` to undo), sorted by name or with the
+  arrows, `Space` to drop, `Esc` to undo; the figures under the title can
+  be selected and copied instead), sorted by name or with the
   markets a running strategy trades first, kept between sessions. Each
   strategy row of the overview opens its markets here. Three views:
   **Ladders** (level lists; any card can open its chart), **Price** (every
@@ -64,12 +65,15 @@ anything need my attention right now?
   says so above the rows. Our orders at each price show by state: sent and
   not acknowledged (outlined), resting, and pending cancel (boxed `C`), each
   as `remaining / filled`; an order that filled completely stays 3 s where
-  it filled. Market trades show 3 s by aggressor side, from the backend's
+  it filled. Past two marks in a row the rest fold into `+N`, listed in its
+  tip. Market trades show 3 s by aggressor side, from the backend's
   totals, including those inside the spread.
 - **Price grid and chart.** With the chart open the book is laid out on a
   fixed price grid: one row per tick, the empty ones and those inside the
   spread included, so equal distances mean equal prices. The tick is the
-  smallest price step seen in the book. Rows stay where they are while the
+  smallest price step seen in the book; a book that has shown one price
+  only is laid out on its price's last decimal until a second one shows
+  the tick (the zoom label's tip says so). Rows stay where they are while the
   touch moves inside them and recentre only when it nears an edge (or on
   the centre button). The zoom is chosen to show at least four levels a
   side and the room the touch used in the last 15 s, grouping several ticks
@@ -131,6 +135,8 @@ anything need my attention right now?
   Controls tab alike.
 - **A market's feed is crossed, gapped or stale**: its ladder card says so
   in red, whatever its book claims; prices on it may not be the market's.
+  On the price grid, the rows a crossed book spans are edged in red, and a
+  bid at an ask's price shows beside it rather than being dropped.
 - **No data has arrived yet**: the overview says it is waiting for the
   backend rather than "All clear", and totals show "—".
   A drawdown limit of 0 is off, as the bot treats it.

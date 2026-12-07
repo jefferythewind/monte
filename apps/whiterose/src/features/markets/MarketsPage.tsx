@@ -46,7 +46,7 @@ function PriceTile({ instrument, actions, reorder }: {
     <section className="price-tile" aria-label={instrument}>
       <header className="price-tile__head ladder-card__head--movable" {...reorder.handle}>
         <MarketName instrument={instrument} size="sm" />
-        <span className="price-tile__facts">
+        <span className="price-tile__facts" data-selectable>
           {book?.spread_bps != null ? <span data-tip="Spread">{f.bps(book.spread_bps, 1)}</span> : null}
           {offset != null ? <span className={offset >= 0 ? "pos" : "neg"} data-tip="Fair value against the mid">Δ {f.signed(offset, 1)} bps</span> : null}
         </span>
@@ -219,6 +219,8 @@ export function MarketsPage() {
       ) : (
         <div ref={reorder.container} className={cx("ladder-grid", "markets", view === "price" && "markets--price")}>
           {panels.map((panel, index) => {
+            // Removes by name from the workspace as it is when clicked, not by a
+            // position that may have changed since the card was drawn.
             const remove = (
               <IconButton
                 icon="close"
@@ -226,7 +228,7 @@ export function MarketsPage() {
                 variant="ghost"
                 label={`Remove ${panel.instrument}`}
                 onPointerDown={event => event.stopPropagation()}
-                onClick={() => setPref("workspace", panels.filter((_, i) => i !== index))}
+                onClick={() => setPref("workspace", state.prefs.workspace.filter(p => p.instrument !== panel.instrument))}
               />
             );
             const handles = { handle: reorder.handle(index), grip: reorder.grip(index) };

@@ -117,8 +117,9 @@ export function useReorder<T extends HTMLElement>({ count, onMove, label }: {
   const handle = (index: number) => ({
     onPointerDown(event: PointerEvent<HTMLElement>) {
       if (event.button !== 0 || drag.current || settling.current) return;
-      // Buttons inside the header keep working.
-      if ((event.target as Element).closest("button, a, input") && !(event.target as Element).closest("[data-reorder-grip]")) return;
+      // Buttons inside the header keep working, and text marked as selectable
+      // (figures worth copying) is selected rather than picked up.
+      if ((event.target as Element).closest("button, a, input, select, [data-selectable]") && !(event.target as Element).closest("[data-reorder-grip]")) return;
       const all = items();
       drag.current = {
         from: index, to: index, x: event.clientX, y: event.clientY, pointerId: event.pointerId,

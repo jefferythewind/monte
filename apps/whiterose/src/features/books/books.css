@@ -18,6 +18,8 @@
 }
 .ladder-card__head { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) var(--space-4) var(--space-3); }
 .ladder-card__head--movable { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* Figures can be selected and copied; the card is picked up by its title row. */
+.ladder-card__head--movable [data-selectable] { cursor: auto; user-select: text; -webkit-user-select: text; }
 :root[data-reordering], :root[data-reordering] * { cursor: grabbing !important; }
 .ladder-card__title { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .ladder-card__name { display: flex; flex: 1; min-width: 0; overflow: hidden; }
@@ -158,6 +160,7 @@
 }
 .own--done { background: var(--color-ok-soft); color: var(--color-ok); opacity: var(--fade, 1); }
 .own__filled { color: var(--color-ok); }
+.own--more { background: var(--color-surface-active); color: var(--color-text-muted); }
 
 /* Narrow cards drop what matters least rather than squeezing or overlapping the rest. */
 @container ladder (max-width: 420px) {
@@ -278,6 +281,9 @@
 .ladder--grid .ladder__row--spread { background: var(--color-surface-raised); }
 .ladder--grid .ladder__row--beyond .ladder__price { opacity: 0.35; }
 .ladder__unknown { color: var(--color-text-subtle); }
+/* A crossed book: prices on both sides, edged in red; a bid sharing an ask's price shows beside it. */
+.ladder--grid .ladder__row--crossed { box-shadow: inset 2px 0 0 var(--color-critical); }
+.ladder__qty--crossed { margin-left: 4px; color: var(--color-bid); font-weight: var(--weight-medium); }
 .ladder--grid .ladder__row--touch .ladder__price { font-weight: var(--weight-semibold); }
 .ladder--grid .ladder__row--split { box-shadow: inset 0 1px 0 var(--color-border-strong); }
 .ladder--grid .ladder__row--mine.ladder__row--split { box-shadow: inset 0 1px 0 var(--color-border-strong), inset 2px 0 0 currentColor; }

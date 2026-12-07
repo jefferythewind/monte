@@ -31,6 +31,11 @@ export interface GridRow {
   levels: number;
   /** Past the deepest level the backend sent: empty here means unknown, not empty. */
   beyond: boolean;
+  /**
+   * Inside a crossed book (best bid at or above best ask): the row's price is
+   * on both sides of the book. `quantity` is the ask's, this the bid's.
+   */
+  crossedBid?: number;
 }
 
 export interface Grid {
@@ -105,9 +110,15 @@ export function buildGrid(
   const deepestAsk = askKeys.length ? Math.max(...askKeys) : bestAsk;
   const deepestBid = bidKeys.length ? Math.min(...bidKeys) : bestBid;
   const make = (key: number): GridRow => {
-    const side = key >= bestAsk ? "ask" : key <= bestBid ? "bid" : "spread";
+    // A crossed book: between the touches both sides have prices. A row
+    // there is the side that rests at it, and keeps a bid that shares it,
+    // rather than reading every bid above the best ask as an ask.
+    const overlap = key >= bestAsk && key <= bestBid;
+    const side = overlap
+      ? (asks.has(key) || !bids.has(key) ? "ask" : "bid")
+      : key >= bestAsk ? "ask" : key <= bestBid ? "bid" : "spread";
     const found = side === "ask" ? asks.get(key) : side === "bid" ? bids.get(key) : undefined;
-    return {
+    const row: GridRow = {
       key,
       price: rowPrice(key, tick, group),
       side,
@@ -115,6 +126,8 @@ export function buildGrid(
       levels: found?.levels ?? 0,
       beyond: (side === "ask" && key > deepestAsk && askKeys.length > 0) || (side === "bid" && key < deepestBid && bidKeys.length > 0),
     };
+    if (overlap) row.crossedBid = side === "ask" ? bids.get(key)?.quantity ?? 0 : 0;
+    return row;
   };
 
   const gap = bestAsk - bestBid - 1;
@@ -147,6 +160,23 @@ export function buildGrid(
   const out: GridRow[] = [];
   for (let key = top; key > top - rows; key--) out.push(make(key));
   return { rows: out, rowPx, group, tick, top, folded: false };
+}
+
+/**
+ * A tick to lay out a book that has shown only one price, when no gap between
+ * two prices has told the real one: the last decimal its prices are written
+ * with (2.5 → 0.1). It is a guess, kept apart from the inferred tick, so a
+ * real gap still replaces it.
+ */
+export function guessTick(book: { asks?: Level[]; bids?: Level[] }): number | null {
+  let decimals = -1;
+  for (const level of [...(book.asks ?? []), ...(book.bids ?? [])]) {
+    const text = String(level.price ?? "").trim();
+    if (!text || !Number.isFinite(Number(text)) || /e/i.test(text)) continue;
+    const dot = text.indexOf(".");
+    decimals = Math.max(decimals, dot < 0 ? 0 : text.replace(/0+$/, "").length - dot - 1);
+  }
+  return decimals < 0 ? null : Number((10 ** -decimals).toPrecision(12));
 }
 
 /**
