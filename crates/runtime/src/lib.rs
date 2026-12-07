@@ -150,9 +150,9 @@ fn kuru2_market_data_order_fill(
 
 /// The order a KURU2 maker fill is against, found by the venue order id its
 /// receipt gave it (unique within a market). Usually it is open; it can also
-/// be one we already saw canceled, when the trade happened a block before the
-/// cancel and its market data arrived after the cancel's receipt. That fill
-/// still happened, so it applies to the canceled order.
+/// be one we already saw canceled or expired, when the trade happened a block
+/// before the cancel or expiry and its market data arrived after the receipt.
+/// That fill still happened, so it applies to the ended order.
 fn kuru2_fill_order<'a>(
     update: &monte_engine::MarketDataUpdate,
     venue_order_id: &VenueOrderId,
@@ -166,7 +166,11 @@ fn kuru2_fill_order<'a>(
     };
     named()
         .find(|order| order.is_open())
-        .or_else(|| named().find(|order| order.status == OrderStatus::Canceled))
+        .or_else(|| {
+            named().find(|order| {
+                matches!(order.status, OrderStatus::Canceled | OrderStatus::Expired)
+            })
+        })
 }
 
 /// A KURU2 maker fill from market data, before it is matched to an order.
@@ -221,7 +225,7 @@ impl Kuru2PassiveFill {
 /// id: an order placed and filled in the same block. These are ours, so the
 /// caller holds them until the order's acceptance names it, rather than
 /// dropping them as fills of someone else's order. A fill of an order we
-/// already know, open or canceled, is not one of these.
+/// already know, open, canceled, or expired, is not one of these.
 pub fn kuru2_unmatched_own_fills(
     packet: &MarketDataPacket,
     orders: &[&LiveOrder],
@@ -981,6 +985,114 @@ mod tests {
                 .strategy
                 .position_for_instrument(&instrument),
             0.002
+        );
+    }
+
+    /// A trade a block before an expiry (such as an own IOC removing a resting
+    /// order without a cancel leg) can reach us after the receipt that marked
+    /// the order expired. It still counts toward position, and it is not held
+    /// as a fill of an order we have yet to hear about.
+    #[test]
+    fn kuru2_fill_of_an_order_already_expired_still_counts() {
+        let mut bot = Bot::quoting();
+        let buy = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
+            call => panic!("expected first call to submit a limit order, got {call:?}"),
+        };
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 1,
+                internal_order_id: buy.clone(),
+                venue_order_id: VenueOrderId::from("701"),
+                transaction_hash: None,
+            });
+        bot.poll_venue().unwrap();
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Expired {
+                timestamp: 3,
+                internal_order_id: buy.clone(),
+                transaction_hash: Some("0xexpire".to_owned()),
+            });
+        bot.poll_venue().unwrap();
+        let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
+        assert_eq!(order.status, OrderStatus::Expired);
+        let instrument = InstrumentId::from("KURU2.MONUSDC");
+        assert_eq!(
+            bot.runner
+                .engine
+                .strategy
+                .position_for_instrument(&instrument),
+            0.0
+        );
+
+        let trade_update = |timestamp, trade_id, filled_size, filled_size_raw, remaining_size_raw| {
+            let remaining_size = remaining_size_raw as f64 / 1e10;
+            MarketDataUpdate::kuru2_trade_order(
+                "KURU2.MONUSDC",
+                monte_engine::Kuru2TradeOrderUpdate {
+                    order_book_update: OrderBookUpdate::new(
+                        BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, remaining_size)
+                            .with_blockchain_attrs(
+                                BlockchainAttrs::new(1_000, 4, trade_id)
+                                    .with_transaction_hash("0xtrade"),
+                            ),
+                        "701".to_owned(),
+                        remaining_size,
+                    ),
+                    trade_update: TradeUpdate::new(timestamp, Side::Sell, 99.0, filled_size),
+                    trade_id,
+                    order_id: 701,
+                    maker_account_id: 42,
+                    taker_account_id: 9,
+                    maker_side: Side::Buy,
+                    taker_side: Side::Sell,
+                    price_raw: 990_000,
+                    price: 99.0,
+                    filled_size_raw,
+                    filled_size,
+                    remaining_size_raw,
+                    remaining_size,
+                    notional: 99.0 * filled_size,
+                    maker_fee_pps: 1_000,
+                    maker_fee_quote: 0.000019,
+                },
+            )
+        };
+
+        // Partial fill from an earlier block, followed by a fill that emptied the order.
+        let partial = MarketDataPacket::single(trade_update(
+            4,
+            71,
+            0.002,
+            20_000_000,
+            9_999_980_000_000,
+        ));
+        let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
+        assert!(kuru2_unmatched_own_fills(&partial, &orders, 42).is_empty());
+        bot.on_market_data_packet(partial).unwrap();
+
+        let emptying = MarketDataPacket::single(trade_update(5, 72, 0.003, 30_000_000, 0));
+        let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
+        assert!(kuru2_unmatched_own_fills(&emptying, &orders, 42).is_empty());
+        bot.on_market_data_packet(emptying).unwrap();
+
+        let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
+        assert_eq!(order.status, OrderStatus::Expired);
+        assert!((order.filled_quantity - 0.005).abs() < 1e-12);
+        assert!(
+            (bot.runner
+                .engine
+                .strategy
+                .position_for_instrument(&instrument)
+                - 0.005)
+                .abs()
+                < 1e-12
         );
     }
 
