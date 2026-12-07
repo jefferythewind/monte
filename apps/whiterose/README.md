@@ -292,6 +292,9 @@ where it went, that a press registered. The rules, all in `src/ds/`:
   is described by it (`aria-describedby`). A tip is never the only label:
   a bare figure carries a screen-reader word too (`sr-only`), and an
   element whose tip explains more than it shows is focusable.
+- The app fills the window. The bar sits on the chrome (`--color-chrome`);
+  the page and the side panel share one framed sheet under it, bordered
+  and rounded, inset by `--frame-inset`, each scrolling on its own.
 - A row of items (tags, pills, figures) stays on one line: what does not
   fit scrolls sideways, fading at a side with more to see (`ScrollRow`;
   a vertical wheel scrolls it too). Toolbars that open a menu wrap

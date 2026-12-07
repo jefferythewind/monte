@@ -1,38 +1,36 @@
+/* The app fills the window and does not scroll as a whole. The bar (and the
+   sidebar) sit on the chrome; the page and the side panel share one framed
+   sheet below it, each scrolling on its own. */
 .shell {
   --left: 0px;
   --right: 0px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--color-chrome);
 }
 .shell--side { --left: var(--sidebar-width); }
 .shell--side.shell--collapsed { --left: var(--sidebar-width-collapsed); }
 .shell--rail-open { --right: var(--rail-width); }
 .shell--rail-folded { --right: var(--rail-width-folded); }
 .shell--side { grid-template-columns: var(--left) minmax(0, 1fr); }
-.shell--rail-open, .shell--rail-folded { grid-template-columns: minmax(0, 1fr) var(--right); }
-.shell--side.shell--rail-open, .shell--side.shell--rail-folded { grid-template-columns: var(--left) minmax(0, 1fr) var(--right); }
 :root { --rail-width: 340px; --rail-width-folded: 60px; }
 /* Folding, opening and a released resize settle on the drawer curve. */
-.shell--rail-open, .shell--rail-folded { transition: grid-template-columns var(--duration-move) var(--ease-drawer); }
+.frame { transition: grid-template-columns var(--duration-move) var(--ease-drawer); }
 .shell--rail-open .right-panel { transition: width var(--duration-move) var(--ease-drawer); }
-:root[data-resizing] .shell { transition: none; }
+:root[data-resizing] .frame { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .shell--rail-open, .shell--rail-folded, .shell--rail-open .right-panel { transition: none; }
+  .frame, .shell--rail-open .right-panel { transition: none; }
 }
 
 /* ---- Sidebar ---- */
 .sidebar {
-  align-self: start;
-  position: sticky;
-  top: 0;
-  height: 100vh;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-4) var(--space-3);
-  background: var(--color-sidebar);
-  border-right: 1px solid var(--color-border);
   overflow: hidden;
 }
 .sidebar__brand { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 var(--space-2); }
@@ -98,19 +96,40 @@
 .sidebar--collapsed .mode-flag { justify-content: center; padding: 0; }
 
 /* ---- Main column ---- */
+.main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+/* The sheet: a border and rounded corners all round, inset from the window. */
+.frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 var(--frame-inset) var(--frame-inset);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg);
+  overflow: hidden;
+}
+.shell--side .frame { margin-left: 0; }
+.shell--rail-open .frame, .shell--rail-folded .frame { grid-template-columns: minmax(0, 1fr) var(--right); }
 /* Page content adapts to this column's width, which the side panel changes. */
-.main { min-width: 0; display: flex; flex-direction: column; container: main / inline-size; }
+.frame__page {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* The scrollbar's space is always kept, so content never shifts sideways. */
+  scrollbar-gutter: stable;
+  container: main / inline-size;
+}
 .topbar {
-  position: sticky;
-  top: 0;
+  position: relative;
   z-index: var(--z-sticky);
   display: flex;
   align-items: center;
   gap: var(--space-3);
   height: var(--topbar-height);
   padding: 0 var(--page-gutter);
-  background: color-mix(in srgb, var(--color-bg) 86%, transparent);
-  backdrop-filter: blur(12px);
 }
 .topbar__spacer { flex: 1; }
 .search-pill {
@@ -139,7 +158,6 @@
   container: topbar / inline-size;
   gap: var(--space-2);
   min-width: 0;
-  border-bottom: 1px solid var(--color-divider);
 }
 .topbar--nav > * { flex: none; }
 .topbar--nav .brand { margin-right: var(--space-2); }
@@ -212,12 +230,11 @@
 @media (max-width: 1100px) {
   :root { --page-gutter: var(--space-5); }
   /* The open panel floats over the page instead of squeezing it. */
-  .shell--rail-open { grid-template-columns: minmax(0, 1fr) var(--rail-width-folded); }
-  .shell--side.shell--rail-open { grid-template-columns: var(--left) minmax(0, 1fr) var(--rail-width-folded); }
-  .shell--rail-open .right-panel { position: fixed; right: 0; top: var(--topbar-height); bottom: 0; width: min(var(--rail-width), 100vw); z-index: var(--z-popover); box-shadow: var(--shadow-popover); }
+  .shell--rail-open .frame { grid-template-columns: minmax(0, 1fr) var(--rail-width-folded); }
+  .shell--rail-open .right-panel { position: absolute; right: 0; top: 0; bottom: 0; width: min(var(--rail-width), 100%); z-index: var(--z-popover); box-shadow: var(--shadow-popover); }
 }
 @media (max-width: 520px) {
-  :root { --page-gutter: var(--space-3); }
+  :root { --page-gutter: var(--space-3); --frame-inset: var(--space-1); }
 }
 @media (max-width: 760px) {
   .shell--side, .shell--side.shell--collapsed { --left: var(--sidebar-width-collapsed); }

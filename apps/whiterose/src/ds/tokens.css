@@ -116,6 +116,7 @@
   --sidebar-width: 236px;
   --sidebar-width-collapsed: 68px;
   --topbar-height: 64px;
+  --frame-inset: var(--space-2);
   --page-gutter: var(--space-8);
   --control-height-sm: 30px;
   --control-height-md: 38px;
@@ -127,6 +128,8 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --color-bg: var(--gray-950);
+  /* What the app sits in: the bar and the margin round the framed page. */
+  --color-chrome: oklch(0.19 0.006 258);
   --color-sidebar: var(--gray-950);
   --color-surface: var(--gray-850);
   --color-surface-raised: var(--gray-800);
@@ -196,6 +199,7 @@
 [data-theme="light"] {
   color-scheme: light;
   --color-bg: var(--gray-50);
+  --color-chrome: var(--gray-150);
   --color-sidebar: var(--gray-50);
   --color-surface: var(--gray-0);
   --color-surface-raised: var(--gray-50);

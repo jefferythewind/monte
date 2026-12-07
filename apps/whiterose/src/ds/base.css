@@ -4,12 +4,9 @@
 
 html, body, #root { height: 100%; }
 
-/* The scrollbar's space is always kept, so content never shifts sideways. */
-html { scrollbar-gutter: stable; }
-
 body {
   margin: 0;
-  background: var(--color-bg);
+  background: var(--color-chrome);
   color: var(--color-text);
   font-family: var(--font-sans);
   font-size: var(--text-base);

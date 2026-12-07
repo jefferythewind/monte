@@ -357,13 +357,15 @@ function Console() {
       {side ? <Sidebar route={route} /> : null}
       <div className="main">
         {side ? <Topbar onSearch={openMenu} /> : <TopNav route={route} onSearch={openMenu} railAvailable={railStrategy != null} />}
-        <main>
-          {route.page === "overview" ? <OverviewPage /> : null}
-          {route.page === "strategy" ? <StrategyPage key={route.id} id={route.id} /> : null}
-          {route.page === "markets" ? <MarketsPage /> : null}
-        </main>
+        <div className="frame">
+          <main className="frame__page">
+            {route.page === "overview" ? <OverviewPage /> : null}
+            {route.page === "strategy" ? <StrategyPage key={route.id} id={route.id} /> : null}
+            {route.page === "markets" ? <MarketsPage /> : null}
+          </main>
+          {railStrategy ? <RightPanel strategy={railStrategy} /> : null}
+        </div>
       </div>
-      {railStrategy ? <RightPanel strategy={railStrategy} /> : null}
       <ConnectionBanner />
       <PendingWatcher />
       <DebugPanel />
