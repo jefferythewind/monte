@@ -24,8 +24,9 @@
 //! The official signer (`lighter-go`, through `poseidon_crypto`) draws `k`
 //! uniformly from Go's `crypto/rand`; the venue cannot tell the two apart.
 
-use goldilocks_crypto::{Point, ScalarField};
+use goldilocks_crypto::{AffinePoint, Fp5Element, Goldilocks, Point, ScalarField};
 use num_bigint::BigUint;
+use poseidon_hash::hash_to_quintic_extension;
 use sha3::{Digest, Sha3_256, Sha3_512};
 use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
@@ -45,6 +46,150 @@ const NONCES_REMEMBERED: usize = 1_000_000;
 /// Bytes of a scalar, field element, or hashed message.
 pub(crate) const ELEMENT_BYTES: usize = 40;
 pub(crate) const SIGNATURE_BYTES: usize = 80;
+/// Positive multiples `1..=128` per byte position in signed-byte radix-256
+/// recoding (`40 * 128 = 5,120` affine points, ~400 KiB, fits in L2 cache).
+const SIGNED_BYTE_MULTIPLES: usize = 128;
+
+/// Precomputed fixed-base table for the ECgFp5 generator `G`:
+/// `table[byte_index * 128 + (d - 1)] = d * 2^(8 * byte_index) * G`
+/// for `byte_index in 0..40` and `d in 1..=128`.
+///
+/// Built once with Montgomery batch inversion (1 field inversion total) so
+/// every Schnorr commitment `R = k·G` needs at most 39 `add_affine` calls
+/// and zero point doublings.
+fn generator_table() -> &'static [AffinePoint] {
+    static TABLE: OnceLock<Box<[AffinePoint]>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let total = ELEMENT_BYTES * SIGNED_BYTE_MULTIPLES;
+        let mut projective = Vec::with_capacity(total);
+        let mut base = Point::generator();
+        for byte_index in 0..ELEMENT_BYTES {
+            let mut acc = base;
+            projective.push(acc);
+            for _ in 1..SIGNED_BYTE_MULTIPLES {
+                acc = acc.add(&base);
+                projective.push(acc);
+            }
+            if byte_index + 1 < ELEMENT_BYTES {
+                // Next byte position: `2^8 * base`.
+                base = acc.double();
+            }
+        }
+        batch_to_affine(&projective).into_boxed_slice()
+    })
+}
+
+/// Reduce each Goldilocks limb of `value` to `[0, p - 1]`. `poseidon-hash`
+/// allows lazy limbs up to `2^64 - 1`, which can otherwise leak into raw
+/// `to_bytes_le()` encodings.
+fn canonicalize_fp5(value: Fp5Element) -> Fp5Element {
+    Fp5Element([
+        Goldilocks::from_canonical_u64(value.0[0].to_canonical_u64()),
+        Goldilocks::from_canonical_u64(value.0[1].to_canonical_u64()),
+        Goldilocks::from_canonical_u64(value.0[2].to_canonical_u64()),
+        Goldilocks::from_canonical_u64(value.0[3].to_canonical_u64()),
+        Goldilocks::from_canonical_u64(value.0[4].to_canonical_u64()),
+    ])
+}
+
+/// Convert projective ECgFp5 points to affine coordinates with a single
+/// `Fp5Element::inverse` via Montgomery's trick.
+fn batch_to_affine(points: &[Point]) -> Vec<AffinePoint> {
+    let n = points.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let mut zt = Vec::with_capacity(n);
+    let mut prefix = Vec::with_capacity(n);
+    let mut acc = Fp5Element::one();
+    for p in points {
+        let prod = p.z.mul(&p.t);
+        zt.push(prod);
+        acc = acc.mul(&prod);
+        prefix.push(acc);
+    }
+    let mut inv_acc = acc.inverse();
+    let mut affine = vec![AffinePoint::neutral(); n];
+    for i in (0..n).rev() {
+        let inv_zt = if i > 0 {
+            inv_acc.mul(&prefix[i - 1])
+        } else {
+            inv_acc
+        };
+        inv_acc = inv_acc.mul(&zt[i]);
+        let p = &points[i];
+        affine[i] = AffinePoint {
+            x: canonicalize_fp5(p.x.mul(&p.t).mul(&inv_zt)),
+            u: canonicalize_fp5(p.u.mul(&p.z).mul(&inv_zt)),
+        };
+    }
+    affine
+}
+
+/// Compute `scalar * G` for a canonical little-endian scalar (`< n < 2^319`)
+/// using signed-byte recoding over [`generator_table`].
+fn mul_generator(scalar_le: &[u8; ELEMENT_BYTES]) -> Point {
+    debug_assert!(scalar_le[ELEMENT_BYTES - 1] <= 0x7f);
+    let table = generator_table();
+    let mut acc: Option<Point> = None;
+    let mut carry = 0i32;
+    for (byte_index, &byte) in scalar_le.iter().enumerate() {
+        let val = i32::from(byte) + carry;
+        let digit = if val > 128 {
+            carry = 1;
+            val - 256
+        } else {
+            carry = 0;
+            val
+        };
+        if digit == 0 {
+            continue;
+        }
+        let abs_digit = digit.unsigned_abs() as usize;
+        let mut pt = table[byte_index * SIGNED_BYTE_MULTIPLES + (abs_digit - 1)];
+        if digit < 0 {
+            pt.set_neg();
+        }
+        acc = Some(match acc {
+            None => pt.to_point(),
+            Some(current) => current.add_affine(&pt),
+        });
+    }
+    debug_assert_eq!(carry, 0);
+    acc.unwrap_or_else(Point::neutral)
+}
+
+/// Schnorr signature over a pre-hashed 40-byte Poseidon2 message, identical
+/// byte-for-byte to `goldilocks_crypto::sign_hashed_message` but using
+/// [`mul_generator`] for `R = k·G`.
+fn sign_hashed_message_fast(
+    private_scalar: &ScalarField,
+    hashed_message_fp5: &[u8; ELEMENT_BYTES],
+    nonce: &[u8; ELEMENT_BYTES],
+) -> Result<[u8; SIGNATURE_BYTES], String> {
+    let mut nonce_scalar = ScalarField::from_bytes_le(nonce)
+        .map_err(|error| format!("cannot parse Lighter nonce scalar: {error}"))?;
+    let message_fp5 = Fp5Element::from_bytes_le(hashed_message_fp5)
+        .map_err(|error| format!("cannot parse Lighter message hash: {error}"))?;
+
+    let r_encoded = canonicalize_fp5(mul_generator(nonce).encode());
+
+    let mut pre_image = [Goldilocks::zero(); 10];
+    pre_image[..5].copy_from_slice(&r_encoded.0);
+    pre_image[5..].copy_from_slice(&message_fp5.0);
+    let e_fp5 = hash_to_quintic_extension(&pre_image);
+    let e_scalar = ScalarField::from_fp5_element(&e_fp5);
+
+    let mut e_times_private = e_scalar.mul(private_scalar);
+    let s = nonce_scalar.sub(e_times_private);
+    nonce_scalar.zeroize();
+    e_times_private.zeroize();
+
+    let mut signature = [0u8; SIGNATURE_BYTES];
+    signature[..ELEMENT_BYTES].copy_from_slice(&s.to_bytes_le());
+    signature[ELEMENT_BYTES..].copy_from_slice(&e_scalar.to_bytes_le());
+    Ok(signature)
+}
 
 fn order() -> &'static BigUint {
     static ORDER: OnceLock<BigUint> = OnceLock::new();
@@ -70,6 +215,7 @@ fn scalar_bytes(value: &BigUint) -> [u8; ELEMENT_BYTES] {
 pub(crate) struct LighterSigner {
     /// The private key: a canonical, non-zero scalar, little-endian.
     secret: [u8; ELEMENT_BYTES],
+    secret_scalar: ScalarField,
     public: [u8; ELEMENT_BYTES],
     /// A fingerprint of every recent nonce `k`, to refuse a repeat: a hash,
     /// so the nonces themselves are not kept.
@@ -88,6 +234,7 @@ impl std::fmt::Debug for LighterSigner {
 impl Drop for LighterSigner {
     fn drop(&mut self) {
         self.secret.zeroize();
+        self.secret_scalar.zeroize();
     }
 }
 
@@ -114,10 +261,13 @@ impl LighterSigner {
             secret.zeroize();
             return Err("the Lighter API private key is not a valid scalar".to_owned());
         }
-        let scalar = ScalarField::from_bytes_le(&secret).expect("40 bytes");
-        let public = Point::generator().mul(&scalar).encode().to_bytes_le();
+        let secret_scalar = ScalarField::from_bytes_le(&secret).expect("40 bytes");
+        // Warms the fixed-base generator table at startup so the first live
+        // order pays no table-build latency.
+        let public = canonicalize_fp5(mul_generator(&secret).encode()).to_bytes_le();
         Ok(Self {
             secret,
+            secret_scalar,
             public,
             nonces: HashSet::new(),
             nonce_order: VecDeque::new(),
@@ -157,13 +307,9 @@ impl LighterSigner {
             return Err(error);
         }
         // The one place a nonce reaches the arithmetic.
-        let signed = goldilocks_crypto::sign_hashed_message(&self.secret, message, &nonce);
+        let signed = sign_hashed_message_fast(&self.secret_scalar, message, &nonce);
         nonce.zeroize();
-        let signed =
-            signed.map_err(|error| format!("cannot sign a Lighter transaction: {error}"))?;
         signed
-            .try_into()
-            .map_err(|_| "the Lighter signature is not 80 bytes".to_owned())
     }
 
     /// Record nonce `k`, refusing one already used.
@@ -339,5 +485,49 @@ pub(crate) mod tests {
             .sign_with_fresh_bytes(&message(1), &stuck)
             .unwrap_err();
         assert!(error.contains("nonce repeated"), "{error}");
+    }
+
+    #[test]
+    fn mul_generator_matches_point_mul_on_edge_cases_and_nonces() {
+        let mut cases: Vec<[u8; ELEMENT_BYTES]> = Vec::new();
+        for small in [1u64, 2, 127, 128, 129, 255, 256, 257, 0xffff, 0x1_0000] {
+            let mut bytes = [0u8; ELEMENT_BYTES];
+            bytes[..8].copy_from_slice(&small.to_le_bytes());
+            cases.push(bytes);
+        }
+        // Carry cascade across all lower bytes, top byte 0x7e (< 0x7f).
+        let mut cascade = [0xffu8; ELEMENT_BYTES];
+        cascade[ELEMENT_BYTES - 1] = 0x7e;
+        cases.push(cascade);
+        // Maximum canonical scalar: n - 1.
+        cases.push(scalar_bytes(&(order() - 1u32)));
+        // Nonces produced by hedged_nonce.
+        let signer = LighterSigner::new(TEST_KEY).unwrap();
+        for i in 0..32u8 {
+            let fresh = [i.wrapping_mul(17); 32];
+            cases.push(hedged_nonce(&signer.secret, &message(i), &fresh).unwrap());
+        }
+
+        let g = Point::generator();
+        for scalar_bytes in cases {
+            let scalar = ScalarField::from_bytes_le(&scalar_bytes).unwrap();
+            let expected = canonicalize_fp5(g.mul(&scalar).encode()).to_bytes_le();
+            let actual = canonicalize_fp5(mul_generator(&scalar_bytes).encode()).to_bytes_le();
+            assert_eq!(actual, expected, "mismatch for scalar {scalar_bytes:02x?}");
+        }
+    }
+
+    #[test]
+    fn fast_signer_matches_goldilocks_crypto_byte_for_byte() {
+        let signer = LighterSigner::new(TEST_KEY).unwrap();
+        for i in 0..20u8 {
+            let msg = message(i);
+            let fresh = [i.wrapping_add(3); 32];
+            let nonce = hedged_nonce(&signer.secret, &msg, &fresh).unwrap();
+            let expected =
+                goldilocks_crypto::sign_hashed_message(&signer.secret, &msg, &nonce).unwrap();
+            let actual = sign_hashed_message_fast(&signer.secret_scalar, &msg, &nonce).unwrap();
+            assert_eq!(actual.as_slice(), expected.as_slice(), "case {i}");
+        }
     }
 }
