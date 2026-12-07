@@ -273,6 +273,65 @@ impl Recording {
             messages: 0,
         })
     }
+    fn on_text(&mut self, text: &str, received_ns: i64) -> Result<()> {
+        // Fast path: deserialize orderbook frames straight into borrowed slices
+        // without allocating a serde_json::Value DOM tree.
+        if text.contains(r#""channel":"orderbook""#)
+            && let Ok(frame) = serde_json::from_str::<WsOrderbookFrame<'_>>(text)
+            && frame.msg_type == "marketData"
+            && frame.channel == "orderbook"
+        {
+            let Some(market) = self.markets.get_mut(frame.data.symbol) else {
+                return Ok(());
+            };
+            let receive_ns = received_ns.max(self.last_receive_ns);
+            self.last_receive_ns = receive_ns;
+            let sequence = market.live.sequence_for(receive_ns);
+            let raw_bids: Vec<(&str, &str, Option<&str>)> = frame
+                .data
+                .bids
+                .iter()
+                .map(|l| (l.price, l.quantity, l.number_of_orders))
+                .collect();
+            let raw_asks: Vec<(&str, &str, Option<&str>)> = frame
+                .data
+                .asks
+                .iter()
+                .map(|l| (l.price, l.quantity, l.number_of_orders))
+                .collect();
+            let event = market.state.parse_orderbook(
+                frame.data.symbol,
+                frame.data.timestamp_ms,
+                &raw_bids,
+                &raw_asks,
+                receive_ns,
+                sequence,
+                &self.session,
+            )?;
+            let updates = match event.updates(&market.instrument) {
+                Ok(updates) => flat_live_updates_from_market_data_updates(updates),
+                Err(error) => {
+                    eprintln!("{error:#}");
+                    vec![LiveMarketDataUpdate::Status {
+                        message: format!("{error:#}"),
+                    }]
+                }
+            };
+            let event_ts_ns = if event.source_timestamp_ns > 0 {
+                event.source_timestamp_ns
+            } else {
+                event.timestamp_ns
+            };
+            market
+                .live
+                .add(event_ts_ns, event.timestamp_ns, None, updates);
+            market.live.flush();
+            market.archive(event, self.recording_start_ns, self.segment_ns)?;
+            self.messages += 1;
+            return Ok(());
+        }
+        self.on_message(serde_json::from_str(text)?, received_ns)
+    }
     fn on_message(&mut self, message: Value, received_ns: i64) -> Result<()> {
         match message["type"].as_str() {
             Some("error") => bail!("HelloTrade subscription error: {message}"),
@@ -509,7 +568,7 @@ async fn run_live(
                     let frame=frame.context("HelloTrade websocket closed")??;
                     last_message=Instant::now();
                     match frame {
-                        Message::Text(text)=>recording.on_message(serde_json::from_str(&text)?,received_ns)?,
+                        Message::Text(text)=>recording.on_text(&text,received_ns)?,
                         Message::Ping(payload)=>ws.send(Message::Pong(payload)).await?,
                         Message::Close(_)=>bail!("HelloTrade websocket closed; reconnect required"),
                         _=>{},
@@ -524,4 +583,36 @@ async fn run_live(
     }
     recording.flush_live()?;
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct WsOrderbookFrame<'a> {
+    #[serde(rename = "type", borrow)]
+    msg_type: &'a str,
+    #[serde(borrow)]
+    channel: &'a str,
+    #[serde(borrow)]
+    data: WsOrderbookData<'a>,
+}
+
+#[derive(serde::Deserialize)]
+struct WsOrderbookData<'a> {
+    #[serde(borrow)]
+    symbol: &'a str,
+    #[serde(rename = "timeStamp")]
+    timestamp_ms: i64,
+    #[serde(borrow)]
+    bids: Vec<WsOrderbookLevel<'a>>,
+    #[serde(borrow)]
+    asks: Vec<WsOrderbookLevel<'a>>,
+}
+
+#[derive(serde::Deserialize)]
+struct WsOrderbookLevel<'a> {
+    #[serde(borrow)]
+    price: &'a str,
+    #[serde(borrow)]
+    quantity: &'a str,
+    #[serde(rename = "numberOfOrders", default, borrow)]
+    number_of_orders: Option<&'a str>,
 }
