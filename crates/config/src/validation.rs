@@ -103,6 +103,7 @@ impl Default for ValidationRegistry {
             "Hold",
             "PreviousPacket",
             "BookField",
+            "PassiveOFIImpulse",
             "BlockchainAttr",
             "TradeAttrImpulse",
             "TradePacketAccumulatorImpulse",

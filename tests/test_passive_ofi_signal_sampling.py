@@ -1,0 +1,149 @@
+"""Sample `PassiveOFIImpulse` on real Binance MON/USDT perp diff-depth data.
+
+Exercises near-touch band mode (`band_bps=15`, `notional`, `normalized` with
+`decay_bps=5`, `add`, and `cancel`), canonical BBO mode (`band_bps=0`), and
+end-of-packet impulse sampling via `EOPSignalSampler`.
+"""
+import csv
+import math
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from algo_trading.signal_sampling import (
+    EOPSignalSampler,
+    SignalSampling,
+    SignalSamplingSpec,
+)
+from algo_trading.signals import (
+    BookField,
+    Expression,
+    PassiveOFIImpulse,
+    TradeAttrImpulse,
+    deserialize_signal,
+)
+from tests.signal_sampling_fixture import assert_matches_fixture
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests/fixtures"
+STEM = "binance_perp_monusdt_passive_ofi_2026-10-28_125900_130145"
+INSTRUMENT = "BINANCE.MONUSDTP"
+
+
+def sampling_spec(output_path: Path) -> SignalSamplingSpec:
+    ofi_band_notional = PassiveOFIImpulse(INSTRUMENT, band_bps=15, unit="notional")
+    ofi_band_norm = PassiveOFIImpulse(
+        INSTRUMENT, band_bps=15, unit="normalized", decay_bps=5
+    )
+    ofi_bbo_notional = PassiveOFIImpulse(INSTRUMENT, band_bps=0, unit="notional")
+    ofi_band_add = PassiveOFIImpulse(
+        INSTRUMENT, band_bps=15, unit="notional", component="add"
+    )
+    ofi_band_cancel = PassiveOFIImpulse(
+        INSTRUMENT, band_bps=15, unit="notional", component="cancel"
+    )
+    significant_ofi = Expression("abs(s0) >= 250", [ofi_band_notional])
+
+    fields = [
+        BookField(INSTRUMENT, "bid", "price", 0),
+        BookField(INSTRUMENT, "bid", "quantity", 0),
+        BookField(INSTRUMENT, "ask", "quantity", 0),
+        BookField(INSTRUMENT, "ask", "price", 0),
+        TradeAttrImpulse(INSTRUMENT, "signed_quantity"),
+        TradeAttrImpulse(INSTRUMENT, "price"),
+        ofi_band_notional,
+        ofi_band_norm,
+        ofi_bbo_notional,
+        ofi_band_add,
+        ofi_band_cancel,
+    ]
+    return SignalSamplingSpec(
+        signals=[*fields, significant_ofi],
+        output_signals=fields,
+        samplers=[
+            EOPSignalSampler(significant_ofi, 1.0, "absolute"),
+        ],
+        start_ts="2026-10-28T12:59:00 GMT",
+        end_ts="2026-10-28T13:01:45 GMT",
+        output_path=str(output_path),
+        output_format="csv",
+    )
+
+
+class PassiveOFISignalSamplingTests(unittest.TestCase):
+    def test_passive_ofi_sampling(self) -> None:
+        with TemporaryDirectory() as tmp:
+            output = Path(tmp) / "samples.csv"
+            SignalSampling.run(
+                sampling_spec(output),
+                binary_path=os.environ.get("ALGO_MM_TEST_SIGNAL_SAMPLING_BINARY"),
+                env={
+                    "MARKET_DATA_ROOT": FIXTURES / "market_data",
+                },
+            )
+            expected = FIXTURES / f"{STEM}.csv"
+            assert_matches_fixture(self, output.read_text(), expected)
+
+    def test_fixture_invariants(self) -> None:
+        with (FIXTURES / f"{STEM}.csv").open() as handle:
+            rows = list(csv.DictReader(handle))
+        self.assertGreaterEqual(len(rows), 200)
+
+        ofi_band_notional = PassiveOFIImpulse(INSTRUMENT, band_bps=15, unit="notional")
+        ofi_band_norm = PassiveOFIImpulse(
+            INSTRUMENT, band_bps=15, unit="normalized", decay_bps=5
+        )
+        ofi_band_add = PassiveOFIImpulse(
+            INSTRUMENT, band_bps=15, unit="notional", component="add"
+        )
+        ofi_band_cancel = PassiveOFIImpulse(
+            INSTRUMENT, band_bps=15, unit="notional", component="cancel"
+        )
+
+        def col(sig_id: str) -> str:
+            return next(name for name in rows[0] if sig_id in name)
+
+        c_net = col(ofi_band_notional.id)
+        c_norm = col(ofi_band_norm.id)
+        c_add = col(ofi_band_add.id)
+        c_can = col(ofi_band_cancel.id)
+
+        pos_count = 0
+        neg_count = 0
+        for row in rows:
+            net = float(row[c_net])
+            norm = float(row[c_norm])
+            add = float(row[c_add])
+            can = float(row[c_can])
+            self.assertGreaterEqual(abs(net), 250.0)
+            self.assertTrue(math.isfinite(norm))
+            # Bounded normalized OFI stays well-behaved (at most 1 per update).
+            self.assertLessEqual(abs(norm), 2.0)
+            # Net equals add + cancel identically.
+            self.assertAlmostEqual(net, add + can, places=4)
+            if net > 0:
+                pos_count += 1
+            elif net < 0:
+                neg_count += 1
+
+        self.assertGreater(pos_count, 50)
+        self.assertGreater(neg_count, 50)
+
+    def test_serde_round_trip(self) -> None:
+        sig = PassiveOFIImpulse(
+            INSTRUMENT,
+            band_bps=15.0,
+            unit="normalized",
+            component="net",
+            passive_only=True,
+            decay_bps=5.0,
+        )
+        self.assertEqual(sig.band_bps, 15)
+        self.assertEqual(sig.decay_bps, 5)
+        rebuilt = deserialize_signal(sig.id, [sig.to_json()])
+        self.assertEqual(rebuilt, sig)
+
+
+if __name__ == "__main__":
+    unittest.main()

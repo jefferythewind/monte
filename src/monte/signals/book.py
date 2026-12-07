@@ -346,9 +346,90 @@ class PriceForRestingQuantity(Signal):
         return {self.instrument}
 
 
+@dataclass(frozen=True)
+class PassiveOFIImpulse(Signal):
+    """Packet-level impulse measuring passive (non-trade) order flow imbalance."""
+
+    def __init__(
+        self,
+        instrument: str,
+        band_bps: int | float = 15,
+        unit: str = "notional",
+        component: str = "net",
+        passive_only: bool = True,
+        decay_bps: int | float | None = None,
+    ) -> None:
+        normalized_band = _validated_depth_bps(band_bps)
+        if unit not in {"notional", "base", "normalized"}:
+            raise ValueError("unit must be 'notional', 'base', or 'normalized'")
+        if component not in {"net", "add", "cancel"}:
+            raise ValueError("component must be 'net', 'add', or 'cancel'")
+        if not isinstance(passive_only, bool):
+            raise ValueError("passive_only must be a bool")
+        params: dict[str, object] = {
+            "instrument": instrument,
+            "band_bps": normalized_band,
+            "unit": unit,
+            "component": component,
+            "passive_only": passive_only,
+        }
+        if decay_bps is not None:
+            if (
+                not isinstance(decay_bps, int | float)
+                or isinstance(decay_bps, bool)
+                or decay_bps <= 0
+            ):
+                raise ValueError("decay_bps must be a positive number")
+            if isinstance(decay_bps, float) and decay_bps.is_integer():
+                decay_bps = int(decay_bps)
+            params["decay_bps"] = decay_bps
+        super().__init__(name="PassiveOFIImpulse", params=params)
+
+    @property
+    def instrument(self) -> str:
+        return str(self.params["instrument"])
+
+    @property
+    def band_bps(self) -> int | float:
+        return self.params["band_bps"]
+
+    @property
+    def unit(self) -> str:
+        return str(self.params["unit"])
+
+    @property
+    def component(self) -> str:
+        return str(self.params["component"])
+
+    @property
+    def passive_only(self) -> bool:
+        return bool(self.params["passive_only"])
+
+    @property
+    def decay_bps(self) -> int | float | None:
+        value = self.params.get("decay_bps")
+        return None if value is None else value
+
+    def _readable_str(self) -> str:
+        parts = [self.instrument, f"band={self.band_bps}bps", self.unit]
+        if self.decay_bps is not None:
+            parts.append(f"decay={self.decay_bps}bps")
+        if self.component != "net":
+            parts.append(self.component)
+        if not self.passive_only:
+            parts.append("total")
+        return f"PassiveOFIImpulse({', '.join(parts)})"
+
+    @property
+    def required_instruments(self) -> set[str]:
+        return {self.instrument}
+
+
 __all__ = [
     "BookField",
+    "Microprice",
     "Midpoint",
+    "PassiveOFIImpulse",
     "PriceForNotional",
     "PriceForRestingQuantity",
     "PriceForSize",
