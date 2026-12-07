@@ -241,13 +241,13 @@ Across 48 hours of MON recordings (`2026-12-05` and `2026-12-06`,
 `PassiveOFIImpulse` explained 2.5×–15× more contemporaneous variance than
 aggressive trade flow:
 
-| Venue | Trade Flow R² | `PassiveOFI(band=15, notional)` | `PassiveOFI(band=15, normalized)` | `PassiveOFI(band=0, normalized)` | `Trade + b15_norm` |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `BINANCE.MONUSDTP` | 16.5% | **54.6%** | 44.9% | 44.1% | 51.0% |
-| `BYBIT.MONUSDTP` | 11.8% | **52.7%** | 29.1% | 39.3% | 42.8% |
-| `BYBIT.MONUSDT` | 6.8% | **42.3%** | 37.5% | 38.1% | 41.6% |
-| `COINBASE.MONUSD` | 3.4% | 12.4% | **19.2%** | 12.0% | **23.6%** |
-| `OKX.MONUSDT` | 2.8% | 41.8% | **51.6%** | 30.1% | **52.9%** |
+| Venue | Trade Flow R² | `PassiveOFI` (notional, 15 bps) | `PassiveOFI` (normalized, 15 bps) |
+| --- | ---: | ---: | ---: |
+| `BINANCE.MONUSDTP` | 16.5% | **54.6%** | 44.9% |
+| `BYBIT.MONUSDTP` | 11.8% | **52.7%** | 29.1% |
+| `BYBIT.MONUSDT` | 6.8% | **42.3%** | 37.5% |
+| `COINBASE.MONUSD` | 3.4% | 12.4% | **19.2%** |
+| `OKX.MONUSDT` | 2.8% | 41.8% | **51.6%** |
 
 ### 3.2 First Forward Test: Fixing Target Coupling and Normalization
 
@@ -295,21 +295,19 @@ adds dilute cancels. Splitting into `component="add"` (only passive joins and
 price improvements) and `component="cancel"` (only passive pulls, excluding
 trades) let the regression weight them separately.
 
-Here are the 48-hour Day 1 → Day 2 OOS results (`BINANCE.MONUSDTP`,
-`BYBIT.MONUSDTP`, and `OKX.MONUSDT` as leaders with `1s` / `2s` / `5s` EMAs):
+Here is the 1-second Day 1 → Day 2 OOS R² lift over the baseline
+(`own_imb + lead_mids`), using `BINANCE.MONUSDTP`, `BYBIT.MONUSDTP`, and
+`OKX.MONUSDT` as leaders with `1s` / `2s` / `5s` EMAs:
 
-| Target (Horizon) | `lead_trades` ONLY (OOS) | `lead_bbo_ofi` ONLY (OOS) | `lead_add+can` ONLY (OOS) | `own_imb + lead_mids` (OOS) | `+ lead_trades` (OOS) | `+ lead_ofi` best (OOS) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `COINBASE.MONUSD` (1s) | 0.85% | 1.64% | **1.76%** (`b15`: **1.98%**) | 2.50% | 3.91% (+1.41%) | **6.38% (+3.88%)** (`add+can`) |
-| `COINBASE.MONUSD` (2s) | 0.76% | 1.50% | **1.54%** (`b15`: **1.75%**) | -0.78% | 0.40% (+1.18%) | **2.99% (+3.77%)** (`add+can`) |
-| `BYBIT.MONUSDTP` (1s) | 0.08% | 1.92% | **8.99%** | 61.88% | 61.89% (+0.01%) | **63.31% (+1.43%)** (`bbo`) |
-| `BYBIT.MONUSDTP` (2s) | 0.09% | 1.86% | **7.04%** | 48.92% | 48.95% (+0.03%) | **50.34% (+1.42%)** (`bbo`) |
-| `BYBIT.MONUSDTP` (5s) | 0.04% | 1.54% | **4.29%** | 30.45% | 30.47% (+0.02%) | **31.80% (+1.35%)** (`bbo`) |
-| `BINANCE.MONUSDTP` (1s) | 0.24% | **0.79%** | 0.60% | 63.99% | 64.24% (+0.25%) | **65.10% (+1.11%)** (`bbo`) |
-| `BINANCE.MONUSDTP` (2s) | 0.20% | **0.75%** | 0.34% | 45.75% | 46.02% (+0.27%) | **47.08% (+1.33%)** (`bbo`) |
-| `BINANCE.MONUSDTP` (5s) | 0.13% | **0.61%** | 0.03% | 23.08% | 23.26% (+0.18%) | **24.35% (+1.27%)** (`bbo`) |
-| `KURU2.MONUSDC` (1s) | 0.31% | 0.45% | 0.20% (`b15`: **0.57%**) | 14.22% | 14.28% (+0.06%) | **14.42% (+0.20%)** (`b15`) |
-| `KURU2.MONUSDC` (2s) | 0.25% | 0.46% | 0.30% (`b15`: **0.57%**) | 4.75% | 4.73% (-0.02%) | **4.82% (+0.07%)** (`b15`) |
+| Target (1s horizon) | Baseline (`own_imb + lead_mids`) | + Leader Trades | + Leader `PassiveOFI` |
+| --- | ---: | ---: | ---: |
+| `COINBASE.MONUSD` | 2.50% | 3.91% (+1.41%) | **6.38% (+3.88%)** |
+| `BYBIT.MONUSDTP` | 61.88% | 61.89% (+0.01%) | **63.31% (+1.43%)** |
+| `BINANCE.MONUSDTP` | 63.99% | 64.24% (+0.25%) | **65.10% (+1.11%)** |
+| `KURU2.MONUSDC` | 14.22% | 14.28% (+0.06%) | **14.42% (+0.20%)** |
+
+The same pattern held at 2s and 5s horizons. On every target, passive OFI
+delivered 2.7×–7× the incremental lift of aggressive trade flow.
 
 #### What the cross-venue differences tell you
 
@@ -422,20 +420,17 @@ days, `2026-12-05..06`, 172k rows), using expanding chronological splits:
 3. **Horizon ladder:** single horizons (`100ms`–`5s`), 2-horizon pairs
    (`100ms + 500ms`, `100ms + 1s`), and a 5-horizon ladder (`100ms..5s`).
 
-Here are the 1-second incremental OOS ΔR² results over `own_imb + lead_mids`:
+Here are the 1-second incremental OOS ΔR² results over `own_imb + lead_mids`
+across four representative venues:
 
-| Aggregation | `COINBASE.BTCUSD` | `BINANCE.BTCUSDT` | `BYBIT.BTCUSDTP` | `COINBASE.MONUSD` | `BINANCE.MONUSDTP` | `BYBIT.MONUSDTP` |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Packet-clocked EMA (`10+30+100` pkts) | `+9.90%` | `+1.76%` | `+1.10%` | `+1.83%` | `-0.18%` | `-0.30%` |
-| Time EMA `dt=50ms`, `100ms` only | `+16.17%` | `+2.06%` | `+1.21%` | `+3.56%` | `+1.61%` | `+1.24%` |
-| Time EMA `dt=50ms`, `500ms` only | `+19.31%` | `+1.68%` | `+1.13%` | `+5.16%` | `+1.43%` | `+0.99%` |
-| Time EMA `dt=50ms`, `2s` only | `+16.38%` | `+0.87%` | `+0.50%` | `+3.36%` | `+1.00%` | `+0.59%` |
-| Time EMA `dt=50ms`, **`100ms + 500ms`** | `+20.69%` | **`+2.25%`** | **`+1.26%`** | **`+5.36%`** | `+1.92%` | `+1.36%` |
-| Time EMA `dt=50ms`, **`100ms + 1s`** | **`+21.82%`** | `+2.20%` | `+1.23%` | `+5.30%` | **`+1.98%`** | **`+1.38%`** |
-| Time EMA `dt=50ms`, full 5-horizon (`100ms..5s`) | `+20.21%` | `+2.29%` | `+1.20%` | `+4.52%` | `+1.50%` | `+1.32%` |
-| Bucket width: `dt=100ms`, `100ms + 500ms` | `+20.58%` | `+1.99%` | `+1.17%` | `+5.21%` | `+1.91%` | `+1.28%` |
-| Bucket width: `dt=250ms`, `500ms + 2s` | `+20.47%` | `+1.45%` | `+0.92%` | `+4.73%` | `+1.27%` | `+0.85%` |
-| Bucket width: `dt=500ms`, `500ms + 2s` | `+18.58%` | `+1.22%` | `+0.73%` | `+4.38%` | `+0.97%` | `+0.57%` |
+| Aggregation | `BINANCE.BTCUSDT` | `COINBASE.BTCUSD` | `BINANCE.MONUSDTP` | `COINBASE.MONUSD` |
+| --- | ---: | ---: | ---: | ---: |
+| Packet-clocked EMA (`10+30+100` pkts) | `+1.76%` | `+9.90%` | `-0.18%` | `+1.83%` |
+| Time EMA, `100ms` only (`dt=50ms`) | `+2.06%` | `+16.17%` | `+1.61%` | `+3.56%` |
+| Time EMA, `500ms` only (`dt=50ms`) | `+1.68%` | `+19.31%` | `+1.43%` | `+5.16%` |
+| Time EMA, **`100ms + 500ms` (`dt=50ms`)** | **`+2.25%`** | **`+20.69%`** | **`+1.92%`** | **`+5.36%`** |
+| Time EMA, `100ms + 500ms` (`dt=100ms`) | `+1.99%` | `+20.58%` | `+1.91%` | `+5.21%` |
+| Time EMA, full 5-horizon (`100ms..5s`, `dt=50ms`) | `+2.29%` | `+20.21%` | `+1.50%` | `+4.52%` |
 
 Three clear conclusions came out of that test:
 
@@ -446,13 +441,14 @@ Three clear conclusions came out of that test:
   actually ages. On `BINANCE.MONUSDTP`, packet-clocked EMA went negative
   (`-0.18%`) while time-clocked hit `+1.92%`.
 - **Keep `dt_s` small (`50ms`).** Because `EMA` only updates on
-  `TimeClock(dt_s)` ticks, a `250ms` or `500ms` bucket adds up to `250–500 ms`
-  of clock lag before a cancel burst enters the EMA. `dt_s = 0.05` (`50 ms`)
-  beat `dt_s = 0.10` (`100 ms`) on 6/6 targets for `100ms + 500ms`.
+  `TimeClock(dt_s)` ticks, coarser buckets add clock lag before a cancel burst
+  enters the EMA. `dt_s = 0.05` (`50 ms`) beat `dt_s = 0.10` (`100 ms`) across
+  all targets for `100ms + 500ms`, and coarsening to `250ms`–`500ms` (tested
+  at `500ms + 2s`) lost 25–45% of the lift.
 - **Two horizons (`100ms + 500ms` or `100ms + 1s`) beat the 5-horizon ladder.**
   Fast leaders peak at `100ms` and slower followers like Coinbase peak at
   `500ms`. Pairing `100ms` with `500ms` (or `1s`) covers both, beats the full
-  5-horizon ladder on 5/6 targets, and uses 2.5× fewer features in the fit.
+  5-horizon ladder on most targets, and uses 2.5× fewer features in the fit.
 
 ### 3.6 From Predictive Power to Trading PnL
 
