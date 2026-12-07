@@ -141,8 +141,32 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
         )
         self.assertEqual(sig.band_bps, 15)
         self.assertEqual(sig.decay_bps, 5)
+        self.assertIsNone(sig.levels)
+        self.assertEqual(sig.power, 1.0)
         rebuilt = deserialize_signal(sig.id, [sig.to_json()])
         self.assertEqual(rebuilt, sig)
+
+        sig_l3 = PassiveOFIImpulse(
+            INSTRUMENT,
+            band_bps=0,
+            unit="normalized",
+            component="queue_cancel",
+            levels=3,
+            power=0.5,
+        )
+        self.assertEqual(sig_l3.levels, 3)
+        self.assertEqual(sig_l3.power, 0.5)
+        self.assertEqual(sig_l3.component, "queue_cancel")
+        rebuilt_l3 = deserialize_signal(sig_l3.id, [sig_l3.to_json()])
+        self.assertEqual(rebuilt_l3, sig_l3)
+
+    def test_validation_rejects_bad_levels_power_and_component(self) -> None:
+        with self.assertRaises(ValueError):
+            PassiveOFIImpulse(INSTRUMENT, levels=0)
+        with self.assertRaises(ValueError):
+            PassiveOFIImpulse(INSTRUMENT, power=-0.5)
+        with self.assertRaises(ValueError):
+            PassiveOFIImpulse(INSTRUMENT, component="invalid")
 
 
 if __name__ == "__main__":

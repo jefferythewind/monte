@@ -297,6 +297,42 @@ on `COINBASE.MONUSD`, `BYBIT.MONUSDTP`, `BINANCE.MONUSDTP`, and
 R² on `BYBIT.MONUSDTP` from `1.92%` to `8.99%` (1s) and `1.86%` to `7.04%`
 (2s).
 
+### Lesson 5: Iterate across multiple instruments with walk-forward CV and a locked holdout
+
+A change that looks strong on one asset can easily overfit to that asset's
+spread or tick regime. To test further behavioral improvements rigorously, we
+ran a multi-iteration loop across **four distinct assets** (**ETH**, **SOL**,
+**HYPE**, and **MON** — 12 venue targets total, >1M 1-second rows across 6 days)
+using 3 expanding chronological CV folds (`Nov 15–18`, 60s purge gap, inner CV
+for Ridge `alpha`) and **locked, untouched holdout days (`Nov 21–22`)** only
+evaluated once at the end.
+
+Three clean, general upgrades won across all four assets on both CV and the
+locked holdout:
+
+1. **Concave packet compression (`power = 0.5`, `sign(x) * sqrt(|x|)`):**
+   beat linear (`power = 1.0`) on all targets across ETH and MON at **zero
+   extra model parameters**, matching the empirical square-root law of order-book
+   impact.
+2. **Rank-weighted top-`N` levels (`levels = 3`, harmonic weights
+   `1 / (1 + rank)`):** completely invariant to tick size and spread across
+   tight-spread majors (ETH, SOL) and wider-spread assets (HYPE, MON), running
+   in `O(N)` per update.
+3. **4-way `queue` vs `reprice` decomposition (`queue_add`, `queue_cancel`,
+   `reprice_add`, `reprice_cancel`):** separating same-price queue churn from
+   new-level creations and full-level wipes (which are partially collinear with
+   leader midpoints) — paired with sub-second decay (`100ms + 500ms` via
+   `TimeClock` + `Accumulator` + `EMA`) — lifted 1s locked-holdout ΔR² on
+   **12/12 targets** over BBO `add`/`cancel` (for example, `ETH binp`
+   `+0.24% → +0.82%`, `SOL binp` `+1.20% → +2.97%`, `HYPE binp`
+   `+1.16% → +2.02%`, `HYPE cb` `+1.26% → +3.18%`, `MON cb` `+6.59% → +8.03%`).
+
+Just as importantly, cross-instrument CV **rejected** three ideas that did not
+generalize: per-side depth normalization (helped MON, >2× worse on ETH due to
+1-lot flickers on the thin side of a deep book), rolling 10s EWMA depth
+normalization (dead heat against instantaneous `max(prev_depth, new_depth)`),
+and geometric rank decay (no better than parameter-free harmonic `1 / (1 + rank)`).
+
 ---
 
 ## 6. Pin Behavior With Unit Tests and a Sampling Fixture

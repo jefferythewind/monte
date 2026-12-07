@@ -350,6 +350,16 @@ class PriceForRestingQuantity(Signal):
 class PassiveOFIImpulse(Signal):
     """Packet-level impulse measuring passive (non-trade) order flow imbalance."""
 
+    _VALID_COMPONENTS = frozenset({
+        "net",
+        "add",
+        "cancel",
+        "queue_add",
+        "queue_cancel",
+        "reprice_add",
+        "reprice_cancel",
+    })
+
     def __init__(
         self,
         instrument: str,
@@ -358,14 +368,25 @@ class PassiveOFIImpulse(Signal):
         component: str = "net",
         passive_only: bool = True,
         decay_bps: int | float | None = None,
+        levels: int | None = None,
+        power: int | float = 1.0,
     ) -> None:
         normalized_band = _validated_depth_bps(band_bps)
         if unit not in {"notional", "base", "normalized"}:
             raise ValueError("unit must be 'notional', 'base', or 'normalized'")
-        if component not in {"net", "add", "cancel"}:
-            raise ValueError("component must be 'net', 'add', or 'cancel'")
+        if component not in self._VALID_COMPONENTS:
+            raise ValueError(
+                "component must be one of 'net', 'add', 'cancel', "
+                "'queue_add', 'queue_cancel', 'reprice_add', or 'reprice_cancel'"
+            )
         if not isinstance(passive_only, bool):
             raise ValueError("passive_only must be a bool")
+        if (
+            not isinstance(power, int | float)
+            or isinstance(power, bool)
+            or power < 0
+        ):
+            raise ValueError("power must be a non-negative number")
         params: dict[str, object] = {
             "instrument": instrument,
             "band_bps": normalized_band,
@@ -383,6 +404,13 @@ class PassiveOFIImpulse(Signal):
             if isinstance(decay_bps, float) and decay_bps.is_integer():
                 decay_bps = int(decay_bps)
             params["decay_bps"] = decay_bps
+        if levels is not None:
+            if not isinstance(levels, int) or isinstance(levels, bool) or levels < 1:
+                raise ValueError("levels must be a positive integer")
+            params["levels"] = levels
+        # Omit default power=1.0 so existing signal ids are unchanged.
+        if power != 1:
+            params["power"] = int(power) if isinstance(power, float) and power.is_integer() else power
         super().__init__(name="PassiveOFIImpulse", params=params)
 
     @property
@@ -410,12 +438,24 @@ class PassiveOFIImpulse(Signal):
         value = self.params.get("decay_bps")
         return None if value is None else value
 
+    @property
+    def levels(self) -> int | None:
+        value = self.params.get("levels")
+        return None if value is None else int(value)
+
+    @property
+    def power(self) -> int | float:
+        return self.params.get("power", 1.0)
+
     def _readable_str(self) -> str:
-        parts = [self.instrument, f"band={self.band_bps}bps", self.unit]
-        if self.decay_bps is not None:
+        scope = f"levels={self.levels}" if self.levels is not None else f"band={self.band_bps}bps"
+        parts = [self.instrument, scope, self.unit]
+        if self.decay_bps is not None and self.levels is None:
             parts.append(f"decay={self.decay_bps}bps")
         if self.component != "net":
             parts.append(self.component)
+        if self.power != 1:
+            parts.append(f"power={self.power}")
         if not self.passive_only:
             parts.append("total")
         return f"PassiveOFIImpulse({', '.join(parts)})"

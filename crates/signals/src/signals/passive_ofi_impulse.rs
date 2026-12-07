@@ -10,10 +10,22 @@
 //!   midpoint (default `15.0`). `0.0` selects canonical BBO mode
 //!   (Cont–Kukanov–Stoikov 2014); positive values sum signed level quantity
 //!   changes for all levels within `±band_bps` of the pre-update midpoint.
+//!   Ignored when `levels` is set.
+//! - `levels`: optional positive integer `N`. When set, diffs the top `N`
+//!   price levels on each side weighted by harmonic rank `1 / (1 + rank)`,
+//!   making the signal invariant to tick size and spread.
+//! - `decay_bps`: optional positive exponential distance decay in basis points
+//!   for `band_bps > 0` mode.
 //! - `unit`: `"notional"` (default, `Δq * p`), `"base"` (`Δq`), or
-//!   `"normalized"` (`ΔOFI_notional / prev_band_depth_notional`, dimensionless).
-//! - `component`: `"net"` (default, adds + cancels), `"add"` (passive adds
-//!   only), or `"cancel"` (passive removals/cancels only).
+//!   `"normalized"` (`ΔOFI_notional / max(prev_depth_notional, new_depth_notional)`).
+//! - `component`: `"net"` (default, adds + cancels), `"add"`, `"cancel"`,
+//!   `"queue_add"`, `"queue_cancel"`, `"reprice_add"`, or `"reprice_cancel"`.
+//!   `queue_*` isolates same-price queue updates while `reprice_*` isolates
+//!   new-level creations / BBO improvements (`reprice_add`) and full-level
+//!   wipes / BBO drops (`reprice_cancel`).
+//! - `power`: non-negative concave compression exponent (default `1.0`),
+//!   applying `sign(x) * |x|^power` per book transition (`0.5` = square-root
+//!   impact compression, `0.0` = signed event count).
 //! - `passive_only`: boolean (default `true`). When `true`, excludes
 //!   trade-induced book removals so passive OFI does not double-count
 //!   aggressive trade flow.
@@ -75,6 +87,10 @@ enum OfiComponent {
     Net,
     Add,
     Cancel,
+    QueueAdd,
+    QueueCancel,
+    RepriceAdd,
+    RepriceCancel,
 }
 
 impl OfiComponent {
@@ -93,24 +109,59 @@ impl OfiComponent {
             "net" => Ok(Self::Net),
             "add" => Ok(Self::Add),
             "cancel" => Ok(Self::Cancel),
+            "queue_add" => Ok(Self::QueueAdd),
+            "queue_cancel" => Ok(Self::QueueCancel),
+            "reprice_add" => Ok(Self::RepriceAdd),
+            "reprice_cancel" => Ok(Self::RepriceCancel),
             other => Err(BuildError::InvalidField {
                 signal: config.id.clone(),
                 field: "component".to_owned(),
-                message: format!("must be net, add, or cancel, got {other}"),
+                message: format!(
+                    "must be net, add, cancel, queue_add, queue_cancel, reprice_add, or reprice_cancel, got {other}"
+                ),
             }),
         }
+    }
+
+    fn is_add_only(self) -> bool {
+        matches!(self, Self::Add | Self::QueueAdd | Self::RepriceAdd)
+    }
+}
+
+fn apply_power(x: f64, power: f64) -> f64 {
+    if x == 0.0 || !x.is_finite() {
+        return 0.0;
+    }
+    if (power - 1.0).abs() < 1e-12 {
+        x
+    } else if power == 0.0 {
+        x.signum()
+    } else if (power - 0.5).abs() < 1e-12 {
+        x.signum() * x.abs().sqrt()
+    } else {
+        x.signum() * x.abs().powf(power)
     }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 struct OfiDelta {
-    add: f64,
-    cancel: f64,
+    queue_add: f64,
+    queue_cancel: f64,
+    reprice_add: f64,
+    reprice_cancel: f64,
     prev_depth_notional: f64,
     new_depth_notional: f64,
 }
 
 impl OfiDelta {
+    fn add(self) -> f64 {
+        self.queue_add + self.reprice_add
+    }
+
+    fn cancel(self) -> f64 {
+        self.queue_cancel + self.reprice_cancel
+    }
+
     fn norm_denom(self) -> f64 {
         self.prev_depth_notional.max(self.new_depth_notional)
     }
@@ -132,8 +183,10 @@ struct PassiveOfiImpulseSignal {
     band_bps: f64,
     retain_bps: f64,
     decay_bps: Option<f64>,
+    levels: Option<usize>,
     unit: OfiUnit,
     component: OfiComponent,
+    power: f64,
     passive_only: bool,
     seeded: bool,
     prev_mid: f64,
@@ -206,7 +259,7 @@ impl Signal for PassiveOfiImpulseSignal {
         let dist_weight = self.distance_weight(event.update.price);
         self.seed_from_feed(event.feed, mid, bbo);
 
-        if !in_scope || self.component == OfiComponent::Add {
+        if !in_scope || self.component.is_add_only() {
             return SignalUpdate::none();
         }
 
@@ -214,13 +267,18 @@ impl Signal for PassiveOfiImpulseSignal {
             * event.update.size
             * self.unit.price_weight(event.update.price)
             * dist_weight;
+        let synth_cancel = match self.component {
+            OfiComponent::QueueCancel => synthetic_delta.queue_cancel,
+            OfiComponent::RepriceCancel => synthetic_delta.reprice_cancel,
+            _ => synthetic_delta.cancel(),
+        };
         // Trade impact removes resting liquidity, so its book-side counterpart
-        // lives in `synthetic_delta.cancel`. Subtracting only the unmatched
+        // lives in the cancel component. Subtracting only the unmatched
         // remainder satisfies:
         //   (raw_book_ofi - synthetic_cancel) - (trade_ofi - synthetic_cancel)
         //   == raw_book_ofi - trade_ofi
         // across both leading-trade and non-leading-trade venues.
-        let unmatched_raw = trade_ofi_raw - synthetic_delta.cancel;
+        let unmatched_raw = trade_ofi_raw - synth_cancel;
         let deduction = match self.unit {
             OfiUnit::Notional | OfiUnit::Base => unmatched_raw,
             OfiUnit::Normalized => {
@@ -237,7 +295,7 @@ impl Signal for PassiveOfiImpulseSignal {
         if deduction == 0.0 || !deduction.is_finite() {
             return SignalUpdate::none();
         }
-        self.packet_ofi -= deduction;
+        self.packet_ofi -= apply_power(deduction, self.power);
         self.set_number_and_validity(Some(self.packet_ofi))
     }
 
@@ -289,7 +347,7 @@ impl PassiveOfiImpulseSignal {
 
         let delta = self.compute_delta(feed, bbo);
         self.seed_from_feed(feed, mid, bbo);
-        let inc = self.select_delta(delta);
+        let inc = apply_power(self.select_delta(delta), self.power);
         if inc.is_finite() {
             self.packet_ofi += inc;
         }
@@ -300,7 +358,17 @@ impl PassiveOfiImpulseSignal {
         self.seeded = true;
         self.prev_mid = mid;
         self.prev_bbo = Some(bbo);
-        if self.band_bps > 0.0 {
+        if let Some(n) = self.levels {
+            let keep = n * 2 + 4;
+            self.prev_bids.clear();
+            for level in feed.buy_book().levels().iter().take(keep) {
+                self.prev_bids.push((level.price, level.quantity()));
+            }
+            self.prev_asks.clear();
+            for level in feed.sell_book().levels().iter().take(keep) {
+                self.prev_asks.push((level.price, level.quantity()));
+            }
+        } else if self.band_bps > 0.0 {
             let low = mid * (1.0 - self.retain_bps / 10_000.0);
             let high = mid * (1.0 + self.retain_bps / 10_000.0);
             self.prev_bids.clear();
@@ -328,7 +396,7 @@ impl PassiveOfiImpulseSignal {
         let Some(decay_bps) = self.decay_bps else {
             return 1.0;
         };
-        if self.band_bps == 0.0 || self.prev_mid <= 0.0 {
+        if self.levels.is_some() || self.band_bps == 0.0 || self.prev_mid <= 0.0 {
             return 1.0;
         }
         let dist_bps = ((price - self.prev_mid).abs() / self.prev_mid) * 10_000.0;
@@ -336,7 +404,18 @@ impl PassiveOfiImpulseSignal {
     }
 
     fn trade_in_scope(&self, side: Side, price: f64) -> bool {
-        if self.band_bps > 0.0 {
+        if let Some(n) = self.levels {
+            match side {
+                Side::Buy => {
+                    let cutoff = self.prev_asks.get(n.saturating_sub(1)).map(|(p, _)| *p);
+                    cutoff.is_some_and(|c| price <= c * (1.0 + BBO_PRICE_EPS_REL))
+                }
+                Side::Sell => {
+                    let cutoff = self.prev_bids.get(n.saturating_sub(1)).map(|(p, _)| *p);
+                    cutoff.is_some_and(|c| price >= c * (1.0 - BBO_PRICE_EPS_REL))
+                }
+            }
+        } else if self.band_bps > 0.0 {
             if self.prev_mid <= 0.0 {
                 return false;
             }
@@ -353,7 +432,9 @@ impl PassiveOfiImpulseSignal {
     }
 
     fn compute_delta(&self, feed: &Feed, new_bbo: BboState) -> OfiDelta {
-        if self.band_bps == 0.0 {
+        if let Some(n) = self.levels {
+            self.compute_top_n_delta(feed, n)
+        } else if self.band_bps == 0.0 {
             self.compute_bbo_delta(new_bbo)
         } else {
             self.compute_band_delta(feed)
@@ -364,63 +445,175 @@ impl PassiveOfiImpulseSignal {
         let Some(prev) = self.prev_bbo else {
             return OfiDelta::default();
         };
-        let mut add = 0.0;
-        let mut cancel = 0.0;
+        let mut d = OfiDelta {
+            prev_depth_notional: prev.bid_price * prev.bid_qty + prev.ask_price * prev.ask_qty,
+            new_depth_notional: new_bbo.bid_price * new_bbo.bid_qty
+                + new_bbo.ask_price * new_bbo.ask_qty,
+            ..Default::default()
+        };
 
         // Bid side (Cont-Kukanov-Stoikov 2014):
-        // P_new^b > P_prev^b => +q_new^b (add)
-        // P_new^b < P_prev^b => -q_prev^b (cancel)
-        // P_new^b == P_prev^b => q_new^b - q_prev^b
+        // P_new^b > P_prev^b => +q_new^b (reprice_add)
+        // P_new^b < P_prev^b => -q_prev^b (reprice_cancel)
+        // P_new^b == P_prev^b => q_new^b - q_prev^b (queue_add / queue_cancel)
         if new_bbo.bid_price > prev.bid_price {
-            add += new_bbo.bid_qty * self.unit.price_weight(new_bbo.bid_price);
+            d.reprice_add += new_bbo.bid_qty * self.unit.price_weight(new_bbo.bid_price);
         } else if new_bbo.bid_price < prev.bid_price {
-            cancel -= prev.bid_qty * self.unit.price_weight(prev.bid_price);
+            d.reprice_cancel -= prev.bid_qty * self.unit.price_weight(prev.bid_price);
         } else {
             let dq = new_bbo.bid_qty - prev.bid_qty;
             let w = self.unit.price_weight(new_bbo.bid_price);
             if dq > 0.0 {
-                add += dq * w;
+                d.queue_add += dq * w;
             } else if dq < 0.0 {
-                cancel += dq * w;
+                d.queue_cancel += dq * w;
             }
         }
 
         // Ask side (negated so ask add is bearish and ask cancel is bullish):
-        // P_new^a < P_prev^a => -q_new^a (add)
-        // P_new^a > P_prev^a => +q_prev^a (cancel)
-        // P_new^a == P_prev^a => -(q_new^a - q_prev^a)
+        // P_new^a < P_prev^a => -q_new^a (reprice_add)
+        // P_new^a > P_prev^a => +q_prev^a (reprice_cancel)
+        // P_new^a == P_prev^a => -(q_new^a - q_prev^a) (queue_add / queue_cancel)
         if new_bbo.ask_price < prev.ask_price {
-            add -= new_bbo.ask_qty * self.unit.price_weight(new_bbo.ask_price);
+            d.reprice_add -= new_bbo.ask_qty * self.unit.price_weight(new_bbo.ask_price);
         } else if new_bbo.ask_price > prev.ask_price {
-            cancel += prev.ask_qty * self.unit.price_weight(prev.ask_price);
+            d.reprice_cancel += prev.ask_qty * self.unit.price_weight(prev.ask_price);
         } else {
             let dq = new_bbo.ask_qty - prev.ask_qty;
             let w = self.unit.price_weight(new_bbo.ask_price);
             if dq > 0.0 {
-                add -= dq * w;
+                d.queue_add -= dq * w;
             } else if dq < 0.0 {
-                cancel -= dq * w;
+                d.queue_cancel -= dq * w;
             }
         }
 
-        let prev_depth_notional = prev.bid_price * prev.bid_qty + prev.ask_price * prev.ask_qty;
-        let new_depth_notional =
-            new_bbo.bid_price * new_bbo.bid_qty + new_bbo.ask_price * new_bbo.ask_qty;
-        OfiDelta {
-            add,
-            cancel,
-            prev_depth_notional,
-            new_depth_notional,
+        d
+    }
+
+    fn compute_top_n_delta(&self, feed: &Feed, n: usize) -> OfiDelta {
+        let mut d = OfiDelta::default();
+
+        // Anchor the top-N price cutoffs on the pre-update book so a small move
+        // does not pop resting tail levels in and out of the diff.
+        let bid_low = self
+            .prev_bids
+            .get(n.saturating_sub(1))
+            .or_else(|| self.prev_bids.last())
+            .map(|(p, _)| *p)
+            .unwrap_or(0.0);
+        let ask_high = self
+            .prev_asks
+            .get(n.saturating_sub(1))
+            .or_else(|| self.prev_asks.last())
+            .map(|(p, _)| *p)
+            .unwrap_or(f64::INFINITY);
+
+        let prev_bids = &self.prev_bids;
+        let new_bids = feed.buy_book().levels();
+        let (mut i, mut j, mut rank) = (0usize, 0usize, 0usize);
+        loop {
+            let prev_item = prev_bids.get(i).copied().filter(|(p, _)| *p >= bid_low);
+            let new_item = new_bids
+                .get(j)
+                .map(|l| (l.price, l.quantity()))
+                .filter(|(p, _)| *p >= bid_low);
+            let (price, pq, nq) = match (prev_item, new_item) {
+                (Some((pp, pq)), Some((np, nq))) if pp == np => {
+                    i += 1;
+                    j += 1;
+                    (pp, pq, nq)
+                }
+                (Some((pp, pq)), Some((np, _))) if pp > np => {
+                    i += 1;
+                    (pp, pq, 0.0)
+                }
+                (Some(_), Some((np, nq))) => {
+                    j += 1;
+                    (np, 0.0, nq)
+                }
+                (Some((pp, pq)), None) => {
+                    i += 1;
+                    (pp, pq, 0.0)
+                }
+                (None, Some((np, nq))) => {
+                    j += 1;
+                    (np, 0.0, nq)
+                }
+                (None, None) => break,
+            };
+            let rw = 1.0 / (1.0 + rank as f64);
+            rank += 1;
+            d.prev_depth_notional += price * pq * rw;
+            d.new_depth_notional += price * nq * rw;
+            let weighted = (nq - pq) * self.unit.price_weight(price) * rw;
+            if pq == 0.0 && nq > 0.0 {
+                d.reprice_add += weighted;
+            } else if pq > 0.0 && nq == 0.0 {
+                d.reprice_cancel += weighted;
+            } else if weighted > 0.0 {
+                d.queue_add += weighted;
+            } else if weighted < 0.0 {
+                d.queue_cancel += weighted;
+            }
         }
+
+        let prev_asks = &self.prev_asks;
+        let new_asks = feed.sell_book().levels();
+        let (mut i, mut j, mut rank) = (0usize, 0usize, 0usize);
+        loop {
+            let prev_item = prev_asks.get(i).copied().filter(|(p, _)| *p <= ask_high);
+            let new_item = new_asks
+                .get(j)
+                .map(|l| (l.price, l.quantity()))
+                .filter(|(p, _)| *p <= ask_high);
+            let (price, pq, nq) = match (prev_item, new_item) {
+                (Some((pp, pq)), Some((np, nq))) if pp == np => {
+                    i += 1;
+                    j += 1;
+                    (pp, pq, nq)
+                }
+                (Some((pp, pq)), Some((np, _))) if pp < np => {
+                    i += 1;
+                    (pp, pq, 0.0)
+                }
+                (Some(_), Some((np, nq))) => {
+                    j += 1;
+                    (np, 0.0, nq)
+                }
+                (Some((pp, pq)), None) => {
+                    i += 1;
+                    (pp, pq, 0.0)
+                }
+                (None, Some((np, nq))) => {
+                    j += 1;
+                    (np, 0.0, nq)
+                }
+                (None, None) => break,
+            };
+            let rw = 1.0 / (1.0 + rank as f64);
+            rank += 1;
+            d.prev_depth_notional += price * pq * rw;
+            d.new_depth_notional += price * nq * rw;
+            let weighted = (nq - pq) * self.unit.price_weight(price) * rw;
+            if pq == 0.0 && nq > 0.0 {
+                d.reprice_add -= weighted;
+            } else if pq > 0.0 && nq == 0.0 {
+                d.reprice_cancel -= weighted;
+            } else if weighted > 0.0 {
+                d.queue_add -= weighted;
+            } else if weighted < 0.0 {
+                d.queue_cancel -= weighted;
+            }
+        }
+
+        d
     }
 
     fn compute_band_delta(&self, feed: &Feed) -> OfiDelta {
         let low = self.prev_mid * (1.0 - self.band_bps / 10_000.0);
         let high = self.prev_mid * (1.0 + self.band_bps / 10_000.0);
-        let mut add = 0.0;
-        let mut cancel = 0.0;
-        let mut prev_depth_notional = 0.0;
-        let mut new_depth_notional = 0.0;
+        let mut d = OfiDelta::default();
 
         // Bid side: sorted descending by price.
         let prev_bids = &self.prev_bids;
@@ -464,13 +657,17 @@ impl PassiveOfiImpulseSignal {
                 (None, None) => break,
             };
             let dw = self.distance_weight(price);
-            prev_depth_notional += price * pq * dw;
-            new_depth_notional += price * nq * dw;
+            d.prev_depth_notional += price * pq * dw;
+            d.new_depth_notional += price * nq * dw;
             let weighted = (nq - pq) * self.unit.price_weight(price) * dw;
-            if weighted > 0.0 {
-                add += weighted;
+            if pq == 0.0 && nq > 0.0 {
+                d.reprice_add += weighted;
+            } else if pq > 0.0 && nq == 0.0 {
+                d.reprice_cancel += weighted;
+            } else if weighted > 0.0 {
+                d.queue_add += weighted;
             } else if weighted < 0.0 {
-                cancel += weighted;
+                d.queue_cancel += weighted;
             }
         }
 
@@ -516,29 +713,32 @@ impl PassiveOfiImpulseSignal {
                 (None, None) => break,
             };
             let dw = self.distance_weight(price);
-            prev_depth_notional += price * pq * dw;
-            new_depth_notional += price * nq * dw;
+            d.prev_depth_notional += price * pq * dw;
+            d.new_depth_notional += price * nq * dw;
             let weighted = (nq - pq) * self.unit.price_weight(price) * dw;
-            if weighted > 0.0 {
-                add -= weighted;
+            if pq == 0.0 && nq > 0.0 {
+                d.reprice_add -= weighted;
+            } else if pq > 0.0 && nq == 0.0 {
+                d.reprice_cancel -= weighted;
+            } else if weighted > 0.0 {
+                d.queue_add -= weighted;
             } else if weighted < 0.0 {
-                cancel -= weighted;
+                d.queue_cancel -= weighted;
             }
         }
 
-        OfiDelta {
-            add,
-            cancel,
-            prev_depth_notional,
-            new_depth_notional,
-        }
+        d
     }
 
     fn select_delta(&self, delta: OfiDelta) -> f64 {
         let raw = match self.component {
-            OfiComponent::Net => delta.add + delta.cancel,
-            OfiComponent::Add => delta.add,
-            OfiComponent::Cancel => delta.cancel,
+            OfiComponent::Net => delta.add() + delta.cancel(),
+            OfiComponent::Add => delta.add(),
+            OfiComponent::Cancel => delta.cancel(),
+            OfiComponent::QueueAdd => delta.queue_add,
+            OfiComponent::QueueCancel => delta.queue_cancel,
+            OfiComponent::RepriceAdd => delta.reprice_add,
+            OfiComponent::RepriceCancel => delta.reprice_cancel,
         };
         match self.unit {
             OfiUnit::Notional | OfiUnit::Base => raw,
@@ -614,6 +814,27 @@ pub(crate) fn build_passive_ofi_impulse_signal(
             message: "must be finite and positive".to_owned(),
         });
     }
+    let levels = match optional_f64_param(config, "levels")? {
+        None => None,
+        Some(v) => {
+            if !v.is_finite() || v < 1.0 || v.fract() != 0.0 {
+                return Err(BuildError::InvalidField {
+                    signal: config.id.clone(),
+                    field: "levels".to_owned(),
+                    message: "must be a positive integer".to_owned(),
+                });
+            }
+            Some(v as usize)
+        }
+    };
+    let power = optional_f64_param(config, "power")?.unwrap_or(1.0);
+    if !power.is_finite() || power < 0.0 {
+        return Err(BuildError::InvalidField {
+            signal: config.id.clone(),
+            field: "power".to_owned(),
+            message: "must be finite and non-negative".to_owned(),
+        });
+    }
     let unit = OfiUnit::parse(config)?;
     let component = OfiComponent::parse(config)?;
     let passive_only = optional_bool_param(config, "passive_only", true)?;
@@ -632,8 +853,10 @@ pub(crate) fn build_passive_ofi_impulse_signal(
         band_bps,
         retain_bps,
         decay_bps,
+        levels,
         unit,
         component,
+        power,
         passive_only,
         seeded: false,
         prev_mid: 0.0,
@@ -1022,11 +1245,194 @@ mod tests {
     }
 
     #[test]
+    fn bbo_queue_reprice_and_power_compression() {
+        let mut graph = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "PassiveOFIImpulse:qadd",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("unit", json!("base")),
+                        ("component", json!("queue_add")),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:qcan",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("unit", json!("base")),
+                        ("component", json!("queue_cancel")),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:radd",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("unit", json!("base")),
+                        ("component", json!("reprice_add")),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:rcan",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("unit", json!("base")),
+                        ("component", json!("reprice_cancel")),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:sqrt",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("unit", json!("base")),
+                        ("component", json!("net")),
+                        ("power", json!(0.5)),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:sign",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("unit", json!("base")),
+                        ("component", json!("net")),
+                        ("power", json!(0.0)),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("graph should build");
+
+        let mut feed = seeded_feed(&graph, &[(100.0, 10.0)], &[(101.0, 10.0)]);
+        send_snapshot(&mut graph, &feed, 1);
+
+        // Same-price bid add (+9) => queue_add=+9, reprice_add=0, sqrt=+3, sign=+1.
+        feed.apply_book_update(&book_upd(Side::Buy, 100.0, 19.0, 2));
+        send_book_delta(&mut graph, &feed, Side::Buy, 100.0, 19.0, 2);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:qadd", 9.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:radd", 0.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:sqrt", 3.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:sign", 1.0);
+        graph.on_after_packet();
+
+        // New best bid at 100.5 (qty=16) => reprice_add=+16, queue_add=0, sqrt=+4, sign=+1.
+        feed.apply_book_update(&book_upd(Side::Buy, 100.5, 16.0, 3));
+        send_book_delta(&mut graph, &feed, Side::Buy, 100.5, 16.0, 3);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:qadd", 0.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:radd", 16.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:sqrt", 4.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:sign", 1.0);
+        graph.on_after_packet();
+
+        // Full wipe of best bid at 100.5 => reprice_cancel=-16, queue_cancel=0, sqrt=-4, sign=-1.
+        feed.apply_book_update(&book_upd(Side::Buy, 100.5, 0.0, 4));
+        send_book_delta(&mut graph, &feed, Side::Buy, 100.5, 0.0, 4);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:qcan", 0.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:rcan", -16.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:sqrt", -4.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:sign", -1.0);
+        graph.on_after_packet();
+    }
+
+    #[test]
+    fn top_n_levels_uses_harmonic_weights_and_partitions_queue_vs_reprice() {
+        let mut graph = SignalGraph::from_configs(
+            &[
+                signal_config(
+                    "PassiveOFIImpulse:l2_qadd",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("levels", json!(2)),
+                        ("unit", json!("base")),
+                        ("component", json!("queue_add")),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:l2_radd",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("levels", json!(2)),
+                        ("unit", json!("base")),
+                        ("component", json!("reprice_add")),
+                    ],
+                ),
+                signal_config(
+                    "PassiveOFIImpulse:l2_rcan",
+                    "PassiveOFIImpulse",
+                    vec![
+                        ("instrument", json!("EX.A")),
+                        ("band_bps", json!(0.0)),
+                        ("levels", json!(2)),
+                        ("unit", json!("base")),
+                        ("component", json!("reprice_cancel")),
+                    ],
+                ),
+            ],
+            &SignalRegistry::with_builtins(),
+        )
+        .expect("graph should build");
+
+        // Top 2 bids: 100.0 (rank 0, w=1.0), 99.0 (rank 1, w=0.5). 98.0 is outside top 2.
+        let mut feed = seeded_feed(
+            &graph,
+            &[(100.0, 10.0), (99.0, 20.0), (98.0, 30.0)],
+            &[(101.0, 10.0), (102.0, 20.0)],
+        );
+        send_snapshot(&mut graph, &feed, 1);
+
+        // Add +8 at rank-1 bid 99.0 => queue_add = 8 * (1 / 2) = +4.0.
+        feed.apply_book_update(&book_upd(Side::Buy, 99.0, 28.0, 2));
+        send_book_delta(&mut graph, &feed, Side::Buy, 99.0, 28.0, 2);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:l2_qadd", 4.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:l2_radd", 0.0);
+        graph.on_after_packet();
+
+        // Update outside top-2 cutoff (98.0) => 0.0 impulse.
+        feed.apply_book_update(&book_upd(Side::Buy, 98.0, 50.0, 3));
+        send_book_delta(&mut graph, &feed, Side::Buy, 98.0, 50.0, 3);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:l2_qadd", 0.0);
+        graph.on_after_packet();
+
+        // New inside bid at 100.5 (qty=6, rank 0, w=1.0) => reprice_add=+6.0, queue_add=0.0.
+        feed.apply_book_update(&book_upd(Side::Buy, 100.5, 6.0, 4));
+        send_book_delta(&mut graph, &feed, Side::Buy, 100.5, 6.0, 4);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:l2_radd", 6.0);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:l2_qadd", 0.0);
+        graph.on_after_packet();
+
+        // Full wipe of rank-0 bid 100.5 (qty 6 -> 0) => reprice_cancel=-6.0.
+        feed.apply_book_update(&book_upd(Side::Buy, 100.5, 0.0, 5));
+        send_book_delta(&mut graph, &feed, Side::Buy, 100.5, 0.0, 5);
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:l2_rcan", -6.0);
+        graph.on_after_packet();
+    }
+
+    #[test]
     fn rejects_invalid_parameters() {
         for (field, bad_val) in [
             ("band_bps", json!(-1.0)),
             ("decay_bps", json!(0.0)),
             ("decay_bps", json!(-5.0)),
+            ("levels", json!(0)),
+            ("levels", json!(1.5)),
+            ("levels", json!(-2)),
+            ("power", json!(-0.5)),
             ("unit", json!("usd")),
             ("component", json!("both")),
         ] {
