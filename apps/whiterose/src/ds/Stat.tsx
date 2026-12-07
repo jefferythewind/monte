@@ -29,7 +29,7 @@ export function Stat({ label, value, info, sub, tone, small, extra }: StatProps)
     <div className="ds-stat">
       <div className="ds-stat__label">
         {label}
-        {info ? <span className="ds-stat__info" data-tip={info} aria-label={info} role="img"><Icon name="info" size={13} /></span> : null}
+        {info ? <span className="ds-stat__info" data-tip={info} aria-label={info} role="img" tabIndex={0}><Icon name="info" size={13} /></span> : null}
       </div>
       <div className={cx("ds-stat__value", small && "ds-stat__value--sm", toneClass)}>{value}</div>
       {sub != null && sub !== "" ? <div className="ds-stat__sub">{sub}</div> : null}

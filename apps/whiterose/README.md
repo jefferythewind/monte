@@ -281,7 +281,10 @@ where it went, that a press registered. The rules, all in `src/ds/`:
   pressed; touch targets are at least 44 px.
 - Labels show in one tooltip (`data-tip` on any element, `Tooltip.tsx`):
   after a short rest, at once for the next neighbour, kept inside the
-  viewport, never on touch. Do not use `title`.
+  viewport, never on touch. Do not use `title`. While it shows, the element
+  is described by it (`aria-describedby`). A tip is never the only label:
+  a bare figure carries a screen-reader word too (`sr-only`), and an
+  element whose tip explains more than it shows is focusable.
 - Live data never changes the height of the page. Lists that grow and
   shrink with the market get a fixed height (`FeedList`, `DataTable`'s
   `height`); alerts on a strategy sit in one slot of fixed height. New

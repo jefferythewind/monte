@@ -97,7 +97,8 @@ export function StatsStrip({ strategy, omit = [] }: { strategy: Strategy; omit?:
   return (
     <dl className="stats-strip" aria-label="Key figures" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
       {items.map(item => (
-        <div key={item.key} className="stats-strip__item" data-tip={[item.info, item.sub].filter(Boolean).join("\n")}>
+        // Focusable when it has more to say than shows: the keyboard reaches its tip too.
+        <div key={item.key} className="stats-strip__item" data-tip={[item.info, item.sub].filter(Boolean).join("\n")} tabIndex={item.info ? 0 : undefined}>
           <dt>{item.label}</dt>
           <dd className={toneClass(item.tone)}>{item.value}</dd>
           {/* Drawdown keeps its limits in words under the meter: they are not on screen anywhere else with the panel folded. */}
@@ -114,7 +115,7 @@ export function StatsList({ strategy }: { strategy: Strategy }) {
   return (
     <dl className="stats-list">
       {figures(strategy).map(item => (
-        <div key={item.key} className="stats-list__row" data-tip={item.info}>
+        <div key={item.key} className="stats-list__row" data-tip={item.info} tabIndex={item.info ? 0 : undefined}>
           <dt>{item.label}</dt>
           <dd className={cx(toneClass(item.tone))}>{item.value}</dd>
           <span className="stats-list__sub">{item.sub}</span>

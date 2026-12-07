@@ -109,6 +109,8 @@
   --z-popover: 40;
   --z-modal: 60;
   --z-toast: 80;
+  /* Above everything, toasts and dialogs included: it labels what is under the pointer. */
+  --z-tooltip: 1000;
 
   /* Layout */
   --sidebar-width: 236px;

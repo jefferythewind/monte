@@ -47,8 +47,8 @@ function PriceTile({ instrument, actions, reorder }: {
       <header className="price-tile__head ladder-card__head--movable" {...reorder.handle}>
         <MarketName instrument={instrument} size="sm" />
         <span className="price-tile__facts" data-selectable>
-          {book?.spread_bps != null ? <span data-tip="Spread">{f.bps(book.spread_bps, 1)}</span> : null}
-          {offset != null ? <span className={offset >= 0 ? "pos" : "neg"} data-tip="Fair value against the mid">Δ {f.signed(offset, 1)} bps</span> : null}
+          {book?.spread_bps != null ? <span data-tip="Spread"><span className="sr-only">Spread </span>{f.bps(book.spread_bps, 1)}</span> : null}
+          {offset != null ? <span className={offset >= 0 ? "pos" : "neg"} data-tip="Fair value against the mid"><span className="sr-only">Fair value against the mid </span>Δ {f.signed(offset, 1)} bps</span> : null}
         </span>
         <span className="ladder-card__end">{actions}</span>
       </header>

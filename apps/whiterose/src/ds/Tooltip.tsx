@@ -8,6 +8,22 @@ const DELAY = 700;
 const WARM = 500;
 const GAP = 6;
 const EDGE = 8;
+const ID = "ds-tooltip";
+
+/** Points the element's description at the bubble while it shows, and puts its own back after. */
+function describe(el: HTMLElement) {
+  const own = el.getAttribute("aria-describedby");
+  if (own?.split(" ").includes(ID)) return;
+  el.dataset.tipDescribedby = own ?? "";
+  el.setAttribute("aria-describedby", own ? `${own} ${ID}` : ID);
+}
+function undescribe(el: HTMLElement | null) {
+  if (!el || el.dataset.tipDescribedby == null) return;
+  const own = el.dataset.tipDescribedby;
+  delete el.dataset.tipDescribedby;
+  if (own) el.setAttribute("aria-describedby", own);
+  else el.removeAttribute("aria-describedby");
+}
 
 interface Tip { text: string; x: number; y: number; below: boolean; instant: boolean }
 
@@ -18,6 +34,9 @@ interface Tip { text: string; x: number; y: number; below: boolean; instant: boo
  * along a toolbar reads every label. It sits above its element unless there is
  * no room, and never leaves the viewport. Touch never shows it: anything with
  * a tooltip must also make sense without one.
+ *
+ * While it shows, the element is described by it, so a screen reader reads
+ * the tip of whatever has focus.
  */
 export function TooltipLayer() {
   const [tip, setTip] = useState<Tip | null>(null);
@@ -32,11 +51,13 @@ export function TooltipLayer() {
       if (!text || !el.isConnected) return;
       const box = el.getBoundingClientRect();
       const below = box.top < 40;
+      describe(el);
       setTip({ text, x: box.left + box.width / 2, y: below ? box.bottom + GAP : box.top - GAP, below, instant });
     };
     const hide = () => {
       window.clearTimeout(timer.current);
       if (target.current) closedAt.current = performance.now();
+      undescribe(target.current);
       target.current = null;
       setTip(null);
     };
@@ -44,6 +65,7 @@ export function TooltipLayer() {
       if (target.current === el) return;
       window.clearTimeout(timer.current);
       const warm = target.current != null || performance.now() - closedAt.current < WARM;
+      undescribe(target.current);
       target.current = el;
       if (viaKeyboard || warm) show(el, true);
       else {
@@ -76,6 +98,7 @@ export function TooltipLayer() {
     window.addEventListener("blur", hide);
     return () => {
       window.clearTimeout(timer.current);
+      undescribe(target.current);
       document.removeEventListener("pointerover", onOver);
       document.removeEventListener("pointerdown", hide, true);
       document.removeEventListener("pointerleave", onLeave);
@@ -100,6 +123,7 @@ export function TooltipLayer() {
   return createPortal(
     <div
       ref={bubble}
+      id={ID}
       className="ds-tooltip"
       role="tooltip"
       data-side={tip.below ? "below" : "above"}

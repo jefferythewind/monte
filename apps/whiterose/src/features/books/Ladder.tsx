@@ -364,11 +364,11 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
         </div>
         <div className="ladder-card__facts" data-selectable>
           <StatusDot tone={health.tone} title={health.title} />
-          <span className="ladder-card__fact" data-tip="Mid price">{book ? midText(book.mid, decimals) : "—"}</span>
-          {book?.spread_bps != null ? <span className="ladder-card__fact" data-tip="Spread">{f.bps(book.spread_bps, 2)}</span> : null}
-          {latencyMs != null ? <span className="ladder-card__fact ladder-card__fact--extra" data-tip="Venue to recorder latency">{latencyMs.toFixed(0)} ms</span> : null}
-          {book?.publisher_sequence != null ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Publisher sequence">#{String(book.publisher_sequence)}</span> : null}
-          {channel ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Market data channel">{channel}</span> : null}
+          <span className="ladder-card__fact" data-tip="Mid price"><span className="sr-only">Mid </span>{book ? midText(book.mid, decimals) : "—"}</span>
+          {book?.spread_bps != null ? <span className="ladder-card__fact" data-tip="Spread"><span className="sr-only">Spread </span>{f.bps(book.spread_bps, 2)}</span> : null}
+          {latencyMs != null ? <span className="ladder-card__fact ladder-card__fact--extra" data-tip="Venue to recorder latency"><span className="sr-only">Latency </span>{latencyMs.toFixed(0)} ms</span> : null}
+          {book?.publisher_sequence != null ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Publisher sequence"><span className="sr-only">Sequence </span>#{String(book.publisher_sequence)}</span> : null}
+          {channel ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Market data channel"><span className="sr-only">Channel </span>{channel}</span> : null}
         </div>
         <OursLine instrument={instrument} book={book} strategyId={strategyId} />
       </header>
