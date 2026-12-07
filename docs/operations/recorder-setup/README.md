@@ -32,11 +32,7 @@ Related docs:
 
 | Venues | Missed data |
 | --- | --- |
-<<<<<<< HEAD
-| Binance, Bitget, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
-=======
-| Binance, Bitget, Bybit, CDC, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
->>>>>>> 8f62707 (feat(market_data): add Crypto.com (CDC) spot and perpetual market data support)
+| Binance, Bitget, Bybit, CDC, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
 | Crystal, KURU2, Perpl, UNIV3, UNIV4 *(on-chain)* | Backfillable from chain RPC; see [market data spec](../../reference/market-data-spec/README.md). |
 | Databento | Backfillable from Databento's historical API. |
 
@@ -60,13 +56,8 @@ Related docs:
 
 ### Config refresh
 
-<<<<<<< HEAD
-Recorders with hot-reload support (Hyperliquid, Binance, Bitget, Bybit, Gate,
-KuCoin, OKX, Coinbase, Kraken, Upbit, and Lighter) poll the mtime of
-=======
 Recorders with hot-reload support (Hyperliquid, Binance, Bitget, Bybit, CDC,
-Gate, OKX, Coinbase, Kraken, Upbit, and Lighter) poll the mtime of
->>>>>>> 8f62707 (feat(market_data): add Crypto.com (CDC) spot and perpetual market data support)
+Gate, KuCoin, OKX, Coinbase, Kraken, Upbit, and Lighter) poll the mtime of
 `MARKET_DATA_RECORDED_INSTRUMENTS` every
 60 seconds (`MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS`;
 `0` disables):
