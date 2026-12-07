@@ -4,13 +4,14 @@
 import { useState } from "react";
 import type React from "react";
 import {
-  Button, EmptyState, IconButton, cx, PageHeader, Popover, SearchField, Segmented, Stepper, useReorder, useToast,
+  Button, EmptyState, IconButton, cx, PageHeader, Popover, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import {
   LEVELS, MARKET_WINDOWS, now, setPref, state, strategiesOn, strategyInstruments, useTopics, type MarketView,
 } from "../../lib/store.ts";
 import { LadderCard, bookDecimals, cardStrategy, toggleExpanded } from "../books/Ladder.tsx";
+import { midText } from "../books/marks.tsx";
 import { MarketCanvas } from "../books/MarketCanvas.tsx";
 import { MarketName, VenueLogo } from "../assets/MarketIdentity.tsx";
 import { venueName } from "../../lib/market.ts";
@@ -40,7 +41,7 @@ function PriceTile({ instrument, actions, reorder }: {
   const fv = fair ? Number(fair.fair_value_number ?? fair.fair_value) : NaN;
   const mid = Number(book?.mid);
   const offset = Number.isFinite(fv) && mid > 0 ? ((fv - mid) / mid) * 1e4 : null;
-  const decimals = bookDecimals(book);
+  const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   return (
     <section className="price-tile" aria-label={instrument}>
       <header className="price-tile__head ladder-card__head--movable" {...reorder.handle}>
@@ -113,7 +114,7 @@ function Catalog({ onDone }: { onDone: () => void }) {
               return (
                 <button key={instrument} type="button" className="ds-menu__item" disabled={added} onClick={() => addPanels([instrument])}>
                   <span className="ds-menu__item-text"><MarketName instrument={instrument} size="sm" /></span>
-                  <span className="muted">{added ? "Added" : book ? f.price(book.mid) : ""}</span>
+                  <span className="muted">{added ? "Added" : book ? midText(book.mid, bookDecimals(book, state.market.get(instrument)?.tick)) : ""}</span>
                 </button>
               );
             })}
@@ -148,6 +149,7 @@ export function MarketsPage() {
     if (changed) setPref("workspace", next);
     toast(changed ? "Reordered" : "Already in that order", "info", 1500);
   };
+  const confirm = useConfirm();
   const addButton = (
     <Button variant="primary" icon="plus" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}>Add market</Button>
   );
@@ -163,7 +165,14 @@ export function MarketsPage() {
             {panels.length ? (
               <Button
                 variant="ghost"
-                onClick={() => {
+                onClick={async () => {
+                  // The workspace took a while to arrange and there is no undo.
+                  const ok = await confirm({
+                    title: `Remove all ${panels.length} market${panels.length === 1 ? "" : "s"}?`,
+                    body: "The workspace is emptied, with its order. Markets can be added again from Add market.",
+                    confirmLabel: "Remove all",
+                  });
+                  if (!ok) return;
                   setPref("workspace", []);
                   toast(`Cleared ${panels.length} book${panels.length === 1 ? "" : "s"}`, "info", 2500);
                 }}

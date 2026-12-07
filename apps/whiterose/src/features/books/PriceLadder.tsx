@@ -9,7 +9,7 @@ import * as f from "../../lib/format.ts";
 import { ZOOM_STEPS, autoZoom, buildGrid, rowOf, type Grid, type GridRow } from "../../lib/priceGrid.ts";
 import { now, ownOrdersAt, state, ui, type OwnLevel } from "../../lib/store.ts";
 import type { Book } from "../../lib/types.ts";
-import { OrderStack, mergeOwn, mergeTrades, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
+import { OwnStacks, midText, mergeTrades, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
 
 /** Height of the column labels above the rows; the chart leaves the same room. */
 export const GRID_HEADER_PX = 26;
@@ -155,9 +155,9 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
         if (Number.isNaN(row.key)) {
           return (
             <div key="spread" className="ladder__row ladder__row--spread ladder__row--folded">
-              <span className="ladder__own"><OrderStack level={mergeOwn(own[i])} /></span>
+              <span className="ladder__own"><OwnStacks levels={own[i]} /></span>
               <span className="ladder__fold" data-tip="The spread is too wide to show price by price">
-                Spread {f.bps(book.spread_bps, 1)} · mid {f.price(book.mid, decimals + 1)}
+                Spread {f.bps(book.spread_bps, 1)} · mid {midText(book.mid, decimals)}
               </span>
               <TradeMark trade={mergeTrades(trades[i])} title="Inside the spread" />
             </div>
@@ -184,7 +184,7 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
             data-price={row.price}
           >
             <span className="ladder__bar" style={vars({ "--depth": ((depth.get(row) ?? 0) / scale).toFixed(4) })} />
-            <span className="ladder__own"><OrderStack level={mergeOwn(mine)} /></span>
+            <span className="ladder__own"><OwnStacks levels={mine} /></span>
             <span className="ladder__price">{f.price(row.price, decimals)}</span>
             <span className="ladder__size">
               {row.beyond ? (

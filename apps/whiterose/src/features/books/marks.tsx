@@ -72,6 +72,9 @@ export function TradeMark({ trade, title }: { trade?: TradeMarkData | null; titl
   return (
     <span className="ladder__trade">
       <span className={cx("trade", `trade--${trade.side}`)} style={vars({ "--fade": trade.fade.toFixed(2) })} data-tip={title ? `${title}: ${what}` : what}>
+        {/* The side as a shape too: up for a buy, down for a sell. */}
+        <span className="trade__glyph" aria-hidden="true">{trade.side === "buy" ? "▴" : "▾"}</span>
+        <span className="sr-only">{what}: </span>
         {f.compact(trade.quantity)}
       </span>
     </span>
@@ -104,6 +107,18 @@ export function mergeOwn(levels: OwnLevel[]): OwnLevel | null {
 }
 
 /**
+ * Our orders on a row, one stack per side: a row can hold both (a grouped
+ * row, or the folded spread with a bid and an ask not yet acknowledged), and
+ * merged they would read as one number in one side's colour.
+ */
+export function OwnStacks({ levels }: { levels: OwnLevel[] }) {
+  if (!levels.length) return null;
+  const buys = mergeOwn(levels.filter(level => level.side === "buy"));
+  const sells = mergeOwn(levels.filter(level => level.side !== "buy"));
+  return <><OrderStack level={buys} /><OrderStack level={sells} /></>;
+}
+
+/**
  * Our orders at a price: per state, what remains and (after a slash) what
  * already filled; a pending cancel is boxed "C". An order that filled
  * completely shows its quantity fading where it filled.
@@ -128,4 +143,9 @@ export function OrderStack({ level }: { level?: OwnLevel | null }) {
   ));
   if (!entries.length && !fills.length) return null;
   return <>{entries}{fills}</>;
+}
+
+/** The mid can fall half a tick between prices: one decimal more, without a trailing zero. */
+export function midText(mid: unknown, decimals: number): string {
+  return f.price(mid, decimals + 1).replace(/(\.\d*?)0$/, "$1").replace(/\.$/, "");
 }

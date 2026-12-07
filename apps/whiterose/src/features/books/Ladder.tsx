@@ -11,6 +11,7 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { useEffect, useRef } from "react";
 import { Button, Icon, IconButton, StatusDot, Tag, cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
+import { feedProblems } from "../../lib/health.ts";
 import { ZOOM_STEPS } from "../../lib/priceGrid.ts";
 import {
   fairValuesFor, now, ownKey, ownOrdersAt, setCardStrategy, setPref, setZoom, state, strategiesOn, ui, type OwnLevel,
@@ -20,7 +21,7 @@ import { design } from "../../app/design.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { MarketCanvas } from "./MarketCanvas.tsx";
 import { GRID_HEADER_PX, PriceLadder, useGrid } from "./PriceLadder.tsx";
-import { OrderStack, mergeOwn, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
+import { OwnStacks, midText, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
 import { priceToY } from "../../lib/priceGrid.ts";
 import "./books.css";
 
@@ -48,7 +49,7 @@ function Row({ data, side, own, trades, decimals }: {
   return (
     <div className={cx("ladder__row", `ladder__row--${side}`, mine.some(l => l.count > 0) && "ladder__row--mine")}>
       <span className="ladder__bar" style={vars({ "--depth": depth.toFixed(4) })} />
-      <span className="ladder__own"><OrderStack level={mergeOwn(mine)} /></span>
+      <span className="ladder__own"><OwnStacks levels={mine} /></span>
       <span className="ladder__price">{f.price(level.price, decimals)}</span>
       <span className="ladder__size">
         <span key={`${level.price}|${level.quantity}`} className={cx("ladder__qty", flash && `ladder__qty--${flash}`)}>{f.quantity(level.quantity)}</span>
@@ -65,7 +66,7 @@ function Spread({ book, decimals }: { book: Book; decimals: number }) {
       <span className="ladder__spread-label">Spread <b>{f.bps(book.spread_bps, 2)}</b></span>
       <span className={cx("ladder__mid", move > 0 && "pos", move < 0 && "neg")}>
         {move ? <Icon name={move > 0 ? "arrowUp" : "arrowDown"} size={12} /> : null}
-        {f.price(book.mid, decimals + 1).replace(/(\.\d*?)0$/, "$1")}
+        {midText(book.mid, decimals)}
       </span>
       {/* Trades inside the spread have no level of their own: the backend totals them here. */}
       <TradeMark trade={spreadTrades(book, now())} title="Inside the spread" />
@@ -83,10 +84,16 @@ function depths(levels: Level[], scale: number, cumulative: boolean): number[] {
   });
 }
 
-export function bookDecimals(book: Book | undefined): number {
+/**
+ * Decimals for a book's prices: as many as its tick has, once the tick is
+ * known (a 0.01 tick prints 2.50, not 2.5000), else enough for its prices.
+ */
+export function bookDecimals(book: Book | undefined, tick?: number | null): number {
+  if (tick != null && tick > 0) return Math.min(10, Math.max(0, Math.ceil(-Math.log10(tick) - 1e-9)));
   const levels = [...(book?.asks ?? []), ...(book?.bids ?? [])];
   return Math.max(...levels.map(level => f.priceDecimals(level.price)), f.priceDecimals(book?.mid));
 }
+
 
 /** The level list for `instrument`, always `levels` rows on each side. */
 export function Ladder({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
@@ -95,7 +102,7 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
   const asks = (book?.asks ?? []).slice(0, levels);
   const bids = (book?.bids ?? []).slice(0, levels);
   const all = asks.concat(bids);
-  const decimals = bookDecimals(book);
+  const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   const cumulative = design.depth === "cumulative";
   const sum = (side: Level[]) => side.reduce((total, level) => total + (Number(level.quantity) || 0), 0);
   const scale = Math.max(1e-12, cumulative ? Math.max(sum(asks), sum(bids)) : Math.max(...all.map(level => Number(level.quantity) || 0), 0));
@@ -164,7 +171,7 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
   }
   // One tag per distinct value; the actors holding it in its tip.
   const fair = new Map<string, { value: number; who: string[] }>();
-  const decimals = bookDecimals(book);
+  const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   for (const item of fairValuesFor(instrument, strategyId)) {
     const label = f.price(item.value, decimals);
     const entry = fair.get(label) ?? { value: item.value, who: [] };
@@ -214,6 +221,9 @@ function StrategyPicker({ instrument }: { instrument: string }) {
   );
 }
 
+/** The row heights of the one-tick steps, from the tallest. */
+const ROW_SIZE = ["L", "M", "S", "XS"];
+
 function ZoomControls({ instrument, step, manual, onRecenter }: { instrument: string; step: number; manual: boolean; onRecenter: () => void }) {
   const zoom = ZOOM_STEPS[step];
   const stop = { onPointerDown: (event: { stopPropagation: () => void }) => event.stopPropagation() };
@@ -223,26 +233,36 @@ function ZoomControls({ instrument, step, manual, onRecenter }: { instrument: st
       <button
         type="button"
         className={cx("ladder-card__zoom-label", !manual && "is-auto")}
-        data-tip={manual ? "Set by hand: click to choose automatically again" : "Chosen to show at least four levels a side"}
+        data-tip={manual
+          ? `${zoom.rowPx} px rows. Set by hand: click to choose automatically again`
+          : `${zoom.rowPx} px rows, chosen to show at least four levels a side`}
+        disabled={!manual}
         onClick={() => setZoom(instrument, null)}
         {...stop}
       >
-        {zoom.group > 1 ? `${zoom.group}×` : "1×"}{manual ? "" : " auto"}
+        {/* What a row holds, and how tall, so each step of − and + shows a change. */}
+        {zoom.group > 1 ? `${f.compact(zoom.group)} ticks` : `1 tick · ${ROW_SIZE[step] ?? ""}`}{manual ? "" : " · auto"}
       </button>
       <IconButton icon="plus" size="sm" variant="ghost" label="Show fewer prices, larger" disabled={step <= 0} onClick={() => setZoom(instrument, step - 1)} {...stop} />
-      <IconButton icon="layers" size="sm" variant="ghost" label="Centre on the touch" onClick={onRecenter} {...stop} />
+      <IconButton icon="target" size="sm" variant="ghost" label="Centre on the touch" onClick={onRecenter} {...stop} />
     </span>
   );
 }
 
-/** Height of the grid's rows: as tall as a level list of the same depth, spread included. */
-const gridHeight = (levels: number) => (2 * levels + 1) * 24;
+/**
+ * Height of the grid's rows: as tall as a level list of the same depth,
+ * spread included, up to a cap. The grid's zoom decides how many prices fit,
+ * so more height adds nothing but a canvas too large for the browser
+ * (200 levels would be close to 10,000 px).
+ */
+const GRID_MAX_PX = 720;
+const gridHeight = (levels: number) => Math.min(GRID_MAX_PX, (2 * levels + 1) * 24);
 
 function GridBody({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
   const book = state.books.get(instrument);
   const height = gridHeight(levels);
   const { grid, step, manual, recenter } = useGrid(instrument, book, height);
-  const decimals = bookDecimals(book);
+  const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   const entry = state.market.get(instrument);
   return (
     <>
@@ -292,6 +312,16 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
   const feed = state.feeds.get(instrument);
   const strategyId = cardStrategy(instrument, fixed);
   const valid = book ? book.valid !== false : null;
+  // The feed knows more than the book: crossed, gapped or stale data is not to
+  // be read as live, whatever the book says.
+  const problems = feed ? feedProblems(feed).filter(problem => problem !== "not seeded") : [];
+  const unseeded = valid === false && problems.length === 0;
+  const health = problems.length
+    ? { tone: "critical" as const, title: `Feed ${problems.join(", ")}: these prices may not be the market's` }
+    : valid == null ? { tone: "neutral" as const, title: "No book yet" }
+      : unseeded ? { tone: "warning" as const, title: "Not seeded: only what arrived since the viewer connected, not the resting book" }
+        : { tone: "ok" as const, title: "Book valid" };
+  const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
   const latencyMs = feed?.event_ts_ns && feed?.received_ts_ns
     ? (Number(feed.received_ts_ns) - Number(feed.event_ts_ns)) / 1e6 : null;
   const channel = feed?.channel && feed.channel.toLowerCase() !== "default" ? feed.channel : null;
@@ -330,8 +360,8 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
           </span>
         </div>
         <div className="ladder-card__facts">
-          <StatusDot tone={valid == null ? "neutral" : valid ? "ok" : "warning"} title={valid == null ? "No book yet" : valid ? "Book valid" : "Not seeded: only what arrived since the viewer connected, not the resting book"} />
-          <span className="ladder-card__fact" data-tip="Mid price">{book ? f.price(book.mid) : "—"}</span>
+          <StatusDot tone={health.tone} title={health.title} />
+          <span className="ladder-card__fact" data-tip="Mid price">{book ? midText(book.mid, decimals) : "—"}</span>
           {book?.spread_bps != null ? <span className="ladder-card__fact" data-tip="Spread">{f.bps(book.spread_bps, 2)}</span> : null}
           {latencyMs != null ? <span className="ladder-card__fact ladder-card__fact--extra" data-tip="Venue to recorder latency">{latencyMs.toFixed(0)} ms</span> : null}
           {book?.publisher_sequence != null ? <span className="ladder-card__fact ladder-card__fact--extra subtle" data-tip="Publisher sequence">#{String(book.publisher_sequence)}</span> : null}
@@ -339,7 +369,11 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
         </div>
         <OursLine instrument={instrument} book={book} strategyId={strategyId} />
       </header>
-      {valid === false ? <div className="ladder-card__note" role="note">Not seeded · waiting for a snapshot: only what arrived since the viewer connected</div> : null}
+      {problems.length ? (
+        <div className="ladder-card__note ladder-card__note--critical" role="note">
+          Feed {problems.join(", ")} · these prices may not be the market's now
+        </div>
+      ) : unseeded ? <div className="ladder-card__note" role="note">Not seeded · waiting for a snapshot: only what arrived since the viewer connected</div> : null}
       {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />}
     </section>
   );

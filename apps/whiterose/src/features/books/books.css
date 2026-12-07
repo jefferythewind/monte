@@ -46,7 +46,8 @@
 .ladder-card--reference .market-name__pair { color: var(--color-text-muted); }
 .ladder-card__facts { display: flex; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 .ladder-card__fact { flex: none; }
-.ladder-card__ours { display: flex; flex-wrap: nowrap; gap: var(--space-1); min-height: 22px; overflow: hidden; }
+/* Wraps rather than cutting off the later fair values and the position. */
+.ladder-card__ours { display: flex; flex-wrap: wrap; gap: var(--space-1); min-height: 22px; }
 .ladder-card__ours > * { flex: none; }
 .ladder-card__none { color: var(--color-text-subtle); font-size: var(--text-sm); line-height: 22px; }
 .fv-offset { font-style: normal; opacity: 0.75; margin-left: 4px; }
@@ -114,6 +115,7 @@
 .trade { opacity: calc(0.3 + 0.7 * var(--fade, 1)); font-weight: var(--weight-medium); }
 .trade--buy { color: var(--color-bid); }
 .trade--sell { color: var(--color-ask); }
+.trade__glyph { margin-right: 1px; font-size: 0.85em; }
 
 /* The spread: the anchor between the sides, raised above the card. */
 .ladder__spread {
@@ -152,7 +154,7 @@
   display: inline-grid; place-items: center;
   width: 11px; height: 11px; border-radius: 2px;
   box-shadow: inset 0 0 0 1px currentColor;
-  font-size: 8px; font-weight: var(--weight-bold); line-height: 1;
+  font-size: 8px; font-weight: var(--weight-semibold); line-height: 1;
 }
 .own--done { background: var(--color-ok-soft); color: var(--color-ok); opacity: var(--fade, 1); }
 .own__filled { color: var(--color-ok); }
@@ -217,6 +219,7 @@
   font-size: var(--text-xs);
   border-top: 1px solid var(--color-divider);
 }
+.ladder-card__note--critical { background: var(--color-critical-soft); color: var(--color-critical); }
 .ladder-card__tools { display: flex; justify-content: flex-end; align-items: center; min-height: 28px; padding: 0 var(--space-3); border-top: 1px solid var(--color-divider); }
 .ladder-card__zoom { display: inline-flex; align-items: center; gap: 2px; }
 .ladder-card__zoom-label {
@@ -265,10 +268,11 @@
 /* ---- Price grid ---- */
 .ladder--grid .ladder__head { box-sizing: border-box; }
 .ladder--dense { font-size: var(--text-xs); }
-.ladder--denser { font-size: 10px; }
-.ladder--densest { font-size: 9px; }
+/* Prices never go under the smallest type step; the densest rows hold it. */
+.ladder--denser, .ladder--densest { font-size: var(--text-2xs); }
 .ladder--denser .own, .ladder--densest .own { padding: 0 3px; font-size: 9px; }
-.ladder--densest .own__cancel { width: 8px; height: 8px; font-size: 6px; }
+/* Too small for a letter: the boxed C keeps its box, its tip says what it is. */
+.ladder--densest .own__cancel { width: 7px; height: 7px; font-size: 0; }
 .ladder--grid .ladder__row--empty .ladder__price { opacity: 0.55; }
 .ladder--grid .ladder__row--spread .ladder__price { color: var(--color-text-subtle); }
 .ladder--grid .ladder__row--spread { background: var(--color-surface-raised); }
