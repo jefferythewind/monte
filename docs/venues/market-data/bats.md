@@ -1,12 +1,12 @@
 # Cboe BZX (BATS) Market Data (via Databento)
 
 - **Cboe BZX (BATS) US equities market data is recorded via Databento,** under
-  venue ID `DB`. For Databento's blended US equities feed (`EQUS.MINI`), see
-  [Databento Blended Markets](databento.md).
+  venue ID `BATS`. For Databento's blended US equities feed (`EQUS.MINI`, venue
+  `DB`), see [Databento Blended Markets](databento.md).
 - **Supported Cboe BZX subscriptions (`BATS.PITCH`, Cboe BZX Depth):**
-  - `BATS.PITCH` (`mbp-10`, default, namespace `BATSP`): 10-level depth
+  - `BATS.PITCH` (`mbp-10`, default, namespace `DBMBP10`): 10-level depth
     (`MBP-10`) plus `Trades` on Cboe BZX Depth (publisher 5).
-  - `BATS.PITCH` (`mbo`, namespace `BATSMBO`): full L3 order-by-order book
+  - `BATS.PITCH` (`mbo`, namespace `DBMBO`): full L3 order-by-order book
     (`MBO`, which carries trades inline) with live snapshot seeding and
     1-minute full book snapshots in `snapshots/` for replay seeding.
 - **Other DBN schemas** (`MBP-1`, `OHLCV`, `TBBO`, `BBO`, `Statistics`,
@@ -15,12 +15,12 @@
   exchanges — BYX `BATY.PITCH`, EDGX `EDGX.PITCH`, and EDGA `EDGA.PITCH` — are
   separate datasets.)
 - **Each `(dataset, schema)` subscription is its own namespace,** so one share
-  recorded from both subscriptions is two instruments: `DB.BATSP.SPY` and
-  `DB.BATSMBO.SPY`.
-- **Engine handling:** `MBP-10` (`DB.BATSP.*`) resolves to
-  `SourceExchange::Other("DB")` (every book message is a full 10-level image,
-  so the Feed is valid immediately). `MBO` (`DB.BATSMBO.*`) resolves to
-  `SourceExchange::DatabentoMbo` (`is_order_by_order() == true`,
+  recorded from both subscriptions is two instruments: `BATS.DBMBP10.SPY` and
+  `BATS.DBMBO.SPY`.
+- **Engine handling:** `MBP-10` (`BATS.DBMBP10.*`) resolves to
+  `SourceExchange::Other("BATS")` (every book message is a full 10-level image,
+  so the Feed is valid immediately). `MBO` (`BATS.DBMBO.*`) resolves to
+  `SourceExchange::DatabentoMbo("BATS")` (`is_order_by_order() == true`,
   `feed_waits_for_a_snapshot() == true`), so a live consumer joining
   mid-session waits up to 1 minute for the next `RecorderBookSnapshot` and
   gets the Engine's order-by-order stale-order and snapshot guards. Neither is
@@ -42,17 +42,17 @@
 
 | Dataset | Schema (`DATABENTO_SCHEMA`) | Namespace | Book | Trades |
 | --- | --- | --- | --- | --- |
-| `BATS.PITCH` | `mbp-10` (default) | `BATSP` | `MBP-10`: 10-level depth on Cboe BZX Depth | Cboe BZX Depth prints (publisher 5) |
-| `BATS.PITCH` | `mbo` | `BATSMBO` | `MBO`: full L3 order-by-order book on Cboe BZX Depth, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
+| `BATS.PITCH` | `mbp-10` (default) | `DBMBP10` | `MBP-10`: 10-level depth on Cboe BZX Depth | Cboe BZX Depth prints (publisher 5) |
+| `BATS.PITCH` | `mbo` | `DBMBO` | `MBO`: full L3 order-by-order book on Cboe BZX Depth, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
 
 - **Native ID: the raw symbol** (`raw_symbol`), trimmed and uppercase, such
   as `SPY`.
-- **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
+- **Instrument ID:** `BATS.<namespace>.<symbol>`, from the naming rule in
   `crates/venues/src/databento.rs`. The namespace identifies the subscription
-  (`BATSP` for `BATS.PITCH` `mbp-10`, `BATSMBO` for `BATS.PITCH` `mbo`); the
+  (`DBMBP10` for `BATS.PITCH` `mbp-10`, `DBMBO` for `BATS.PITCH` `mbo`); the
   symbol is the raw symbol keeping only letters and digits. `BRK.B` on
-  `BATS.PITCH` `mbo` is `DB.BATSMBO.BRKB`. Split an instrument ID on its first
-  dot only: the symbol is `BATSMBO.BRKB`.
+  `BATS.PITCH` `mbo` is `BATS.DBMBO.BRKB`. Split an instrument ID on its first
+  dot only: the symbol is `DBMBO.BRKB`.
 - **Market definition:** each segment's header carries instrument, raw
   symbol, dataset, kind, base, and quote under `market_definition`, so a
   symbol any installation recorded replays and registers. See
@@ -91,8 +91,8 @@
   `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots
   use `databento_orderbook_snapshot.avsc`.
 - **The Engine keeps it all and corrects nothing.** `MBP-10` resolves to
-  `SourceExchange::Other("DB")` and `MBO` resolves to
-  `SourceExchange::DatabentoMbo`: neither is capped by `max_book_depth_bps`,
+  `SourceExchange::Other("BATS")` and `MBO` resolves to
+  `SourceExchange::DatabentoMbo("BATS")`: neither is capped by `max_book_depth_bps`,
   and neither applies trades to its book. See
   [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps)
   and [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
@@ -186,8 +186,8 @@
 
 ```text
 MARKET_DATA_ROOT/
-  db/
-    <namespace, lowercase: batsp | batsmbo>/
+  bats/
+    <namespace, lowercase: dbmbp10 | dbmbo>/
       events/
         <raw_symbol>/
           YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
@@ -197,9 +197,9 @@ MARKET_DATA_ROOT/
 ```
 
 - **Each subscription's recorder locks only its own namespace directory,** so
-  `BATSP` (`mbp-10`) and `BATSMBO` (`mbo`) can record side by side.
-- **The live bus source is `DB`,** and the symbol includes the namespace
-  (`BATSP.SPY`, `BATSMBO.SPY`).
+  `DBMBP10` (`mbp-10`) and `DBMBO` (`mbo`) can record side by side.
+- **The live bus source is `BATS`,** and the symbol includes the namespace
+  (`DBMBP10.SPY`, `DBMBO.SPY`).
 
 ### Backfill
 

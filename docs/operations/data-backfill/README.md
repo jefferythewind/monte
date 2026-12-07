@@ -82,7 +82,7 @@ command to inspect paths before `run`.
 
 | Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
 | --- | --- | --- | --- | --- |
-| Databento | `backfill.py --exchange db` | Timestamps | None for `mbp-1`/`cmbp-1`/`mbp-10`; most recent `20:30 America/New_York` (or `DATABENTO_MBO_SEED_START_NS`) for `mbo` | None |
+| Databento | `backfill.py --exchange db\|xnas\|arcx\|bats` | Timestamps | None for `mbp-1`/`cmbp-1`/`mbp-10`; most recent `20:30 America/New_York` (or `DATABENTO_MBO_SEED_START_NS`) for `mbo` | None |
 | Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [the market data spec](../../venues/market-data/kuru.md) | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | [Closing orders; V1/V2 and expiry](perpl.md#repairing-recorded-history) |
 | Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
@@ -107,9 +107,10 @@ command to inspect paths before `run`.
   in the recorded instruments file. Same Avro schemas and `market_definition`
   header as live recording, then the shared finalize, promote, catalog, and
   upload flow.
-- **Dataset & schema:** `DATABENTO_DATASET` (default `EQUS.MINI`) and
-  optional `DATABENTO_SCHEMA` (`mbp-1`, `cmbp-1`, `mbp-10`, or `mbo`). It
-  reads no market config.
+- **Exchange, dataset, & schema:** pass `--exchange db` for `EQUS.MINI`, or
+  `--exchange xnas` / `arcx` / `bats` for single-exchange feeds, paired with
+  `DATABENTO_DATASET` (default `EQUS.MINI`) and optional `DATABENTO_SCHEMA`
+  (`mbp-1`, `cmbp-1`, `mbp-10`, or `mbo`). It reads no market config.
 - **`DATABENTO_MBO_SEED_START_NS`:** optional start of the MBO book-seeding
   window before `WRITE_START_NS` (defaults to the most recent
   `20:30 America/New_York` — `01:30 UTC` in EST, `00:30 UTC` in EDT — at or

@@ -59,7 +59,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
         | SourceExchange::Univ4
         | SourceExchange::HelloTrade
         | SourceExchange::Upbit
-        | SourceExchange::DatabentoMbo
+        | SourceExchange::DatabentoMbo(_)
         | SourceExchange::Other(_) => false,
     }
 }

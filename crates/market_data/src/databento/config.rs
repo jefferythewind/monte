@@ -25,9 +25,11 @@ const DEFAULT_HISTORICAL_URL: &str = "https://hist.databento.com";
 pub(super) struct Config {
     pub(super) dataset: String,
     pub(super) book_schema: definitions::BookSchema,
-    /// The venue's archive tree, `{MARKET_DATA_ROOT}/db`.
+    /// The venue's archive tree, `{MARKET_DATA_ROOT}/<venue>` (`db`, `xnas`,
+    /// `arcx`, `bats`).
     pub(super) data_dir: PathBuf,
-    /// The dataset's directory under it, `equsm`, holding its streams.
+    /// The subscription's directory under it (`equsm`, `dbcmbp1`, `dbmbp10`,
+    /// `dbmbo`), holding its streams.
     pub(super) namespace_dir: String,
     pub(super) run_seconds: Option<Duration>,
     pub(super) segment_duration: Option<Duration>,
@@ -62,7 +64,7 @@ impl Config {
         Ok(Self {
             dataset,
             book_schema: resolved.book_schema,
-            data_dir: market_data_root.join(definitions::ARCHIVE_DIR),
+            data_dir: market_data_root.join(resolved.archive_dir()),
             namespace_dir: definitions::archive_namespace_dir(resolved),
             run_seconds,
             segment_duration: parse_segment_duration_env()?,
@@ -101,7 +103,8 @@ fn recorded_raw_symbols() -> Result<Vec<String>> {
 #[derive(Clone, Debug)]
 pub(super) struct MarketConfig {
     pub(super) raw_symbol: String,
-    /// The Databento subscription it is recorded from, which decides the trades it carries.
+    /// The Databento subscription it is recorded from, which decides the venue,
+    /// archive tree, and trades it carries.
     pub(super) dataset: &'static definitions::Dataset,
     pub(super) symbol: String,
     /// The market's definition, as each segment's `market_definition` header
@@ -111,8 +114,7 @@ pub(super) struct MarketConfig {
 
 impl MarketConfig {
     pub(super) fn new(definition: MarketDefinition) -> Result<Self> {
-        let dataset = definitions::instrument_namespace(&definition.instrument)
-            .and_then(definitions::dataset_for_namespace)
+        let dataset = definitions::dataset_for_instrument(&definition.instrument)
             .or_else(|| definitions::dataset(&definition.dataset))
             .ok_or_else(|| anyhow!("unknown Databento dataset {}", definition.dataset))?;
         Ok(Self {

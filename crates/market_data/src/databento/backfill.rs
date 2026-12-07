@@ -131,7 +131,7 @@ impl BackfillApp {
             .ok_or_else(|| anyhow!("missing MBO snapshot schema"))?;
         let dataset_root = self.config.data_dir.join(&self.config.namespace_dir);
         let instrument = InstrumentId::from(
-            format!("{}.{}", monte_venues::databento::VENUE, market.symbol).as_str(),
+            format!("{}.{}", market.dataset.venue, market.symbol).as_str(),
         );
         let mut book = MboBookState::default();
         // Starting from the most recent 20:30 America/New_York pause window (or

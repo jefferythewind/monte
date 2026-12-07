@@ -1,24 +1,24 @@
 # NYSE Arca Market Data (via Databento)
 
 - **NYSE Arca US equities market data is recorded via Databento,** under venue
-  ID `DB`. For Databento's blended US equities feed (`EQUS.MINI`), see
-  [Databento Blended Markets](databento.md).
+  ID `ARCX`. For Databento's blended US equities feed (`EQUS.MINI`, venue `DB`),
+  see [Databento Blended Markets](databento.md).
 - **Supported NYSE Arca subscriptions (`ARCX.PILLAR`, NYSE Arca Integrated):**
-  - `ARCX.PILLAR` (`mbp-10`, default, namespace `ARCXP`): 10-level depth
+  - `ARCX.PILLAR` (`mbp-10`, default, namespace `DBMBP10`): 10-level depth
     (`MBP-10`) plus `Trades` on NYSE Arca Integrated (publisher 43).
-  - `ARCX.PILLAR` (`mbo`, namespace `ARCXMBO`): full L3 order-by-order book
+  - `ARCX.PILLAR` (`mbo`, namespace `DBMBO`): full L3 order-by-order book
     (`MBO`, which carries trades inline) with live snapshot seeding and
     1-minute full book snapshots in `snapshots/` for replay seeding.
 - **Other DBN schemas** (`MBP-1`, `OHLCV`, `TBBO`, `BBO`, `Imbalance`,
   `Statistics`, `Status`) are not recorded. Databento does not offer a separate
   `ARCX.BASIC` dataset; `ARCX.PILLAR` is the single NYSE Arca feed.
 - **Each `(dataset, schema)` subscription is its own namespace,** so one share
-  recorded from both subscriptions is two instruments: `DB.ARCXP.SPY` and
-  `DB.ARCXMBO.SPY`.
-- **Engine handling:** `MBP-10` (`DB.ARCXP.*`) resolves to
-  `SourceExchange::Other("DB")` (every book message is a full 10-level image,
-  so the Feed is valid immediately). `MBO` (`DB.ARCXMBO.*`) resolves to
-  `SourceExchange::DatabentoMbo` (`is_order_by_order() == true`,
+  recorded from both subscriptions is two instruments: `ARCX.DBMBP10.SPY` and
+  `ARCX.DBMBO.SPY`.
+- **Engine handling:** `MBP-10` (`ARCX.DBMBP10.*`) resolves to
+  `SourceExchange::Other("ARCX")` (every book message is a full 10-level image,
+  so the Feed is valid immediately). `MBO` (`ARCX.DBMBO.*`) resolves to
+  `SourceExchange::DatabentoMbo("ARCX")` (`is_order_by_order() == true`,
   `feed_waits_for_a_snapshot() == true`), so a live consumer joining
   mid-session waits up to 1 minute for the next `RecorderBookSnapshot` and
   gets the Engine's order-by-order stale-order and snapshot guards. Neither is
@@ -40,17 +40,17 @@
 
 | Dataset | Schema (`DATABENTO_SCHEMA`) | Namespace | Book | Trades |
 | --- | --- | --- | --- | --- |
-| `ARCX.PILLAR` | `mbp-10` (default) | `ARCXP` | `MBP-10`: 10-level depth on NYSE Arca Integrated | NYSE Arca Integrated prints (publisher 43) |
-| `ARCX.PILLAR` | `mbo` | `ARCXMBO` | `MBO`: full L3 order-by-order book on NYSE Arca Integrated, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
+| `ARCX.PILLAR` | `mbp-10` (default) | `DBMBP10` | `MBP-10`: 10-level depth on NYSE Arca Integrated | NYSE Arca Integrated prints (publisher 43) |
+| `ARCX.PILLAR` | `mbo` | `DBMBO` | `MBO`: full L3 order-by-order book on NYSE Arca Integrated, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
 
 - **Native ID: the raw symbol** (`raw_symbol`), trimmed and uppercase, such
   as `SPY`.
-- **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
+- **Instrument ID:** `ARCX.<namespace>.<symbol>`, from the naming rule in
   `crates/venues/src/databento.rs`. The namespace identifies the subscription
-  (`ARCXP` for `ARCX.PILLAR` `mbp-10`, `ARCXMBO` for `ARCX.PILLAR` `mbo`); the
+  (`DBMBP10` for `ARCX.PILLAR` `mbp-10`, `DBMBO` for `ARCX.PILLAR` `mbo`); the
   symbol is the raw symbol keeping only letters and digits. `BRK.B` on
-  `ARCX.PILLAR` `mbo` is `DB.ARCXMBO.BRKB`. Split an instrument ID on its
-  first dot only: the symbol is `ARCXMBO.BRKB`.
+  `ARCX.PILLAR` `mbo` is `ARCX.DBMBO.BRKB`. Split an instrument ID on its
+  first dot only: the symbol is `DBMBO.BRKB`.
 - **Market definition:** each segment's header carries instrument, raw
   symbol, dataset, kind, base, and quote under `market_definition`, so a
   symbol any installation recorded replays and registers. See
@@ -89,8 +89,8 @@
   `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots
   use `databento_orderbook_snapshot.avsc`.
 - **The Engine keeps it all and corrects nothing.** `MBP-10` resolves to
-  `SourceExchange::Other("DB")` and `MBO` resolves to
-  `SourceExchange::DatabentoMbo`: neither is capped by `max_book_depth_bps`,
+  `SourceExchange::Other("ARCX")` and `MBO` resolves to
+  `SourceExchange::DatabentoMbo("ARCX")`: neither is capped by `max_book_depth_bps`,
   and neither applies trades to its book. See
   [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps)
   and [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
@@ -185,8 +185,8 @@
 
 ```text
 MARKET_DATA_ROOT/
-  db/
-    <namespace, lowercase: arcxp | arcxmbo>/
+  arcx/
+    <namespace, lowercase: dbmbp10 | dbmbo>/
       events/
         <raw_symbol>/
           YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
@@ -196,9 +196,9 @@ MARKET_DATA_ROOT/
 ```
 
 - **Each subscription's recorder locks only its own namespace directory,** so
-  `ARCXP` (`mbp-10`) and `ARCXMBO` (`mbo`) can record side by side.
-- **The live bus source is `DB`,** and the symbol includes the namespace
-  (`ARCXP.SPY`, `ARCXMBO.SPY`).
+  `DBMBP10` (`mbp-10`) and `DBMBO` (`mbo`) can record side by side.
+- **The live bus source is `ARCX`,** and the symbol includes the namespace
+  (`DBMBP10.SPY`, `DBMBO.SPY`).
 
 ### Backfill
 

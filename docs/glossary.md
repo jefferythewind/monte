@@ -31,7 +31,8 @@ commit messages. Use these terms; do not introduce synonyms.
 ## Market Data Recording
 
 - **Recorder**: the long-running process, one per venue (one per category for
-  Binance, Bitget, Bybit, Gate, KuCoin, and OKX, and one per Databento dataset),
+  Binance, Bitget, Bybit, Gate, KuCoin, and OKX, and one per Databento
+  `(dataset, schema)` subscription),
   that subscribes to a venue, writes segments, and publishes the live stream.
   **Recording** is what it does.
   - In code: the `<venue>_recorder` binaries in `market_data_recorder`, run as
@@ -141,10 +142,12 @@ commit messages. Use these terms; do not introduce synonyms.
   then has an **owner key**, which owns the AccountCore root account holding its
   funds, and a separate **trading key** (`STRATEGY_PRIVATE_KEY`), which the
   owner grants `TRADE` and which only signs intents.
-- **Databento**: the market data vendor we record US equities from, venue
-  `DB`. It is not a venue we trade on. Each Databento dataset is its own
-  namespace (`EQUSM` for `EQUS.MINI`), so one share recorded from two
-  datasets is two instruments: `DB.EQUSM.ANT` and `DB.XNASB.ANT`.
+- **Databento**: the market data vendor we record US equities from. It is not
+  a venue we trade on. Composite `EQUS.MINI` uses venue `DB` (`DB.EQUSM.ANT`);
+  single-exchange feeds put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`)
+  with a Databento schema namespace (`DBCMBP1`, `DBMBP10`, `DBMBO`), so one
+  share recorded from multiple subscriptions is multiple instruments:
+  `DB.EQUSM.ANT`, `XNAS.DBCMBP1.ANT`, `XNAS.DBMBP10.ANT`, and `XNAS.DBMBO.ANT`.
   - Replaces: `DATABENTO` as the venue ID. Unlike `KURU`, the archive was
     rewritten to the new names, so nothing persisted keeps the old one.
 - **UNIV4** and **UNIV3**: Uniswap v4 and v3 pools on Monad, venues `UNIV4`
@@ -160,7 +163,8 @@ commit messages. Use these terms; do not introduce synonyms.
   example `MONUSDC`. Never the full instrument ID, and never the venue's own
   spelling. A dot inside a symbol separates a **namespace** from the rest:
   a Hyperliquid builder dex, as in `HYPERLIQUID.XYZ.TSLAUSDCP` (symbol
-  `XYZ.TSLAUSDCP`), or a Databento dataset, as in `DB.EQUSM.SPY`. Split an
+  `XYZ.TSLAUSDCP`), or a Databento subscription, as in `DB.EQUSM.SPY` or
+  `XNAS.DBMBP10.SPY`. Split an
   instrument ID on its first dot only: its last dot-separated part alone
   (`TSLAUSDCP`) can name a different market. Print the whole instrument ID.
   - Replaces: sub-exchange, sub-venue.

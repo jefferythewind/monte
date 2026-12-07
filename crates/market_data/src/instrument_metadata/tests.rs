@@ -59,6 +59,11 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "KUCOIN.NEWUSDT",
         "UPBIT.BTCKRW",
         "OKX.NEWUSDT",
+        "XNAS.DBCMBP1.ANT",
+        "XNAS.DBMBP10.SPY",
+        "XNAS.DBMBO.SPY",
+        "ARCX.DBMBP10.SPY",
+        "BATS.DBMBO.SPY",
     ] {
         assert_eq!(
             quantity_units(instrument).unwrap(),

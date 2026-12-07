@@ -659,16 +659,17 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            monte_venues::databento::VENUE => DatabentoHistoricalSource.load_packets(
-                &self.market_data_root,
-                instrument,
-                start_ns,
-                end_ns,
-                require_end_coverage,
-                continuation.as_deref_mut(),
-                #[cfg(feature = "profiling")]
-                profile.as_deref_mut(),
-            ),
+            venue if monte_venues::databento::is_venue(venue) => DatabentoHistoricalSource
+                .load_packets(
+                    &self.market_data_root,
+                    instrument,
+                    start_ns,
+                    end_ns,
+                    require_end_coverage,
+                    continuation.as_deref_mut(),
+                    #[cfg(feature = "profiling")]
+                    profile.as_deref_mut(),
+                ),
             "BYBIT" => BybitHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,

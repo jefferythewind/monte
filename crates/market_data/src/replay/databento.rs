@@ -275,27 +275,26 @@ impl DatabentoHistoricalSource {
 
     /// The market event and snapshot directories `instrument` is recorded in,
     /// and its dataset: under the dataset's tree (`db/equsm/events` for
-    /// `DB.EQUSM.SPY`), the one its newest segment header names.
+    /// `DB.EQUSM.SPY`, `xnas/dbmbp10/events` for `XNAS.DBMBP10.ANT`), the one its
+    /// newest segment header names.
     fn market_dirs_for_instrument(
         &self,
         market_data_root: &Path,
         instrument: &InstrumentId,
     ) -> Result<(PathBuf, PathBuf, &'static databento::Dataset)> {
-        let dataset = databento::instrument_namespace(instrument.as_str())
-            .and_then(databento::dataset_for_namespace)
-            .ok_or_else(|| {
-                anyhow!(
-                    "{instrument} is not a Databento instrument: DB.<namespace>.<symbol>, \
-                     with a namespace one of {}",
-                    databento::DATASETS
-                        .iter()
-                        .map(|dataset| dataset.namespace)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )
-            })?;
+        let dataset = databento::dataset_for_instrument(instrument.as_str()).ok_or_else(|| {
+            anyhow!(
+                "{instrument} is not a Databento instrument: <venue>.<namespace>.<symbol>, \
+                 with a (venue, namespace) one of {}",
+                databento::DATASETS
+                    .iter()
+                    .map(|dataset| format!("{}.{}", dataset.venue, dataset.namespace))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })?;
         let namespace_root = market_data_root
-            .join(databento::ARCHIVE_DIR)
+            .join(dataset.archive_dir())
             .join(databento::archive_namespace_dir(dataset));
         let events = namespace_root.join("events");
         let dir = market_dir_name(&events, instrument.as_str())?.ok_or_else(|| {

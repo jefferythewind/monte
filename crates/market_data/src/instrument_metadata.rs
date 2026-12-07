@@ -45,7 +45,6 @@ const BASE_UNIT_VENUES: &[&str] = &[
     monte_venues::kraken::VENUE,
     monte_venues::lighter::VENUE,
     monte_venues::hellotrade::market::VENUE,
-    monte_venues::databento::VENUE,
     monte_venues::kuru::definition::CURRENT_VENUE,
     monte_venues::kuru2::definition::VENUE,
     monte_venues::crystal::definition::VENUE,
@@ -96,7 +95,7 @@ pub fn quantity_units(instrument: &str) -> Result<QuantityUnits> {
     let (venue, symbol) = instrument
         .split_once('.')
         .with_context(|| format!("invalid instrument ID {instrument}"))?;
-    if BASE_UNIT_VENUES.contains(&venue) {
+    if BASE_UNIT_VENUES.contains(&venue) || monte_venues::databento::is_venue(venue) {
         return Ok(QuantityUnits::Base);
     }
     let (_, sizes_in_contracts) = CONTRACT_SIZED_VENUES

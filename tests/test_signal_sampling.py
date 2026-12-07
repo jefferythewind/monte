@@ -1459,16 +1459,16 @@ output_path.write_text("timestamp,value\\n1,2\\n")
         )
 
     def test_databento_one_share_from_two_datasets(self) -> None:
-        """ANT from Nasdaq Basic (`DB.XNASB.ANT`, Nasdaq's own best bid and
+        """ANT from Nasdaq Basic (`XNAS.DBCMBP1.ANT`, Nasdaq's own best bid and
         ask, recorded from `cmbp-1`) and from EQUS.MINI (`DB.EQUSM.ANT`, a
         composite of smaller venues) over the same five seconds: two
         instruments with their own books and prints. Nasdaq Basic's archive
         also holds the FINRA/Nasdaq TRFs' off-exchange prints, some far from
-        the book; `DB.XNASB.ANT` carries only Nasdaq's own, like its quotes.
+        the book; `XNAS.DBCMBP1.ANT` carries only Nasdaq's own, like its quotes.
         The segments are synthetic, from
         `tests/fixtures/market_data/db/generate_synthetic.py`."""
         cases = [
-            ("DB.XNASB.ANT", "databento_xnasb_ant_bbo_2026-11-23_144500_144505"),
+            ("XNAS.DBCMBP1.ANT", "databento_xnas_dbcmbp1_ant_bbo_2026-11-23_144500_144505"),
             ("DB.EQUSM.ANT", "databento_equsm_ant_bbo_2026-11-23_144500_144505"),
         ]
         for instrument, fixture_stem in cases:

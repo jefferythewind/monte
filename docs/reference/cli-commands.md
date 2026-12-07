@@ -242,7 +242,10 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py plan \
   --seed-checkpoint /data/market_data/kuru/checkpoints/seed.checkpoint.json
 ```
 
-Databento backfill (timestamps only; no block, checkpoint, or RPC options):
+Databento backfill (timestamps only; no block, checkpoint, or RPC options —
+use `--exchange db` for `EQUS.MINI`, or `--exchange xnas` / `arcx` / `bats`
+with matching `DATABENTO_DATASET` and optional `DATABENTO_SCHEMA` for
+single-exchange feeds):
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py run \

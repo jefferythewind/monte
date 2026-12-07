@@ -871,24 +871,24 @@ mod tests {
         let mut cases = typed_cases();
         cases.extend([
             (
-                "db",
-                "XNASMBO.SPY",
-                MarketDataUpdate::order_added("DB.XNASMBO.SPY", order(Side::Buy, 500.0, "101", 50.0)),
+                "xnas",
+                "DBMBO.SPY",
+                MarketDataUpdate::order_added("XNAS.DBMBO.SPY", order(Side::Buy, 500.0, "101", 50.0)),
             ),
             (
-                "db",
-                "XNASMBO.SPY",
+                "xnas",
+                "DBMBO.SPY",
                 MarketDataUpdate::order_changed(
-                    "DB.XNASMBO.SPY",
+                    "XNAS.DBMBO.SPY",
                     order(Side::Buy, 500.01, "101", 25.0)
                         .with_previous_order_location(Side::Buy, 500.0),
                 ),
             ),
             (
-                "db",
-                "XNASMBO.SPY",
+                "xnas",
+                "DBMBO.SPY",
                 MarketDataUpdate::order_canceled(
-                    "DB.XNASMBO.SPY",
+                    "XNAS.DBMBO.SPY",
                     order(Side::Buy, 500.01, "101", 0.0),
                 ),
             ),

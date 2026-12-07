@@ -1,7 +1,7 @@
 # Databento Blended Markets (`EQUS.MINI`)
 
-- **Databento is the market data vendor we record US equities from,** venue
-  ID `DB`. This page covers Databento's blended US equities feed (`EQUS.MINI`).
+- **Databento is the market data vendor we record US equities from.** This page
+  covers Databento's blended US equities feed (`EQUS.MINI`), venue ID `DB`.
   For single-exchange feeds recorded via Databento, see
   [NASDAQ](nasdaq.md) (`XNAS.BASIC`, `XNAS.ITCH`),
   [NYSE Arca](arca.md) (`ARCX.PILLAR`), and
@@ -12,8 +12,9 @@
   recorded.
 - **Each `(dataset, schema)` subscription is its own namespace,** so `EQUS.MINI`
   instruments live under `DB.EQUSM.<symbol>` (for example `DB.EQUSM.SPY`),
-  separate from single-exchange subscriptions (`DB.XNASB.*`, `DB.XNASI.*`,
-  `DB.XNASMBO.*`, `DB.ARCXP.*`, `DB.ARCXMBO.*`, `DB.BATSP.*`, `DB.BATSMBO.*`).
+  separate from single-exchange subscriptions (`XNAS.DBCMBP1.*`,
+  `XNAS.DBMBP10.*`, `XNAS.DBMBO.*`, `ARCX.DBMBP10.*`, `ARCX.DBMBO.*`,
+  `BATS.DBMBP10.*`, `BATS.DBMBO.*`).
 - **Engine handling:** `EQUS.MINI` (`MBP-1`) resolves to
   `SourceExchange::Other("DB")`: every book message is a full top-of-book
   image, so the Feed is valid immediately, and it is neither capped by
@@ -163,8 +164,9 @@ MARKET_DATA_ROOT/
 ```
 
 - **Each subscription's recorder locks only its own namespace directory,** so
-  `EQUSM` can record side by side with single-exchange subscriptions (`XNASB`,
-  `XNASI`, `XNASMBO`, `ARCXP`, `ARCXMBO`, `BATSP`, `BATSMBO`).
+  `db/equsm` can record side by side with single-exchange subscriptions
+  (`xnas/dbcmbp1`, `xnas/dbmbp10`, `xnas/dbmbo`, `arcx/dbmbp10`, `arcx/dbmbo`,
+  `bats/dbmbp10`, `bats/dbmbo`).
 - **The live bus source is `DB`,** and the symbol includes the namespace
   (`EQUSM.SPY`).
 

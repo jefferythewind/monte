@@ -87,7 +87,7 @@ dot. A rule must:
 - give two markets the same name never: the resolver refuses a duplicate;
 - use only uppercase ASCII letters and digits, plus a dot where a venue has
   namespaces within it (a Hyperliquid builder dex: `HYPERLIQUID.XYZ.TSLAUSDCP`;
-  a Databento dataset: `DB.EQUSM.SPY`).
+  a Databento subscription: `DB.EQUSM.SPY`, `XNAS.DBMBP10.SPY`).
 
 ## Where each piece lives
 
@@ -120,7 +120,7 @@ Venues that resolve their own markets, and the entry each lists:
 | Kraken | `{"pair": "BTC/USD"}` |
 | Upbit | `{"market": "KRW-BTC"}` |
 | Lighter | `{"market_index": 91}` |
-| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET`; named `DB.<dataset namespace>.<symbol>` |
+| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` / `DATABENTO_SCHEMA`; named `DB.EQUSM.<symbol>` for `EQUS.MINI` and `<MIC>.<schema namespace>.<symbol>` (e.g. `XNAS.DBCMBP1.<symbol>`, `XNAS.DBMBP10.<symbol>`, `XNAS.DBMBO.<symbol>`) for single-exchange feeds |
 | HelloTrade | `{"native_id": "BTC"}` |
 | Kuru | `{"market_address": "0x..."}` |
 | KURU2 | `{"market_address": "0x..."}` |

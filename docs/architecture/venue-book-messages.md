@@ -28,7 +28,7 @@ message is one of:
   No before-quantity, so it only means something against a book the listener
   already holds.
 - **Order update.** One resting order placed, changed, or removed. On-chain
-  order-by-order venues and Databento MBO (`DB.XNASMBO.*`, `DB.ARCXMBO.*`, `DB.BATSMBO.*`).
+  order-by-order venues and Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`).
 
 Trades are separate messages, except on chain, where a fill arrives combined
 with the order change it causes.
@@ -171,7 +171,7 @@ What the Engine keeps:
   shallower than the venue sends.
 - Non-MBO Databento resolves to `SourceExchange::Other`: not capped, does not
   wait for a book image, applies no trade to its book. Databento MBO
-  (`DB.XNASMBO.*`, `DB.ARCXMBO.*`, `DB.BATSMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
+  (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
   not capped, waits for a book snapshot, and applies no trade to its book.
 - Shallow full-image level venues (HelloTrade, Hyperliquid, Upbit): not
   capped, wait for a book image (HelloTrade also applies leading trades).

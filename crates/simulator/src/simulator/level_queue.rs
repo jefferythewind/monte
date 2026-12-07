@@ -67,7 +67,7 @@ impl QueueModel {
             | SourceExchange::Univ4
             | SourceExchange::Kucoin
             | SourceExchange::Upbit
-            | SourceExchange::DatabentoMbo
+            | SourceExchange::DatabentoMbo(_)
             | SourceExchange::Other(_) => None,
         }
     }

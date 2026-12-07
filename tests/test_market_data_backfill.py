@@ -3,10 +3,12 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from monte.market_data.backfill import (
     BackfillRequest,
@@ -150,67 +152,111 @@ class MarketDataBackfillTests(unittest.TestCase):
                 self.assertNotIn("FOLLOW", plan.writer_env)
 
     def test_databento_plan_uses_timestamp_only_backfill(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            request = BackfillRequest(
-                exchange="db",
-                write_start_ns=100,
-                write_end_ns=200,
-                market_data_root=root / "market_data",
-                staging_root=root / "staging",
-                repo_root=Path("/repo"),
-                binary_dir=Path("/repo/target/release"),
-                avro_codec="null",
-                segment_seconds=900,
-                skip_catalog=True,
-            )
+        cases = (
+            ("db", "EQUS.MINI"),
+            ("xnas", "XNAS.ITCH"),
+            ("arcx", "ARCX.PILLAR"),
+            ("bats", "BATS.PITCH"),
+        )
+        for exchange, dataset in cases:
+            with self.subTest(exchange=exchange, dataset=dataset):
+                with TemporaryDirectory() as tmp, patch.dict(
+                    os.environ, {"DATABENTO_DATASET": dataset}
+                ):
+                    root = Path(tmp)
+                    request = BackfillRequest(
+                        exchange=exchange,
+                        write_start_ns=100,
+                        write_end_ns=200,
+                        market_data_root=root / "market_data",
+                        staging_root=root / "staging",
+                        repo_root=Path("/repo"),
+                        binary_dir=Path("/repo/target/release"),
+                        avro_codec="null",
+                        segment_seconds=900,
+                        skip_catalog=True,
+                    )
 
-            plan = build_backfill_plan(request)
+                    plan = build_backfill_plan(request)
 
-            self.assertEqual(
-                plan.writer_command,
-                ("/repo/target/release/databento_backfill",),
-            )
-            self.assertIsNone(plan.replay_start_block)
-            self.assertIsNone(plan.end_block)
-            # The backfill resolves its own markets: no market config.
-            self.assertNotIn("DATABENTO_MARKET_DATA_CONFIG", plan.writer_env)
-            self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
-            self.assertEqual(plan.writer_env["WRITE_START_NS"], "100")
-            self.assertEqual(plan.writer_env["WRITE_END_NS"], "200")
-            self.assertEqual(plan.writer_env["AVRO_CODEC"], "null")
-            self.assertEqual(plan.writer_env["SEGMENT_SECONDS"], "900")
-            self.assertNotIn("CHECKPOINT_PATH", plan.writer_env)
-            self.assertNotIn("START_BLOCK", plan.writer_env)
-            self.assertNotIn("END_BLOCK", plan.writer_env)
-            # The raw symbols to backfill come from the caller's recorded
-            # instruments file, which execution passes through unchanged.
-            self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", plan.writer_env)
-            self.assertTrue(plan.definition.writer_finalizes_segments)
+                    self.assertEqual(
+                        plan.writer_command,
+                        ("/repo/target/release/databento_backfill",),
+                    )
+                    self.assertIsNone(plan.replay_start_block)
+                    self.assertIsNone(plan.end_block)
+                    # The backfill resolves its own markets: no market config.
+                    self.assertNotIn("DATABENTO_MARKET_DATA_CONFIG", plan.writer_env)
+                    self.assertNotIn("MARKET_DATA_CONFIG", plan.writer_env)
+                    self.assertEqual(plan.writer_env["WRITE_START_NS"], "100")
+                    self.assertEqual(plan.writer_env["WRITE_END_NS"], "200")
+                    self.assertEqual(plan.writer_env["AVRO_CODEC"], "null")
+                    self.assertEqual(plan.writer_env["SEGMENT_SECONDS"], "900")
+                    self.assertNotIn("CHECKPOINT_PATH", plan.writer_env)
+                    self.assertNotIn("START_BLOCK", plan.writer_env)
+                    self.assertNotIn("END_BLOCK", plan.writer_env)
+                    # The raw symbols to backfill come from the caller's recorded
+                    # instruments file, which execution passes through unchanged.
+                    self.assertNotIn("MARKET_DATA_RECORDED_INSTRUMENTS", plan.writer_env)
+                    self.assertTrue(plan.definition.writer_finalizes_segments)
 
     def test_databento_execute_skips_generic_finalizer(self) -> None:
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            request = BackfillRequest(
-                exchange="db",
-                write_start_ns=100,
-                write_end_ns=200,
-                market_data_root=root / "market_data",
-                staging_root=root / "staging",
-                repo_root=Path("/repo"),
-                binary_dir=Path("/repo/target/release"),
-                skip_catalog=True,
-            )
-            plan = build_backfill_plan(request)
-            calls: list[tuple[str, ...]] = []
+        cases = (
+            ("db", "EQUS.MINI", "equsm"),
+            ("xnas", "XNAS.ITCH", "dbmbp10"),
+            ("arcx", "ARCX.PILLAR", "dbmbp10"),
+            ("bats", "BATS.PITCH", "dbmbp10"),
+        )
+        for exchange, dataset, namespace_dir in cases:
+            with self.subTest(exchange=exchange, dataset=dataset):
+                with TemporaryDirectory() as tmp, patch.dict(
+                    os.environ, {"DATABENTO_DATASET": dataset}
+                ):
+                    root = Path(tmp)
+                    request = BackfillRequest(
+                        exchange=exchange,
+                        write_start_ns=100,
+                        write_end_ns=200,
+                        market_data_root=root / "market_data",
+                        staging_root=root / "staging",
+                        repo_root=Path("/repo"),
+                        binary_dir=Path("/repo/target/release"),
+                        skip_catalog=True,
+                    )
+                    plan = build_backfill_plan(request)
+                    calls: list[tuple[str, ...]] = []
 
-            def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
-                calls.append(tuple(argv))
-                if any(Path(arg).name == "databento_backfill" for arg in argv):
-                    path = (
-                        plan.staging_market_data_root
-                        / "db"
-                        / "equsm"
+                    def fake_runner(
+                        argv: list[str],
+                        *,
+                        _plan=plan,
+                        _exchange=exchange,
+                        _ns=namespace_dir,
+                    ) -> subprocess.CompletedProcess[str]:
+                        calls.append(tuple(argv))
+                        if any(Path(arg).name == "databento_backfill" for arg in argv):
+                            path = (
+                                _plan.staging_market_data_root
+                                / _exchange
+                                / _ns
+                                / "events"
+                                / "SPY"
+                                / "2026"
+                                / "09"
+                                / "18"
+                                / "100_150.avro"
+                            )
+                            path.parent.mkdir(parents=True, exist_ok=True)
+                            path.write_bytes(b"closed")
+                        return subprocess.CompletedProcess(argv, 0, "", "")
+
+                    result = execute_backfill_plan(plan, runner=fake_runner)
+
+                    target = (
+                        root
+                        / "market_data"
+                        / exchange
+                        / namespace_dir
                         / "events"
                         / "SPY"
                         / "2026"
@@ -218,44 +264,64 @@ class MarketDataBackfillTests(unittest.TestCase):
                         / "18"
                         / "100_150.avro"
                     )
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_bytes(b"closed")
-                return subprocess.CompletedProcess(argv, 0, "", "")
-
-            result = execute_backfill_plan(plan, runner=fake_runner)
-
-            target = (
-                root
-                / "market_data"
-                / "db"
-                / "equsm"
-                / "events"
-                / "SPY"
-                / "2026"
-                / "09"
-                / "18"
-                / "100_150.avro"
-            )
-            self.assertEqual(target.read_bytes(), b"closed")
-            self.assertIsNone(result.finalizer)
-            self.assertNotIn(plan.finalize_command, calls)
+                    self.assertEqual(target.read_bytes(), b"closed")
+                    self.assertIsNone(result.finalizer)
+                    self.assertNotIn(plan.finalize_command, calls)
 
     def test_databento_rejects_block_options(self) -> None:
+        for exchange, dataset in (
+            ("db", "EQUS.MINI"),
+            ("xnas", "XNAS.ITCH"),
+            ("arcx", "ARCX.PILLAR"),
+            ("bats", "BATS.PITCH"),
+        ):
+            with self.subTest(exchange=exchange):
+                with TemporaryDirectory() as tmp, patch.dict(
+                    os.environ, {"DATABENTO_DATASET": dataset}
+                ):
+                    root = Path(tmp)
+                    request = BackfillRequest(
+                        exchange=exchange,
+                        write_start_ns=100,
+                        write_end_ns=200,
+                        market_data_root=root / "market_data",
+                        staging_root=root / "staging",
+                        repo_root=Path("/repo"),
+                        replay_start_block=10,
+                        skip_catalog=True,
+                    )
+
+                    with self.assertRaisesRegex(ValueError, "timestamp-based"):
+                        build_backfill_plan(request)
+
+    def test_databento_rejects_mismatched_exchange_and_dataset(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            request = BackfillRequest(
-                exchange="db",
-                write_start_ns=100,
-                write_end_ns=200,
-                market_data_root=root / "market_data",
-                staging_root=root / "staging",
-                repo_root=Path("/repo"),
-                replay_start_block=10,
-                skip_catalog=True,
-            )
-
-            with self.assertRaisesRegex(ValueError, "timestamp-based"):
-                build_backfill_plan(request)
+            for exchange, env in (
+                ("db", {"DATABENTO_DATASET": "XNAS.ITCH"}),
+                ("xnas", {}),
+                ("arcx", {"DATABENTO_DATASET": "BATS.PITCH"}),
+                ("bats", {"DATABENTO_DATASET": "ARCX.PILLAR"}),
+            ):
+                with self.subTest(exchange=exchange, env=env):
+                    cleaned = {
+                        k: v
+                        for k, v in os.environ.items()
+                        if k not in ("DATABENTO_DATASET", "MARKET_DATA_DATASET")
+                    }
+                    cleaned.update(env)
+                    with patch.dict(os.environ, cleaned, clear=True):
+                        request = BackfillRequest(
+                            exchange=exchange,
+                            write_start_ns=100,
+                            write_end_ns=200,
+                            market_data_root=root / "market_data",
+                            staging_root=root / "staging",
+                            repo_root=Path("/repo"),
+                            skip_catalog=True,
+                        )
+                        with self.assertRaisesRegex(ValueError, "expects DATABENTO_DATASET"):
+                            build_backfill_plan(request)
 
     def test_execute_promotes_closed_segments_from_staging(self) -> None:
         with TemporaryDirectory() as tmp:

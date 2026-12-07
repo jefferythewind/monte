@@ -42,7 +42,7 @@ invariants: [Market Data Correctness](market-data-correctness.md).
 
 Each venue has one recorder binary in `crates/market_data_recorder`, run as
 one service unit (one per category for Binance, Bitget, Bybit, Gate, KuCoin,
-and OKX, and one per Databento dataset).
+and OKX, and one per Databento `(dataset, schema)` subscription).
 
 | Kind | Venues | Writer | Can re-fetch the past |
 | --- | --- | --- | --- |

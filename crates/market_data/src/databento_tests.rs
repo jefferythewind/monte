@@ -346,15 +346,15 @@ fn a_nasdaq_basic_backfill_records_its_consolidated_book() {
         |root| {
             runtime.block_on(run_backfill_from_env()).unwrap();
             let market_data = root.join("market_data");
-            let files = segment_files(&market_data.join("db/xnasb/events/ANT"));
+            let files = segment_files(&market_data.join("xnas/dbcmbp1/events/ANT"));
             assert_eq!(files.len(), 1, "{files:?}");
             let definition: MarketDefinition = segment_definition(&files[0]);
-            assert_eq!(definition.instrument, "DB.XNASB.ANT");
+            assert_eq!(definition.instrument, "XNAS.DBCMBP1.ANT");
             assert_eq!(definition.dataset, "XNAS.BASIC");
             assert_eq!(segment_rows(&files[0]), 3, "the book and both prints");
 
             // The instrument carries Nasdaq's own print, not the TRF's.
-            let packets = replay_recent(&market_data, "DB.XNASB.ANT").unwrap();
+            let packets = replay_recent(&market_data, "XNAS.DBCMBP1.ANT").unwrap();
             let trades: Vec<f64> = packets
                 .iter()
                 .flat_map(|packet| packet.updates())
@@ -412,11 +412,11 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
     ));
     let mut runtime = MarketRuntime {
         writer: new_background(schema, Codec::Null, root.clone(), &market, 0, None).unwrap(),
-        instrument: InstrumentId::from("DB.XNASB.ANT"),
+        instrument: InstrumentId::from("XNAS.DBCMBP1.ANT"),
         config: market,
         live: LiveBatcher::new(
             BestEffortNatsPublisher::disabled(),
-            LiveEnvelopeHeader::for_market("DATABENTO", "ANT", None, "test"),
+            LiveEnvelopeHeader::for_market("XNAS", "DBCMBP1.ANT", Some("equity"), "test"),
         ),
         snapshot_writer: None,
         mbo_book: None,
@@ -479,7 +479,7 @@ fn a_live_nasdaq_basic_market_publishes_only_nasdaqs_prints() {
 }
 
 /// Nasdaq TotalView-ITCH (`XNAS.ITCH`) at `mbp-10` depth records up to 10
-/// levels per side into `db/xnasi/events`, replays the full depth snapshot,
+/// levels per side into `xnas/dbmbp10/events`, replays the full depth snapshot,
 /// and infers unknown trade sides from the top of book.
 #[test]
 fn a_nasdaq_itch_mbp10_backfill_records_and_replays_depth() {
@@ -542,14 +542,14 @@ fn a_nasdaq_itch_mbp10_backfill_records_and_replays_depth() {
         |root| {
             runtime.block_on(run_backfill_from_env()).unwrap();
             let market_data = root.join("market_data");
-            let files = segment_files(&market_data.join("db/xnasi/events/SPY"));
+            let files = segment_files(&market_data.join("xnas/dbmbp10/events/SPY"));
             assert_eq!(files.len(), 1, "{files:?}");
             let definition: MarketDefinition = segment_definition(&files[0]);
-            assert_eq!(definition.instrument, "DB.XNASI.SPY");
+            assert_eq!(definition.instrument, "XNAS.DBMBP10.SPY");
             assert_eq!(definition.dataset, "XNAS.ITCH");
             assert_eq!(segment_rows(&files[0]), 2);
 
-            let packets = replay_recent(&market_data, "DB.XNASI.SPY").unwrap();
+            let packets = replay_recent(&market_data, "XNAS.DBMBP10.SPY").unwrap();
             assert_eq!(packets.len(), 2);
             let snapshot = packets[0].updates()[0]
                 .as_book_snapshot()
@@ -577,7 +577,7 @@ fn a_nasdaq_itch_mbp10_backfill_records_and_replays_depth() {
 
 /// Nasdaq TotalView-ITCH (`XNAS.ITCH`) in `mbo` mode seeds resting orders from
 /// before `WRITE_START_NS`, writes 1-minute full book snapshots into
-/// `db/xnasmbo/snapshots`, archives every MBO event into `db/xnasmbo/events`,
+/// `xnas/dbmbo/snapshots`, archives every MBO event into `xnas/dbmbo/events`,
 /// and replays order-by-order updates without double-counting Trade+Fill+Cancel.
 #[test]
 fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
@@ -657,15 +657,15 @@ fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
         |root| {
             runtime.block_on(run_backfill_from_env()).unwrap();
             let market_data = root.join("market_data");
-            let event_files = segment_files(&market_data.join("db/xnasmbo/events/SPY"));
+            let event_files = segment_files(&market_data.join("xnas/dbmbo/events/SPY"));
             assert!(!event_files.is_empty(), "{event_files:?}");
             let definition: MarketDefinition = segment_definition(&event_files[0]);
-            assert_eq!(definition.instrument, "DB.XNASMBO.SPY");
+            assert_eq!(definition.instrument, "XNAS.DBMBO.SPY");
             assert_eq!(definition.dataset, "XNAS.ITCH");
             let event_rows: usize = event_files.iter().map(|f| segment_rows(f)).sum();
             assert_eq!(event_rows, 6, "6 in-window MBO records");
 
-            let snapshot_files = segment_files(&market_data.join("db/xnasmbo/snapshots/SPY"));
+            let snapshot_files = segment_files(&market_data.join("xnas/dbmbo/snapshots/SPY"));
             assert!(!snapshot_files.is_empty(), "{snapshot_files:?}");
             let snapshot_rows: usize = snapshot_files.iter().map(|f| segment_rows(f)).sum();
             assert_eq!(
@@ -675,8 +675,8 @@ fn a_nasdaq_itch_mbo_backfill_writes_snapshots_and_replays_order_by_order() {
             );
 
             // Replay into a Feed and verify the book state matches every step.
-            let packets = replay_recent(&market_data, "DB.XNASMBO.SPY").unwrap();
-            let mut feed = monte_feed::Feed::new("DB.XNASMBO.SPY");
+            let packets = replay_recent(&market_data, "XNAS.DBMBO.SPY").unwrap();
+            let mut feed = monte_feed::Feed::new("XNAS.DBMBO.SPY");
             let mut trades = Vec::new();
             for packet in &packets {
                 for update in packet.updates() {
@@ -739,11 +739,11 @@ fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
     let schema = parse_event_schema().unwrap();
     let mut runtime = MarketRuntime {
         writer: new_background(schema, Codec::Null, root.clone(), &market, 0, None).unwrap(),
-        instrument: InstrumentId::from("DB.XNASMBO.SPY"),
+        instrument: InstrumentId::from("XNAS.DBMBO.SPY"),
         config: market,
         live: LiveBatcher::new(
             BestEffortNatsPublisher::disabled(),
-            LiveEnvelopeHeader::for_market("DB", "XNASMBO.SPY", Some("equity"), "test"),
+            LiveEnvelopeHeader::for_market("XNAS", "DBMBO.SPY", Some("equity"), "test"),
         ),
         snapshot_writer: None,
         mbo_book: Some(MboBookState::default()),
@@ -809,9 +809,9 @@ fn a_live_mbo_snapshot_seed_emits_a_single_book_snapshot() {
 /// digit-length boundary (`"999"` ahead of `"1000"`).
 #[test]
 fn mbo_clear_revalidates_on_next_add_and_preserves_fifo_queue_sequence() {
-    let instrument = InstrumentId::from("DB.XNASMBO.SPY");
+    let instrument = InstrumentId::from("XNAS.DBMBO.SPY");
     let mut book = MboBookState::default();
-    let mut feed = monte_feed::Feed::new("DB.XNASMBO.SPY");
+    let mut feed = monte_feed::Feed::new("XNAS.DBMBO.SPY");
     let apply = |updates: Vec<MarketDataUpdate>, feed: &mut monte_feed::Feed| {
         for update in updates {
             match update.payload {
@@ -969,7 +969,7 @@ fn default_mbo_seed_start_uses_most_recent_2030_eastern() {
 /// so a mid-session recorder never writes a partial book as a full snapshot.
 #[test]
 fn a_snapshot_without_f_last_flushes_before_next_event_and_bare_add_is_not_complete() {
-    let instrument = InstrumentId::from("DB.XNASMBO.SPY");
+    let instrument = InstrumentId::from("XNAS.DBMBO.SPY");
 
     // 1. Bare "A" without prior F_SNAPSHOT or "R" does not mark the book complete.
     let mut partial = MboBookState::default();
@@ -1053,7 +1053,7 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     let market = MarketConfig::new(definition).unwrap();
     let event_schema = parse_event_schema().unwrap();
     let snapshot_schema = parse_snapshot_schema().unwrap();
-    let dataset_root = root.join("db").join("xnasmbo");
+    let dataset_root = root.join("xnas").join("dbmbo");
     let mut runtime = MarketRuntime {
         writer: new_background(
             event_schema,
@@ -1075,11 +1075,11 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
             )
             .unwrap(),
         ),
-        instrument: InstrumentId::from("DB.XNASMBO.SPY"),
+        instrument: InstrumentId::from("XNAS.DBMBO.SPY"),
         config: market,
         live: LiveBatcher::new(
             BestEffortNatsPublisher::disabled(),
-            LiveEnvelopeHeader::for_market("DB", "XNASMBO.SPY", Some("equity"), "test"),
+            LiveEnvelopeHeader::for_market("XNAS", "DBMBO.SPY", Some("equity"), "test"),
         ),
         mbo_book: Some(MboBookState::default()),
         next_snapshot_ns: None,
@@ -1182,7 +1182,7 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
     assert!(live_book.is_complete());
     let live_snapshot = live_book.to_book_snapshot(
         Timestamp::try_from(batch3_ns).unwrap(),
-        InstrumentId::from("DB.XNASMBO.SPY"),
+        InstrumentId::from("XNAS.DBMBO.SPY"),
     );
 
     runtime.writer.close().unwrap();
@@ -1221,13 +1221,13 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
         let packets = crate::replay::HistoricalMarketDataReader::new(Some(root.clone()))
             .unwrap()
             .load_packets(
-                &InstrumentId::from("DB.XNASMBO.SPY"),
+                &InstrumentId::from("XNAS.DBMBO.SPY"),
                 start_ns as u64,
                 (now_ns + 60_000_000_000) as u64,
             )
             .unwrap();
         assert!(!packets.is_empty());
-        let mut feed = monte_feed::Feed::new("DB.XNASMBO.SPY");
+        let mut feed = monte_feed::Feed::new("XNAS.DBMBO.SPY");
         let mut trades: Vec<(Side, f64, f64)> = Vec::new();
         for packet in &packets {
             for update in packet.updates() {
@@ -1280,21 +1280,23 @@ fn a_live_mbo_session_matches_replay_over_the_same_records() {
 #[test]
 fn every_databento_dataset_matches_engine_source_exchange() {
     for dataset in monte_venues::databento::DATASETS {
-        let instrument = InstrumentId::from(format!("DB.{}.SPY", dataset.namespace).as_str());
+        let instrument = InstrumentId::from(dataset.instrument_id("SPY").as_str());
         let expected_mbo = dataset.book_schema.is_order_by_order();
         let exchange = monte_engine::SourceExchange::from_instrument(&instrument);
         assert_eq!(
-            exchange == monte_engine::SourceExchange::DatabentoMbo,
+            exchange == monte_engine::SourceExchange::DatabentoMbo(dataset.venue.to_owned()),
             expected_mbo,
-            "SourceExchange::from_instrument mismatch for {} ({})",
+            "SourceExchange::from_instrument mismatch for {} ({}.{})",
             dataset.name,
+            dataset.venue,
             dataset.namespace
         );
         assert_eq!(
             monte_engine::SourceExchange::instrument_is_order_by_order(&instrument),
             expected_mbo,
-            "SourceExchange::instrument_is_order_by_order mismatch for {} ({})",
+            "SourceExchange::instrument_is_order_by_order mismatch for {} ({}.{})",
             dataset.name,
+            dataset.venue,
             dataset.namespace
         );
     }

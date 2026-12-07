@@ -165,9 +165,9 @@ HelloTrade uses its own writer and currently requires the
   `MARKET_DATA_ROOT/<venue>` prevents concurrent writers. Single-category
   recorders (`BINANCE_CATEGORY`, `BITGET_CATEGORY`, `BYBIT_CATEGORY`,
   `GATE_CATEGORY`, `KUCOIN_CATEGORY`, `OKX_CATEGORY`; Databento
-  `DATABENTO_DATASET`) lock the venue shared and `<venue>/<category>`
-  exclusively (`usdm` / `linear` / `perp` / `swap`), so spot and perp run side
-  by side.
+  `DATABENTO_DATASET` + `DATABENTO_SCHEMA`) lock the venue shared and
+  `<venue>/<category>` exclusively (`usdm` / `linear` / `perp` / `swap`, or
+  Databento's namespace dir), so subscriptions run side by side.
 - **Fail-fast disconnects:** exits with an error when the venue closes the
   websocket so systemd restarts it.
 - **Async writers:** rows and rotations queue on bounded writer threads before

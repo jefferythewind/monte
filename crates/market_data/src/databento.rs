@@ -139,7 +139,7 @@ impl App {
             .iter()
             .map(|market| {
                 let instrument = InstrumentId::from(
-                    format!("{}.{}", monte_venues::databento::VENUE, market.symbol).as_str(),
+                    format!("{}.{}", market.dataset.venue, market.symbol).as_str(),
                 );
                 let snapshot_writer = match snapshot_schema {
                     Some(snap_schema) => Some(new_snapshot_background(
@@ -161,7 +161,7 @@ impl App {
                             publisher.clone(),
                             LiveEnvelopeHeader::new(
                                 &LiveEnvelopeMeta::new(
-                                    monte_venues::databento::VENUE,
+                                    market.dataset.venue,
                                     market.symbol.clone(),
                                     0,
                                     &publisher_session_id,
@@ -712,10 +712,7 @@ fn stream_writer_spec(
         market_dir: market.raw_symbol.clone(),
         metadata: vec![
             ("dataset_kind".to_string(), stream.to_string()),
-            (
-                "exchange".to_string(),
-                monte_venues::databento::ARCHIVE_DIR.to_string(),
-            ),
+            ("exchange".to_string(), market.dataset.archive_dir()),
             ("raw_symbol".to_string(), market.raw_symbol.clone()),
             ("market_symbol".to_string(), market.symbol.clone()),
             (
