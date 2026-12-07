@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useArrivals,
-  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx,
+  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, ScrollRow, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
@@ -348,7 +348,7 @@ function StrategiesCard() {
               options={STRATEGY_VIEWS.map(v => ({ value: v, label: <>{VIEW_LABEL[v].label} <span className="subtle">{viewCounts[v]}</span></>, title: VIEW_LABEL[v].hint }))}
             />
             <InstrumentFilter shown={shown} />
-            <div className="filter-row" role="group" aria-label="Filter by health">
+            <ScrollRow className="filter-row" role="group" aria-label="Filter by health">
               {filters.map(key => (
                 <FilterPill
                   key={key ?? "all"}
@@ -360,7 +360,7 @@ function StrategiesCard() {
                   {key ? SEVERITY_LABEL[key] : "All"}
                 </FilterPill>
               ))}
-            </div>
+            </ScrollRow>
             <Select<TableView>
               label="Columns"
               value={prefs.tableView}

@@ -285,6 +285,10 @@ where it went, that a press registered. The rules, all in `src/ds/`:
   is described by it (`aria-describedby`). A tip is never the only label:
   a bare figure carries a screen-reader word too (`sr-only`), and an
   element whose tip explains more than it shows is focusable.
+- A row of items (tags, pills, figures) stays on one line: what does not
+  fit scrolls sideways, fading at a side with more to see (`ScrollRow`;
+  a vertical wheel scrolls it too). Toolbars that open a menu wrap
+  instead, since the scroll would clip the menu.
 - Live data never changes the height of the page. Lists that grow and
   shrink with the market get a fixed height (`FeedList`, `DataTable`'s
   `height`); alerts on a strategy sit in one slot of fixed height. New

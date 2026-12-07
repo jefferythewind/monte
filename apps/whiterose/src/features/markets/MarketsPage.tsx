@@ -4,7 +4,7 @@
 import { useState } from "react";
 import type React from "react";
 import {
-  Button, EmptyState, IconButton, cx, PageHeader, Popover, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast,
+  Button, EmptyState, IconButton, cx, PageHeader, Popover, ScrollRow, SearchField, Segmented, Stepper, useConfirm, useReorder, useToast,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import {
@@ -46,10 +46,10 @@ function PriceTile({ instrument, actions, reorder }: {
     <section className="price-tile" aria-label={instrument}>
       <header className="price-tile__head ladder-card__head--movable" {...reorder.handle}>
         <MarketName instrument={instrument} size="sm" />
-        <span className="price-tile__facts" data-selectable>
+        <ScrollRow as="span" className="price-tile__facts" data-selectable>
           {book?.spread_bps != null ? <span data-tip="Spread"><span className="sr-only">Spread </span>{f.bps(book.spread_bps, 1)}</span> : null}
           {offset != null ? <span className={offset >= 0 ? "pos" : "neg"} data-tip="Fair value against the mid"><span className="sr-only">Fair value against the mid </span>Δ {f.signed(offset, 1)} bps</span> : null}
-        </span>
+        </ScrollRow>
         <span className="ladder-card__end">{actions}</span>
       </header>
       <MarketCanvas
@@ -187,7 +187,7 @@ export function MarketsPage() {
         }
       />
       {panels.length ? (
-        <div className="markets-toolbar" role="toolbar" aria-label="Markets view">
+        <ScrollRow className="markets-toolbar" role="toolbar" aria-label="Markets view">
           <Segmented label="View" value={view} onChange={value => setPref("marketView", value)} options={VIEWS} />
           <Segmented label="Chart window" value={state.prefs.marketWindow} onChange={value => setPref("marketWindow", value)} options={MARKET_WINDOWS.map(w => ({ ...w, title: `The last ${w.label.replace("m", " min")}` }))} />
           <Button
@@ -204,7 +204,7 @@ export function MarketsPage() {
             <Button size="sm" variant="ghost" data-tip="Sort the open markets by name" onClick={() => reorderTo([...panels].sort((a, b) => a.instrument.localeCompare(b.instrument)))}>A–Z</Button>
             <Button size="sm" variant="ghost" data-tip="Markets a running strategy trades first, keeping their order otherwise" onClick={() => reorderTo(tradedFirst(panels))}>Traded first</Button>
           </span>
-        </div>
+        </ScrollRow>
       ) : null}
       {panels.length === 0 ? (
         <div className="markets-empty">

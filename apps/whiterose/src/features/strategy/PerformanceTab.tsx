@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Card, CardHeader, Legend, Segmented, TimeChart, cx, type Series } from "../../ds/index.ts";
+import { Card, CardHeader, Legend, ScrollRow, Segmented, TimeChart, cx, type Series } from "../../ds/index.ts";
 import { HorizonChart } from "./HorizonChart.tsx";
 import { netMarkouts } from "../../lib/health.ts";
 import { design } from "../../app/design.ts";
@@ -147,11 +147,11 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       />
       <div className="chart-pad chart-pad--fill">
         {pnl.length > 1 ? (
-          <dl className="pnl-figures">
+          <ScrollRow as="dl" className="pnl-figures">
             <div><dt>High water</dt><dd>{f.fixed(lastHwm, 2)}</dd></div>
             <div><dt>Drawdown</dt><dd>{f.fixed(lastDrawdown, 2)}</dd></div>
             <div><dt>Worst drawdown in range</dt><dd>{f.fixed(worstDrawdown, 2)}</dd></div>
-          </dl>
+          </ScrollRow>
         ) : null}
         {mosaic ? <FillHeight min={300}>{pnlCharts}</FillHeight> : pnlCharts(300)}
         <Legend items={[

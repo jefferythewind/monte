@@ -46,11 +46,9 @@
 }
 .ladder-card__grip[aria-pressed="true"] { color: var(--color-accent); background: var(--color-accent-soft); }
 .ladder-card--reference .market-name__pair { color: var(--color-text-muted); }
-.ladder-card__facts { display: flex; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
-.ladder-card__fact { flex: none; }
-/* Wraps rather than cutting off the later fair values and the position. */
-.ladder-card__ours { display: flex; flex-wrap: wrap; gap: var(--space-1); min-height: 22px; }
-.ladder-card__ours > * { flex: none; }
+.ladder-card__facts { gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* One line: what does not fit scrolls sideways (ScrollRow) rather than pushing the book down. */
+.ladder-card__ours { gap: var(--space-1); min-height: 22px; }
 .ladder-card__none { color: var(--color-text-subtle); font-size: var(--text-sm); line-height: 22px; }
 .fv-offset { font-style: normal; opacity: 0.75; margin-left: 4px; }
 

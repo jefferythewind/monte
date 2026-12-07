@@ -29,9 +29,6 @@
 .catalog .ds-menu__item:disabled { opacity: 0.5; cursor: default; }
 
 .markets-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: var(--space-3);
   margin-bottom: var(--space-4);
 }
@@ -54,4 +51,4 @@
   min-width: 0;
 }
 .price-tile__head .market-name { min-width: 0; }
-.price-tile__facts { display: flex; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.price-tile__facts { flex: 1; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }

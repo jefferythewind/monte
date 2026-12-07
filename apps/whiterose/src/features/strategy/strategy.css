@@ -66,9 +66,6 @@ a.log__hash { text-decoration: none; }
   .limits { grid-template-columns: 1fr; }
 }
 
-.performance__pair { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: var(--space-4); align-items: stretch; }
-.performance__pair--stacked { grid-template-columns: minmax(0, 1fr); }
-@container main (max-width: 900px) { .performance__pair { grid-template-columns: minmax(0, 1fr); } }
 .market-chart { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-5) var(--space-4); }
 
 /* ---- Performance mosaic: PnL as tall as the two markout cards beside it ---- */
@@ -92,7 +89,7 @@ a.log__hash { text-decoration: none; }
 .pnl-stack { display: flex; flex-direction: column; gap: 8px; }
 .pnl-stack__drawdown { position: relative; }
 .pnl-stack__label { position: absolute; top: 0; left: 6px; z-index: 1; color: var(--color-text-subtle); font-size: var(--text-xs); pointer-events: none; }
-.pnl-figures { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.pnl-figures { gap: var(--space-5); margin: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 .pnl-figures > div { display: flex; gap: var(--space-2); align-items: baseline; }
 .pnl-figures dt { color: var(--color-text-muted); }
 .pnl-figures dd { margin: 0; font-weight: var(--weight-medium); }

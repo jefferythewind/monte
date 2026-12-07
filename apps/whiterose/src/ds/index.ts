@@ -21,6 +21,7 @@ export {
 } from "./Overlay.tsx";
 export { ResizeHandle } from "./ResizeHandle.tsx";
 export { HoldButton } from "./HoldButton.tsx";
+export { ScrollRow } from "./ScrollRow.tsx";
 export { TooltipLayer } from "./Tooltip.tsx";
 export { useIndicator, reducedMotion } from "./motion.ts";
 export { useReorder } from "./useReorder.ts";
