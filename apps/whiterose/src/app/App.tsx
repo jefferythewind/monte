@@ -18,6 +18,10 @@ import { PendingWatcher } from "./controls.tsx";
 import { connectionActions } from "./connection.ts";
 import { enableNotifications, updateTabSignal } from "./tabSignal.ts";
 import { useUrlState } from "./urlState.ts";
+import { openSection } from "../features/strategy/openSection.ts";
+
+/** Where the open side panel floats over the books (shell.css). */
+const NARROW_RAIL = "(max-width: 1100px)";
 
 
 /** Keeps the event stream, history and log in step with what is on screen. */
@@ -270,6 +274,15 @@ function Console() {
 
   const openMenu = useCallback(() => setMenuOpen(true), []);
 
+  // Narrowing the window under the breakpoint folds the panel, as a narrow start does.
+  useEffect(() => {
+    const query = window.matchMedia?.(NARROW_RAIL);
+    if (!query) return;
+    const onChange = (event: MediaQueryListEvent) => { if (event.matches) setPref("railCollapsed", true); };
+    query.addEventListener?.("change", onChange);
+    return () => query.removeEventListener?.("change", onChange);
+  }, []);
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -281,7 +294,12 @@ function Console() {
         if (event.key === "Escape" && typing(event.target)) (event.target as HTMLElement).blur();
         return;
       }
+      if (event.defaultPrevented) return;
       const key = event.key;
+      // Enter and the arrows belong to a focused control (a button, a link, a
+      // menu), not to the table behind it.
+      const onControl = event.target instanceof Element && event.target.closest("button, a, [role^='menu'], [role='option'], [role='radio'], [role='tab']") != null;
+      if (onControl && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
       if (key === "D" && event.shiftKey && debugAvailable) {
         setDesign({ panel: !design.panel });
       } else if (key === "/") {
@@ -301,13 +319,15 @@ function Console() {
         } else if (key === "[" || key === "]") {
           const index = STRATEGY_TABS.findIndex(tab => tab.value === state.prefs.strategyTab);
           const next = STRATEGY_TABS[(index + (key === "]" ? 1 : -1) + STRATEGY_TABS.length) % STRATEGY_TABS.length];
-          setPref("strategyTab", next.value);
+          openSection(next.value);
         } else if (key === "p") {
           setPref("railCollapsed", !state.prefs.railCollapsed);
         } else if (key === "Escape" && !document.querySelector('[data-phase="holding"]')
           && (document.activeElement === document.body || document.activeElement == null)) {
           // Only when nothing has focus: Esc on a control or menu is for that, not for leaving the page.
-          navigate({ page: "overview" });
+          // Where the open panel floats over the books, Esc folds it first.
+          if (!state.prefs.railCollapsed && window.matchMedia?.(NARROW_RAIL).matches) setPref("railCollapsed", true);
+          else navigate({ page: "overview" });
         }
       }
     };

@@ -176,7 +176,10 @@
 .pulse__item { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--color-text); font-size: var(--text-sm); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 .pulse__item:hover { background: var(--color-surface-active); }
 .pulse__item--zero { color: var(--color-text-subtle); }
-.pulse__item--zero .ds-dot { opacity: 0.35; box-shadow: none; }
+.pulse__icon--critical { color: var(--color-critical); }
+.pulse__icon--warning { color: var(--color-warning); }
+.pulse__icon--ok { color: var(--color-ok); }
+.pulse__item--zero .pulse__icon { opacity: 0.35; }
 
 .status-pill { display: inline-flex; align-items: center; gap: var(--space-2); height: 32px; padding: 0 var(--space-3); border-radius: var(--radius-pill); font-size: var(--text-sm); font-weight: var(--weight-medium); white-space: nowrap; background: var(--color-surface); border: 1px solid var(--color-border); }
 .status-pill--degraded { color: var(--color-warning); }
@@ -189,9 +192,10 @@
   .search-pill--compact { width: 40px; padding: 0; justify-content: center; margin-left: 0; }
 }
 @container topbar (max-width: 1020px) {
-  .topnav__label, .status-pill__text { display: none; }
+  /* The connection keeps its word ("Disconnected"): a coloured dot alone is not enough. */
+  .topnav__label, .status-pill--armed .status-pill__text { display: none; }
   .topnav__link { padding: 0 var(--space-2); }
-  .status-pill { width: 32px; padding: 0; justify-content: center; }
+  .status-pill--armed { width: 32px; padding: 0; justify-content: center; }
 }
 @container topbar (max-width: 760px) {
   .topnav__switcher-label { max-width: 120px; }

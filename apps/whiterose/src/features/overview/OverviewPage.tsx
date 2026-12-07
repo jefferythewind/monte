@@ -9,7 +9,7 @@ import { useArrivals,
 import * as f from "../../lib/format.ts";
 import { feedProblems, telemetry } from "../../lib/health.ts";
 import {
-  dataNow, notConnected, now, setAcked, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
+  dataFrozen, dataNow, notConnected, now, setAcked, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, strategyInstruments, tradedInstruments, ui, useTopics,
   STRATEGY_VIEWS, type StrategyView, type TableView,
 } from "../../lib/store.ts";
 import { parseMarket, quoteOf, sumByCurrency, venueName } from "../../lib/market.ts";
@@ -90,9 +90,20 @@ function FleetStats() {
           tone={t.counts.critical ? "critical" : attention ? "warning" : ""}
           sub={<>{t.counts.critical} critical · {t.counts.warning} warning</>}
         />
-        <Stat label="Feeds valid" info="Market data feeds the strategies read, counted once each" value={<>{t.feeds - t.badFeeds}<span className="muted fleet-stats__of"> / {t.feeds}</span></>} tone={t.badFeeds ? "critical" : ""} sub={t.badFeeds ? `${t.badFeeds} invalid` : "All books trusted"} />
-        <Stat label="Fills" value={t.fills.toLocaleString("en-US")} sub="This run" />
-        <Stat label="Volume" info="Quote amount filled this run, per quote currency" value={<PerCurrency totals={t.volume} format={v => f.compact(v)} />} sub="Quote filled" />
+        <Stat
+          label="Feeds valid"
+          info="Market data feeds the strategies read, counted once each"
+          value={t.feeds ? <>{t.feeds - t.badFeeds}<span className="muted fleet-stats__of"> / {t.feeds}</span></> : "—"}
+          tone={t.badFeeds ? "critical" : ""}
+          sub={t.badFeeds ? `${t.badFeeds} invalid` : t.feeds ? "All books trusted" : "No feeds reported yet"}
+        />
+        <Stat label="Fills" value={t.reporting ? t.fills.toLocaleString("en-US") : "—"} sub={t.offline ? `This run · ${t.offline} offline not counted` : "This run"} />
+        <Stat
+          label="Volume"
+          info="Quote amount filled this run, per quote currency"
+          value={<PerCurrency totals={t.volume} format={v => f.compact(v)} />}
+          sub={t.offline ? `Quote filled · ${t.offline} offline not counted` : "Quote filled"}
+        />
       </StatGroup>
     </Card>
   );
@@ -158,7 +169,7 @@ function AlertRow({ alert, fresh }: { alert: Alert; fresh: boolean }) {
         <span className="alert-row__icon"><Icon name={alert.acked ? "check" : alert.severity === "critical" ? "critical" : "alert"} size={16} /></span>
         <span className="alert-row__title">{alert.title}</span>
         <span className="alert-row__source">{f.strategyName(alert.strategyId)}</span>
-        <span className="alert-row__detail">{alert.detail}</span>
+        <span className="alert-row__detail" title={alert.detail}>{alert.detail}</span>
         <span className="alert-row__age">{alert.since ? `for ${f.duration(now() - alert.since)}` : ""}</span>
         <Icon name="chevronRight" size={14} className="alert-row__go" />
       </button>
@@ -183,6 +194,9 @@ function AlertsCard() {
   const acked = alerts.length - open.length;
   // Acknowledged alerts fold into one line, so open ones get the room.
   const listed = showAcked ? alerts : open;
+  // No data is not the same as nothing wrong: say which it is.
+  const noData = state.connection.lastEventMs == null;
+  const frozen = dataFrozen();
   // Always on screen and always the same height: the table below never moves.
   const critical = open.filter(a => a.severity === "critical").length;
   const summary: ReactNode[] = [];
@@ -190,12 +204,22 @@ function AlertsCard() {
   if (acked) summary.push(`${acked} acknowledged`);
   return (
     <Card flush className="alerts-card" aria-labelledby="alerts-title">
-      <CardHeader id="alerts-title" title="Alerts" subtitle={summary.length ? summary.join(" · ") : "All clear"} />
+      <CardHeader
+        id="alerts-title"
+        title="Alerts"
+        subtitle={summary.length ? summary.join(" · ") : noData ? "Waiting for the backend" : frozen ? "None when the data froze" : "All clear"}
+      />
       <ul className="alert-list">
         {open.length === 0 ? (
-          <li className={cx("alert-list__clear", acked > 0 && "alert-list__clear--short")}>
-            <Icon name="check" size={16} /> Nothing needs attention
-          </li>
+          noData ? (
+            <li className="alert-list__clear alert-list__clear--unknown">
+              <Icon name="info" size={16} /> No data yet: alerts are worked out once the backend answers
+            </li>
+          ) : (
+            <li className={cx("alert-list__clear", acked > 0 && "alert-list__clear--short", frozen && "alert-list__clear--unknown")}>
+              <Icon name={frozen ? "info" : "check"} size={16} /> {frozen ? "Nothing needed attention when the data froze" : "Nothing needs attention"}
+            </li>
+          )
         ) : null}
         {listed.map(alert => <AlertRow key={alert.key} alert={alert} fresh={fresh.has(alert.key)} />)}
         {acked ? (
@@ -278,6 +302,7 @@ function StrategiesCard() {
   const view = VIEWS[prefs.tableView] ?? VIEWS.overview;
   const shown = prefs.strategyView;
   const rows = sortedStrategies(filter, shown);
+  const mixedQuotes = new Set(Array.from(state.strategies.values()).map(s => quoteOf(tradedInstruments(s)))).size > 1;
   const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
   const listed = Array.from(state.strategies.values()).filter(s => inView(s, shown) && onChosenMarkets(s));
   for (const s of listed) counts[severityOf(s.strategy_id)] += 1;
@@ -289,7 +314,14 @@ function StrategiesCard() {
     { key: "name", header: "Strategy", sortable: true, render: s => <StrategyTitle strategy={s} markets={tradedInstruments(s)} link /> },
     { key: "telemetry", header: "Status", sortable: true, render: s => <TelemetryLabel strategy={s} /> },
     { key: "mode", header: "Mode", sortable: true, render: s => <ModeCell strategy={s} /> },
-    { key: "pnl", header: "PnL", title: "Net of fees, in the strategy's quote currency", sortable: true, align: "right", render: s => <span className={`pnl-cell ${f.tone(s.pnl)}`}>{f.signed(s.pnl, 2)}</span> },
+    {
+      key: "pnl", header: "PnL", title: "Net of fees, in the strategy's quote currency", sortable: true, align: "right",
+      // With several quote currencies in the fleet, each figure says which it is in.
+      render: s => {
+        const unit = mixedQuotes ? quoteOf(tradedInstruments(s)) : "";
+        return <span className={`pnl-cell ${f.tone(s.pnl)}`}>{f.signed(s.pnl, 2)}{unit ? <span className="pnl-cell__unit"> {unit}</span> : null}</span>;
+      },
+    },
     ...view.columns.map(key => {
       const column = COLUMNS[key];
       return { key, header: column.label, title: column.title, sortable: true, align: column.align ?? "left", render: column.render } satisfies Column<Strategy>;

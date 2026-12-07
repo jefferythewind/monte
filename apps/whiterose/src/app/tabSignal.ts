@@ -42,7 +42,8 @@ export function tabState(open: Alert[], link: Link): { title: string; dot: Dot }
   if (link === "degraded") return { title: `Backend degraded · ${BASE_TITLE}`, dot: "warning" };
   const critical = open.filter(alert => alert.severity === "critical").length;
   const warning = open.length - critical;
-  if (critical) return { title: `${critical} critical · ${BASE_TITLE}`, dot: "critical" };
+  // Alerts, not strategies (the top bar counts strategies), so it says so.
+  if (critical) return { title: `${critical} critical alert${critical === 1 ? "" : "s"} · ${BASE_TITLE}`, dot: "critical" };
   if (warning) return { title: `${warning} warning${warning === 1 ? "" : "s"} · ${BASE_TITLE}`, dot: "warning" };
   return { title: BASE_TITLE, dot: null };
 }

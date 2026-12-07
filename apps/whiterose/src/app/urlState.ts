@@ -8,7 +8,7 @@ import {
   type StrategyTab, type StrategyView, type TableView,
 } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
-import { hashParams, parseRoute, replaceParams, useHash } from "./router.ts";
+import { hashParams, parseRoute, provideParams, replaceParams, routeHref, useHash, type Route } from "./router.ts";
 
 const TABLE_VIEWS: TableView[] = ["overview", "risk", "execution", "markouts"];
 const TABS: StrategyTab[] = ["performance", "orders", "log", "controls"];
@@ -26,16 +26,16 @@ function applyFromUrl(hash: string) {
     if (columns && columns !== state.prefs.tableView) setPref("tableView", columns);
     const show = pick<StrategyView>(params.get("show"), STRATEGY_VIEWS);
     if (show && show !== state.prefs.strategyView) setPref("strategyView", show);
-    if (params.has("health")) {
-      const health = pick(params.get("health"), SEVERITIES);
-      if (health !== ui.healthFilter) setHealthFilter(health);
-    }
+    // Filters are part of the address: links carry them (provideParams), so
+    // one missing means none, and Back returns to the unfiltered table.
+    const health = pick(params.get("health"), SEVERITIES);
+    if (health !== ui.healthFilter) setHealthFilter(health);
     if (params.has("market")) {
       // An empty value is an empty choice (nothing shown), not every market.
       const markets = new Set((params.get("market") ?? "").split(",").map(item => item.trim()).filter(Boolean));
       const current = ui.instrumentFilter;
       if (!current || current.size !== markets.size || [...markets].some(m => !current.has(m))) setInstrumentFilter(markets);
-    }
+    } else if (ui.instrumentFilter) setInstrumentFilter(null);
   } else if (route.page === "strategy") {
     const tab = pick(params.get("tab"), TABS);
     if (tab && tab !== state.prefs.strategyTab) setPref("strategyTab", tab);
@@ -87,6 +87,8 @@ function currentParams(hash: string): URLSearchParams {
   }
   return params;
 }
+
+provideParams((route: Route) => currentParams(routeHref(route, new URLSearchParams())));
 
 export function useUrlState() {
   const hash = useHash();

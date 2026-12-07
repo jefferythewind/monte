@@ -28,7 +28,8 @@ export function AlertSlot({ strategyId, className }: { strategyId: string; class
         <Icon name={tone === "ok" ? "check" : tone === "critical" ? "critical" : "alert"} size={16} />
       </span>
       {/* Keyed by alert, so a change cross-fades instead of snapping. */}
-      <div key={alert?.key ?? "clear"} className="alert-slot__text" data-tip={alert ? `${alert.title}\n${alert.detail}` : undefined}>
+      {/* Focusable when there is an alert, so its full text (cut to one line here) can be read from the keyboard. */}
+      <div key={alert?.key ?? "clear"} className="alert-slot__text" data-tip={alert ? `${alert.title}\n${alert.detail}` : undefined} tabIndex={alert ? 0 : undefined}>
         <b>{alert ? alert.title : "All clear"}</b>
         <span>{alert ? alert.detail : acked ? `Nothing new; ${acked} acknowledged` : "Nothing needs attention"}</span>
       </div>

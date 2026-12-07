@@ -1,7 +1,7 @@
 // Small pieces that describe a strategy the same way everywhere.
 
 import { routeHref } from "../../app/router.ts";
-import { StatusDot, Tag } from "../../ds/index.ts";
+import { Icon, StatusDot, Tag } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
 import { dataNow, state } from "../../lib/store.ts";
@@ -12,8 +12,19 @@ import "./strategies.css";
 
 export const SEVERITY_LABEL: Record<Severity, string> = { critical: "Critical", warning: "Warning", ok: "Healthy" };
 
+const SEVERITY_ICON = { critical: "critical", warning: "alert", ok: "check" } as const;
+
+/**
+ * Severity as a shape as well as a colour (red, amber and green are the
+ * hardest to tell apart), and as a word for screen readers.
+ */
 export function SeverityDot({ severity }: { severity: Severity }) {
-  return <StatusDot tone={severity} title={SEVERITY_LABEL[severity]} />;
+  return (
+    <span className={`severity-mark severity-mark--${severity}`} data-tip={SEVERITY_LABEL[severity]}>
+      <Icon name={SEVERITY_ICON[severity]} size={13} />
+      <span className="sr-only">{SEVERITY_LABEL[severity]}</span>
+    </span>
+  );
 }
 
 export function TelemetryLabel({ strategy }: { strategy: Strategy }) {

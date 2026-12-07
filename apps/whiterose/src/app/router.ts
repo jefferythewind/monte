@@ -28,7 +28,17 @@ export function hashParams(hash: string): URLSearchParams {
   return new URLSearchParams(splitHash(hash).query);
 }
 
-export function routeHref(route: Route, params?: URLSearchParams): string {
+/**
+ * The view parameters a page has now, set by urlState: links and navigation
+ * carry them, so a page opens as it was left and Back finds each view as it
+ * was, filters included.
+ */
+let paramsNow: ((route: Route) => URLSearchParams) | null = null;
+export function provideParams(provider: (route: Route) => URLSearchParams) {
+  paramsNow = provider;
+}
+
+export function routeHref(route: Route, params: URLSearchParams | undefined = paramsNow?.(route)): string {
   const path = route.page === "strategy" ? `#/strategy/${encodeURIComponent(route.id)}` : `#/${route.page}`;
   // Commas stay readable: they are safe in a query and lists of markets use them.
   const query = params?.toString().replace(/%2C/gi, ",");

@@ -6,7 +6,7 @@ import { useState, type ReactNode } from "react";
 import { Button, cx, Icon, IconButton, Kbd, Popover, StatusDot, type IconName } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
 import { backendLabel, controlsEnabled } from "../lib/api.ts";
-import { dataFrozen, setHealthFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
+import { dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
 import type { Severity } from "../lib/types.ts";
 import { sortedStrategies } from "../features/strategies/model.tsx";
 import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
@@ -174,12 +174,12 @@ function StrategySwitcher({ route }: { route: Route }) {
         </button>
       }
     >
-      <div className="switcher" role="menu" aria-label="Strategies">
+      {/* Plain links in a nav: Tab moves through them, as it does through any links. */}
+      <nav className="switcher" aria-label="Strategies">
         <div className="ds-menu__label">Strategies · {strategies.length}</div>
         {strategies.map(s => (
           <a
             key={s.strategy_id}
-            role="menuitem"
             href={routeHref({ page: "strategy", id: s.strategy_id })}
             className={cx("ds-menu__item", "switcher__item")}
             aria-current={current?.strategy_id === s.strategy_id ? "page" : undefined}
@@ -195,18 +195,23 @@ function StrategySwitcher({ route }: { route: Route }) {
           </a>
         ))}
         {strategies.length === 0 ? <div className="sidebar__none">None reporting yet</div> : null}
-      </div>
+      </nav>
     </Popover>
   );
 }
 
 /** Strategies by worst alert. Always in view, so trouble elsewhere is never missed. */
 const PULSE_LABEL: Record<Severity, string> = { critical: "critical", warning: "warning", ok: "ok" };
+const PULSE_ICON = { critical: "critical", warning: "alert", ok: "check" } as const;
 
 function FleetPulse() {
   const counts: Record<Severity, number> = { critical: 0, warning: 0, ok: 0 };
   for (const s of state.strategies.values()) counts[severityOf(s.strategy_id)] += 1;
+  // The counts are the whole fleet, so the table they open must be too: no
+  // market filter, and every strategy (an ok one may be offline).
   const go = (severity: Severity) => {
+    setInstrumentFilter(null);
+    setPref("strategyView", "all");
     setHealthFilter(severity);
     navigate({ page: "overview" });
   };
@@ -221,7 +226,8 @@ function FleetPulse() {
           aria-label={`${counts[severity]} ${PULSE_LABEL[severity]}: show them`}
           onClick={() => go(severity)}
         >
-          <StatusDot tone={severity} />
+          {/* A shape as well as a colour, so the three read apart without colour. */}
+          <Icon name={PULSE_ICON[severity]} size={13} className={`pulse__icon pulse__icon--${severity}`} />
           <span>{counts[severity]}</span>
           {design.pulseLabels ? <span className="pulse__label">{PULSE_LABEL[severity]}</span> : null}
         </button>
@@ -301,11 +307,12 @@ export function ConnectionBanner() {
   const last = connection.lastEventMs;
   const wait = connection.retryAt != null ? Math.max(0, Math.ceil((connection.retryAt - Date.now()) / 1000)) : null;
   return (
-    <div className="connection-banner" role="alert">
+    <div className="connection-banner">
       <Icon name="critical" size={16} />
       <span className="connection-banner__text">
-        <b>{connection.message || "No updates from the backend"}</b>
-        <span>
+        {/* Announced once; the countdown under it changes every second and is not. */}
+        <b role="alert">{connection.message || "No updates from the backend"}</b>
+        <span aria-live="off">
           {last == null
             ? "Nothing received yet."
             : <>Data frozen at {f.clock(last)} UTC, {f.age(Date.now() - last)}.</>}

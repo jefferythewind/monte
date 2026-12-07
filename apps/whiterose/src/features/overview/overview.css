@@ -18,6 +18,7 @@
 .alert-list__clear.alert-list__clear--short { height: 48px; }
 .alert-list__clear { display: flex; align-items: center; justify-content: center; gap: var(--space-2); height: 100%; color: var(--color-text-muted); font-size: var(--text-md); }
 .alert-list__clear svg { color: var(--color-ok); }
+.alert-list__clear--unknown svg { color: var(--color-text-subtle); }
 .alert-row {
   display: grid;
   grid-template-columns: 20px minmax(140px, auto) minmax(120px, auto) 1fr auto 14px;
@@ -51,8 +52,9 @@
 .strategies-table { max-height: none; }
 
 @container main (max-width: 900px) {
-  .alert-row { grid-template-columns: 20px 1fr auto; }
-  .alert-row__source, .alert-row__detail, .alert-row__go { display: none; }
+  /* Narrow: which strategy stays; the detail and the arrow go. */
+  .alert-row { grid-template-columns: 20px 1fr minmax(80px, auto) auto; }
+  .alert-row__detail, .alert-row__go { display: none; }
 }
 
 .fleet-stats__unit { color: var(--color-text-muted); font-size: 0.6em; font-weight: var(--weight-regular); letter-spacing: 0; }
@@ -96,3 +98,4 @@ tr:hover .ladder-button, tr[aria-selected="true"] .ladder-button, .ladder-button
 .instrument-filter__count { margin-left: auto; color: var(--color-text-subtle); font-variant-numeric: tabular-nums; }
 .instrument-filter__none { color: var(--color-text-subtle); padding: var(--space-2); }
 .mid-offsets { display: inline-flex; gap: var(--space-2); justify-content: flex-end; }
+.pnl-cell__unit { color: var(--color-text-muted); font-size: var(--text-xs); }
