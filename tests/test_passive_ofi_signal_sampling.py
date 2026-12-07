@@ -11,12 +11,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     EOPSignalSampler,
     SignalSampling,
     SignalSamplingSpec,
 )
-from algo_trading.signals import (
+from monte.signals import (
     BookField,
     Expression,
     PassiveOFIImpulse,
@@ -77,7 +77,7 @@ class PassiveOFISignalSamplingTests(unittest.TestCase):
             output = Path(tmp) / "samples.csv"
             SignalSampling.run(
                 sampling_spec(output),
-                binary_path=os.environ.get("ALGO_MM_TEST_SIGNAL_SAMPLING_BINARY"),
+                binary_path=os.environ.get("MONTE_TEST_SIGNAL_SAMPLING_BINARY"),
                 env={
                     "MARKET_DATA_ROOT": FIXTURES / "market_data",
                 },

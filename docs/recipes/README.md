@@ -1,7 +1,7 @@
 # Recipes
 
 Self-contained walkthroughs and case studies showing how to solve real quant
-research and engineering tasks end to end in `algo-trading`.
+research and engineering tasks end to end in `monte`.
 
 | Recipe | What you'll learn |
 | --- | --- |

@@ -11,7 +11,7 @@ simulation and live trading.
   callbacks, and edge cases, **never** to evaluate predictive power, tune
   parameters, or select features.
 - Run empirical research on real recorded archives (on a research host) with
-  `ALGO_MM_CARGO_PROFILE=release`.
+  `MONTE_CARGO_PROFILE=release`.
 
 ## 2. Sample Enough Data (At Least 100k Rows Across Multiple Days)
 

@@ -55,7 +55,7 @@ packet and compares it against the end-of-packet book:
 ## Python Usage
 
 ```python
-from algo_trading.signals import PassiveOFIImpulse
+from monte.signals import PassiveOFIImpulse
 
 ofi = PassiveOFIImpulse(
     "BINANCE_PERP.ETHUSDT",

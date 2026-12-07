@@ -118,7 +118,7 @@ A common temptation is to build a monolithic Rust Signal that computes raw
 order flow, buckets it, applies an EMA, and outputs a smoothed feature. Resist
 that urge.
 
-In `algo-trading`, **packet-level impulses compose with everything**:
+In `monte`, **packet-level impulses compose with everything**:
 - `Accumulator` sums impulses over a time bucket or window.
 - `EMA` and `WeightedEMA` smooth those buckets at arbitrary horizons without
   changing Rust code.
@@ -229,8 +229,8 @@ To wire a new Signal into the framework (see
 2. Register `"PassiveOFIImpulse"` in both `SignalRegistry::with_builtins()`
    (`crates/signals/src/lib.rs`) and `ValidationRegistry::default()`
    (`crates/config/src/validation.rs`).
-3. Add the frozen dataclass wrapper in `src/algo_trading/signals/book.py` and
-   export it from `src/algo_trading/signals/__init__.py` (`serde.py`
+3. Add the frozen dataclass wrapper in `src/monte/signals/book.py` and
+   export it from `src/monte/signals/__init__.py` (`serde.py`
    auto-discovers `Signal` subclasses).
 
 To turn a packet-level impulse into a multi-horizon time-decayed feature in
@@ -238,7 +238,7 @@ Python, compose `Accumulator` + `TimeClock` + `EMA`:
 
 ```python
 import math
-from algo_trading.signals import (
+from monte.signals import (
     Accumulator,
     Constant,
     EMA,
@@ -278,7 +278,7 @@ for the next interval.
 
 ## 5. The Research Loop on Real Data
 
-With v1 compiling in release mode (`ALGO_MM_CARGO_PROFILE=release`), we moved
+With v1 compiling in release mode (`MONTE_CARGO_PROFILE=release`), we moved
 to a research host with real multi-venue recordings, following
 [Signal Research Best Practices](../core-workflow/signal-research-best-practices.md).
 
@@ -293,7 +293,7 @@ In signal research, your goal is to *understand and engineer the feature*, not
 hide a weak feature behind a nonlinear model. A simple linear model exposes
 bugs immediately: wrong signs, extreme outliers, and collinearity with existing
 features jump straight out of the coefficients and t-stats. (Production
-valuations in `algo-trading` are linear combinations anyway, so if a feature
+valuations in `monte` are linear combinations anyway, so if a feature
 does not help linearly, it cannot ship without extra transformation.)
 
 **2. Calibrate your sense of scale for short-horizon R².**

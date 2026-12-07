@@ -30,9 +30,9 @@
 //!   trade-induced book removals so passive OFI does not double-count
 //!   aggressive trade flow.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
@@ -877,8 +877,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::Side;
-    use algo_mm_feed::{
+    use monte_core::Side;
+    use monte_feed::{
         BookUpdate, Feed, FeedBookLevel, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate,
         MultiLevelBookUpdate, TradeUpdate,
     };
