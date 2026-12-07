@@ -734,12 +734,18 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_category_recorders_list_their_venues_own_ids(self) -> None:
         for binary, entries in (
             ("binance_recorder", [{"category": "spot", "symbol": "BTCUSDT"}]),
+            ("bitget_recorder", [{"category": "perp", "symbol": "BTCUSDT"}]),
             ("bybit_recorder", [{"category": "linear", "symbol": "BTCUSDT"}]),
             ("gate_recorder", [{"category": "perp", "symbol": "BTC_USDT"}]),
             ("okx_recorder", [{"inst_id": "BTC-USDT-SWAP"}]),
         ):
-            env = {"binance_recorder": "BINANCE_CATEGORY", "bybit_recorder": "BYBIT_CATEGORY",
-                   "gate_recorder": "GATE_CATEGORY", "okx_recorder": "OKX_CATEGORY"}[binary]
+            env = {
+                "binance_recorder": "BINANCE_CATEGORY",
+                "bitget_recorder": "BITGET_CATEGORY",
+                "bybit_recorder": "BYBIT_CATEGORY",
+                "gate_recorder": "GATE_CATEGORY",
+                "okx_recorder": "OKX_CATEGORY",
+            }[binary]
             category = "spot" if binary == "binance_recorder" else "perp"
             recorder = {"name": "unit", "binary": binary, "extra_env": {env: category}}
             for refused in (
@@ -763,6 +769,8 @@ class DeploymentServicesTests(unittest.TestCase):
         recorders = [
             ("binance-spot", "binance_recorder", "BINANCE_CATEGORY", "spot",
              {"category": "perp", "symbol": "BTCUSDT"}),
+            ("bitget-spot", "bitget_recorder", "BITGET_CATEGORY", "spot",
+             {"category": "perp", "symbol": "BTCUSDT"}),
             ("bybit-spot", "bybit_recorder", "BYBIT_CATEGORY", "spot",
              {"category": "linear", "symbol": "BTCUSDT"}),
             ("gate-spot", "gate_recorder", "GATE_CATEGORY", "spot",
@@ -784,6 +792,7 @@ class DeploymentServicesTests(unittest.TestCase):
             validate_deployment(config, repo_root="."),
             [
                 "binance-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
+                "bitget-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
                 "bybit-spot: a spot unit cannot record {'category': 'linear', 'symbol': 'BTCUSDT'}",
                 "gate-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTC_USDT'}",
                 "okx-perp: a perp unit cannot record {'inst_id': 'BTC-USDT'}",

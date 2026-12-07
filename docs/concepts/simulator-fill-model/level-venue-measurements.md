@@ -20,6 +20,7 @@ Each venue's book messages and book lead are set in
 | --- | --- | --- | --- |
 | HelloTrade | Image of visible levels, every message | Trades first | none |
 | Binance (spot, perpetual) | Changes every 100 ms (image of 20 levels before 2026-10-28) | Trades first | none |
+| Bitget (spot, perpetual) | Changes every 20 ms | Trades first | none |
 | Bybit (spot, perpetual) | Changes every 20 ms | Trades first | none |
 | OKX (spot, swap) | Changes every 100 ms | Trades first | none |
 | Lighter | Changes | Trades first | none |
@@ -79,6 +80,19 @@ Each venue's book messages and book lead are set in
   12,644 in the perpetual fixture's minute. The simulator ignores them rather
   than read one as a print through everything better, which is a whole side
   of the book.
+
+### Bitget (spot and perpetual)
+
+- **Trades first.** Measured on live `BTCUSDT` spot and USDT-settled linear
+  perpetual streams on 2026-12-07: `publicTrade` publishes with ~1 ms median
+  venue lag (`outer_ts - T` p50 1 ms, p99 2–5 ms), while `books50` pushes
+  incremental updates on a 20 ms cadence. Across 238 spot trades and 1,771
+  perpetual trades over 25 s each, 100.0% arrived with `T >= last_book_ts`
+  (0.0% after a book update stamped past the trade).
+- **Depth.** 50 levels a side (`books50`), with zero-size updates for levels
+  leaving depth; zero locked or crossed books across 3,155 spot packets and
+  3,875 perpetual packets in the 65 s validation recordings.
+- **Book lead:** none (`0`).
 
 ### Bybit (spot and perpetual)
 

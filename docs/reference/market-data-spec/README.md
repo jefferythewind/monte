@@ -118,6 +118,8 @@ nanoseconds:
 | **Binance** spot — trades (`trade`) | `receivedTimestampNs` | `T` (trade execution time) | `E` (event/send time) |
 | **Binance** perp — book (`depth`) | `receivedTimestampNs` | `T` (transaction time; falls back to `E`; minute images use write time) | `E` (event/send time; `null` on minute images) |
 | **Binance** perp — trades (`trade`) | `receivedTimestampNs` | `T` (trade execution time) | `E` (event/send time) |
+| **Bitget** — book (`books50` / `books`) | `receivedTimestampNs` | `data[].ts` (ms; minute images use write time) | Envelope `ts` (ms; `null` on minute images) |
+| **Bitget** — trades (`publicTrade`) | `receivedTimestampNs` | `data[].T` (trade fill time, ms) | Envelope `ts` (ms) |
 | **Bybit** — book (`orderbook`) | `receivedTimestampNs` | `cts` (matching-engine time; falls back to `ts`; minute images use write time) | — (not archived separately) |
 | **Bybit** — trades (`publicTrade`) | `receivedTimestampNs` | `T` (trade fill time) | — (not archived separately) |
 | **Coinbase** — book (`level2`) | `receivedTimestampNs` | Envelope `timestamp` on snapshots; max level `event_time` on updates | — (not archived separately) |

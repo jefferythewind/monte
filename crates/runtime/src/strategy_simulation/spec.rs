@@ -293,7 +293,7 @@ impl SimulationSpec {
         }) {
             bail!(
                 "cannot simulate {} on venue time, which only Hyperliquid, Binance perps, \
-                 Bybit, and OKX support",
+                 Bitget, Bybit, and OKX support",
                 simulator.instrument
             );
         }
@@ -930,6 +930,8 @@ mod tests {
             "HELLOTRADE.BTCUSDCP",
             "BINANCE.BTCUSDT",
             "BINANCE.BTCUSDTP",
+            "BITGET.BTCUSDT",
+            "BITGET.BTCUSDTP",
             "BYBIT.BTCUSDT",
             "BYBIT.BTCUSDTP",
             "COINBASE.BTCUSD",
@@ -957,7 +959,13 @@ mod tests {
         assert_eq!(spec.simulators[0].clock, ClockSpec::Receive);
         assert_eq!(spec.simulators[1].clock, ClockSpec::Venue);
         assert_eq!(spec.simulators[1].response_latency_ms, 3);
-        for instrument in ["BINANCE.BTCUSDTP", "BYBIT.BTCUSDTP", "OKX.BTCUSDTP"] {
+        for instrument in [
+            "BINANCE.BTCUSDTP",
+            "BITGET.BTCUSDT",
+            "BITGET.BTCUSDTP",
+            "BYBIT.BTCUSDTP",
+            "OKX.BTCUSDTP",
+        ] {
             assert!(on_venue_time(instrument).is_ok(), "{instrument}");
         }
         for instrument in [

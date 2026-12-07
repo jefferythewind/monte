@@ -47,7 +47,10 @@ impl QueueModel {
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
             SourceExchange::Gate => levels(false, GATE_BOOK_LEAD_NS),
-            SourceExchange::Bybit | SourceExchange::Kraken | SourceExchange::Okx => {
+            SourceExchange::Bitget
+            | SourceExchange::Bybit
+            | SourceExchange::Kraken
+            | SourceExchange::Okx => {
                 levels(false, 0)
             }
             SourceExchange::Lighter => Some(Self::Levels(LevelFeed {

@@ -88,7 +88,7 @@ A feed seeds in one of two ways:
   older recording would wait for one that never comes.
   - Every other venue has a whole book coming within the minute, so its feed
     waits rather than pricing against whatever levels happen to have moved.
-    Binance's diff-depth stream, Gate's OBU stream, and Kraken's `book`
+    Binance's diff-depth stream, Bitget's `books50`/`books` stream, Gate's OBU stream, and Kraken's `book`
     channel send level updates and book images both, and seed only from the
     images (`SourceExchange::feed_waits_for_a_snapshot`).
   - Enough absolute level quantities fill in the book around the touch, but
@@ -163,7 +163,7 @@ stale when **no envelope has arrived for it** for longer than its limit:
 
 | Feed | Default limit | Why |
 | --- | --- | --- |
-| Off-chain venue (Binance, Bybit, Coinbase, Gate, OKX, Kraken, Hyperliquid, Lighter, Upbit, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
+| Off-chain venue (Binance, Bitget, Bybit, Coinbase, Gate, OKX, Kraken, Hyperliquid, Lighter, Upbit, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
 | On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) | 90 s | The recorder publishes only blocks that touch the market, so a quiet market can send no update for minutes. It also publishes the whole book every minute of block time, which is the signal a healthy quiet feed always sends: one minute, plus the same 30 s. |
 
 In the committed fixture recordings, no off-chain venue feed goes longer than about
@@ -351,7 +351,7 @@ a known gap.
     recorder book snapshot, which an on-chain recorder publishes for every
     market as it starts. Until then the feed stays valid on the old book.
   - A drop between the venue and the recorder: outside Binance diff-depth
-    (`U`/`u`), Gate OBU (`U`/`u`), and Kraken (CRC32 checksum), recorders do
+    (`U`/`u`), Bitget (`seq`/`pseq`), Gate OBU (`U`/`u`), and Kraken (CRC32 checksum), recorders do
     not check the venue's own sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (logged once per window,

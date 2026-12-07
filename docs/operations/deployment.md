@@ -287,7 +287,7 @@ What you run — and where — depends on what changed:
 | Services config (new recorder, jobs, tuning) | Commit + `hosts.py --execute` *(control host)* | Helper restarts affected recorders; restart strategies manually |
 
 \*Recorders that pick up `instruments` file changes automatically without a
-restart: **Hyperliquid, Binance, Bybit, Gate, OKX, Coinbase, Kraken, Upbit, and
+restart: **Hyperliquid, Binance, Bitget, Bybit, Gate, OKX, Coinbase, Kraken, Upbit, and
 Lighter**.
 
 ### Pull and rebuild
@@ -448,6 +448,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | Hyperliquid | `hyperliquid_recorder` | `{"coin": "MON"}` or `{"coin": "xyz:ANT"}` | Hot-reloads |
 | Binance | `binance_recorder` | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` | Must match unit's `BINANCE_CATEGORY`; hot-reloads |
 | Bybit | `bybit_recorder` | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` | Must match unit's `BYBIT_CATEGORY`; hot-reloads |
+| Bitget | `bitget_recorder` | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` | Must match unit's `BITGET_CATEGORY`; hot-reloads |
 | Gate | `gate_recorder` | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` | Must match unit's `GATE_CATEGORY`; hot-reloads |
 | OKX | `okx_recorder` | `{"inst_id": "BTC-USDT-SWAP"}` | Must match unit's `OKX_CATEGORY`; hot-reloads |
 | Coinbase | `coinbase_recorder` | `{"product_id": "MON-USD"}` | Hot-reloads |
@@ -466,8 +467,8 @@ Defined by `NATIVE_ID_RECORDERS` in
   market (see [On-chain venues](recorder-setup/onchain.md) and
   [Recorder Setup](recorder-setup/README.md#venues)).
 - **How it reaches the recorder:** `services.py validate` checks entry shape,
-  duplicates, and single-category matches (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`,
-  `GATE_CATEGORY`, `OKX_CATEGORY`); whether an ID exists on the venue is checked by the recorder
+  duplicates, and single-category matches (`BINANCE_CATEGORY`, `BITGET_CATEGORY`,
+  `BYBIT_CATEGORY`, `GATE_CATEGORY`, `OKX_CATEGORY`); whether an ID exists on the venue is checked by the recorder
   at startup. `generate` writes each unit's list to
   `/etc/monte/recorded-instruments/<name>.json` and sets
   `MARKET_DATA_RECORDED_INSTRUMENTS` on that unit only (never in the shared env

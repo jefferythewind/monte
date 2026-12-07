@@ -39,6 +39,8 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
     for instrument in [
         "HYPERLIQUID.XYZ.TSLAUSDCP",
         "BINANCE.DOGEUSDTP",
+        "BITGET.BTCUSDT",
+        "BITGET.BTCUSDTP",
         "BYBIT.DOGEUSDT",
         "COINBASE.AAVEUSD",
         "KRAKEN.DOGEUSD",

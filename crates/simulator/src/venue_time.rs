@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 /// (`SimulatorClock::Venue`): only where it is useful. Venue time adds to
 /// receive time only where the delay from the venue to the recorder varies;
 /// a steady delay is a latency receive time already models. Hyperliquid,
-/// Binance perps, Bybit, and OKX stamp their book and trades on one clock, and
+/// Binance perps, Bitget, Bybit, and OKX stamp their book and trades on one clock, and
 /// their recent recordings show a steady delay that grows in bursts.
 ///
 /// Not the others:
@@ -32,7 +32,10 @@ use std::collections::BTreeMap;
 /// See "Venue Time" in `docs/concepts/execution-and-simulator-semantics.md`.
 pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
     match SourceExchange::from_instrument(instrument) {
-        SourceExchange::Hyperliquid | SourceExchange::Bybit | SourceExchange::Okx => true,
+        SourceExchange::Hyperliquid
+        | SourceExchange::Bitget
+        | SourceExchange::Bybit
+        | SourceExchange::Okx => true,
         SourceExchange::Binance => instrument
             .as_str()
             .split_once('.')
@@ -125,6 +128,8 @@ mod tests {
         for instrument in [
             "HYPERLIQUID.BTCUSDCP",
             "BINANCE.BTCUSDTP",
+            "BITGET.BTCUSDTP",
+            "BITGET.BTCUSDT",
             "BYBIT.BTCUSDTP",
             "BYBIT.BTCUSDT",
             "OKX.BTCUSDTP",

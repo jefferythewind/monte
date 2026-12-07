@@ -1,0 +1,658 @@
+//! Bitget market definitions: what a spot trading pair or USDT-settled linear
+//! perpetual contract is, looked up from the venue's v3 REST API
+//! (`GET /api/v3/market/instruments`), and the instrument ID every installation
+//! gives it.
+//!
+//! A host names the markets it wants by category and Bitget native symbol:
+//! `{"category": "spot", "symbol": "BTCUSDT"}` for spot, or
+//! `{"category": "perp", "symbol": "BTCUSDT"}` for a USDT-settled perpetual.
+//! Spot and perpetual markets share the same `BTCUSDT` spelling, so the symbol
+//! alone does not name a market.
+//!
+//! The naming rule: a spot market is its symbol, and a perpetual is its symbol
+//! plus `P`: spot `BTCUSDT` is `BITGET.BTCUSDT`, and the USDT perpetual
+//! `BTCUSDT` is `BITGET.BTCUSDTP`. Symbols, base coins, and quote coins must be
+//! uppercase ASCII letters and digits.
+//!
+//! Both Bitget spot and USDT-settled linear perpetuals state all order book and
+//! trade quantities directly in base asset units (not contracts), so Bitget is
+//! a base-unit venue (`BASE_UNIT_VENUES`).
+
+use crate::market_rest::{DistinctNames, get_json, is_symbol};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// The instrument ID prefix.
+pub const VENUE: &str = "BITGET";
+pub const DEFAULT_REST_URL: &str = "https://api.bitget.com";
+/// Bumped when [`MarketDefinition`] changes shape.
+pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+
+/// Bitget market category: spot or USDT-settled linear perpetual.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Category {
+    Spot,
+    Perp,
+}
+
+impl Category {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Spot => "spot",
+            Self::Perp => "perp",
+        }
+    }
+
+    /// The `category` query parameter on `GET /api/v3/market/instruments`.
+    pub fn rest_category(self) -> &'static str {
+        match self {
+            Self::Spot => "SPOT",
+            Self::Perp => "USDT-FUTURES",
+        }
+    }
+
+    /// The `instType` field on `wss://ws.bitget.com/v3/ws/public`.
+    pub fn ws_inst_type(self) -> &'static str {
+        match self {
+            Self::Spot => "spot",
+            Self::Perp => "usdt-futures",
+        }
+    }
+}
+
+/// A market as a host lists it: one entry of a Bitget recorder's recorded
+/// instruments file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketId {
+    pub category: Category,
+    /// As Bitget spells it: `BTCUSDT`.
+    pub symbol: String,
+}
+
+/// Everything needed to read one Bitget market's recording, as the v3 REST API
+/// described it when the market was resolved. Recorders write it into each
+/// segment's header.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketDefinition {
+    pub schema_version: u32,
+    /// `BITGET.<SYMBOL>` (spot) or `BITGET.<SYMBOL>P` (perp).
+    pub instrument: String,
+    pub category: Category,
+    /// Native Bitget symbol, e.g. `BTCUSDT`.
+    pub symbol: String,
+    pub base: String,
+    pub quote: String,
+    /// Price tick size as a decimal string (`priceMultiplier` on perp when
+    /// present, otherwise `10^-pricePrecision`).
+    pub tick_size: String,
+    /// Order size step in base units (`quantityMultiplier` on perp when
+    /// present, otherwise `10^-quantityPrecision`).
+    pub qty_step: String,
+    /// Minimum order size in base units (`minOrderQty`) when reported positive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_size: Option<String>,
+    /// Minimum order quote notional (`minOrderAmount`) when reported positive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_notional: Option<String>,
+}
+
+impl MarketDefinition {
+    /// The part of the instrument ID after the dot.
+    pub fn instrument_symbol(&self) -> &str {
+        crate::market_rest::instrument_symbol(&self.instrument)
+    }
+}
+
+/// The instrument ID the naming rule gives a market.
+pub fn instrument_id(category: Category, symbol: &str) -> Result<String, String> {
+    if !is_symbol(symbol) {
+        return Err(format!(
+            "Bitget symbol {symbol:?} must be uppercase ASCII letters and digits"
+        ));
+    }
+    Ok(match category {
+        Category::Spot => format!("{VENUE}.{symbol}"),
+        Category::Perp => format!("{VENUE}.{symbol}P"),
+    })
+}
+
+/// Response envelope from `GET /api/v3/market/instruments`.
+#[derive(Clone, Debug, Deserialize)]
+pub struct InstrumentsResponse {
+    pub code: String,
+    #[serde(default)]
+    pub msg: String,
+    #[serde(default)]
+    pub data: Vec<InstrumentInfo>,
+}
+
+/// One entry from `GET /api/v3/market/instruments`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstrumentInfo {
+    pub symbol: String,
+    pub category: String,
+    pub base_coin: String,
+    pub quote_coin: String,
+    pub price_precision: String,
+    pub quantity_precision: String,
+    #[serde(default)]
+    pub price_multiplier: Option<String>,
+    #[serde(default)]
+    pub quantity_multiplier: Option<String>,
+    #[serde(default)]
+    pub min_order_qty: Option<String>,
+    #[serde(default)]
+    pub min_order_amount: Option<String>,
+    /// `"perpetual"` on USDT-FUTURES perpetuals; absent on spot.
+    #[serde(rename = "type", default)]
+    pub contract_type: Option<String>,
+}
+
+/// Format `10^-decimals` as a plain decimal string (e.g. `0` -> `"1"`, `2` -> `"0.01"`).
+fn decimal_step(decimals: u32) -> Result<String, String> {
+    if decimals == 0 {
+        return Ok("1".to_string());
+    }
+    if decimals > 18 {
+        return Err(format!("Bitget precision {decimals} exceeds 18 decimals"));
+    }
+    let mut s = String::with_capacity(decimals as usize + 2);
+    s.push_str("0.");
+    for _ in 1..decimals {
+        s.push('0');
+    }
+    s.push('1');
+    Ok(s)
+}
+
+fn parse_positive_decimal(raw: &str) -> Option<f64> {
+    let value: f64 = raw.trim().parse().ok()?;
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+fn normalize_optional_positive(raw: Option<&str>) -> Option<String> {
+    let trimmed = raw?.trim();
+    parse_positive_decimal(trimmed).map(|_| trimmed.to_string())
+}
+
+fn resolve_step(
+    symbol: &str,
+    field: &str,
+    multiplier: Option<&str>,
+    precision: &str,
+) -> Result<String, String> {
+    if let Some(raw) = multiplier {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            if parse_positive_decimal(trimmed).is_none() {
+                return Err(format!("Bitget {symbol} has invalid {field} {raw:?}"));
+            }
+            return Ok(trimmed.to_string());
+        }
+    }
+    let decimals: u32 = precision
+        .trim()
+        .parse()
+        .map_err(|_| format!("Bitget {symbol} has invalid precision {precision:?} for {field}"))?;
+    decimal_step(decimals)
+}
+
+/// Resolve markets of one category from a `GET /api/v3/market/instruments` listing.
+pub fn resolve_category(
+    category: Category,
+    markets: &[MarketId],
+    listed: &[InstrumentInfo],
+) -> Result<Vec<MarketDefinition>, String> {
+    let by_symbol: BTreeMap<&str, &InstrumentInfo> =
+        listed.iter().map(|i| (i.symbol.as_str(), i)).collect();
+    let label = match category {
+        Category::Spot => "Bitget spot",
+        Category::Perp => "Bitget perp",
+    };
+    let mut names = DistinctNames::new(label);
+    let mut definitions = Vec::with_capacity(markets.len());
+
+    for market in markets {
+        if market.category != category {
+            return Err(format!(
+                "expected {label} market, got {:?} {}",
+                market.category, market.symbol
+            ));
+        }
+        if !is_symbol(&market.symbol) {
+            return Err(format!(
+                "Bitget symbol {:?} must be uppercase ASCII letters and digits",
+                market.symbol
+            ));
+        }
+        let Some(info) = by_symbol.get(market.symbol.as_str()) else {
+            return Err(format!("{label} does not list {}", market.symbol));
+        };
+        if !info.category.eq_ignore_ascii_case(category.rest_category()) {
+            return Err(format!(
+                "{label} {} reported unexpected category {:?}",
+                market.symbol, info.category
+            ));
+        }
+        if !is_symbol(&info.base_coin) || !is_symbol(&info.quote_coin) {
+            return Err(format!(
+                "{label} {} has invalid base/quote {:?}/{:?}",
+                market.symbol, info.base_coin, info.quote_coin
+            ));
+        }
+        if category == Category::Perp {
+            if info.quote_coin != "USDT" {
+                return Err(format!(
+                    "Bitget perp {} is not USDT-settled (quote is {})",
+                    market.symbol, info.quote_coin
+                ));
+            }
+            let contract_type = info.contract_type.as_deref().unwrap_or("");
+            if !contract_type.eq_ignore_ascii_case("perpetual") {
+                return Err(format!(
+                    "Bitget perp {} has type {contract_type:?}, only perpetual contracts are supported",
+                    market.symbol
+                ));
+            }
+        }
+        let tick_size = resolve_step(
+            &market.symbol,
+            "priceMultiplier",
+            info.price_multiplier.as_deref(),
+            &info.price_precision,
+        )?;
+        let qty_step = resolve_step(
+            &market.symbol,
+            "quantityMultiplier",
+            info.quantity_multiplier.as_deref(),
+            &info.quantity_precision,
+        )?;
+        let instrument = instrument_id(category, &info.symbol)?;
+        names.insert(&instrument, &market.symbol)?;
+        definitions.push(MarketDefinition {
+            schema_version: DEFINITION_SCHEMA_VERSION,
+            instrument,
+            category,
+            symbol: info.symbol.clone(),
+            base: info.base_coin.clone(),
+            quote: info.quote_coin.clone(),
+            tick_size,
+            qty_step,
+            min_size: normalize_optional_positive(info.min_order_qty.as_deref()),
+            min_notional: normalize_optional_positive(info.min_order_amount.as_deref()),
+        });
+    }
+    Ok(definitions)
+}
+
+async fn fetch_category_listing(
+    client: &reqwest::Client,
+    rest_url: &str,
+    category: Category,
+) -> Result<Vec<InstrumentInfo>, String> {
+    let base = rest_url.trim_end_matches('/');
+    let url = format!(
+        "{base}/api/v3/market/instruments?category={}",
+        category.rest_category()
+    );
+    let label = match category {
+        Category::Spot => "Bitget spot",
+        Category::Perp => "Bitget perp",
+    };
+    let response: InstrumentsResponse = get_json(client, label, &url).await?;
+    if response.code != "00000" {
+        return Err(format!(
+            "{label} instruments request failed: code={} msg={:?}",
+            response.code, response.msg
+        ));
+    }
+    Ok(response.data)
+}
+
+/// Fetch Bitget's spot and/or USDT perpetual instrument listings as needed and
+/// resolve every market in `markets`, preserving order.
+pub async fn fetch_definitions(
+    client: &reqwest::Client,
+    rest_url: &str,
+    markets: &[MarketId],
+) -> Result<Vec<MarketDefinition>, String> {
+    let spot_ids: Vec<MarketId> = markets
+        .iter()
+        .filter(|m| m.category == Category::Spot)
+        .cloned()
+        .collect();
+    let perp_ids: Vec<MarketId> = markets
+        .iter()
+        .filter(|m| m.category == Category::Perp)
+        .cloned()
+        .collect();
+
+    let mut spot_defs = if spot_ids.is_empty() {
+        Vec::new()
+    } else {
+        let listed = fetch_category_listing(client, rest_url, Category::Spot).await?;
+        resolve_category(Category::Spot, &spot_ids, &listed)?
+    };
+    let mut perp_defs = if perp_ids.is_empty() {
+        Vec::new()
+    } else {
+        let listed = fetch_category_listing(client, rest_url, Category::Perp).await?;
+        resolve_category(Category::Perp, &perp_ids, &listed)?
+    };
+
+    let mut spot_iter = spot_defs.drain(..);
+    let mut perp_iter = perp_defs.drain(..);
+    let mut ordered = Vec::with_capacity(markets.len());
+    for market in markets {
+        let def = match market.category {
+            Category::Spot => spot_iter.next(),
+            Category::Perp => perp_iter.next(),
+        }
+        .ok_or_else(|| format!("missing resolved definition for {}", market.symbol))?;
+        ordered.push(def);
+    }
+    Ok(ordered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Trimmed real `GET /api/v3/market/instruments?category=SPOT` response.
+    const SPOT_FIXTURE: &str = r#"{
+        "code": "00000",
+        "msg": "success",
+        "requestTime": 1796656706259,
+        "data": [
+            {
+                "symbol": "BTCUSDT",
+                "category": "SPOT",
+                "baseCoin": "BTC",
+                "quoteCoin": "USDT",
+                "minOrderQty": "0",
+                "maxOrderQty": "0",
+                "pricePrecision": "2",
+                "quantityPrecision": "6",
+                "quotePrecision": "8",
+                "minOrderAmount": "1",
+                "status": "online"
+            },
+            {
+                "symbol": "ETHUSDT",
+                "category": "SPOT",
+                "baseCoin": "ETH",
+                "quoteCoin": "USDT",
+                "minOrderQty": "0.0005",
+                "pricePrecision": "2",
+                "quantityPrecision": "4",
+                "quotePrecision": "6",
+                "minOrderAmount": "1",
+                "status": "online"
+            },
+            {
+                "symbol": "PEPEUSDT",
+                "category": "SPOT",
+                "baseCoin": "PEPE",
+                "quoteCoin": "USDT",
+                "minOrderQty": "0",
+                "pricePrecision": "9",
+                "quantityPrecision": "0",
+                "quotePrecision": "9",
+                "minOrderAmount": "1",
+                "status": "online"
+            }
+        ]
+    }"#;
+
+    /// Trimmed real `GET /api/v3/market/instruments?category=USDT-FUTURES` response.
+    const PERP_FIXTURE: &str = r#"{
+        "code": "00000",
+        "msg": "success",
+        "requestTime": 1796656706571,
+        "data": [
+            {
+                "symbol": "BTCUSDT",
+                "category": "USDT-FUTURES",
+                "baseCoin": "BTC",
+                "quoteCoin": "USDT",
+                "minOrderQty": "0.0001",
+                "maxOrderQty": "1200",
+                "pricePrecision": "1",
+                "quantityPrecision": "4",
+                "priceMultiplier": "0.1",
+                "quantityMultiplier": "0.0001",
+                "type": "perpetual",
+                "minOrderAmount": "5",
+                "status": "online"
+            },
+            {
+                "symbol": "1000BONKUSDT",
+                "category": "USDT-FUTURES",
+                "baseCoin": "1000BONK",
+                "quoteCoin": "USDT",
+                "minOrderQty": "1",
+                "pricePrecision": "6",
+                "quantityPrecision": "0",
+                "priceMultiplier": "0.000001",
+                "quantityMultiplier": "1",
+                "type": "perpetual",
+                "minOrderAmount": "5",
+                "status": "online"
+            },
+            {
+                "symbol": "BTCUSDT_261225",
+                "category": "USDT-FUTURES",
+                "baseCoin": "BTC",
+                "quoteCoin": "USDT",
+                "minOrderQty": "0.0001",
+                "pricePrecision": "1",
+                "quantityPrecision": "4",
+                "priceMultiplier": "0.1",
+                "quantityMultiplier": "0.0001",
+                "type": "delivery",
+                "minOrderAmount": "5",
+                "status": "online"
+            },
+            {
+                "symbol": "BTCUSDC",
+                "category": "USDT-FUTURES",
+                "baseCoin": "BTC",
+                "quoteCoin": "USDC",
+                "minOrderQty": "0.0001",
+                "pricePrecision": "1",
+                "quantityPrecision": "4",
+                "priceMultiplier": "0.1",
+                "quantityMultiplier": "0.0001",
+                "type": "perpetual",
+                "minOrderAmount": "5",
+                "status": "online"
+            }
+        ]
+    }"#;
+
+    #[test]
+    fn naming_rule_pins_spot_and_perp_names() {
+        let cases = [
+            (Category::Spot, "BTCUSDT", "BITGET.BTCUSDT"),
+            (Category::Spot, "ETHUSDT", "BITGET.ETHUSDT"),
+            (Category::Spot, "PEPEUSDT", "BITGET.PEPEUSDT"),
+            (Category::Perp, "BTCUSDT", "BITGET.BTCUSDTP"),
+            (Category::Perp, "ETHUSDT", "BITGET.ETHUSDTP"),
+            (Category::Perp, "1000BONKUSDT", "BITGET.1000BONKUSDTP"),
+        ];
+        for (category, symbol, expected) in cases {
+            assert_eq!(instrument_id(category, symbol).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn resolves_spot_definitions_from_real_response() {
+        let resp: InstrumentsResponse = serde_json::from_str(SPOT_FIXTURE).unwrap();
+        let defs = resolve_category(
+            Category::Spot,
+            &[
+                MarketId {
+                    category: Category::Spot,
+                    symbol: "BTCUSDT".to_string(),
+                },
+                MarketId {
+                    category: Category::Spot,
+                    symbol: "ETHUSDT".to_string(),
+                },
+                MarketId {
+                    category: Category::Spot,
+                    symbol: "PEPEUSDT".to_string(),
+                },
+            ],
+            &resp.data,
+        )
+        .unwrap();
+
+        assert_eq!(defs.len(), 3);
+        assert_eq!(defs[0].instrument, "BITGET.BTCUSDT");
+        assert_eq!(defs[0].tick_size, "0.01");
+        assert_eq!(defs[0].qty_step, "0.000001");
+        assert_eq!(defs[0].min_size, None); // "0" normalized to None
+        assert_eq!(defs[0].min_notional.as_deref(), Some("1"));
+
+        assert_eq!(defs[1].instrument, "BITGET.ETHUSDT");
+        assert_eq!(defs[1].min_size.as_deref(), Some("0.0005"));
+
+        assert_eq!(defs[2].instrument, "BITGET.PEPEUSDT");
+        assert_eq!(defs[2].tick_size, "0.000000001");
+        assert_eq!(defs[2].qty_step, "1");
+    }
+
+    #[test]
+    fn resolves_perp_definitions_from_real_response() {
+        let resp: InstrumentsResponse = serde_json::from_str(PERP_FIXTURE).unwrap();
+        let defs = resolve_category(
+            Category::Perp,
+            &[
+                MarketId {
+                    category: Category::Perp,
+                    symbol: "BTCUSDT".to_string(),
+                },
+                MarketId {
+                    category: Category::Perp,
+                    symbol: "1000BONKUSDT".to_string(),
+                },
+            ],
+            &resp.data,
+        )
+        .unwrap();
+
+        assert_eq!(defs.len(), 2);
+        assert_eq!(defs[0].instrument, "BITGET.BTCUSDTP");
+        assert_eq!(defs[0].tick_size, "0.1");
+        assert_eq!(defs[0].qty_step, "0.0001");
+        assert_eq!(defs[0].min_size.as_deref(), Some("0.0001"));
+        assert_eq!(defs[0].min_notional.as_deref(), Some("5"));
+
+        assert_eq!(defs[1].instrument, "BITGET.1000BONKUSDTP");
+        assert_eq!(defs[1].tick_size, "0.000001");
+        assert_eq!(defs[1].qty_step, "1");
+    }
+
+    #[test]
+    fn refuses_unlisted_delivery_non_usdt_and_duplicate_markets() {
+        let resp: InstrumentsResponse = serde_json::from_str(PERP_FIXTURE).unwrap();
+
+        assert!(
+            resolve_category(
+                Category::Perp,
+                &[MarketId {
+                    category: Category::Perp,
+                    symbol: "NOPEUSDT".to_string(),
+                }],
+                &resp.data,
+            )
+            .unwrap_err()
+            .contains("does not list")
+        );
+
+        assert!(
+            resolve_category(
+                Category::Perp,
+                &[MarketId {
+                    category: Category::Perp,
+                    symbol: "BTCUSDC".to_string(),
+                }],
+                &resp.data,
+            )
+            .unwrap_err()
+            .contains("not USDT-settled")
+        );
+
+        let delivery_only = vec![InstrumentInfo {
+            symbol: "BTCDELIVERY".to_string(),
+            category: "USDT-FUTURES".to_string(),
+            base_coin: "BTC".to_string(),
+            quote_coin: "USDT".to_string(),
+            price_precision: "1".to_string(),
+            quantity_precision: "4".to_string(),
+            price_multiplier: Some("0.1".to_string()),
+            quantity_multiplier: Some("0.0001".to_string()),
+            min_order_qty: Some("0.0001".to_string()),
+            min_order_amount: Some("5".to_string()),
+            contract_type: Some("delivery".to_string()),
+        }];
+        assert!(
+            resolve_category(
+                Category::Perp,
+                &[MarketId {
+                    category: Category::Perp,
+                    symbol: "BTCDELIVERY".to_string(),
+                }],
+                &delivery_only,
+            )
+            .unwrap_err()
+            .contains("only perpetual")
+        );
+
+        assert!(
+            resolve_category(
+                Category::Perp,
+                &[
+                    MarketId {
+                        category: Category::Perp,
+                        symbol: "BTCUSDT".to_string(),
+                    },
+                    MarketId {
+                        category: Category::Perp,
+                        symbol: "BTCUSDT".to_string(),
+                    },
+                ],
+                &resp.data,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn definition_round_trips_json_and_denies_unknown_fields() {
+        let resp: InstrumentsResponse = serde_json::from_str(PERP_FIXTURE).unwrap();
+        let def = resolve_category(
+            Category::Perp,
+            &[MarketId {
+                category: Category::Perp,
+                symbol: "BTCUSDT".to_string(),
+            }],
+            &resp.data,
+        )
+        .unwrap()
+        .pop()
+        .unwrap();
+        let json = serde_json::to_string(&def).unwrap();
+        let parsed: MarketDefinition = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, def);
+        assert_eq!(parsed.instrument_symbol(), "BTCUSDTP");
+
+        let with_unknown = json.replacen('}', r#","extra":1}"#, 1);
+        assert!(serde_json::from_str::<MarketDefinition>(&with_unknown).is_err());
+    }
+}

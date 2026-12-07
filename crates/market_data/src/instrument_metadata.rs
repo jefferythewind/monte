@@ -38,6 +38,7 @@ struct MetadataFile {
 const BASE_UNIT_VENUES: &[&str] = &[
     monte_venues::hyperliquid::VENUE,
     monte_venues::binance::VENUE,
+    monte_venues::bitget::VENUE,
     monte_venues::bybit::VENUE,
     monte_venues::coinbase::VENUE,
     monte_venues::kraken::VENUE,

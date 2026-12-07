@@ -294,11 +294,11 @@ are split into calls as live KURU2 order entry splits them.
 | `modify_latency_to_md_ms` | `cancel_latency_to_md_ms` | Delay for modify-style requests. |
 | `fill_delta_vs_md_ms` | `0` | Timestamp delta between the market-data event that caused a fill and when the fill response is visible to Strategy. Negative values use simulator lookahead and require submit, cancel, and modify latencies to be at least `-fill_delta_vs_md_ms`. |
 | `level_cancel_ahead_exponent` | `2` | Level venues only. The share of a level's canceled quantity taken from ahead of a simulated order is `(ahead / level) ^ exponent`. Must be positive and finite; `1` spreads cancels evenly through the queue. |
-| `clock` | `"receive"` | `"receive"` matches on the recorder's receive time. `"venue"` matches on the venue's own time: request latencies then run to the venue stamping the request, and `fill_delta_vs_md_ms` must be `0`. Hyperliquid, Binance perps, Bybit, and OKX only. See [Venue Time](../concepts/execution-and-simulator-semantics.md#venue-time). |
+| `clock` | `"receive"` | `"receive"` matches on the recorder's receive time. `"venue"` matches on the venue's own time: request latencies then run to the venue stamping the request, and `fill_delta_vs_md_ms` must be `0`. Hyperliquid, Binance perps, Bitget, Bybit, and OKX only. See [Venue Time](../concepts/execution-and-simulator-semantics.md#venue-time). |
 | `response_latency_ms` | `0` | With `clock: "venue"` only: delay from the venue stamping any response to the Strategy receiving it. |
 
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl,
-Crystal) or a level venue (Binance, Bybit, Coinbase, Gate, HelloTrade,
+Crystal) or a level venue (Binance, Bitget, Bybit, Coinbase, Gate, HelloTrade,
 Hyperliquid, Kraken, Lighter, OKX; see
 [Level Venues](../concepts/simulator-fill-model/level-venues.md)); strategy
 simulation rejects any other.

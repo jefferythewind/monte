@@ -41,7 +41,7 @@ impl MultiInstrumentOrderBookExchangeSimulator {
             if config.clock == SimulatorClock::Venue && !supports_venue_time(&instrument) {
                 return Err(ExecutionError::new(format!(
                     "simulator for instrument {instrument} cannot run on venue time, which \
-                     only Hyperliquid, Binance perps, Bybit, and OKX support"
+                     only Hyperliquid, Binance perps, Bitget, Bybit, and OKX support"
                 )));
             }
             if simulators

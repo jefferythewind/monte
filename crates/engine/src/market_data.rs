@@ -51,6 +51,7 @@ impl BookSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceExchange {
     Binance,
+    Bitget,
     Bybit,
     Coinbase,
     Gate,
@@ -91,6 +92,7 @@ impl SourceExchange {
     pub fn from_instrument(instrument: &InstrumentId) -> Self {
         match instrument.as_str().split_once('.') {
             Some(("BINANCE", _)) => Self::Binance,
+            Some(("BITGET", _)) => Self::Bitget,
             Some(("BYBIT", _)) => Self::Bybit,
             Some(("COINBASE", _)) => Self::Coinbase,
             Some(("GATE", _)) => Self::Gate,
@@ -121,6 +123,7 @@ impl SourceExchange {
                 true
             }
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
             | Self::Coinbase
             | Self::Gate
@@ -147,6 +150,7 @@ impl SourceExchange {
             | Self::Crystal
             | Self::DatabentoMbo => true,
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
             | Self::Coinbase
             | Self::Gate
@@ -175,6 +179,7 @@ impl SourceExchange {
     pub fn caps_book_depth(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
             | Self::Coinbase
             | Self::Gate
@@ -207,15 +212,15 @@ impl SourceExchange {
     ///
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
-    /// every book message, Binance's diff-depth recorder, Gate's OBU recorder,
-    /// and the Kraken recorder archive an image of their own book every minute
-    /// and publish it as a venue snapshot (Gate's and Kraken's from their first
-    /// recording), and the order-keyed recorders and the UNIV3 and UNIV4
-    /// recorders publish one a minute as a recorder snapshot
-    /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
-    /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
+    /// every book message, Binance's diff-depth recorder, Bitget's recorder,
+    /// Gate's OBU recorder, and the Kraken recorder archive an image of their
+    /// own book every minute and publish it as a venue snapshot (Bitget's,
+    /// Gate's, and Kraken's from their first recording), and the order-keyed
+    /// recorders and the UNIV3 and UNIV4 recorders publish one a minute as a
+    /// recorder snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All
+    /// three wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance, Gate, and Kraken are held back by this. Every other venue answering true
+    /// Only Binance, Bitget, Gate, and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
@@ -226,6 +231,7 @@ impl SourceExchange {
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Bitget
             | Self::Gate
             | Self::Hyperliquid
             | Self::HelloTrade
@@ -252,6 +258,7 @@ impl SourceExchange {
     pub fn trades_lead_the_book(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
             | Self::HelloTrade
             | Self::Kraken
@@ -1271,6 +1278,7 @@ mod tests {
     fn instrument_is_order_by_order_matches_every_venue() {
         for venue in [
             "BINANCE",
+            "BITGET",
             "BYBIT",
             "COINBASE",
             "GATE",
@@ -1391,6 +1399,19 @@ mod tests {
             assert!(gate.caps_book_depth());
             assert!(gate.feed_waits_for_a_snapshot());
             assert!(!gate.trades_lead_the_book());
+        }
+    }
+
+    #[test]
+    fn bitget_is_capped_waits_for_snapshot_and_cleans_book_on_trades() {
+        for instrument in ["BITGET.BTCUSDT", "BITGET.BTCUSDTP"] {
+            let bitget = exchange(instrument);
+            assert_eq!(bitget, SourceExchange::Bitget);
+            assert!(!bitget.is_onchain());
+            assert!(!bitget.is_order_by_order());
+            assert!(bitget.caps_book_depth());
+            assert!(bitget.feed_waits_for_a_snapshot());
+            assert!(bitget.trades_lead_the_book());
         }
     }
 }

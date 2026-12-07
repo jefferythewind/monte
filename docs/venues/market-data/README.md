@@ -23,6 +23,7 @@ changes the recorder.
 | [Uniswap v3 (UNIV3)](univ3.md) | Monad | Levels, drawn from each pool | No |
 | [Uniswap v4 (UNIV4)](univ4.md) | Monad | Levels, drawn from each pool | No |
 | [Binance](binance.md) | Off-chain | Levels | [Yes](../order-entry/binance.md) |
+| [Bitget](bitget.md) | Off-chain | Levels | No |
 | [Bybit](bybit.md) | Off-chain | Levels | [Yes](../order-entry/bybit.md) |
 | [Coinbase](coinbase.md) | Off-chain | Levels | [Yes](../order-entry/coinbase.md) |
 | [Gate](gate.md) | Off-chain | Levels | No |

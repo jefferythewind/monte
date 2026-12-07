@@ -5,6 +5,7 @@
 //! so exchange parsing and book reconstruction stay consistent.
 
 mod binance;
+mod bitget;
 mod bybit;
 mod coinbase;
 pub(crate) mod continuation;
@@ -50,6 +51,7 @@ use monte_feed::BlockchainAttrs;
 use monte_signals::TimedCounter;
 use anyhow::{Result, anyhow, bail};
 use binance::BinanceHistoricalSource;
+use bitget::BitgetHistoricalSource;
 use bybit::BybitHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
 use continuation::ReplayContinuation;
@@ -674,6 +676,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "BINANCE" => BinanceHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "BITGET" => BitgetHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

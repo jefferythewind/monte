@@ -1,4 +1,5 @@
 pub mod binance;
+pub mod bitget;
 pub mod bybit;
 pub mod clmm;
 pub mod coinbase;

@@ -154,6 +154,7 @@ archived row's `timestampNs` (see the
 | Venue | Venue time |
 |---|---|
 | Binance perps | Trades: trade time (`T`). Book: transaction time (`T`), the last change in the message. |
+| Bitget | Book: matching engine time (`data[].ts`, ms). Trades: trade fill time (`data[].T`, ms). |
 | Bybit | Book: matching engine time (`cts`). Trades: trade time (`T`). |
 | Hyperliquid | Each message's `time`, in ms. |
 | OKX | Trades: trade time (`ts`). Book: the book message's `ts`, when it was generated. |
@@ -180,7 +181,7 @@ Rows without a venue time keep the clock moving rather than jumping it:
   made in that order.
 
 Venue time is supported only where it is useful: Hyperliquid, Binance perps,
-Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
+Bitget, Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
 refuses `clock: "venue"` everywhere else. Venue time adds to receive time only
 where the delay from the venue to the recorder varies. A steady delay is a
 latency that receive time already models: a negative `fill_delta_vs_md_ms`
@@ -289,7 +290,7 @@ Fills are driven by market data:
   ahead of it.
 - Order-by-order venues (Kuru, KURU2, Perpl, Crystal): the simulated
   order queues behind the venue's named orders.
-- Level venues (Binance, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid,
+- Level venues (Binance, Bitget, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid,
   Kraken, Lighter, OKX) send levels, as images of every level or as changes to
   the levels that moved. A simulated order keeps an estimate of the real
   quantity ahead of it:

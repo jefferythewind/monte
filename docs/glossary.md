@@ -31,12 +31,12 @@ commit messages. Use these terms; do not introduce synonyms.
 ## Market Data Recording
 
 - **Recorder**: the long-running process, one per venue (one per category for
-  Binance, Bybit, Gate, and OKX, and one per Databento dataset), that
+  Binance, Bitget, Bybit, Gate, and OKX, and one per Databento dataset), that
   subscribes to a venue, writes segments, and publishes the live stream.
   **Recording** is what it does.
   - In code: the `<venue>_recorder` binaries in `market_data_recorder`, run as
     `monte-recorder-<venue>.service` units (`monte-recorder-<venue>-spot`
-    and `-perp` for those four) listed under `recorders` in the deployment
+    and `-perp` for those five) listed under `recorders` in the deployment
     config.
   - Replaces: listener, capture writer, capture service, market data writer,
     feed writer, `*_market_data_writer`, and, for Kuru and Perpl,
@@ -167,7 +167,7 @@ commit messages. Use these terms; do not introduce synonyms.
 - **Native ID**: the venue's own identifier for an instrument: a contract
   address (Kuru, Crystal), `market_id` (Perpl), `product_id` (Coinbase),
   `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance,
-  Bybit, and Gate need two fields, `category` and the venue's own `symbol`
+  Bitget, Bybit, and Gate need two fields, `category` and the venue's own `symbol`
   (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists one symbol
   in spot and perpetuals; there `symbol` is the venue's field name, not the
   canonical symbol.
@@ -266,7 +266,7 @@ Name each activity by what it does, and qualify it with **replay** or
   and the venue's own time for the event, when its matching engine handled
   it or, for some venues' books, published it. Replay and live trading run
   on receive time; an exchange simulator on Hyperliquid, Binance perps,
-  Bybit, or OKX can match on venue time (`clock: "venue"`). See
+  Bitget, Bybit, or OKX can match on venue time (`clock: "venue"`). See
   [Venue Time](concepts/execution-and-simulator-semantics.md#venue-time).
   - In code: `MarketUpdateHeader::venue_timestamp_ns`, read from an
     archived row's `timestampNs`.

@@ -2,9 +2,10 @@
 
 The conclusion from the sampled MON data is:
 
-- Enable local leading-trade handling for `BINANCE`, `BYBIT`, `LIGHTER`, and
-  `OKX`, where trades often lead the next matching book reduction, and for
-  `HELLOTRADE`, measured separately on BTC (see
+- Enable local leading-trade handling for `BINANCE`, `BITGET` (see
+  [Bitget](../venues/market-data/bitget.md#trades-against-the-book)), `BYBIT`,
+  `LIGHTER`, and `OKX`, where trades often lead the next matching book
+  reduction, and for `HELLOTRADE`, measured separately on BTC (see
   [HelloTrade](#hellotrade)), and `KRAKEN`, measured on each of USDC/USD,
   BTC/USD and ETH/USD (see [Kraken](#kraken)).
 - Leave it disabled for `COINBASE`, `GATE` (see
