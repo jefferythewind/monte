@@ -99,9 +99,17 @@ Replay runs on `receivedTimestampNs` (socket-read time) and populates
 (`data[].ts` for `books50`/`books`, `data[].T` for `publicTrade`). The recorder
 also preserves Bitget's outer envelope publish timestamp (`ts`, ms) in
 `eventTimestampNs` (`null` when absent on the wire or on synthetic minute
-images). Because longer Bitget recordings have not yet been measured to show
-bursty delay over receive time, `supports_venue_time` is left `false` until
-that evidence exists. Live runs on the strategy's receive time.
+images). Book and trade timestamps share one matching-engine clock (outer
+publish lag `pub - inner_ts` is 1–4 ms p50), and the venue-to-recorder delay
+(`receivedTimestampNs - timestampNs`) grows in bursts: on the 2026-12-07 65 s
+test recordings, trade delay was 59 / 91 / 105 ms (p50 / p90 / p99, 111 ms max)
+on `BITGET.BTCUSDT` and 57 / 87 / 121 ms (300 ms max; book up to 308 ms max) on
+`BITGET.BTCUSDTP`, with spot `books50` reaching 249 ms p99 in the live
+benchmark below. Because both streams share one clock and the trip to the
+recorder varies in bursts, `supports_venue_time` is `true` (same as Bybit and
+OKX; see
+[Venue Time](../../concepts/execution-and-simulator-semantics.md#venue-time)).
+Live runs on the strategy's receive time.
 
 ### Venue stream and transport benchmark
 

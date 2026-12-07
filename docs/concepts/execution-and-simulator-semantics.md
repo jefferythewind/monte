@@ -154,6 +154,7 @@ archived row's `timestampNs` (see the
 | Venue | Venue time |
 |---|---|
 | Binance perps | Trades: trade time (`T`). Book: transaction time (`T`), the last change in the message. |
+| Bitget | Book: matching engine time (`data[].ts`, ms). Trades: trade fill time (`data[].T`, ms). |
 | Bybit | Book: matching engine time (`cts`). Trades: trade time (`T`). |
 | Hyperliquid | Each message's `time`, in ms. |
 | OKX | Trades: trade time (`ts`). Book: the book message's `ts`, when it was generated. |
@@ -180,20 +181,22 @@ Rows without a venue time keep the clock moving rather than jumping it:
   made in that order.
 
 Venue time is supported only where it is useful: Hyperliquid, Binance perps,
-Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
+Bitget, Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
 refuses `clock: "venue"` everywhere else. Venue time adds to receive time only
 where the delay from the venue to the recorder varies. A steady delay is a
 latency that receive time already models: a negative `fill_delta_vs_md_ms`
 delivers a fill ahead of the trade that caused it. The supported venues stamp
 their book and trades on one clock, and their recent recordings show a steady
 delay that grows in bursts. Delay from venue time to receipt on the
-October and November 2026 test recordings, in ms:
+October–December 2026 test recordings, in ms:
 
 | Trades of | Median | p90 | p99 |
 |---|---|---|---|
 | `HYPERLIQUID.BTCUSDCP` | 330 | 420 | 587 |
 | `BINANCE.BTCUSDTP` | 127 | 133 | 140 |
 | `BINANCE.ETHUSDTP` | 129 | 149 | 662 |
+| `BITGET.BTCUSDT` | 59 | 91 | 105 |
+| `BITGET.BTCUSDTP` | 57 | 87 | 121 |
 | `BYBIT.BTCUSDTP` | 113 | 121 | 214 |
 | `OKX.BTCUSDTP` | 93 | 94 | 201 |
 | `OKX.MONUSDT` | 120 | 285 | 458 |
@@ -202,8 +205,6 @@ The other venues are refused:
 
 - **Binance spot:** its 20-level partial book carries no venue time, only
   its trades do.
-- **Bitget:** venue time is archived and exposed on replay, but longer
-  recordings have not yet been measured to show bursty delay over receive time.
 - **Coinbase:** its book's venue time is its publish time, a fixed offset
   from receipt to within about 1 ms, and its trades' match times come before
   the book messages that show them. An instrument never steps back in venue

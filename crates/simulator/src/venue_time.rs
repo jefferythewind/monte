@@ -10,14 +10,11 @@ use std::collections::BTreeMap;
 /// (`SimulatorClock::Venue`): only where it is useful. Venue time adds to
 /// receive time only where the delay from the venue to the recorder varies;
 /// a steady delay is a latency receive time already models. Hyperliquid,
-/// Binance perps, Bybit, and OKX stamp their book and trades on one clock, and
+/// Binance perps, Bitget, Bybit, and OKX stamp their book and trades on one clock, and
 /// their recent recordings show a steady delay that grows in bursts.
 ///
 /// Not the others:
 /// - **Binance spot:** its 20-level partial book carries no venue time.
-/// - **Bitget:** venue time is archived and exposed on replay, but longer
-///   recordings have not yet been measured to show bursty delay over receive
-///   time.
 /// - **Coinbase:** its book's venue time is a steady delay before receipt,
 ///   and its trades' match times come before the book messages that show
 ///   them, which an instrument's venue time never steps back to. It would
@@ -35,13 +32,15 @@ use std::collections::BTreeMap;
 /// See "Venue Time" in `docs/concepts/execution-and-simulator-semantics.md`.
 pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
     match SourceExchange::from_instrument(instrument) {
-        SourceExchange::Hyperliquid | SourceExchange::Bybit | SourceExchange::Okx => true,
+        SourceExchange::Hyperliquid
+        | SourceExchange::Bitget
+        | SourceExchange::Bybit
+        | SourceExchange::Okx => true,
         SourceExchange::Binance => instrument
             .as_str()
             .split_once('.')
             .is_some_and(|(_, symbol)| is_perp_symbol(symbol)),
-        SourceExchange::Bitget
-        | SourceExchange::Coinbase
+        SourceExchange::Coinbase
         | SourceExchange::Gate
         | SourceExchange::Kraken
         | SourceExchange::Lighter
@@ -129,6 +128,8 @@ mod tests {
         for instrument in [
             "HYPERLIQUID.BTCUSDCP",
             "BINANCE.BTCUSDTP",
+            "BITGET.BTCUSDTP",
+            "BITGET.BTCUSDT",
             "BYBIT.BTCUSDTP",
             "BYBIT.BTCUSDT",
             "OKX.BTCUSDTP",
@@ -140,8 +141,6 @@ mod tests {
             "BINANCE.BTCUSDT",
             // Spot, though its symbol ends in `P`.
             "BINANCE.BTCGBP",
-            "BITGET.BTCUSDT",
-            "BITGET.BTCUSDTP",
             "COINBASE.BTCUSD",
             "GATE.BTCUSDT",
             "GATE.BTCUSDTP",
