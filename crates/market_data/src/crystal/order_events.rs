@@ -23,7 +23,7 @@
 //!   venue pays a rebate.
 use super::decode::bytes as abi_bytes;
 use super::event_book::{fill_topic, integer, orders_topic};
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 

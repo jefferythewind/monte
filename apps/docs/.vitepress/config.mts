@@ -1,7 +1,7 @@
 import { withMermaid } from "vitepress-plugin-mermaid";
 
-export default withMermaid({
-  title: "Algo Trading",
+const config = withMermaid({
+  title: "monte",
   description:
     "Open-source Rust & Python market-making framework across CEXs and on-chain order books.",
   srcDir: "./content",
@@ -16,6 +16,8 @@ export default withMermaid({
     "(.*)/README.md": "(.*)/index.md",
   },
   themeConfig: {
+    logo: "/monte-logo.svg",
+    siteTitle: false,
     search: {
       provider: "local",
     },
@@ -31,10 +33,13 @@ export default withMermaid({
         text: "Start Here",
         items: [
           { text: "Overview", link: "/" },
+          { text: "Trading Primer (New to Quant?)", link: "/trading-primer" },
           { text: "Quickstart (5-Min Local)", link: "/quickstart" },
+          { text: "First Custom Experiment", link: "/core-workflow/first-experiment" },
           { text: "Quant Workflow", link: "/quant-workflow" },
           { text: "System Overview", link: "/architecture/overview" },
           { text: "Glossary", link: "/glossary" },
+          { text: "Troubleshooting & FAQ", link: "/troubleshooting" },
           { text: "Interactive Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
         ],
       },
@@ -43,8 +48,8 @@ export default withMermaid({
         items: [
           { text: "Market Data", link: "/concepts/market-data" },
           { text: "Signals", link: "/concepts/signals" },
-          { text: "Strategies", link: "/concepts/strategies/" },
           { text: "Actors", link: "/concepts/actors/" },
+          { text: "Strategies", link: "/concepts/strategies/" },
         ],
       },
       {
@@ -66,13 +71,14 @@ export default withMermaid({
         text: "Research Workflow",
         collapsed: true,
         items: [
-          { text: "Signal Library", link: "/core-workflow/signal-library" },
-          { text: "Write a New Signal", link: "/core-workflow/writing-a-new-signal" },
+          { text: "Signal Library", link: "/signals/" },
+          { text: "Fit Signals", link: "/signals/fit-signals" },
           { text: "Sample Signals", link: "/core-workflow/signal-sampling" },
           { text: "Signal Viewer", link: "/core-workflow/signal-viewer" },
           { text: "Fit a Model", link: "/core-workflow/fitting-a-model" },
           { text: "Build a Strategy & Simulate", link: "/core-workflow/build-a-strategy" },
           { text: "Post-Trade Analysis", link: "/core-workflow/post-trade-analysis" },
+          { text: "Write a New Signal", link: "/core-workflow/writing-a-new-signal" },
           { text: "Feed Replay", link: "/core-workflow/feed-replay" },
           { text: "Profiling", link: "/core-workflow/profiling" },
           { text: "Testing", link: "/core-workflow/testing" },
@@ -117,7 +123,6 @@ export default withMermaid({
           { text: "Feed Validity", link: "/architecture/feed-validity" },
           { text: "Packet Lifecycle", link: "/architecture/packet-lifecycle" },
           { text: "Prod Strategy Architecture", link: "/architecture/prod-strategy-architecture" },
-          { text: "Signal Types", link: "/reference/signal-types" },
           { text: "Config Schema", link: "/reference/config-schema" },
           { text: "CLI Commands", link: "/reference/cli-commands" },
           { text: "Instruments", link: "/reference/instruments" },
@@ -125,7 +130,17 @@ export default withMermaid({
       },
     ],
     socialLinks: [
-      { icon: "github", link: "https://github.com/monad-crypto/algo-trading" },
+      { icon: "github", link: "https://github.com/monad-crypto/monte" },
     ],
   },
 });
+
+// vitepress-plugin-mermaid injects "debug" into optimizeDeps.include even though
+// mermaid v11 no longer depends on it, which breaks `vitepress dev`.
+if (config.vite?.optimizeDeps?.include) {
+  config.vite.optimizeDeps.include = config.vite.optimizeDeps.include.filter(
+    (dep: string) => dep !== "debug"
+  );
+}
+
+export default config;

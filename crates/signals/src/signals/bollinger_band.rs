@@ -28,8 +28,8 @@
 //!   An invalid, non-finite, or negative `num_std` invalidates the other
 //!   outputs without touching the state.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
@@ -243,9 +243,9 @@ mod tests {
         BuildError, SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::Side;
-    use algo_mm_core::SignalId;
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_core::Side;
+    use monte_core::SignalId;
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     const OUTPUTS: [&str; 4] = ["middle", "upper", "lower", "percent_b"];
@@ -254,7 +254,7 @@ mod tests {
         format!("BollingerBand:{output}")
     }
 
-    fn band_config(output: &str, input: &str, clock: &str) -> algo_mm_config::SignalConfig {
+    fn band_config(output: &str, input: &str, clock: &str) -> monte_config::SignalConfig {
         signal_config(
             &band_id(output),
             "BollingerBand",

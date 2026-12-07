@@ -10,8 +10,8 @@
 //!   applied, so every callback for one packet reads the same value.
 //! - Starts invalid, until the first event sets `now_ns`.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
@@ -74,7 +74,7 @@ mod tests {
         SignalGraph, SignalRegistry, SignalValue,
         test_support::{apply_book, assert_notification, signal_config},
     };
-    use algo_mm_core::SignalId;
+    use monte_core::SignalId;
     use serde_json::Value;
 
     fn now_runtime() -> SignalGraph {

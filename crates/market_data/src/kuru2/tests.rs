@@ -4,7 +4,7 @@ use super::store::{
     from_stored_event, read_incremental_file, read_snapshot_file, to_stored_event, write_test_file,
 };
 use super::*;
-use algo_mm_venues::kuru2::packed::{
+use monte_venues::kuru2::packed::{
     BookRecord, BookRecordKind, Outcome, PassiveBand, TradeRecord,
 };
 

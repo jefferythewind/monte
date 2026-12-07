@@ -1,6 +1,6 @@
 import json, subprocess, tempfile, unittest
 from pathlib import Path
-from algo_trading.market_data.metadata_db import (
+from monte.market_data.metadata_db import (
     DIAGNOSTIC_COLUMNS, build_diagnostics_upsert_script,
     ingest_diagnostic_spool, write_spool_diagnostics_csv,
 )

@@ -244,7 +244,7 @@ Funding and account:
   `orders/modify.rs`, `orders/replies.rs`, and `orders/settle.rs`,
   `signing.rs`, `wire.rs`, `units.rs`, and `mod.rs` (the naming rule shared
   with the recorder). Tests are in `order_entry_tests.rs`.
-- **Capabilities** (`algo_mm_core::venue_capabilities`, `HYPERLIQUID`):
+- **Capabilities** (`monte_core::venue_capabilities`, `HYPERLIQUID`):
   client order IDs, modify supported with `ModifyPipelining::Unordered`,
   `rejected_modify_keeps_parent: false` (a post-only replacement that would
   cross cancels the old order and rests nothing), fills report fees, and no

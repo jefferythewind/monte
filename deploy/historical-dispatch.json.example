@@ -1,15 +1,15 @@
 {
   "colo": "fal",
-  "catalog_root": "/srv/algo-mm-catalog",
+  "catalog_root": "/srv/monte-catalog",
   "default_channel": "default",
-  "signal_sampling_command": "cargo run --release -q -p algo-mm-signal-sampling --bin signal_sampling --",
+  "signal_sampling_command": "cargo run --release -q -p monte-signal-sampling --bin signal_sampling --",
   "ssh_args": ["-o", "BatchMode=yes"],
   "servers": [
     {
       "name": "historical-1",
       "host": "historical-1.internal",
-      "user": "algo",
-      "repo_path": "/srv/algo-mm",
+      "user": "monte",
+      "repo_path": "/srv/monte",
       "market_data_root": "/data/market_data",
       "output_root": "/data/historical_outputs",
       "cached_partitions": [

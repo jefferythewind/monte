@@ -1,7 +1,7 @@
 use super::abi::{address, read_uint, signature};
 use super::{Result, error};
 use crate::evm::transport::ChainLog;
-use algo_mm_core::Side;
+use monte_core::Side;
 
 pub(crate) const ORDERS: &str = "OrdersUpdated(address,address,bytes)";
 pub(crate) const FILL: &str = "Fill(address,address,uint256,uint256)";

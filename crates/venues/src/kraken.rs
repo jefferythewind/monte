@@ -14,6 +14,19 @@
 //! `lot_decimals` are the websocket v2 `price_precision` and
 //! `qty_precision`, the precisions Kraken computes its book checksum at.
 
+mod live;
+#[cfg(test)]
+mod order_entry_tests;
+mod orders;
+mod rest;
+mod signing;
+mod units;
+
+pub use live::{KrakenLiveConfig, connect_kraken_live_venue};
+pub use rest::read_balances_blocking;
+pub use crate::signing::api_key_fingerprint;
+pub use signing::KrakenCredentials;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -21,8 +34,10 @@ use std::collections::BTreeMap;
 pub const VENUE: &str = "KRAKEN";
 /// The production REST API.
 pub const DEFAULT_REST_URL: &str = "https://api.kraken.com";
+/// The production authenticated WebSocket v2 endpoint for spot order entry.
+pub const DEFAULT_WS_AUTH_URL: &str = "wss://ws-auth.kraken.com/v2";
 /// Bumped when [`MarketDefinition`] changes shape.
-pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
+pub const DEFINITION_SCHEMA_VERSION: u32 = 2;
 
 /// Everything needed to record and read one Kraken pair, as `AssetPairs`
 /// described it when the market was resolved. Recorders write it into each
@@ -44,6 +59,18 @@ pub struct MarketDefinition {
     pub price_precision: u32,
     /// Decimals of a quantity in base units, `lot_decimals`.
     pub qty_precision: u32,
+    /// Minimum order quantity in base units (`ordermin`), as a decimal string.
+    /// Absent from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_base_amount: Option<String>,
+    /// Minimum order value in quote units (`costmin`), as a decimal string.
+    /// Absent from definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_quote_amount: Option<String>,
+    /// Minimum price increment (`tick_size`), as a decimal string. Absent from
+    /// definitions before schema 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_size: Option<String>,
 }
 
 impl MarketDefinition {
@@ -61,6 +88,18 @@ pub struct AssetPair {
     /// `unit`: volume is in base units.
     pub lot: String,
     pub lot_multiplier: u32,
+    #[serde(default)]
+    pub altname: Option<String>,
+    #[serde(default)]
+    pub wsname: Option<String>,
+    #[serde(default)]
+    pub ordermin: Option<String>,
+    #[serde(default)]
+    pub costmin: Option<String>,
+    #[serde(default)]
+    pub tick_size: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 /// An `AssetPairs` response.
@@ -91,7 +130,7 @@ pub fn resolve(
                 .ok_or_else(|| {
                     format!("Kraken pair {pair} is not a websocket v2 pair such as BTC/USD")
                 })?;
-            if asset_pair.lot != "unit" || asset_pair.lot_multiplier != 1 {
+            if !is_base_unit_lot(&asset_pair.lot) || asset_pair.lot_multiplier != 1 {
                 return Err(format!(
                     "Kraken pair {pair} sizes in {} x{}, not base units",
                     asset_pair.lot, asset_pair.lot_multiplier
@@ -109,9 +148,21 @@ pub fn resolve(
                 quote: quote.to_owned(),
                 price_precision: asset_pair.pair_decimals,
                 qty_precision: asset_pair.lot_decimals,
+                min_base_amount: asset_pair.ordermin.clone(),
+                min_quote_amount: asset_pair.costmin.clone(),
+                tick_size: asset_pair.tick_size.clone(),
             })
         })
         .collect()
+}
+
+/// Kraken reports base-unit lots as `"unit"` (8 decimals) or `"unit<N>"`
+/// (e.g. `"unit5"` for pairs such as `MON/USD` with `lot_decimals = 5`).
+fn is_base_unit_lot(lot: &str) -> bool {
+    lot == "unit"
+        || lot
+            .strip_prefix("unit")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn symbol_part(value: &str) -> Result<String, String> {
@@ -241,7 +292,7 @@ mod tests {
         assert_eq!(
             definition,
             MarketDefinition {
-                schema_version: 1,
+                schema_version: 2,
                 instrument: "KRAKEN.BTCUSD".to_owned(),
                 pair: "BTC/USD".to_owned(),
                 kind: "spot".to_owned(),
@@ -249,6 +300,9 @@ mod tests {
                 quote: "USD".to_owned(),
                 price_precision: 1,
                 qty_precision: 8,
+                min_base_amount: None,
+                min_quote_amount: None,
+                tick_size: Some("0.1".to_owned()),
             }
         );
     }
@@ -267,11 +321,41 @@ mod tests {
         listed.get_mut("ETH/USD").unwrap().lot_multiplier = 10;
         let error = resolve(&["ETH/USD".to_owned()], &listed).unwrap_err();
         assert!(error.contains("not base units"), "{error}");
+
+        let mut bad_lot = listed.clone();
+        bad_lot.get_mut("BTC/USD").unwrap().lot = "contract".to_owned();
+        let error = resolve(&["BTC/USD".to_owned()], &bad_lot).unwrap_err();
+        assert!(error.contains("not base units"), "{error}");
+    }
+
+    #[test]
+    fn accepts_unit_n_base_unit_lots_such_as_mon_usd() {
+        let mut listed = listed();
+        listed.insert(
+            "MON/USD".to_owned(),
+            AssetPair {
+                pair_decimals: 5,
+                lot_decimals: 5,
+                lot: "unit5".to_owned(),
+                lot_multiplier: 1,
+                altname: Some("MONUSD".to_owned()),
+                wsname: Some("MON/USD".to_owned()),
+                ordermin: None,
+                costmin: None,
+                tick_size: None,
+                status: Some("online".to_owned()),
+            },
+        );
+        let defs = resolve(&["MON/USD".to_owned()], &listed).unwrap();
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].instrument, "KRAKEN.MONUSD");
+        assert_eq!(defs[0].price_precision, 5);
+        assert_eq!(defs[0].qty_precision, 5);
     }
 
     /// The live API still names every recorded market as before, at the
     /// precisions it was recorded at. Run with
-    /// `cargo test -p algo-mm-venues -- --ignored live_api`.
+    /// `cargo test -p monte-venues -- --ignored live_api`.
     #[tokio::test]
     #[ignore = "calls the live Kraken API"]
     async fn live_api_names_recorded_markets_as_before() {

@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
-from algo_trading.signals import BookField, TradeAttrImpulse
+from monte.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
+from monte.signals import BookField, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).parent / 'fixtures' / 'perpl_position_closed'

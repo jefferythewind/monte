@@ -27,7 +27,7 @@ There are two tiers: the live market-data path, then everything else.
 
 | Who | `CPUWeight` | Set by |
 | --- | --- | --- |
-| Strategies (`algo-mm-strategy-*`) | 1000 | drop-in `algo-mm-strategy-.service.d/cpu-weight.conf` |
+| Strategies (`monte-strategy-*`) | 1000 | drop-in `monte-strategy-.service.d/cpu-weight.conf` |
 | `nats-server` | 1000 | drop-in `nats-server.service.d/cpu-weight.conf` |
 | Recorders | 1000 | the recorder units |
 | Segment compactor, LiveViewer, spool ingestion, uploads, manifests, market stats | 20 | their units |
@@ -46,13 +46,13 @@ There are two tiers: the live market-data path, then everything else.
   SSH session's processes live in `user.slice`, beside `system.slice`: without
   it, a build gets half the host regardless of unit weights.
 - **Strategy units are written by hand**, so theirs comes from a prefix drop-in
-  that applies to every unit starting with `algo-mm-strategy-` (systemd 246+).
+  that applies to every unit starting with `monte-strategy-` (systemd 246+).
 
 The host install step writes these drop-ins automatically and reloads systemd.
 Check a running unit's weight on the target host:
 
 ```sh
-cat /sys/fs/cgroup/system.slice/algo-mm-strategy-<id>.service/cpu.weight
+cat /sys/fs/cgroup/system.slice/monte-strategy-<id>.service/cpu.weight
 cat /sys/fs/cgroup/user.slice/cpu.weight
 ```
 
@@ -70,7 +70,7 @@ entry (other keys omitted):
 
 ```json
 {
-  "repo_path": "/srv/algo-mm",
+  "repo_path": "/srv/monte",
   "colo": "tok",
   "cpu_isolation": {
     "cpu_count": 8,
@@ -92,7 +92,7 @@ entry (other keys omitted):
 | --- | --- | --- |
 | `cpu_count` | `cpu_isolation` | The host's CPUs, as `nproc --all` prints them. The install stops if the host has a different count. |
 | `isolated_cpus` | `cpu_isolation` | Cores nothing else runs on. Each has at most one owner below; an unowned core sits idle. At least one core must stay shared. |
-| `strategies` | `cpu_isolation`, optional | Maps each busy-polling strategy unit name to its core: `{"algo-mm-strategy-<id>.service": 6}`. |
+| `strategies` | `cpu_isolation`, optional | Maps each busy-polling strategy unit name to its core: `{"monte-strategy-<id>.service": 6}`. |
 | `busy_poll_cpu` | recorder entry, optional | Isolated core that recorder busy polls on. Only websocket recorders support busy polling. |
 
 ### Configuring recorders and strategies
@@ -110,7 +110,7 @@ entry (other keys omitted):
   "cpu_isolation": {
     "cpu_count": 8,
     "isolated_cpus": [6, 7],
-    "strategies": {"algo-mm-strategy-<id>.service": 6}
+    "strategies": {"monte-strategy-<id>.service": 6}
   }
   ```
 
@@ -129,9 +129,9 @@ entry (other keys omitted):
 - **Check on the target host:**
 
   ```sh
-  journalctl -u algo-mm-recorder-binance-perp | grep "feed thread"
+  journalctl -u monte-recorder-binance-perp | grep "feed thread"
   cat /sys/fs/cgroup/system.slice/cpuset.cpus.effective
-  pid=$(systemctl show -p MainPID --value algo-mm-recorder-binance-perp)
+  pid=$(systemctl show -p MainPID --value monte-recorder-binance-perp)
   grep Cpus_allowed_list /proc/$pid/task/*/status
   ```
 
@@ -153,10 +153,10 @@ entry (other keys omitted):
 - **Shared cores:** drop-ins restrict `system.slice`, `user.slice`, and
   `init.scope` to the non-isolated cores (all other units, SSH sessions, builds,
   and PID 1).
-- **Isolated owners:** each owner runs in `algo-mm-isolated.slice`, beside
+- **Isolated owners:** each owner runs in `monte-isolated.slice`, beside
   `system.slice`, allowed to use the shared cores plus its own core. Systemd
   treats dashes in slice names as nesting, so its cgroup path is
-  `/sys/fs/cgroup/algo.slice/algo-mm.slice/algo-mm-isolated.slice`
+  `/sys/fs/cgroup/monte.slice/monte-isolated.slice`
   (`systemctl show -p ControlGroup <unit>`). An owner cannot stay in
   `system.slice` because a unit inherits its slice's CPUs and the kernel rejects
   pinning to a disallowed CPU with `EINVAL`.
@@ -177,10 +177,10 @@ low-priority background service:
 ```
 
 - **Recorders** write at `recording_zstd_level` (default `3`) and announce
-  finalized segments to `spool_root` (default `/data/algo-mm-compaction-spool`).
+  finalized segments to `spool_root` (default `/data/monte-compaction-spool`).
   The generator sets both on every recorder unit, so a recorder's `extra_env`
   may not set `AVRO_ZSTD_LEVEL` or `MARKET_DATA_SEGMENT_SPOOL`.
-- **`algo-mm-segment-compactor.service`** recompresses each segment to
+- **`monte-segment-compactor.service`** recompresses each segment to
   `archive_zstd_level` (default `9`), `workers` at a time (default `2`), then
   forwards its spool event unchanged to `segment_spool_root` for ingestion. It
   runs at `Nice=19`, `CPUWeight=20`, and idle I/O priority.
@@ -197,13 +197,13 @@ low-priority background service:
 - **Install ordering:** the host installer starts the compactor before
   restarting recorders into its spool.
 - **Turning it off:** points recorders back at the segment spool. Let the
-  compactor drain `/data/algo-mm-compaction-spool` first (or forward remaining
+  compactor drain `/data/monte-compaction-spool` first (or forward remaining
   events by hand), because events left there are never ingested.
 
 Check the compactor on the target host:
 
 ```sh
-systemctl status algo-mm-segment-compactor.service
-journalctl -u algo-mm-segment-compactor.service -n 50 --no-pager
-ls /data/algo-mm-compaction-spool | wc -l
+systemctl status monte-segment-compactor.service
+journalctl -u monte-segment-compactor.service -n 50 --no-pager
+ls /data/monte-compaction-spool | wc -l
 ```

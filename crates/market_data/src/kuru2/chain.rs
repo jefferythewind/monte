@@ -1,11 +1,11 @@
 //! The OrderBook view recording reads to check its book: `getL2Book`. The
-//! market's scales are resolved by `algo_mm_venues::kuru2::definition`.
+//! market's scales are resolved by `monte_venues::kuru2::definition`.
 use super::Kuru2Market;
 use super::book::Levels;
 use crate::evm_abi::word_u128 as word;
 use crate::evm_rpc::EvmRpcClient;
-use algo_mm_venues::evm::abi::function_selector_hex as selector;
-use algo_mm_venues::kuru2::views;
+use monte_venues::evm::abi::function_selector_hex as selector;
+use monte_venues::kuru2::views;
 use anyhow::Result;
 use serde_json::{Value as JsonValue, json};
 

@@ -305,12 +305,12 @@ pub(crate) fn segment_rows(path: &Path) -> usize {
 pub(crate) fn replay_recent(
     market_data_root: &Path,
     instrument: &str,
-) -> anyhow::Result<Vec<algo_mm_engine::MarketDataPacket>> {
+) -> anyhow::Result<Vec<monte_engine::MarketDataPacket>> {
     let now = crate::recorder_common::now_timestamp_ns()?;
     let reader =
         crate::replay::HistoricalMarketDataReader::new(Some(market_data_root.to_path_buf()))?;
     reader.load_packets(
-        &algo_mm_core::InstrumentId::from(instrument),
+        &monte_core::InstrumentId::from(instrument),
         (now - 600_000_000_000) as u64,
         (now + 60_000_000_000) as u64,
     )

@@ -1,5 +1,5 @@
-use algo_mm_config::SignalSamplingConfig;
-use algo_mm_core::{InstrumentId, Timestamp};
+use monte_config::SignalSamplingConfig;
+use monte_core::{InstrumentId, Timestamp};
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::DateTime;
 use serde_json::Value as JsonValue;

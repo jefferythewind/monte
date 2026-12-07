@@ -25,15 +25,15 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from algo_trading.fitting import load_signal
-from algo_trading.signal_sampling import SignalSamplingSpec
-from algo_trading.signal_sampling.sampling import _sampling_command, _sampling_env
-from algo_trading.signal_sampling.signal_viewer._builder import (
+from monte.fitting import load_signal
+from monte.signal_sampling import SignalSamplingSpec
+from monte.signal_sampling.sampling import _sampling_command, _sampling_env
+from monte.signal_sampling.signal_viewer._builder import (
     _viewer_book_depths,
     _viewer_output_signals,
 )
-from algo_trading.signal_sampling.signal_viewer._html import _viewer_html
-from algo_trading.signal_sampling.signal_viewer._simulation import _annotate_viewer_trace
+from monte.signal_sampling.signal_viewer._html import _viewer_html
+from monte.signal_sampling.signal_viewer._simulation import _annotate_viewer_trace
 
 MARKET_DATA_ROOT = REPO_ROOT / "tests" / "fixtures" / "market_data"
 SIMULATION_DIR = REPO_ROOT / "tests" / "fixtures" / "simulations" / "kuru2_monusdc_20261204"
@@ -53,7 +53,7 @@ VIEWER_INSTRUMENTS = [
     "BYBIT.MONUSDT",
 ]
 TRADED_INSTRUMENTS = ["KURU2.MONUSDC"]
-DEMO_TITLE = "Algo Trading — Signal Viewer Demo (KURU2.MONUSDC)"
+DEMO_TITLE = "monte — Signal Viewer Demo (KURU2.MONUSDC)"
 
 DEMO_BANNER_CSS = """
 .demo-banner {
@@ -123,7 +123,7 @@ DEMO_BANNER_HTML = (
     '<div class="demo-banner" role="region" aria-label="Demo overview">\n'
     '  <div class="demo-banner-main">\n'
     '    <span class="demo-banner-badge">DEMO</span>'
-    'This is Signal Viewer, a tool to inspect the core building blocks of <code>algo-trading</code> &mdash; '
+    'This is Signal Viewer, a tool to inspect the core building blocks of <code>monte</code> &mdash; '
     'market data, signals, and strategy actions &mdash; working together. '
     'This run is a 2.4s replay of a simulated <code>KURU2.MONUSDC</code> market-making strategy quoting around a '
     'valuation built as a <code>LinearCombination</code> of other signals. '
@@ -173,7 +173,7 @@ def build_demo(output_dir: Path) -> tuple[Path, Path]:
     html_path = output_dir / "index.html"
     trace_env = _sampling_env({"MARKET_DATA_ROOT": str(MARKET_DATA_ROOT)})
 
-    with tempfile.TemporaryDirectory(prefix="algo-mm-demo-spec-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="monte-demo-spec-") as tmp:
         spec_path = Path(tmp) / "spec.json"
         spec_path.write_text(f"{json.dumps(spec_payload, indent=2)}\n", encoding="utf-8")
 

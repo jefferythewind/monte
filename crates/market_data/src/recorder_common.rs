@@ -4,7 +4,7 @@
 //! identical apart from the venue named in error text, which is now an
 //! argument, so a fix to one (an alias, a bound) reaches every venue.
 
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, ZstandardSettings, types::Value};
 use chrono::Utc;
@@ -71,7 +71,7 @@ pub(crate) fn validate_markets<M: ConfiguredMarket>(venue: &str, markets: &[M]) 
 
 /// A contract address a config names, named by venue when it is wrong.
 pub(crate) fn validate_market_address(venue: &str, address: &str) -> Result<()> {
-    algo_mm_venues::evm::hex::parse_contract_address(address)
+    monte_venues::evm::hex::parse_contract_address(address)
         .with_context(|| format!("invalid {venue} address {address}"))?;
     Ok(())
 }
@@ -266,6 +266,12 @@ pub(crate) fn timestamp_ms_to_ns(venue: &str, value: i64) -> Result<i64> {
     value
         .checked_mul(1_000_000)
         .ok_or_else(|| anyhow!("{venue} timestamp overflows nanoseconds: {value}"))
+}
+
+pub(crate) fn timestamp_us_to_ns(venue: &str, value: i64) -> Result<i64> {
+    value
+        .checked_mul(1_000)
+        .ok_or_else(|| anyhow!("{venue} microsecond timestamp overflows nanoseconds: {value}"))
 }
 
 pub(crate) fn json_scalar_to_string(value: &JsonValue) -> String {

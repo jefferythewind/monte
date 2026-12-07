@@ -406,7 +406,7 @@ fn reading_while_stops_at_the_first_refused_row() {
 /// routes give, or replayed prices and ids would drift.
 #[test]
 fn decimals_and_hex_convert_as_the_general_routes_do() {
-    use algo_mm_venues::evm::hex::hex_data;
+    use monte_venues::evm::hex::hex_data;
     let values: Vec<BigInt> = [
         0i128,
         1,

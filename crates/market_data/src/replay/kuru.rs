@@ -9,9 +9,9 @@ use crate::kuru::normalize::{
     KuruBookEventKind, KuruBookState, KuruIncrementalAction, KuruOrderCanceledAction,
     KuruOrderCreatedAction, KuruRestingOrder, KuruTradeAction,
 };
-use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_engine::{KuruSourceEventType, MarketDataPacket};
-use algo_mm_feed::BlockchainAttrs;
+use monte_core::{InstrumentId, Side, Timestamp};
+use monte_engine::{KuruSourceEventType, MarketDataPacket};
+use monte_feed::BlockchainAttrs;
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -473,7 +473,7 @@ fn market_data_partition_root(
 }
 
 fn normalize_address(value: &str) -> Result<String> {
-    use algo_mm_venues::evm::hex::{address_hex, parse_address};
+    use monte_venues::evm::hex::{address_hex, parse_address};
     let address = parse_address(value).with_context(|| format!("invalid address {value}"))?;
     Ok(address_hex(&address))
 }
@@ -481,7 +481,7 @@ fn normalize_address(value: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_engine::{MarketDataUpdatePayload, TradeOrderUpdate};
+    use monte_engine::{MarketDataUpdatePayload, TradeOrderUpdate};
 
     #[test]
     fn trade_preserves_active_order_side_when_event_side_is_taker_side() {

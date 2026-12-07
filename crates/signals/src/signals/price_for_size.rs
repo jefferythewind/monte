@@ -25,9 +25,9 @@
 //!   makes the signal invalid, or with `invalid_if_out_of_size = false` is
 //!   priced at the limit price, matching `PriceForRestingQuantity`.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::Side;
-use algo_mm_feed::Feed;
+use monte_config::SignalConfig;
+use monte_core::Side;
+use monte_feed::Feed;
 
 use super::book_price::{BookPriceSignal, BookSidePricer, book_price_metric};
 use crate::{
@@ -93,7 +93,7 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{apply_book_from_levels, assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::SignalId;
+    use monte_core::SignalId;
     use serde_json::Value;
 
     #[test]

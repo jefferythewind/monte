@@ -212,7 +212,7 @@ impl EvmRpcClient {
         let raw: String = self
             .rpc("eth_call", json!([{"to": to, "data": data}, block]))
             .await?;
-        Ok(algo_mm_venues::evm::hex::decode_hex_data(&raw).context("invalid eth_call result")?)
+        Ok(monte_venues::evm::hex::decode_hex_data(&raw).context("invalid eth_call result")?)
     }
 
     pub async fn block_number(&self) -> Result<u64> {
@@ -429,7 +429,7 @@ pub fn parse_new_head_message(message: Message, subscription_id: &str) -> Result
     }
 }
 
-pub use algo_mm_venues::evm::hex::parse_hex_u64;
+pub use monte_venues::evm::hex::parse_hex_u64;
 
 pub fn to_hex_quantity(value: u64) -> String {
     format!("0x{value:x}")

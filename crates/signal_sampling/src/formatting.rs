@@ -1,6 +1,6 @@
-use algo_mm_config::{SignalConfig, SignalSamplingConfig};
-use algo_mm_core::{SignalId, Timestamp};
-use algo_mm_signals::{SignalSnapshot, SignalValue};
+use monte_config::{SignalConfig, SignalSamplingConfig};
+use monte_core::{SignalId, Timestamp};
+use monte_signals::{SignalSnapshot, SignalValue};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value as JsonValue;
 use std::collections::BTreeMap;
@@ -457,7 +457,7 @@ mod tests {
     use super::{
         CellCache, write_number, write_number_exact, write_number_reparsed, write_signal_snapshot,
     };
-    use algo_mm_signals::{SignalSnapshot, SignalValue};
+    use monte_signals::{SignalSnapshot, SignalValue};
 
     #[test]
     fn a_cached_cell_writes_what_formatting_the_snapshot_writes() {

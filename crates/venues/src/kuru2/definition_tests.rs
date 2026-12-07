@@ -278,7 +278,7 @@ fn scales_that_disagree_with_the_base_token_are_refused() {
 
 /// The live chain still names every recorded market as before, with the
 /// scales the config holds. Run with
-/// `cargo test -p algo-mm-venues -- --ignored live_chain`.
+/// `cargo test -p monte-venues -- --ignored live_chain`.
 #[tokio::test]
 #[ignore = "calls the live Monad RPC"]
 async fn live_chain_names_recorded_markets_as_before() {

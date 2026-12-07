@@ -25,7 +25,7 @@ impl From<RpcCallError> for EvmError {
     }
 }
 
-impl From<RpcCallError> for algo_mm_execution::ExecutionError {
+impl From<RpcCallError> for monte_execution::ExecutionError {
     fn from(error: RpcCallError) -> Self {
         Self::new(error.message)
     }

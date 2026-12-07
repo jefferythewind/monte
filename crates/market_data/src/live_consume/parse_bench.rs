@@ -1,12 +1,12 @@
 //! Cost of parsing a live envelope, the consumer's work per message. Run with
-//! `cargo test -p algo-mm-market-data --release envelope_parse_cost -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release envelope_parse_cost -- --ignored --nocapture`.
 use super::parse_market_data_envelope;
 use crate::live_publish::{
     LiveEnvelopeMeta, encode_envelope, live_updates_from_market_data_updates,
 };
-use algo_mm_core::Side;
-use algo_mm_engine::MarketDataUpdate;
-use algo_mm_feed::{BookUpdate, MultiLevelBookUpdate};
+use monte_core::Side;
+use monte_engine::MarketDataUpdate;
+use monte_feed::{BookUpdate, MultiLevelBookUpdate};
 use serde_json::Value as JsonValue;
 use std::hint::black_box;
 use std::time::Instant;
@@ -89,7 +89,7 @@ fn envelope_parse_cost() {
 
 /// The parse of captured envelopes, one file each, named by
 /// `LIVE_ENVELOPE_FILES` (comma-separated). Run with
-/// `LIVE_ENVELOPE_FILES=<a.json,b.json> cargo test -p algo-mm-market-data --release captured_envelope_parse_cost -- --ignored --nocapture`.
+/// `LIVE_ENVELOPE_FILES=<a.json,b.json> cargo test -p monte-market-data --release captured_envelope_parse_cost -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn captured_envelope_parse_cost() {

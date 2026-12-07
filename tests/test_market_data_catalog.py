@@ -8,15 +8,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.avro_header import read_avro_metadata
-from algo_trading.market_data.catalog import (
+from monte.market_data.avro_header import read_avro_metadata
+from monte.market_data.catalog import (
     header_symbol,
     UnresolvedMarketError,
     build_catalog,
     classify_partition,
     main,
 )
-from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
+from monte.market_data.legacy_market import render_sidecar, sidecar_payload
 
 
 class MarketDataCatalogTests(unittest.TestCase):
@@ -310,7 +310,7 @@ class MarketDataCatalogTests(unittest.TestCase):
                 / "100_200.avro",
                 b"resolved",
             )
-            with self.assertLogs("algo_trading.market_data.catalog", level="ERROR") as logs:
+            with self.assertLogs("monte.market_data.catalog", level="ERROR") as logs:
                 summary = build_catalog(market_data_root=market_data_root, catalog_root=catalog_root)
             self.assertEqual(summary.scanned_files, 3)
             self.assertEqual(summary.cataloged_segments, 1)
@@ -350,15 +350,19 @@ class MarketDataCatalogTests(unittest.TestCase):
         # Coinbase, Kraken, Lighter, Databento, and HelloTrade recorders name
         # each market themselves and write its definition into every segment.
         cases = [
-            (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD"),
-            (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD"),
-            (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC"),
-            (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL"),
-            (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP"),
+            (("coinbase", "events", "AAVE-USD"), "COINBASE.AAVEUSD", "events"),
+            (("gate", "spot", "events", "BTC_USDT"), "GATE.BTCUSDT", "events"),
+            (("gate", "perp", "events", "BTC_USDT"), "GATE.BTCUSDTP", "events"),
+            (("kraken", "events", "DOGE-USD"), "KRAKEN.DOGEUSD", "events"),
+            (("lighter", "spot", "events", "WEETHUSDC"), "LIGHTER.WEETHUSDC", "events"),
+            (("db", "equsm", "events", "AAPL"), "DB.EQUSM.AAPL", "events"),
+            (("db", "xnasmbo", "snapshots", "SPY"), "DB.XNASMBO.SPY", "snapshots"),
+            (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP", "events"),
+            (("upbit", "events", "KRW-BTC"), "UPBIT.BTCKRW", "events"),
         ]
         with TemporaryDirectory() as tmp:
-            for prefix, instrument in cases:
-                with self.subTest(instrument=instrument):
+            for prefix, instrument, expected_stream in cases:
+                with self.subTest(instrument=instrument, stream=expected_stream):
                     path = self._write_avro(
                         Path(tmp).joinpath(*prefix, "2026", "06", "02", "100_200.avro"),
                         _avro_header(
@@ -367,7 +371,7 @@ class MarketDataCatalogTests(unittest.TestCase):
                     )
                     key, stream = classify_partition(prefix, segment_path=path)
                     self.assertEqual(f"{key.exchange}.{key.instrument}", instrument)
-                    self.assertEqual(stream, "events")
+                    self.assertEqual(stream, expected_stream)
                     with self.assertRaises(UnresolvedMarketError):
                         classify_partition(prefix)
     def test_onchain_markets_resolve_from_the_segment_header(self) -> None:

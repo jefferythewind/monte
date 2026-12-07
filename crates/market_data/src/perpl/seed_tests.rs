@@ -126,7 +126,7 @@ fn a_call_encodes_its_selector_and_arguments() {
 /// reproduces `getOrderIdIndex`'s order count, so a successful walk is the
 /// validation. The RPC only keeps state for the last few days, so this runs
 /// near the head. Run with:
-///   PERPL_RPC_HTTP_URL=... cargo test -p algo-mm-market-data \
+///   PERPL_RPC_HTTP_URL=... cargo test -p monte-market-data \
 ///     perpl::seed -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
@@ -177,7 +177,7 @@ async fn walking_the_chain_reproduces_the_books_order_count() {
 /// the later block.
 ///
 /// Live against Monad mainnet, like the walk test above. Run with:
-///   PERPL_RPC_HTTP_URL=... cargo test -p algo-mm-market-data \
+///   PERPL_RPC_HTTP_URL=... cargo test -p monte-market-data \
 ///     perpl::seed::tests::a_walked_book_plus_its_logs -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
@@ -329,7 +329,7 @@ fn the_chain_walk_is_on_unless_a_run_turns_it_off() {
 /// book that can still be replaced.
 ///
 /// Live against Monad mainnet. Run with:
-///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p algo-mm-market-data \
+///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p monte-market-data \
 ///     perpl::seed::tests::an_unfinalized -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
@@ -362,7 +362,7 @@ async fn an_unfinalized_block_is_refused() {
 /// October 2026, so any chunk seeding before that covers them.
 ///
 /// Live against Monad mainnet. Run with:
-///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p algo-mm-market-data \
+///   PERPL_RPC_HTTP_URL=<archive rpc> cargo test -p monte-market-data \
 ///     perpl::seed::tests::a_market_listed_later -- --ignored --nocapture
 #[tokio::test]
 #[ignore]

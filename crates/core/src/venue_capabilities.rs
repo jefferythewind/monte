@@ -214,6 +214,83 @@ pub fn venue_capabilities(venue: &str) -> VenueCapabilities {
             cancel_all: true,
             ..NO_ADAPTER
         },
+        // Orders are named by `cl_ord_id` (32-char hex Short UUID), assigned
+        // before sending, and cancelled by it on WS v2 `cancel_order` and REST
+        // `CancelOrder` (docs.kraken.com, Spot WebSocket v2). The adapter sends
+        // no modify: `amend_order` edits in place under the same order ID and
+        // total quantity, while `edit_order` cancels and creates a new order by
+        // Kraken's `order_id` only. Resting orders need not be post-only. Each
+        // trade on the `executions` channel reports its fee in quote currency
+        // (every order sets `fee_preference` to `quote`). No cancel-all:
+        // Kraken's `cancel_all` spans the entire account rather than one pair.
+        "KRAKEN" => VenueCapabilities {
+            modify: ModifySupport::Unsupported,
+            ..NO_ADAPTER
+        },
+        // Orders are named by client order ID (`clOrdId`, up to 32
+        // alphanumeric characters), assigned before sending, and cancelled or
+        // amended by it. `batch-amend-orders` with `cxlOnFail: false` amends
+        // an order in place (keeping its `ordId` and `clOrdId`) and leaves it
+        // resting when the amend is refused (OKX v5 API docs). Because
+        // `clOrdId` stays the same, modifies are not pipelined. Resting orders
+        // need not be post-only. Each fill reports its fee (`fillFee` /
+        // `fee`). No cancel-all for spot or swap: `mass-cancel` is options-only
+        // and `cancel-all-after` is a dead man's switch, so cancels go as
+        // `batch-cancel-orders` in chunks of 20.
+        "OKX" => VenueCapabilities {
+            client_order_ids: true,
+            modify: ModifySupport::Supported,
+            rejected_modify_keeps_parent: true,
+            modify_pipelining: ModifyPipelining::None,
+            requires_post_only: false,
+            fills_report_fees: true,
+            cancel_all: false,
+        },
+        // Established from Binance Spot and USD-M Futures API documentation;
+        // `rejected_modify_keeps_parent: false` was measured on USD-M testnet,
+        // where a crossing `GTX` modify cancels the order (Spot's is from the
+        // docs: `STOP_ON_FAILURE` cancels before placing). Orders carry a client
+        // order ID (`newClientOrderId`) assigned before sending, and cancels and
+        // modifies name it (`origClientOrderId`). Spot modifies via
+        // `order.cancelReplace` (`STOP_ON_FAILURE`) and USD-M perps via
+        // `order.modify`; on both, a post-only replacement that would cross
+        // (`LIMIT_MAKER` / `GTX`) cancels the old order and rests nothing.
+        // Resting orders need not be post-only. Every fill reports its
+        // commission and commission asset. Both Spot (`openOrders.cancelAll`)
+        // and USD-M perps (`DELETE /fapi/v1/allOpenOrders`) cancel every open
+        // order on one symbol and emit a cancel report for each.
+        "BINANCE" => VenueCapabilities {
+            rejected_modify_keeps_parent: false,
+            cancel_all: true,
+            ..NO_ADAPTER
+        },
+        // Orders are named by `orderLinkId`, assigned before sending, and
+        // cancels take it (bybit-exchange.github.io/docs/v5/order/cancel-order).
+        // The adapter sends no modify: `order.amend` mutates the order in
+        // place without assigning a new client order ID and answers
+        // asynchronously. Resting orders need not be post-only. UTA fills
+        // report `execFee` and `feeCurrency`. `POST /v5/order/cancel-all`
+        // scoped by `category` and `symbol` cancels everything resting on the
+        // market, and the private `order` stream reports each removed order.
+        "BYBIT" => VenueCapabilities {
+            modify: ModifySupport::Unsupported,
+            cancel_all: true,
+            ..NO_ADAPTER
+        },
+        // Established from Coinbase Advanced Trade API docs
+        // (docs.cdp.coinbase.com): `POST /api/v3/brokerage/orders/batch_cancel`
+        // takes exchange `order_ids`, not `client_order_id`; `orders/edit`
+        // mutates in place under the same `order_id` with total-including-filled
+        // size so the adapter sends no modify; `limit_limit_gtc` takes
+        // `post_only: false` and `sor_limit_ioc` crosses, so resting orders need
+        // not be post-only; `user` WebSocket `orders[]` and REST order records
+        // report `total_fees` in quote currency; and there is no scoped
+        // cancel-all endpoint (`batch_cancel` names each order ID).
+        "COINBASE" => VenueCapabilities {
+            client_order_ids: false,
+            modify: ModifySupport::Unsupported,
+            ..NO_ADAPTER
+        },
         _ => NO_ADAPTER,
     }
 }
@@ -306,7 +383,17 @@ mod tests {
                 true,
             ),
             (
-                "BINANCE",
+                "KRAKEN",
+                true,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
+            ),
+            (
+                "OKX",
                 true,
                 ModifySupport::Supported,
                 true,
@@ -314,6 +401,36 @@ mod tests {
                 false,
                 true,
                 false,
+            ),
+            (
+                "BYBIT",
+                true,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                true,
+            ),
+            (
+                "COINBASE",
+                false,
+                ModifySupport::Unsupported,
+                true,
+                ModifyPipelining::None,
+                false,
+                true,
+                false,
+            ),
+            (
+                "BINANCE",
+                true,
+                ModifySupport::Supported,
+                false,
+                ModifyPipelining::None,
+                false,
+                true,
+                true,
             ),
         ];
         for (
@@ -362,6 +479,8 @@ mod tests {
         assert!(!venue_capabilities("HELLOTRADE").allows_modify(true));
         assert!(!venue_capabilities("LIGHTER").allows_modify(true));
         assert!(venue_capabilities("LIGHTER").cancels_before_ack());
+        assert!(!venue_capabilities("KRAKEN").allows_modify(true));
+        assert!(venue_capabilities("KRAKEN").cancels_before_ack());
         assert!(venue_capabilities("HYPERLIQUID").allows_modify(true));
         assert!(venue_capabilities("HYPERLIQUID").pipelines_modifies());
         // Pipelining needs modifies.

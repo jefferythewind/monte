@@ -1749,6 +1749,95 @@ fn lighter_venue_names_its_market_account_and_key() {
     );
 }
 
+fn binance_runtime_json(instrument: &str, venue: &str) -> String {
+    valid_runtime_json()
+        .replace(
+            DEFAULT_VENUE,
+            &format!("\"venue\": {{\n    \"type\": \"Binance\",\n{venue}\n  }}"),
+        )
+        .replace("KURU2.MONUSDC", instrument)
+}
+
+const BINANCE_SPOT_VENUE: &str = r#"    "instrument": "BINANCE.BTCUSDT",
+    "tick_size": 0.01,
+    "symbol": "BTCUSDT",
+    "target_base_quantity": 0.5"#;
+
+const BINANCE_PERP_VENUE: &str = r#"    "instrument": "BINANCE.BTCUSDTP",
+    "tick_size": 0.1,
+    "symbol": "BTCUSDT",
+    "leverage": 5"#;
+
+#[test]
+fn parses_binance_spot_and_perp_venues() {
+    let spot_cfg =
+        RuntimeConfig::from_json(&binance_runtime_json("BINANCE.BTCUSDT", BINANCE_SPOT_VENUE))
+            .unwrap();
+    assert_eq!(spot_cfg.venues[0].venue_type(), "Binance");
+    assert!(!spot_cfg.venues[0].signs_with_key());
+    assert_eq!(spot_cfg.venues[0].target_base_quantity(), Some(0.5));
+    let spot = spot_cfg.venues[0].as_binance().unwrap();
+    assert_eq!(spot.resolved_category(), Some(BinanceCategoryConfig::Spot));
+    assert_eq!(spot.api_key_env(), "BINANCE_API_KEY");
+    assert_eq!(spot.api_secret_env(), "BINANCE_API_SECRET");
+
+    let perp_cfg = RuntimeConfig::from_json(&binance_runtime_json(
+        "BINANCE.BTCUSDTP",
+        &format!("{BINANCE_PERP_VENUE},\n    \"network\": \"testnet\""),
+    ))
+    .unwrap();
+    let perp = perp_cfg.venues[0].as_binance().unwrap();
+    assert_eq!(perp.resolved_category(), Some(BinanceCategoryConfig::Perp));
+    assert_eq!(perp.leverage, Some(5.0));
+    assert_eq!(perp.network, Some(BinanceNetworkConfig::Testnet));
+}
+
+#[test]
+fn validates_binance_venue() {
+    for (instrument, venue, expected) in [
+        (
+            "BINANCE.BTCUSDT",
+            BINANCE_SPOT_VENUE.replace("BTCUSDT", "btcusdt"),
+            "venue.symbol: must be uppercase ASCII letters and digits",
+        ),
+        (
+            "BINANCE.BTCUSDT",
+            format!("{BINANCE_SPOT_VENUE},\n    \"category\": \"perp\""),
+            "venue.category: does not match venue.instrument",
+        ),
+        (
+            "BINANCE.BTCUSDT",
+            format!("{BINANCE_SPOT_VENUE},\n    \"leverage\": 5"),
+            "venue.leverage: only used for Binance perp, not spot",
+        ),
+        (
+            "BINANCE.BTCUSDTP",
+            BINANCE_PERP_VENUE.replace("\"leverage\": 5", "\"leverage\": 2.5"),
+            "venue.leverage: must be a whole number",
+        ),
+        (
+            "BINANCE.BTCUSDTP",
+            format!("{BINANCE_PERP_VENUE},\n    \"target_base_quantity\": 0.1"),
+            "venue.target_base_quantity: only used for Binance spot",
+        ),
+        (
+            "BINANCE.BTCUSDTP",
+            format!("{BINANCE_PERP_VENUE},\n    \"api_key_env\": \"1BAD\""),
+            "venue.api_key_env: must name an environment variable",
+        ),
+    ] {
+        assert_validation_message_contains(
+            RuntimeConfig::from_json(&binance_runtime_json(instrument, &venue)),
+            expected,
+        );
+    }
+    let venue = format!("{BINANCE_SPOT_VENUE},\n    \"maker_fee_bps\": 0");
+    assert_json_error_contains(
+        RuntimeConfig::from_json(&binance_runtime_json("BINANCE.BTCUSDT", &venue)),
+        "venue.maker_fee_bps: Binance fills report their own fee, so it is not configurable",
+    );
+}
+
 /// Fees are configurable only where fills do not report them: elsewhere a
 /// fee setting would change nothing, and whoever set it would think it did.
 #[test]
@@ -2350,5 +2439,513 @@ fn venue_rules_apply_to_the_actors_on_that_venue() {
     assert!(
         !paths.contains(&"actors[1].price_change_mode".to_owned()),
         "{paths:?}"
+    );
+}
+
+#[test]
+fn kraken_venue_config_validates_fields_and_rejects_fees_and_modify() {
+    let valid = serde_json::json!({
+        "strategy_id": "Strategy:kraken_btc",
+        "venue": {
+            "type": "Kraken",
+            "instrument": "KRAKEN.BTCUSD",
+            "tick_size": 0.1,
+            "native_id": "BTC/USD",
+            "target_base_quantity": 0.05,
+            "max_order_quantity": 0.01,
+            "max_order_quote_notional": 1000
+        },
+        "strategy": {
+            "actors": [{
+                "id": "Quoter:q",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "KRAKEN.BTCUSD",
+                "quantity": 0.001,
+                "iterations_widen": 2,
+                "iterations_max": 4,
+                "baseline_edge_bps": 4,
+                "prop_skew_entry": 0.3,
+                "prop_skew_exit": 0.15,
+                "prop_maintain": 0.4,
+                "price_change_mode": "cancel_and_submit"
+            }],
+            "signals": [{
+                "id": "Midpoint:fair",
+                "type": "Midpoint",
+                "instrument": "KRAKEN.BTCUSD"
+            }],
+            "feeds": [{"instrument": "KRAKEN.BTCUSD"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let parsed = RuntimeConfig::from_json(&valid.to_string()).unwrap();
+    let kraken = parsed.venues[0].as_kraken().unwrap();
+    assert_eq!(kraken.native_id.as_deref(), Some("BTC/USD"));
+    assert_eq!(kraken.api_key_env(), DEFAULT_KRAKEN_API_KEY_ENV);
+    assert_eq!(parsed.venues[0].key_use(), KeyUse::Unshared);
+    assert_eq!(parsed.venues[0].target_base_quantity(), Some(0.05));
+
+    // Rejects modify mode on Kraken.
+    let mut with_modify = valid.clone();
+    with_modify["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    assert!(
+        runtime_error_paths(&with_modify)
+            .iter()
+            .any(|(path, _)| path == "actors[0].price_change_mode")
+    );
+
+    // Rejects fee overrides because Kraken fills report fees.
+    let mut with_fee = valid.clone();
+    with_fee["venue"]["maker_fee_bps"] = serde_json::json!(2.0);
+    assert!(RuntimeConfig::from_json(&with_fee.to_string()).is_err());
+
+    // Rejects malformed native_id (missing slash).
+    let mut bad_pair = valid.clone();
+    bad_pair["venue"]["native_id"] = Value::from("BTCUSD");
+    assert!(
+        runtime_error_paths(&bad_pair)
+            .iter()
+            .any(|(path, _)| path == "venue.native_id")
+    );
+}
+
+#[test]
+fn okx_spot_and_perp_venue_validation() {
+    let build = |venue: Value, instrument: &str| {
+        serde_json::json!({
+            "strategy_id": "Strategy:okx_test",
+            "venue": venue,
+            "strategy": {
+                "actors": [{
+                    "id": "Quoter:q",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:fair",
+                    "instrument": instrument,
+                    "quantity": 0.001,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "modify"
+                }],
+                "signals": [{"id": "Midpoint:fair", "type": "Midpoint", "instrument": instrument}],
+                "feeds": [{"instrument": instrument}],
+                "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+            }
+        })
+    };
+
+    // Valid OKX perp config.
+    let perp = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDTP",
+            "native_id": "BTC-USDT-SWAP",
+            "tick_size": 0.1,
+            "leverage": 5,
+            "network": "testnet"
+        }),
+        "OKX.BTCUSDTP",
+    );
+    let parsed = RuntimeConfig::from_json(&perp.to_string()).unwrap();
+    let okx = parsed.venues[0].as_okx().unwrap();
+    assert!(okx.is_perp());
+    assert!(!parsed.venues[0].signs_with_key());
+    assert_eq!(okx.api_key_env(), "OKX_API_KEY");
+    assert_eq!(okx.api_secret_env(), "OKX_API_SECRET");
+    assert_eq!(okx.api_passphrase_env(), "OKX_API_PASSPHRASE");
+
+    // Valid OKX spot config.
+    let spot = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDT",
+            "native_id": "BTC-USDT",
+            "tick_size": 0.1,
+            "target_base_quantity": 0.05
+        }),
+        "OKX.BTCUSDT",
+    );
+    let parsed_spot = RuntimeConfig::from_json(&spot.to_string()).unwrap();
+    assert!(!parsed_spot.venues[0].as_okx().unwrap().is_perp());
+    assert_eq!(parsed_spot.venues[0].target_base_quantity(), Some(0.05));
+
+    // Perp missing leverage is refused; spot with leverage is refused; kind mismatch is refused.
+    let bad_perp = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDTP",
+            "native_id": "BTC-USDT-SWAP",
+            "tick_size": 0.1,
+            "target_base_quantity": 0.1
+        }),
+        "OKX.BTCUSDTP",
+    );
+    let errs = runtime_error_paths(&bad_perp);
+    assert!(errs.iter().any(|(p, _)| p == "venue.leverage"), "{errs:?}");
+    assert!(
+        errs.iter().any(|(p, _)| p == "venue.target_base_quantity"),
+        "{errs:?}"
+    );
+
+    let bad_spot = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDT",
+            "native_id": "BTC-USDT-SWAP",
+            "tick_size": 0.1,
+            "leverage": 5
+        }),
+        "OKX.BTCUSDT",
+    );
+    let errs2 = runtime_error_paths(&bad_spot);
+    assert!(errs2.iter().any(|(p, _)| p == "venue.native_id"), "{errs2:?}");
+
+    // Fee overrides are refused because OKX fills report fees.
+    let with_fees = build(
+        serde_json::json!({
+            "type": "Okx",
+            "instrument": "OKX.BTCUSDT",
+            "native_id": "BTC-USDT",
+            "tick_size": 0.1,
+            "maker_fee_bps": 1.0
+        }),
+        "OKX.BTCUSDT",
+    );
+    let err = RuntimeConfig::from_json(&with_fees.to_string()).unwrap_err();
+    assert!(err.to_string().contains("fills report their own fee"), "{err}");
+
+    // Two OKX venues in one runtime cannot share the same api_key_env.
+    let shared_okx = serde_json::json!({
+        "strategy_id": "Strategy:okx_multi",
+        "venues": [
+            {
+                "type": "Okx",
+                "instrument": "OKX.BTCUSDTP",
+                "native_id": "BTC-USDT-SWAP",
+                "tick_size": 0.1,
+                "leverage": 5
+            },
+            {
+                "type": "Okx",
+                "instrument": "OKX.ETHUSDTP",
+                "native_id": "ETH-USDT-SWAP",
+                "tick_size": 0.01,
+                "leverage": 5
+            }
+        ],
+        "strategy": {
+            "actors": [
+                {
+                    "id": "Quoter:btc",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:btc",
+                    "instrument": "OKX.BTCUSDTP",
+                    "quantity": 0.001,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "modify"
+                },
+                {
+                    "id": "Quoter:eth",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:eth",
+                    "instrument": "OKX.ETHUSDTP",
+                    "quantity": 0.01,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "modify"
+                }
+            ],
+            "signals": [
+                {"id": "Midpoint:btc", "type": "Midpoint", "instrument": "OKX.BTCUSDTP"},
+                {"id": "Midpoint:eth", "type": "Midpoint", "instrument": "OKX.ETHUSDTP"}
+            ],
+            "feeds": [{"instrument": "OKX.BTCUSDTP"}, {"instrument": "OKX.ETHUSDTP"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let errs3 = runtime_error_paths(&shared_okx);
+    assert!(
+        errs3.iter().any(|(p, m)| p == "venues[1].api_key_env" && m.contains("OKX_API_KEY")),
+        "{errs3:?}"
+    );
+}
+
+#[test]
+fn bybit_spot_and_linear_configs_validate_category_specific_fields() {
+    let linear = serde_json::json!({
+        "strategy_id": "Strategy:bybit_perp",
+        "venue": {
+            "type": "Bybit",
+            "instrument": "BYBIT.BTCUSDTP",
+            "tick_size": 0.1,
+            "category": "linear",
+            "symbol": "BTCUSDT",
+            "leverage": 5,
+            "network": "testnet",
+            "api_key_env": "MY_BYBIT_KEY",
+            "api_secret_env": "MY_BYBIT_SECRET",
+            "shutdown_grace_secs": 15
+        },
+        "strategy": {
+            "actors": [{
+                "id": "Quoter:q",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "BYBIT.BTCUSDTP",
+                "quantity": 0.001,
+                "iterations_widen": 2,
+                "iterations_max": 4,
+                "baseline_edge_bps": 4,
+                "prop_skew_entry": 0.3,
+                "prop_skew_exit": 0.15,
+                "prop_maintain": 0.4,
+                "price_change_mode": "cancel_and_submit"
+            }],
+            "signals": [{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "BYBIT.BTCUSDTP"}],
+            "feeds": [{"instrument": "BYBIT.BTCUSDTP"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let parsed = RuntimeConfig::from_json(&linear.to_string()).unwrap();
+    let bybit = parsed.venues[0].as_bybit().unwrap();
+    assert_eq!(bybit.api_key_env(), "MY_BYBIT_KEY");
+    assert_eq!(bybit.api_secret_env(), "MY_BYBIT_SECRET");
+    assert!(!parsed.venues[0].signs_with_key());
+
+    // Spot config with target_base_quantity and no leverage.
+    let mut spot = linear.clone();
+    spot["venue"] = serde_json::json!({
+        "type": "Bybit",
+        "instrument": "BYBIT.BTCUSDT",
+        "tick_size": 0.1,
+        "category": "spot",
+        "symbol": "BTCUSDT",
+        "target_base_quantity": 0.5
+    });
+    spot["strategy"]["actors"][0]["instrument"] = Value::from("BYBIT.BTCUSDT");
+    spot["strategy"]["signals"][0]["instrument"] = Value::from("BYBIT.BTCUSDT");
+    spot["strategy"]["feeds"][0]["instrument"] = Value::from("BYBIT.BTCUSDT");
+    let parsed_spot = RuntimeConfig::from_json(&spot.to_string()).unwrap();
+    assert_eq!(parsed_spot.venues[0].target_base_quantity(), Some(0.5));
+    assert_eq!(
+        parsed_spot.venues[0].as_bybit().unwrap().api_key_env(),
+        "BYBIT_API_KEY"
+    );
+
+    // Spot with leverage is rejected; linear without leverage or with target_base_quantity is rejected.
+    let mut spot_with_lev = spot.clone();
+    spot_with_lev["venue"]["leverage"] = Value::from(3);
+    assert!(
+        runtime_error_paths(&spot_with_lev)
+            .iter()
+            .any(|(path, _)| path == "venue.leverage")
+    );
+
+    let mut linear_with_target = linear.clone();
+    linear_with_target["venue"]["target_base_quantity"] = Value::from(0.5);
+    assert!(
+        runtime_error_paths(&linear_with_target)
+            .iter()
+            .any(|(path, _)| path == "venue.target_base_quantity")
+    );
+
+    // Mismatched instrument/category is rejected.
+    let mut mismatch = linear.clone();
+    mismatch["venue"]["category"] = Value::from("spot");
+    assert!(
+        runtime_error_paths(&mismatch)
+            .iter()
+            .any(|(path, _)| path == "venue.instrument")
+    );
+
+    // Native modify mode is rejected on Bybit.
+    let mut modify = linear.clone();
+    modify["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    assert!(
+        runtime_error_paths(&modify)
+            .iter()
+            .any(|(path, _)| path == "actors[0].price_change_mode")
+    );
+
+    // Fee config is rejected on Bybit (fills report fees).
+    let mut with_fees = linear.clone();
+    with_fees["venue"]["maker_fee_bps"] = Value::from(2.0);
+    assert!(RuntimeConfig::from_json(&with_fees.to_string()).is_err());
+
+    // Whitespace in symbol and leverage < 1.0 are rejected.
+    let mut bad_sym = linear.clone();
+    bad_sym["venue"]["symbol"] = Value::from(" BTCUSDT ");
+    assert!(
+        runtime_error_paths(&bad_sym)
+            .iter()
+            .any(|(path, _)| path == "venue.symbol")
+    );
+    let mut low_lev = linear;
+    low_lev["venue"]["leverage"] = Value::from(0.5);
+    assert!(
+        runtime_error_paths(&low_lev)
+            .iter()
+            .any(|(path, _)| path == "venue.leverage")
+    );
+}
+
+#[test]
+fn two_bybit_venues_cannot_share_api_key_env() {
+    let mut config = serde_json::json!({
+        "strategy_id": "Strategy:bybit_multi",
+        "venues": [
+            {
+                "type": "Bybit",
+                "instrument": "BYBIT.BTCUSDTP",
+                "tick_size": 0.1,
+                "category": "linear",
+                "symbol": "BTCUSDT",
+                "leverage": 5
+            },
+            {
+                "type": "Bybit",
+                "instrument": "BYBIT.ETHUSDTP",
+                "tick_size": 0.01,
+                "category": "linear",
+                "symbol": "ETHUSDT",
+                "leverage": 5
+            }
+        ],
+        "strategy": {
+            "actors": [
+                {
+                    "id": "Quoter:btc",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:btc",
+                    "instrument": "BYBIT.BTCUSDTP",
+                    "quantity": 0.001,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "cancel_and_submit"
+                },
+                {
+                    "id": "Quoter:eth",
+                    "type": "Quoter",
+                    "valuation": "Midpoint:eth",
+                    "instrument": "BYBIT.ETHUSDTP",
+                    "quantity": 0.01,
+                    "iterations_widen": 2,
+                    "iterations_max": 4,
+                    "baseline_edge_bps": 4,
+                    "prop_skew_entry": 0.3,
+                    "prop_skew_exit": 0.15,
+                    "prop_maintain": 0.4,
+                    "price_change_mode": "cancel_and_submit"
+                }
+            ],
+            "signals": [
+                {"id": "Midpoint:btc", "type": "Midpoint", "instrument": "BYBIT.BTCUSDTP"},
+                {"id": "Midpoint:eth", "type": "Midpoint", "instrument": "BYBIT.ETHUSDTP"}
+            ],
+            "feeds": [
+                {"instrument": "BYBIT.BTCUSDTP"},
+                {"instrument": "BYBIT.ETHUSDTP"}
+            ],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    assert!(
+        runtime_error_paths(&config)
+            .iter()
+            .any(|(path, msg)| path == "venues[1].api_key_env" && msg.contains("BYBIT_API_KEY")),
+        "expected duplicate api_key_env error, got {:?}",
+        runtime_error_paths(&config)
+    );
+
+    // Distinct api_key_env names succeed.
+    config["venues"][1]["api_key_env"] = Value::from("BYBIT_ETH_KEY");
+    config["venues"][1]["api_secret_env"] = Value::from("BYBIT_ETH_SECRET");
+    RuntimeConfig::from_json(&config.to_string()).unwrap();
+}
+
+#[test]
+fn validates_coinbase_spot_venue_config() {
+    let valid = serde_json::json!({
+        "strategy_id": "Strategy:coinbase_mon",
+        "venue": {
+            "type": "Coinbase",
+            "instrument": "COINBASE.MONUSD",
+            "tick_size": 0.000001,
+            "product_id": "MON-USD",
+            "target_base_quantity": 1000,
+            "max_order_quantity": 5000,
+            "max_order_quote_notional": 100
+        },
+        "strategy": {
+            "actors": [{
+                "id": "Quoter:q",
+                "type": "Quoter",
+                "valuation": "Midpoint:fair",
+                "instrument": "COINBASE.MONUSD",
+                "quantity": 100,
+                "iterations_widen": 2,
+                "iterations_max": 4,
+                "baseline_edge_bps": 4,
+                "prop_skew_entry": 0.3,
+                "prop_skew_exit": 0.15,
+                "prop_maintain": 0.4,
+                "price_change_mode": "cancel_then_submit",
+                "post_only": true
+            }],
+            "signals": [{"id": "Midpoint:fair", "type": "Midpoint", "instrument": "COINBASE.MONUSD"}],
+            "feeds": [{"instrument": "COINBASE.MONUSD"}],
+            "pnl_monitor_params": {"drawdown_reduce": 2, "drawdown_shutdown": 5}
+        }
+    });
+    let parsed = RuntimeConfig::from_json(&valid.to_string()).unwrap();
+    assert_eq!(parsed.venues[0].venue_type(), "Coinbase");
+    assert_eq!(parsed.venues[0].key_use(), KeyUse::Unshared);
+    assert_eq!(parsed.venues[0].target_base_quantity(), Some(1000.0));
+    assert_eq!(
+        parsed.venues[0].as_coinbase().unwrap().api_key_name_env(),
+        "COINBASE_API_KEY_NAME"
+    );
+
+    // Modify mode is refused on Coinbase.
+    let mut with_modify = valid.clone();
+    with_modify["strategy"]["actors"][0]["price_change_mode"] = Value::from("modify");
+    assert!(
+        runtime_error_paths(&with_modify)
+            .iter()
+            .any(|(path, _)| path.contains("price_change_mode"))
+    );
+
+    // Fee overrides are refused because Coinbase reports fees on fills.
+    let mut with_fee = valid.clone();
+    with_fee["venue"]["maker_fee_bps"] = serde_json::json!(10);
+    let err = RuntimeConfig::from_json(&with_fee.to_string())
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("fills report their own fee"), "{err}");
+
+    // Perp product_id is refused.
+    let mut perp = valid.clone();
+    perp["venue"]["product_id"] = Value::from("BTC-PERP");
+    assert!(
+        runtime_error_paths(&perp)
+            .iter()
+            .any(|(path, _)| path == "venue.product_id")
     );
 }

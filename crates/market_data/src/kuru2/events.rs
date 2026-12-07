@@ -1,8 +1,8 @@
 //! One chain log as the records the book applies, in record order.
 use crate::evm_abi::parse_hex_bytes;
 use crate::evm_rpc::{RpcLog, hex_seconds_to_ns, parse_hex_u64};
-use algo_mm_venues::evm::hex::hex_data;
-use algo_mm_venues::kuru2::packed::{
+use monte_venues::evm::hex::hex_data;
+use monte_venues::kuru2::packed::{
     BOOK_UPDATES_PACKED_TOPIC0, BookRecord, PASSIVE_BAND_UPDATED_TOPIC0, PassiveBand,
     TRADES_PACKED_TOPIC0, TradeRecord, decode_book_updates, decode_passive_band, decode_trades,
 };
@@ -86,7 +86,7 @@ pub(crate) fn decode_log(log: &RpcLog, block_timestamp_ns: i64) -> Result<Vec<De
         .map(|topic| topic.to_ascii_lowercase())
         .ok_or_else(|| anyhow!("KURU2 log is missing topic0"))?;
     let data =
-        algo_mm_venues::evm::hex::decode_hex_data(&log.data).context("invalid KURU2 log data")?;
+        monte_venues::evm::hex::decode_hex_data(&log.data).context("invalid KURU2 log data")?;
     let mut ctx = LogContext {
         timestamp_ns: match log.block_timestamp.as_deref() {
             Some(seconds) => hex_seconds_to_ns(seconds)?,

@@ -138,7 +138,7 @@ if [[ "$NOTEBOOK_MODE" == "daemon" ]]; then
   exit 0
 fi
 
-IPYTHON_DIR="$(mktemp -d "${TMPDIR:-/tmp}/algo-trading-ipython.XXXXXX")"
+IPYTHON_DIR="$(mktemp -d "${TMPDIR:-/tmp}/monte-ipython.XXXXXX")"
 cleanup() {
   rm -rf "$IPYTHON_DIR"
 }

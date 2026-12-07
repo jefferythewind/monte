@@ -1,7 +1,7 @@
 //! Where an on-chain send's time goes between the strategy enqueueing an order
 //! (`action_enqueue_ts`) and its send starting (`send_start_ts`), step by
 //! step. Ignored; run in release with
-//! `cargo test --release -p algo-mm-venues send_latency -- --ignored --nocapture`.
+//! `cargo test --release -p monte-venues send_latency -- --ignored --nocapture`.
 //!
 //! Each iteration sleeps first, so threads are idle when work arrives, as they
 //! are between a live strategy's actions.

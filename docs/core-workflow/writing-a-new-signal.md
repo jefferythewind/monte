@@ -1,5 +1,21 @@
 # Writing A New Signal
 
+This guide walks through implementing a custom Rust Signal, exposing it to
+Python, registering it for validation/deserialization, and pinning its behavior
+with a signal sampling test.
+
+### Files you'll touch
+
+| Step | Where |
+| --- | --- |
+| 1. Implement the `Signal` trait | `crates/signals/src/` |
+| 2. Register in `SignalRegistry` & `ValidationRegistry` | `crates/signals/src/registry.rs` |
+| 3. Add the Python wrapper (deterministic ID) | `src/monte/signals/` |
+| 4. Document parameters & behavior | `docs/signals/<name>.md` and [Signal Library](../signals/README.md) |
+| 5. Add Rust unit tests + 200-row signal sampling test | `crates/signals/`, `tests/test_*signal_sampling*.py` |
+
+Key rules:
+
 - **Both composition and custom Rust Signals are first-class.** Composing
   library Signals is usually simpler when existing building blocks express the
   idea; write a stateless or stateful Rust Signal whenever custom logic, state,
@@ -17,9 +33,10 @@
 - **Compute from elapsed time, never per callback,** or signal sampling and
   the strategy diverge.
 - **Done means:** registered in `SignalRegistry` and `ValidationRegistry`, a
-  Python wrapper with deterministic IDs, documented in
-  [Signal Types](../reference/signal-types.md), Rust unit tests, and a signal
-  sampling test of at least 200 rows with market context columns.
+  Python wrapper with deterministic IDs, a dedicated page in
+  `docs/signals/<name>.md` linked from [Signal Library](../signals/README.md),
+  Rust unit tests, and a signal sampling test of at least 200 rows with market
+  context columns.
 
 Read [Signals](../concepts/signals.md) first. Callback rules:
 [Signal Callbacks](../concepts/signal-callbacks.md). Samplers and specs:
@@ -48,7 +65,7 @@ archive is needed. Tests replay checked-in data under
   library.
 
 ```sh
-cargo test -p algo-mm-signals          # Rust unit tests while iterating
+cargo test -p monte-signals          # Rust unit tests while iterating
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
 ```
 
@@ -60,7 +77,7 @@ The Signal infrastructure supports both composing existing building blocks and
 writing new Signals in Rust. As a rule of thumb:
 
 1. Compose existing Signals (`Expression`, `LinearCombination`, `Hold`,
-   `Accumulator`, and the rest of the [Signal Library](signal-library.md)) when
+   `Accumulator`, and the rest of the [Signal Library](../signals/README.md)) when
    the formula fits naturally.
 2. Write a small stateless Rust Signal when an operation is reusable or clearer
    as a named component.
@@ -140,9 +157,9 @@ For a parameter holding a list of Signal IDs, as in `LinearCombination`, use
 
 ## Python Wrapper
 
-Add a `Signal` subclass in the domain module under `src/algo_trading/signals/`
+Add a `Signal` subclass in the domain module under `src/monte/signals/`
 (`book.py`, `trade.py`, `market_update.py`, or `component.py` for building
-blocks), and export it from `src/algo_trading/signals/__init__.py`:
+blocks), and export it from `src/monte/signals/__init__.py`:
 
 ```python
 @dataclass(frozen=True)
@@ -164,7 +181,7 @@ class MySignal(Signal):
   `feeds` from that key; under any other name, override
   `required_instruments`, or the feed is silently left out of replay.
 - The ID is `{name}:{first 16 hex of sha256(sorted params JSON)}`; see
-  [Signal Types](../reference/signal-types.md).
+  [Signal Library](../signals/README.md).
 
 ## Practical Patterns
 
@@ -314,8 +331,9 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
 5. Return precise `SignalUpdate` flags whenever value or validity changes.
 6. Add a [Python wrapper](#python-wrapper) that emits deterministic config
    and IDs.
-7. Document its parameters and behavior in
-   [Signal Types](../reference/signal-types.md).
+7. Add a dedicated page at `docs/signals/<name>.md` documenting its parameters,
+   behavior, validity rules, and Python usage (plus any `FitSignal` wrapper),
+   and add a row to [Signal Library](../signals/README.md).
 8. Add tests (below).
 
 ## Testing
@@ -325,8 +343,7 @@ fn on_before_end_of_packet(&mut self, ctx: &SignalContext) -> SignalUpdate {
   cleanup, for whichever phases the Signal uses. Put them in a
   `#[cfg(test)] mod tests` at the bottom of your file, built with
   `crate::test_support::{signal_config, apply_book}` as in `ema.rs`.
-- A signal sampling test, `tests/test_<name>_signal_sampling.py`, per
-  [AGENTS.md](../../AGENTS.md) "New Signals". Start from
+- A signal sampling test, `tests/test_<name>_signal_sampling.py`. Start from
   `tests/test_now_signal_sampling.py`:
   - run with `env={"MARKET_DATA_ROOT": FIXTURES / "market_data"}` over a
     window already checked in there.

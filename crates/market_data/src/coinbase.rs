@@ -12,8 +12,8 @@ use crate::recorder_common::{
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::Side;
-use algo_mm_venues::coinbase::{self, MarketDefinition};
+use monte_core::Side;
+use monte_venues::coinbase::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use chrono::DateTime;
@@ -518,7 +518,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: a Coinbase product ID,
 /// `MON-USD`. The instrument ID comes from the naming rule in
-/// `algo_mm_venues::coinbase`, never from the host.
+/// `monte_venues::coinbase`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedProduct {

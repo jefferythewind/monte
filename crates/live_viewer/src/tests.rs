@@ -9,10 +9,10 @@ use crate::strategy_history::{HISTORY_CAPACITY, HISTORY_SAMPLE_INTERVAL_NS};
 use crate::strategy_log::StrategyLogBatch;
 use crate::trades::{LadderTrade, RecentTrades, TRADE_FADE};
 use crate::ui::{INDEX_HTML, index_html_from_source};
-use algo_mm_core::{InstrumentId, Side};
-use algo_mm_engine::MarketDataEngine;
-use algo_mm_market_data::live_consume::parse_market_data_envelope;
-use algo_mm_signals::{SignalGraph, SignalRegistry};
+use monte_core::{InstrumentId, Side};
+use monte_engine::MarketDataEngine;
+use monte_market_data::live_consume::parse_market_data_envelope;
+use monte_signals::{SignalGraph, SignalRegistry};
 use serde_json::json;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -160,6 +160,7 @@ fn cors_headers_require_an_allowed_origin() {
         allowed_origins: Vec::new(),
         ui_from_source: false,
         read_only: false,
+        default_query: None,
         show_help: false,
     };
 
@@ -545,9 +546,12 @@ fn http_exchange(config: ViewerConfig, request: &str) -> String {
     let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (server, _) = listener.accept().unwrap();
     client.write_all(request.as_bytes()).unwrap();
-    handle_http_client(server, SharedState::new(config.clone()), config).unwrap();
+    let handler = std::thread::spawn(move || {
+        handle_http_client(server, SharedState::new(config.clone()), config).unwrap();
+    });
     let mut response = String::new();
     client.read_to_string(&mut response).unwrap();
+    handler.join().unwrap();
     response
 }
 
@@ -562,6 +566,7 @@ fn test_config() -> ViewerConfig {
         allowed_origins: Vec::new(),
         ui_from_source: false,
         read_only: false,
+        default_query: None,
         show_help: false,
     }
 }
@@ -710,7 +715,7 @@ fn send_msg(socket: &mut std::net::TcpStream, subject: &str, payload: serde_json
 /// never subscribes to the stream itself.
 #[test]
 fn discovery_stays_subscribed_to_the_publishers_instrument_lists() {
-    use algo_mm_market_data::instrument_list::instrument_list_subjects;
+    use monte_market_data::instrument_list::instrument_list_subjects;
     use std::io::BufRead;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut config = test_config();
@@ -1125,7 +1130,7 @@ fn negotiates_the_event_stream_encoding() {
 
 #[test]
 fn nats_idle_timeout_preserves_partial_protocol_lines() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1162,7 +1167,7 @@ fn nats_idle_timeout_preserves_partial_protocol_lines() {
 
 #[test]
 fn nats_reports_pending_data_without_blocking() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::{Duration, Instant};
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1218,7 +1223,7 @@ fn nats_reports_pending_data_without_blocking() {
 
 #[test]
 fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1254,7 +1259,7 @@ fn nats_idle_timeout_waits_for_a_payload_split_across_reads() {
 
 #[test]
 fn a_payload_that_never_lands_fails_at_the_payload_read_timeout() {
-    use algo_mm_market_data::live_consume::NatsClient;
+    use monte_market_data::live_consume::NatsClient;
     use std::io::{BufRead, BufReader};
     use std::time::Duration;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1557,4 +1562,53 @@ fn a_trade_on_the_other_side_replaces_a_prices_total_at_once() {
         levels(&trades, 1_200),
         [("buy", 1.0, 4.0, 1), ("buy", 2.0, 1.0, 1)]
     );
+}
+
+#[test]
+fn parses_default_query_flag_and_rejects_header_injection() {
+    let config = ViewerConfig::from_env_and_args([
+        "--default-query".to_owned(),
+        "?view=both&markets=KURU2.MONUSDC".to_owned(),
+    ])
+    .unwrap();
+    assert_eq!(
+        config.default_query.as_deref(),
+        Some("view=both&markets=KURU2.MONUSDC")
+    );
+
+    let blank = ViewerConfig::from_env_and_args(["--default-query".to_owned(), " ? ".to_owned()])
+        .unwrap();
+    assert_eq!(blank.default_query, None);
+
+    let err = ViewerConfig::from_env_and_args([
+        "--default-query".to_owned(),
+        "markets=A\r\nX-Injected: 1".to_owned(),
+    ])
+    .unwrap_err();
+    assert!(err.to_string().contains("CR or LF"), "{err:#}");
+}
+
+#[test]
+fn bare_root_redirects_to_default_query_when_configured() {
+    let mut config = test_config();
+    config.default_query =
+        Some("strategies=collapsed&view=both&markets=KURU2.MONUSDC".to_owned());
+
+    let bare = http_exchange(config.clone(), "GET / HTTP/1.1\r\nHost: 127.0.0.1:8787\r\n\r\n");
+    assert!(bare.starts_with("HTTP/1.1 302 Found\r\n"), "{bare}");
+    assert!(
+        bare.contains("Location: /?strategies=collapsed&view=both&markets=KURU2.MONUSDC\r\n"),
+        "{bare}"
+    );
+
+    // Requests that already carry query parameters serve the page directly.
+    let with_query = http_exchange(
+        config,
+        "GET /?levels=8 HTTP/1.1\r\nHost: 127.0.0.1:8787\r\n\r\n",
+    );
+    assert!(
+        with_query.starts_with("HTTP/1.1 200 OK\r\n"),
+        "{with_query}"
+    );
+    assert!(with_query.contains("LiveViewer"), "{with_query}");
 }

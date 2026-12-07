@@ -178,7 +178,7 @@ which would count each fill twice.
   shares with Perpl are in `crates/venues/src/evm/live.rs`.
 - **Gas limits** (`crates/venues/src/crystal/abi.rs`): limit and replace
   350,000, cancel 250,000, IOC 600,000.
-- **Capabilities** (`algo_mm_core::venue_capabilities`): client order IDs
+- **Capabilities** (`monte_core::venue_capabilities`): client order IDs
   (the cloid, assigned before sending, which `replaceOrder` keeps),
   post-only required, no cancel-all (`batchOrders` takes a cancel action per
   order).

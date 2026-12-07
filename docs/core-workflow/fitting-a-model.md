@@ -1,5 +1,14 @@
 # Fitting A Model
 
+Model fitting turns a sampled feature/target table (`samples.csv`) into a
+runtime **valuation Signal** — a fair-value formula that predicts future price
+moves from current order-book Signals and runs identically in simulation and
+live trading. For runnable end-to-end examples, see
+`examples/local_quickstart.py` (stdlib-only) and `examples/build_strategy.ipynb`
+(notebook workflow).
+
+Key rules:
+
 - **Fit on values from the same Signal graph that will run live.** The final
   valuation must be ordinary Signals, such as `LinearCombination`,
   `Expression`, `Cond`, and book and trade source Signals; research code only
@@ -18,7 +27,7 @@
   simple baselines such as the current midpoint.
 
 Producing the sample table: [Signal Sampling](signal-sampling.md). Choosing
-Signals: [Signal Library](signal-library.md). Using the valuation:
+Signals: [Signal Library](../signals/README.md). Using the valuation:
 [Build A Strategy](build-a-strategy.md).
 
 ## Contents
@@ -39,8 +48,8 @@ Signals: [Signal Library](signal-library.md). Using the valuation:
 ## Workflow
 
 1. Choose the traded instrument and any reference instruments.
-2. Build candidate signals with `algo_trading.fit_signals` or
-   `algo_trading.signals`.
+2. Build candidate signals with `monte.fit_signals` or
+   `monte.signals`.
 3. Build a feature matrix with signal sampling.
 4. Build future-price targets from lookahead columns.
 5. Fit and validate the model.
@@ -66,7 +75,7 @@ that as signal validity rather than cleaning it away in pandas.
 
 ## Build Candidate Signals
 
-Use `algo_trading.fit_signals` when a standard recipe exists. A `FitSignal`
+Use `monte.fit_signals` when a standard recipe exists. A `FitSignal`
 wraps a concrete signal graph plus fitting metadata, most importantly whether
 the feature is price-centered; price-centered features can be converted to
 deltas against the fit instrument midpoint before regression.
@@ -86,8 +95,8 @@ deltas against the fit instrument midpoint before regression.
 | `TradeFlowImbalanceFitSignal` | Quantity-weighted net trade side over recent volume, in `[-1, 1]`. Zero-centered. |
 
 When no recipe fits, compose lower-level signals directly: see
-[Use the Signal Library](signal-library.md) and
-[Signal Types](../reference/signal-types.md).
+[Signal Library](../signals/README.md) (and [Fit Signals](../signals/fit-signals.md)
+for the full list of recipes).
 
 ## Build A Matrix
 
@@ -109,12 +118,12 @@ changes, a useful clock cadence, or end-of-packet signal moves.
 lookaheads:
 
 ```python
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     ClockSampler,
     SignalSamplingSpec,
     TimeLookahead,
 )
-from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal
+from monte.fit_signals import SpreadFilteredMidpointFitSignal
 
 fit_instrument = "KURU2.MONUSDC"
 baseline = SpreadFilteredMidpointFitSignal(fit_instrument).get_signal()
@@ -191,13 +200,13 @@ fair value.
 ## Convert Back To Signals
 
 - For linear fits, the valuation is usually a `LinearCombination` over the
-  feature signals; `algo_trading.fitting.fitted_delta_signal` turns fitted
+  feature signals; `monte.fitting.fitted_delta_signal` turns fitted
   price-change weights into a flattened delta signal that scripts add to a
   baseline price signal.
 - For nonlinear, tree-based, or regime-switching models, express the logic with
   `Expression` and `Cond`, or write a custom Rust Signal if the model needs
   custom state or logic.
-- Save with `algo_trading.fitting.save_signal`, with metadata recording:
+- Save with `monte.fitting.save_signal`, with metadata recording:
   - fit window.
   - feature sample table path or job id.
   - selected target horizon.
@@ -250,6 +259,6 @@ Before treating a fit as usable:
 
 - [Quant Workflow](../quant-workflow.md)
 - [SignalSampling](signal-sampling.md)
-- [Use the Signal Library](signal-library.md)
+- [Signal Library](../signals/README.md) and [Fit Signals](../signals/fit-signals.md)
 - [Build A Strategy](build-a-strategy.md)
 - [Config Schema](../reference/config-schema.md)

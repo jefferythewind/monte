@@ -7,9 +7,9 @@
 
 use super::{CrossedRealLiquidity, LevelKey};
 use crate::util::QTY_EPSILON;
-use algo_mm_core::{Side, Timestamp};
-use algo_mm_engine::{BookSnapshot, SourceExchange};
-use algo_mm_feed::{BookUpdate, CrossingEvidence, FeedBookLevel, evidence_crosses_itself};
+use monte_core::{Side, Timestamp};
+use monte_engine::{BookSnapshot, SourceExchange};
+use monte_feed::{BookUpdate, CrossingEvidence, FeedBookLevel, evidence_crosses_itself};
 use std::{collections::BTreeMap, ops::Bound};
 
 /// How the simulator places an order of ours in a level's queue.
@@ -27,7 +27,7 @@ impl QueueModel {
     /// level venue is enabled here once it is known how its trades are
     /// ordered against the book messages that show them; see
     /// `docs/concepts/simulator-fill-model/level-venue-measurements.md`.
-    pub(super) fn for_instrument(instrument: &algo_mm_core::InstrumentId) -> Option<Self> {
+    pub(super) fn for_instrument(instrument: &monte_core::InstrumentId) -> Option<Self> {
         let levels = |images, book_lead_ns| {
             Some(Self::Levels(LevelFeed {
                 images,
@@ -46,6 +46,7 @@ impl QueueModel {
             SourceExchange::HelloTrade | SourceExchange::Binance => levels(true, 0),
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
+            SourceExchange::Gate => levels(false, GATE_BOOK_LEAD_NS),
             SourceExchange::Bybit | SourceExchange::Kraken | SourceExchange::Okx => {
                 levels(false, 0)
             }
@@ -55,8 +56,13 @@ impl QueueModel {
                 crossing_spares_canceling: true,
             })),
             // A pool fills an order against its curve, not behind a queue,
-            // and it is recorded for its prices only.
-            SourceExchange::Univ3 | SourceExchange::Univ4 | SourceExchange::Other(_) => None,
+            // and it is recorded for its prices only. Upbit is market-data-only
+            // until its level-queue measurements are established.
+            SourceExchange::Univ3
+            | SourceExchange::Univ4
+            | SourceExchange::Upbit
+            | SourceExchange::DatabentoMbo
+            | SourceExchange::Other(_) => None,
         }
     }
 }
@@ -67,6 +73,12 @@ const HYPERLIQUID_BOOK_LEAD_NS: Timestamp = 5 * NS_PER_MS;
 /// Coinbase's book shows most trades before the trade arrives: by 14 ms at the
 /// median, and under 90 ms for 99 in 100.
 const COINBASE_BOOK_LEAD_NS: Timestamp = 100 * NS_PER_MS;
+/// Gate's OBU stream stays at ~47 ms delay while its trade stream lags in
+/// bursts, so 28-49% of trades arrive after the OBU update that showed them
+/// (p95 book lead 120-162 ms across spot and USDT perpetuals). Capped at 200 ms
+/// rather than the 380-645 ms perp trade-lag tail so a 20 ms book does not
+/// misclassify genuine cancels as shown trades.
+const GATE_BOOK_LEAD_NS: Timestamp = 200 * NS_PER_MS;
 /// How long a trade on a venue that sends level changes stands in for the
 /// change that will show it. Changes follow their trades within 150 ms on
 /// Bybit, OKX and Lighter, 4 ms on Kraken, and 600 ms on Coinbase. One that never comes was

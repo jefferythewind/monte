@@ -7,7 +7,7 @@ operator workflow.
 ## Layout
 
 - `market_data/` - catalog, segment index, backfill, sync, and market stats
-  commands. Most entry points delegate to `src/algo_trading`.
+  commands. Most entry points delegate to `src/monte`.
 - `signal_sampling/` - replay, signal sampling research, and Signal Viewer
   helpers.
 - `deployment/` - host and service deployment helpers.

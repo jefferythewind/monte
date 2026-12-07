@@ -4,19 +4,19 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import unittest
 
-from algo_trading.fitting import (
+from monte.fitting import (
     RegressionFeatureSpec,
     build_regression_features,
     build_target_columns,
     fitted_delta_signal,
     signal_sampling_timestamp,
 )
-from algo_trading.fit_signals import (
+from monte.fit_signals import (
     MidpointFitSignal,
     PriceForNotionalFitSignal,
     SpreadFilteredMidpointFitSignal,
 )
-from algo_trading.signals import (
+from monte.signals import (
     BookField,
     Cond,
     Constant,

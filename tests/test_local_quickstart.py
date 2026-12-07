@@ -7,7 +7,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.fitting import load_signal
+from monte.fitting import load_signal
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 QUICKSTART_PATH = REPO_ROOT / "examples" / "local_quickstart.py"
@@ -27,7 +27,7 @@ class LocalQuickstartTests(unittest.TestCase):
             self.skipTest("cargo is required to run the Rust sampling and simulation binaries")
 
         quickstart = _load_quickstart_module()
-        with TemporaryDirectory(prefix="algo-mm-local-quickstart-test-") as tmp:
+        with TemporaryDirectory(prefix="monte-local-quickstart-test-") as tmp:
             out_dir = Path(tmp)
             result = quickstart.run_quickstart(out_dir)
 

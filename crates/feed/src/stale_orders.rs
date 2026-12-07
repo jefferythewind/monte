@@ -5,7 +5,7 @@
 //! simulator each keep a book of their own, and remove the same orders by the
 //! same rule through `OrderKeyedBook`, so no book keeps an order the feed
 //! dropped.
-use algo_mm_core::Side;
+use monte_core::Side;
 
 use crate::CrossingEvidence;
 

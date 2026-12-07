@@ -26,8 +26,8 @@
 //!   and become valid with the first counted sample.
 //! - Never resets; aggregate a new window with a new run.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 use serde_json::Value;
 
 use crate::{
@@ -288,8 +288,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_signal_number_close, signal_config},
     };
-    use algo_mm_core::{Side, SignalId};
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_core::{Side, SignalId};
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     const PRICE: &str = "TradePacketAccumulatorImpulse:price";
@@ -302,7 +302,7 @@ mod tests {
         input: &str,
         mode: &str,
         extra: Vec<(&str, Value)>,
-    ) -> algo_mm_config::SignalConfig {
+    ) -> monte_config::SignalConfig {
         let mut params = vec![
             ("input_signal", Value::String(input.to_owned())),
             ("mode", Value::String(mode.to_owned())),
@@ -311,7 +311,7 @@ mod tests {
         signal_config(id, "Aggregate", params)
     }
 
-    fn graph(aggregates: Vec<algo_mm_config::SignalConfig>) -> SignalGraph {
+    fn graph(aggregates: Vec<monte_config::SignalConfig>) -> SignalGraph {
         let mut configs = vec![
             signal_config(
                 PRICE,

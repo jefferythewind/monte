@@ -15,8 +15,8 @@
 //! - Becomes invalid if a clocked update occurs while `input` or `length` is
 //!   invalid or non-finite.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
@@ -192,8 +192,8 @@ mod tests {
     #[test]
     fn validity_only_clock_tick_updates_ema() {
         use crate::test_support::assert_signal_number_close;
-        use algo_mm_core::Side;
-        use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+        use monte_core::Side;
+        use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 
         let mut runtime = SignalGraph::from_configs(
             &[
@@ -320,19 +320,19 @@ mod tests {
 
         // Check that finite inputs stay valid and non-finite (e.g. from overflow
         // in Expression or EMA) invalidate cleanly.
-        let mut feed = algo_mm_feed::Feed::new("EX.A");
+        let mut feed = monte_feed::Feed::new("EX.A");
         runtime.apply_feed_subscriptions(&mut feed);
-        runtime.on_trade_update(&algo_mm_feed::FeedTradeUpdate::new(
+        runtime.on_trade_update(&monte_feed::FeedTradeUpdate::new(
             &feed,
-            algo_mm_feed::TradeUpdate::new(1, algo_mm_core::Side::Buy, 10.0, 1.0),
+            monte_feed::TradeUpdate::new(1, monte_core::Side::Buy, 10.0, 1.0),
         ));
         assert!(runtime.is_valid(&SignalId::from("EMA:a")));
         runtime.on_after_packet();
 
         // Trigger overflow in Expression:scaled (100 * 1e307 = inf -> invalid).
-        runtime.on_trade_update(&algo_mm_feed::FeedTradeUpdate::new(
+        runtime.on_trade_update(&monte_feed::FeedTradeUpdate::new(
             &feed,
-            algo_mm_feed::TradeUpdate::new(2, algo_mm_core::Side::Buy, 100.0, 1.0),
+            monte_feed::TradeUpdate::new(2, monte_core::Side::Buy, 100.0, 1.0),
         ));
         assert!(!runtime.is_valid(&SignalId::from("EMA:a")));
     }
@@ -340,8 +340,8 @@ mod tests {
     #[test]
     fn after_packet_impulse_reset_does_not_double_sample_with_persistent_clock() {
         use crate::test_support::assert_signal_number_close;
-        use algo_mm_core::Side;
-        use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+        use monte_core::Side;
+        use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
 
         let mut runtime = SignalGraph::from_configs(
             &[

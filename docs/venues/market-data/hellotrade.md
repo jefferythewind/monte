@@ -131,7 +131,7 @@ Clock:
 ## Recording and Development
 
 - **Binary:** `hellotrade_recorder` in `market_data_recorder`, run as
-  `algo-mm-recorder-hellotrade.service`. Code:
+  `monte-recorder-hellotrade.service`. Code:
   `crates/market_data/src/hellotrade/` (`mod.rs` for the connection,
   `event.rs`, `avro.rs`, `metadata.rs`); naming and the market definition in
   `crates/venues/src/hellotrade/market.rs`.

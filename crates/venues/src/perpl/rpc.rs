@@ -14,7 +14,7 @@ use crate::evm::transport::{
     JsonRpc, LogTopics, MONAD_CHAIN_ID, RPC_TIMEOUT, RpcTransport, RpcTransportConfig,
 };
 use crate::resting_at_startup::RestingAtStartup;
-use algo_mm_core::InstrumentId;
+use monte_core::InstrumentId;
 use std::time::Duration;
 
 /// Perpl orders go through the shared on-chain transport.

@@ -1,9 +1,9 @@
 use super::*;
-use algo_mm_engine::{
+use monte_engine::{
     AddOrderUpdate, CancelOrderUpdate, MarketDataUpdatePayload, OrderUpdate, PublicTradeUpdate,
     SourceEventType, TradeOrderUpdate,
 };
-use algo_mm_venues::kuru2::packed::Outcome;
+use monte_venues::kuru2::packed::Outcome;
 
 /// 1 MON in raw size units.
 const MON: u128 = 10_000_000_000;

@@ -11,12 +11,12 @@ from tempfile import TemporaryDirectory
 import csv
 import unittest
 
-from algo_trading.fit_signals import (
+from monte.fit_signals import (
     AutoRatioRelativePriceFitSignal,
     StaticRatioRelativePriceFitSignal,
 )
-from algo_trading.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
-from algo_trading.signals import BookField, PriceForNotional, TradeAttrImpulse
+from monte.signal_sampling import SignalSampling, SignalSamplingSpec, TradeSampler
+from monte.signals import BookField, PriceForNotional, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'

@@ -20,14 +20,14 @@
 
 use super::book_sync::{BookSync, DepthDiff, DepthSequencing, DiffOutcome, SnapshotRejection};
 use super::depth_snapshot::{self, DepthSnapshot, FIRST_RETRY_DELAY, MAX_RETRY_DELAY};
-use super::local_book::LocalBook;
+use crate::local_book::LocalBook;
 use super::{
     BinanceCategory, BinanceEvent, BinancePayload, BookStream, CategoryApp, VENUE, WsDepth,
     levels_from_ws,
 };
 use crate::level_events::{Level, LevelChange};
 use crate::recorder_common::{next_image_ns, now_timestamp_ns, timestamp_ms_to_ns};
-use algo_mm_core::Side;
+use monte_core::Side;
 use anyhow::Result;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Duration, Instant};

@@ -1,16 +1,16 @@
 [package]
-name = "algo-mm-execution"
+name = "monte-execution"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_execution"
+name = "monte_execution"
 path = "src/lib.rs"
 
 [dependencies]
-algo-mm-actors.workspace = true
-algo-mm-core.workspace = true
+monte-actors.workspace = true
+monte-core.workspace = true
 libc.workspace = true
 serde.workspace = true

@@ -59,7 +59,7 @@ impl SharedState {
         // may still use the old one (`KURU1.MONUSDC`).
         let instruments: BTreeSet<String> = instruments
             .into_iter()
-            .map(|instrument| algo_mm_core::canonical_id(&instrument).into_owned())
+            .map(|instrument| monte_core::canonical_id(&instrument).into_owned())
             .collect();
         let mut interests = self.interests.lock().expect("viewer interests poisoned");
         for instrument in &instruments {

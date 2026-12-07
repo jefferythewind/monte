@@ -113,7 +113,7 @@ Clock:
 
 ## Recording and Development
 
-- **Binary:** `lighter_recorder`, run as `algo-mm-recorder-lighter.service`.
+- **Binary:** `lighter_recorder`, run as `monte-recorder-lighter.service`.
   Code: `crates/market_data/src/lighter.rs` (tests in `lighter_tests.rs`);
   naming and the market definition in `crates/venues/src/lighter.rs`.
 - **Recorded instruments:** the file lists market indexes, and nothing else:

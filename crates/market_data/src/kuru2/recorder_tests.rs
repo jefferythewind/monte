@@ -4,7 +4,7 @@
 use super::*;
 use crate::onchain::test_chain::{FakeChain, address, token, words};
 use crate::test_env::{segment_definition, segment_files};
-use algo_mm_core::InstrumentId;
+use monte_core::InstrumentId;
 use serde_json::{Value as JsonValue, json};
 use std::path::Path;
 

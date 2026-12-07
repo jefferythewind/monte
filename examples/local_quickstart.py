@@ -1,4 +1,4 @@
-"""5-minute zero-infra local quickstart for algo-trading.
+"""5-minute zero-infra local quickstart for monte.
 
 Runs the full research-to-simulation loop locally on the repository's bundled
 multi-venue Avro fixtures (no cloud server, Postgres, API keys, or third-party
@@ -34,20 +34,20 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from algo_trading.fitting import save_signal
-from algo_trading.signal_sampling import (
+from monte.fitting import save_signal
+from monte.signal_sampling import (
     SignalSampling,
     SignalSamplingSpec,
     TimeLookahead,
     TradeSampler,
 )
-from algo_trading.signals import (
+from monte.signals import (
     LinearCombination,
     Midpoint,
     PriceForSize,
     Signal,
 )
-from algo_trading.strategy import (
+from monte.strategy import (
     Quoter,
     SimulationCase,
     SimulationOutput,
@@ -394,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        default=Path(tempfile.gettempdir()) / "algo_trading_quickstart",
+        default=Path(tempfile.gettempdir()) / "monte_quickstart",
         help="Directory for generated samples, valuation.json, and simulation outputs.",
     )
     args = parser.parse_args(argv)

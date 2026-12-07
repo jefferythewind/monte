@@ -3,18 +3,18 @@
 Suggestions for keeping a versioned record of what runs in prod, so "what
 changed, when, and why" has an answer. Without one, the only copy of a live
 strategy is in `/data/runtime/` on the host. None of this is required by
-`algo-trading`; adapt it to your team.
+`monte`; adapt it to your team.
 
 Two rules are not optional:
 
 - `runtime.json` must not embed the strategy or set `strategy_path`;
-  `algo_mm_bot` takes the strategy separately.
+  `monte_bot` takes the strategy separately.
 - Secrets, including `secrets.env`, never go in Git.
 
 ## Principles
 
 - **Keep prod strategies in the control repo.** Library, runtime, and test
-  code belongs in `algo-trading`; a strategy's configs, research, and record
+  code belongs in `monte`; a strategy's configs, research, and record
   of what ran belong in the installation's control repo, under `prod/`,
   beside its deployment configs (see
   [Control Hosts](host-roles.md#the-control-repo)).

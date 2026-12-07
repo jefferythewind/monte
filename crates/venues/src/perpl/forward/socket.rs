@@ -9,7 +9,7 @@ use super::signing::{ApiKey, request_nonce};
 use super::{ForwardReport, ForwardedOrder, OrderForwarder};
 use crate::evm::transport::SendWaker;
 use crate::live_session::{Socket, connect, read_frame, send_json};
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::sync::mpsc as std_mpsc;

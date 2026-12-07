@@ -39,7 +39,7 @@ projected_position[i]  = weighted_position / weights[i]
 Example: a Strategy trades MON and a hypothetical `BIGMON` worth 100 MON.
 
 ```python
-from algo_trading.strategy import LinearProjector
+from monte.strategy import LinearProjector
 
 global_position_projector = LinearProjector(
     instruments=["KURU2.MONUSDC", "EXCH.BIGMONUSD"],

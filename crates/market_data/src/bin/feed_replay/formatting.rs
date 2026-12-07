@@ -1,4 +1,4 @@
-use algo_mm_core::Side;
+use monte_core::Side;
 
 pub(crate) const FIELD_NAME_WIDTH: usize = 24;
 const TOTAL_WIDTH: usize = 15;

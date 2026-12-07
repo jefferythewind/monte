@@ -3,9 +3,9 @@
 //! subscribe to one instrument's book and emit the bid price, the ask price,
 //! or their mean, differing only in how one side is priced.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::{Feed, FeedBookUpdate, FeedMultiLevelBookUpdate};
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,

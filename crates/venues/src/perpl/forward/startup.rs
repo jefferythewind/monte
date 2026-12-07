@@ -33,7 +33,7 @@ pub(crate) fn rest_get(config: &PerplApiConfig, target: &str) -> Result<Value> {
         .build()
         .map_err(|e| error(format!("Perpl REST client: {e}")))?;
     let url = format!("{}{target}", config.api_url.trim_end_matches('/'));
-    let mut request = client.get(&url).header("User-Agent", "algo-mm");
+    let mut request = client.get(&url).header("User-Agent", "monte");
     for (name, value) in key.rest_headers(config.chain_id, "GET", target, b"", now_ms(), &nonce) {
         request = request.header(name, value);
     }

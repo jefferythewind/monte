@@ -10,10 +10,10 @@
 //! A venue with no fee confirmed has no default, so a simulation must give one.
 
 use crate::{
-    binance, bybit, coinbase, crystal, hellotrade, hyperliquid, kraken, kuru, kuru2, lighter, okx,
-    perpl,
+    binance, bybit, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kuru, kuru2, lighter,
+    okx, perpl,
 };
-use algo_mm_execution::FeeBps;
+use monte_execution::FeeBps;
 
 const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
     Some(FeeBps { maker, taker })
@@ -23,9 +23,9 @@ const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
 /// to: a venue that is not a trading venue (Databento), or one this does not
 /// know.
 pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
-    let instrument = algo_mm_core::canonical_id(instrument);
+    let instrument = monte_core::canonical_id(instrument);
     let (venue, symbol) = instrument.split_once('.')?;
-    let perp = algo_mm_core::is_perp_symbol(symbol);
+    let perp = monte_core::is_perp_symbol(symbol);
     match venue {
         // binance.com/en/fee/schedule (VIP 0) and the USDⓈ-M FAQ, 2026-11.
         binance::VENUE if perp => bps(2.0, 5.0),
@@ -33,6 +33,9 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // Bybit's non-VIP spot and USDT perpetual rates, 2026-11.
         bybit::VENUE if perp => bps(2.0, 5.5),
         bybit::VENUE => bps(10.0, 10.0),
+        // Gate's VIP 0 spot and USDT perpetual rates (gate.com/fee), 2026-12.
+        gate::VENUE if perp => bps(2.0, 5.0),
+        gate::VENUE => bps(10.0, 10.0),
         // OKX's regular-user Lv1 rates, 2026-11.
         okx::VENUE if perp => bps(2.0, 5.0),
         okx::VENUE => bps(8.0, 10.0),
@@ -97,6 +100,8 @@ mod tests {
             ("BYBIT.BTCUSDT", (10.0, 10.0)),
             ("BYBIT.BTCUSDTP", (2.0, 5.5)),
             ("BYBIT.ETHGBP", (10.0, 10.0)),
+            ("GATE.BTCUSDT", (10.0, 10.0)),
+            ("GATE.BTCUSDTP", (2.0, 5.0)),
             ("OKX.BTCUSDT", (8.0, 10.0)),
             ("OKX.BTCUSDTP", (2.0, 5.0)),
             ("COINBASE.BTCUSD", (50.0, 90.0)),

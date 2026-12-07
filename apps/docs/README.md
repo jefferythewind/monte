@@ -1,19 +1,26 @@
-# Algo Trading Docs & Interactive Demo Site
+# monte Docs & Interactive Demo Site
 
 VitePress site built directly from `docs/` and bundling the static Signal Viewer replay from `demo/` at `/demo/`.
 
-## Local Development
+## Local Preview
 
 ```sh
-cd apps/docs
-npm install
-npm run build
+./apps/docs/scripts/preview.sh        # builds and serves on http://localhost:5173/
+./apps/docs/scripts/preview.sh 4173   # custom port
+```
+
+Or from `apps/docs/`:
+
+```sh
+npm ci
 npm run preview
 ```
 
+Do not run `vitepress dev` directly — `vitepress-plugin-mermaid`'s CommonJS `fastdom` dependency fails to bundle in Vite dev mode and renders a blank page. Both `npm run dev` and `npm run preview` run `vitepress build` + `vitepress preview`.
+
 ## Deploying on Vercel
 
-Create a Vercel project linked to `monad-crypto/algo-trading` with:
+Create a Vercel project linked to `monad-crypto/monte` with:
 
 - **Root Directory:** `apps/docs`
 - **Build Command:** `npm run build`

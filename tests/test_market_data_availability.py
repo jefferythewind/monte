@@ -5,8 +5,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling.historical_dispatch import parse_timestamp_ns
-from algo_trading.market_data.availability import (
+from monte.signal_sampling.historical_dispatch import parse_timestamp_ns
+from monte.market_data.availability import (
     MarketDataAvailabilityError,
     manifest_relative_paths,
     select_available_window,

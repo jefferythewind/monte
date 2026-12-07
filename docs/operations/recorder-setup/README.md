@@ -32,7 +32,7 @@ Related docs:
 
 | Venues | Missed data |
 | --- | --- |
-| Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken, Lighter, OKX *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
+| Binance, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit *(live-only)* | Any downtime leaves a permanent gap unless an independent recording covers it. Treat every restart as a data-gap event. |
 | Crystal, KURU2, Perpl, UNIV3, UNIV4 *(on-chain)* | Backfillable from chain RPC; see [market data spec](../../reference/market-data-spec/README.md). |
 | Databento | Backfillable from Databento's historical API. |
 
@@ -56,8 +56,9 @@ Related docs:
 
 ### Config refresh
 
-Recorders with hot-reload support (Hyperliquid, Binance, Bybit, OKX, Coinbase,
-Kraken, and Lighter) poll the mtime of `MARKET_DATA_RECORDED_INSTRUMENTS` every
+Recorders with hot-reload support (Hyperliquid, Binance, Bybit, Gate, OKX,
+Coinbase, Kraken, Upbit, and Lighter) poll the mtime of
+`MARKET_DATA_RECORDED_INSTRUMENTS` every
 60 seconds (`MARKET_DATA_CONFIG_REFRESH_SECONDS` or `CONFIG_REFRESH_SECONDS`;
 `0` disables):
 
@@ -97,9 +98,10 @@ segments fall back to `legacy-market.json`; see
 | --- | --- | --- |
 | [Binance](../../venues/market-data/binance.md) | `binance_recorder` | `category`, `symbol` |
 | [Bybit](../../venues/market-data/bybit.md) | `bybit_recorder` | `category`, `symbol` |
+| [Gate](../../venues/market-data/gate.md) | `gate_recorder` | `category`, `symbol` |
 | [Coinbase](../../venues/market-data/coinbase.md) | `coinbase_recorder` | `product_id` |
 | [Crystal](../../venues/market-data/crystal.md) | `crystal_recorder` | `market_address` |
-| [Databento](../../venues/market-data/databento.md) | `databento_recorder` | `raw_symbol` |
+| [Databento](../../venues/market-data/databento.md) / [NASDAQ](../../venues/market-data/nasdaq.md) | `databento_recorder` | `raw_symbol` |
 | [HelloTrade](../../venues/market-data/hellotrade.md) | `hellotrade_recorder` | `native_id` |
 | [Hyperliquid](../../venues/market-data/hyperliquid.md) | `hyperliquid_recorder` | `coin` |
 | [Kraken](../../venues/market-data/kraken.md) | `kraken_recorder` | `pair` |
@@ -109,14 +111,15 @@ segments fall back to `legacy-market.json`; see
 | [Perpl](../../venues/market-data/perpl.md) | `perpl_recorder` | `market_id` |
 | [UNIV3](../../venues/market-data/univ3.md) | `univ3_recorder` | `chain_id`, `pool_address` |
 | [UNIV4](../../venues/market-data/univ4.md) | `univ4_recorder` | `chain_id`, `pool_id`, pool key |
+| [Upbit](../../venues/market-data/upbit.md) | `upbit_recorder` | `market` |
 
 ## Build And Smoke Test
 
 Build the recorder and finalizer binaries:
 
 ```sh
-cargo build -p algo-mm-market-data-recorder --release --bins
-cargo build -p algo-mm-market-data-backfill --release --bin finalize_market_data_files
+cargo build -p monte-market-data-recorder --release --bins
+cargo build -p monte-market-data-backfill --release --bin finalize_market_data_files
 ```
 
 Run a 60-second unregistered smoke test for one venue:
@@ -128,14 +131,14 @@ MARKET_DATA_SEGMENT_SPOOL=none \
 MARKET_DATA_RECORDED_INSTRUMENTS=/tmp/smoke-instruments.json \
 AVRO_CODEC=null \
 RUN_SECONDS=60 \
-cargo run -q -p algo-mm-market-data-recorder --bin hyperliquid_recorder
+cargo run -q -p monte-market-data-recorder --bin hyperliquid_recorder
 ```
 
 Confirm segments were written and cleanly finalized:
 
 ```sh
 find /tmp/market_data-smoke/hyperliquid -name '*.avro' -type f -print
-cargo run -q -p algo-mm-market-data-backfill --bin finalize_market_data_files -- \
+cargo run -q -p monte-market-data-backfill --bin finalize_market_data_files -- \
   --dry-run \
   --unfinalized-only \
   --root /tmp/market_data-smoke/hyperliquid
@@ -157,9 +160,10 @@ HelloTrade uses its own writer and currently requires the
   unknown venue IDs, or cross-category entries on single-category units.
 - **Directory locking (`.writer.lock`):** exclusive lock on
   `MARKET_DATA_ROOT/<venue>` prevents concurrent writers. Single-category
-  recorders (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `OKX_CATEGORY`; Databento
-  `DATABENTO_DATASET`) lock the venue shared and `<venue>/<category>`
-  exclusively (`usdm` / `linear` / `swap`), so spot and perp run side by side.
+  recorders (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`, `GATE_CATEGORY`,
+  `OKX_CATEGORY`; Databento `DATABENTO_DATASET`) lock the venue shared and
+  `<venue>/<category>` exclusively (`usdm` / `linear` / `perp` / `swap`), so
+  spot and perp run side by side.
 - **Fail-fast disconnects:** exits with an error when the venue closes the
   websocket so systemd restarts it.
 - **Async writers:** rows and rotations queue on bounded writer threads before
@@ -176,9 +180,9 @@ currently open for writing.
 
 ## Busy Polling And CPU Pinning
 
-Off by default. Websocket recorders (Binance, Bybit, Coinbase, HelloTrade,
-Hyperliquid, Kraken, Lighter, OKX) accept two env vars that trade a dedicated
-core for lower latency:
+Off by default. Websocket recorders (Binance, Bybit, Coinbase, Gate,
+HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit) accept two env vars that
+trade a dedicated core for lower latency:
 
 - `MARKET_DATA_BUSY_POLL=1`: spins the feed thread on the socket without
   sleeping (uses 100% of one core continuously).

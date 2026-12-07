@@ -111,10 +111,10 @@ fn snapshot_metadata_uses_last_applied_market_position() {
 
     let book = normalizer_from_active_orders(orders.values(), &params).unwrap();
     let update = book
-        .book_snapshot(2, algo_mm_core::InstrumentId::from("KURU1.MONUSDC"))
+        .book_snapshot(2, monte_core::InstrumentId::from("KURU1.MONUSDC"))
         .unwrap();
-    let algo_mm_engine::MarketDataUpdatePayload::Snapshot(
-        algo_mm_engine::SnapshotUpdate::BookSnapshot(snapshot),
+    let monte_engine::MarketDataUpdatePayload::Snapshot(
+        monte_engine::SnapshotUpdate::BookSnapshot(snapshot),
     ) = &update.payload
     else {
         panic!("expected a book snapshot");

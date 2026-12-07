@@ -39,8 +39,8 @@ use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
-use algo_mm_core::InstrumentId;
-use algo_mm_execution::{ExecutionError, OrderEvent};
+use monte_core::InstrumentId;
+use monte_execution::{ExecutionError, OrderEvent};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::time::Duration;
@@ -222,9 +222,8 @@ impl Session {
                 self.untimed.drain(&self.output);
                 self.cancel_everything(connected).await;
                 // Requests already queued are dropped; the venue refuses more.
-                while let Some(command) = self.commands.recv().await {
-                    self.output.answered_locally(&command);
-                }
+                crate::live_session::drain_commands_after_fatal(&mut self.commands, &self.output)
+                    .await;
             }
         }
     }

@@ -2,13 +2,13 @@ use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::state::{SharedState, ViewerStrategy};
 use crate::strategy_log::StrategyLogBatch;
-use algo_mm_core::InstrumentId;
-use algo_mm_engine::MarketDataEngine;
-use algo_mm_market_data::instrument_list::{instrument_list_subjects, instruments_in_list};
-use algo_mm_market_data::live_consume::{
+use monte_core::InstrumentId;
+use monte_engine::MarketDataEngine;
+use monte_market_data::instrument_list::{instrument_list_subjects, instruments_in_list};
+use monte_market_data::live_consume::{
     NatsClient, PermissionDenials, PermissionsViolation, parse_market_data_envelope,
 };
-use algo_mm_signals::{SignalGraph, SignalRegistry};
+use monte_signals::{SignalGraph, SignalRegistry};
 use anyhow::Result;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -70,7 +70,7 @@ pub(crate) fn run_discovery_once(
 ) -> Result<()> {
     let mut client = NatsClient::connect(
         &config.nats_addr,
-        "algo-mm-live-viewer-discovery",
+        "monte-live-viewer-discovery",
         list_subjects,
     )?;
     client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
@@ -111,7 +111,7 @@ pub(crate) fn run_discovery_once(
 /// would apply each update twice for an on-chain venue, once from `default`
 /// and once from `proposed`, and interleave two publisher sessions.
 pub(crate) fn ladder_subjects(instrument: &str, allowed: &[String]) -> Vec<String> {
-    let subject = algo_mm_market_data::live_consume::market_data_subject_for_instrument(
+    let subject = monte_market_data::live_consume::market_data_subject_for_instrument(
         &InstrumentId::from(instrument),
         "default",
     );
@@ -159,7 +159,7 @@ pub(crate) fn ladder_subjects(instrument: &str, allowed: &[String]) -> Vec<Strin
 const DEFAULT_CHANNEL: &str = "default";
 
 pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result<()> {
-    let mut client = NatsClient::connect(&config.nats_addr, "algo-mm-live-viewer", &[])?;
+    let mut client = NatsClient::connect(&config.nats_addr, "monte-live-viewer", &[])?;
     client.set_payload_read_timeout(TUNNELED_PAYLOAD_READ_TIMEOUT);
     let mut engines = std::collections::BTreeMap::<String, MarketDataEngine>::new();
     let mut subscriptions = std::collections::BTreeMap::<String, u64>::new();
@@ -370,7 +370,7 @@ fn run_strategy_nats_once(config: &ViewerConfig, shared: &SharedState) -> Result
     subjects.sort();
     subjects.dedup();
     let mut client =
-        NatsClient::connect(&config.nats_addr, "algo-mm-live-viewer-strategy", &subjects)?;
+        NatsClient::connect(&config.nats_addr, "monte-live-viewer-strategy", &subjects)?;
     let mut denials = PermissionDenials::default();
 
     loop {

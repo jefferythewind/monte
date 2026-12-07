@@ -1,15 +1,15 @@
 use super::*;
 use crate::RuntimeBuildOptions;
-use algo_mm_config::StrategyConfig;
-use algo_mm_core::{OrderType, Side, TimeInForce};
-use algo_mm_execution::{
+use monte_config::StrategyConfig;
+use monte_core::{OrderType, Side, TimeInForce};
+use monte_execution::{
     BatchSendError, CancelOrderRequest, SubmitOrderRequest, TimedActionLifecycle,
 };
-use algo_mm_post_trade::{
+use monte_post_trade::{
     ActionType, BboRecord, DecisionContextRecord, InMemoryPostTradeSink, PostTradeRecord,
     RecordStrategyMode,
 };
-use algo_mm_signals::SignalRegistry;
+use monte_signals::SignalRegistry;
 
 #[derive(Default)]
 struct PartialVenue {
@@ -338,7 +338,7 @@ fn a_poll_with_no_events_reads_timings_once() {
 /// A venue that reports accepts' venue times after the accepts.
 #[derive(Default)]
 struct VenueTimesVenue {
-    times: Vec<algo_mm_execution::VenueTime>,
+    times: Vec<monte_execution::VenueTime>,
 }
 
 impl ExecutionVenue for VenueTimesVenue {
@@ -351,7 +351,7 @@ impl ExecutionVenue for VenueTimesVenue {
     fn poll(&mut self) -> Vec<OrderEvent> {
         Vec::new()
     }
-    fn poll_venue_times(&mut self) -> Vec<algo_mm_execution::VenueTime> {
+    fn poll_venue_times(&mut self) -> Vec<monte_execution::VenueTime> {
         std::mem::take(&mut self.times)
     }
 }
@@ -372,7 +372,7 @@ impl PostTradeSink for ResponseSink {
     fn write_order_response_with_timing(
         &mut self,
         event: &OrderEvent,
-        _: Option<&algo_mm_post_trade::FillRecord>,
+        _: Option<&monte_post_trade::FillRecord>,
         _: u64,
         _: Option<BboRecord>,
         timing: ResponseLifecycleTimestamps,
@@ -421,7 +421,7 @@ fn an_accept_record_waits_for_its_venue_time() {
         )
         .unwrap();
     assert!(runner.post_trade_sink.responses.is_empty());
-    runner.venue.times.push(algo_mm_execution::VenueTime {
+    runner.venue.times.push(monte_execution::VenueTime {
         internal_order_id: "a".into(),
         venue_ts: Some(5),
     });

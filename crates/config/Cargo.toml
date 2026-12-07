@@ -1,16 +1,16 @@
 [package]
-name = "algo-mm-config"
+name = "monte-config"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_config"
+name = "monte_config"
 path = "src/lib.rs"
 
 [dependencies]
-algo-mm-core.workspace = true
+monte-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

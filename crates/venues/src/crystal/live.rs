@@ -6,8 +6,8 @@ use crate::evm::gas_spent::GasSpent;
 use crate::evm::live::{PolledVenue, spawn_live_venue};
 use crate::evm::transport::SendWaker;
 use crate::worker::{VenueEvent, WorkerVenue};
-use algo_mm_core::InternalOrderId;
-use algo_mm_execution::{ExecutionError, TimedActionLifecycle};
+use monte_core::InternalOrderId;
+use monte_execution::{ExecutionError, TimedActionLifecycle};
 
 pub use crate::evm::live::LiveSettings as CrystalLiveSettings;
 

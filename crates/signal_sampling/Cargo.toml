@@ -1,5 +1,5 @@
 [package]
-name = "algo-mm-signal-sampling"
+name = "monte-signal-sampling"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,18 +11,18 @@ path = "src/main.rs"
 
 [features]
 profiling = [
-    "algo-mm-engine/profiling",
-    "algo-mm-market-data/profiling",
-    "algo-mm-signals/profiling",
+    "monte-engine/profiling",
+    "monte-market-data/profiling",
+    "monte-signals/profiling",
 ]
 
 [dependencies]
-algo-mm-config.workspace = true
-algo-mm-core.workspace = true
-algo-mm-engine.workspace = true
-algo-mm-feed.workspace = true
-algo-mm-market-data.workspace = true
-algo-mm-signals.workspace = true
+monte-config.workspace = true
+monte-core.workspace = true
+monte-engine.workspace = true
+monte-feed.workspace = true
+monte-market-data.workspace = true
+monte-signals.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 dotenvy.workspace = true

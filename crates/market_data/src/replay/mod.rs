@@ -9,11 +9,12 @@ mod bybit;
 mod coinbase;
 pub(crate) mod continuation;
 mod databento;
+mod gate;
 pub(crate) mod hellotrade;
 pub(crate) mod hyperliquid;
 mod kraken;
 mod kuru;
-mod level_archive;
+pub(crate) mod level_archive;
 mod lighter;
 mod okx;
 pub(crate) mod onchain;
@@ -21,6 +22,7 @@ mod receive_time;
 pub(crate) mod recorded_markets;
 pub(crate) mod segments;
 mod size_rules;
+mod upbit;
 
 /// For the Binance recorder's replay-seeding test.
 #[cfg(test)]
@@ -41,17 +43,18 @@ use crate::crystal::replay::CrystalHistoricalSource;
 use crate::kuru2::replay::Kuru2HistoricalSource;
 use crate::perpl::replay::PerplHistoricalSource;
 use crate::recorder_common::env_var_any;
-use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
-use algo_mm_feed::BlockchainAttrs;
+use monte_core::{InstrumentId, Side, Timestamp};
+use monte_engine::{MarketDataPacket, MarketDataUpdate, SourceExchange};
+use monte_feed::BlockchainAttrs;
 #[cfg(feature = "profiling")]
-use algo_mm_signals::TimedCounter;
+use monte_signals::TimedCounter;
 use anyhow::{Result, anyhow, bail};
 use binance::BinanceHistoricalSource;
 use bybit::BybitHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
 use continuation::ReplayContinuation;
 use databento::DatabentoHistoricalSource;
+use gate::GateHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
 use kraken::KrakenHistoricalSource;
@@ -61,6 +64,7 @@ use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use okx::OkxHistoricalSource;
 use receive_time::ReceiveClock;
+use upbit::UpbitHistoricalSource;
 #[cfg(feature = "profiling")]
 use std::cell::RefCell;
 #[cfg(feature = "profiling")]
@@ -649,7 +653,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            algo_mm_venues::databento::VENUE => DatabentoHistoricalSource.load_packets(
+            monte_venues::databento::VENUE => DatabentoHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -679,6 +683,16 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
+            "GATE" => GateHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
             "KRAKEN" => KrakenHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
@@ -690,6 +704,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "OKX" => OkxHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "UPBIT" => UpbitHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,
@@ -729,7 +753,7 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            algo_mm_venues::univ3::definition::VENUE => {
+            monte_venues::univ3::definition::VENUE => {
                 crate::clmm::replay::load_pool_packets::<crate::univ3::Univ3>(
                     &self.market_data_root,
                     instrument,
@@ -739,7 +763,7 @@ impl HistoricalMarketDataReader {
                     continuation.as_deref_mut(),
                 )
             }
-            algo_mm_venues::univ4::definition::VENUE => {
+            monte_venues::univ4::definition::VENUE => {
                 crate::clmm::replay::load_pool_packets::<crate::univ4::Univ4>(
                     &self.market_data_root,
                     instrument,
@@ -1111,7 +1135,7 @@ pub(crate) fn archived_optional_side<'de, D: serde::Deserializer<'de>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_feed::TradeUpdate;
+    use monte_feed::TradeUpdate;
 
     #[test]
     fn collect_packets_groups_same_timestamp_events() {

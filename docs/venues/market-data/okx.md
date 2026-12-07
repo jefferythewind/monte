@@ -11,6 +11,8 @@
   that shows it, so the Engine applies each trade to its book on arrival.
 - **Live-only.** OKX cannot be backfilled: a stopped recorder leaves a gap.
 
+Order entry: [OKX Order Entry](../order-entry/okx.md).
+
 ## Contents
 
 - [Instruments](#instruments)
@@ -114,7 +116,7 @@ strategy's receive time; see
 ## Recording and Development
 
 - **Binary:** `okx_recorder` (`crates/market_data/src/okx.rs`), run as
-  `algo-mm-recorder-okx-spot` and `algo-mm-recorder-okx-perp`, one unit per
+  `monte-recorder-okx-spot` and `monte-recorder-okx-perp`, one unit per
   category, generated from the production services config. Shared settings
   are in [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **Recorded instruments:** the file `MARKET_DATA_RECORDED_INSTRUMENTS`

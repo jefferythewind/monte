@@ -1,9 +1,14 @@
 # Market Data
 
-Market data is the first stage of the Engine pipeline: venue messages are
-normalized into packets and applied to one order book (a `Feed`) per instrument,
+Market data is the first stage of the Engine pipeline: raw venue messages are
+normalized into packets and applied to one in-memory order book (**`Feed`**) per
+instrument (holding current bids, asks, recent trades, and a validity flag),
 which Signals then read. Replay and live trading share this exact path, so
 signal sampling, simulation, and live strategies see the same book state.
+
+> **New to order books?** See
+> [What Is an Order Book?](../trading-primer.md#1-what-is-an-order-book) for a
+> quick visual intro to bids, asks, spreads, BBO, and L2 vs. L3 books.
 
 - **One normalized format across venues:** every instrument is named
   `VENUE.SYMBOL` and delivered as normalized `MarketDataPacket`s.
@@ -41,7 +46,7 @@ corrections below.
 
 | | Coalesced level books | Order-by-order books |
 | --- | --- | --- |
-| Venues | Binance, Bybit, Coinbase, Databento, HelloTrade, Hyperliquid, Kraken, Lighter, OKX; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, and Kuru (retired; archived data only) |
+| Venues | Binance, Bybit, Coinbase, Databento (`mbp-1`, `cmbp-1`, `mbp-10`), Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit; and UNIV3 and UNIV4, whose levels are drawn from each pool's liquidity on chain | Crystal, KURU2, Perpl, Databento MBO (`DB.XNASMBO.*`), and Kuru (retired; archived data only) |
 | Book | Aggregate price levels, sent on a cadence | Rebuilt from each order's create, change, cancel, and fill, from finalized blocks |
 | Trades | A separate stream, so a trade can arrive before the book update it causes | Carried with the order change they cause |
 | Cadence | Fixed throttle, such as 100 ms | Block time |
@@ -73,14 +78,16 @@ are in [Timestamps](timestamps.md).
 
 ## How Much Book The Engine Keeps
 
-- **Level venues are capped at `max_book_depth_bps`** from the midpoint, 200
-  bps by default; see [Feed settings](strategies/config.md#feed-settings).
+- **Deep level venues are capped at `max_book_depth_bps`** from the midpoint,
+  200 bps by default (Binance, Bybit, Coinbase, Gate, Kraken, Lighter, OKX,
+  UNIV3, UNIV4); see [Feed settings](strategies/config.md#feed-settings).
   Venues often send far deeper books; see
   [How far a book reaches](../architecture/venue-book-messages.md#how-far-a-book-reaches).
-- **Databento** is not capped, does not wait for a book image, and applies no
-  trade to its book.
-- **HelloTrade** is not capped, but waits for a book image and applies leading
-  trades.
+- **Shallow full-image level venues** (HelloTrade, Hyperliquid, Upbit) are not
+  capped, but wait for a book image.
+- **Databento** is not capped and applies no trade to its book; non-MBO
+  Databento feeds do not wait for a book image, while Databento MBO
+  (`DB.XNASMBO.*`) waits for a snapshot like other order-by-order venues.
 
 ## When A Feed Is Invalid
 
@@ -128,8 +135,8 @@ dispatching the trade callback:
 | Applies | Venues | Why |
 | --- | --- | --- |
 | On | Binance, Bybit, HelloTrade, Kraken, Lighter, OKX | Trades reliably lead the matching book reduction |
-| Off | Coinbase, Hyperliquid | The leading-trade pattern is less consistent |
-| Off | Databento | Resolves to `SourceExchange::Other`, which applies no trade to its book |
+| Off | Coinbase, Gate, Hyperliquid, Upbit | The leading-trade pattern is less consistent (or not yet established) |
+| Off | Databento | Non-MBO resolves to `SourceExchange::Other` and MBO to `SourceExchange::DatabentoMbo`; neither applies trades to its book |
 | Not needed | Crystal, KURU2, Perpl, Kuru | Order updates already carry the book change |
 | Not needed | UNIV3, UNIV4 | Each swap's level changes follow its trade in the same packet |
 

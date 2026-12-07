@@ -2,7 +2,7 @@ use crate::{
     BatchSendError, CancelOrderRequest, ExecutionError, GenericCancel, GenericOrder,
     GenericReplace, OrderEvent, OrderRequest, ReplaceOrderRequest, SubmitOrderRequest,
 };
-use algo_mm_core::{
+use monte_core::{
     ActionLifecycleTimestamps, InstrumentId, InternalOrderId, ResponseLifecycleTimestamps,
     Timestamp, venue_capabilities::venue_capabilities_for_instrument,
 };
@@ -107,7 +107,7 @@ pub trait ExecutionVenue {
 
     /// Cancel `cancels`, all on one instrument, with the venue's one request
     /// that cancels everything the account rests there (see
-    /// [`algo_mm_core::venue_capabilities::VenueCapabilities::cancel_all`]). Each order still
+    /// [`monte_core::venue_capabilities::VenueCapabilities::cancel_all`]). Each order still
     /// ends with its own event. The default sends a cancel per order, for
     /// venues without one; a venue that has one overrides this, and so does
     /// every wrapper, to pass it on.

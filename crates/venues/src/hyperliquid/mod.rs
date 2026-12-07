@@ -53,9 +53,9 @@ pub const MIN_ORDER_NOTIONAL: f64 = 10.0;
 /// including Hyperliquid spot pairs and builder-dex perps, whose minimums
 /// order entry has not confirmed.
 pub fn min_order_notional(instrument: &str) -> Option<f64> {
-    let instrument = algo_mm_core::canonical_id(instrument);
+    let instrument = monte_core::canonical_id(instrument);
     let symbol = instrument.strip_prefix(VENUE)?.strip_prefix('.')?;
-    (!symbol.contains('.') && algo_mm_core::is_perp_symbol(symbol)).then_some(MIN_ORDER_NOTIONAL)
+    (!symbol.contains('.') && monte_core::is_perp_symbol(symbol)).then_some(MIN_ORDER_NOTIONAL)
 }
 
 /// A Hyperliquid deployment: mainnet is production.
@@ -475,7 +475,7 @@ mod tests {
     }
 
     /// The live info API still names every recorded market as before. Run
-    /// with `cargo test -p algo-mm-venues -- --ignored live_api`.
+    /// with `cargo test -p monte-venues -- --ignored live_api`.
     #[tokio::test]
     #[ignore = "calls the live Hyperliquid API"]
     async fn live_api_names_recorded_markets_as_before() {

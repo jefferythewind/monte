@@ -1,7 +1,7 @@
 use super::*;
 use crate::level_events::Level;
 use crate::test_env::with_env;
-use algo_mm_core::InstrumentId;
+use monte_core::InstrumentId;
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -26,7 +26,7 @@ fn temp_root(name: &str) -> PathBuf {
 
 fn market(pair: &str, symbol: &str, price_precision: u32) -> MarketConfig {
     let (base, quote) = pair.split_once('/').unwrap();
-    MarketConfig::new(algo_mm_venues::kraken::MarketDefinition {
+    MarketConfig::new(monte_venues::kraken::MarketDefinition {
         schema_version: 1,
         instrument: format!("KRAKEN.{symbol}"),
         pair: pair.to_string(),
@@ -35,6 +35,9 @@ fn market(pair: &str, symbol: &str, price_precision: u32) -> MarketConfig {
         quote: quote.to_string(),
         price_precision,
         qty_precision: 8,
+        min_base_amount: None,
+        min_quote_amount: None,
+        tick_size: None,
     })
     .unwrap()
 }
@@ -511,7 +514,7 @@ fn a_recording_carries_the_definition_it_looked_up_and_replays_by_it() {
             let files =
                 crate::test_env::segment_files(&root.join("market_data/kraken/events/DOGE-USD"));
             assert_eq!(files.len(), 1, "{files:?}");
-            let definition: algo_mm_venues::kraken::MarketDefinition =
+            let definition: monte_venues::kraken::MarketDefinition =
                 crate::test_env::segment_definition(&files[0]);
             let rows = crate::test_env::segment_rows(&files[0]);
             assert_eq!(definition.instrument, "KRAKEN.DOGEUSD");

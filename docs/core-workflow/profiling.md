@@ -3,7 +3,7 @@
 - **Build with `--features profiling`.** The profiler is compile-time gated:
   without it there are no counters, and `strategy_simulation --profile`
   exits with an error.
-- **Turn it on per run:** `ALGO_MM_PROFILE=1` for `signal_sampling`,
+- **Turn it on per run:** `MONTE_PROFILE=1` for `signal_sampling`,
   `--profile` for `strategy_simulation`. The summary goes to stderr; outputs
   are unchanged.
 - **Counters nest, so they do not sum to wall time.** Use the profile to find
@@ -17,7 +17,7 @@
   as they complete,** but an unresolved lookahead can hold rows in memory, so
   memory is not hard-bounded.
 
-Repository rules for optimizations: [AGENTS.md](../../AGENTS.md).
+Repository rules for optimizations: [Performance Optimization Workflow](../checklists/performance-optimization.md).
 
 ## Contents
 
@@ -38,8 +38,8 @@ Repository rules for optimizations: [AGENTS.md](../../AGENTS.md).
 Signal sampling:
 
 ```sh
-ALGO_MM_PROFILE=1 cargo run -q \
-  -p algo-mm-signal-sampling \
+MONTE_PROFILE=1 cargo run -q \
+  -p monte-signal-sampling \
   --features profiling \
   --bin signal_sampling -- \
   --spec /path/to/spec.json \
@@ -50,7 +50,7 @@ Strategy simulation:
 
 ```sh
 cargo run -q \
-  -p algo-mm-runtime \
+  -p monte-runtime \
   --features profiling \
   --bin strategy_simulation -- \
   --config tests/fixtures/simulations/kuru2_monusdc_20261204/simulation.json \
@@ -63,13 +63,13 @@ cargo run -q \
   flags, so Cargo startup and incremental compilation are not measured:
 
   ```sh
-  cargo build --release -p algo-mm-signal-sampling --features profiling --bin signal_sampling
-  cargo build --release -p algo-mm-runtime --features profiling --bin strategy_simulation
+  cargo build --release -p monte-signal-sampling --features profiling --bin signal_sampling
+  cargo build --release -p monte-runtime --features profiling --bin strategy_simulation
   ```
 
 ## Enabling Profiling
 
-- `signal_sampling` reads `ALGO_MM_PROFILE`:
+- `signal_sampling` reads `MONTE_PROFILE`:
   - on: `1`, `true`, `yes`.
   - off, even in a profiling build: `0`, `false`, `off`, `no`.
 - `strategy_simulation` takes `--profile` instead, and exits with an error if
@@ -175,7 +175,7 @@ PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
 ```
 
 Commit only after the comparison improves and both suites pass. See
-[AGENTS.md](../../AGENTS.md).
+[Performance Optimization Workflow](../checklists/performance-optimization.md).
 
 ## Callgrind Instruction Counts
 
@@ -187,9 +187,9 @@ regressions are unambiguous:
 
 ```sh
 CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release \
-  -p algo-mm-signal-sampling --bin signal_sampling
+  -p monte-signal-sampling --bin signal_sampling
 CARGO_PROFILE_RELEASE_DEBUG=true cargo build --release \
-  -p algo-mm-runtime --bin strategy_simulation
+  -p monte-runtime --bin strategy_simulation
 
 valgrind --tool=callgrind --callgrind-out-file=/tmp/callgrind.out \
   target/release/signal_sampling --spec /path/to/spec.json --output-path /tmp/out.csv
@@ -285,9 +285,10 @@ Segment decoding and record order:
   the window size is observable: a record timestamped just before a boundary
   replays ahead of later-timestamped records it trails in the file, instead of
   behind them.
-- Only websocket venues are affected: binance, bybit, coinbase, databento,
-  hyperliquid, and lighter segments interleave streams; on-chain venues are
-  block ordered. Compare sample tables at one window size, not across sizes.
+- Only off-chain venues are affected: binance, bybit, coinbase, databento,
+  gate, hellotrade, hyperliquid, kraken, lighter, okx, and upbit segments
+  interleave streams; on-chain venues are block ordered. Compare sample tables
+  at one window size, not across sizes.
 - Signal sampling and strategy simulation share the window size
   (`CONTINUOUS_REPLAY_WINDOW_NS`), so both replay these records in the same
   order.

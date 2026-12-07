@@ -139,7 +139,7 @@ Clock:
 ## Recording and Development
 
 - **Binary:** `hyperliquid_recorder`, run as
-  `algo-mm-recorder-hyperliquid.service`. Code:
+  `monte-recorder-hyperliquid.service`. Code:
   `crates/market_data/src/hyperliquid.rs` (recorder and live publishing,
   tests in `hyperliquid_tests.rs`) and
   `crates/market_data/src/replay/hyperliquid.rs` (the normalizer replay and

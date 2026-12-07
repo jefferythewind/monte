@@ -2,7 +2,7 @@
 //! it may place orders. Wall-clock times in an IANA zone, not UTC offsets, so
 //! the window follows daylight saving time.
 
-use algo_mm_core::Timestamp;
+use monte_core::Timestamp;
 use chrono::{DateTime, Datelike, Days, LocalResult, NaiveDate, NaiveTime, TimeZone};
 use chrono_tz::Tz;
 use serde::Deserialize;

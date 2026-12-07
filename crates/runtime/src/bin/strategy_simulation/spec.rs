@@ -1,13 +1,13 @@
 use crate::gas::{Gas, GasSpec, resolve_gas};
-use algo_mm_config::StrategyConfig;
-use algo_mm_core::fees::{MAX_FEE_BPS, valid_fee_bps};
-use algo_mm_core::{InstrumentId, Timestamp};
-use algo_mm_execution::FeeBps;
-use algo_mm_market_data::replay::{recorded_base_asset, recorded_size_rules};
-use algo_mm_simulator::{OrderBookExchangeSimulator, SimulatorClock, supports_venue_time};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::fees::default_fee_bps;
-use algo_mm_venues::hyperliquid;
+use monte_config::StrategyConfig;
+use monte_core::fees::{MAX_FEE_BPS, valid_fee_bps};
+use monte_core::{InstrumentId, Timestamp};
+use monte_execution::FeeBps;
+use monte_market_data::replay::{recorded_base_asset, recorded_size_rules};
+use monte_simulator::{OrderBookExchangeSimulator, SimulatorClock, supports_venue_time};
+use monte_strategy::OrderSizeRules;
+use monte_venues::fees::default_fee_bps;
+use monte_venues::hyperliquid;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -39,7 +39,7 @@ struct RawSimulationSpec {
     #[serde(default)]
     min_order_notionals: BTreeMap<InstrumentId, f64>,
     /// Fees to simulate in place of an instrument's default
-    /// (`algo_mm_venues::fees::default_fee_bps`), each side on its own.
+    /// (`monte_venues::fees::default_fee_bps`), each side on its own.
     #[serde(default)]
     fees_bps: BTreeMap<InstrumentId, FeeBpsSpec>,
     /// Gas to charge each KURU2 instrument's sends, as with `direct` order
@@ -432,7 +432,7 @@ pub(crate) struct SimulatorSpec {
     #[serde(default)]
     pub(crate) level_cancel_ahead_exponent: Option<f64>,
     /// `"receive"` (the default) or `"venue"`; see
-    /// `algo_mm_simulator::SimulatorClock`.
+    /// `monte_simulator::SimulatorClock`.
     #[serde(default)]
     pub(crate) clock: ClockSpec,
     /// On venue time, from the venue stamping a response to the strategy
@@ -925,7 +925,10 @@ mod tests {
             "BYBIT.BTCUSDT",
             "BYBIT.BTCUSDTP",
             "COINBASE.BTCUSD",
+            "GATE.BTCUSDT",
+            "GATE.BTCUSDTP",
             "HYPERLIQUID.BTCUSDCP",
+            "KRAKEN.BTCUSD",
             "LIGHTER.BTCUSDCP",
             "OKX.BTCUSDT",
             "OKX.BTCUSDTP",
@@ -952,6 +955,8 @@ mod tests {
         for instrument in [
             "BINANCE.BTCUSDT",
             "COINBASE.BTCUSD",
+            "GATE.BTCUSDT",
+            "GATE.BTCUSDTP",
             "LIGHTER.BTCUSDCP",
             "PERPL.MONAUSDP",
             "HELLOTRADE.BTCUSDCP",
@@ -1118,7 +1123,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("algo-mm-{name}-{id}"));
+        let dir = std::env::temp_dir().join(format!("monte-{name}-{id}"));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

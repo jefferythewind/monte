@@ -176,7 +176,7 @@ fn a_newly_listed_market_records_and_replays() {
             let reader = crate::replay::HistoricalMarketDataReader::new(Some(market_data)).unwrap();
             let packets = reader
                 .load_packets(
-                    &algo_mm_core::InstrumentId::from("BYBIT.DOGEUSDTP"),
+                    &monte_core::InstrumentId::from("BYBIT.DOGEUSDTP"),
                     before_ns as u64,
                     after_ns as u64,
                 )
@@ -311,7 +311,7 @@ fn live_packets_are_the_packets_replay_builds() {
             // The publisher writes from its own thread.
             std::thread::sleep(Duration::from_millis(500));
 
-            let instrument = algo_mm_core::InstrumentId::from("BYBIT.DOGEUSDTP");
+            let instrument = monte_core::InstrumentId::from("BYBIT.DOGEUSDTP");
             let envelopes: Vec<_> = payloads
                 .lock()
                 .unwrap()
@@ -359,7 +359,7 @@ fn live_packets_are_the_packets_replay_builds() {
                     for update in &mut updates {
                         update.header.venue_timestamp_ns = None;
                     }
-                    algo_mm_engine::MarketDataPacket::new(updates)
+                    monte_engine::MarketDataPacket::new(updates)
                 })
                 .collect();
             assert_eq!(live, replayed);

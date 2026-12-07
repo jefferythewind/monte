@@ -90,8 +90,8 @@ pub(super) fn batch_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::ActorId;
-    use algo_mm_execution::ReplaceOrderRequest;
+    use monte_core::ActorId;
+    use monte_execution::ReplaceOrderRequest;
 
     const MARKET: &str = "0x065c9d28e428a0db40191a54d33d5b7c71a9c394";
 

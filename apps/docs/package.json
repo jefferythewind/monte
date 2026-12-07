@@ -1,13 +1,13 @@
 {
-  "name": "algo-trading-docs",
+  "name": "monte-docs",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "sync": "node scripts/sync-content.mjs",
-    "dev": "npm run sync && vitepress dev",
+    "dev": "npm run build && vitepress preview --port 5173",
     "build": "npm run sync && vitepress build",
-    "preview": "vitepress preview"
+    "preview": "npm run build && vitepress preview"
   },
   "devDependencies": {
     "mermaid": "^11.4.1",

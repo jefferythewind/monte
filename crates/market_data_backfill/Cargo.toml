@@ -1,12 +1,12 @@
 [package]
-name = "algo-mm-market-data-backfill"
+name = "monte-market-data-backfill"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-algo-mm-market-data.workspace = true
+monte-market-data.workspace = true
 anyhow.workspace = true
 apache-avro.workspace = true
 dotenvy.workspace = true

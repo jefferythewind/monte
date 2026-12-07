@@ -5,7 +5,7 @@ use crate::clmm::math::sqrt_price_x96_at_tick;
 use crate::clmm::venue::{PoolStates, PoolVenue};
 use crate::onchain::{BlockRef, HeldMarkets, OnchainVenue};
 use crate::univ3::store::{StoredSnapshot, from_stored_event};
-use algo_mm_engine::MarketDataUpdate;
+use monte_engine::MarketDataUpdate;
 
 const POOL: &str = "0x659bd0bc4167ba25c62e05656f78043e7ed4a9da";
 const OTHER_POOL: &str = "0x63e48b725540a3db24acf6682a29f877808c53f2";
@@ -14,7 +14,7 @@ const TICK: i32 = -323_640;
 const L: i128 = 3_000_000_000_000_000_000;
 
 fn word_int(value: i128) -> String {
-    hex::encode(algo_mm_venues::evm::abi::int_word(value))
+    hex::encode(monte_venues::evm::abi::int_word(value))
 }
 
 fn tick_topic(tick: i32) -> String {
@@ -156,7 +156,7 @@ fn replaying_the_archive_publishes_what_recording_did() {
     // A buy then a sell: v3's signs turned round to the swapper's.
     assert_eq!(
         trades.iter().map(|trade| trade.side).collect::<Vec<_>>(),
-        [algo_mm_core::Side::Buy, algo_mm_core::Side::Sell]
+        [monte_core::Side::Buy, monte_core::Side::Sell]
     );
     assert_eq!((trades[0].size, trades[1].size), (1_000.0, 3_000.0));
     assert!((trades[0].price - 0.009).abs() < 1e-12);

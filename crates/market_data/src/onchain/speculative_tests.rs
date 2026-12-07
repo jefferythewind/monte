@@ -1,8 +1,8 @@
 use super::*;
 use crate::onchain::engine::EngineSettings;
 use crate::onchain::{BlockOutput, DatasetSpec, Datasets, Seed};
-use algo_mm_core::Side;
-use algo_mm_feed::TradeUpdate;
+use monte_core::Side;
+use monte_feed::TradeUpdate;
 use apache_avro::{Codec, Schema, types::Value as AvroValue};
 use serde_json::{Value as JsonValue, json};
 use std::{

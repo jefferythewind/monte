@@ -42,7 +42,7 @@ Other tools: [Choosing A Tool](#choosing-a-tool).
 From the repo root:
 
 ```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
+cargo run -q -p monte-market-data --bin feed_replay -- \
   --instrument KURU2.MONUSDC \
   --date 2026-10-19 \
   --start-time 14:45:00 \
@@ -56,7 +56,7 @@ cargo run -q -p algo-mm-market-data --bin feed_replay -- \
 - Without `--type`, every update in the window is printed:
 
 ```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
+cargo run -q -p monte-market-data --bin feed_replay -- \
   --instrument PERPL.MONAUSDP \
   --date 2026-06-03 \
   --start-time 12:00:00 \
@@ -80,7 +80,7 @@ update is still replayed so the book stays correct.
   depend on best-level quantity, queue depth, or top-of-book notional.
 
 ```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
+cargo run -q -p monte-market-data --bin feed_replay -- \
   --instrument KURU2.MONUSDC \
   --date 2026-10-19 \
   --start-time 14:45:00 \

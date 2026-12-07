@@ -15,7 +15,7 @@
 //! strategy, so such an order means the wallet is shared or misconfigured,
 //! which is for an operator to look at rather than for this to cancel.
 
-use algo_mm_execution::ExecutionError;
+use monte_execution::ExecutionError;
 use std::fmt::Debug;
 use std::time::Duration;
 
@@ -87,7 +87,7 @@ fn cancel_and_confirm<V: RestingAtStartup>(
             .cancel(&orders)
             .map_err(|error| left_resting(venue_name, moment, &orders, error.message()))?;
         cancelled += orders.len();
-        algo_mm_core::clock::sleep(settle);
+        monte_core::clock::sleep(settle);
     }
     let left = venue.resting_orders()?;
     if left.is_empty() {

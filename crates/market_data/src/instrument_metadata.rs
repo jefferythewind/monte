@@ -36,33 +36,41 @@ struct MetadataFile {
 /// divisor of `10^base_decimals`), and Perpl by the perpetual's lot decimals,
 /// which count the asset.
 const BASE_UNIT_VENUES: &[&str] = &[
-    algo_mm_venues::hyperliquid::VENUE,
-    algo_mm_venues::binance::VENUE,
-    algo_mm_venues::bybit::VENUE,
-    algo_mm_venues::coinbase::VENUE,
-    algo_mm_venues::kraken::VENUE,
-    algo_mm_venues::lighter::VENUE,
-    algo_mm_venues::hellotrade::market::VENUE,
-    algo_mm_venues::databento::VENUE,
-    algo_mm_venues::kuru::definition::CURRENT_VENUE,
-    algo_mm_venues::kuru2::definition::VENUE,
-    algo_mm_venues::crystal::definition::VENUE,
-    algo_mm_venues::perpl::definition::VENUE,
-    algo_mm_venues::univ3::definition::VENUE,
-    algo_mm_venues::univ4::definition::VENUE,
+    monte_venues::hyperliquid::VENUE,
+    monte_venues::binance::VENUE,
+    monte_venues::bybit::VENUE,
+    monte_venues::coinbase::VENUE,
+    monte_venues::kraken::VENUE,
+    monte_venues::lighter::VENUE,
+    monte_venues::hellotrade::market::VENUE,
+    monte_venues::databento::VENUE,
+    monte_venues::kuru::definition::CURRENT_VENUE,
+    monte_venues::kuru2::definition::VENUE,
+    monte_venues::crystal::definition::VENUE,
+    monte_venues::perpl::definition::VENUE,
+    monte_venues::univ3::definition::VENUE,
+    monte_venues::univ4::definition::VENUE,
+    monte_venues::upbit::VENUE,
 ];
 
 /// Venues where an instrument can size in contracts, and which of their
 /// instruments do: each of those needs an entry, and a missing one is an
-/// error in replay and live consumption alike. OKX swaps size in contracts
-/// of `ctVal` base units, and the OKX naming rule ends a swap's symbol, and
-/// only a swap's, with `P`; OKX spot sizes in the base.
+/// error in replay and live consumption alike. Gate USDT perpetuals size in
+/// contracts of `quanto_multiplier` base units, and OKX swaps size in
+/// contracts of `ctVal` base units; both naming rules end a perpetual's
+/// symbol, and only a perpetual's, with `P`, while spot sizes in the base.
 ///
 /// A venue in neither list is an error: a new venue has to choose.
-const CONTRACT_SIZED_VENUES: &[(&str, fn(&str) -> bool)] = &[(
-    algo_mm_venues::okx::VENUE,
-    algo_mm_venues::okx::sizes_in_contracts,
-)];
+const CONTRACT_SIZED_VENUES: &[(&str, fn(&str) -> bool)] = &[
+    (
+        monte_venues::gate::VENUE,
+        monte_venues::gate::sizes_in_contracts,
+    ),
+    (
+        monte_venues::okx::VENUE,
+        monte_venues::okx::sizes_in_contracts,
+    ),
+];
 
 /// How an instrument's quantities are stated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +84,7 @@ pub enum QuantityUnits {
 /// How `instrument`'s venue states its quantities, or an error for a venue in
 /// neither [`BASE_UNIT_VENUES`] nor [`CONTRACT_SIZED_VENUES`].
 pub fn quantity_units(instrument: &str) -> Result<QuantityUnits> {
-    let instrument = algo_mm_core::canonical_id(instrument);
+    let instrument = monte_core::canonical_id(instrument);
     let instrument = instrument.as_ref();
     let (venue, symbol) = instrument
         .split_once('.')
@@ -168,7 +176,7 @@ impl InstrumentMetadataCatalog {
     /// contracts without an entry is an error, as is one whose venue says
     /// neither (see [`quantity_units`]).
     pub fn quantity_multiplier(&self, instrument: &str) -> Result<f64> {
-        let instrument = algo_mm_core::canonical_id(instrument);
+        let instrument = monte_core::canonical_id(instrument);
         let instrument = instrument.as_ref();
         if let Some(metadata) = self.instruments.get(instrument) {
             return Ok(metadata.quantity_multiplier);

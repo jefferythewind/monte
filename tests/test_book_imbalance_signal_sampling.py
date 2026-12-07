@@ -13,15 +13,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.fit_signals import (
+from monte.fit_signals import (
     MicropriceFitSignal,
     TopOfBookImbalanceFitSignal,
     TradeFlowImbalanceFitSignal,
 )
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     EOPSignalSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
-from algo_trading.signals import BookField, Expression, Midpoint, TradeAttrImpulse
+from monte.signals import BookField, Expression, Midpoint, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 ROOT = Path(__file__).resolve().parents[1]

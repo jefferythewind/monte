@@ -17,7 +17,7 @@
 //! and the fee from `price / far_price`. Prices are in quote per base, and
 //! quantities in base, as everywhere else in a feed; the curve is the same
 //! shape in those units as in the pool's raw ones.
-use algo_mm_core::Side;
+use monte_core::Side;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;

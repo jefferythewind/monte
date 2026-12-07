@@ -1,0 +1,242 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import ClassVar
+
+from monte.fit_signals.base import FitSignal
+from monte.signals import (
+    BookField,
+    Cond,
+    Expression,
+    Invalid,
+    Microprice,
+    Midpoint,
+    PriceForNotional,
+    PriceForRestingQuantity,
+    PriceForSize,
+)
+
+# Book walks ignore levels this far from the best price, so stray far-away
+# orders on thin books cannot distort them. Large walks on deep books can reach
+# past it; pass a wider limit, or None to walk the whole book.
+BOOK_WALK_MAX_DEPTH_BPS = 25
+
+
+def name_number(value: int | float) -> int | float:
+    """`value` as it appears in a fit signal name: 100.0 and 100 name the same."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _depth_suffix(max_depth_bps: int | float | None) -> str:
+    if max_depth_bps is None:
+        return ""
+    return f"_d{name_number(max_depth_bps)}"
+
+
+@dataclass(frozen=True)
+class MidpointFitSignal(FitSignal):
+    """Fit signal for the midpoint of one instrument."""
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"midpt_{self.instrument}"
+
+    def get_signal(self) -> Midpoint:
+        return Midpoint(self.instrument)
+
+
+@dataclass(frozen=True)
+class SpreadFilteredMidpointFitSignal(FitSignal):
+    """Fit signal for midpoint, invalid when relative spread is too wide."""
+
+    instrument: str
+    max_relative_spread: int | float = 0.01
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        return f"spread_filtered_midpt_{self.max_relative_spread}_{self.instrument}"
+
+    def get_signal(self) -> Cond:
+        bid = BookField(self.instrument, "bid", "price")
+        ask = BookField(self.instrument, "ask", "price")
+        spread_ok = Expression(
+            f"(s1 - s0) * 2 / (s1 + s0) <= {self.max_relative_spread}",
+            [bid, ask],
+        )
+        return Cond(spread_ok, Midpoint(self.instrument), Invalid())
+
+
+@dataclass(frozen=True)
+class PriceForNotionalFitSignal(FitSignal):
+    """Fit signal for a size-aware book price at a target notional."""
+
+    instrument: str
+    notional: int | float
+    metric: str = "mean"
+    invalid_if_out_of_size: bool = False
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        depth = _depth_suffix(self.max_depth_bps)
+        if self.metric == "mean":
+            return f"pfn_{self.notional}{depth}_{self.instrument}"
+        return f"pfn_{self.metric}_{self.notional}{depth}_{self.instrument}"
+
+    def get_signal(self) -> PriceForNotional:
+        return PriceForNotional(
+            self.instrument,
+            self.notional,
+            self.metric,
+            invalid_if_out_of_size=self.invalid_if_out_of_size,
+            max_depth_bps=self.max_depth_bps,
+        )
+
+
+@dataclass(frozen=True)
+class PriceForSizeFitSignal(FitSignal):
+    """Fit signal for a size-aware book price at a target base quantity."""
+
+    instrument: str
+    quantity: int | float
+    metric: str = "mean"
+    invalid_if_out_of_size: bool = False
+    max_depth_bps: int | float | None = BOOK_WALK_MAX_DEPTH_BPS
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        depth = _depth_suffix(self.max_depth_bps)
+        if self.metric == "mean":
+            return f"pfs_{self.quantity}{depth}_{self.instrument}"
+        return f"pfs_{self.metric}_{self.quantity}{depth}_{self.instrument}"
+
+    def get_signal(self) -> PriceForSize:
+        return PriceForSize(
+            self.instrument,
+            self.quantity,
+            self.metric,
+            invalid_if_out_of_size=self.invalid_if_out_of_size,
+            max_depth_bps=self.max_depth_bps,
+        )
+
+
+@dataclass(frozen=True)
+class PriceForRestingQuantityFitSignal(FitSignal):
+    """Fit signal for a resting-quantity book price across book levels."""
+
+    instrument: str
+    max_depth_bps: int | float
+    levels: int = 1
+    metric: str = "mean"
+    max_size: int | float | None = None
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        suffix = "" if self.max_size is None else f"_max{self.max_size}"
+        return (
+            f"pfrq_{self.metric}_l{self.levels}_d{self.max_depth_bps}"
+            f"{suffix}_{self.instrument}"
+        )
+
+    def get_signal(self) -> PriceForRestingQuantity:
+        return PriceForRestingQuantity(
+            self.instrument,
+            max_depth_bps=self.max_depth_bps,
+            metric=self.metric,
+            levels=self.levels,
+            max_size=self.max_size,
+        )
+
+
+class _TopOfBook:
+    """Best-level fields of one instrument, and the guard both signals share."""
+
+    def __init__(self, instrument: str) -> None:
+        self.bid = BookField(instrument, "bid", "price")
+        self.bid_quantity = BookField(instrument, "bid", "quantity")
+        self.ask_quantity = BookField(instrument, "ask", "quantity")
+        self.ask = BookField(instrument, "ask", "price")
+
+    def usable(self, signal: Expression) -> Cond:
+        """`signal`, invalid unless both sides rest and the book is uncrossed.
+
+        Prices follow `Midpoint`: positive, and a locked book (bid == ask)
+        stays valid. Quantities must be positive, so the weights never divide
+        by zero.
+        """
+        condition = Expression(
+            "(min(s0, s1, s2, s3) > 0) * (s3 >= s0)",
+            [self.bid, self.bid_quantity, self.ask_quantity, self.ask],
+        )
+        return Cond(condition, signal, Invalid())
+
+
+@dataclass(frozen=True)
+class TopOfBookImbalanceFitSignal(FitSignal):
+    """Fit signal for best-level quantity imbalance, in [-1, 1].
+
+    Emits `(bid_quantity - ask_quantity) / (bid_quantity + ask_quantity)` at
+    the best level. Invalid, like `MicropriceFitSignal`, when either side is
+    empty or the book is crossed.
+    """
+
+    instrument: str
+
+    price_centered: ClassVar[bool] = False
+
+    @property
+    def name(self) -> str:
+        return f"top_imbalance_{self.instrument}"
+
+    def get_signal(self) -> Cond:
+        book = _TopOfBook(self.instrument)
+        return book.usable(
+            Expression(
+                "(s0 - s1) / (s0 + s1)", [book.bid_quantity, book.ask_quantity]
+            )
+        )
+
+
+@dataclass(frozen=True)
+class MicropriceFitSignal(FitSignal):
+    """Fit signal for the best-level quantity-weighted midpoint.
+
+    Emits `Microprice`: `(bid * ask_quantity + ask * bid_quantity) /
+    (bid_quantity + ask_quantity)`, the midpoint moved toward the side with
+    less resting quantity, which is the side more likely to be traded
+    through. Invalid, like `Midpoint`, when either side is empty or the book
+    is crossed; a locked book gives the shared price.
+
+    `exclude_own_orders` defaults to true: a fit samples recorded books, which
+    never show our orders, so live the fitted model should read the book
+    without them too. On an instrument the strategy does not trade it changes
+    nothing.
+    """
+
+    instrument: str
+    exclude_own_orders: bool = True
+
+    price_centered: ClassVar[bool] = True
+
+    @property
+    def name(self) -> str:
+        if self.exclude_own_orders:
+            return f"microprice_{self.instrument}"
+        return f"microprice_incl_own_{self.instrument}"
+
+    def get_signal(self) -> Microprice:
+        return Microprice(self.instrument, exclude_own_orders=self.exclude_own_orders)

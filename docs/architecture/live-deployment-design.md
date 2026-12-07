@@ -158,12 +158,12 @@ Fields:
 Update types:
 
 - `MarketDataUpdate`: a whole normalized update in its serde form. Every
-  on-chain venue, HelloTrade, and Hyperliquid send these, so the consumer
-  rebuilds exactly the update replay builds, with no per-venue code on either
-  side.
+  on-chain venue, HelloTrade, Hyperliquid, Upbit, and Databento MBO send
+  these, so the consumer rebuilds exactly the update replay builds, with no
+  per-venue code on either side.
 - `BookSnapshot`, `BookDelta`, `Trade`, and `Status`: legacy hand-written
   updates still sent by older level-venue recorders (Binance, Bybit, Coinbase,
-  Databento, Kraken, Lighter, OKX). New recorders must use
+  non-MBO Databento, Gate, Kraken, Lighter, OKX). New recorders must use
   `live_updates_from_market_data_updates`.
 - `Status` is telemetry and does not become an Engine update.
 - The parser accepts snake-case spellings such as `book_delta`.

@@ -24,7 +24,7 @@ fn test_config() -> CrystalConfig {
 /// Live check against Monad mainnet. `seed_orders` asserts internally that the
 /// walked per-order sizes sum to each aggregate level, so a successful walk is
 /// the validation. Run with:
-///   CRYSTAL_RPC_HTTP_URL=... cargo test -p algo-mm-market-data \
+///   CRYSTAL_RPC_HTTP_URL=... cargo test -p monte-market-data \
 ///     crystal::seed -- --ignored --nocapture
 #[tokio::test]
 #[ignore]
@@ -71,8 +71,8 @@ async fn seed_walk_reconstructs_book_from_chain() {
 #[ignore]
 async fn recording_then_replay_matches_chain() {
     use crate::crystal::{decode_snapshot, replay, snapshot_call};
-    use algo_mm_core::InstrumentId;
-    use algo_mm_feed::Feed;
+    use monte_core::InstrumentId;
+    use monte_feed::Feed;
 
     let url = std::env::var("CRYSTAL_RPC_HTTP_URL")
         .unwrap_or_else(|_| "https://rpc-mainnet.monadinfra.com".to_owned());
@@ -160,7 +160,7 @@ async fn recording_then_replay_matches_chain() {
     let expected = decode_snapshot(&market, end_ts, &raw).unwrap();
 
     let check =
-        |label: &str, levels: &[algo_mm_feed::FeedBookLevel], side_qty: &dyn Fn(f64) -> f64| {
+        |label: &str, levels: &[monte_feed::FeedBookLevel], side_qty: &dyn Fn(f64) -> f64| {
             for level in levels {
                 let got = side_qty(level.price);
                 let want = level.quantity();
@@ -193,7 +193,7 @@ impl crate::onchain::live::LiveSink for NoLive {
         _: &crate::onchain::MarketKey,
         _: i64,
         _: i64,
-        _: Vec<algo_mm_engine::MarketDataUpdate>,
+        _: Vec<monte_engine::MarketDataUpdate>,
     ) {
     }
 }

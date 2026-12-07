@@ -1,6 +1,6 @@
 # Running Live Strategies
 
-This page covers launching, verifying, and operating `algo_mm_bot` on a
+This page covers launching, verifying, and operating `monte_bot` on a
 production host — from offline validation and shadow mode to live trading,
 startup safety checks, and output logs.
 
@@ -76,15 +76,16 @@ Key guarantees:
 | Mode | Flag | Orders |
 | --- | --- | --- |
 | Shadow | `--shadow-live` | Never sent. A local client acknowledges them. |
-| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's or Hyperliquid's websocket, or over Lighter's REST API. |
+| Live | `--live` | Signed and sent to the venue `runtime.json` names: on chain, over HelloTrade's, Hyperliquid's, Kraken's, OKX's, Binance's, or Bybit's websocket, or over Coinbase's or Lighter's REST API. |
 
 - Both modes share the runtime config, signal graph, actor logic, post-trade
   action records, and `VenueEventLoop::process_live_packet` path; only the
   execution client differs.
 - Both load in `Stopped` unless `--initial-strategy-mode normal` is passed.
 - There is no per-venue flag: `--live` reads each venue's `type` from
-  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`, or
-  `Lighter`). Retired KURU1 (`Kuru1` / `Kuru`) configs are refused.
+  `runtime.json` (`Kuru2`, `Crystal`, `Perpl`, `HelloTrade`, `Hyperliquid`,
+  `Kraken`, `Lighter`, `Okx`, `Binance`, `Bybit`, or `Coinbase`). Retired KURU1
+  (`Kuru1` / `Kuru`) configs are refused.
 
 ## Shadow Mode
 
@@ -101,7 +102,7 @@ Start the recorders with live NATS enabled
 (`MARKET_DATA_NATS_URL=nats://127.0.0.1:4222`), then on the same prod host:
 
 ```sh
-target/release/algo_mm_bot \
+target/release/monte_bot \
   --config /path/to/runtime.json \
   --strategy /path/to/strategy.json \
   --prod-strategy-id 0 \
@@ -131,7 +132,7 @@ subjects such as `md.okx.>` alongside `md.*.*.default`.
   strategy assembly, and subject derivation without connecting to NATS:
 
   ```sh
-  target/release/algo_mm_bot \
+  target/release/monte_bot \
     --config /path/to/runtime.json \
     --strategy /path/to/strategy.json \
     --shadow-live \
@@ -184,14 +185,25 @@ are uniform across venues:
 
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
-| `STRATEGY_PRIVATE_KEY` | All | Yes, or each venue's `private_key_env` | |
+| `STRATEGY_PRIVATE_KEY` | Kuru2, Crystal, Perpl (`direct`), HelloTrade, Hyperliquid, Lighter, Kraken, Coinbase | Yes, or each venue's `private_key_env` | |
+| `KRAKEN_API_KEY` | Kraken | Yes, or `api_key_env` | |
+| `COINBASE_API_KEY_NAME` | Coinbase | Yes, or `api_key_name_env` | |
+| `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE` | OKX | Yes, or `api_*_env` | |
+| `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Binance | Yes, or `api_*_env` | |
+| `BYBIT_API_KEY`, `BYBIT_API_SECRET` | Bybit | Yes, or `api_*_env` | |
+| `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
 | `RPC_URL` | Kuru2, Crystal, Perpl | Yes | |
 | `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 
-- On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL`; HelloTrade,
-  Hyperliquid, and Lighter strategies need only the key (on Lighter, the API
-  key's private key).
+- On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL` (or for Perpl
+  `forwarded`, `PERPL_API_KEY`, `PERPL_API_SECRET`, and `RPC_URL`);
+  HelloTrade, Hyperliquid, and Lighter strategies need only the key (on
+  Lighter, the API key's private key); Kraken needs `KRAKEN_API_KEY` and
+  `STRATEGY_PRIVATE_KEY` (the base64 API secret); Coinbase needs
+  `COINBASE_API_KEY_NAME` and `STRATEGY_PRIVATE_KEY` (the CDP private key);
+  OKX, Binance, and Bybit use their own API credential variables instead of
+  `STRATEGY_PRIVATE_KEY`.
 - **Monad gas fees** (`gas_limit * min(max_fee, base_fee + priority_fee)`):
   - Neither gas variable set: pay network gas price (`eth_gasPrice`, refreshed
     every second).
@@ -208,7 +220,7 @@ are uniform across venues:
 1. **Offline check** (no secrets, network, or output files):
 
    ```sh
-   algo_mm_bot --config runtime.json --strategy strategy.json --dry-run
+   monte_bot --config runtime.json --strategy strategy.json --dry-run
    ```
 
    Rejects unknown config keys by name (so a misspelt limit like
@@ -220,14 +232,14 @@ are uniform across venues:
    NATS):
 
    ```sh
-   algo_mm_bot --config runtime.json --strategy strategy.json \
+   monte_bot --config runtime.json --strategy strategy.json \
      --secrets-env secrets.env --live --max-messages 0
    ```
 
 3. **Launch live:**
 
    ```sh
-   target/release/algo_mm_bot \
+   target/release/monte_bot \
      --config /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/runtime.json \
      --strategy /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/strategy.json \
      --secrets-env /data/runtime/kuru2_xaut0usdc/qty_0p002_edge_2bps/secrets.env \
@@ -245,7 +257,8 @@ are uniform across venues:
 
 A run that terminates without landing its cancels (for example, a fatal venue
 error while RPC is down) can leave orders resting on the book. Before trading on
-KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, or Lighter, startup:
+KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Binance,
+Bybit, or Coinbase, startup:
 
 - cancels every order its account rests in the strategy's market;
 - re-reads the account and refuses to start unless it is empty;
@@ -265,8 +278,8 @@ Startup **refuses without cancelling anything** when it detects:
   after startup cancels and place an untracked order. Reconcile it first.
 
 **Graceful shutdown** cancels every open order. Venues with cancel-all support
-(`cancel_all` in `crates/core/src/venue_capabilities.rs`, currently HelloTrade
-and Lighter) send one cancel-all per instrument so even untracked orders are
+(`cancel_all` in `crates/core/src/venue_capabilities.rs`, currently HelloTrade,
+Lighter, Binance, and Bybit) send one cancel-all per instrument so even untracked orders are
 cleared, while still reporting each order individually.
 
 On **KURU2 through Relay**, graceful shutdown also runs a post-cancel sweep: it
@@ -286,10 +299,11 @@ account read would quote as if flat. After clearing resting orders, startup
 reads the account and initializes position from it (feeding the Quoter's
 position limits, skew, and PnL starting position):
 
-- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter): account position in the
-  instrument.
-- **Spot** (KURU2, Crystal): account base balance minus `target_base_quantity`
-  in `runtime.json` (the base balance held when flat):
+- **Perps** (Perpl, HelloTrade, Hyperliquid, Lighter, OKX perps, Binance perps,
+  Bybit linear): account position in the instrument.
+- **Spot** (KURU2, Crystal, Kraken, OKX spot, Binance spot, Bybit spot,
+  Coinbase): account base balance minus `target_base_quantity` in `runtime.json`
+  (the base balance held when flat):
   - Fills move base balance by exact fill size, so restarts preserve inventory;
     quote deposits and price moves do not affect it.
   - Base deposits or withdrawals **do** affect it: update `target_base_quantity`
@@ -302,9 +316,11 @@ position limits, skew, and PnL starting position):
   position.
 
 The read uses the same venue queries as wallet balances (HelloTrade
-`account_summary`, Hyperliquid `clearinghouseState`, Lighter `account`, Perpl
-`getPosition`, KURU2 AccountCore balances, Crystal deposited/wallet balances)
-and logs the result:
+`account_summary`, Hyperliquid `clearinghouseState`, Kraken `Balance`, Lighter
+`account`, OKX `balance` / `positions`, Binance `/api/v3/account` or
+`/fapi/v2/account`, Bybit `wallet-balance` and `position/list`, Coinbase
+`accounts`, Perpl `getPosition`, KURU2 AccountCore balances, Crystal
+deposited/wallet balances) and logs the result:
 
 ```text
 WETH: base balance 0.046 less target_base_quantity 0.04
@@ -322,12 +338,14 @@ KURU2.WETHUSDC: starting from the account's position 0.006
   shared fallback). Two strategies on one wallet race on nonces and net their
   positions into one balance.
 - Live startup takes an exclusive lock on the signer address under
-  `/run/lock/algo-mm-wallets` (override with `ALGO_MM_WALLET_LOCK_DIR`). A
+  `/run/lock/monte-wallets` (override with `MONTE_WALLET_LOCK_DIR`). A
   second strategy or `--live --max-messages 0` check using the same key refuses
   to start and names the lock holder.
 - KURU2 also locks its AccountCore `account_id` because multiple keys can be
   authorized on one account (through Relay, trading key and funds are separate;
-  see [Kuru2 Live](../venues/order-entry/kuru2.md)).
+  see [Kuru2 Live](../venues/order-entry/kuru2.md)). Coinbase locks both the
+  CDP `api_key_name` and the account's portfolio ID (`retail_portfolio_id`),
+  since multiple CDP API keys can share one Coinbase portfolio.
 
 ### Several Venues
 
@@ -356,10 +374,10 @@ In this example, KURU2 uses Relay so both venues can sign with
   transactions directly (Perpl, Crystal, KURU2 `direct`) consume the key's
   account nonce and cannot share a key with each other. KURU2 via Relay signs
   intents on separate intent nonces, so it may share a key with one direct
-  on-chain venue (but not another Relay venue). HelloTrade, Hyperliquid, and
-  Lighter never share keys. Validation checks `private_key_env` names (default
-  `STRATEGY_PRIVATE_KEY`), and startup checks resolved keys before locking. Put
-  all keys in the strategy's single `secrets.env`.
+  on-chain venue (but not another Relay venue). HelloTrade, Hyperliquid,
+  Kraken, Lighter, and Coinbase never share keys. Validation checks `private_key_env`
+  names (default `STRATEGY_PRIVATE_KEY`), and startup checks resolved keys
+  before locking. Put all keys in the strategy's single `secrets.env`.
 - **Sequential startup:** venues initialize in list order (checks, wallet lock,
   resting-order cancels, position read). Any failure leaves no orders resting.
 - **1-to-1 instrument mapping:** every actor's instrument maps to one venue,

@@ -8,8 +8,8 @@ use super::{
 };
 use crate::hyperliquid::wire::Wire;
 use crate::worker::{Stamp, VenueEvent};
-use algo_mm_core::{OrderType, TimeInForce, Timestamp};
-use algo_mm_execution::{ExecutionError, OrderEvent, RejectReason, ReplaceOrderRequest};
+use monte_core::{OrderType, TimeInForce, Timestamp};
+use monte_execution::{ExecutionError, OrderEvent, RejectReason, ReplaceOrderRequest};
 use serde_json::Value;
 
 impl HyperliquidOrders {

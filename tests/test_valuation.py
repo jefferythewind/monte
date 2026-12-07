@@ -5,13 +5,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.fitting import (
+from monte.fitting import (
     load_signal,
     save_signal,
     signal_from_dict,
     signal_to_dict,
 )
-from algo_trading.signals import (
+from monte.signals import (
     Accumulator,
     BlockchainAttr,
     BookField,
@@ -36,7 +36,7 @@ from algo_trading.signals import (
     deserialize_signal,
     deserialize_signal_closure,
 )
-from algo_trading.strategy import Quoter, Strategy
+from monte.strategy import Quoter, Strategy
 
 
 class SignalSerializationTests(unittest.TestCase):

@@ -317,7 +317,7 @@ host:
   transaction, as on Crystal) and `crates/venues/src/kuru/v2/` (the file map
   is in [Code Map](../../architecture/kuru-relay.md#code-map)). The packed
   codec it shares with the recorder is `crates/venues/src/kuru2/packed.rs`;
-  the runtime wiring is `crates/runtime/src/bin/algo_mm_bot/kuru_live.rs`;
+  the runtime wiring is `crates/runtime/src/bin/monte_bot/kuru_live.rs`;
   the onboarding command is `kuru2_onboard`
   (`crates/runtime/src/bin/kuru2_onboard.rs`).
 - **Threads**: through Relay, one `kuru2-relay-<n>` worker per trading key,
@@ -333,7 +333,7 @@ host:
   the nested call that ran out, and every enclosing call as a bare revert
   (with gas used always equal to the limit), so the venue traces a bare
   revert's whole call tree to find it.
-- **Capabilities** (`algo_mm_core::venue_capabilities`): no client order IDs,
+- **Capabilities** (`monte_core::venue_capabilities`): no client order IDs,
   modify for post-only orders only, and a refused modify does not keep the
   old order (pinned by the adapter's
   `an_in_place_post_only_that_would_cross_still_cancels_the_old_order`). No

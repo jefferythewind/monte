@@ -2,8 +2,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from algo_trading.market_data.catalog import UnresolvedMarketError, classify_partition
-from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
+from monte.market_data.catalog import UnresolvedMarketError, classify_partition
+from monte.market_data.legacy_market import render_sidecar, sidecar_payload
 
 
 def write_sidecar(market_dir: Path, instrument: str) -> None:
@@ -62,7 +62,7 @@ class MarketIdentityResolutionTests(unittest.TestCase):
     def test_unresolved_entries_stay_queued_and_recover_once_sidecars_exist(self):
         import csv
         import json
-        from algo_trading.market_data.metadata_db import write_spool_segments_csv
+        from monte.market_data.metadata_db import write_spool_segments_csv
 
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -74,7 +74,7 @@ class MarketIdentityResolutionTests(unittest.TestCase):
                 path.write_bytes(b'closed')
                 (spool / f'{index}.json').write_text(json.dumps({'local_path': str(path)}))
             options = dict(market_data_root=root, spool_root=spool, output_path=root / 'out.csv', colo='fal')
-            with self.assertLogs('algo_trading.market_data.metadata_db', level='ERROR') as logs:
+            with self.assertLogs('monte.market_data.metadata_db', level='ERROR') as logs:
                 batch = write_spool_segments_csv(**options)
             self.assertEqual(batch.row_count, 0)
             self.assertEqual(len(logs.output), len(CASES))

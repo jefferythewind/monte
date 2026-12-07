@@ -14,10 +14,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BookSampler, SignalSampling, SignalSamplingSpec, TradeSampler,
 )
-from algo_trading.signals import (
+from monte.signals import (
     BookField, Cond, Expression, Invalid, Microprice, Midpoint, TradeAttrImpulse,
 )
 from tests.signal_sampling_fixture import assert_matches_fixture

@@ -12,6 +12,8 @@
 - **Live-only.** Coinbase cannot be backfilled: a stopped recorder leaves a
   gap.
 
+Order entry: [Coinbase Order Entry](../order-entry/coinbase.md).
+
 ## Contents
 
 - [Instruments](#instruments)
@@ -118,7 +120,7 @@ strategy's receive time; see
 ## Recording and Development
 
 - **Binary:** `coinbase_recorder` (`crates/market_data/src/coinbase.rs`), run
-  as `algo-mm-recorder-coinbase`, generated from the production services
+  as `monte-recorder-coinbase`, generated from the production services
   config. Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).
 - **Subscriptions:** `level2`, `market_trades`, and `heartbeats`.

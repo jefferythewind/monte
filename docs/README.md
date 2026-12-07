@@ -1,4 +1,4 @@
-# Algo Trading
+# monte
 
 An open-source Rust and Python framework for recording market data, researching
 microstructure signals, running queue-accurate simulations, and operating live
@@ -16,8 +16,9 @@ results.
 
 | Goal | Start Here |
 | --- | --- |
-| **Try it locally in 5 minutes** (no server, DB, or API keys) | [Quickstart (Local)](quickstart.md) — runs signal sampling, linear regression fitting, and out-of-sample simulation on bundled Avro fixtures. Or browse the [Interactive Signal Viewer Demo](https://algo-trading-docs.vercel.app/demo/). |
-| **Research signals & build a strategy** | Read the 4 core concepts ([Market Data](concepts/market-data.md), [Signals](concepts/signals.md), [Strategies](concepts/strategies/README.md), [Actors](concepts/actors/README.md)), then follow [Quant Workflow](quant-workflow.md). |
+| **New to quant trading?** | [Trading & Market-Making Primer](trading-primer.md) — 5-minute plain-English intro to order books, spreads, fair value, edge, skew, and jargon. |
+| **Try it locally in 5 minutes** (no server, DB, or API keys) | [Quickstart (Local)](quickstart.md) — runs signal sampling, linear regression fitting, and out-of-sample simulation on bundled Avro fixtures. Or browse the [Interactive Signal Viewer Demo](https://monte-docs.vercel.app/demo/). |
+| **Research signals & build a strategy** | Read the 4 core concepts ([Market Data](concepts/market-data.md), [Signals](concepts/signals.md), [Actors](concepts/actors/README.md), [Strategies](concepts/strategies/README.md)), then follow [Quant Workflow](quant-workflow.md). |
 | **Deploy recorders & trade live** | [Production Setup](operations/production-setup.md) → [Running Live Strategies](operations/live-strategies.md) → [LiveViewer](core-workflow/live-viewer/README.md). |
 | **Add a venue or hack on Rust** | [System Overview](architecture/overview.md) → [Market Data Internals](#market-data-internals) → [AGENTS.md](../AGENTS.md) and [Testing](core-workflow/testing.md). |
 
@@ -61,12 +62,15 @@ and process layout.
 | Lighter | [✓](venues/market-data/lighter.md) | [✓](venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | Uniswap v3 (UNIV3) | [✓](venues/market-data/univ3.md) |  | Monad | Spot (AMM) | Levels, drawn from each pool |
 | Uniswap v4 (UNIV4) | [✓](venues/market-data/univ4.md) |  | Monad | Spot (AMM) | Levels, drawn from each pool |
-| Binance | [✓](venues/market-data/binance.md) |  | Off-chain | Spot, perpetual | Levels |
-| Bybit | [✓](venues/market-data/bybit.md) |  | Off-chain | Spot, perpetual | Levels |
-| Coinbase | [✓](venues/market-data/coinbase.md) |  | Off-chain | Spot | Levels |
-| Kraken | [✓](venues/market-data/kraken.md) |  | Off-chain | Spot | Levels |
-| OKX | [✓](venues/market-data/okx.md) |  | Off-chain | Spot, perpetual | Levels |
-| Databento (US equities vendor) | [✓](venues/market-data/databento.md) |  | Off-chain | Equities | Top of book |
+| Binance | [✓](venues/market-data/binance.md) | [✓](venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
+| Bybit | [✓](venues/market-data/bybit.md) | [✓](venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
+| Coinbase | [✓](venues/market-data/coinbase.md) | [✓](venues/order-entry/coinbase.md) | Off-chain | Spot | Levels |
+| Gate | [✓](venues/market-data/gate.md) |  | Off-chain | Spot, perpetual | Levels |
+| Kraken | [✓](venues/market-data/kraken.md) | [✓](venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
+| OKX | [✓](venues/market-data/okx.md) | [✓](venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
+| Upbit | [✓](venues/market-data/upbit.md) |  | Off-chain | Spot | Levels |
+| NASDAQ | [✓](venues/market-data/nasdaq.md) (Databento) |  | Off-chain | US equities | Top of book, levels, order by order |
+| Databento blended markets (`EQUS.MINI`) | [✓](venues/market-data/databento.md) |  | Off-chain | US equities | Top of book |
 
 ## Concepts
 
@@ -100,8 +104,8 @@ and process layout.
 ## Research
 
 - Signals:
-  [Use the Signal Library](core-workflow/signal-library.md),
-  [Signal Types](reference/signal-types.md) (every type's parameters),
+  [Signal Library](signals/README.md) (every built-in Signal and its parameters),
+  [Fit Signals](signals/fit-signals.md),
   [Write a New Signal](core-workflow/writing-a-new-signal.md),
   [Sample Signals](core-workflow/signal-sampling.md),
   [Use Signal Viewer](core-workflow/signal-viewer.md)
@@ -162,6 +166,8 @@ For anyone writing code or configs, whatever the topic.
 - [AGENTS.md](../AGENTS.md): the rules for every change: commit format,
   terminology, tests, and per-area checklists.
 - [Glossary](glossary.md): the canonical terms and the names they replace.
+- [Troubleshooting & FAQ](troubleshooting.md): quick fixes for common local,
+  deployment, and live-trading errors.
 - [CLI Commands](reference/cli-commands.md): common repo commands, by task.
 - [Config Schema](reference/config-schema.md): every field of the JSON
   configs Python writes and Rust reads.

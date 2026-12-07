@@ -7,12 +7,12 @@ use crate::evm::nonce::{NonceSequence, next_nonce_none_pending};
 use crate::evm::rpc::{JsonRpc, RpcCallError};
 pub(crate) use crate::evm::signer::{Eip1559Transaction, EvmLocalSigner};
 use crate::evm::sync_send::{SignedTransaction, SyncSender};
-use algo_mm_core::{
+use monte_core::{
     ActionLifecycleTimestamps, InstrumentId, InternalOrderId, OrderType,
     ResponseLifecycleTimestamps, Side, TimeInForce, Timestamp, VenueOrderId,
 };
-use algo_mm_execution::live_wake::{self, WakingSender};
-use algo_mm_execution::{
+use monte_execution::live_wake::{self, WakingSender};
+use monte_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, OrderEvent,
     OrderRequest, RejectReason, SubmitOrderRequest, TimedActionLifecycle, TimedOrderEvent,
     split_replaces,
@@ -447,7 +447,7 @@ pub trait KuruExecutionClient {
 }
 
 /// Kuru's per-order caps; the check itself is shared with every live venue.
-pub type KuruExecutionLimits = algo_mm_execution::ExecutionLimits;
+pub type KuruExecutionLimits = monte_execution::ExecutionLimits;
 
 pub struct GuardedKuruExecutionClient<C> {
     inner: C,
@@ -2449,7 +2449,7 @@ mod tests {
             let request = SubmitOrderRequest {
                 timestamp: 100,
                 internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
-                actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
+                actor_id: monte_core::ActorId::from("Aggressor:a"),
                 instrument: InstrumentId::from("KURU2.MONUSDC"),
                 side,
                 order_type: OrderType::Ioc,
@@ -2475,7 +2475,7 @@ mod tests {
             timestamp: 200,
             internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|buy|1"),
             venue_order_id: None,
-            actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+            actor_id: monte_core::ActorId::from("Quoter:q"),
             instrument: InstrumentId::from("KURU2.MONUSDC"),
             side: Side::Buy,
         };
@@ -2498,7 +2498,7 @@ mod tests {
                 timestamp: 200,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
                 venue_order_id: Some(VenueOrderId::from("11560335")),
-                actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+                actor_id: monte_core::ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU2.MONUSDC"),
                 side: Side::Sell,
             })
@@ -2524,7 +2524,7 @@ mod tests {
                 timestamp: 200,
                 internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|old|1"),
                 venue_order_id: Some(VenueOrderId::from("11560335")),
-                actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+                actor_id: monte_core::ActorId::from("Quoter:q"),
                 instrument: InstrumentId::from("KURU2.MONUSDC"),
                 side,
             }),
@@ -2662,7 +2662,7 @@ mod tests {
         else {
             unreachable!()
         };
-        OrderRequest::Replace(algo_mm_execution::ReplaceOrderRequest { cancel, submit })
+        OrderRequest::Replace(monte_execution::ReplaceOrderRequest { cancel, submit })
     }
 
     #[test]
@@ -2785,7 +2785,7 @@ mod tests {
         let request = SubmitOrderRequest {
             timestamp: 100,
             internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|buy|1"),
-            actor_id: algo_mm_core::ActorId::from("Aggressor:a"),
+            actor_id: monte_core::ActorId::from("Aggressor:a"),
             instrument: InstrumentId::from("KURU2.MONUSDC"),
             side: Side::Buy,
             order_type: OrderType::Ioc,
@@ -2855,7 +2855,7 @@ mod tests {
                 "Strategy:s|Quoter:q|{}|1",
                 if side == Side::Buy { "buy" } else { "sell" }
             )),
-            actor_id: algo_mm_core::ActorId::from("Quoter:q"),
+            actor_id: monte_core::ActorId::from("Quoter:q"),
             instrument: InstrumentId::from("KURU2.MONUSDC"),
             side,
             order_type: OrderType::Limit,

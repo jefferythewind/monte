@@ -5,8 +5,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.legacy_market import render_sidecar, sidecar_payload
-from algo_trading.market_data.metadata_db import ingest_segment_spool, write_local_segments_csv, write_manifest_segments_csv
+from monte.market_data.legacy_market import render_sidecar, sidecar_payload
+from monte.market_data.metadata_db import ingest_segment_spool, write_local_segments_csv, write_manifest_segments_csv
 
 
 def write_sidecar(market_dir: Path, instrument: str, market: dict) -> None:
@@ -42,7 +42,7 @@ class KuruImportIdentityTests(unittest.TestCase):
             options = dict(market_data_root=data, spool_root=spool,
                            database_url='postgresql://user:pass@example/db',
                            colo='fal', runner=runner)
-            with self.assertLogs('algo_trading.market_data.metadata_db', level='ERROR') as logs:
+            with self.assertLogs('monte.market_data.metadata_db', level='ERROR') as logs:
                 result = ingest_segment_spool(**options)
             self.assertEqual(result.segment_rows, 1)
             self.assertTrue((spool / '0.json').exists())

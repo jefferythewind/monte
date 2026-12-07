@@ -8,7 +8,7 @@ use crate::recorder_common::{
     AvroCodecChoice, env_var_any, initial_lookback_env, market_data_root_env,
     parse_segment_duration_env, rest_client, run_seconds_env,
 };
-use algo_mm_venues::bybit;
+use monte_venues::bybit;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::{env, path::PathBuf};
 use tokio::time::Duration;

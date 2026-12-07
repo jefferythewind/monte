@@ -16,9 +16,9 @@
 //!   book-derived signals after trade cleaning; they are not source market data
 //!   updates.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, SignalId};
-use algo_mm_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, SignalId};
+use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate, FeedTradeUpdate};
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
@@ -165,8 +165,8 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{apply_book, assert_notification, signal_config},
     };
-    use algo_mm_core::Side;
-    use algo_mm_feed::{Feed, FeedBookUpdate, FeedTradeUpdate, TradeUpdate};
+    use monte_core::Side;
+    use monte_feed::{Feed, FeedBookUpdate, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     #[test]

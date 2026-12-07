@@ -10,8 +10,8 @@ import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import BookSampler, SignalSamplingSpec
-from algo_trading.signal_sampling.historical_research import (
+from monte.signal_sampling import BookSampler, SignalSamplingSpec
+from monte.signal_sampling.historical_research import (
     HistoricalResearchClient,
     HistoricalResearchConfig,
     RemoteHistoricalResearchClient,
@@ -19,8 +19,8 @@ from algo_trading.signal_sampling.historical_research import (
     _run_checked,
     partitions_for_range,
 )
-from algo_trading.signals import Midpoint
-from algo_trading.strategy import (
+from monte.signals import Midpoint
+from monte.strategy import (
     Quoter,
     SimulationCase,
     SIMULATION_CSVS,
@@ -204,11 +204,11 @@ class HistoricalResearchTests(unittest.TestCase):
             client = RemoteHistoricalResearchClient(
                 RemoteHistoricalResearchConfig(
                     host="hetzner",
-                    user="algo",
-                    repo_path="/srv/algo-mm",
+                    user="monte",
+                    repo_path="/srv/monte",
                     colo="tok",
                     remote="hetzner:your-bucket-name",
-                    remote_rclone_config_path="/etc/algo-mm/rclone.conf",
+                    remote_rclone_config_path="/etc/monte/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
             )
@@ -218,9 +218,9 @@ class HistoricalResearchTests(unittest.TestCase):
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 nonlocal uploaded_spec
                 commands.append(argv)
-                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     Path(argv[-1]).write_text("timestamp,mid\n1,2\n", encoding="utf-8")
-                if argv[0] == "scp" and str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and str(argv[-1]).startswith("monte@"):
                     uploaded_spec = json.loads(Path(argv[-2]).read_text(encoding="utf-8"))
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -262,9 +262,9 @@ class HistoricalResearchTests(unittest.TestCase):
             )
             # A tok job fetches tok's prefixes into tok's trees.
             self.assertIn("--market-data-root /data/market_data/tok", prefetch_run)
-            self.assertIn("--catalog-root /data/algo-mm-catalog/tok", prefetch_run)
+            self.assertIn("--catalog-root /data/monte-catalog/tok", prefetch_run)
             self.assertIn("--remote hetzner:your-bucket-name --colo tok", prefetch_run)
-            self.assertIn("RCLONE_CONFIG=/etc/algo-mm/rclone.conf", prefetch_run)
+            self.assertIn("RCLONE_CONFIG=/etc/monte/rclone.conf", prefetch_run)
             self.assertIn("--instrument COINBASE.MONUSD", prefetch_run)
             remote_run = next(command for command in ssh_commands if "target/release/signal_sampling" in command)
             self.assertNotIn("scripts/signal_sampling/historical_research.py prefetch", remote_run)
@@ -290,11 +290,11 @@ class HistoricalResearchTests(unittest.TestCase):
             client = RemoteHistoricalResearchClient(
                 RemoteHistoricalResearchConfig(
                     host="hetzner",
-                    user="algo",
-                    repo_path="/srv/algo-mm",
+                    user="monte",
+                    repo_path="/srv/monte",
                     colo="fal",
                     remote="hetzner:your-bucket-name",
-                    remote_rclone_config_path="/etc/algo-mm/rclone.conf",
+                    remote_rclone_config_path="/etc/monte/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
             )
@@ -302,7 +302,7 @@ class HistoricalResearchTests(unittest.TestCase):
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 commands.append(argv)
-                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     Path(argv[-1]).write_text("timestamp,mid\n1,2\n", encoding="utf-8")
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -346,8 +346,8 @@ class HistoricalResearchTests(unittest.TestCase):
             client = RemoteHistoricalResearchClient(
                 RemoteHistoricalResearchConfig(
                     host="hetzner",
-                    user="algo",
-                    repo_path="/srv/algo-mm",
+                    user="monte",
+                    repo_path="/srv/monte",
                     colo="fal",
                     remote_output_root="/data/historical_outputs",
                 )
@@ -355,11 +355,11 @@ class HistoricalResearchTests(unittest.TestCase):
             uploaded_specs: list[dict[str, object]] = []
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
-                if argv[0] == "scp" and str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and str(argv[-1]).startswith("monte@"):
                     uploaded_specs.append(
                         json.loads(Path(argv[-2]).read_text(encoding="utf-8"))
                     )
-                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     shard_name = Path(argv[-1]).name
                     rows_by_shard = {
                         "shard-0000.csv": "timestamp,mid\n0,10\n3000000000,13\n4000000000,14\n",
@@ -456,11 +456,11 @@ class HistoricalResearchTests(unittest.TestCase):
             client = RemoteHistoricalResearchClient(
                 RemoteHistoricalResearchConfig(
                     host="hetzner",
-                    user="algo",
-                    repo_path="/srv/algo-mm",
+                    user="monte",
+                    repo_path="/srv/monte",
                     colo="fal",
                     remote="hetzner:your-bucket-name",
-                    remote_rclone_config_path="/etc/algo-mm/rclone.conf",
+                    remote_rclone_config_path="/etc/monte/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
             )
@@ -501,9 +501,9 @@ class HistoricalResearchTests(unittest.TestCase):
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 commands.append(argv)
-                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     write_result_archive(Path(argv[-1]))
-                if argv[0] == "scp" and str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and str(argv[-1]).startswith("monte@"):
                     remote_path = str(argv[-1]).split(":", 1)[1]
                     uploaded_files[Path(remote_path).name] = json.loads(
                         Path(argv[-2]).read_text(encoding="utf-8")
@@ -665,11 +665,11 @@ class HistoricalResearchTests(unittest.TestCase):
             client = RemoteHistoricalResearchClient(
                 RemoteHistoricalResearchConfig(
                     host="hetzner",
-                    user="algo",
-                    repo_path="/srv/algo-mm",
+                    user="monte",
+                    repo_path="/srv/monte",
                     colo="fal",
                     remote="hetzner:your-bucket-name",
-                    remote_rclone_config_path="/etc/algo-mm/rclone.conf",
+                    remote_rclone_config_path="/etc/monte/rclone.conf",
                     remote_output_root="/data/historical_outputs",
                 )
             )
@@ -740,9 +740,9 @@ class HistoricalResearchTests(unittest.TestCase):
 
             def fake_runner(argv: list[str]) -> subprocess.CompletedProcess[str]:
                 commands.append(argv)
-                if argv[0] == "scp" and not str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     write_result_archive(Path(argv[-1]))
-                if argv[0] == "scp" and str(argv[-1]).startswith("algo@"):
+                if argv[0] == "scp" and str(argv[-1]).startswith("monte@"):
                     remote_path = str(argv[-1]).split(":", 1)[1]
                     uploaded_files[remote_path] = json.loads(
                         Path(argv[-2]).read_text(encoding="utf-8")
@@ -820,7 +820,7 @@ class ColoResearchConfigTests(unittest.TestCase):
         config = HistoricalResearchConfig(colo="tok", remote="hetzner:your-bucket-name")
 
         self.assertEqual(config.market_data_root, Path("/data/market_data/tok"))
-        self.assertEqual(config.catalog_root, Path("/data/algo-mm-catalog/tok"))
+        self.assertEqual(config.catalog_root, Path("/data/monte-catalog/tok"))
         self.assertEqual(config.object_store.data_prefix, "tok/market-data/v1")
         self.assertEqual(config.object_store.catalog_prefix, "tok/catalog/v1")
 
@@ -851,7 +851,7 @@ class ColoResearchConfigTests(unittest.TestCase):
             )
         self.assertEqual(config.colo, "tok")
         self.assertEqual(str(config.market_data_root), "/mnt/md/tok")
-        self.assertEqual(str(config.catalog_root), "/data/algo-mm-catalog/tok")
+        self.assertEqual(str(config.catalog_root), "/data/monte-catalog/tok")
 
 
 if __name__ == "__main__":

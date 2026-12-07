@@ -21,21 +21,21 @@ flags.
 
 | Variable | Used by | Meaning |
 | --- | --- | --- |
-| `PYTHONPATH=src` | Python scripts/tests | Makes the local `algo_trading` package importable without installing it. |
-| `ALGO_MM_CARGO_PROFILE` | Python wrappers (`signal_sampling`, `strategy_simulation`) | Set to `release` for research runs (5–7× faster, identical output); leave unset (`dev`) for tests. |
+| `PYTHONPATH=src` | Python scripts/tests | Makes the local `monte` package importable without installing it. |
+| `MONTE_CARGO_PROFILE` | Python wrappers (`signal_sampling`, `strategy_simulation`) | Set to `release` for research runs (5–7× faster, identical output); leave unset (`dev`) for tests. |
 | `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
-| `ALGO_MM_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
+| `MONTE_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
 | `RUST_LOG` | Rust binaries using logging | Optional log filtering. |
-| `ALGO_CONTROL_REPO` | deployment helpers, research scripts | Your clone of the control repo, which holds the colos file and each host's configs; see [Control Hosts](../operations/host-roles.md#control-hosts). |
-| `ALGO_RESEARCH_TARGET_HOST_CONFIG`, `ALGO_RESEARCH_SERVICES_CONFIG` | research scripts and examples | The host config of the host to run jobs on and a services config, relative to the control repo; see [Host Roles](../operations/host-roles.md#on-a-research-host-from-a-control-host). |
+| `MONTE_CONTROL_REPO` | deployment helpers, research scripts | Your clone of the control repo, which holds the colos file and each host's configs; see [Control Hosts](../operations/host-roles.md#control-hosts). |
+| `MONTE_RESEARCH_TARGET_HOST_CONFIG`, `MONTE_RESEARCH_SERVICES_CONFIG` | research scripts and examples | The host config of the host to run jobs on and a services config, relative to the control repo; see [Host Roles](../operations/host-roles.md#on-a-research-host-from-a-control-host). |
 
 Cargo is fine while developing. For repeated work, build release binaries once
 and call `target/release/<binary>` directly:
 
 ```sh
-cargo build --release -p algo-mm-signal-sampling --bin signal_sampling
-cargo build --release -p algo-mm-runtime --bin strategy_simulation
+cargo build --release -p monte-signal-sampling --bin signal_sampling
+cargo build --release -p monte-runtime --bin strategy_simulation
 ```
 
 ## Fixture Checks
@@ -72,7 +72,7 @@ the fixture's `simulation.json`; review the `actions.csv`, `responses.csv`,
 `result.json`; batch fixtures use `summary.json`.
 
 ```sh
-cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
+cargo run -q -p monte-runtime --bin strategy_simulation -- \
   --config tests/fixtures/simulations/kuru2_monusdc_20261204/simulation.json \
   > tests/fixtures/simulations/kuru2_monusdc_20261204/result.json
 ```
@@ -83,7 +83,7 @@ Run from a JSON spec:
 
 ```sh
 MARKET_DATA_ROOT=tests/fixtures/market_data \
-cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
+cargo run -q -p monte-signal-sampling --bin signal_sampling -- \
   --spec /path/to/spec.json \
   --output-path target/samples/samples.csv
 ```
@@ -96,7 +96,7 @@ Build a trace JSON for Signal Viewer:
 
 ```sh
 MARKET_DATA_ROOT=tests/fixtures/market_data \
-cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
+cargo run -q -p monte-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument KURU2.MONUSDC \
   --book-depth 50 \
@@ -111,8 +111,8 @@ With profiling (summary on stderr; CSV unchanged; see
 [Profiling](../core-workflow/profiling.md)):
 
 ```sh
-ALGO_MM_PROFILE=1 cargo run -q \
-  -p algo-mm-signal-sampling \
+MONTE_PROFILE=1 cargo run -q \
+  -p monte-signal-sampling \
   --features profiling \
   --bin signal_sampling -- \
   --spec /path/to/spec.json \
@@ -124,7 +124,7 @@ ALGO_MM_PROFILE=1 cargo run -q \
 Run one simulation config:
 
 ```sh
-cargo run -q -p algo-mm-runtime --bin strategy_simulation -- \
+cargo run -q -p monte-runtime --bin strategy_simulation -- \
   --config target/simulation/simulation.json
 ```
 
@@ -132,7 +132,7 @@ With profiling:
 
 ```sh
 cargo run -q \
-  -p algo-mm-runtime \
+  -p monte-runtime \
   --features profiling \
   --bin strategy_simulation -- \
   --config target/simulation/simulation.json \
@@ -205,7 +205,7 @@ See [Signal Viewer](../core-workflow/signal-viewer.md).
 Print feed-owned books after matching updates:
 
 ```sh
-cargo run -q -p algo-mm-market-data --bin feed_replay -- \
+cargo run -q -p monte-market-data --bin feed_replay -- \
   --instrument KURU2.MONUSDC \
   --date 2026-10-19 \
   --start-time 14:45:00 \
@@ -269,10 +269,10 @@ PYTHONPATH=src python3 scripts/market_data/fixture.py plan \
 Ingest finalized segment events now, on a deployed host:
 
 ```sh
-sudo systemctl start algo-mm-spool-ingest.service
+sudo systemctl start monte-spool-ingest.service
 ```
 
-- `algo-mm-spool-ingest.timer` runs this service independently of uploads, one
+- `monte-spool-ingest.timer` runs this service independently of uploads, one
   minute after each completed run.
 - The installed script supplies the environment and locks the spool. Use the
   service whenever the timer is enabled.
@@ -283,7 +283,7 @@ service: the direct CLI does not take the service script's spool lock.
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py ingest-spool \
   --market-data-root /data/market_data/fal \
-  --spool-root /data/algo-mm-segment-spool \
+  --spool-root /data/monte-segment-spool \
   --colo fal \
   --table-name market_data_segments
 ```
@@ -293,7 +293,7 @@ Build local catalog manifests:
 ```sh
 PYTHONPATH=src python3 scripts/market_data/catalog.py build \
   --market-data-root /data/market_data/fal \
-  --catalog-root /data/algo-mm-catalog/fal \
+  --catalog-root /data/monte-catalog/fal \
   --closed-only
 ```
 
@@ -314,13 +314,13 @@ Export uploaded rows for one UTC date as manifests, then upload them:
 ```sh
 PYTHONPATH=src python3 scripts/market_data/metadata_db.py export-manifests \
   --market-data-root /data/market_data/fal \
-  --catalog-root /data/algo-mm-catalog/fal \
+  --catalog-root /data/monte-catalog/fal \
   --date 2026-06-20 \
   --colo fal \
   --table-name market_data_segments
 
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-manifests \
-  --catalog-root /data/algo-mm-catalog/fal \
+  --catalog-root /data/monte-catalog/fal \
   --remote hetzner:your-bucket-name \
   --colo fal \
   --execute
@@ -331,7 +331,7 @@ Legacy manifest-driven upload:
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py upload \
   --market-data-root /data/market_data/fal \
-  --catalog-root /data/algo-mm-catalog/fal \
+  --catalog-root /data/monte-catalog/fal \
   --remote hetzner:your-bucket-name \
   --colo fal \
   --execute
@@ -342,7 +342,7 @@ Fetch one catalog partition:
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py fetch-partition \
   --market-data-root /data/market_data/fal \
-  --catalog-root /data/algo-mm-catalog/fal \
+  --catalog-root /data/monte-catalog/fal \
   --remote hetzner:your-bucket-name \
   --colo fal \
   --partition kuru/MONUSDC/default/2026-06-20 \
@@ -392,14 +392,14 @@ Pull and rebuild the release binaries on a host, as the service user (see
 [Pull and rebuild](../operations/deployment.md#pull-and-rebuild)):
 
 ```sh
-sudo -u algo -H /srv/algo-mm/scripts/deployment/build-release.sh --pull
+sudo -u monte -H /srv/monte/scripts/deployment/build-release.sh --pull
 ```
 
 Check that a runtime config and strategy assemble into a strategy process
 without connecting to a venue (`--validate-only` only parses the config):
 
 ```sh
-cargo run -q -p algo-mm-runtime --bin algo_mm_bot -- \
+cargo run -q -p monte-runtime --bin monte_bot -- \
   --config /path/to/runtime-config.json \
   --strategy /path/to/strategy.json \
   --dry-run
@@ -413,7 +413,7 @@ prints the plan. See
 [Kuru2 Live](../venues/order-entry/kuru2.md):
 
 ```sh
-cargo run -q -p algo-mm-runtime --bin kuru2_onboard -- \
+cargo run -q -p monte-runtime --bin kuru2_onboard -- \
   --secrets-env /path/to/onboard.env --submit
 ```
 

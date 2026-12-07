@@ -1,5 +1,5 @@
 use crate::formatting::{format_quantity, format_total};
-use algo_mm_feed::{Feed, FeedBookLevel};
+use monte_feed::{Feed, FeedBookLevel};
 
 const BOOK_DEPTH: usize = 10;
 const LEVEL_INDEX_WIDTH: usize = 2;

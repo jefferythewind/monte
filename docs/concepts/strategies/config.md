@@ -63,8 +63,8 @@ One Quoter per instrument, sharing a reference price and a
   [Several Venues](../../operations/live-strategies.md#several-venues).
 
 ```python
-from algo_trading.signals import Midpoint
-from algo_trading.strategy import LinearProjector, Quoter, Strategy
+from monte.signals import Midpoint
+from monte.strategy import LinearProjector, Quoter, Strategy
 
 KURU2_INSTRUMENT = "KURU2.MONUSDC"
 PERPL_INSTRUMENT = "PERPL.MONAUSDP"
@@ -137,7 +137,7 @@ beyond subscribing to it. The feeds themselves stay generated.
 
 ### `max_book_depth_bps`
 
-Venues that stream absolute level quantities (Binance, Bybit, Coinbase,
+Venues that stream absolute level quantities (Binance, Bybit, Coinbase, Gate,
 Kraken, Lighter, OKX), and UNIV3 and UNIV4 pools, whose drawn books run to 501
 levels a side, can send far more book than a Strategy prices against.
 Holding it is not free: every change near the touch shifts the side, and every
@@ -197,7 +197,7 @@ wall-clock time in an IANA time zone, so it follows daylight saving time:
 ```
 
 ```python
-from algo_trading.strategy import Strategy, TradingHours
+from monte.strategy import Strategy, TradingHours
 
 Strategy(
     actors=[quoter],

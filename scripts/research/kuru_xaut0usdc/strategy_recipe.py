@@ -8,9 +8,9 @@ import sys
 def find_repo_root(start: Path) -> Path:
     current = start.resolve()
     for candidate in [current, *current.parents]:
-        if (candidate / "src" / "algo_trading" / "strategy" / "simulation.py").exists():
+        if (candidate / "src" / "monte" / "strategy" / "simulation.py").exists():
             return candidate
-    raise RuntimeError("Run this script from inside the algo-mm repo.")
+    raise RuntimeError("Run this script from inside the monte repo.")
 
 
 REPO_ROOT = find_repo_root(Path(__file__))
@@ -18,9 +18,9 @@ SRC_DIR = REPO_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from algo_trading.fit_signals import SpreadFilteredMidpointFitSignal  # noqa: E402
-from algo_trading.fitting import load_signal  # noqa: E402
-from algo_trading.strategy import Quoter, Strategy  # noqa: E402
+from monte.fit_signals import SpreadFilteredMidpointFitSignal  # noqa: E402
+from monte.fitting import load_signal  # noqa: E402
+from monte.strategy import Quoter, Strategy  # noqa: E402
 
 
 TARGET_INSTRUMENT = "KURU1.XAUT0USDC"

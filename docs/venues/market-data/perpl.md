@@ -164,8 +164,8 @@ Shared on-chain recorder settings, recorded-instruments lookup, and
 environment: [On-chain Venue Recording](../../operations/recorder-setup/onchain.md).
 The engine: [On-chain Recording Engine](../../reference/market-data-spec/onchain-engine.md).
 
-- **Binary**: `perpl_recorder` (package `algo-mm-market-data-recorder`), run
-  as `algo-mm-recorder-perpl.service` from the `recorders` entry in the
+- **Binary**: `perpl_recorder` (package `monte-market-data-recorder`), run
+  as `monte-recorder-perpl.service` from the `recorders` entry in the
   production services config.
 - **Code**: `crates/market_data/src/perpl/` (decoding, book, expiry,
   seeding, replay, and the snapshot check against the chain in `verify.rs`).

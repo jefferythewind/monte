@@ -7,8 +7,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
-from algo_trading.signals import BookField, TradeAttrImpulse
+from monte.signal_sampling import SignalSampling, ClockSampler, SignalSamplingSpec, TradeSampler
+from monte.signals import BookField, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 from tests.perpl_rpc_fixture import FIRST_BLOCK, LAST_OFFSET, MARKET_ID, START, rpc_server
 
@@ -17,8 +17,8 @@ FIXTURE = REPO / 'tests/fixtures/perpl_book'
 
 
 def build_binaries():
-    subprocess.run(['cargo', 'build', '-q', '-p', 'algo-mm-market-data-recorder',
-                    '--bin', 'perpl_recorder', '-p', 'algo-mm-signal-sampling', '--bin', 'signal_sampling'],
+    subprocess.run(['cargo', 'build', '-q', '-p', 'monte-market-data-recorder',
+                    '--bin', 'perpl_recorder', '-p', 'monte-signal-sampling', '--bin', 'signal_sampling'],
                    cwd=REPO, check=True)
 
 

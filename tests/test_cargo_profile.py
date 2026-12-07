@@ -5,14 +5,14 @@ from pathlib import Path
 import unittest
 from unittest import mock
 
-from algo_trading._cargo import (
+from monte._cargo import (
     CARGO_PROFILE_ENV,
     cargo_profile,
     cargo_profile_args,
     cargo_profile_dir,
 )
-from algo_trading.signal_sampling import sampling
-from algo_trading.strategy.simulation import run_strategy_simulation_binary
+from monte.signal_sampling import sampling
+from monte.strategy.simulation import run_strategy_simulation_binary
 
 
 class CargoProfileTests(unittest.TestCase):

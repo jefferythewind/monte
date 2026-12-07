@@ -3,8 +3,8 @@ use crate::evm_rpc::EvmRpcClient;
 use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::recorded_instruments::load_recorded;
 use crate::recorder_common::parse_env;
-use algo_mm_venues::evm::market_definition::ensure_distinct_names;
-use algo_mm_venues::kuru::definition::{self, MarketDefinition};
+use monte_venues::evm::market_definition::ensure_distinct_names;
+use monte_venues::kuru::definition::{self, MarketDefinition};
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -80,7 +80,7 @@ impl MarketConfig {
 
 /// One entry of the recorded instruments file: an OrderBook address. The
 /// instrument ID comes from the naming rule in
-/// `algo_mm_venues::kuru::definition`, never from the host.
+/// `monte_venues::kuru::definition`, never from the host.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct RecordedMarket {

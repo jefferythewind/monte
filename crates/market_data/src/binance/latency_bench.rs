@@ -2,7 +2,7 @@
 //! reports it: `published_ts_ns - received_ts_ns` of every envelope, over a
 //! synthetic BTCUSDT spot diff-depth and trade stream seeded by a REST
 //! snapshot, as prod records, one diff per millisecond. Run with
-//! `cargo test -p algo-mm-market-data --release binance_recorder_latency -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release binance_recorder_latency -- --ignored --nocapture`.
 use super::recorder_tests::with_binance_vars;
 use super::*;
 use crate::latency_bench::{

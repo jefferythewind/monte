@@ -11,12 +11,12 @@
 
 use crate::RuntimeBuildError;
 use crate::worker_venue::{WorkerLiveExecutionVenue, guard};
-use algo_mm_config::{LighterNetworkConfig, LighterVenueConfig, VenueConfig};
-use algo_mm_strategy::OrderSizeRules;
-use algo_mm_venues::lighter::{
+use monte_config::{LighterNetworkConfig, LighterVenueConfig, VenueConfig};
+use monte_strategy::OrderSizeRules;
+use monte_venues::lighter::{
     LighterLiveConfig, MarketDefinition, connect_lighter_live_venue, fetch_definition_blocking,
 };
-use algo_mm_venues::strategy_key;
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 /// Cancels execute within the account tier's speed bump: none on Premium,
@@ -157,7 +157,7 @@ fn venue_error(message: String) -> RuntimeBuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_venues::lighter::MarketKind;
+    use monte_venues::lighter::MarketKind;
 
     #[test]
     fn order_rules_come_from_the_market_definition() {

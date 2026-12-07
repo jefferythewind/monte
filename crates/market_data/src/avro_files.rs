@@ -794,7 +794,7 @@ mod tests {
     /// land, even when two threads read the same nanosecond.
     #[test]
     fn writer_threads_finalizing_one_window_each_announce_their_segment() {
-        let spool = unique_temp_dir("algo-mm-spool-threads");
+        let spool = unique_temp_dir("monte-spool-threads");
         let (threads, per_thread) = (9, 500);
         let barrier = std::sync::Barrier::new(threads);
         std::thread::scope(|scope| {
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn discover_avro_files_at_or_before_returns_newest_first() {
-        let root = unique_temp_dir("algo-mm-avro-before");
+        let root = unique_temp_dir("monte-avro-before");
         let day = root.join("2026").join("06").join("29");
         fs::create_dir_all(&day).unwrap();
         fs::write(day.join("100_199.avro"), b"").unwrap();
@@ -835,7 +835,7 @@ mod tests {
 
     #[test]
     fn discover_avro_files_includes_segment_starting_at_replay_end() {
-        let root = unique_temp_dir("algo-mm-avro-end-boundary");
+        let root = unique_temp_dir("monte-avro-end-boundary");
         let start_ns = 1_782_694_800_000_000_000;
         let end_ns = 1_782_695_700_000_000_000;
         let day = dated_partition_dir(&root, start_ns).unwrap();
@@ -869,7 +869,7 @@ mod tests {
     /// just before it. The search has to reach past the range to find it.
     #[test]
     fn discover_avro_files_reaches_past_the_requested_range() {
-        let root = unique_temp_dir("algo-mm-avro-slack");
+        let root = unique_temp_dir("monte-avro-slack");
         let start_ns = 1_782_694_800_000_000_000;
         let end_ns = start_ns + 60 * 1_000_000_000;
         let day = dated_partition_dir(&root, start_ns).unwrap();
@@ -919,7 +919,7 @@ mod tests {
 
     #[test]
     fn ensure_avro_files_cover_start_requires_covering_segment() {
-        let root = unique_temp_dir("algo-mm-avro-cover");
+        let root = unique_temp_dir("monte-avro-cover");
         fs::create_dir_all(&root).unwrap();
         let first = root.join("100_199.avro");
         let second = root.join("200_299.avro");
@@ -939,7 +939,7 @@ mod tests {
 
     #[test]
     fn ensure_avro_files_cover_end_requires_covering_segment() {
-        let root = unique_temp_dir("algo-mm-avro-cover-end");
+        let root = unique_temp_dir("monte-avro-cover-end");
         fs::create_dir_all(&root).unwrap();
         let first = root.join("100_199.avro");
         let second = root.join("200_299.avro");
@@ -967,7 +967,7 @@ mod tests {
     /// reaching the end.
     #[test]
     fn partition_coverage_names_the_newest_segment_and_ignores_open_ones() {
-        let root = unique_temp_dir("algo-mm-avro-partition-end");
+        let root = unique_temp_dir("monte-avro-partition-end");
         let day = root.join("1970/01/01");
         fs::create_dir_all(&day).unwrap();
         for name in ["50.avro", "100_199.avro", "200_299.avro"] {

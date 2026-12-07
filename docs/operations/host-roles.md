@@ -11,12 +11,12 @@
 - **Strategies run on the prod host whose recorders they read.** NATS listens
   on `127.0.0.1`, so the live stream never leaves the host.
 - **Everything production runs, and every research job sent to a host, is a
-  release build** from `/srv/algo-mm/target/release`. Only tests, and Python
+  release build** from `/srv/monte/target/release`. Only tests, and Python
   wrappers left at their default, build `dev`.
 - **Research is driven from a control host.** Python builds the spec and
   sends it to a host, which fetches the archive and replays it with that
   host's release binaries. To replay code that is not deployed there, run in
-  your own checkout with `ALGO_MM_CARGO_PROFILE=release`.
+  your own checkout with `MONTE_CARGO_PROFILE=release`.
 
 Setting up each kind: [Deployment](deployment.md). Accounts and file modes:
 [Users And Permissions](users-and-permissions.md). How the services fit
@@ -73,17 +73,17 @@ the control repo, `deploy/hosts/<host>/`; see
 
 | Process | What it does | Runs as | Build |
 | --- | --- | --- | --- |
-| Recorders (`algo-mm-recorder-<name>.service`) | One per venue, per category for Binance, Bybit, and OKX: record segments and publish the live stream | systemd service | `target/release/<venue>_recorder` |
+| Recorders (`monte-recorder-<name>.service`) | One per venue, per category for Binance, Bybit, Gate, and OKX: record segments and publish the live stream | systemd service | `target/release/<venue>_recorder` |
 | NATS server | Carries the live stream on `127.0.0.1:4222` | systemd service | Ubuntu's `nats-server` package |
-| Strategy processes (`algo_mm_bot`) | One per strategy, reading the live stream and sending orders | systemd service per strategy; see [Running Live Strategies](live-strategies.md) | `target/release/algo_mm_bot` |
-| LiveViewer (`algo-mm-live-viewer.service`) | Live ladders, strategy status, operator controls | systemd service | `target/release/live_viewer` |
-| Spool ingestion (`algo-mm-spool-ingest.timer`) | Registers finalized segments in the segment index | timer | Python |
-| Upload and manifest export (`algo-mm-catalog-upload.timer`, `algo-mm-manifest-export.timer`) | Copy segments to the colo's trees in object storage | timers | Python and rclone |
-| Segment compactor (`algo-mm-segment-compactor`) | Recompresses segments off the recorders' threads, when `segment_compaction.enabled` | systemd service | `target/release/segment_compactor` |
-| Hourly market stats (`algo-mm-hourly-market-stats.timer`) | Hourly statistics for the Data Dashboard, when `market_stats_job.enabled` | timer | Python and `target/release/signal_sampling` |
+| Strategy processes (`monte_bot`) | One per strategy, reading the live stream and sending orders | systemd service per strategy; see [Running Live Strategies](live-strategies.md) | `target/release/monte_bot` |
+| LiveViewer (`monte-live-viewer.service`) | Live ladders, strategy status, operator controls | systemd service | `target/release/live_viewer` |
+| Spool ingestion (`monte-spool-ingest.timer`) | Registers finalized segments in the segment index | timer | Python |
+| Upload and manifest export (`monte-catalog-upload.timer`, `monte-manifest-export.timer`) | Copy segments to the colo's trees in object storage | timers | Python and rclone |
+| Segment compactor (`monte-segment-compactor`) | Recompresses segments off the recorders' threads, when `segment_compaction.enabled` | systemd service | `target/release/segment_compactor` |
+| Hourly market stats (`monte-hourly-market-stats.timer`) | Hourly statistics for the Data Dashboard, when `market_stats_job.enabled` | timer | Python and `target/release/signal_sampling` |
 
-- Every unit runs as the service user `algo` from `/srv/algo-mm`.
-  `build-release.sh --pull`, run as `algo`, is the only build, and a service
+- Every unit runs as the service user `monte` from `/srv/monte`.
+  `build-release.sh --pull`, run as `monte`, is the only build, and a service
   picks up a new binary only when it restarts.
 - Strategies must run here, next to the recorders whose live stream they
   read: NATS listens only on `127.0.0.1`. A prod host in a colo that already
@@ -135,9 +135,9 @@ store, and research fetches every colo from there.
    segments on its own disk, unregistered and invisible to research. It
    needs what every uploading host has:
    - `local_rclone_config_path` in the host config, so the helper installs
-     `/etc/algo-mm/rclone.conf`, and `rclone_remote` and
+     `/etc/monte/rclone.conf`, and `rclone_remote` and
      `rclone_config_path` in the services config.
-   - In `/etc/algo-mm/algo-mm.env`, `RCLONE_CONFIG` and
+   - In `/etc/monte/monte.env`, `RCLONE_CONFIG` and
      `MARKET_DATA_SEGMENTS_DATABASE_URL`, the index every colo shares. The
      env file template sets the first, but the helper installs it only when
      the file is missing: a host whose env file predates uploading needs
@@ -155,9 +155,9 @@ Set up with a `research-host.json` in the host's folder
 (`install_services: false`); see
 [Research Host](deployment.md#research-host).
 
-- The same checkout at `/srv/algo-mm`, built with the same
-  `build-release.sh --pull`, owned by `algo`, with the rclone config at
-  `/etc/algo-mm/rclone.conf`.
+- The same checkout at `/srv/monte`, built with the same
+  `build-release.sh --pull`, owned by `monte`, with the rclone config at
+  `/etc/monte/rclone.conf`.
 - No NATS, recorders, strategies, LiveViewer, or upload timers. It never
   writes to object storage.
 - It runs the jobs `RemoteHistoricalResearchClient` sends: each fetches the
@@ -179,7 +179,7 @@ fetch skips any segment already there with the expected hash.
 - Research then competes with recording and trading for CPU, memory, disk,
   and network. A long replay can delay recorders' writes and strategies'
   decisions. Move research to a research host once it does.
-- Never build in `/srv/algo-mm` for research on a prod host. Services and
+- Never build in `/srv/monte` for research on a prod host. Services and
   the stats job run `target/release` from it, so a research build there
   replaces the binaries production runs. Use your own checkout; see
   [Running Research](#running-research).
@@ -236,17 +236,17 @@ task. Each one works only if it is configured:
 | What | Why |
 | --- | --- |
 | A checkout of this repo, Python 3.10 or newer | Every helper and research script runs from it |
-| A clone of the control repo, and `ALGO_CONTROL_REPO` set to it | The helpers read `deploy/colos.csv` from it and refuse configs from anywhere else |
+| A clone of the control repo, and `MONTE_CONTROL_REPO` set to it | The helpers read `deploy/colos.csv` from it and refuse configs from anywhere else |
 | `deploy/rclone.conf` in that clone, if a host config names it | It is git-ignored, so each clone needs its own |
 | SSH access by key to each host it deploys or sends jobs to, as the host config's `ssh_user` | Every plan and every research job runs over SSH; research jobs use `BatchMode=yes` by default, so a password prompt fails them |
-| `ALGO_RESEARCH_TARGET_HOST_CONFIG` and `ALGO_RESEARCH_SERVICES_CONFIG`, to run the scripts under `scripts/research/` and `examples/` | They name the host to send jobs to; see below |
+| `MONTE_RESEARCH_TARGET_HOST_CONFIG` and `MONTE_RESEARCH_SERVICES_CONFIG`, to run the scripts under `scripts/research/` and `examples/` | They name the host to send jobs to; see below |
 
 The two research variables depend on where jobs run; a relative path is in
 the control repo. The services config gives only the data roots, bucket, and
 repo path, which every host shares, so a research host borrows a prod
 host's:
 
-| Jobs run on | `ALGO_RESEARCH_TARGET_HOST_CONFIG` | `ALGO_RESEARCH_SERVICES_CONFIG` |
+| Jobs run on | `MONTE_RESEARCH_TARGET_HOST_CONFIG` | `MONTE_RESEARCH_SERVICES_CONFIG` |
 | --- | --- | --- |
 | A research host | `deploy/hosts/fal1/research-host.json` | A prod host's, such as `deploy/hosts/fal0/production-services.json` |
 | A prod host, or a host that does both | `deploy/hosts/fal0/production-host.json` | `deploy/hosts/fal0/production-services.json` |
@@ -259,7 +259,7 @@ host's:
 - **Deploy a host from one control host at a time.** Nothing locks a host
   against two plans, so two at once would interleave their steps on its
   checkout and services.
-- **A control host needs no `/etc/algo-mm` or market data.** To replay
+- **A control host needs no `/etc/monte` or market data.** To replay
   locally instead, fetch data into your own checkout; see
   [In your own checkout](#in-your-own-checkout).
 
@@ -269,7 +269,7 @@ host's:
 | --- | --- | --- |
 | Recorders, strategies, LiveViewer, compactor, stats job | release | `target/release`, built by `build-release.sh` |
 | Research jobs sent with `RemoteHistoricalResearchClient` | release | The research host's `target/release` |
-| Python wrappers (`SignalSampling.run`, `StrategySimulation`) in your own checkout | `dev`, or release with `ALGO_MM_CARGO_PROFILE=release` | Built by the wrapper in that checkout |
+| Python wrappers (`SignalSampling.run`, `StrategySimulation`) in your own checkout | `dev`, or release with `MONTE_CARGO_PROFILE=release` | Built by the wrapper in that checkout |
 | Historical dispatch, and backfill without `--binary-dir` | release | `cargo run --release` in that checkout |
 | `cargo test`, the Python test suite, and CI | `dev` | Built by the tests |
 
@@ -286,25 +286,25 @@ host's:
 The usual path. The host replays with whatever its `target/release` holds.
 
 1. Deploy the code you want to replay to the research host: merge it, then
-   run `build-release.sh --pull` there as `algo`. A job replays the host's
+   run `build-release.sh --pull` there as `monte`. A job replays the host's
    build, not your checkout.
 2. A job reads the research host's host config, such as
    `deploy/hosts/fal1/research-host.json` in the control repo, and a
    services config for the data paths; the research host has none of its
    own, so use a prod host's. Scripts under `scripts/research/` and
-   `examples/` read the two from `ALGO_RESEARCH_TARGET_HOST_CONFIG` and
-   `ALGO_RESEARCH_SERVICES_CONFIG`, relative to `ALGO_CONTROL_REPO`; see
+   `examples/` read the two from `MONTE_RESEARCH_TARGET_HOST_CONFIG` and
+   `MONTE_RESEARCH_SERVICES_CONFIG`, relative to `MONTE_CONTROL_REPO`; see
    [Control Hosts](#control-hosts):
 
    ```sh
-   export ALGO_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/fal1/research-host.json
-   export ALGO_RESEARCH_SERVICES_CONFIG=deploy/hosts/fal0/production-services.json
+   export MONTE_RESEARCH_TARGET_HOST_CONFIG=deploy/hosts/fal1/research-host.json
+   export MONTE_RESEARCH_SERVICES_CONFIG=deploy/hosts/fal0/production-services.json
    ```
 3. Build the spec in Python and send it:
 
    ```python
-   from algo_trading.deployment.research_files import research_deploy_files
-   from algo_trading.signal_sampling.historical_research import (
+   from monte.deployment.research_files import research_deploy_files
+   from monte.signal_sampling.historical_research import (
        RemoteHistoricalResearchClient,
        RemoteHistoricalResearchConfig,
    )
@@ -328,9 +328,9 @@ The usual path. The host replays with whatever its `target/release` holds.
 For code the host has not built: a branch, or a change you are trying.
 
 - On a control host with a local copy of the data, or on a research host in a
-  checkout of your own, never in `/srv/algo-mm`.
+  checkout of your own, never in `/srv/monte`.
 - Set the variables in [Environment Variables](#environment-variables),
-  including `ALGO_MM_CARGO_PROFILE=release`; the wrappers build and run that
+  including `MONTE_CARGO_PROFILE=release`; the wrappers build and run that
   checkout's binaries.
 - Fetch data with `scripts/signal_sampling/historical_research.py prefetch`,
   which reads `RCLONE_CONFIG`, into a root you then pass as
@@ -342,21 +342,21 @@ For code the host has not built: a branch, or a change you are trying.
 
 A job sent with `RemoteHistoricalResearchClient` needs nothing set on the
 host: the client sets `MARKET_DATA_ROOT` and `RCLONE_CONFIG` in each command.
-The `ALGO_CONTROL_REPO` and `ALGO_RESEARCH_*` variables are set on the
+The `MONTE_CONTROL_REPO` and `MONTE_RESEARCH_*` variables are set on the
 control host that sends it. In your own checkout:
 
 | Variable | Set it to | Read by |
 | --- | --- | --- |
-| `ALGO_MM_CARGO_PROFILE` | `release` for replays of real data; unset for tests | `SignalSampling.run`, `StrategySimulation` |
+| `MONTE_CARGO_PROFILE` | `release` for replays of real data; unset for tests | `SignalSampling.run`, `StrategySimulation` |
 | `MARKET_DATA_ROOT` | The colo's tree, such as `/data/market_data/fal`, or wherever you fetched it | `signal_sampling`, `strategy_simulation` |
-| `RCLONE_CONFIG` | `/etc/algo-mm/rclone.conf` on a host, or your own copy | `historical_research.py prefetch`, rclone |
+| `RCLONE_CONFIG` | `/etc/monte/rclone.conf` on a host, or your own copy | `historical_research.py prefetch`, rclone |
 | `PYTHONPATH` | `src` | Every Python entry point |
 | `SIGNAL_SAMPLING_ROOT` | A directory for outputs, if a spec has no `output_path` | `SignalSampling.run` |
-| `ALGO_CONTROL_REPO` | Your clone of the control repo, such as `~/git/algo-control` | `hosts.py`, `ship-release.py`, `services.py validate`, research scripts |
-| `ALGO_RESEARCH_TARGET_HOST_CONFIG` | The host config of the host to run jobs on, such as `deploy/hosts/fal1/research-host.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
-| `ALGO_RESEARCH_SERVICES_CONFIG` | A services config, such as a prod host's `production-services.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
+| `MONTE_CONTROL_REPO` | Your clone of the control repo, such as `~/git/monte-control` | `hosts.py`, `ship-release.py`, `services.py validate`, research scripts |
+| `MONTE_RESEARCH_TARGET_HOST_CONFIG` | The host config of the host to run jobs on, such as `deploy/hosts/fal1/research-host.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
+| `MONTE_RESEARCH_SERVICES_CONFIG` | A services config, such as a prod host's `production-services.json`; relative to the control repo | Scripts under `scripts/research/` and `examples/` |
 
-- On a prod host, never point `ALGO_MM_CARGO_PROFILE=release` at
-  `/srv/algo-mm`: a wrapper build there replaces production's binaries.
-- Services read their own variables from `/etc/algo-mm/algo-mm.env`; see
+- On a prod host, never point `MONTE_CARGO_PROFILE=release` at
+  `/srv/monte`: a wrapper build there replaces production's binaries.
+- Services read their own variables from `/etc/monte/monte.env`; see
   [Live Recording Setup](recorder-setup/README.md).

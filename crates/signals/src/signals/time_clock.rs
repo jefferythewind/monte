@@ -9,8 +9,8 @@
 //! - Starts valid at `0.0`.
 //! - Resets to `0.0` when the runtime runs time-clock cleanup.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,

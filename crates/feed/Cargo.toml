@@ -1,16 +1,16 @@
 [package]
-name = "algo-mm-feed"
+name = "monte-feed"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [lib]
-name = "algo_mm_feed"
+name = "monte_feed"
 path = "src/lib.rs"
 
 [dependencies]
-algo-mm-core.workspace = true
+monte-core.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

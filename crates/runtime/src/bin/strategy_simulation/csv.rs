@@ -1,5 +1,5 @@
 use crate::records::SimulationStateRecord;
-use algo_mm_post_trade::{CsvFile, CsvRow};
+use monte_post_trade::{CsvFile, CsvRow};
 use std::{
     io::{self, Write},
     path::Path,
@@ -32,7 +32,7 @@ fn write_state_csv_row(
     record: &SimulationStateRecord,
 ) -> io::Result<()> {
     row.field_u64(record.timestamp)?;
-    row.field_str(algo_mm_post_trade::RecordStrategyMode::from(record.mode).as_str())?;
+    row.field_str(monte_post_trade::RecordStrategyMode::from(record.mode).as_str())?;
     row.field_option_f64(record.pnl)?;
     row.field_f64(record.high_water_mark)?;
     row.field_option_f64(record.drawdown)?;

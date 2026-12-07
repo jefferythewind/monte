@@ -14,8 +14,8 @@
 //!   value.
 //! - Treats missing, invalid, or non-numeric required signal values as invalid.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 use serde_json::Value;
 
 use crate::{
@@ -151,7 +151,7 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, assert_signal_number_close, signal_config},
     };
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     #[test]
@@ -219,7 +219,7 @@ mod tests {
         runtime.apply_feed_subscriptions(&mut feed);
         runtime.on_trade_update(&FeedTradeUpdate::new(
             &feed,
-            TradeUpdate::new(1, algo_mm_core::Side::Buy, 1.0, 1.0),
+            TradeUpdate::new(1, monte_core::Side::Buy, 1.0, 1.0),
         ));
         let updates = runtime.on_before_end_of_packet();
 

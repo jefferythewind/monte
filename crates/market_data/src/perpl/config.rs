@@ -2,8 +2,8 @@ use super::*;
 use crate::onchain::resolve::{ResolveAt, listed_once};
 use crate::recorded_instruments::load_recorded;
 use crate::recorder_common::{normalize_symbol, parse_env};
-use algo_mm_venues::evm::market_definition::ensure_distinct_names;
-use algo_mm_venues::perpl::definition::{self, MarketDefinition};
+use monte_venues::evm::market_definition::ensure_distinct_names;
+use monte_venues::perpl::definition::{self, MarketDefinition};
 
 #[derive(Clone)]
 pub(super) struct Config {
@@ -67,7 +67,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: a market ID (`perpId`). The
 /// instrument ID comes from the naming rule in
-/// `algo_mm_venues::perpl::definition`, never from the host.
+/// `monte_venues::perpl::definition`, never from the host.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct RecordedMarket {

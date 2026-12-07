@@ -60,7 +60,7 @@ type Hash32 = [u8; 32];
 ///
 /// The recorded instruments file lists OrderBook addresses; each market is
 /// resolved on chain and named by the rule in
-/// `algo_mm_venues::kuru::definition`, and every segment carries its
+/// `monte_venues::kuru::definition`, and every segment carries its
 /// definition.
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();

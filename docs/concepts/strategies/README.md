@@ -1,11 +1,20 @@
 # Strategies
 
-- **A Strategy is one configured trading unit:** a set of Actors and their
-  valuation Signals, sharing one PnL monitor, with position limits and a mode.
-  Python builds its JSON; Rust runs it, live and in simulation.
-- **It holds one position per instrument, in base units,** never summed
-  across instruments. Live, the starting position is read from the account; a
-  simulation starts flat unless its spec says otherwise.
+A **Strategy** is one self-contained trading unit: it wraps one or more
+[Actors](../actors/README.md) (`Quoter` / `Aggressor`) and their valuation
+Signals inside shared **position tracking**, a **PnL / drawdown circuit
+breaker**, a **mode state machine**, and an **order manager**. Python compiles
+it to JSON; Rust runs the exact same config live and in simulation.
+
+> **New to market-making strategies?** Read
+> [What Is Market Making?](../../trading-primer.md#3-what-is-market-making) first
+> for how fair value, spread, inventory, and drawdown fit together.
+
+Key rules:
+
+- **One position per instrument, in base units,** never summed across
+  instruments. Live, the starting position is read from the account; simulation
+  starts flat unless its spec says otherwise.
 - **`max_short_position` caps short exposure per instrument,** counting
   every sell that could still fill: no sell is sent that would push past it.
 - **The built-in Actors (`Quoter` and `Aggressor`) trade around fair value:**

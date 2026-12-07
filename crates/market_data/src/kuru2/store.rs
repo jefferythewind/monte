@@ -8,8 +8,8 @@
 //!
 //! Values are raw contract units, so a row round-trips to the record exactly.
 use super::events::{DecodedRecord, Kuru2Event, LogContext, TradeFees};
-use algo_mm_core::Side;
-use algo_mm_venues::kuru2::packed::{
+use monte_core::Side;
+use monte_venues::kuru2::packed::{
     BookRecord, BookRecordKind, Outcome, PassiveBand, TradeRecord,
 };
 use anyhow::{Context, Result, bail};

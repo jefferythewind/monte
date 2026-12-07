@@ -10,9 +10,9 @@ import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 
-from algo_trading.market_data import instrument_metadata_check as checker
-from algo_trading.market_data import _metadata_check_sources as sources
-from algo_trading.market_data._metadata_check_common import CheckError, Client, Observation
+from monte.market_data import instrument_metadata_check as checker
+from monte.market_data import _metadata_check_sources as sources
+from monte.market_data._metadata_check_common import CheckError, Client, Observation
 
 
 class FakeClient:
@@ -35,9 +35,12 @@ XAU_SWAP = {'instId': 'XAU-USDT-SWAP', 'instType': 'SWAP', 'ctType': 'linear',
 class MetadataCheckTests(unittest.TestCase):
     def test_real_catalog_has_only_entries_a_venue_can_check(self):
         expected = checker.catalog_multipliers(checker.CATALOG)
+        self.assertEqual(expected['GATE.BTCUSDTP'], Decimal('0.0001'))
+        self.assertEqual(expected['GATE.ETHUSDTP'], Decimal('0.01'))
         self.assertEqual(expected['OKX.XAUUSDTP'], Decimal('0.001'))
         self.assertTrue({i.partition('.')[0] for i in expected} <= sources.FETCHERS.keys())
-        # OKX spot sizes in the base, so has no entry.
+        # Gate and OKX spot size in the base, so have no entries.
+        self.assertFalse([i for i in expected if i.startswith('GATE.') and not i.endswith('P')])
         self.assertFalse([i for i in expected if i.startswith('OKX.') and not i.endswith('P')])
 
     def test_catalog_rejects_duplicate_and_unsupported_keys(self):
@@ -82,13 +85,35 @@ class MetadataCheckTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(CheckError):
                 sources.okx(FakeClient(payload), 'XAUUSDTP')
 
+    def test_gate_finds_perp_and_enforces_guardrails(self):
+        btc = {'name': 'BTC_USDT', 'type': 'direct', 'quanto_multiplier': '0.0001'}
+        eth = {'name': 'ETH_USDT', 'type': 'direct', 'quanto_multiplier': '0.01'}
+        client = FakeClient([eth, btc])
+        self.assertEqual(sources.gate(client, 'BTCUSDTP').multiplier, Decimal('0.0001'))
+        self.assertIn('/futures/usdt/contracts', client.calls[0][0])
+        with self.assertRaisesRegex(CheckError, 'not a perpetual'):
+            sources.gate(client, 'BTCUSDT')
+        with self.assertRaisesRegex(CheckError, 'not a USDT-settled perpetual'):
+            sources.gate(client, 'BTCUSDCP')
+        with self.assertRaises(CheckError):
+            sources.gate(FakeClient([{**btc, 'type': 'inverse'}]), 'BTCUSDTP')
+        for payload in [[], [btc, btc], {'bad': 'shape'}]:
+            with self.subTest(payload=payload), self.assertRaises(CheckError):
+                sources.gate(FakeClient(payload), 'BTCUSDTP')
+        # The naming rule takes uppercase letters and digits, so an all-digit
+        # base is a valid name, and a lowercase one is not.
+        four = {'name': '4_USDT', 'type': 'direct', 'quanto_multiplier': '100'}
+        self.assertEqual(sources.gate(FakeClient([four]), '4USDTP').multiplier, Decimal('100'))
+        with self.assertRaisesRegex(CheckError, 'invalid base symbol'):
+            sources.gate(FakeClient([btc]), 'btcUSDTP')
+
     def test_http_success_and_errors_are_cached(self):
         client = Client()
-        with patch('algo_trading.market_data._metadata_check_common.urlopen', return_value=io.BytesIO(b'{"value":0.001}')) as opened:
+        with patch('monte.market_data._metadata_check_common.urlopen', return_value=io.BytesIO(b'{"value":0.001}')) as opened:
             self.assertEqual(client.json('https://example.test')['value'], Decimal('0.001'))
             client.json('https://example.test')
             self.assertEqual(opened.call_count, 1)
-        with patch('algo_trading.market_data._metadata_check_common.urlopen', side_effect=HTTPError('https://example.test/secret', 403, '', {}, None)) as opened:
+        with patch('monte.market_data._metadata_check_common.urlopen', side_effect=HTTPError('https://example.test/secret', 403, '', {}, None)) as opened:
             for _ in range(2):
                 with self.assertRaisesRegex(CheckError, 'HTTP 403'):
                     client.json('https://example.test/secret')

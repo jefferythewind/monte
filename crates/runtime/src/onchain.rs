@@ -7,11 +7,11 @@
 //!   account's nonce moves under it, and startup refuses a wallet another live
 //!   strategy holds.
 //! - Optional `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`; an unset
-//!   one follows the network gas price (see `algo_mm_venues::evm::fees`).
+//!   one follows the network gas price (see `monte_venues::evm::fees`).
 
 use crate::RuntimeBuildError;
-use algo_mm_venues::evm::fees::{self, FeeCaps};
-use algo_mm_venues::strategy_key;
+use monte_venues::evm::fees::{self, FeeCaps};
+use monte_venues::strategy_key;
 use std::time::Duration;
 
 /// How long a sent transaction may go unconfirmed before the venue stops.

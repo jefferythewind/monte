@@ -1,4 +1,4 @@
-# Contributing to Algo Trading
+# Contributing to monte
 
 Thank you for your interest in contributing! This guide covers how to set up your environment, run tests, review fixtures, and submit pull requests.
 
@@ -23,8 +23,8 @@ By submitting a pull request, you agree that your contributions are licensed und
 ### Local Installation
 
 ```sh
-git clone https://github.com/monad-crypto/algo-trading.git
-cd algo-trading
+git clone https://github.com/monad-crypto/monte.git
+cd monte
 
 python3 -m venv .venv
 source .venv/bin/activate
@@ -50,7 +50,7 @@ python -m unittest discover -s tests
 
 Why both? The Python signal sampling and strategy simulation tests compile and run the Rust `recorder` and `signal_sampling` binaries, so a Rust-only change can break Python fixture tests.
 
-- Keep `ALGO_MM_CARGO_PROFILE` unset (`dev`) when running tests so overflow checks and `debug_assert!`s stay active.
+- Keep `MONTE_CARGO_PROFILE` unset (`dev`) when running tests so overflow checks and `debug_assert!`s stay active.
 - Changes that touch only Markdown (`*.md`) or non-doctest comments can skip running the suites locally (CI still runs them).
 - CI runs `cargo test --workspace --locked`, the full Python suite, and `cargo deny check advisories` on every pull request (see [.github/workflows/tests.yml](.github/workflows/tests.yml) and [.github/workflows/advisories.yml](.github/workflows/advisories.yml)).
 
@@ -74,9 +74,9 @@ See [docs/core-workflow/testing.md](docs/core-workflow/testing.md) for full deta
 We maintain detailed checklists in [AGENTS.md](AGENTS.md) for the most common extension points:
 
 - **New Signal:** Add a signal sampling test (≥ 200 rows) with best bid/ask context and trade impulses. See [Writing a New Signal](docs/core-workflow/writing-a-new-signal.md).
-- **New Market Data Source:** Read [docs/architecture/recording.md](docs/architecture/recording.md) first (and see `skills/adding-a-market-data-source/`). Recorders must align to 15-minute UTC windows (`SEGMENT_SECONDS=900`), announce segments to `MARKET_DATA_SEGMENT_SPOOL`, publish via `LiveBatcher`, and register in `BASE_UNIT_VENUES` or `CONTRACT_SIZED_VENUES`.
-- **New Trading Venue:** Record the venue first, measure and configure its simulator queue model before enabling live trading, wire venue capabilities and default fees, time every request (`WorkerOutput::time`), test against a fake venue, and document it under `docs/venues/order-entry/`.
-- **Performance Optimizations:** Profile the target fixture(s) before and after with identical commands/data/build mode, and include the before/after numbers in your PR description.
+- **New Market Data Source:** Read [docs/architecture/recording.md](docs/architecture/recording.md) first and follow [docs/checklists/new-market-data-source.md](docs/checklists/new-market-data-source.md) (and see `skills/adding-a-market-data-source/`). Recorders must align to 15-minute UTC windows (`SEGMENT_SECONDS=900`), announce segments to `MARKET_DATA_SEGMENT_SPOOL`, publish via `LiveBatcher`, and register in `BASE_UNIT_VENUES` or `CONTRACT_SIZED_VENUES`.
+- **New Trading Venue:** Follow [docs/checklists/new-trading-venue.md](docs/checklists/new-trading-venue.md): record the venue first, measure and configure its simulator queue model before enabling live trading, wire venue capabilities and default fees, time every request (`WorkerOutput::time`), test against a fake venue, and document it under `docs/venues/order-entry/`.
+- **Performance Optimizations:** Follow [docs/checklists/performance-optimization.md](docs/checklists/performance-optimization.md): profile the target fixture(s) before and after with identical commands/data/build mode, and include the before/after numbers in your PR description.
 
 ---
 

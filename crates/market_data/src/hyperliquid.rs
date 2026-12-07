@@ -16,8 +16,8 @@ use crate::replay::hyperliquid::{
     HyperliquidRawEventKind,
 };
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
-use algo_mm_core::InstrumentId;
-use algo_mm_venues::hyperliquid::{self, MarketDefinition};
+use monte_core::InstrumentId;
+use monte_venues::hyperliquid::{self, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use apache_avro::{Codec, Schema, types::Value};
 use dotenvy::dotenv;
@@ -530,7 +530,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: a coin as Hyperliquid spells
 /// it, `MON`, `xyz:ANT`, or `@107`. The instrument ID comes from the naming
-/// rule in `algo_mm_venues::hyperliquid`, never from the host.
+/// rule in `monte_venues::hyperliquid`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedCoin {
@@ -734,10 +734,10 @@ impl Side {
         }
     }
 
-    fn core(self) -> algo_mm_core::Side {
+    fn core(self) -> monte_core::Side {
         match self {
-            Self::Buy => algo_mm_core::Side::Buy,
-            Self::Sell => algo_mm_core::Side::Sell,
+            Self::Buy => monte_core::Side::Buy,
+            Self::Sell => monte_core::Side::Sell,
         }
     }
 }

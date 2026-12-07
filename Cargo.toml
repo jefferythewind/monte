@@ -27,23 +27,23 @@ rust-version = "1.95"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-algo-mm-core = { path = "crates/core" }
-algo-mm-config = { path = "crates/config" }
-algo-mm-feed = { path = "crates/feed" }
-algo-mm-signals = { path = "crates/signals" }
-algo-mm-engine = { path = "crates/engine" }
-algo-mm-actors = { path = "crates/actors" }
-algo-mm-execution = { path = "crates/execution" }
-algo-mm-simulator = { path = "crates/simulator" }
-algo-mm-strategy = { path = "crates/strategy" }
-algo-mm-post-trade = { path = "crates/post_trade" }
-algo-mm-venues = { path = "crates/venues" }
-algo-mm-market-data = { path = "crates/market_data" }
-algo-mm-live-viewer = { path = "crates/live_viewer" }
-algo-mm-market-data-recorder = { path = "crates/market_data_recorder" }
-algo-mm-market-data-backfill = { path = "crates/market_data_backfill" }
-algo-mm-signal-sampling = { path = "crates/signal_sampling" }
-algo-mm-runtime = { path = "crates/runtime" }
+monte-core = { path = "crates/core" }
+monte-config = { path = "crates/config" }
+monte-feed = { path = "crates/feed" }
+monte-signals = { path = "crates/signals" }
+monte-engine = { path = "crates/engine" }
+monte-actors = { path = "crates/actors" }
+monte-execution = { path = "crates/execution" }
+monte-simulator = { path = "crates/simulator" }
+monte-strategy = { path = "crates/strategy" }
+monte-post-trade = { path = "crates/post_trade" }
+monte-venues = { path = "crates/venues" }
+monte-market-data = { path = "crates/market_data" }
+monte-live-viewer = { path = "crates/live_viewer" }
+monte-market-data-recorder = { path = "crates/market_data_recorder" }
+monte-market-data-backfill = { path = "crates/market_data_backfill" }
+monte-signal-sampling = { path = "crates/signal_sampling" }
+monte-runtime = { path = "crates/runtime" }
 anyhow = "1"
 apache-avro = { version = "0.18", features = ["zstandard"] }
 base64 = "0.22"
@@ -65,6 +65,7 @@ num-traits = "0.2"
 poseidon-hash = "=0.1.4"
 rand = "0.9"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "gzip", "json", "rustls-tls"] }
+ring = "0.17"
 ryu = "1"
 secp256k1 = { version = "0.31", features = ["recovery", "global-context"] }
 serde = { version = "1", features = ["derive"] }

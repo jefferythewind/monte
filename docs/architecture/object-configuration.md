@@ -113,8 +113,8 @@ How a Rust process turns the JSON into running components:
 ### Signal sampling
 
 ```python
-from algo_trading.signal_sampling import BookSampler, TradeSampler, SignalSamplingSpec, SignalSampling
-from algo_trading.signals import PriceForSize
+from monte.signal_sampling import BookSampler, TradeSampler, SignalSamplingSpec, SignalSampling
+from monte.signals import PriceForSize
 
 sizes = [1000, 5000, 10000]
 pfss = [PriceForSize(instrument='COINBASE.MONUSD', target_qty=x) for x in sizes]
@@ -154,8 +154,8 @@ print(process.returncode)
 ### Strategy
 
 ```python
-from algo_trading.strategy import Quoter, Aggressor, Strategy
-from algo_trading.signals import PriceForSize, Midpoint, LinearCombination
+from monte.strategy import Quoter, Aggressor, Strategy
+from monte.signals import PriceForSize, Midpoint, LinearCombination
 
 instr = 'KURU2.MONUSDC'
 

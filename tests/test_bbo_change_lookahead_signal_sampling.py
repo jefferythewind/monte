@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 import csv
 import unittest
 
-from algo_trading.signal_sampling import (
+from monte.signal_sampling import (
     BBOPriceChangeLookahead,
     BBOQuantityChangeLookahead,
     BookSampler,
@@ -20,7 +20,7 @@ from algo_trading.signal_sampling import (
     SignalSamplingSpec,
     TradeSampler,
 )
-from algo_trading.signals import BookField, Midpoint, TradeAttrImpulse
+from monte.signals import BookField, Midpoint, TradeAttrImpulse
 from tests.signal_sampling_fixture import assert_matches_fixture
 
 FIXTURES = Path(__file__).parent / 'fixtures'

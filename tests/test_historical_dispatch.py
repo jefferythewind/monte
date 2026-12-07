@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling.historical_dispatch import (
+from monte.signal_sampling.historical_dispatch import (
     DispatchConfig,
     build_signal_sampling_plan,
     main,
@@ -36,7 +36,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                         {
                             "name": "historical-1",
                             "host": "hist1.example.com",
-                            "repo_path": "/srv/algo-mm",
+                            "repo_path": "/srv/monte",
                             "market_data_root": "/data/market_data",
                             "output_root": "/data/outputs",
                             "cached_partitions": [
@@ -46,7 +46,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                         {
                             "name": "historical-2",
                             "host": "hist2.example.com",
-                            "repo_path": "/srv/algo-mm",
+                            "repo_path": "/srv/monte",
                             "market_data_root": "/data/market_data",
                             "cached_partitions": [
                                 "KURU1.MONUSDC/default/2026-06-02",
@@ -101,7 +101,7 @@ class HistoricalDispatchTests(unittest.TestCase):
             )
 
     def test_cached_partitions_keep_a_dotted_symbol_under_its_venue(self) -> None:
-        from algo_trading.signal_sampling.historical_dispatch import _partition_from_value
+        from monte.signal_sampling.historical_dispatch import _partition_from_value
 
         for instrument in ("XYZ.ANTUSDCP", "HYPERLIQUID.XYZ.ANTUSDCP"):
             key = _partition_from_value(
@@ -196,7 +196,7 @@ class HistoricalDispatchTests(unittest.TestCase):
                         "servers": [
                             {
                                 "name": "local-historical",
-                                "repo_path": "/srv/algo-mm",
+                                "repo_path": "/srv/monte",
                                 "market_data_root": "/data/market_data",
                             }
                         ],

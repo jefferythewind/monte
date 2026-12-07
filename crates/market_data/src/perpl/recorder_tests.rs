@@ -4,8 +4,8 @@
 use super::*;
 use crate::onchain::test_chain::{FakeChain, token, words};
 use crate::test_env::{segment_definition, segment_files};
-use algo_mm_core::InstrumentId;
-use algo_mm_venues::evm::abi::uint_word;
+use monte_core::InstrumentId;
+use monte_venues::evm::abi::uint_word;
 use serde_json::{Value as JsonValue, json};
 
 const AUSD: &str = "0x00000000efe302beaa2b3e6e1b18d08d69a9012a";

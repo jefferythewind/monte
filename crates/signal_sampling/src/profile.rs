@@ -1,7 +1,7 @@
 #[cfg(feature = "profiling")]
-use algo_mm_signals::TimedCounter;
+use monte_signals::TimedCounter;
 #[cfg(feature = "profiling")]
-use algo_mm_signals::write_profile_counter_line;
+use monte_signals::write_profile_counter_line;
 #[cfg(feature = "profiling")]
 use std::env;
 #[cfg(feature = "profiling")]
@@ -112,7 +112,7 @@ impl SignalSamplingProfile {
 }
 #[cfg(feature = "profiling")]
 pub(crate) fn profiling_enabled_from_env() -> bool {
-    let Some(value) = env::var_os("ALGO_MM_PROFILE") else {
+    let Some(value) = env::var_os("MONTE_PROFILE") else {
         return false;
     };
     let value = value.to_string_lossy();

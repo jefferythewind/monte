@@ -14,6 +14,8 @@
   take them.
 - **Live-only.** Bybit cannot be backfilled: a stopped recorder leaves a gap.
 
+Order entry: [Bybit Order Entry](../order-entry/bybit.md).
+
 ## Contents
 
 - [Instruments](#instruments)
@@ -131,7 +133,7 @@ strategy's receive time; see
 ## Recording and Development
 
 - **Binary:** `bybit_recorder` (`crates/market_data/src/bybit/`), run as
-  `algo-mm-recorder-bybit-spot` and `algo-mm-recorder-bybit-perp`, one unit
+  `monte-recorder-bybit-spot` and `monte-recorder-bybit-perp`, one unit
   per category, generated from the production services config. Shared
   settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).

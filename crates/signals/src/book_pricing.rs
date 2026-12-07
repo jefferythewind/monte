@@ -1,5 +1,5 @@
-use algo_mm_core::{InstrumentId, Side};
-use algo_mm_feed::{CurveRange, CurveTable, Feed, FeedBookLevel};
+use monte_core::{InstrumentId, Side};
+use monte_feed::{CurveRange, CurveTable, Feed, FeedBookLevel};
 use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Default)]
@@ -421,7 +421,7 @@ fn is_beyond_depth(side: Side, price: f64, fallback_price: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_feed::{BookCurves, LevelCurve};
+    use monte_feed::{BookCurves, LevelCurve};
 
     /// An ask from 100 to 101 before a 0.3% fee holding what L = 1,000
     /// trades over it, then a flat ask behind it.

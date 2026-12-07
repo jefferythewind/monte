@@ -19,9 +19,9 @@ use crate::clmm::venue::{ClmmPool, ClmmProtocol};
 use crate::clmm::{ClmmMarket, EventContext, PoolChange};
 use crate::evm_rpc::{EvmRpcClient, RpcLog};
 use crate::onchain::resolve::{ResolveAt, listed_once};
-use algo_mm_venues::evm::hex::parse_address;
-use algo_mm_venues::univ4::PoolKey;
-use algo_mm_venues::univ4::definition::{self, MarketDefinition};
+use monte_venues::evm::hex::parse_address;
+use monte_venues::univ4::PoolKey;
+use monte_venues::univ4::definition::{self, MarketDefinition};
 use anyhow::{Result, anyhow};
 use apache_avro::Schema;
 use serde::Deserialize;
@@ -32,7 +32,7 @@ pub(crate) struct Univ4;
 
 /// One entry of the recorded instruments file: a chain, a pool ID on it, and
 /// the pool's key, which must hash to the ID. The instrument ID comes from
-/// the naming rule in `algo_mm_venues::univ4::definition`, never from the
+/// the naming rule in `monte_venues::univ4::definition`, never from the
 /// host.
 #[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -116,7 +116,7 @@ impl ClmmProtocol for Univ4 {
         entries: Vec<RecordedPool>,
     ) -> Result<Vec<MarketDefinition>> {
         let manager =
-            algo_mm_venues::univ4::pool_manager(chain_id).map_err(|error| anyhow!(error))?;
+            monte_venues::univ4::pool_manager(chain_id).map_err(|error| anyhow!(error))?;
         listed_once(
             "UNIV4 pool ID",
             entries

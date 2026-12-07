@@ -8,7 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.market_data.backfill import (
+from monte.market_data.backfill import (
     BackfillRequest,
     RpcClient,
     build_backfill_plan,
@@ -138,7 +138,7 @@ class MarketDataBackfillTests(unittest.TestCase):
                         "--release",
                         "-q",
                         "-p",
-                        "algo-mm-market-data-recorder",
+                        "monte-market-data-recorder",
                         "--bin",
                         f"{exchange}_recorder",
                     ),

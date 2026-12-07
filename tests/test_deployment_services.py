@@ -11,13 +11,14 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from algo_trading.deployment.market_stats_job import hourly_market_stats_script
-from algo_trading.deployment.recorded_instruments import NATIVE_ID_RECORDERS
-from algo_trading.market_data.colo import read_colos
-from algo_trading.deployment.services import (
+from monte.deployment.market_stats_job import hourly_market_stats_script
+from monte.deployment.recorded_instruments import NATIVE_ID_RECORDERS
+from monte.market_data.colo import read_colos
+from monte.deployment.services import (
     colo_errors,
     CATEGORY_RECORDERS,
     DATABENTO_DATASETS,
+    DATABENTO_SUBSCRIPTIONS,
     DeploymentConfig,
     env_example,
     generate_deployment,
@@ -45,13 +46,13 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_generate_deployment_bundle(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
-                "user": "algo",
-                "group": "algo",
+                "repo_path": "/srv/monte", "colo": "fal",
+                "user": "monte",
+                "group": "monte",
                 "market_data_root": "/data/market_data",
                 "catalog_root": "/data/catalog",
                 "rclone_remote": "hetzner:your-bucket-name",
-                "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                "rclone_config_path": "/etc/monte/rclone.conf",
                 "market_stats_job": {
                     "enabled": True,
                     "output_root": "/data/hourly-stats",
@@ -78,21 +79,21 @@ class DeploymentServicesTests(unittest.TestCase):
             written = generate_deployment(config, tmp)
             root = Path(tmp)
 
-            self.assertIn(root / "systemd" / "algo-mm-recorder-coinbase.service", written)
-            unit = (root / "systemd" / "algo-mm-recorder-coinbase.service").read_text(
+            self.assertIn(root / "systemd" / "monte-recorder-coinbase.service", written)
+            unit = (root / "systemd" / "monte-recorder-coinbase.service").read_text(
                 encoding="utf-8"
             )
-            self.assertIn("ExecStart=/srv/algo-mm/target/release/coinbase_recorder", unit)
+            self.assertIn("ExecStart=/srv/monte/target/release/coinbase_recorder", unit)
             self.assertNotIn("MARKET_DATA_CONFIG", unit)
-            self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", unit)
+            self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/monte-segment-spool", unit)
             self.assertIn("Environment=RUN_SECONDS=60", unit)
             # Recorders are on the market-data path with strategies and NATS;
             # background jobs yield.
             self.assertIn("\nCPUWeight=1000\n", unit)
             for background in (
-                "algo-mm-spool-ingest.service",
-                "algo-mm-catalog-upload.service",
-                "algo-mm-manifest-export.service",
+                "monte-spool-ingest.service",
+                "monte-catalog-upload.service",
+                "monte-manifest-export.service",
             ):
                 self.assertIn(
                     "\nCPUWeight=20\n",
@@ -102,7 +103,7 @@ class DeploymentServicesTests(unittest.TestCase):
             # Strategy units are written by hand, so a prefix drop-in weights
             # every one of them; NATS and SSH sessions get their own.
             for dropin, contents in (
-                ("algo-mm-strategy-.service.d", "[Service]\nCPUWeight=1000\n"),
+                ("monte-strategy-.service.d", "[Service]\nCPUWeight=1000\n"),
                 ("nats-server.service.d", "[Service]\nCPUWeight=1000\n"),
                 ("user.slice.d", "[Slice]\nCPUWeight=20\n"),
             ):
@@ -110,7 +111,7 @@ class DeploymentServicesTests(unittest.TestCase):
                 self.assertIn(path, written)
                 self.assertEqual(path.read_text(encoding="utf-8"), contents)
 
-            upload_script = (root / "bin" / "algo-mm-catalog-upload.sh").read_text(
+            upload_script = (root / "bin" / "monte-catalog-upload.sh").read_text(
                 encoding="utf-8"
             )
             self.assertIn("scripts/market_data/catalog.py build", upload_script)
@@ -126,47 +127,47 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn("\nCATALOG_ROOT=/data/catalog/fal\n", upload_script)
             self.assertEqual(upload_script.count("--colo fal"), 2)
             self.assertNotIn("prefix", upload_script)
-            ingest_script = (root / "bin" / "algo-mm-spool-ingest.sh").read_text()
-            self.assertIn("SEGMENT_SPOOL_ROOT=/data/algo-mm-segment-spool", ingest_script)
+            ingest_script = (root / "bin" / "monte-spool-ingest.sh").read_text()
+            self.assertIn("SEGMENT_SPOOL_ROOT=/data/monte-segment-spool", ingest_script)
             self.assertIn("scripts/market_data/metadata_db.py ingest-spool", ingest_script)
             self.assertIn("flock -n 9", ingest_script)
             self.assertIn("--colo fal", ingest_script)
             self.assertNotIn("sync.py", ingest_script)
-            ingest_service = (root / "systemd" / "algo-mm-spool-ingest.service").read_text()
+            ingest_service = (root / "systemd" / "monte-spool-ingest.service").read_text()
             self.assertIn("Type=oneshot", ingest_service)
             self.assertNotIn("catalog-upload", ingest_service)
-            ingest_timer = (root / "systemd" / "algo-mm-spool-ingest.timer").read_text()
+            ingest_timer = (root / "systemd" / "monte-spool-ingest.timer").read_text()
             self.assertIn("OnUnitInactiveSec=1min", ingest_timer)
             self.assertIn("AccuracySec=5s", ingest_timer)
 
             upload_service = (
-                root / "systemd" / "algo-mm-catalog-upload.service"
+                root / "systemd" / "monte-catalog-upload.service"
             ).read_text(encoding="utf-8")
             self.assertIn("TimeoutStartSec=6h", upload_service)
 
-            timer = (root / "systemd" / "algo-mm-catalog-upload.timer").read_text(
+            timer = (root / "systemd" / "monte-catalog-upload.timer").read_text(
                 encoding="utf-8"
             )
             self.assertIn("OnUnitActiveSec=5min", timer)
 
-            manifest_script = (root / "bin" / "algo-mm-manifest-export.sh").read_text(
+            manifest_script = (root / "bin" / "monte-manifest-export.sh").read_text(
                 encoding="utf-8"
             )
             self.assertIn("scripts/market_data/metadata_db.py export-manifests", manifest_script)
             self.assertIn("scripts/market_data/sync.py upload-manifests", manifest_script)
-            self.assertIn("ALGO_MM_MANIFEST_DATE", manifest_script)
+            self.assertIn("MONTE_MANIFEST_DATE", manifest_script)
             self.assertEqual(manifest_script.count("--colo fal"), 2)
             self.assertNotIn("prefix", manifest_script)
             manifest_timer = (
-                root / "systemd" / "algo-mm-manifest-export.timer"
+                root / "systemd" / "monte-manifest-export.timer"
             ).read_text(encoding="utf-8")
             self.assertIn("OnCalendar=*-*-* 00:45:00 UTC", manifest_timer)
             self.assertIn("Persistent=true", manifest_timer)
 
-            stats_script = (root / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+            stats_script = (root / "bin" / "monte-hourly-market-stats.sh").read_text(
                 encoding="utf-8"
             )
-            self.assertIn("DATE=\"${ALGO_MM_STATS_DATE:-$(date -u -d yesterday +%F)}\"", stats_script)
+            self.assertIn("DATE=\"${MONTE_STATS_DATE:-$(date -u -d yesterday +%F)}\"", stats_script)
             self.assertIn("OUTPUT_ROOT=/data/hourly-stats", stats_script)
             self.assertIn("REMOTE=hetzner:your-bucket-name", stats_script)
             self.assertIn("scripts/market_data/hourly_market_stats.py", stats_script)
@@ -189,28 +190,28 @@ class DeploymentServicesTests(unittest.TestCase):
             self.assertIn('CATALOG_ROOT="$SCRATCH_ROOT/catalog"', stats_script)
 
             stats_service = (
-                root / "systemd" / "algo-mm-hourly-market-stats.service"
+                root / "systemd" / "monte-hourly-market-stats.service"
             ).read_text(encoding="utf-8")
             self.assertIn(
-                "ExecStart=/opt/algo-mm/bin/algo-mm-hourly-market-stats.sh",
+                "ExecStart=/opt/monte/bin/monte-hourly-market-stats.sh",
                 stats_service,
             )
             stats_timer = (
-                root / "systemd" / "algo-mm-hourly-market-stats.timer"
+                root / "systemd" / "monte-hourly-market-stats.timer"
             ).read_text(encoding="utf-8")
             self.assertIn("OnCalendar=*-*-* 02:30:00 UTC", stats_timer)
             self.assertIn("Persistent=true", stats_timer)
 
-            env = (root / "etc" / "algo-mm.env.example").read_text(encoding="utf-8")
+            env = (root / "etc" / "monte.env.example").read_text(encoding="utf-8")
             self.assertIn("MARKET_DATA_ROOT=/data/market_data/fal\n", env)
             self.assertIn("MARKET_DATA_NATS_URL=nats://127.0.0.1:4222", env)
-            self.assertIn("ALGO_MM_RCLONE_REMOTE=hetzner:your-bucket-name", env)
-            self.assertIn("MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", env)
-            self.assertIn("RCLONE_CONFIG=/etc/algo-mm/rclone.conf", env)
+            self.assertIn("MONTE_RCLONE_REMOTE=hetzner:your-bucket-name", env)
+            self.assertIn("MARKET_DATA_SEGMENT_SPOOL=/data/monte-segment-spool", env)
+            self.assertIn("RCLONE_CONFIG=/etc/monte/rclone.conf", env)
             self.assertIn("MARKET_DATA_SEGMENTS_DATABASE_URL", env)
             self.assertIn("MARKET_STATS_DATABASE_URL", env)
-            self.assertIn("ALGO_MM_STATS_DATE", env)
-            self.assertIn("ALGO_MM_MANIFEST_DATE", env)
+            self.assertIn("MONTE_STATS_DATE", env)
+            self.assertIn("MONTE_MANIFEST_DATE", env)
 
     def test_cli_generate_outputs_written_paths(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -220,7 +221,7 @@ class DeploymentServicesTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [
                             {
                                 "name": "okx",
@@ -240,34 +241,34 @@ class DeploymentServicesTests(unittest.TestCase):
 
             self.assertEqual(rc, 0)
             payload = json.loads(stdout.getvalue())
-            self.assertTrue(any(path.endswith("algo-mm-recorder-okx.service") for path in payload["written"]))
+            self.assertTrue(any(path.endswith("monte-recorder-okx.service") for path in payload["written"]))
             self.assertTrue((output_dir / "README.md").exists())
 
     def test_config_requires_a_colo_name(self) -> None:
         for colo in (None, "", "f", "NYC", "1ny", "ny-c", "fal/x", "a" * 17):
-            data = {"repo_path": "/srv/algo-mm"} | ({} if colo is None else {"colo": colo})
+            data = {"repo_path": "/srv/monte"} | ({} if colo is None else {"colo": colo})
             with self.subTest(colo=colo), self.assertRaisesRegex(ValueError, "colo must be"):
                 DeploymentConfig.from_dict(data)
 
     def test_an_installation_names_its_own_colos(self) -> None:
         for colo in ("nyc", "fra2", "singapore"):
             with self.subTest(colo=colo):
-                config = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": colo})
+                config = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": colo})
                 self.assertEqual(config.colo, colo)
 
     def test_config_refuses_prefixes_now_derived_from_the_colo(self) -> None:
         for key in ("data_prefix", "catalog_prefix"):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, f"{key} is derived from colo"):
                 DeploymentConfig.from_dict(
-                    {"repo_path": "/srv/algo-mm", "colo": "fal", key: "market-data/v1"}
+                    {"repo_path": "/srv/monte", "colo": "fal", key: "market-data/v1"}
                 )
 
     def test_config_resolves_its_colos_trees_and_prefixes(self) -> None:
         config = DeploymentConfig.from_dict(
-            {"repo_path": "/srv/algo-mm", "colo": "tok", "market_data_root": "/mnt/md"}
+            {"repo_path": "/srv/monte", "colo": "tok", "market_data_root": "/mnt/md"}
         )
         self.assertEqual(config.market_data_root, "/mnt/md/tok")
-        self.assertEqual(config.catalog_root, "/data/algo-mm-catalog/tok")
+        self.assertEqual(config.catalog_root, "/data/monte-catalog/tok")
         self.assertEqual(config.data_prefix, "tok/market-data/v1")
         self.assertEqual(config.catalog_prefix, "tok/catalog/v1")
 
@@ -275,7 +276,7 @@ class DeploymentServicesTests(unittest.TestCase):
         def script(**job: object) -> str:
             config = DeploymentConfig.from_dict(
                 {
-                    "repo_path": "/srv/algo-mm",
+                    "repo_path": "/srv/monte",
                     "colo": "tok",
                     "rclone_remote": "hetzner:bucket",
                     "market_stats_job": {"enabled": True, **job},
@@ -294,7 +295,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_stats_job_replaying_local_files_reads_only_the_hosts_colo(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/monte",
                 "colo": "tok",
                 "market_stats_job": {"enabled": True, "colo": "fal"},
             }
@@ -307,7 +308,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_stats_job_refuses_an_invalid_colo_name(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/monte",
                 "colo": "fal",
                 "rclone_remote": "hetzner:bucket",
                 "market_stats_job": {"enabled": True, "fetch": True, "colo": "NYC"},
@@ -325,7 +326,7 @@ class DeploymentServicesTests(unittest.TestCase):
 
     def test_config_rejects_the_renamed_capture_services_key(self) -> None:
         with self.assertRaisesRegex(ValueError, "capture_services was renamed to recorders"):
-            DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal", "capture_services": []})
+            DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal", "capture_services": []})
 
     def test_config_rejects_recorder_binaries_by_their_old_names(self) -> None:
         for old, new in (
@@ -335,7 +336,7 @@ class DeploymentServicesTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, f"{old} was renamed to {new}"):
                 DeploymentConfig.from_dict(
-                    {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{"name": "x", "binary": old}]}
+                    {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{"name": "x", "binary": old}]}
                 )
 
     def test_config_requires_one_category_per_spot_and_perp_recorder(self) -> None:
@@ -343,7 +344,7 @@ class DeploymentServicesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "set extra_env.BYBIT_CATEGORY to spot or perp"):
                 DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [
                             {"name": "bybit", "binary": "bybit_recorder", "extra_env": extra_env}
                         ],
@@ -359,7 +360,7 @@ class DeploymentServicesTests(unittest.TestCase):
             ):
                 DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [
                             {
                                 "name": "databento",
@@ -374,15 +375,24 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_databento_datasets_match_the_recorders(self) -> None:
         source = Path("crates/venues/src/databento.rs").read_text(encoding="utf-8")
         datasets = source.split("pub const DATASETS: &[Dataset] = &[", 1)[1].split("\n];", 1)[0]
-        self.assertEqual(
-            tuple(re.findall(r'^\s*name: "([^"]+)",$', datasets, re.MULTILINE)),
-            DATABENTO_DATASETS,
-        )
+        schema_names = {
+            "Mbp1": "mbp-1",
+            "Cmbp1": "cmbp-1",
+            "Mbp10": "mbp-10",
+            "Mbo": "mbo",
+        }
+        names = re.findall(r'^\s*name: "([^"]+)",$', datasets, re.MULTILINE)
+        schemas = [
+            schema_names[s]
+            for s in re.findall(r"^\s*book_schema: BookSchema::(\w+),$", datasets, re.MULTILINE)
+        ]
+        self.assertEqual(tuple(zip(names, schemas, strict=True)), DATABENTO_SUBSCRIPTIONS)
+        self.assertEqual(tuple(dict.fromkeys(names)), DATABENTO_DATASETS)
 
     def test_validate_rejects_two_units_recording_one_category(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
                         "name": name,
@@ -402,7 +412,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_validate_rejects_two_units_recording_one_databento_dataset(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
                         "name": name,
@@ -418,8 +428,75 @@ class DeploymentServicesTests(unittest.TestCase):
         errors = validate_deployment(config, repo_root=".")
 
         self.assertIn(
-            "databento-equsm and databento both record databento_recorder EQUS.MINI", errors
+            "databento-equsm and databento both record databento_recorder EQUS.MINI:mbp-1", errors
         )
+
+    def test_validate_allows_xnas_itch_mbp10_and_mbo_together(self) -> None:
+        config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte", "colo": "fal",
+                "recorders": [
+                    {
+                        "name": "databento-xnasi",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp-10"},
+                    },
+                    {
+                        "name": "databento-xnasmbo",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbo"},
+                    },
+                ],
+            }
+        )
+
+        errors = validate_deployment(config, repo_root=".")
+        self.assertEqual([e for e in errors if "both record" in e], [])
+
+        # Implicit (omitted) and explicit mbp-10 on XNAS.ITCH collide.
+        dup_config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte", "colo": "fal",
+                "recorders": [
+                    {
+                        "name": "databento-xnasi-default",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH"},
+                    },
+                    {
+                        "name": "databento-xnasi-explicit",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp10"},
+                    },
+                ],
+            }
+        )
+        dup_errors = validate_deployment(dup_config, repo_root=".")
+        self.assertIn(
+            "databento-xnasi-explicit and databento-xnasi-default both record "
+            "databento_recorder XNAS.ITCH:mbp-10",
+            dup_errors,
+        )
+
+        # Unsupported DATABENTO_SCHEMA for a dataset is rejected.
+        with self.assertRaisesRegex(ValueError, "not supported for EQUS.MINI"):
+            DeploymentConfig.from_dict(
+                {
+                    "repo_path": "/srv/monte", "colo": "fal",
+                    "recorders": [
+                        {
+                            "name": "databento-bad-schema",
+                            "binary": "databento_recorder",
+                            "instruments": [{"raw_symbol": "SPY"}],
+                            "extra_env": {"DATABENTO_DATASET": "EQUS.MINI", "DATABENTO_SCHEMA": "mbo"},
+                        }
+                    ],
+                }
+            )
 
     def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
         recorder = {"name": "coinbase", "binary": "coinbase_recorder"}
@@ -436,7 +513,7 @@ class DeploymentServicesTests(unittest.TestCase):
         ):
             entry = dict(recorder) if instruments is None else {**recorder, "instruments": instruments}
             with self.assertRaisesRegex(ValueError, "recorder coinbase: .*instrument"):
-                DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [entry]})
+                DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal", "recorders": [entry]})
 
     def test_hyperliquid_lists_coins_not_instrument_ids(self) -> None:
         recorder = {"name": "hyperliquid", "binary": "hyperliquid_recorder"}
@@ -449,13 +526,13 @@ class DeploymentServicesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "recorder hyperliquid: .*instrument"):
                 DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [{**recorder, "instruments": instruments}],
                     }
                 )
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [{**recorder, "instruments": [{"coin": "xyz:ANT"}, {"coin": "@107"}]}],
             }
         )
@@ -475,6 +552,7 @@ class DeploymentServicesTests(unittest.TestCase):
         for binary, valid, invalid in (
             ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
             ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
+            ("upbit_recorder", {"market": "KRW-BTC"}, {"market": ""}),
             ("lighter_recorder", {"market_index": 91}, {"market_index": "91"}),
             ("databento_recorder", {"raw_symbol": "SPY"}, {"symbol": "SPY"}),
             ("hellotrade_recorder", {"native_id": "BTC"}, {"native_id": "BTC "}),
@@ -483,19 +561,19 @@ class DeploymentServicesTests(unittest.TestCase):
             if binary == "databento_recorder":
                 entry["extra_env"] = {"DATABENTO_DATASET": "EQUS.MINI"}
             config = DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**entry, "instruments": [valid]}]}
+                {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**entry, "instruments": [valid]}]}
             )
             self.assertEqual(config.recorders[0].instruments, (valid,))
             for instruments in ([invalid], [True] if binary == "lighter_recorder" else ["X.Y"]):
                 with self.subTest(binary=binary, instruments=instruments):
                     with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
                         DeploymentConfig.from_dict(
-                            {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**entry, "instruments": instruments}]}
+                            {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**entry, "instruments": instruments}]}
                         )
         with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
             DeploymentConfig.from_dict(
                 {
-                    "repo_path": "/srv/algo-mm", "colo": "fal",
+                    "repo_path": "/srv/monte", "colo": "fal",
                     "recorders": [
                         {"name": "unit", "binary": "lighter_recorder", "instruments": [{"market_index": True}]}
                     ],
@@ -515,12 +593,12 @@ class DeploymentServicesTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "recorder chain: .*instrument"):
                     DeploymentConfig.from_dict(
                         {
-                            "repo_path": "/srv/algo-mm", "colo": "fal",
+                            "repo_path": "/srv/monte", "colo": "fal",
                             "recorders": [{**recorder, "instruments": instruments}],
                         }
                     )
             config = DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**recorder, "instruments": [good]}]}
+                {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**recorder, "instruments": [good]}]}
             )
             self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
 
@@ -529,7 +607,7 @@ class DeploymentServicesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "one recorder records one chain"):
             DeploymentConfig.from_dict(
                 {
-                    "repo_path": "/srv/algo-mm", "colo": "fal",
+                    "repo_path": "/srv/monte", "colo": "fal",
                     "recorders": [{"name": "univ4", "binary": "univ4_recorder", "instruments": instruments}],
                 }
             )
@@ -541,7 +619,7 @@ class DeploymentServicesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "recorder univ4: .*(hashes to|invalid pool key)"):
                 DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [{"name": "univ4", "binary": "univ4_recorder", "instruments": [wrong]}],
                     }
                 )
@@ -550,7 +628,7 @@ class DeploymentServicesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "set the recorded instruments with instruments"):
             DeploymentConfig.from_dict(
                 {
-                    "repo_path": "/srv/algo-mm", "colo": "fal",
+                    "repo_path": "/srv/monte", "colo": "fal",
                     "recorders": [
                         {
                             "name": "coinbase",
@@ -565,7 +643,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_each_unit_carries_its_recorded_instruments(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
                         "name": "kuru2",
@@ -587,7 +665,7 @@ class DeploymentServicesTests(unittest.TestCase):
         for service in (kuru2, coinbase):
             self.assertIn(
                 "Environment=MARKET_DATA_RECORDED_INSTRUMENTS="
-                f"/etc/algo-mm/recorded-instruments/{service.name}.json",
+                f"/etc/monte/recorded-instruments/{service.name}.json",
                 recorder_unit(config, service),
             )
         # The shared env file would override every unit's list.
@@ -610,7 +688,7 @@ class DeploymentServicesTests(unittest.TestCase):
         recorder = {"name": "kuru2", "binary": "kuru2_recorder"}
         entry = {"market_address": "0xc9de", "comment": "KURU2.MONUSDC"}
         config = DeploymentConfig.from_dict(
-            {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**recorder, "instruments": [entry]}]}
+            {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**recorder, "instruments": [entry]}]}
         )
         # Written to the unit's file as is; the recorder ignores the comment.
         self.assertEqual(config.recorders[0].instruments, (entry,))
@@ -622,7 +700,7 @@ class DeploymentServicesTests(unittest.TestCase):
         ):
             with self.assertRaisesRegex(ValueError, "recorder kuru2: .*instrument"):
                 DeploymentConfig.from_dict(
-                    {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**recorder, "instruments": instruments}]}
+                    {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**recorder, "instruments": instruments}]}
                 )
 
     def test_every_recorder_lists_native_ids(self) -> None:
@@ -631,7 +709,7 @@ class DeploymentServicesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recorder new: new_recorder has no .* add it to NATIVE_ID_RECORDERS"):
             DeploymentConfig.from_dict(
                 {
-                    "repo_path": "/srv/algo-mm", "colo": "fal",
+                    "repo_path": "/srv/monte", "colo": "fal",
                     "recorders": [{"name": "new", "binary": "new_recorder", "instruments": ["NEW.MONUSDC"]}],
                 }
             )
@@ -641,7 +719,7 @@ class DeploymentServicesTests(unittest.TestCase):
             with self.subTest(binary=binary), self.assertRaisesRegex(ValueError, "invalid instrument"):
                 DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [
                             {
                                 "name": "unit",
@@ -657,10 +735,11 @@ class DeploymentServicesTests(unittest.TestCase):
         for binary, entries in (
             ("binance_recorder", [{"category": "spot", "symbol": "BTCUSDT"}]),
             ("bybit_recorder", [{"category": "linear", "symbol": "BTCUSDT"}]),
+            ("gate_recorder", [{"category": "perp", "symbol": "BTC_USDT"}]),
             ("okx_recorder", [{"inst_id": "BTC-USDT-SWAP"}]),
         ):
             env = {"binance_recorder": "BINANCE_CATEGORY", "bybit_recorder": "BYBIT_CATEGORY",
-                   "okx_recorder": "OKX_CATEGORY"}[binary]
+                   "gate_recorder": "GATE_CATEGORY", "okx_recorder": "OKX_CATEGORY"}[binary]
             category = "spot" if binary == "binance_recorder" else "perp"
             recorder = {"name": "unit", "binary": binary, "extra_env": {env: category}}
             for refused in (
@@ -672,10 +751,10 @@ class DeploymentServicesTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(ValueError, "recorder unit: .*instrument"):
                     DeploymentConfig.from_dict(
-                        {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**recorder, "instruments": refused}]}
+                        {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**recorder, "instruments": refused}]}
                     )
             config = DeploymentConfig.from_dict(
-                {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [{**recorder, "instruments": entries}]}
+                {"repo_path": "/srv/monte", "colo": "fal", "recorders": [{**recorder, "instruments": entries}]}
             )
             self.assertEqual(validate_deployment(config, repo_root="."), [], binary)
 
@@ -686,11 +765,13 @@ class DeploymentServicesTests(unittest.TestCase):
              {"category": "perp", "symbol": "BTCUSDT"}),
             ("bybit-spot", "bybit_recorder", "BYBIT_CATEGORY", "spot",
              {"category": "linear", "symbol": "BTCUSDT"}),
+            ("gate-spot", "gate_recorder", "GATE_CATEGORY", "spot",
+             {"category": "perp", "symbol": "BTC_USDT"}),
             ("okx-perp", "okx_recorder", "OKX_CATEGORY", "perp", {"inst_id": "BTC-USDT"}),
         ]
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {"name": name, "binary": binary, "instruments": [entry],
                      "extra_env": {env: category}}
@@ -704,6 +785,7 @@ class DeploymentServicesTests(unittest.TestCase):
             [
                 "binance-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
                 "bybit-spot: a spot unit cannot record {'category': 'linear', 'symbol': 'BTCUSDT'}",
+                "gate-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTC_USDT'}",
                 "okx-perp: a perp unit cannot record {'inst_id': 'BTC-USDT'}",
             ],
         )
@@ -711,7 +793,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_the_shared_env_file_leaves_the_category_to_each_unit(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
                         "name": f"binance-{category}",
@@ -738,7 +820,7 @@ class DeploymentServicesTests(unittest.TestCase):
         names = {"EQUS.MINI": "databento", "XNAS.BASIC": "databento-xnasb"}
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
                         "name": name,
@@ -762,7 +844,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_stats_job_discovers_instruments_with_local_segments(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "market_data_root": "/data/market_data",
                 "catalog_root": "/data/catalog",
                 "market_stats_job": {
@@ -774,7 +856,7 @@ class DeploymentServicesTests(unittest.TestCase):
         )
         with TemporaryDirectory() as tmp:
             generate_deployment(config, tmp)
-            script = (Path(tmp) / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+            script = (Path(tmp) / "bin" / "monte-hourly-market-stats.sh").read_text(
                 encoding="utf-8"
             )
 
@@ -836,13 +918,13 @@ class DeploymentServicesTests(unittest.TestCase):
                 }
             )
             generate_deployment(config, root / "bundle")
-            script = root / "bundle" / "bin" / "algo-mm-hourly-market-stats.sh"
+            script = root / "bundle" / "bin" / "monte-hourly-market-stats.sh"
 
             result = subprocess.run(
                 ["bash", str(script)],
                 env={
                     "PATH": "/usr/bin:/bin",
-                    "ALGO_MM_STATS_DATE": "2026-10-15",
+                    "MONTE_STATS_DATE": "2026-10-15",
                     "MARKET_DATA_SEGMENTS_DATABASE_URL": "postgresql://example",
                 },
                 capture_output=True,
@@ -890,7 +972,7 @@ class DeploymentServicesTests(unittest.TestCase):
                 "repo_path": str(root), "colo": "fal",
                 "python_bin": str(stub),
                 "rclone_remote": "hetzner:team-bucket",
-                "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                "rclone_config_path": "/etc/monte/rclone.conf",
                 "market_stats_job": {
                     "enabled": True,
                     "fetch": True,
@@ -900,12 +982,12 @@ class DeploymentServicesTests(unittest.TestCase):
             }
         )
         generate_deployment(config, root / "bundle")
-        return root / "bundle" / "bin" / "algo-mm-hourly-market-stats.sh"
+        return root / "bundle" / "bin" / "monte-hourly-market-stats.sh"
 
     def _run_stats_job(self, script: Path, **env: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["bash", str(script)],
-            env={"PATH": "/usr/bin:/bin", "ALGO_MM_STATS_DATE": "2026-10-15", **env},
+            env={"PATH": "/usr/bin:/bin", "MONTE_STATS_DATE": "2026-10-15", **env},
             capture_output=True,
             text=True,
             check=False,
@@ -962,9 +1044,9 @@ class DeploymentServicesTests(unittest.TestCase):
             config_path.write_text(
                 json.dumps(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "rclone_remote": "hetzner:team-bucket",
-                        "rclone_config_path": "/etc/algo-mm/rclone.conf",
+                        "rclone_config_path": "/etc/monte/rclone.conf",
                         "market_stats_job": job,
                     }
                 ),
@@ -990,28 +1072,28 @@ class DeploymentServicesTests(unittest.TestCase):
             job = {"enabled": True, "database_upload": True}
 
             configured = generate(job, "config")
-            script = (configured / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+            script = (configured / "bin" / "monte-hourly-market-stats.sh").read_text(
                 encoding="utf-8"
             )
             self.assertNotIn("--fetch", script)
-            self.assertFalse((configured / "etc" / "algo-mm-market-stats.env.example").exists())
+            self.assertFalse((configured / "etc" / "monte-market-stats.env.example").exists())
 
             off = generate(job, "off")
-            self.assertFalse((off / "bin" / "algo-mm-hourly-market-stats.sh").exists())
-            self.assertFalse((off / "systemd" / "algo-mm-hourly-market-stats.timer").exists())
+            self.assertFalse((off / "bin" / "monte-hourly-market-stats.sh").exists())
+            self.assertFalse((off / "systemd" / "monte-hourly-market-stats.timer").exists())
 
             fetching = generate(job, "fetch")
-            script = (fetching / "bin" / "algo-mm-hourly-market-stats.sh").read_text(
+            script = (fetching / "bin" / "monte-hourly-market-stats.sh").read_text(
                 encoding="utf-8"
             )
             self.assertIn("--fetch", script)
             self.assertIn("scripts/market_data/await_uploads.py", script)
             self.assertEqual(
-                (fetching / "etc" / "algo-mm-market-stats.env.example").read_text(
+                (fetching / "etc" / "monte-market-stats.env.example").read_text(
                     encoding="utf-8"
                 ),
                 "# Environment for the hourly market stats job alone.\n"
-                "RCLONE_CONFIG=/etc/algo-mm/rclone.conf\n"
+                "RCLONE_CONFIG=/etc/monte/rclone.conf\n"
                 "# The segment index, to wait for the day's uploads and list them.\n"
                 "MARKET_DATA_SEGMENTS_DATABASE_URL=\n"
                 "# Where the day's rows are loaded.\n"
@@ -1027,7 +1109,7 @@ class DeploymentServicesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, f"recorder coinbase: remove {key}"):
                 DeploymentConfig.from_dict(
                     {
-                        "repo_path": "/srv/algo-mm", "colo": "fal",
+                        "repo_path": "/srv/monte", "colo": "fal",
                         "recorders": [
                             {
                                 "name": "coinbase",
@@ -1046,7 +1128,7 @@ class DeploymentServicesTests(unittest.TestCase):
     def _validate_deployment_reports_missing_binary_and_config(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "rclone_remote": "missing-colon",
                 "rclone_config_path": "relative-rclone.conf",
                 "market_stats_job": {
@@ -1089,10 +1171,10 @@ class DeploymentServicesTests(unittest.TestCase):
         memory limit and CPU weight added on top."""
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
-                "user": "algo",
-                "group": "algo",
-                "env_file": "/etc/algo-mm/algo-mm.env",
+                "repo_path": "/srv/monte", "colo": "fal",
+                "user": "monte",
+                "group": "monte",
+                "env_file": "/etc/monte/monte.env",
                 "viewer_service": {"enabled": True},
             }
         )
@@ -1100,19 +1182,19 @@ class DeploymentServicesTests(unittest.TestCase):
         self.assertEqual(
             viewer_unit(config),
             """[Unit]
-Description=algo-mm realtime LiveViewer
+Description=monte realtime LiveViewer
 Wants=network-online.target nats-server.service
 After=network-online.target nats-server.service
 
 [Service]
-User=algo
-Group=algo
-WorkingDirectory=/srv/algo-mm
-EnvironmentFile=/etc/algo-mm/algo-mm.env
+User=monte
+Group=monte
+WorkingDirectory=/srv/monte
+EnvironmentFile=/etc/monte/monte.env
 Environment=NATS_URL=nats://127.0.0.1:4222
 Environment=LIVE_VIEWER_BIND=127.0.0.1:8787
 Environment=LIVE_VIEWER_SUBJECTS=md.*.*.*
-ExecStart=/srv/algo-mm/target/release/live_viewer
+ExecStart=/srv/monte/target/release/live_viewer
 Restart=always
 RestartSec=5
 KillSignal=SIGINT
@@ -1129,7 +1211,7 @@ WantedBy=multi-user.target
     def test_viewer_unit_carries_optional_settings(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "viewer_service": {
                     "enabled": True,
                     "bind": "0.0.0.0:9000",
@@ -1159,10 +1241,10 @@ WantedBy=multi-user.target
 
     def test_viewer_unit_is_only_generated_when_enabled(self) -> None:
         enabled = DeploymentConfig.from_dict(
-            {"repo_path": "/srv/algo-mm", "colo": "fal", "viewer_service": {"enabled": True}}
+            {"repo_path": "/srv/monte", "colo": "fal", "viewer_service": {"enabled": True}}
         )
-        disabled = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
-        unit_name = "algo-mm-live-viewer.service"
+        disabled = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal"})
+        unit_name = "monte-live-viewer.service"
 
         with TemporaryDirectory() as tmp:
             written = generate_deployment(enabled, tmp)
@@ -1175,7 +1257,7 @@ WantedBy=multi-user.target
     def test_validate_rejects_strategy_subjects_without_the_log_subject(self) -> None:
         config = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm", "colo": "fal",
+                "repo_path": "/srv/monte", "colo": "fal",
                 "viewer_service": {
                     "enabled": True,
                     "bind": "8787",
@@ -1204,7 +1286,7 @@ class SegmentCompactionDeploymentTests(unittest.TestCase):
     }
 
     def config(self, compaction: dict | None, recorder: dict | None = None) -> DeploymentConfig:
-        data = {"repo_path": "/srv/algo-mm", "colo": "fal", "recorders": [recorder or self.RECORDER]}
+        data = {"repo_path": "/srv/monte", "colo": "fal", "recorders": [recorder or self.RECORDER]}
         if compaction is not None:
             data["segment_compaction"] = compaction
         return DeploymentConfig.from_dict(data)
@@ -1212,31 +1294,31 @@ class SegmentCompactionDeploymentTests(unittest.TestCase):
     def test_without_compaction_recorders_announce_to_the_segment_spool(self) -> None:
         config = self.config(None)
         unit = recorder_unit(config, config.recorders[0])
-        self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool", unit)
+        self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/monte-segment-spool", unit)
         self.assertNotIn("AVRO_ZSTD_LEVEL", unit)
         with TemporaryDirectory() as tmp:
             generate_deployment(config, tmp)
-            self.assertFalse((Path(tmp) / "systemd" / "algo-mm-segment-compactor.service").exists())
+            self.assertFalse((Path(tmp) / "systemd" / "monte-segment-compactor.service").exists())
 
     def test_with_compaction_recorders_write_fast_and_the_compactor_archives(self) -> None:
         config = self.config({"enabled": True})
         unit = recorder_unit(config, config.recorders[0])
         # Recorders hand segments to the compactor, at a cheap level.
-        self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-compaction-spool", unit)
+        self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/monte-compaction-spool", unit)
         self.assertIn("Environment=AVRO_ZSTD_LEVEL=3", unit)
-        self.assertNotIn("/data/algo-mm-segment-spool", unit)
+        self.assertNotIn("/data/monte-segment-spool", unit)
         with TemporaryDirectory() as tmp:
             written = generate_deployment(config, tmp)
-            path = Path(tmp) / "systemd" / "algo-mm-segment-compactor.service"
+            path = Path(tmp) / "systemd" / "monte-segment-compactor.service"
             self.assertIn(path, written)
             compactor = path.read_text(encoding="utf-8")
         for line in (
-            "Environment=MARKET_DATA_COMPACTION_SPOOL=/data/algo-mm-compaction-spool",
-            "Environment=MARKET_DATA_SEGMENT_SPOOL=/data/algo-mm-segment-spool",
+            "Environment=MARKET_DATA_COMPACTION_SPOOL=/data/monte-compaction-spool",
+            "Environment=MARKET_DATA_SEGMENT_SPOOL=/data/monte-segment-spool",
             "Environment=MARKET_DATA_ROOT=/data/market_data/fal",
             "Environment=ARCHIVE_ZSTD_LEVEL=9",
             "Environment=COMPACTION_WORKERS=2",
-            "ExecStart=/srv/algo-mm/target/release/segment_compactor",
+            "ExecStart=/srv/monte/target/release/segment_compactor",
             "Restart=always",
             "Nice=19",
             "CPUWeight=20",
@@ -1260,7 +1342,7 @@ class SegmentCompactionDeploymentTests(unittest.TestCase):
                     "enabled": True,
                     "archive_zstd_level": 23,
                     "workers": 0,
-                    "spool_root": "/data/algo-mm-segment-spool",
+                    "spool_root": "/data/monte-segment-spool",
                 }
             ),
             repo_root=repo_root,
@@ -1287,7 +1369,7 @@ class CpuIsolationTests(unittest.TestCase):
 
     def config(self, isolation=None, recorders=None) -> DeploymentConfig:
         data = {
-            "repo_path": "/srv/algo-mm",
+            "repo_path": "/srv/monte",
             "colo": "fal",
             "recorders": recorders if recorders is not None else [self.BINANCE, self.OKX],
         }
@@ -1332,7 +1414,7 @@ class CpuIsolationTests(unittest.TestCase):
             "Environment=MARKET_DATA_BUSY_POLL=1",
             "Environment=MARKET_DATA_PIN_CPU=7",
             # Out of system.slice, which may not use CPU 7.
-            "Slice=algo-mm-isolated.slice",
+            "Slice=monte-isolated.slice",
             "AllowedCPUs=0-7",
         ):
             self.assertIn(f"\n{line}\n", unit)
@@ -1350,7 +1432,7 @@ class CpuIsolationTests(unittest.TestCase):
             {
                 "cpu_count": 8,
                 "isolated_cpus": [6, 7],
-                "strategies": {"algo-mm-strategy-example-00001.service": 6},
+                "strategies": {"monte-strategy-example-00001.service": 6},
             },
             [binance],
         )
@@ -1359,8 +1441,8 @@ class CpuIsolationTests(unittest.TestCase):
         dropins = self.dropins(config)
         self.assertEqual(dropins["system.slice.d"], "[Slice]\nAllowedCPUs=0-5\n")
         self.assertEqual(
-            dropins["algo-mm-strategy-example-00001.service.d"],
-            "[Service]\nSlice=algo-mm-isolated.slice\nAllowedCPUs=0-6\n",
+            dropins["monte-strategy-example-00001.service.d"],
+            "[Service]\nSlice=monte-isolated.slice\nAllowedCPUs=0-6\n",
         )
 
     def test_each_isolated_core_has_exactly_one_owner(self) -> None:
@@ -1381,7 +1463,7 @@ class CpuIsolationTests(unittest.TestCase):
                 {
                     "cpu_count": 8,
                     "isolated_cpus": [7],
-                    "strategies": {"algo-mm-strategy-example-00001.service": 7},
+                    "strategies": {"monte-strategy-example-00001.service": 7},
                 },
                 7,
             ),
@@ -1436,7 +1518,7 @@ class CpuIsolationTests(unittest.TestCase):
                 self.config(isolation)
 
     def test_cpu_lists_are_written_as_ranges(self) -> None:
-        from algo_trading.deployment.cpu_isolation import cpu_list
+        from monte.deployment.cpu_isolation import cpu_list
 
         self.assertEqual(cpu_list([0, 1, 2, 3, 4, 5, 7]), "0-5,7")
         self.assertEqual(cpu_list([3]), "3")
@@ -1468,9 +1550,9 @@ class ColosFileTests(unittest.TestCase):
         self.assertTrue(configs)
         for path in configs:
             with self.subTest(path=path.parent.name), patch.dict(
-                os.environ, {"ALGO_CONTROL_REPO": str(example)}
+                os.environ, {"MONTE_CONTROL_REPO": str(example)}
             ), contextlib.redirect_stdout(io.StringIO()) as stdout:
-                # The colos file comes from ALGO_CONTROL_REPO.
+                # The colos file comes from MONTE_CONTROL_REPO.
                 rc = main(["validate", "--config", str(path), "--repo-root", "."])
                 self.assertEqual(rc, 0, stdout.getvalue())
 
@@ -1492,17 +1574,17 @@ class ColosFileTests(unittest.TestCase):
 
     def test_the_services_config_must_name_listed_colos(self) -> None:
         path = self.write("colo_abbrev,description\nfal,Falkenstein\n")
-        listed = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "fal"})
+        listed = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal"})
         self.assertEqual(colo_errors(listed, path), [])
 
-        unlisted = DeploymentConfig.from_dict({"repo_path": "/srv/algo-mm", "colo": "tko"})
+        unlisted = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "tko"})
         errors = colo_errors(unlisted, path)
         self.assertEqual(len(errors), 1)
         self.assertTrue(errors[0].startswith("colo: colo 'tko' is not in"), errors)
 
         stats = DeploymentConfig.from_dict(
             {
-                "repo_path": "/srv/algo-mm",
+                "repo_path": "/srv/monte",
                 "colo": "fal",
                 "rclone_remote": "hetzner:bucket",
                 "market_stats_job": {"enabled": True, "fetch": True, "colo": "tok"},

@@ -2,13 +2,13 @@
 
 What runs in prod, version-controlled, so "what changed, when, and why" has
 an answer. Without it, the only copy of a live strategy is in `/data/runtime/`
-on the host. The principles behind this layout are in algo-trading's
+on the host. The principles behind this layout are in monte's
 `docs/operations/strategy-repo.md`.
 
 Two rules are not optional:
 
 - `runtime.json` must not embed the strategy or set `strategy_path`;
-  `algo_mm_bot` takes the strategy separately.
+  `monte_bot` takes the strategy separately.
 - Secrets, including `secrets.env`, never go in git.
 
 ## Layout
@@ -58,7 +58,7 @@ renames, or materially changes a strategy.
 ## Strategy Directory
 
 - `strategy.json` and `runtime.json`, byte-for-byte identical to the host
-  copies (algo-trading's `docs/architecture/prod-strategy-architecture.md`,
+  copies (monte's `docs/architecture/prod-strategy-architecture.md`,
   "Artifacts").
 - Put the prod strategy id into `runtime.json` too, in `strategy_id`
   (`Strategy:<name>_00001`). The strategy process writes the strategy's files
@@ -80,7 +80,7 @@ renames, or materially changes a strategy.
   validated, and why.)
 - Deployed to <runtime directory> as <systemd unit>, loaded in Stopped at
   <time> GMT, switched to Normal at <time> GMT after <check>.
-- algo-trading commit: <git_commit= from the startup log>.
+- monte commit: <git_commit= from the startup log>.
 - Strategy hash: <sha256sum of strategy.json>.
 ```
 
@@ -95,7 +95,7 @@ Each entry records:
   loaded in.
 - **The `sha256sum` of the deployed `strategy.json`**, to check the host copy
   against this repo.
-- **The algo-trading commit the process ran**, from the `git_commit=` line it
+- **The monte commit the process ran**, from the `git_commit=` line it
   logs at startup.
 
 When first adding a strategy that is already running, copy both files from
@@ -109,8 +109,8 @@ parameter changes in later versions.
 - `README.md`: the question, the method, and the exact commands to rerun it.
 - `REPORT.md`: results, including negative ones (simulation lost money after
   fees, or the market traded too little to measure fill PnL).
-- Scripts that use an algo-trading checkout found through an environment
-  variable such as `ALGO_TRADING_ROOT`. Name any algo-trading fix the results
+- Scripts that use an monte checkout found through an environment
+  variable such as `MONTE_ROOT`. Name any monte fix the results
   depend on.
 - `artifacts/`: small outputs such as the fitted valuation, the fit report,
   and the runtime audit, plus `data_sha256.txt` with hashes of the sample
@@ -138,7 +138,7 @@ registry notes.
 3. After merging, copy the files to the host's runtime directory and check
    `sha256sum` against the changelog.
 4. Load in `Stopped` and check the strategy before switching to `Normal`
-   (algo-trading's `docs/operations/live-strategies.md`, "Check Before
+   (monte's `docs/operations/live-strategies.md`, "Check Before
    Trading").
 5. If the host was changed directly during an incident, copy the host files
    back into this repo as a new version.

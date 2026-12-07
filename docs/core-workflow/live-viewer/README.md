@@ -64,7 +64,7 @@ live stream itself (transport, subjects, envelope):
 ## Run Locally
 
 ```sh
-cargo run -p algo-mm-live-viewer --bin live_viewer -- \
+cargo run -p monte-live-viewer --bin live_viewer -- \
   --nats-url nats://127.0.0.1:4222 \
   --subject 'md.*.*.*' \
   --bind 127.0.0.1:8787
@@ -75,12 +75,12 @@ Then open `http://127.0.0.1:8787/`.
 ## Run On A Host
 
 - Managed host: set `viewer_service.enabled` in the deployment config and
-  install the generated `algo-mm-live-viewer.service`. See
+  install the generated `monte-live-viewer.service`. See
   [Deployment](../../operations/deployment.md#liveviewer).
 - Manual run on the same host as NATS and the recorders:
 
   ```sh
-  cargo run -p algo-mm-live-viewer --bin live_viewer -- \
+  cargo run -p monte-live-viewer --bin live_viewer -- \
     --nats-url nats://127.0.0.1:4222 \
     --subject 'md.*.*.*' \
     --bind 0.0.0.0:8787
@@ -250,6 +250,11 @@ These are account balances, not funds allocated only to this strategy.
 | HelloTrade | Deposited collateral, excluding unrealized PnL, and the signed base-asset position. |
 | Hyperliquid | Deposited collateral (account value less unrealized PnL) and the signed base-asset position. |
 | Lighter | USDC collateral and the signed base-asset position. |
+| Kraken | Spot account base and quote balances. |
+| OKX | Trading account base/quote balances (spot) or settlement collateral and signed base-asset position (perpetual). |
+| Binance | Spot wallet base/quote balances or USD-M Futures margin balance and signed base-asset position. |
+| Bybit | Unified Trading Account base/quote balances (spot) or collateral and signed base-asset position (linear perpetual). |
+| Coinbase | Portfolio spot base and quote balances. |
 
 - **Deposit value** (spot): base deposits times the instrument's current
   `pnl_mark_signal`, plus quote deposits. The label names the quote currency;
@@ -261,8 +266,8 @@ These are account balances, not funds allocated only to this strategy.
 - **MON balance (gas)**: the native MON held directly by the strategy wallet,
   read with `eth_getBalance` alongside the funding balances, so you can see
   when it needs topping up for gas. It is not part of the deposit value.
-  HelloTrade, Hyperliquid, and Lighter send no transactions and do not show
-  it.
+  Off-chain/API venues (HelloTrade, Hyperliquid, Lighter, Kraken, OKX, Binance,
+  Bybit, and Coinbase) send no on-chain transactions and do not show it.
 - The strategy process reads balances in a separate thread, pausing 30 seconds between
   reads. The view shows the last update time; failed reads and samples older
   than 90 seconds show as unavailable.
@@ -322,6 +327,7 @@ These are account balances, not funds allocated only to this strategy.
 | `--allowed-origin ORIGIN` (repeatable) | `LIVE_VIEWER_ALLOWED_ORIGINS`, comma-separated | Browser origins allowed to call `/events`, `/state.json`, `/strategy-log`, and `/strategy-control` with credentials. |
 | `--ui-from-source` | | Serve the page from the source tree; see [Develop the UI Against Live Data](development.md#develop-the-ui-against-live-data). |
 | `--read-only` | | Refuse strategy control requests. |
+| `--default-query QUERY` | `LIVE_VIEWER_DEFAULT_QUERY` | Redirect bare `/` requests to `/?QUERY`, for example to pre-open ladders and charts in a local sandbox. |
 
 For example, `--clear-subjects --subject 'md.kuru.*.*'` allows only Kuru
 ladders.

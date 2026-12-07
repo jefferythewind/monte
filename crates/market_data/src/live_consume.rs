@@ -1,8 +1,8 @@
 use crate::live_publish::market_data_subject;
 use crate::nats_auth;
-use algo_mm_core::{InstrumentId, Side, Timestamp};
-use algo_mm_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate, SourceExchange};
-use algo_mm_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
+use monte_core::{InstrumentId, Side, Timestamp};
+use monte_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate, SourceExchange};
+use monte_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -618,7 +618,7 @@ pub fn market_data_subject_for_instrument(instrument: &InstrumentId, channel: &s
     match raw.split_once('.') {
         // A renamed venue's recorder still publishes under its old name.
         Some((exchange, symbol)) => {
-            market_data_subject(algo_mm_core::persisted_venue(exchange), symbol, channel)
+            market_data_subject(monte_core::persisted_venue(exchange), symbol, channel)
         }
         None => market_data_subject("unknown", raw, channel),
     }
@@ -917,7 +917,7 @@ fn book_levels(value: &JsonValue, keys: &[&str]) -> Result<Vec<FeedBookLevel>> {
                 let orders = orders
                     .iter()
                     .map(|o| {
-                        let mut order = algo_mm_feed::BookOrder::new(
+                        let mut order = monte_feed::BookOrder::new(
                             required_string(o, &["order_id"])?,
                             required_f64(o, &["quantity"])?,
                         );
@@ -941,7 +941,7 @@ fn book_levels(value: &JsonValue, keys: &[&str]) -> Result<Vec<FeedBookLevel>> {
 
 pub(crate) fn canonical_instrument(exchange: &str, instrument: &str) -> String {
     let id = crate::live_publish::envelope_instrument_id(exchange, instrument);
-    algo_mm_core::canonical_id(&id).into_owned()
+    monte_core::canonical_id(&id).into_owned()
 }
 
 fn required_string(value: &JsonValue, keys: &[&str]) -> Result<String> {

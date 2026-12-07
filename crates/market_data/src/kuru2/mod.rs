@@ -5,7 +5,7 @@
 //! `TradesPacked` (maker fills, which are the only record of fill-induced
 //! depth changes). Passive liquidity bands add depth at two prices per band,
 //! reported by `PassiveBandUpdated`. Decoding lives in
-//! [`algo_mm_venues::kuru2::packed`], shared with order entry.
+//! [`monte_venues::kuru2::packed`], shared with order entry.
 //!
 //! The contract has no per-order book view, so the book is rebuilt from events
 //! alone: from the market's deployment for a fresh archive, else from the
@@ -22,8 +22,8 @@ mod venue;
 pub use archive::run_from_env;
 
 use crate::recorder_common::{ConfiguredMarket, validate_market_address, validate_markets};
-use algo_mm_venues::kuru2::definition::MarketDefinition;
-use algo_mm_venues::kuru2::quote::QuoteScales;
+use monte_venues::kuru2::definition::MarketDefinition;
+use monte_venues::kuru2::quote::QuoteScales;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;

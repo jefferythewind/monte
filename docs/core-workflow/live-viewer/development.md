@@ -57,7 +57,7 @@ with `--ui-from-source`:
 ```sh
 ssh -N -L 4222:127.0.0.1:4222 prod
 
-cargo run -p algo-mm-live-viewer --bin live_viewer -- \
+cargo run -p monte-live-viewer --bin live_viewer -- \
   --nats-url nats://127.0.0.1:4222 --ui-from-source --read-only
 ```
 

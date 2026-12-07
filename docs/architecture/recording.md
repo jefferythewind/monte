@@ -41,12 +41,12 @@ invariants: [Market Data Correctness](market-data-correctness.md).
 ## Kinds Of Recorder
 
 Each venue has one recorder binary in `crates/market_data_recorder`, run as
-one service unit (one per category for Binance, Bybit, and OKX, and one per
-Databento dataset).
+one service unit (one per category for Binance, Bybit, Gate, and OKX, and one
+per Databento dataset).
 
 | Kind | Venues | Writer | Can re-fetch the past |
 | --- | --- | --- | --- |
-| Websocket, level-based | Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
+| Websocket, level-based | Binance, Bybit, Coinbase, Gate, Hyperliquid, Kraken, Lighter, OKX, Upbit | `RotatingAvroWriter` | No: a stopped recorder leaves a gap |
 | Websocket, level-based | HelloTrade | Its own archive writer | No |
 | Market-data API | Databento | `RotatingAvroWriter`; `databento_backfill` for history | Yes, through the historical API |
 | On-chain, order-by-order | Crystal, KURU2, Perpl | The shared on-chain engine (`OnchainVenue`) | Yes, from chain logs |
@@ -131,14 +131,17 @@ applies the events after it. How often a recorder writes an image therefore
 decides how close to an arbitrary start replay can begin with a complete
 book.
 
-- **Order-by-order venues** (on-chain) must write a full book snapshot every
-  minute, in their own snapshot stream (so also one segment per window), plus
-  one when a run starts or a market joins. Without one, an order-keyed book
-  cannot be rebuilt from events alone.
-- **Binance (diff stream), Bybit, and Kraken** recorders keep the book and
-  write an image of it every minute into the event stream.
-- **Hyperliquid, Databento, and HelloTrade** receive a full top-N book on
-  every book message, so every message is an image.
+- **Order-by-order venues** (on-chain and Databento MBO) must write a full book
+  snapshot every minute, in their own snapshot stream (so also one segment per
+  window), plus one when a run starts or a market joins. Without one, an
+  order-keyed book cannot be rebuilt from events alone.
+- **UNIV3 and UNIV4** write each pool's state every minute in their own
+  snapshot stream, from which the level book is drawn.
+- **Binance (diff stream), Bybit, Gate, and Kraken** recorders keep the book
+  and write an image of it every minute into the event stream.
+- **Hyperliquid, non-MBO Databento (`MBP-1`, `CMBP-1`, `MBP-10`), HelloTrade,
+  and Upbit** receive a full top-N book on every book message, so every message
+  is an image.
 - **Coinbase, OKX, and Lighter** send one snapshot, on subscribe. Replay
   builds their books from level updates and holds them invalid until enough
   have arrived.
@@ -173,8 +176,8 @@ reconnecting would hide a gap that the segment names should show.
 
 Each connection gets its own process. Binance, Bybit, and OKX once ran spot
 and perp in one process: a category whose connection ended went unrecorded
-while the other kept the process alive. They now run one unit per category
-(`<VENUE>_CATEGORY`).
+while the other kept the process alive. They (and Gate) now run one unit per
+category (`<VENUE>_CATEGORY`).
 
 On-chain recorders follow finalized blocks over a websocket and reconnect
 with backoff when it drops, then catch up the finalized head over RPC. Chain

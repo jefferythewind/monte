@@ -12,7 +12,7 @@ use crate::recorder_common::{
     AvroCodecChoice, env_var_any, market_data_root_env, parse_segment_duration_env, run_seconds_env,
 };
 use ::databento::dbn::{ErrorCode, ErrorMsg, RecordRef, SymbolMappingMsg};
-use algo_mm_venues::databento::{self as definitions, MarketDefinition};
+use monte_venues::databento::{self as definitions, MarketDefinition};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{collections::BTreeSet, env, path::PathBuf};
@@ -24,6 +24,7 @@ const DEFAULT_HISTORICAL_URL: &str = "https://hist.databento.com";
 #[derive(Clone)]
 pub(super) struct Config {
     pub(super) dataset: String,
+    pub(super) book_schema: definitions::BookSchema,
     /// The venue's archive tree, `{MARKET_DATA_ROOT}/db`.
     pub(super) data_dir: PathBuf,
     /// The dataset's directory under it, `equsm`, holding its streams.
@@ -40,20 +41,29 @@ impl Config {
         let raw_symbols = recorded_raw_symbols()?;
         let dataset = env_var_any(&["DATABENTO_DATASET", "MARKET_DATA_DATASET"])
             .unwrap_or_else(|| definitions::DEFAULT_DATASET.to_string());
+        let requested_schema = env_var_any(&["DATABENTO_SCHEMA", "MARKET_DATA_SCHEMA"])
+            .map(|value| {
+                definitions::BookSchema::parse(&value).ok_or_else(|| {
+                    anyhow!(
+                        "unknown DATABENTO_SCHEMA {value:?}: expected mbp-1, cmbp-1, mbp-10, or mbo"
+                    )
+                })
+            })
+            .transpose()?;
         let market_data_root = market_data_root_env();
         let run_seconds = run_seconds_env()?;
-        let namespace_dir = definitions::dataset(&dataset)
-            .map(definitions::archive_namespace_dir)
-            .unwrap_or_default();
-        let markets = definitions::define(&raw_symbols, &dataset)
+        let markets = definitions::define_with_schema(&raw_symbols, &dataset, requested_schema)
             .map_err(|error| anyhow!(error))?
             .into_iter()
             .map(MarketConfig::new)
             .collect::<Result<Vec<_>>>()?;
+        let resolved = definitions::dataset_with_schema(&dataset, requested_schema)
+            .ok_or_else(|| anyhow!("unknown Databento dataset {dataset}"))?;
         Ok(Self {
             dataset,
+            book_schema: resolved.book_schema,
             data_dir: market_data_root.join(definitions::ARCHIVE_DIR),
-            namespace_dir,
+            namespace_dir: definitions::archive_namespace_dir(resolved),
             run_seconds,
             segment_duration: parse_segment_duration_env()?,
             avro_codec: AvroCodecChoice::from_env()?,
@@ -64,7 +74,7 @@ impl Config {
 
 /// One entry of the recorded instruments file: a Databento raw symbol,
 /// `SPY`, in the dataset `DATABENTO_DATASET` names. The instrument ID comes
-/// from the naming rule in `algo_mm_venues::databento`, never from the host.
+/// from the naming rule in `monte_venues::databento`, never from the host.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedSymbol {
@@ -91,7 +101,7 @@ fn recorded_raw_symbols() -> Result<Vec<String>> {
 #[derive(Clone, Debug)]
 pub(super) struct MarketConfig {
     pub(super) raw_symbol: String,
-    /// The dataset it is recorded from, which decides the trades it carries.
+    /// The Databento subscription it is recorded from, which decides the trades it carries.
     pub(super) dataset: &'static definitions::Dataset,
     pub(super) symbol: String,
     /// The market's definition, as each segment's `market_definition` header
@@ -101,7 +111,9 @@ pub(super) struct MarketConfig {
 
 impl MarketConfig {
     pub(super) fn new(definition: MarketDefinition) -> Result<Self> {
-        let dataset = definitions::dataset(&definition.dataset)
+        let dataset = definitions::instrument_namespace(&definition.instrument)
+            .and_then(definitions::dataset_for_namespace)
+            .or_else(|| definitions::dataset(&definition.dataset))
             .ok_or_else(|| anyhow!("unknown Databento dataset {}", definition.dataset))?;
         Ok(Self {
             raw_symbol: definition.raw_symbol.clone(),
@@ -174,6 +186,7 @@ impl SymbolCheck {
 #[derive(Clone)]
 pub(super) struct BackfillConfig {
     pub(super) dataset: String,
+    pub(super) book_schema: definitions::BookSchema,
     pub(super) data_dir: PathBuf,
     pub(super) namespace_dir: String,
     pub(super) api_key: String,
@@ -181,6 +194,9 @@ pub(super) struct BackfillConfig {
     pub(super) historical_url: String,
     pub(super) write_start_ns: i64,
     pub(super) write_end_ns: i64,
+    /// Optional start of the MBO seed window before `write_start_ns`. When
+    /// unset, MBO backfill seeds from UTC midnight of `write_start_ns`.
+    pub(super) mbo_seed_start_ns: Option<i64>,
     pub(super) query_chunk_ns: i64,
     pub(super) request_pad_ns: i64,
     pub(super) segment_duration: Option<Duration>,
@@ -200,6 +216,18 @@ impl BackfillConfig {
         if write_start_ns >= write_end_ns {
             bail!("WRITE_START_NS must be less than WRITE_END_NS");
         }
+        let mbo_seed_start_ns = env_var_any(&["DATABENTO_MBO_SEED_START_NS"])
+            .map(|value| {
+                let parsed: i64 = value
+                    .parse()
+                    .context("invalid DATABENTO_MBO_SEED_START_NS")?;
+                ensure!(
+                    parsed >= 0 && parsed <= write_start_ns,
+                    "DATABENTO_MBO_SEED_START_NS must be in 0..=WRITE_START_NS"
+                );
+                Ok::<i64, anyhow::Error>(parsed)
+            })
+            .transpose()?;
         let query_chunk_ns = parse_optional_duration_ns_env(
             &["DATABENTO_BACKFILL_CHUNK_SECONDS", "BACKFILL_CHUNK_SECONDS"],
             DEFAULT_BACKFILL_QUERY_CHUNK,
@@ -213,6 +241,7 @@ impl BackfillConfig {
         )?;
         Ok(Self {
             dataset: base.dataset,
+            book_schema: base.book_schema,
             data_dir: base.data_dir,
             namespace_dir: base.namespace_dir,
             api_key,
@@ -220,6 +249,7 @@ impl BackfillConfig {
                 .unwrap_or_else(|| DEFAULT_HISTORICAL_URL.to_string()),
             write_start_ns,
             write_end_ns,
+            mbo_seed_start_ns,
             query_chunk_ns,
             request_pad_ns,
             segment_duration: base.segment_duration,

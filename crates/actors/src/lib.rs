@@ -7,8 +7,8 @@ pub use aggressor::Aggressor;
 pub use order_rules::OrderSizeRules;
 pub use quoter::{Quoter, QuoterPriceChangeMode};
 
-use algo_mm_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
-use algo_mm_signals::SignalSnapshot;
+use monte_core::{ActorId, BookEvent, InstrumentId, InternalOrderId, Side, Timestamp};
+use monte_signals::SignalSnapshot;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,8 +408,8 @@ impl ActorParams {
 mod tests {
     use super::*;
     use crate::helpers::{side_allowed, skewed_edges};
-    use algo_mm_core::BookLevel;
-    use algo_mm_signals::{SignalSnapshot, SignalValue};
+    use monte_core::BookLevel;
+    use monte_signals::{SignalSnapshot, SignalValue};
 
     /// (buy edge, sell edge) in bps, rounded to stay clear of float noise.
     fn edges(params: &ActorParams, position: f64, global_position: Option<f64>) -> (f64, f64) {

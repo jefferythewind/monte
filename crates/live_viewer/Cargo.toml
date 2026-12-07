@@ -1,5 +1,5 @@
 [package]
-name = "algo-mm-live-viewer"
+name = "monte-live-viewer"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,11 +11,11 @@ name = "live_viewer"
 path = "src/main.rs"
 
 [dependencies]
-algo-mm-core.workspace = true
-algo-mm-engine.workspace = true
-algo-mm-feed.workspace = true
-algo-mm-market-data.workspace = true
-algo-mm-signals.workspace = true
+monte-core.workspace = true
+monte-engine.workspace = true
+monte-feed.workspace = true
+monte-market-data.workspace = true
+monte-signals.workspace = true
 anyhow.workspace = true
 flate2.workspace = true
 serde.workspace = true

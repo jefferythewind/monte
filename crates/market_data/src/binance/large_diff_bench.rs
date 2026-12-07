@@ -1,14 +1,14 @@
 //! The Binance recorder on USD-M diffs as large as BTCUSDT's, against a book
 //! as deep: hundreds to thousands of level changes a diff, where the
 //! receive-to-publish time grows with the diff. Run with
-//! `cargo test -p algo-mm-market-data --release binance_large_diff -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release binance_large_diff -- --ignored --nocapture`.
 //!
 //! - `binance_large_diff_stage_cost` times each stage of a diff's path
 //!   alone, and the minute image's.
 //! - `binance_large_diff_latency` runs the real recorder, as
 //!   `latency_bench` does, and reports what the live stream reports.
 use super::diff_book::level_changes;
-use super::local_book::LocalBook;
+use crate::local_book::LocalBook;
 use super::recorder_tests::with_binance_vars;
 use super::*;
 use crate::latency_bench::{bench_vars, fake_nats, paced_socket};

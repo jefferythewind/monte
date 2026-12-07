@@ -54,7 +54,7 @@ mod tests {
 
     fn write(name: &str, contents: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "algo-mm-secrets-env-{}-{name}.env",
+            "monte-secrets-env-{}-{name}.env",
             std::process::id()
         ));
         std::fs::write(&path, contents).unwrap();
@@ -63,7 +63,7 @@ mod tests {
 
     /// Set by the good line of each test file; only these tests use it, and
     /// they remove it, so other tests in this process never see it.
-    const TEST_VAR: &str = "ALGO_MM_SECRETS_ENV_TEST_ONLY";
+    const TEST_VAR: &str = "MONTE_SECRETS_ENV_TEST_ONLY";
 
     #[test]
     fn a_bad_line_is_reported_by_number_without_its_text() {

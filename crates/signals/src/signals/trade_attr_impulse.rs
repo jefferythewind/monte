@@ -14,9 +14,9 @@
 //! - Behaves as an impulse: after downstream packet consumers have observed a
 //!   trade value, the after-packet callback resets the value to `0.0`.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, Side, SignalId};
-use algo_mm_feed::FeedTradeUpdate;
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, Side, SignalId};
+use monte_feed::FeedTradeUpdate;
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
@@ -145,7 +145,7 @@ mod tests {
         SignalGraph, SignalRegistry,
         test_support::{assert_notification, signal_config},
     };
-    use algo_mm_feed::{Feed, FeedTradeUpdate, TradeUpdate};
+    use monte_feed::{Feed, FeedTradeUpdate, TradeUpdate};
     use serde_json::Value;
 
     #[test]

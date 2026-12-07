@@ -5,8 +5,8 @@
 //! to the book it snapshots and checkpoints, through `OrderKeyedBook`, so a
 //! snapshot never brings back an order its consumers removed. Nothing is
 //! published for a removal: consumers work it out from the same updates.
-use algo_mm_engine::MarketDataUpdate;
-use algo_mm_feed::{CrossingEvidence, OrderKeyedBook, remove_orders_crossed_by};
+use monte_engine::MarketDataUpdate;
+use monte_feed::{CrossingEvidence, OrderKeyedBook, remove_orders_crossed_by};
 
 /// Remove every order `updates` prove stale, logging each removal. Call it
 /// once the event that produced `updates` has been applied, so the event's own
@@ -43,8 +43,8 @@ pub(crate) fn log_stale_order_removal(instrument: &str, count: usize, evidence: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use algo_mm_core::Side;
-    use algo_mm_feed::{BookUpdate, OrderBookUpdate, TradeUpdate};
+    use monte_core::Side;
+    use monte_feed::{BookUpdate, OrderBookUpdate, TradeUpdate};
     use std::collections::BTreeMap;
 
     #[derive(Default)]
@@ -93,7 +93,7 @@ mod tests {
         let order = |qty: f64| {
             MarketDataUpdate::perpl_order_update(
                 "PERPL.MONUSDP",
-                algo_mm_engine::PerplSourceEventType::OrderPlaced,
+                monte_engine::PerplSourceEventType::OrderPlaced,
                 OrderBookUpdate::new(BookUpdate::new(1, Side::Sell, 0.0213, 0.0, qty), "a9", qty),
             )
         };

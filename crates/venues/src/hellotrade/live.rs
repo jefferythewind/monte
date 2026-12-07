@@ -34,8 +34,8 @@ use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
-use algo_mm_core::{InstrumentId, InternalOrderId};
-use algo_mm_execution::{ExecutionError, FeeBps};
+use monte_core::{InstrumentId, InternalOrderId};
+use monte_execution::{ExecutionError, FeeBps};
 use futures_util::{SinkExt, StreamExt};
 use recovery::Rest;
 use serde_json::{Value, json};
@@ -237,9 +237,8 @@ impl Session {
                 }
                 self.untimed.drain(&self.output);
                 // Requests already queued are dropped; the venue refuses more.
-                while let Some(command) = self.commands.recv().await {
-                    self.output.answered_locally(&command);
-                }
+                crate::live_session::drain_commands_after_fatal(&mut self.commands, &self.output)
+                    .await;
             }
         }
     }

@@ -1,7 +1,7 @@
 use super::*;
 use crate::onchain::BlockOutput;
-use algo_mm_core::Side as CoreSide;
-use algo_mm_engine::{
+use monte_core::Side as CoreSide;
+use monte_engine::{
     MarketDataUpdatePayload, PerplSourceEventType, SourceEventType, TradeOrderUpdate,
 };
 
@@ -82,7 +82,7 @@ impl PerplMarketState {
         config: &MarketConfig,
         event: &DecodedEvent,
         payload: &NormalizedPayload,
-    ) -> Result<Vec<algo_mm_engine::MarketDataUpdate>> {
+    ) -> Result<Vec<monte_engine::MarketDataUpdate>> {
         match BookEvent::from_payload(payload) {
             Some(book_event) => self.apply(config, book_event, &EventAt::from_event(event)),
             None => Ok(Vec::new()),
@@ -112,7 +112,7 @@ impl PerplMarketState {
         config: &MarketConfig,
         block_number: u64,
         event: Option<&DecodedEvent>,
-    ) -> Result<Vec<algo_mm_engine::MarketDataUpdate>> {
+    ) -> Result<Vec<monte_engine::MarketDataUpdate>> {
         let attrs = event.map(blockchain_attrs_from_event);
         let timestamp_ns = event.map_or(0, |event| event.timestamp_ns);
         self.prune_expired_before(config, block_number, timestamp_ns, attrs.as_ref())
@@ -783,7 +783,7 @@ fn live_maker_fill_trade_uses_taker_side() {
     assert!(matches!(
         &updates[0].payload,
         MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Perpl(update))
-            if update.taker_side == algo_mm_core::Side::Sell
+            if update.taker_side == monte_core::Side::Sell
     ));
 }
 

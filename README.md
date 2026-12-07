@@ -1,13 +1,13 @@
-# Algo Trading
+# monte
 
 An open-source Rust and Python framework for recording market data, researching microstructure signals, running queue-accurate simulations, and operating live algorithmic market-making strategies across centralized exchanges and on-chain order books.
 
 **One code path from tick replay to live trading:** signal sampling, strategy simulation, shadow live, and live execution all run the same Rust packet loop, `MarketDataEngine`, `SignalGraph`, and `StrategyEngine`. Python builds deterministic JSON configurations, runs research and model fitting, and analyzes post-trade results.
 
-**[Documentation](https://algo-trading-docs.vercel.app)** · **[Interactive Signal Viewer Demo](https://algo-trading-docs.vercel.app/demo/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
+**[Documentation](https://monte-docs.vercel.app)** · **[Trading Primer (New to Quant?)](docs/trading-primer.md)** · **[Interactive Signal Viewer Demo](https://monte-docs.vercel.app/demo/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
 
 ![LiveViewer showing ladder-aligned live price charts, resting order lifetimes, fill arrows, and multi-venue order-book ladders across Hyperliquid, Lighter, KURU2, Binance, Bybit, Coinbase, and OKX](docs/assets/live-viewer.jpg)
-*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://algo-trading-docs.vercel.app/demo/)).*
+*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://monte-docs.vercel.app/demo/)).*
 
 ---
 
@@ -62,12 +62,15 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | **Lighter** | [✓](docs/venues/market-data/lighter.md) | [✓](docs/venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | **Uniswap v3 (UNIV3)** | [✓](docs/venues/market-data/univ3.md) | | Monad | Spot (AMM) | Levels (from pool) |
 | **Uniswap v4 (UNIV4)** | [✓](docs/venues/market-data/univ4.md) | | Monad | Spot (AMM) | Levels (from pool) |
-| **Binance** | [✓](docs/venues/market-data/binance.md) | | Off-chain | Spot, perpetual | Levels |
-| **Bybit** | [✓](docs/venues/market-data/bybit.md) | | Off-chain | Spot, perpetual | Levels |
-| **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | | Off-chain | Spot | Levels |
-| **Kraken** | [✓](docs/venues/market-data/kraken.md) | | Off-chain | Spot | Levels |
-| **OKX** | [✓](docs/venues/market-data/okx.md) | | Off-chain | Spot, perpetual | Levels |
-| **Databento** | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
+| **Binance** | [✓](docs/venues/market-data/binance.md) | [✓](docs/venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
+| **Bybit** | [✓](docs/venues/market-data/bybit.md) | [✓](docs/venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
+| **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | [✓](docs/venues/order-entry/coinbase.md) | Off-chain | Spot | Levels |
+| **Gate** | [✓](docs/venues/market-data/gate.md) | | Off-chain | Spot, perpetual | Levels |
+| **Kraken** | [✓](docs/venues/market-data/kraken.md) | [✓](docs/venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
+| **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
+| **Upbit** | [✓](docs/venues/market-data/upbit.md) | | Off-chain | Spot | Levels |
+| **NASDAQ** | [✓](docs/venues/market-data/nasdaq.md) (Databento) | | Off-chain | US equities | Top of book, levels, order by order |
+| **Databento blended markets** (`EQUS.MINI`) | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
 
 ---
 
@@ -82,8 +85,8 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 ### 1. Run the 5-Minute Local Quickstart (No Server, DB, or API Keys)
 
 ```sh
-git clone https://github.com/monad-crypto/algo-trading.git
-cd algo-trading
+git clone https://github.com/monad-crypto/monte.git
+cd monte
 
 python3 examples/local_quickstart.py
 ```
@@ -112,15 +115,15 @@ cargo test --workspace
 PYTHONPATH=src python3 -m unittest discover -s tests
 ```
 
-> **Tip:** For research runs over large real datasets, set `ALGO_MM_CARGO_PROFILE=release` so the Python wrappers build and run release binaries (5–7× faster, identical output). Leave it unset for test runs.
+> **Tip:** For research runs over large real datasets, set `MONTE_CARGO_PROFILE=release` so the Python wrappers build and run release binaries (5–7× faster, identical output). Leave it unset for test runs.
 
 ### 3. Run the Live Stack Locally (Docker Compose)
 
-Spin up NATS, five live MON recorders (`COINBASE.MONUSD`, `BINANCE.MONUSDTP`, `BINANCE.MONUSDT`, `HYPERLIQUID.MONUSDCP`, `KURU2.MONUSDC`), and **LiveViewer** on your laptop with one command (no API keys or cloud server required):
+Spin up NATS, five live MON recorders (`COINBASE.MONUSD`, `HYPERLIQUID.MONUSDCP`, `KRAKEN.MONUSD`, `KURU2.MONUSDC`, `LIGHTER.MONUSDCP`), and **LiveViewer** on your laptop with one command (no API keys or cloud server required):
 
 ```sh
 docker compose -f docker/docker-compose.yml up --build
-# Open http://127.0.0.1:8787 to watch live multi-venue order-book ladders
+# Open http://127.0.0.1:8787 to watch all five MON order-book ladders live
 ```
 
 Finalized 15-minute Avro segments are written to `./.docker-data/market_data` and can be replayed directly with `MARKET_DATA_ROOT=./.docker-data/market_data`. See [docker/README.md](docker/README.md) for details—this Docker setup is an optional local testing sandbox; production hosts run native `systemd` services.
@@ -147,8 +150,8 @@ Follow the [Production Setup Guide](docs/operations/production-setup.md) to depl
 | Path | Description |
 | :--- | :--- |
 | `crates/` | Rust workspace: market data, feeds, signals, engine, actors, strategy, simulator, execution, venues, recorders, `signal_sampling`, `live_viewer`, and `runtime`. See [crates/README.md](crates/README.md). |
-| `src/algo_trading/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
-| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([algo-trading-docs.vercel.app](https://algo-trading-docs.vercel.app)). |
+| `src/monte/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
+| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([monte-docs.vercel.app](https://monte-docs.vercel.app)). |
 | `apps/live-viewer/` | Real-time browser UI for order-book ladders, strategy status, and operator controls. |
 | `data-dashboard/` | Web dashboard for market-data segment coverage and hourly market statistics. |
 | `docs/` | Comprehensive documentation covering concepts, architecture, venues, workflows, and operations. Start at [docs/README.md](docs/README.md). |

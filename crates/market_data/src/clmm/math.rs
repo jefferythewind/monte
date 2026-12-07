@@ -9,7 +9,7 @@
 use num_bigint::BigUint;
 use num_traits::{One, ToPrimitive, Zero};
 
-pub(crate) use algo_mm_venues::univ4::{MAX_TICK, MIN_TICK};
+pub(crate) use monte_venues::univ4::{MAX_TICK, MIN_TICK};
 
 /// `2^96`, the scale of a `sqrtPriceX96`.
 const Q96: f64 = 79_228_162_514_264_337_593_543_950_336.0;

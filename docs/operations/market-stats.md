@@ -59,7 +59,7 @@ Key rules:
 | --- | --- |
 | `scripts/market_data/hourly_market_stats.py` | Compute hourly stats CSV from segments (local or remote). |
 | `scripts/market_data/hourly_market_stats_db.py` | Upsert a generated CSV into Postgres / Neon. |
-| `market_stats_job` in `production-services.json` | Configures the generated `algo-mm-hourly-market-stats.{service,timer}`. |
+| `market_stats_job` in `production-services.json` | Configures the generated `monte-hourly-market-stats.{service,timer}`. |
 | `data-dashboard/stats.html` | Data Dashboard `/stats` view backed by `hourly_market_stats`. |
 
 ## Deployment
@@ -79,8 +79,8 @@ Key rules:
      `uploading`.
    - Segments are fetched into a temporary scratch directory under
      `output_root` and deleted on exit so ~10 GB days never accumulate.
-   - `hosts.py` installs `/etc/algo-mm/algo-mm.env` from
-     `algo-mm-market-stats.env.example` if missing. Fill in
+   - `hosts.py` installs `/etc/monte/monte.env` from
+     `monte-market-stats.env.example` if missing. Fill in
      `MARKET_DATA_SEGMENTS_DATABASE_URL` and `MARKET_STATS_DATABASE_URL` (the
      job aborts before fetching if either is empty).
 
@@ -114,7 +114,7 @@ Configure `market_stats_job` in `production-services.json`, then deploy (see
   and redeploying the unit.)*
 - **Local vs. fetched discovery:** without `fetch` and without an allowlist, the
   job exports that date's manifests into `market_stats_job.catalog_root`
-  (default `/data/algo-mm-stats-catalog`), including `closed_local` and
+  (default `/data/monte-stats-catalog`), including `closed_local` and
   `upload_pending` segments via `MARKET_DATA_SEGMENTS_DATABASE_URL` (falling
   back to the shared catalog if unset).
 - **Colo:** `market_stats_job.colo` defaults to the host's `colo`. Without
@@ -123,16 +123,16 @@ Configure `market_stats_job` in `production-services.json`, then deploy (see
 
 ### Reruns and failures
 
-- `algo-mm-hourly-market-stats.timer` runs yesterday's UTC date by default.
+- `monte-hourly-market-stats.timer` runs yesterday's UTC date by default.
 - The service runs with `--keep-going`: failed instrument-hours are skipped and
   logged with `signal_sampling`'s stderr; the rest upload, then the unit exits
   nonzero so the incomplete day is visible.
 - **Rerun or backfill a specific UTC date** *(on the host running the timer)*:
 
   ```sh
-  sudo systemctl set-environment ALGO_MM_STATS_DATE=2026-10-15
-  sudo systemctl start algo-mm-hourly-market-stats.service
-  sudo systemctl unset-environment ALGO_MM_STATS_DATE
+  sudo systemctl set-environment MONTE_STATS_DATE=2026-10-15
+  sudo systemctl start monte-hourly-market-stats.service
+  sudo systemctl unset-environment MONTE_STATS_DATE
   ```
 
 - Keep `signal_sampling_binary` at `target/release/signal_sampling`; older
@@ -163,7 +163,7 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
   --date 2026-11-10 \
   --remote hetzner:your-bucket-name \
   --market-data-root /data/market_data \
-  --catalog-root /data/algo-mm-catalog \
+  --catalog-root /data/monte-catalog \
   --fetch \
   --refresh-manifest \
   --format csv \
@@ -180,9 +180,9 @@ PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py \
   --date 2026-11-10 \
   --instrument KURU2.MONUSDC \
   --remote-host hetzner \
-  --remote-repo-path /srv/algo-mm \
+  --remote-repo-path /srv/monte \
   --remote-market-data-root /data/market_data \
-  --remote-catalog-root /data/algo-mm-catalog \
+  --remote-catalog-root /data/monte-catalog \
   --remote-signal-sampling-binary target/release/signal_sampling \
   --format csv \
   --output /tmp/hourly-market-stats-2026-11-10.csv
@@ -268,7 +268,7 @@ renders it at `/stats`. See [Dashboard](dashboard.md) for configuration.
 | --- | --- |
 | No instruments found | Pass `--instrument` explicitly or ensure catalog manifests exist under `--catalog-root`. |
 | `signal_sampling` cannot find data | Pass `--fetch --refresh-manifest` or run on a host with local segments. |
-| Fetching job gave up waiting for uploads | Journal reports how many segments remain un-uploaded. Check `algo-mm-catalog-upload.service` on the recording host, then rerun the date. |
+| Fetching job gave up waiting for uploads | Journal reports how many segments remain un-uploaded. Check `monte-catalog-upload.service` on the recording host, then rerun the date. |
 | Service exited nonzero | Search journal for `hourly-market-stats: skipped`; each line names the instrument, hour, and `signal_sampling` error/file. |
 | Database upload failed | Rerun `hourly_market_stats_db.py upsert` against the CSV already written in `output_root`. |
 | Dashboard `/stats` is empty | Confirm `hourly_market_stats` exists in Postgres and has rows for the selected date/instrument. |

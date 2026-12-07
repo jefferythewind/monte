@@ -43,7 +43,7 @@ PYTHONPATH=src python3 examples/signal_viewer.py
   per order book to display:
 
 ```sh
-cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
+cargo run -q -p monte-signal-sampling --bin signal_sampling -- \
   --trace-json \
   --viewer-instrument COINBASE.MONUSD \
   --viewer-instrument BINANCE.MONUSDTP \
@@ -56,8 +56,8 @@ cargo run -q -p algo-mm-signal-sampling --bin signal_sampling -- \
 ## Python Usage
 
 ```python
-from algo_trading.signal_sampling import build_signal_viewer
-from algo_trading.signals import PriceForSize
+from monte.signal_sampling import build_signal_viewer
+from monte.signals import PriceForSize
 
 instrument = "KURU2.MONUSDC"
 signal = PriceForSize(instrument, target_qty=10_000, metric="mean")
@@ -100,14 +100,14 @@ Options:
 | `source_from_cloud=True` | Fetch the required partitions from object storage first, using the same manifest and rclone-backed fetch path as the historical research tooling. |
 | `remote` | rclone remote, for example `hetzner:your-bucket-name`. Defaults to `MARKET_DATA_RCLONE_REMOTE`, else a temporary rclone S3 config built from `MARKET_DATA_S3_*`. |
 | `colo` | Whose recordings to read, such as `fal`. Required with `source_from_cloud`. Without `market_data_root`, reads `/data/market_data/{colo}`. |
-| `catalog_root` | Local cache for fetched partition manifests. Defaults to `MARKET_DATA_CATALOG_ROOT`, else the colo's tree beside the market data's: `/data/algo-mm-catalog/{colo}` for `/data/market_data/{colo}`. |
+| `catalog_root` | Local cache for fetched partition manifests. Defaults to `MARKET_DATA_CATALOG_ROOT`, else the colo's tree beside the market data's: `/data/monte-catalog/{colo}` for `/data/market_data/{colo}`. |
 | `open_browser=False` | Print the URL without opening a browser. |
 | `block=False` | Return a `SignalViewerServer` instead of blocking. |
 
 For faster repeated runs, prebuild once and pass the binary:
 
 ```sh
-cargo build -p algo-mm-signal-sampling --bin signal_sampling
+cargo build -p monte-signal-sampling --bin signal_sampling
 ```
 
 ```python

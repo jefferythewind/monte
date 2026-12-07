@@ -1,8 +1,8 @@
 //! Periodic read-only wallet telemetry, independent of order processing.
-use algo_mm_config::{HelloTradeNetworkConfig, VenueConfig};
-use algo_mm_core::InstrumentId;
-use algo_mm_strategy::StrategyEngine;
-use algo_mm_venues::{
+use monte_config::{HelloTradeNetworkConfig, VenueConfig};
+use monte_core::InstrumentId;
+use monte_strategy::StrategyEngine;
+use monte_venues::{
     evm::fees,
     hellotrade::HelloTradeNetwork,
     wallet_balances::{BalanceReader, BalanceSource, WalletBalance},
@@ -102,7 +102,12 @@ impl WalletMonitor {
             VenueConfig::Perpl(v) => v.instrument.clone(),
             VenueConfig::HelloTrade(v) => v.instrument.clone(),
             VenueConfig::Hyperliquid(v) => v.instrument.clone(),
+            VenueConfig::Kraken(v) => v.instrument.clone(),
             VenueConfig::Lighter(v) => v.instrument.clone(),
+            VenueConfig::Okx(v) => v.instrument.clone(),
+            VenueConfig::Binance(v) => v.instrument.clone(),
+            VenueConfig::Bybit(v) => v.instrument.clone(),
+            VenueConfig::Coinbase(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -188,7 +193,7 @@ pub(crate) fn balance_reader(
             router: v
                 .router_address
                 .clone()
-                .unwrap_or_else(|| algo_mm_venues::crystal::DEFAULT_ROUTER.into()),
+                .unwrap_or_else(|| monte_venues::crystal::DEFAULT_ROUTER.into()),
             deposited: v.deposited_balances.ok_or("Missing balance source")?,
         },
         VenueConfig::Perpl(v) => {
@@ -201,8 +206,8 @@ pub(crate) fn balance_reader(
                 exchange: v
                     .exchange_address
                     .clone()
-                    .unwrap_or_else(|| algo_mm_venues::perpl::DEFAULT_EXCHANGE.into()),
-                market_id: algo_mm_market_data::perpl::market_id(&instrument)
+                    .unwrap_or_else(|| monte_venues::perpl::DEFAULT_EXCHANGE.into()),
+                market_id: monte_market_data::perpl::market_id(&instrument)
                     .ok_or("Unknown Perpl instrument")?,
                 instrument,
             }
@@ -220,6 +225,19 @@ pub(crate) fn balance_reader(
             info_url: crate::hyperliquid::hyperliquid_network(v).info_url(),
             coin: v.native_id.clone().ok_or("Missing Hyperliquid coin")?,
         },
+        VenueConfig::Kraken(v) => {
+            let pair = v.native_id.as_deref().ok_or("Missing Kraken pair")?;
+            let (base, quote) = pair
+                .split_once('/')
+                .ok_or("Invalid Kraken pair (expected BASE/QUOTE)")?;
+            let creds = crate::kraken::kraken_credentials(config)?;
+            BalanceSource::Kraken {
+                rest_url: monte_venues::kraken::DEFAULT_REST_URL.into(),
+                base: base.to_owned(),
+                quote: quote.to_owned(),
+                creds,
+            }
+        }
         VenueConfig::Lighter(v) => BalanceSource::Lighter {
             rest_url: crate::lighter::lighter_network(v).rest_url.into(),
             market_index: v.market_index.ok_or("Missing Lighter market")?,
@@ -229,12 +247,74 @@ pub(crate) fn balance_reader(
                 .map(|instrument| instrument.to_string())
                 .ok_or("Missing instrument")?,
         },
+        VenueConfig::Okx(v) => BalanceSource::Okx {
+            rest_url: crate::okx::okx_network(v).rest_url().into(),
+            inst_id: v.native_id.clone().ok_or("Missing OKX native_id")?,
+            credentials: crate::okx::okx_credentials(v)?,
+        },
+        VenueConfig::Binance(v) => {
+            let category = crate::binance::binance_category(v)?;
+            let symbol = v.symbol.clone().ok_or("Missing Binance symbol")?;
+            let rest_url = crate::binance::binance_network(v)
+                .rest_url(category)
+                .to_owned();
+            let api_key = monte_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = monte_venues::strategy_key::from_env_named(v.api_secret_env())?;
+            let def = monte_venues::binance::fetch_definition_blocking(
+                &rest_url, category, &symbol,
+            )?;
+            BalanceSource::Binance {
+                rest_url,
+                category,
+                symbol,
+                base: def.base,
+                quote: def.quote,
+                api_key,
+                api_secret,
+            }
+        }
+        VenueConfig::Bybit(v) => {
+            let category = crate::bybit::bybit_category(
+                v.category.ok_or("Missing Bybit category")?,
+            );
+            let symbol = v.symbol.clone().ok_or("Missing Bybit symbol")?;
+            let rest_url = crate::bybit::bybit_network(v).rest_url().to_owned();
+            let definition =
+                monte_venues::bybit::fetch_definition_blocking(&rest_url, category, &symbol)?;
+            let api_key = monte_venues::strategy_key::from_env_named(v.api_key_env())?;
+            let api_secret = monte_venues::strategy_key::from_env_named(v.api_secret_env())?;
+            BalanceSource::Bybit {
+                rest_url,
+                category,
+                symbol,
+                base: definition.base,
+                quote: definition.quote,
+                api_key,
+                api_secret,
+            }
+        }
+        VenueConfig::Coinbase(v) => {
+            let product_id = v.product_id.as_deref().ok_or("Missing Coinbase product_id")?;
+            let (base_currency, quote_currency) = crate::coinbase::coinbase_currencies(product_id)?;
+            let signer = crate::coinbase::coinbase_signer(config, v)?;
+            BalanceSource::Coinbase {
+                rest_url: monte_venues::coinbase::DEFAULT_BROKERAGE_REST_URL.to_owned(),
+                base_currency,
+                quote_currency,
+                signer,
+            }
+        }
     };
     let rpc_url = if matches!(
         source,
         BalanceSource::HelloTrade { .. }
             | BalanceSource::Hyperliquid { .. }
+            | BalanceSource::Kraken { .. }
             | BalanceSource::Lighter { .. }
+            | BalanceSource::Okx { .. }
+            | BalanceSource::Binance { .. }
+            | BalanceSource::Bybit { .. }
+            | BalanceSource::Coinbase { .. }
     ) {
         None
     } else {

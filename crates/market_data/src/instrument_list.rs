@@ -15,7 +15,7 @@
 //! take it in at all.
 
 use crate::live_consume::{canonical_instrument, subject_matches};
-use algo_mm_core::InstrumentId;
+use monte_core::InstrumentId;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;

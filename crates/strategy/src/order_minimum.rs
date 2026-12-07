@@ -9,9 +9,9 @@
 //! ends.
 
 use crate::ActorSlot;
-use algo_mm_actors::OrderSizeRules;
-use algo_mm_core::{ActorId, InstrumentId, SignalId};
-use algo_mm_signals::{SignalSnapshot, SignalValue};
+use monte_actors::OrderSizeRules;
+use monte_core::{ActorId, InstrumentId, SignalId};
+use monte_signals::{SignalSnapshot, SignalValue};
 use std::collections::BTreeMap;
 
 /// An Actor's configured order crossed its venue's minimum order value.
@@ -156,20 +156,20 @@ mod tests {
 
     struct Idle(ActorId);
 
-    impl algo_mm_actors::Actor for Idle {
+    impl monte_actors::Actor for Idle {
         fn id(&self) -> &ActorId {
             &self.0
         }
         fn on_signal_update(
             &self,
-            _ctx: &algo_mm_actors::ActorContext,
-        ) -> Vec<algo_mm_actors::OrderIntent> {
+            _ctx: &monte_actors::ActorContext,
+        ) -> Vec<monte_actors::OrderIntent> {
             Vec::new()
         }
         fn on_signal_valid_update(
             &self,
-            _ctx: &algo_mm_actors::ActorContext,
-        ) -> Vec<algo_mm_actors::OrderIntent> {
+            _ctx: &monte_actors::ActorContext,
+        ) -> Vec<monte_actors::OrderIntent> {
             Vec::new()
         }
     }

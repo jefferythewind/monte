@@ -44,7 +44,7 @@ recorder finalizes segment
 - Recording never touches the database: a recorder only writes a spool event
   (`MARKET_DATA_SEGMENT_SPOOL`).
 - Ingestion and upload run on separate timers
-  (`algo-mm-spool-ingest.timer`, `algo-mm-catalog-upload.timer`), so an
+  (`monte-spool-ingest.timer`, `monte-catalog-upload.timer`), so an
   upload backlog does not keep new local coverage out of the index.
 - The Data Dashboard reads the segment index directly through
   `DATABASE_URL`, without waiting for manifest export.
@@ -63,7 +63,7 @@ every market it records, kept in its own trees:
 | Where | Segments | Manifests |
 | --- | --- | --- |
 | Object storage | `{colo}/market-data/v1/` | `{colo}/catalog/v1/` |
-| A host's disk | `/data/market_data/{colo}/` | `/data/algo-mm-catalog/{colo}/` |
+| A host's disk | `/data/market_data/{colo}/` | `/data/monte-catalog/{colo}/` |
 
 - A host's services config names its colo (`colo`), which the deployment
   helper and `services.py validate` check against the control repo's
@@ -98,7 +98,7 @@ Each row stores the segment's paths, object key, instrument identity, time
 bounds, file size, hash, codec, status, and timestamps. Status moves from
 `closed_local` through `upload_pending` to `uploaded` and `verified`, and
 never moves back from the last two. The exact schema and transitions are in
-[metadata_db.py](../../src/algo_trading/market_data/metadata_db.py).
+[metadata_db.py](../../src/monte/market_data/metadata_db.py).
 
 ## Coverage Rules
 

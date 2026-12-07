@@ -1,6 +1,6 @@
 ---
 name: building-a-fair-value
-description: Design, fit, and evaluate a fair-value predictor in algo-trading, choosing signals, sampling moments, lookaheads, target instruments, fitting constraints, and model-selection criteria.
+description: Design, fit, and evaluate a fair-value predictor in monte, choosing signals, sampling moments, lookaheads, target instruments, fitting constraints, and model-selection criteria.
 ---
 
 # Building a fair value
@@ -19,7 +19,7 @@ Each section ends with a **Start with** line: a default to beat, not an answer. 
 - Inspect coverage, missing values, variation, and redundancy before fitting. Keep the context needed to interpret failures.
 - The builders below are starting points, not a menu. Let the hypothesis drive the search.
 
-Family builders in `algo_trading.signal_families`:
+Family builders in `monte.signal_families`:
 
 - `book.get_midpoint_signal` — market midpoints.
 - `book.get_pfn_signals` / `get_pfs_signals` — price at a notional size / base quantity.
@@ -162,9 +162,9 @@ Family builders in `algo_trading.signal_families`:
 
 ## Implement and deliver
 
-- `algo_trading.signal_families` for candidate signals; retain mappings to `Signal` and `FitSignal` objects.
-- `SignalSamplingSpec` with the chosen samplers and lookaheads from `algo_trading.signal_sampling`.
-- `read_labeled_sample_table`, target-building helpers, and `build_regression_features` from `algo_trading.fitting` for preparation. `fit_target_horizons` provides zero-intercept NNLS with standard-deviation scaling and raw-unit coefficients.
+- `monte.signal_families` for candidate signals; retain mappings to `Signal` and `FitSignal` objects.
+- `SignalSamplingSpec` with the chosen samplers and lookaheads from `monte.signal_sampling`.
+- `read_labeled_sample_table`, target-building helpers, and `build_regression_features` from `monte.fitting` for preparation. `fit_target_horizons` provides zero-intercept NNLS with standard-deviation scaling and raw-unit coefficients.
 - Deliver the predictor artifact, reproducible configuration, rationale for the modelling decisions, and fit and evaluation results.
 - Follow repository signal sampling and simulation test requirements when introducing signals or changing signal, parser, actor, or strategy logic.
 

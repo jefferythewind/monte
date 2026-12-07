@@ -1,10 +1,10 @@
-use algo_mm_core::InstrumentId;
-use algo_mm_core::venue_capabilities::{venue_capabilities, venue_capabilities_for_instrument};
-use algo_mm_engine::SourceExchange;
-use algo_mm_execution::CancelOrderIdentifier;
+use monte_core::InstrumentId;
+use monte_core::venue_capabilities::{venue_capabilities, venue_capabilities_for_instrument};
+use monte_engine::SourceExchange;
+use monte_execution::CancelOrderIdentifier;
 
 /// How a venue's orders are cancelled, from the venue capability table
-/// (`algo_mm_core::venue_capabilities`). The live runtime and strategy
+/// (`monte_core::venue_capabilities`). The live runtime and strategy
 /// simulation both read it, so a simulated order waits for its ack exactly
 /// when a live order on its venue does: Kuru, KURU2, and Perpl cancel by an ID
 /// only the ack provides; Crystal, HelloTrade, Hyperliquid, and Lighter by one
@@ -14,6 +14,7 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::Binance => "BINANCE",
         SourceExchange::Bybit => "BYBIT",
         SourceExchange::Coinbase => "COINBASE",
+        SourceExchange::Gate => "GATE",
         SourceExchange::Hyperliquid => "HYPERLIQUID",
         SourceExchange::Kraken => "KRAKEN",
         SourceExchange::Kuru => "KURU1",
@@ -25,6 +26,8 @@ pub fn cancel_identifier_for_exchange(exchange: &SourceExchange) -> CancelOrderI
         SourceExchange::HelloTrade => "HELLOTRADE",
         SourceExchange::Univ3 => "UNIV3",
         SourceExchange::Univ4 => "UNIV4",
+        SourceExchange::Upbit => "UPBIT",
+        SourceExchange::DatabentoMbo => "DB",
         SourceExchange::Other(venue) => venue.as_str(),
     };
     cancel_identifier(venue_capabilities(venue).cancels_before_ack())
@@ -49,7 +52,12 @@ mod tests {
 
     #[test]
     fn instruments_cancel_as_their_live_venue_does() {
-        for instrument in ["KURU1.MONUSDC", "KURU2.MONUSDC", "PERPL.MONAUSDP"] {
+        for instrument in [
+            "KURU1.MONUSDC",
+            "KURU2.MONUSDC",
+            "PERPL.MONAUSDP",
+            "COINBASE.BTCUSD",
+        ] {
             assert_eq!(
                 cancel_identifier_for_instrument(&InstrumentId::from(instrument)),
                 CancelOrderIdentifier::VenueOrderId,

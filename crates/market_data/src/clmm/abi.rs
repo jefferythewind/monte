@@ -1,6 +1,6 @@
 //! Reading the words a pool's events and storage hold.
-use algo_mm_venues::evm::abi::Word;
-use algo_mm_venues::univ4::{MAX_TICK, MIN_TICK};
+use monte_venues::evm::abi::Word;
+use monte_venues::univ4::{MAX_TICK, MIN_TICK};
 use anyhow::{Result, bail, ensure};
 use num_bigint::BigUint;
 use std::collections::BTreeMap;

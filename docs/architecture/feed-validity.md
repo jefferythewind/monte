@@ -74,9 +74,10 @@ touch, so it is too thin and usually too wide. Per-venue timing:
 A feed seeds in one of two ways:
 
 - **A snapshot.** It replaces the book outright, however deep the
-  subscription reaches (Databento's is the best bid and ask alone). Either a
-  venue snapshot, or a recorder's book snapshot for an order-by-order venue
-  (Kuru, KURU2, Perpl, Crystal), which a live strategy waits up to
+  subscription reaches (Databento's `MBP-1`/`CMBP-1` is the best bid and ask
+  alone, `MBP-10` is 10 levels, and `MBO` is order-by-order). Either a venue
+  snapshot, or a recorder's book snapshot for an order-by-order venue (Kuru,
+  KURU2, Perpl, Crystal, Databento MBO), which a live strategy waits up to
   about a minute for. After seeding, the live runtime ignores a recorder's
   later book snapshots. Venue snapshots are applied, except on a seeded
   order-by-order feed: its recorder sends its own, so a venue snapshot there
@@ -87,9 +88,9 @@ A feed seeds in one of two ways:
   older recording would wait for one that never comes.
   - Every other venue has a whole book coming within the minute, so its feed
     waits rather than pricing against whatever levels happen to have moved.
-    Binance's diff-depth stream and Kraken's `book` channel send level updates
-    and book images both, and seed only from the images
-    (`SourceExchange::feed_waits_for_a_snapshot`).
+    Binance's diff-depth stream, Gate's OBU stream, and Kraken's `book`
+    channel send level updates and book images both, and seed only from the
+    images (`SourceExchange::feed_waits_for_a_snapshot`).
   - Enough absolute level quantities fill in the book around the touch, but
     this measures activity, not completeness: a quiet market takes longer and
     arrives with less depth.
@@ -151,7 +152,7 @@ Recovery:
 - Logs `live feed <instrument> fresh again: data arrived <age>s old (under
   2s)`, written as info to the strategy log.
 
-Limits: `STALE_FEED_AGE_NS` and `FRESH_FEED_AGE_NS` in `algo_mm_bot`.
+Limits: `STALE_FEED_AGE_NS` and `FRESH_FEED_AGE_NS` in `monte_bot`.
 
 #### Silent feeds
 
@@ -162,7 +163,7 @@ stale when **no envelope has arrived for it** for longer than its limit:
 
 | Feed | Default limit | Why |
 | --- | --- | --- |
-| Off-chain venue (Binance, Bybit, Coinbase, OKX, Kraken, Hyperliquid, Lighter, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
+| Off-chain venue (Binance, Bybit, Coinbase, Gate, OKX, Kraken, Hyperliquid, Lighter, Upbit, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
 | On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) | 90 s | The recorder publishes only blocks that touch the market, so a quiet market can send no update for minutes. It also publishes the whole book every minute of block time, which is the signal a healthy quiet feed always sends: one minute, plus the same 30 s. |
 
 In the committed fixture recordings, no off-chain venue feed goes longer than about
@@ -191,7 +192,7 @@ coming; the silent-feed tests replay both.
 - The check runs only when no message is waiting, so a packet already
   received counts before its feed is judged silent.
 - Limits: `OFFCHAIN_FEED_SILENCE_LIMIT_NS` and `ONCHAIN_FEED_SILENCE_LIMIT_NS`
-  in `crates/runtime/src/bin/algo_mm_bot/feed_silence.rs`.
+  in `crates/runtime/src/bin/monte_bot/feed_silence.rs`.
 
 When a feed goes silent, the live runtime does what late data does: marks
 the feed stale, cancels every open order with action trigger `stale_feed`,
@@ -279,7 +280,7 @@ Recovery:
   waiting, rather than at the next packet.
 - The hold runs on the live loop's own clock, not on arriving data, so a feed
   that goes quiet right after its gap still comes back on time: the loop
-  wakes when the hold runs out. Limit: `FEED_GAP_HOLD_NS` in `algo_mm_bot`.
+  wakes when the hold runs out. Limit: `FEED_GAP_HOLD_NS` in `monte_bot`.
 - A gap that lands while a feed is already held is logged in its own right and
   pushes the hold out from when it arrived.
 - The hold is a wait, not a repair. Most gaps are one message in a busy book,
@@ -349,8 +350,9 @@ a known gap.
     resubscribes; an order-by-order venue repairs at its new session's first
     recorder book snapshot, which an on-chain recorder publishes for every
     market as it starts. Until then the feed stays valid on the old book.
-  - A drop between the venue and the recorder: no recorder checks the venue's
-    own sequence.
+  - A drop between the venue and the recorder: outside Binance diff-depth
+    (`U`/`u`), Gate OBU (`U`/`u`), and Kraken (CRC32 checksum), recorders do
+    not check the venue's own sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (logged once per window,
   not repaired), or a missed message gives data that is fresh and wrong. Past

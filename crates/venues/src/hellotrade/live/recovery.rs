@@ -35,7 +35,7 @@ use crate::live_session::{
     Interrupt, SessionEnd, Socket, fatal, position_confirmed, post_json, read_frame, retry_until,
 };
 use crate::worker::{WorkerCommand, now_timestamp_ns};
-use algo_mm_execution::{ExecutionError, RejectReason};
+use monte_execution::{ExecutionError, RejectReason};
 use futures_util::StreamExt;
 use serde_json::Value;
 use std::collections::HashSet;

@@ -36,14 +36,58 @@ pub const DEFAULT_DATASET: &str = "EQUS.MINI";
 /// Bumped when [`MarketDefinition`] changes shape.
 pub const DEFINITION_SCHEMA_VERSION: u32 = 1;
 
-/// A US equity dataset a recorder may record, and the namespace its markets
-/// are named in.
+/// The DBN schema a Databento subscription uses for book state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BookSchema {
+    /// Top-of-book (`mbp-1`) paired with `trades`.
+    Mbp1,
+    /// Consolidated top-of-book (`cmbp-1`) paired with `trades`.
+    Cmbp1,
+    /// 10-level depth (`mbp-10`) paired with `trades`.
+    Mbp10,
+    /// Full order-by-order depth (`mbo`), which carries trades inline.
+    Mbo,
+}
+
+impl BookSchema {
+    /// Databento's wire/API schema name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mbp1 => "mbp-1",
+            Self::Cmbp1 => "cmbp-1",
+            Self::Mbp10 => "mbp-10",
+            Self::Mbo => "mbo",
+        }
+    }
+
+    /// Whether this schema is order-by-order (L3), carrying trades inline
+    /// and requiring periodic full-book snapshots for replay seeding.
+    pub const fn is_order_by_order(self) -> bool {
+        matches!(self, Self::Mbo)
+    }
+
+    /// Parse a `DATABENTO_SCHEMA` value (case-insensitive).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "mbp-1" | "mbp1" => Some(Self::Mbp1),
+            "cmbp-1" | "cmbp1" => Some(Self::Cmbp1),
+            "mbp-10" | "mbp10" => Some(Self::Mbp10),
+            "mbo" => Some(Self::Mbo),
+            _ => None,
+        }
+    }
+}
+
+/// A US equity dataset subscription a recorder may record, and the namespace
+/// its markets are named in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dataset {
     /// Databento's dataset ID, `EQUS.MINI`.
     pub name: &'static str,
     /// The instrument ID namespace, `EQUSM`: uppercase letters and digits.
     pub namespace: &'static str,
+    /// The DBN book schema this subscription uses.
+    pub book_schema: BookSchema,
     /// The publishers whose trades the instrument carries; empty for all.
     /// Every trade is recorded either way, with its `publisherId`: this
     /// only decides which reach the instrument's market data, live and in
@@ -62,13 +106,15 @@ impl Dataset {
 /// Nasdaq's publisher ID within `XNAS.BASIC` (`XNAS_BASIC_XNAS`).
 pub const XNAS_BASIC_NASDAQ: u16 = 81;
 
-/// Every dataset a recorder may record. Add one only after checking against
-/// Databento's catalogue that it is a US equity dataset, whose sizes are
-/// shares, and give it a namespace no other dataset has: a test refuses two.
+/// Every dataset subscription a recorder may record. Add one only after
+/// checking against Databento's catalogue that it is a US equity dataset,
+/// whose sizes are shares, and give it a namespace no other entry has: a test
+/// refuses two.
 pub const DATASETS: &[Dataset] = &[
     Dataset {
         name: "EQUS.MINI",
         namespace: "EQUSM",
+        book_schema: BookSchema::Mbp1,
         trade_publishers: &[],
     },
     // Nasdaq Basic: Nasdaq's own best bid and ask, as `cmbp-1`. Its trades
@@ -78,13 +124,39 @@ pub const DATASETS: &[Dataset] = &[
     Dataset {
         name: "XNAS.BASIC",
         namespace: "XNASB",
+        book_schema: BookSchema::Cmbp1,
         trade_publishers: &[XNAS_BASIC_NASDAQ],
+    },
+    // Nasdaq TotalView-ITCH at 10-level depth (`mbp-10` + `trades`).
+    Dataset {
+        name: "XNAS.ITCH",
+        namespace: "XNASI",
+        book_schema: BookSchema::Mbp10,
+        trade_publishers: &[],
+    },
+    // Nasdaq TotalView-ITCH full order-by-order depth (`mbo`).
+    Dataset {
+        name: "XNAS.ITCH",
+        namespace: "XNASMBO",
+        book_schema: BookSchema::Mbo,
+        trade_publishers: &[],
     },
 ];
 
-/// The dataset named `name`, if a recorder may record it.
+/// The default subscription for dataset `name`, if a recorder may record it.
 pub fn dataset(name: &str) -> Option<&'static Dataset> {
     DATASETS.iter().find(|dataset| dataset.name == name)
+}
+
+/// The subscription for dataset `name` and optional `schema`. When `schema` is
+/// `None`, returns the default subscription for `name`.
+pub fn dataset_with_schema(name: &str, schema: Option<BookSchema>) -> Option<&'static Dataset> {
+    match schema {
+        Some(schema) => DATASETS
+            .iter()
+            .find(|dataset| dataset.name == name && dataset.book_schema == schema),
+        None => dataset(name),
+    }
 }
 
 /// The dataset whose namespace is `namespace`.
@@ -136,18 +208,37 @@ impl MarketDefinition {
     }
 }
 
-/// The definitions of `raw_symbols` in `dataset`, in order. Refuses a
-/// dataset outside [`DATASETS`] and two symbols given one name.
+/// The definitions of `raw_symbols` in `dataset`'s default subscription, in
+/// order. Refuses a dataset outside [`DATASETS`] and two symbols given one
+/// name.
 pub fn define(raw_symbols: &[String], dataset: &str) -> Result<Vec<MarketDefinition>, String> {
-    let Some(found) = self::dataset(dataset) else {
+    define_with_schema(raw_symbols, dataset, None)
+}
+
+/// The definitions of `raw_symbols` in `dataset` with optional `schema`.
+/// Refuses an unknown `(dataset, schema)` pair and two symbols given one name.
+pub fn define_with_schema(
+    raw_symbols: &[String],
+    dataset: &str,
+    schema: Option<BookSchema>,
+) -> Result<Vec<MarketDefinition>, String> {
+    let Some(found) = self::dataset_with_schema(dataset, schema) else {
+        if let Some(schema) = schema {
+            return Err(format!(
+                "Databento dataset {dataset} with schema {} is not a US equity subscription the recorder records",
+                schema.as_str()
+            ));
+        }
+        let mut names = Vec::new();
+        for entry in DATASETS {
+            if !names.contains(&entry.name) {
+                names.push(entry.name);
+            }
+        }
         return Err(format!(
             "Databento dataset {dataset} is not a US equity dataset the recorder records: \
              one of {}",
-            DATASETS
-                .iter()
-                .map(|dataset| dataset.name)
-                .collect::<Vec<_>>()
-                .join(", ")
+            names.join(", ")
         ));
     };
     let mut names = crate::market_rest::DistinctNames::new("Databento symbols");
@@ -223,10 +314,33 @@ mod tests {
         assert_eq!(
             DATASETS
                 .iter()
-                .map(|dataset| (dataset.name, dataset.namespace))
+                .map(|dataset| (dataset.name, dataset.namespace, dataset.book_schema))
                 .collect::<Vec<_>>(),
-            vec![("EQUS.MINI", "EQUSM"), ("XNAS.BASIC", "XNASB")]
+            vec![
+                ("EQUS.MINI", "EQUSM", BookSchema::Mbp1),
+                ("XNAS.BASIC", "XNASB", BookSchema::Cmbp1),
+                ("XNAS.ITCH", "XNASI", BookSchema::Mbp10),
+                ("XNAS.ITCH", "XNASMBO", BookSchema::Mbo),
+            ]
         );
+    }
+
+    #[test]
+    fn xnas_itch_has_mbp10_and_mbo_namespaces() {
+        let raw = vec!["SPY".to_owned()];
+        assert_eq!(
+            define_with_schema(&raw, "XNAS.ITCH", None).unwrap()[0].instrument,
+            "DB.XNASI.SPY"
+        );
+        assert_eq!(
+            define_with_schema(&raw, "XNAS.ITCH", Some(BookSchema::Mbp10)).unwrap()[0].instrument,
+            "DB.XNASI.SPY"
+        );
+        assert_eq!(
+            define_with_schema(&raw, "XNAS.ITCH", Some(BookSchema::Mbo)).unwrap()[0].instrument,
+            "DB.XNASMBO.SPY"
+        );
+        assert!(define_with_schema(&raw, "EQUS.MINI", Some(BookSchema::Mbo)).is_err());
     }
 
     #[test]

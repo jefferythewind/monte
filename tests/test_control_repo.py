@@ -5,7 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.deployment.control_repo import (
+from monte.deployment.control_repo import (
     check_deploy_configs,
     colos_file,
     control_repo,
@@ -26,7 +26,7 @@ class ControlRepoTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name).resolve()
-        self.env = {"ALGO_CONTROL_REPO": str(self.root)}
+        self.env = {"MONTE_CONTROL_REPO": str(self.root)}
         self.host = self.root / "deploy/hosts/fal0/production-host.json"
         self.services = self.root / "deploy/hosts/fal0/production-services.json"
         self.host.parent.mkdir(parents=True)
@@ -46,10 +46,10 @@ class ControlRepoTests(unittest.TestCase):
         self.assertEqual(in_control_repo("/abs/x.json", {}), Path("/abs/x.json"))
 
     def test_needs_the_variable_set_to_a_directory(self) -> None:
-        with self.assertRaisesRegex(ValueError, "ALGO_CONTROL_REPO is not set"):
-            control_repo({"ALGO_CONTROL_REPO": " "})
+        with self.assertRaisesRegex(ValueError, "MONTE_CONTROL_REPO is not set"):
+            control_repo({"MONTE_CONTROL_REPO": " "})
         with self.assertRaisesRegex(ValueError, "not a directory"):
-            control_repo({"ALGO_CONTROL_REPO": str(self.root / "missing")})
+            control_repo({"MONTE_CONTROL_REPO": str(self.root / "missing")})
 
     def test_state_names_the_commit_and_the_configs_that_differ(self) -> None:
         self.assertIsNone(control_repo_state(self.root, [self.host]).commit)

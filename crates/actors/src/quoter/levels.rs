@@ -16,7 +16,7 @@
 //! A side holding a submit that is not yet accepted and cannot be canceled
 //! sends no new levels until it is accepted.
 
-use algo_mm_core::Side;
+use monte_core::Side;
 
 use super::{QuoterPriceChangeMode, active_replacement_status, improves_quote, nearly_equal};
 use crate::helpers::{edge_bps, grid_index_to_price, order_quantity, snap_to_grid_index};

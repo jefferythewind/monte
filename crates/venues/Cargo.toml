@@ -1,13 +1,13 @@
 [package]
-name = "algo-mm-venues"
+name = "monte-venues"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-algo-mm-core.workspace = true
-algo-mm-execution.workspace = true
+monte-core.workspace = true
+monte-execution.workspace = true
 base64.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
@@ -19,6 +19,7 @@ num-traits.workspace = true
 poseidon-hash.workspace = true
 rand.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 secp256k1.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,4 +31,4 @@ tokio-tungstenite.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
-algo-mm-actors.workspace = true
+monte-actors.workspace = true

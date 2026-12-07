@@ -12,11 +12,11 @@
 //! account, so two strategies with different keys cannot share one balance.
 //!
 //! A strategy trading several venues may sign for two of them with one key
-//! where their nonces cannot collide (see `algo_mm_config::KeyUse`), so a
+//! where their nonces cannot collide (see `monte_config::KeyUse`), so a
 //! process's second claim of a name it already holds succeeds.
 
 use crate::RuntimeBuildError;
-use algo_mm_market_data::process_lock::{self, LockError};
+use monte_market_data::process_lock::{self, LockError};
 use std::{
     collections::BTreeSet,
     env, fs,
@@ -30,8 +30,8 @@ use std::{
 static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Overrides where wallet locks live.
-pub const WALLET_LOCK_DIR_ENV: &str = "ALGO_MM_WALLET_LOCK_DIR";
-const DEFAULT_WALLET_LOCK_DIR: &str = "/run/lock/algo-mm-wallets";
+pub const WALLET_LOCK_DIR_ENV: &str = "MONTE_WALLET_LOCK_DIR";
+const DEFAULT_WALLET_LOCK_DIR: &str = "/run/lock/monte-wallets";
 
 /// Claim `address` for this process until it exits. A second claim from this
 /// process succeeds: config and startup checks decide which of a strategy's
@@ -100,6 +100,126 @@ pub fn claim_lighter_account(account_index: i64) -> Result<(), RuntimeBuildError
     })
 }
 
+fn claim_api_key(
+    venue: &str,
+    lock_prefix: &str,
+    fingerprint: &str,
+) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("{lock_prefix}-{fingerprint}"), |holder| {
+        format!(
+            "{venue} API key ({fingerprint}) is already trading under {holder}. Each strategy \
+             needs its own {venue} API key and account; stop the other first."
+        )
+    })
+}
+
+/// Claim a Kraken API key (by its non-secret SHA-256 fingerprint) for this
+/// process until it exits: its REST nonces and spot balances belong to one
+/// strategy.
+pub fn claim_kraken_api_key(fingerprint: &str) -> Result<(), RuntimeBuildError> {
+    claim_api_key("Kraken", "kraken-key", fingerprint)
+}
+
+/// Claim OKX API key `api_key` for this process until it exits so two
+/// strategies cannot trade the same OKX API key concurrently. Uses a SHA-256
+/// fingerprint so the raw API key is never written to the lock directory.
+pub fn claim_okx_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
+    let fp = monte_venues::okx::api_key_fingerprint(api_key);
+    claim_api_key("OKX", "okx-key", &fp)
+}
+
+/// Claim OKX account / sub-account `uid` for this process until it exits.
+/// An OKX account can hold several API keys, so locking the key alone would
+/// allow two strategies with different keys to trade the same account.
+pub fn claim_okx_account(uid: &str) -> Result<(), RuntimeBuildError> {
+    let uid_id: String = uid
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    claim_named(&format!("okx-uid-{uid_id}"), |holder| {
+        format!(
+            "OKX account {uid} is already trading under {holder}. Each strategy needs its own \
+             sub-account; give this one a separate sub-account or stop the other first."
+        )
+    })
+}
+
+/// Claim a Binance API key (by its non-secret SHA-256 fingerprint) for this
+/// process until it exits so two live strategies cannot share one key.
+pub fn claim_binance_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
+    let fp = monte_venues::strategy_key::api_key_fingerprint(api_key);
+    claim_api_key("Binance", "binance-key", &fp)
+}
+
+/// Claim a Binance account (by category and numeric `uid`) for this process
+/// until it exits so two strategies with different API keys cannot share one
+/// Binance account.
+pub fn claim_binance_account(category: &str, uid: u64) -> Result<(), RuntimeBuildError> {
+    claim_named(&format!("binance-{category}-account-{uid}"), |holder| {
+        format!(
+            "Binance {category} account {uid} is already trading under {holder}. Each strategy \
+             needs its own account; give this one a separate account or stop the other first."
+        )
+    })
+}
+
+/// Claim a Bybit API key for this process until it exits. Uses a SHA-256
+/// fingerprint so the raw API key is never written to `/run/lock`.
+pub fn claim_bybit_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
+    let fp = monte_venues::strategy_key::api_key_fingerprint(api_key);
+    claim_api_key("Bybit", "bybit-key", &fp)
+}
+
+/// Claim Bybit account UID `uid` for this process until it exits. One account
+/// can hold many API keys, so the key's claim alone would let two strategies
+/// trade one account.
+pub fn claim_bybit_account(uid: &str) -> Result<(), RuntimeBuildError> {
+    if uid.is_empty()
+        || !uid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(RuntimeBuildError::Venue(format!(
+            "wallet lock: invalid Bybit account UID {uid:?}"
+        )));
+    }
+    claim_named(&format!("bybit-uid-{uid}"), |holder| {
+        format!(
+            "Bybit account {uid} is already trading under {holder}. Each strategy needs its own \
+             subaccount; give this one a separate subaccount or stop the other first."
+        )
+    })
+}
+
+/// Claim Coinbase CDP API key `api_key_name` for this process until it exits.
+/// Uses a SHA-256 fingerprint for the lock filename so raw key names are not
+/// written to world-readable lock dirs.
+pub fn claim_coinbase_api_key(api_key_name: &str) -> Result<(), RuntimeBuildError> {
+    let fp = monte_venues::strategy_key::api_key_fingerprint(api_key_name);
+    claim_api_key("Coinbase", "coinbase-key", &fp)
+}
+
+/// Claim Coinbase portfolio `portfolio_id` for this process until it exits.
+/// Multiple CDP API keys can share one Coinbase portfolio, so locking the
+/// portfolio prevents two strategies with different keys from cancelling each
+/// other's orders or netting fills into the same base balance.
+pub fn claim_coinbase_portfolio(portfolio_id: &str) -> Result<(), RuntimeBuildError> {
+    let trimmed = portfolio_id.trim();
+    let fp = monte_venues::strategy_key::api_key_fingerprint(trimmed);
+    claim_named(&format!("coinbase-portfolio-{fp}"), |holder| {
+        format!(
+            "Coinbase portfolio {trimmed} is already trading under {holder}. Each strategy \
+             needs its own portfolio; give this one a separate portfolio or stop the other first."
+        )
+    })
+}
+
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {
@@ -146,7 +266,7 @@ mod tests {
 
     #[test]
     fn an_account_held_by_another_claim_is_refused_with_its_holder() {
-        let dir = std::env::temp_dir().join(format!("algo-mm-lock-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("monte-lock-test-{}", std::process::id()));
         let _first = acquire(&dir, "kuru2-143-account-12", |_| unreachable!()).unwrap();
         let error = acquire(&dir, "kuru2-143-account-12", |holder| {
             format!("held by {holder}")
@@ -162,7 +282,7 @@ mod tests {
     /// Two venues of one strategy signing with one key both claim it.
     #[test]
     fn a_process_claims_a_name_it_already_holds() {
-        let dir = std::env::temp_dir().join(format!("algo-mm-reclaim-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("monte-reclaim-test-{}", std::process::id()));
         // SAFETY: only this test sets the variable.
         unsafe { env::set_var(WALLET_LOCK_DIR_ENV, &dir) };
         let name = "0xreclaim-test-wallet";

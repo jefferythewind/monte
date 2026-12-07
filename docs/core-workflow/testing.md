@@ -54,10 +54,13 @@ PYTHONPATH=src python3 -m unittest discover -s tests
 
 Narrower runs while iterating:
 
-```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'
-PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation
-```
+| What you changed | Fast command |
+| --- | --- |
+| Rust Signal or crate logic | `cargo test -p monte-signals` (or `-p <crate>`) |
+| Signal or venue parser behavior | `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_*signal_sampling*.py'` |
+| Actor, Strategy, or Simulator logic | `PYTHONPATH=src python3 -m unittest tests.test_strategy_simulation` |
+| Docs only (`*.md`) | `python3 scripts/docs/check_links.py` and `npm --prefix apps/docs run build` |
+| **Before opening any code PR** | `cargo test --workspace` **and** `PYTHONPATH=src python3 -m unittest discover -s tests` |
 
 More single-test commands are in
 [CLI Commands](../reference/cli-commands.md#fixture-checks).
@@ -77,8 +80,9 @@ The glossary separates two things that share `tests/fixtures/`:
 Test data from venues whose data may not be redistributed is synthetic. The
 Binance, Bybit, OKX, Coinbase, Kraken, Hyperliquid, and Lighter segments
 and the Kraken messages come from
-`tests/fixtures/synthetic_market_data/`, and the Databento segments from
-`tests/fixtures/market_data/db/generate_synthetic.py`. A new recording
+`tests/fixtures/synthetic_market_data/`, the Databento segments from
+`tests/fixtures/market_data/db/generate_synthetic.py`, and the Upbit segment
+from `tests/fixtures/market_data/upbit/generate_synthetic.py`. A new recording
 from one of these venues goes through the generator (see its docstring);
 never check in the recording itself.
 
@@ -89,7 +93,7 @@ regenerate a fixture to make a test pass without explaining every change.
 
 `tests/test_*signal_sampling*.py`. Each runs signal sampling over test data
 through the production API (`SignalSampling.run` in
-`algo_trading.signal_sampling`), which builds the `signal_sampling` binary
+`monte.signal_sampling`), which builds the `signal_sampling` binary
 with cargo, and compares the sample table to a CSV fixture. Tests that
 exercise a venue parser end to end (HelloTrade, Perpl) first run that
 venue's recorder over test data to produce segments.
@@ -125,7 +129,7 @@ exist yet.
 ## Simulation Tests
 
 `tests/test_strategy_simulation.py` runs strategy simulation
-(`cargo run -p algo-mm-runtime --bin strategy_simulation`) over
+(`cargo run -p monte-runtime --bin strategy_simulation`) over
 `tests/fixtures/market_data`. Each case is a directory under
 `tests/fixtures/simulations/` holding its inputs (`simulation.json`,
 `strategy.json`) and fixtures:

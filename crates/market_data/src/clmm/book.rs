@@ -23,9 +23,9 @@
 use super::math::{MAX_TICK, MIN_TICK, amount0, sqrt_price, sqrt_price_x96_at_tick};
 use super::pool::PoolState;
 use super::{ClmmMarket, EventContext, PoolChange};
-use algo_mm_core::Side;
-use algo_mm_engine::{BookSnapshot, MarketDataUpdate};
-use algo_mm_feed::{
+use monte_core::Side;
+use monte_engine::{BookSnapshot, MarketDataUpdate};
+use monte_feed::{
     BlockchainAttrs, BookCurves, BookUpdate, CurveRange, FeedBookLevel, LevelCurve,
     MultiLevelBookUpdate, TradeUpdate,
 };
@@ -199,7 +199,7 @@ impl PoolBook {
         let to = (center + DEPTH_TICKS + 1).min(MAX_TICK);
         let liquidity = self.pool.liquidity_by_tick(from, to)?;
         let (bid_fee, ask_fee) = self.market.fees.swap_fees(self.pool.protocol_fee);
-        let pips = f64::from(algo_mm_venues::univ4::PIPS_DENOMINATOR);
+        let pips = f64::from(monte_venues::univ4::PIPS_DENOMINATOR);
         let bid_keep = 1.0 - f64::from(bid_fee) / pips;
         let ask_keep = 1.0 - f64::from(ask_fee) / pips;
         let price_scale =

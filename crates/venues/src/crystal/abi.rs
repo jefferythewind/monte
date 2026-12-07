@@ -4,8 +4,8 @@ pub(crate) use crate::evm::abi::{
     Word, encode_call as call, keccak_signature as signature, uint_word as uint,
 };
 use crate::evm::hex::parse_contract_address;
-use algo_mm_core::{InstrumentId, Side};
-use algo_mm_execution::{ExecutionError, RejectReason};
+use monte_core::{InstrumentId, Side};
+use monte_execution::{ExecutionError, RejectReason};
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 

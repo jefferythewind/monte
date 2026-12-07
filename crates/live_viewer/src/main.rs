@@ -22,7 +22,7 @@ fn main() -> Result<()> {
         println!("{}", usage());
         return Ok(());
     }
-    println!("{}", algo_mm_core::startup_line!());
+    println!("{}", monte_core::startup_line!());
 
     let shared = SharedState::new(config.clone());
     let worker_state = shared.clone();

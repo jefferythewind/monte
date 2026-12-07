@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from algo_trading.fit_signals import (
+from monte.fit_signals import (
     AutoRatioRelativePriceFitSignal,
     CumulativeTradeVolumeFitSignal,
     EventWeightedEMATradePriceFitSignal,
@@ -17,22 +17,22 @@ from algo_trading.fit_signals import (
     TradeFlowImbalanceFitSignal,
     VolumeClockedEMATradePriceFitSignal,
 )
-from algo_trading.signal_families.book import (
+from monte.signal_families.book import (
     get_midpoint_signal,
     get_pfn_signals,
     get_pfs_signals,
     get_pfrq_signals,
 )
-from algo_trading.signal_families.relative_price import (
+from monte.signal_families.relative_price import (
     get_relative_price_signals_auto_ratio,
     get_relative_price_signals_static_ratio,
 )
-from algo_trading.signal_families.trade_price import (
+from monte.signal_families.trade_price import (
     get_event_weighted_ema_trade_price_signals,
     get_volume_clocked_ema_trade_price_signals,
 )
-from algo_trading.signal_families.trade_volume import get_trade_flow_imbalance_signals
-from algo_trading.signals import (
+from monte.signal_families.trade_volume import get_trade_flow_imbalance_signals
+from monte.signals import (
     Accumulator,
     BookField,
     Cond,

@@ -8,7 +8,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from algo_trading.signal_sampling.signal_viewer_sim import (
+from monte.signal_sampling.signal_viewer_sim import (
     DEFAULT_CACHE_ROOT,
     build_simulation_viewer_request,
     focus_simulation_viewer_request,

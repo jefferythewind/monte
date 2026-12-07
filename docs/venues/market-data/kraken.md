@@ -16,6 +16,8 @@
 - **Live-only.** Kraken cannot be backfilled: a stopped recorder leaves a
   gap.
 
+Order entry: [Kraken Order Entry](../order-entry/kraken.md).
+
 ## Contents
 
 - [Instruments](#instruments)
@@ -143,7 +145,7 @@ are stamped when written. Live runs on the strategy's receive time; see
 ## Recording and Development
 
 - **Binary:** `kraken_recorder` (`crates/market_data/src/kraken/`), run as
-  `algo-mm-recorder-kraken`, generated from the production services config.
+  `monte-recorder-kraken`, generated from the production services config.
   It uses the public spot websocket v2 endpoint, `wss://ws.kraken.com/v2`.
   Shared settings are in
   [Live Recording Setup](../../operations/recorder-setup/README.md).

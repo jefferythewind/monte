@@ -1,8 +1,8 @@
 //! Cost of encoding a live envelope, the recorder's work per message after
 //! normalizing it and before writing it to the socket. Run with
-//! `cargo test -p algo-mm-market-data --release envelope_encode_cost -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release envelope_encode_cost -- --ignored --nocapture`.
 use super::*;
-use algo_mm_feed::{BookUpdate, MultiLevelBookUpdate};
+use monte_feed::{BookUpdate, MultiLevelBookUpdate};
 use std::{hint::black_box, time::Instant};
 
 const ITERATIONS: u32 = 200_000;

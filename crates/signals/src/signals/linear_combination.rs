@@ -14,8 +14,8 @@
 //! - Becomes invalid when any dependency is invalid or non-finite (`NaN`,
 //!   `±inf`), or when the sum overflows to a non-finite value.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::SignalId;
+use monte_config::SignalConfig;
+use monte_core::SignalId;
 
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,

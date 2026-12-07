@@ -1,7 +1,7 @@
 use super::*;
-use algo_mm_core::{InternalOrderId, Side};
-use algo_mm_execution::{FillLiquidity, RejectReason};
-use algo_mm_signals::SignalRegistry;
+use monte_core::{InternalOrderId, Side};
+use monte_execution::{FillLiquidity, RejectReason};
+use monte_signals::SignalRegistry;
 
 fn engine() -> StrategyEngine {
     let config = StrategyConfig::from_json(
@@ -261,7 +261,7 @@ fn failed_modify_leaves_the_old_order_to_its_actor() {
 
     assert_eq!(
         engine.order_manager.live_order(&parent).unwrap().status,
-        algo_mm_execution::OrderStatus::Resting
+        monte_execution::OrderStatus::Resting
     );
     let requests = engine
         .apply_order_intents(vec![modify_bid(101.0)], 5)

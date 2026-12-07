@@ -6,7 +6,7 @@
 //! and hides a side that would settle to nothing. The formulas follow the Kuru
 //! indexing reference ("Passive Liquidity").
 use super::Kuru2Market;
-use algo_mm_venues::kuru2::packed::PassiveBand;
+use monte_venues::kuru2::packed::PassiveBand;
 use num_bigint::BigUint;
 use num_traits::{ToPrimitive, Zero};
 

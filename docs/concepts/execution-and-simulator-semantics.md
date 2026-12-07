@@ -180,7 +180,7 @@ Rows without a venue time keep the clock moving rather than jumping it:
   made in that order.
 
 Venue time is supported only where it is useful: Hyperliquid, Binance perps,
-Bybit, and OKX (`algo_mm_simulator::supports_venue_time`). The simulation spec
+Bybit, and OKX (`monte_simulator::supports_venue_time`). The simulation spec
 refuses `clock: "venue"` everywhere else. Venue time adds to receive time only
 where the delay from the venue to the recorder varies. A steady delay is a
 latency that receive time already models: a negative `fill_delta_vs_md_ms`
@@ -207,14 +207,19 @@ The other venues are refused:
   the book messages that show them. An instrument never steps back in venue
   time, so those trades would be pushed forward to the book message before
   them, and Coinbase would match as on receive time.
+- **Gate:** its OBU book's venue time stays at a steady ~47 ms delay while
+  trades lag in bursts with earlier match times, so monotonic clamping pushes
+  late trades forward to the book message before them, matching as on receive
+  time.
 - **Kraken:** its recordings' delay runs negative (a median of −10 ms on
   `KRAKEN.BTCUSD`) and drifts by tens of milliseconds within an hour, so its
   venue time disagrees with our clock.
 - **Lighter:** some trades' venue time is seconds before they arrive (p99
   3.4 s on `LIGHTER.BTCUSDCP`), not when they matched.
-- **On chain (Kuru, KURU2, Perpl, Crystal) and HelloTrade:** an on-chain
-  event's time is its block's whole second and its place in the block decides
-  its order, and HelloTrade's replay does not read its venue time.
+- **On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) and HelloTrade:** an
+  on-chain event's time is its block's whole second and its place in the block
+  decides its order, and HelloTrade's replay does not read its venue time.
+- **Upbit and Databento:** market-data-only (no simulator queue model).
 
 Replay holds the whole run's packets for a simulator on venue time, as it
 does for a negative `fill_delta_vs_md_ms`. It loads them only through the
@@ -245,9 +250,9 @@ Cancels:
 - Arriving before a pending submit is visible: the submit is removed and
   `CancelAccepted` is emitted.
   The simulator takes such a cancel on any instrument. Strategy simulation
-  never sends one on a Kuru, KURU2 or Perpl instrument, because its runtime
-  options give each simulated instrument its live venue's cancel rule (see
-  [Order Management](order-management.md#one-cancel-in-flight)). Another
+  never sends one on a Kuru, KURU2, Perpl, or Coinbase instrument, because its
+  runtime options give each simulated instrument its live venue's cancel rule
+  (see [Order Management](order-management.md#one-cancel-in-flight)). Another
   harness gets the same rule only when it sets it.
 - Unknown order at request time: `CancelRejected` immediately.
 - Order gone before the cancel arrives: `CancelRejected` at cancel visibility
@@ -259,16 +264,16 @@ Cancels:
 
 Modifies (a new order with its own internal order ID and the old order's
 exchange order ID) follow the instrument's venue, from the venue capability
-table (`algo_mm_core::venue_capabilities`):
+table (`monte_core::venue_capabilities`):
 
 - At visibility time the old order leaves the book (`CancelAccepted`) and the
   new one rests at the back of its price level (`Accepted`). A crossing
   replacement can match immediately.
 - A post-only replacement that would cross is rejected. Where the venue does
-  both or neither (Crystal, Perpl, and venues without an order adapter) the
-  old order stays resting: `CancelRejected` with the batch rollback reason,
-  then `Rejected`. On KURU2 and Hyperliquid the old order is canceled anyway:
-  `CancelAccepted`, then `Rejected`.
+  both or neither (Crystal, Perpl, OKX, and venues without an order adapter)
+  the old order stays resting: `CancelRejected` with the batch rollback reason,
+  then `Rejected`. On KURU2, Hyperliquid, and Binance the old order is
+  canceled anyway: `CancelAccepted`, then `Rejected`.
 - If the old order is already gone (e.g. fully filled), only the new order is
   rejected, with `replaced order already left the book`.
 - On a venue that pipelines modifies (Hyperliquid), a modify can name the new
@@ -284,16 +289,16 @@ Fills are driven by market data:
   ahead of it.
 - Order-by-order venues (Kuru, KURU2, Perpl, Crystal): the simulated
   order queues behind the venue's named orders.
-- Level venues (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken,
-  Lighter, OKX) send levels, as images of every level or as changes to the
-  levels that moved. A simulated order keeps an estimate of the real quantity
-  ahead of it:
+- Level venues (Binance, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid,
+  Kraken, Lighter, OKX) send levels, as images of every level or as changes to
+  the levels that moved. A simulated order keeps an estimate of the real
+  quantity ahead of it:
   - Trades at its price take from that first.
   - A level drop that trades do not explain is a cancel, split by
     `level_cancel_ahead_exponent`; a rise joins behind.
-  - On Coinbase and Hyperliquid, whose book can show a trade before the trade
-    arrives, a trade that follows the drop it explains takes the front of the
-    queue instead.
+  - On Coinbase, Gate, and Hyperliquid, whose book can show a trade before the
+    trade arrives, a trade that follows the drop it explains takes the front of
+    the queue instead.
   - A level an image stops reaching is out of view, not empty: it holds what it
     last showed, and an order on it keeps its queue place. A trade priced
     through it fills it only up to the trade's quantity.

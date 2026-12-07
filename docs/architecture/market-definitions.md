@@ -13,8 +13,8 @@
   the only place those facts live. Readers check the header, then the sidecar,
   never a config. Do not add a sidecar by hand.
 - **Quantities scale by `instrument-metadata.json` alone,** never by the
-  definition. OKX swaps need an entry there; without one,
-  replay and live consumption fail and their recorders refuse to start.
+  definition. OKX swaps and Gate USDT perpetuals need an entry there; without
+  one, replay and live consumption fail and their recorders refuse to start.
 
 The reference implementation is Hyperliquid. Adding a venue:
 [adding a market data source](../../skills/adding-a-market-data-source/SKILL.md).
@@ -96,9 +96,9 @@ dot. A rule must:
 | Reading the recorded instruments file | `recorded_instruments::load_recorded` |
 | Writing the header | the recorder's writer metadata |
 | Replay lookup | `replay::recorded_markets::recorded_market` (header, then sidecar) |
-| Catalog lookup | `classify_partition` in `src/algo_trading/market_data/catalog.py` (header, then sidecar) |
-| Sidecar reader | `replay::recorded_markets::LegacyMarket`, `src/algo_trading/market_data/legacy_market.py` |
-| Deployment shape check | `NATIVE_ID_RECORDERS` in `src/algo_trading/deployment/recorded_instruments.py` |
+| Catalog lookup | `classify_partition` in `src/monte/market_data/catalog.py` (header, then sidecar) |
+| Sidecar reader | `replay::recorded_markets::LegacyMarket`, `src/monte/market_data/legacy_market.py` |
+| Deployment shape check | `NATIVE_ID_RECORDERS` in `src/monte/deployment/recorded_instruments.py` |
 
 Hyperliquid is the reference implementation: `crates/venues/src/hyperliquid/mod.rs`
 and `crates/market_data/src/hyperliquid.rs`.
@@ -110,9 +110,11 @@ Venues that resolve their own markets, and the entry each lists:
 | Hyperliquid | `{"coin": "xyz:ANT"}` |
 | Binance | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` |
 | Bybit | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` |
+| Gate | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` |
 | OKX | `{"inst_id": "BTC-USDT-SWAP"}` |
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |
+| Upbit | `{"market": "KRW-BTC"}` |
 | Lighter | `{"market_index": 91}` |
 | Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET`; named `DB.<dataset namespace>.<symbol>` |
 | HelloTrade | `{"native_id": "BTC"}` |
@@ -209,11 +211,12 @@ one of two lists in `instrument_metadata.rs`, and a venue in neither is an
 error:
 
 - `BASE_UNIT_VENUES`: quantities are always base units, so instruments need
-  no entry. Every venue but OKX; each resolver refuses its
+  no entry. Every venue except Gate and OKX; each resolver refuses its
   contract-sized kinds of market.
-- `CONTRACT_SIZED_VENUES`: OKX swaps, each of which needs an entry; a missing one is an error in replay and live consumption. Their
-  recorders refuse to start without it: OKX also when a swap's contract value
-  differs from its entry. `instrument_metadata_check` checks the entries
+- `CONTRACT_SIZED_VENUES`: Gate USDT perpetuals and OKX swaps, each of which
+  needs an entry; a missing one is an error in replay and live consumption.
+  Their recorders refuse to start without it (and when a contract's multiplier
+  differs from its entry). `instrument_metadata_check` checks the entries
   against the venues.
 
 See [instrument metadata](../reference/instrument-metadata.md).

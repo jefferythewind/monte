@@ -226,7 +226,7 @@ fn avro_longs_round_trip() {
 
 /// Time compacting a real segment named by `SEGMENT`: first to level 3, as a
 /// recorder would write it, then to 19. Run with `SEGMENT=<file> cargo test
-/// -p algo-mm-market-data --release compaction_cost -- --ignored --nocapture`.
+/// -p monte-market-data --release compaction_cost -- --ignored --nocapture`.
 #[test]
 #[ignore]
 fn compaction_cost() {
@@ -255,7 +255,7 @@ fn cpu_seconds() -> f64 {
 /// Drain a recorded window of segments under `WINDOW_DIR`, rewritten first
 /// to level 3 as recorders will write them, at `ARCHIVE_ZSTD_LEVEL` (default
 /// 19) with `COMPACTION_WORKERS` workers (default 2). Run with `WINDOW_DIR=<dir> cargo
-/// test -p algo-mm-market-data --release compaction_throughput -- --ignored
+/// test -p monte-market-data --release compaction_throughput -- --ignored
 /// --nocapture`.
 #[test]
 #[ignore]

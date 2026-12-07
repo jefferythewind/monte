@@ -1,7 +1,7 @@
 //! OKX recorder latency, receive to publish, the way the live stream reports
 //! it: `published_ts_ns - received_ts_ns` of every envelope, over a synthetic
 //! BTC-USDT book and trades stream, one book message per millisecond. Run with
-//! `cargo test -p algo-mm-market-data --release okx_recorder_latency -- --ignored --nocapture`.
+//! `cargo test -p monte-market-data --release okx_recorder_latency -- --ignored --nocapture`.
 use super::recorder_tests::with_okx_vars;
 use super::*;
 use crate::latency_bench::{

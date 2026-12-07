@@ -4,8 +4,8 @@ use super::super::tests::{
 };
 use super::*;
 use crate::evm::transport::mock::Shared;
-use algo_mm_core::{ActionLifecycleTimestamps, Side, VenueOrderId};
-use algo_mm_execution::{
+use monte_core::{ActionLifecycleTimestamps, Side, VenueOrderId};
+use monte_execution::{
     CANCEL_BATCH_ROLLBACK_REASON, CancelOrderRequest, ExecutionVenue, OrderEvent,
 };
 use std::thread;
@@ -152,7 +152,7 @@ fn a_replace_of_a_filled_parent_reports_the_parent_gone() {
             events.as_slice(),
             [OrderEvent::Rejected { internal_order_id, reason, .. }]
                 if internal_order_id.as_str() == "test-order-2"
-                    && reason == algo_mm_execution::REPLACED_ORDER_GONE_REASON
+                    && reason == monte_execution::REPLACED_ORDER_GONE_REASON
         ),
         "{events:?}"
     );

@@ -1,4 +1,4 @@
-pub use algo_mm_actors::{OrderSizeRules, StrategyMode};
+pub use monte_actors::{OrderSizeRules, StrategyMode};
 mod cancel_identifier;
 mod cancel_recovery;
 pub mod engine;
@@ -13,8 +13,8 @@ pub mod runtime;
 pub mod state;
 mod submit_reject_policy;
 
-use algo_mm_core::{InstrumentId, SignalId};
-pub use algo_mm_engine::*;
+use monte_core::{InstrumentId, SignalId};
+pub use monte_engine::*;
 pub use cancel_identifier::{cancel_identifier_for_exchange, cancel_identifier_for_instrument};
 pub use engine::*;
 pub use order_minimum::OrderMinimumNotice;

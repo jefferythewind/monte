@@ -10,9 +10,9 @@
 //!   and the bid is not greater than the ask.
 //! - Becomes invalid when either side of the book is missing or crossed.
 
-use algo_mm_config::SignalConfig;
-use algo_mm_core::{InstrumentId, SignalId};
-use algo_mm_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate};
+use monte_config::SignalConfig;
+use monte_core::{InstrumentId, SignalId};
+use monte_feed::{FeedBookUpdate, FeedMultiLevelBookUpdate};
 
 use crate::{
     BuildError, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue, required_id,
@@ -63,7 +63,7 @@ impl Signal for MidpointSignal {
 }
 
 impl MidpointSignal {
-    fn update_from_book(&mut self, feed: &algo_mm_feed::Feed) -> SignalUpdate {
+    fn update_from_book(&mut self, feed: &monte_feed::Feed) -> SignalUpdate {
         let next = match (feed.best_bid(), feed.best_ask()) {
             (Some(bid), Some(ask))
                 if bid.price > 0.0 && ask.price > 0.0 && bid.price <= ask.price =>

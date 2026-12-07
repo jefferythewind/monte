@@ -5,9 +5,9 @@ use super::orders::{
 use super::signing::HyperliquidSigner;
 use super::units::OrderUnits;
 use crate::worker::VenueEvent;
-use algo_mm_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
-use algo_mm_execution::VenueTime;
-use algo_mm_execution::{
+use monte_core::{ActorId, InstrumentId, OrderType, Side, TimeInForce, Timestamp};
+use monte_execution::VenueTime;
+use monte_execution::{
     CancelOrderRequest, ExecutionVenue, FillLiquidity, OrderEvent, RejectKind, RejectReason,
     ReplaceOrderRequest, SubmitOrderRequest,
 };
@@ -1432,6 +1432,7 @@ struct MockSocket {
     connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Option<Value>>>>>,
     /// How many cancels to come it refuses, as the exchange refuses an action.
     refused_cancels: Arc<AtomicUsize>,
+    hold_replies: tokio::sync::watch::Sender<bool>,
 }
 
 impl MockSocket {
@@ -1444,6 +1445,7 @@ impl MockSocket {
         let shared = connections.clone();
         let refused_cancels = Arc::new(AtomicUsize::new(0));
         let refusals = refused_cancels.clone();
+        let (hold_replies, held) = tokio::sync::watch::channel(false);
         thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -1459,6 +1461,7 @@ impl MockSocket {
                         received_tx.clone(),
                         from_test,
                         refusals.clone(),
+                        held.clone(),
                     ));
                 }
             });
@@ -1468,7 +1471,17 @@ impl MockSocket {
             received,
             connections,
             refused_cancels,
+            hold_replies,
         }
+    }
+
+    /// Hold automatic replies after recording each request, until [`Self::release_replies`].
+    fn hold_replies(&self) {
+        let _ = self.hold_replies.send(true);
+    }
+
+    fn release_replies(&self) {
+        let _ = self.hold_replies.send(false);
     }
 
     fn refuse_cancels(&self, count: usize) {
@@ -1509,6 +1522,7 @@ async fn serve(
     received: std_mpsc::Sender<Value>,
     mut from_test: tokio::sync::mpsc::UnboundedReceiver<Option<Value>>,
     refused_cancels: Arc<AtomicUsize>,
+    mut held: tokio::sync::watch::Receiver<bool>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -1543,10 +1557,18 @@ async fn serve(
                     }
                     _ => None,
                 };
-                if let Some(reply) = reply {
-                    socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                if *held.borrow() {
+                    let _ = received.send(request);
+                    let _ = held.wait_for(|held| !*held).await;
+                    if let Some(reply) = reply {
+                        socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                    }
+                } else {
+                    if let Some(reply) = reply {
+                        socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                    }
+                    let _ = received.send(request);
                 }
-                let _ = received.send(request);
             }
             scripted = from_test.recv() => match scripted {
                 Some(Some(message)) => {
@@ -1714,7 +1736,7 @@ fn live_config(socket: &MockSocket, api: &MockApi) -> HyperliquidLiveConfig {
 fn spawn(
     config: HyperliquidLiveConfig,
     settle: Duration,
-) -> Result<crate::worker::WorkerVenue, algo_mm_execution::ExecutionError> {
+) -> Result<crate::worker::WorkerVenue, monte_execution::ExecutionError> {
     spawn_live_venue_with(
         config,
         HyperliquidSigner::new(KEY, true).unwrap(),
@@ -1983,11 +2005,15 @@ fn commands_queued_during_recovery_are_timed() {
         "clearinghouseState",
         json!({"assetPositions": [{"type": "oneWay", "position": {"coin": "BTC", "szi": "0.001"}}]}),
     );
+    // Hold the reconnect subscribe reply so `o2` is queued in `commands`
+    // before `settle()` finishes in one pass and drains `commands.try_recv()`.
+    socket.hold_replies();
     socket.close();
     socket.expect("orderUpdates");
     venue
         .submit(submit("o2", Side::Buy, 60_000.0, 0.001))
         .unwrap();
+    socket.release_replies();
     socket.expect("cancelByCloid");
     let settled = wait_for(&mut venue, |events| events.len() >= 2);
     assert!(
@@ -2174,8 +2200,8 @@ fn every_request_is_timed_sent_or_not() {
 #[test]
 fn cancelling_unsent_order_at_in_flight_cap_skips_wire_and_updates_order_manager() {
     use crate::worker::wait_for_timings;
-    use algo_mm_actors::OrderIntent;
-    use algo_mm_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
+    use monte_actors::OrderIntent;
+    use monte_execution::{CancelOrderIdentifier, OrderManager, OrderRequest, OrderStatus};
 
     let socket = MockSocket::start();
     let api = MockApi::start();
@@ -2266,7 +2292,7 @@ fn dropping_the_venue_with_orders_open_cancels_them() {
 /// The live testnet accepts our signatures: an order far from the market
 /// rests, and its cancel lands. Needs a funded testnet account's key in
 /// `HYPERLIQUID_TESTNET_KEY`. Run with
-/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet`.
+/// `cargo test -p monte-venues -- --ignored hyperliquid_testnet`.
 #[test]
 #[ignore = "trades on the Hyperliquid testnet"]
 fn hyperliquid_testnet_takes_our_signed_orders_and_cancels() {
@@ -2309,7 +2335,7 @@ fn hyperliquid_testnet_takes_our_signed_orders_and_cancels() {
 /// rests the new one under its own cloid, and a replace of a new order whose
 /// modify is unanswered still lands on it. Needs a funded testnet account's
 /// key in `HYPERLIQUID_TESTNET_KEY`. Run with
-/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet_takes_our_modifies`.
+/// `cargo test -p monte-venues -- --ignored hyperliquid_testnet_takes_our_modifies`.
 #[test]
 #[ignore = "trades on the Hyperliquid testnet"]
 fn hyperliquid_testnet_takes_our_modifies() {
@@ -2378,7 +2404,7 @@ fn hyperliquid_testnet_takes_our_modifies() {
 /// order signed by a fresh key that holds no account comes back naming the
 /// address the exchange recovered, which must be the key's. A wrong hash or
 /// signature recovers some other address. No funds needed. Run with
-/// `cargo test -p algo-mm-venues -- --ignored hyperliquid_testnet_recovers`.
+/// `cargo test -p monte-venues -- --ignored hyperliquid_testnet_recovers`.
 #[test]
 #[ignore = "calls the Hyperliquid testnet"]
 fn hyperliquid_testnet_recovers_our_signer_from_our_signature() {
