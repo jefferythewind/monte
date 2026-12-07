@@ -412,7 +412,7 @@ def _valid_identifier(value: str) -> bool:
 
 
 def install_market_stats_job_commands(
-    *, become: str, bundle_dir: str, env_file: str, group: str
+    *, become: str, bundle_dir: str, env_file: str, group: str, marker_dir: str
 ) -> list[str]:
     """Install only the stats job, fetching each day from object storage, on a
     host that installs no other service, from a bundle generated with
@@ -422,6 +422,8 @@ def install_market_stats_job_commands(
     The env file is installed from its example only if missing; the operator
     fills in the database URLs.
     """
+    from . import legacy_units  # It imports this module's unit names.
+
     return [
         f"{become}install -d -m 0755 /opt/monte/bin /etc/monte /etc/systemd/system",
         f"{become}install -m 0755 {bundle_dir}/bin/monte-hourly-market-stats.sh {MARKET_STATS_SCRIPT}",
@@ -432,8 +434,18 @@ def install_market_stats_job_commands(
         ),
         f"{become}install -m 0644 {bundle_dir}/systemd/{MARKET_STATS_SERVICE} /etc/systemd/system/",
         f"{become}install -m 0644 {bundle_dir}/systemd/{MARKET_STATS_TIMER} /etc/systemd/system/",
+        # The job installed under its old name, which would otherwise run too.
+        *legacy_units.retire_commands(
+            units=[MARKET_STATS_SERVICE, MARKET_STATS_TIMER],
+            started=[MARKET_STATS_TIMER],
+            become=become,
+            marker_dir=marker_dir,
+        ),
         f"{become}systemctl daemon-reload",
         f"{become}systemctl enable --now {MARKET_STATS_TIMER}",
+        *legacy_units.cleanup_commands(
+            become=become, scripts=["algo-mm-hourly-market-stats.sh"]
+        ),
     ]
 
 

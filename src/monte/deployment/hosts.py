@@ -390,6 +390,7 @@ def build_host_deploy_plan(
                 runs_market_stats_job=host_config.runs_market_stats_job,
                 bundle_dir=bundle_dir,
                 bundle=bundle,
+                marker_dir=remote_dir,
             )
         else:
             description = "install hourly market stats job"
@@ -398,6 +399,7 @@ def build_host_deploy_plan(
                 bundle_dir=bundle_dir,
                 env_file=shlex.quote(services_config.env_file),
                 group=shlex.quote(services_config.group),
+                marker_dir=remote_dir,
             )
         # Root takes the directory before installing from it, so the SSH
         # user's later writes cannot reach what root installs either.

@@ -26,6 +26,7 @@ Related docs:
   - [Pull and rebuild](#pull-and-rebuild)
   - [Build on another host](#build-on-another-host)
   - [Running commit](#running-commit)
+  - [Hosts set up before the rename](#hosts-set-up-before-the-rename)
 - [Reference](#reference)
   - [Services config](#services-config)
   - [Recorded instruments](#recorded-instruments)
@@ -361,6 +362,35 @@ LiveViewer.
 ```sh
 journalctl -u monte-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1
 ```
+
+### Hosts set up before the rename
+
+Before the project was renamed monte, the helper installed everything under
+`algo-mm-`: units, `/opt/algo-mm/bin` scripts, `/etc/algo-mm`, and the
+needrestart exclusion. It now installs them under `monte-`, so the first
+`hosts.py --execute` on such a host also retires the old ones
+(`src/monte/deployment/legacy_units.py`):
+
+- It stops, disables, and deletes each `algo-mm-` unit before the reload that
+  starts its `monte-` replacement, so no market is recorded twice. A
+  replacement the helper installs but does not start, such as the LiveViewer,
+  starts only if its old unit was enabled.
+- It deletes the old helper's scripts in `/opt/algo-mm/bin`.
+- It leaves strategy units alone. Move each by hand: write it as
+  `monte-strategy-<name>.service` running `target/release/monte_bot`, stop
+  and disable the old unit, delete its file, and start the new one. Until the
+  last old strategy unit on a host is gone, the old strategy drop-in, isolated
+  slice, and needrestart exclusion stay; the next deploy removes them.
+- `monte_bot` locks wallets in `/run/lock/monte-wallets`, where `algo_mm_bot`
+  used `/run/lock/algo-mm-wallets`. While a host runs both, set
+  `MONTE_WALLET_LOCK_DIR=/run/lock/algo-mm-wallets` on the new units, so two
+  strategies on one wallet still exclude each other.
+
+The service user, checkout, env file, data roots, and bucket come from the
+control repo, so a host keeps its old ones. Pin `segment_compaction.spool_root`
+and `diagnostic_spool_root` to the old directories too: their defaults moved
+to `/data/monte-*`, and files already queued in the old ones would wait
+forever.
 
 ## Reference
 

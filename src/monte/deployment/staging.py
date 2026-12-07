@@ -26,7 +26,7 @@ import sys
 import tempfile
 from tempfile import TemporaryDirectory
 
-from . import cpu_isolation, recorded_instruments, segment_compaction
+from . import cpu_isolation, legacy_units, recorded_instruments, segment_compaction
 from .cpu_weights import DROPIN_FILE_NAME, DROPINS
 from .market_stats_job import (
     MARKET_STATS_TIMER,
@@ -241,9 +241,11 @@ def install_services_commands(
     runs_market_stats_job: bool,
     bundle_dir: str,
     bundle: BundleFiles,
+    marker_dir: str,
 ) -> list[str]:
     """Root's commands that install the staged bundle at `bundle_dir`
-    (shell-quoted already), each file by its exact name."""
+    (shell-quoted already), each file by its exact name. `marker_dir`
+    (shell-quoted), root's staging directory, holds `legacy_units`' notes."""
     service_units = " ".join(
         shlex.quote(service.unit_name)
         for service in services_config.recorders
@@ -261,6 +263,24 @@ def install_services_commands(
         for name in bundle.recorded_instruments
     )
     cpu_check = cpu_isolation.host_check_command(services_config)
+    # What this install starts itself; see `legacy_units`.
+    started = [
+        "monte-spool-ingest.timer",
+        "monte-catalog-upload.timer",
+        "monte-manifest-export.timer",
+        *([MARKET_STATS_TIMER] if runs_stats else []),
+        *(
+            [segment_compaction.UNIT_NAME]
+            if services_config.segment_compaction.enabled
+            else []
+        ),
+        *(
+            [service.unit_name for service in services_config.recorders]
+            if enable_recorders
+            else []
+        ),
+    ]
+    legacy = {"units": bundle.units, "started": started, "become": become, "marker_dir": marker_dir}
     return [
         *([cpu_check] if cpu_check else []),
         f"{become}install -d -m 0755 /opt/monte/bin /etc/monte /etc/systemd/system",
@@ -298,6 +318,9 @@ def install_services_commands(
         ),
         # Which CPUs the slices and any busy-polling strategies run on.
         *cpu_isolation.install_commands(services_config, become, bundle_dir),
+        # Stop each unit installed under the old name before its replacement
+        # starts, so no market is recorded twice.
+        *legacy_units.retire_commands(**legacy),
         f"{become}systemctl daemon-reload",
         f"{become}systemctl enable --now monte-spool-ingest.timer",
         f"{become}systemctl enable --now monte-catalog-upload.timer",
@@ -309,4 +332,6 @@ def install_services_commands(
         ),
         *segment_compaction.install_commands(services_config, become),
         enable_recording,
+        *legacy_units.start_carried_over_commands(**legacy),
+        *legacy_units.cleanup_commands(become=become),
     ]
