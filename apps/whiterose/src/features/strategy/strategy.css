@@ -85,3 +85,22 @@ a.log__hash { text-decoration: none; }
 @container main (max-width: 900px) {
   .performance__mosaic { grid-template-columns: minmax(0, 1fr); grid-template-areas: "pnl" "markout" "horizon"; }
 }
+
+/* ---- PnL: the curve, its drawdown beneath on the same clock ---- */
+.pnl-stack { display: flex; flex-direction: column; gap: 8px; }
+.pnl-stack__drawdown { position: relative; }
+.pnl-stack__label { position: absolute; top: 0; left: 6px; z-index: 1; color: var(--color-text-subtle); font-size: var(--text-xs); pointer-events: none; }
+.pnl-figures { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); margin: 0; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.pnl-figures > div { display: flex; gap: var(--space-2); align-items: baseline; }
+.pnl-figures dt { color: var(--color-text-muted); }
+.pnl-figures dd { margin: 0; font-weight: var(--weight-medium); }
+
+/* ---- Markout by horizon ---- */
+.horizon-chart__line { fill: none; stroke: var(--color-text-subtle); stroke-width: 1.5; stroke-linejoin: round; }
+.horizon-chart__stem { stroke: var(--color-border-strong); stroke-width: 1; }
+.horizon-chart__point, .horizon-chart__stem { transition: opacity var(--duration-base) var(--ease-out); }
+.horizon-chart__faded { opacity: 0.35; }
+.horizon-chart__label { fill: var(--chart-axis); font-size: var(--text-xs); }
+.horizon-chart__value { fill: var(--color-text-muted); font-size: var(--text-xs); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.horizon-chart__value--pos { fill: var(--color-pos); }
+.horizon-chart__value--neg { fill: var(--color-neg); }

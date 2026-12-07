@@ -1,5 +1,6 @@
 import type { CSSProperties, PointerEvent, ReactNode } from "react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { timeTicks } from "../lib/timeTicks.ts";
 import { cx } from "./cx.ts";
 import "./Chart.css";
 
@@ -11,9 +12,16 @@ export interface Series {
   /** A CSS color, usually a chart token: "var(--chart-1)". */
   color: string;
   points: Point[];
-  /** Fill under the line with a fading gradient. */
+  /** Fill toward the baseline (or the bottom without one) with a fading gradient. */
   area?: boolean;
   dashed?: boolean;
+  /**
+   * Colored by sign instead of `color`: positive above the baseline,
+   * negative below it, each filled toward the baseline.
+   */
+  signed?: boolean;
+  /** The latest value in a tag on the value axis. */
+  tag?: boolean;
 }
 
 export interface Band { upper: Point[]; lower: Point[]; color: string; label: string }
@@ -25,11 +33,23 @@ export interface TimeChartProps {
   series: Series[];
   bands?: Band[];
   height?: number;
+  /** Values in the readout and the tag. */
   format: (value: number) => string;
   formatTime?: (t: number) => string;
   label: string;
   empty?: ReactNode;
   markers?: Marker[];
+  /** A reference value always in view, drawn as the strongest horizontal rule: usually zero. */
+  baseline?: number;
+  /** Leave out the time labels, for a chart stacked above another that shows them. */
+  hideTime?: boolean;
+  /** Fewer value gridlines, for short charts. */
+  compact?: boolean;
+  /** A series to bring forward; the rest fade. */
+  emphasis?: string | null;
+  /** The hovered time, when charts share one; with onHover, the chart follows it. */
+  hoverT?: number | null;
+  onHover?: (t: number | null) => void;
 }
 
 const PAD = { top: 12, right: 64, bottom: 26, left: 4 };
@@ -50,24 +70,46 @@ function useWidth<T extends HTMLElement>(fallback = 640) {
   return [ref, width] as const;
 }
 
-function niceTicks(min: number, max: number, count = 4): number[] {
-  if (!(max > min)) return [min];
-  const raw = (max - min) / count;
+function niceStep(span: number, count: number): number {
+  const raw = span / Math.max(1, count);
   const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 2.5, 5, 10].map(m => m * magnitude).find(s => s >= raw) ?? raw;
-  const ticks: number[] = [];
-  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) ticks.push(Number(v.toFixed(10)));
-  return ticks;
+  return [1, 2, 2.5, 5, 10].map(m => m * magnitude).find(s => s >= raw * (1 - 1e-9)) ?? raw;
 }
 
-const defaultTime = (t: number) =>
-  new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "UTC" });
+export function niceTicks(min: number, max: number, count = 4): { ticks: number[]; step: number } {
+  if (!(max > min)) return { ticks: [min], step: 1 };
+  const step = niceStep(max - min, count);
+  const ticks: number[] = [];
+  for (let v = Math.ceil(min / step - 1e-9) * step; v <= max + step * 1e-9; v += step) ticks.push(Number(v.toFixed(10)));
+  return { ticks, step };
+}
+
+/** Axis labels with only the decimals the step needs: 0, 50, 100 rather than 0.00, 50.00. */
+export function axisNumber(step: number) {
+  const decimals = Math.max(0, Math.min(8, -Math.floor(Math.log10(step) + 1e-9)));
+  const compact = step >= 1000;
+  return (v: number) => {
+    if (Object.is(v, -0) || Math.abs(v) < step * 1e-6) return "0";
+    const text = compact
+      ? new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(v)
+      : v.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+    return text.replace("-", "\u2212");
+  };
+}
+
+const tipTime = (t: number) => new Date(t).toISOString().slice(11, 19);
 
 /** Lines over time with a right-hand value axis, an end dot and a hover readout. */
-export function TimeChart({ series, bands = [], height = 240, format, formatTime = defaultTime, label, empty, markers = [] }: TimeChartProps) {
+export function TimeChart({
+  series, bands = [], height = 240, format, formatTime, label, empty, markers = [],
+  baseline, hideTime = false, compact = false, emphasis = null, hoverT, onHover,
+}: TimeChartProps) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
-  const gradientBase = useId().replace(/:/g, "");
+  const [ownHover, setOwnHover] = useState<number | null>(null);
+  // With a shared hover, only the chart under the pointer shows the readout.
+  const [inside, setInside] = useState(false);
+  const ids = useId().replace(/:/g, "");
+  const pad = { ...PAD, bottom: hideTime ? 4 : PAD.bottom };
 
   const geometry = useMemo(() => {
     const all = series.flatMap(s => s.points).concat(bands.flatMap(b => b.upper.concat(b.lower)), markers.map(m => ({ t: m.t, v: m.v })));
@@ -78,20 +120,24 @@ export function TimeChart({ series, bands = [], height = 240, format, formatTime
       tMin = Math.min(tMin, p.t); tMax = Math.max(tMax, p.t);
       vMin = Math.min(vMin, p.v); vMax = Math.max(vMax, p.v);
     }
+    if (baseline != null) { vMin = Math.min(vMin, baseline); vMax = Math.max(vMax, baseline); }
     if (vMin === vMax) { vMin -= 1; vMax += 1; }
     const padV = (vMax - vMin) * 0.08;
-    vMin -= padV; vMax += padV;
-    const innerW = Math.max(10, width - PAD.left - PAD.right);
-    const innerH = height - PAD.top - PAD.bottom;
-    const x = (t: number) => PAD.left + ((t - tMin) / Math.max(1, tMax - tMin)) * innerW;
-    const y = (v: number) => PAD.top + (1 - (v - vMin) / (vMax - vMin)) * innerH;
+    // Keep the baseline on the edge when every value is on one side of it.
+    if (baseline == null || vMin < baseline) vMin -= padV;
+    if (baseline == null || vMax > baseline) vMax += padV;
+    const innerW = Math.max(10, width - pad.left - pad.right);
+    const innerH = Math.max(4, height - pad.top - pad.bottom);
+    const x = (t: number) => pad.left + ((t - tMin) / Math.max(1, tMax - tMin)) * innerW;
+    const y = (v: number) => pad.top + (1 - (v - vMin) / (vMax - vMin)) * innerH;
     return { tMin, tMax, vMin, vMax, x, y, innerW, innerH };
-  }, [series, bands, markers, width, height]);
+  }, [series, bands, markers, width, height, baseline, pad.bottom]);
 
   if (!geometry) {
     return <div className="ds-chart ds-chart__empty" style={{ height }} ref={ref}>{empty ?? "Not enough data yet"}</div>;
   }
-  const { x, y, vMin, vMax, tMin, tMax, innerH } = geometry;
+  const { x, y, vMin, vMax, tMin, tMax, innerH, innerW } = geometry;
+  const bottom = pad.top + innerH;
   const path = (points: Point[]) => {
     let d = "";
     let pen = false;
@@ -102,22 +148,33 @@ export function TimeChart({ series, bands = [], height = 240, format, formatTime
     }
     return d;
   };
-  const yTicks = niceTicks(vMin, vMax, 4);
-  const xTicks = niceTicks(tMin, tMax, Math.max(2, Math.floor(width / 140))).filter(t => t >= tMin && t <= tMax);
+  const yAxis = niceTicks(vMin, vMax, compact ? 2 : 4);
+  const yLabel = axisNumber(yAxis.step);
+  const time = timeTicks(tMin, tMax, Math.max(2, Math.floor(innerW / 110)));
+  const timeLabel = formatTime ?? time.format;
   const base = series[0]?.points.filter(p => Number.isFinite(p.v)) ?? [];
-  const hoverPoint = hover != null ? base[hover] : null;
+  const zeroY = baseline != null ? y(baseline) : bottom;
+
+  const nearest = (t: number) => {
+    let best = -1;
+    let bestDist = Infinity;
+    for (let i = 0; i < base.length; i += 1) {
+      const dist = Math.abs(base[i].t - t);
+      if (dist < bestDist) { bestDist = dist; best = i; }
+    }
+    return best < 0 ? null : base[best];
+  };
+  const controlled = onHover != null;
+  const hoverAt = controlled ? hoverT ?? null : ownHover;
+  const hoverPoint = hoverAt != null && hoverAt >= tMin && hoverAt <= tMax ? nearest(hoverAt) : null;
+  const setHover = (t: number | null) => (controlled ? onHover(t) : setOwnHover(t));
 
   const onMove = (event: PointerEvent<SVGSVGElement>) => {
     if (!base.length) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - rect.left;
-    let best = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < base.length; i += 1) {
-      const dist = Math.abs(x(base[i].t) - px);
-      if (dist < bestDist) { bestDist = dist; best = i; }
-    }
-    setHover(best);
+    const t = tMin + ((px - pad.left) / innerW) * (tMax - tMin);
+    setHover(Math.max(tMin, Math.min(tMax, t)));
   };
 
   const valueAt = (points: Point[], t: number) => {
@@ -127,26 +184,54 @@ export function TimeChart({ series, bands = [], height = 240, format, formatTime
   };
 
   const tipLeft = hoverPoint ? Math.min(width - 170, Math.max(0, x(hoverPoint.t) + 12)) : 0;
+  const faded = (key: string) => emphasis != null && emphasis !== key;
+  const signColor = (v: number) => (baseline != null && v < baseline ? "var(--color-neg)" : "var(--color-pos)");
+  const strokeOf = (s: Series, v?: number) => (s.signed && v != null ? signColor(v) : s.color);
+
+  // Value tags on the axis, nudged apart when two would overlap.
+  const tags = series
+    .filter(s => s.tag)
+    .map(s => {
+      const last = [...s.points].reverse().find(p => Number.isFinite(p.v));
+      return last ? { s, v: last.v, y: y(last.v) } : null;
+    })
+    .filter((tag): tag is { s: Series; v: number; y: number } => tag != null)
+    .sort((a, b) => a.y - b.y);
+  for (let i = 1; i < tags.length; i++) tags[i].y = Math.max(tags[i].y, tags[i - 1].y + 18);
+  const hiddenLabel = (v: number) => tags.some(tag => Math.abs(tag.y - y(v)) < 12);
 
   return (
     <div className="ds-chart" ref={ref} style={{ height }}>
-      <svg width={width} height={height} role="img" aria-label={label} onPointerMove={onMove} onPointerLeave={() => setHover(null)}>
+      <svg width={width} height={height} role="img" aria-label={label} onPointerMove={onMove} onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setHover(null); }}>
         <defs>
-          {series.filter(s => s.area).map(s => (
-            <linearGradient key={s.key} id={`${gradientBase}-${s.key}`} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor={s.color} stopOpacity={0.32} />
+          <clipPath id={`${ids}-above`}><rect x={0} y={0} width={width} height={Math.max(0, zeroY)} /></clipPath>
+          <clipPath id={`${ids}-below`}><rect x={0} y={zeroY} width={width} height={Math.max(0, height - zeroY)} /></clipPath>
+          <linearGradient id={`${ids}-pos`} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={pad.top} y2={zeroY}>
+            <stop offset="0%" stopColor="var(--color-pos)" stopOpacity={0.24} />
+            <stop offset="100%" stopColor="var(--color-pos)" stopOpacity={0.02} />
+          </linearGradient>
+          <linearGradient id={`${ids}-neg`} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={zeroY} y2={bottom}>
+            <stop offset="0%" stopColor="var(--color-neg)" stopOpacity={0.02} />
+            <stop offset="100%" stopColor="var(--color-neg)" stopOpacity={0.24} />
+          </linearGradient>
+          {series.filter(s => s.area && !s.signed).map(s => (
+            <linearGradient key={s.key} id={`${ids}-${s.key}`} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={s.color} stopOpacity={0.28} />
               <stop offset="100%" stopColor={s.color} stopOpacity={0} />
             </linearGradient>
           ))}
         </defs>
-        {yTicks.map(v => (
+        {yAxis.ticks.map(v => (
           <g key={v}>
-            <line className={v === 0 ? "ds-chart__zero" : "ds-chart__grid"} x1={PAD.left} x2={width - PAD.right + 8} y1={y(v)} y2={y(v)} />
-            <text className="ds-chart__axis" x={width - PAD.right + 14} y={y(v) + 4}>{format(v)}</text>
+            {baseline == null || Math.abs(v - baseline) > yAxis.step * 1e-6
+              ? <line className="ds-chart__grid" x1={pad.left} x2={width - pad.right + 8} y1={y(v)} y2={y(v)} />
+              : null}
+            {hiddenLabel(v) ? null : <text className="ds-chart__axis" x={width - pad.right + 14} y={y(v) + 4}>{yLabel(v)}</text>}
           </g>
         ))}
-        {xTicks.map(t => (
-          <text key={t} className="ds-chart__axis" x={x(t)} y={height - 6} textAnchor="middle">{formatTime(t)}</text>
+        {baseline != null ? <line className="ds-chart__baseline" x1={pad.left} x2={width - pad.right + 8} y1={zeroY} y2={zeroY} /> : null}
+        {hideTime ? null : time.ticks.map(t => (
+          <text key={t} className="ds-chart__axis" x={x(t)} y={height - 6} textAnchor="middle">{timeLabel(t)}</text>
         ))}
         {bands.map(band => {
           const upper = band.upper.filter(p => Number.isFinite(p.v));
@@ -160,19 +245,28 @@ export function TimeChart({ series, bands = [], height = 240, format, formatTime
           if (points.length < 2) return null;
           const line = path(points);
           const last = points[points.length - 1];
+          const fillTo = s.signed ? zeroY : baseline != null ? zeroY : bottom;
+          const area = `${line}L${x(last.t).toFixed(1)},${fillTo.toFixed(1)}L${x(points[0].t).toFixed(1)},${fillTo.toFixed(1)}Z`;
+          const lineClass = cx("ds-chart__line", s.dashed && "ds-chart__line--dashed");
           return (
-            <g key={s.key}>
-              {s.area ? (
-                <path
-                  d={`${line}L${x(last.t).toFixed(1)},${(PAD.top + innerH).toFixed(1)}L${x(points[0].t).toFixed(1)},${(PAD.top + innerH).toFixed(1)}Z`}
-                  fill={`url(#${gradientBase}-${s.key})`}
-                />
-              ) : null}
-              <path className={cx("ds-chart__line", s.dashed && "ds-chart__line--dashed")} d={line} stroke={s.color} />
+            <g key={s.key} className={cx("ds-chart__series", faded(s.key) && "ds-chart__series--faded")}>
+              {s.signed ? (
+                <>
+                  <path d={area} fill={`url(#${ids}-pos)`} clipPath={`url(#${ids}-above)`} />
+                  <path d={area} fill={`url(#${ids}-neg)`} clipPath={`url(#${ids}-below)`} />
+                  <path className={lineClass} d={line} stroke="var(--color-pos)" clipPath={`url(#${ids}-above)`} />
+                  <path className={lineClass} d={line} stroke="var(--color-neg)" clipPath={`url(#${ids}-below)`} />
+                </>
+              ) : (
+                <>
+                  {s.area ? <path d={area} fill={`url(#${ids}-${s.key})`} /> : null}
+                  <path className={cx(lineClass, emphasis === s.key && "ds-chart__line--strong")} d={line} stroke={s.color} />
+                </>
+              )}
               {!s.dashed ? (
                 <>
-                  <circle className="ds-chart__end-halo" cx={x(last.t)} cy={y(last.v)} r={7} fill={s.color} />
-                  <circle cx={x(last.t)} cy={y(last.v)} r={3.5} fill={s.color} />
+                  <circle className="ds-chart__end-halo" cx={x(last.t)} cy={y(last.v)} r={7} fill={strokeOf(s, last.v)} />
+                  <circle cx={x(last.t)} cy={y(last.v)} r={3.5} fill={strokeOf(s, last.v)} />
                 </>
               ) : null}
             </g>
@@ -186,24 +280,30 @@ export function TimeChart({ series, bands = [], height = 240, format, formatTime
             : `M${cx},${cy + 4}L${cx + 4.5},${cy - 3.5}L${cx - 4.5},${cy - 3.5}Z`;
           return <path key={m.key} className="ds-chart__marker" d={d} fill={m.color}><title>{m.label}</title></path>;
         })}
+        {tags.map(tag => (
+          <g key={tag.s.key} className="ds-chart__tag" transform={`translate(${width - pad.right + 8},${tag.y})`}>
+            <rect x={0} y={-9} rx={4} width={pad.right - 8} height={18} fill={strokeOf(tag.s, tag.v)} />
+            <text x={6} y={4}>{format(tag.v)}</text>
+          </g>
+        ))}
         {hoverPoint ? (
           <g>
-            <line className="ds-chart__cursor" x1={x(hoverPoint.t)} x2={x(hoverPoint.t)} y1={PAD.top} y2={PAD.top + innerH} />
+            <line className="ds-chart__cursor" x1={x(hoverPoint.t)} x2={x(hoverPoint.t)} y1={pad.top} y2={bottom} />
             {series.map(s => {
               const v = valueAt(s.points, hoverPoint.t);
-              return v == null ? null : <circle key={s.key} cx={x(hoverPoint.t)} cy={y(v)} r={3.5} fill={s.color} stroke="var(--color-surface)" strokeWidth={2} />;
+              return v == null ? null : <circle key={s.key} cx={x(hoverPoint.t)} cy={y(v)} r={3.5} fill={strokeOf(s, v)} stroke="var(--color-surface)" strokeWidth={2} />;
             })}
           </g>
         ) : null}
       </svg>
-      {hoverPoint ? (
+      {hoverPoint && (!controlled || inside) ? (
         <div className="ds-chart__tip" style={{ left: tipLeft }}>
-          <div className="ds-chart__tip-time">{formatTime(hoverPoint.t)} UTC</div>
+          <div className="ds-chart__tip-time">{tipTime(hoverPoint.t)} UTC</div>
           {series.map(s => {
             const v = valueAt(s.points, hoverPoint.t);
             return v == null ? null : (
-              <div className="ds-chart__tip-row" key={s.key}>
-                <span className="ds-swatch ds-swatch--line" style={{ "--swatch": s.color } as CSSProperties} />
+              <div className={cx("ds-chart__tip-row", faded(s.key) && "ds-chart__tip-row--faded")} key={s.key}>
+                <span className={cx("ds-swatch", s.dashed ? "ds-swatch--dashed" : "ds-swatch--line")} style={{ "--swatch": strokeOf(s, v) } as CSSProperties} />
                 {s.label}
                 <b>{format(v)}</b>
               </div>
@@ -215,17 +315,32 @@ export function TimeChart({ series, bands = [], height = 240, format, formatTime
   );
 }
 
-export interface LegendItem { label: string; color: string; kind?: "line" | "dashed" | "band" | "box" }
+export interface LegendItem { key?: string; label: string; color: string; kind?: "line" | "dashed" | "band" | "box" }
 
-export function Legend({ items }: { items: LegendItem[] }) {
+/**
+ * Names the series. With onHover, pointing at an item brings its series
+ * forward in the chart (pass the item's key, or its label without one).
+ */
+export function Legend({ items, active = null, onHover }: {
+  items: LegendItem[];
+  active?: string | null;
+  onHover?: (key: string | null) => void;
+}) {
   return (
-    <div className="ds-legend">
-      {items.map(item => (
-        <span className="ds-legend__item" key={item.label}>
-          <span className={cx("ds-swatch", item.kind && item.kind !== "box" && `ds-swatch--${item.kind}`)} style={{ "--swatch": item.color } as CSSProperties} />
-          {item.label}
-        </span>
-      ))}
+    <div className="ds-legend" onPointerLeave={onHover ? () => onHover(null) : undefined}>
+      {items.map(item => {
+        const key = item.key ?? item.label;
+        return (
+          <span
+            className={cx("ds-legend__item", onHover && "ds-legend__item--interactive", active != null && active !== key && "ds-legend__item--faded")}
+            key={key}
+            onPointerEnter={onHover ? () => onHover(key) : undefined}
+          >
+            <span className={cx("ds-swatch", item.kind && item.kind !== "box" && `ds-swatch--${item.kind}`)} style={{ "--swatch": item.color } as CSSProperties} />
+            {item.label}
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -252,47 +367,5 @@ export function Sparkline({ values, width = 96, height = 24, tone, baseline }: {
       {baseline != null ? <line x1={0} x2={width} y1={y(baseline)} y2={y(baseline)} /> : null}
       <path d={d} />
     </svg>
-  );
-}
-
-export interface Bar { key: string; label: string; value: number | null }
-
-/** Bars around a zero line, positive up and negative down, each with its value. */
-export function BarChart({ bars, height = 220, format, label }: {
-  bars: Bar[];
-  height?: number;
-  format: (value: number) => string;
-  label: string;
-}) {
-  const values = bars.map(bar => bar.value).filter((v): v is number => v != null && Number.isFinite(v));
-  if (!values.length) return <div className="ds-chart ds-chart__empty" style={{ height }}>Not enough data yet</div>;
-  const max = Math.max(...values, 0);
-  const min = Math.min(...values, 0);
-  const span = max - min || 1;
-  const zero = (max / span) * 100;
-  return (
-    <div className="ds-bars" style={{ height }} role="img" aria-label={label}>
-      <div className="ds-bars__plot">
-        <span className="ds-bars__zero" style={{ top: `${zero}%` }} />
-        {bars.map(bar => {
-          const v = bar.value;
-          const ok = v != null && Number.isFinite(v);
-          const size = ok ? (Math.abs(v) / span) * 100 : 0;
-          return (
-            <div className="ds-bars__slot" key={bar.key}>
-              {ok ? (
-                <>
-                  <span className={cx("ds-bars__bar", v >= 0 ? "ds-bars__bar--pos" : "ds-bars__bar--neg")} style={v >= 0 ? { bottom: `${100 - zero}%`, height: `${size}%` } : { top: `${zero}%`, height: `${size}%` }} />
-                  <span className={cx("ds-bars__value", v >= 0 ? "pos" : "neg")} style={v >= 0 ? { bottom: `calc(${100 - zero + size}% + 4px)` } : { top: `calc(${zero + size}% + 4px)` }}>{format(v)}</span>
-                </>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-      <div className="ds-bars__labels">
-        {bars.map(bar => <span key={bar.key}>{bar.label}</span>)}
-      </div>
-    </div>
   );
 }

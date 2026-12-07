@@ -174,6 +174,13 @@
   --chart-6: var(--amber-400);
   --chart-grid: rgba(255, 255, 255, 0.05);
   --chart-axis: var(--gray-500);
+  /* Markout horizons: one hue, ordinal; the longest horizon reads strongest. */
+  --horizon-1: #52539f;
+  --horizon-2: #6668c4;
+  --horizon-3: #7c7fe5;
+  --horizon-4: #9499fa;
+  --horizon-5: #b0b6ff;
+  --horizon-6: #ccd2ff;
 
   --shadow-popover: 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-modal: 0 32px 96px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -232,6 +239,12 @@
   --chart-6: var(--amber-600);
   --chart-grid: rgba(0, 0, 0, 0.05);
   --chart-axis: var(--gray-400);
+  --horizon-1: #a3a9f6;
+  --horizon-2: #888dec;
+  --horizon-3: #7071dd;
+  --horizon-4: #5a56c7;
+  --horizon-5: #4640a7;
+  --horizon-6: #332d83;
 
   --shadow-popover: 0 12px 40px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.06);

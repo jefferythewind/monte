@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { BarChart, Card, CardHeader, Legend, Segmented, TimeChart, cx, type Series } from "../../ds/index.ts";
+import { Card, CardHeader, Legend, Segmented, TimeChart, cx, type Series } from "../../ds/index.ts";
+import { HorizonChart } from "./HorizonChart.tsx";
 import { netMarkouts } from "../../lib/health.ts";
 import { design } from "../../app/design.ts";
 import * as f from "../../lib/format.ts";
@@ -12,7 +13,20 @@ const RANGES = [
   { value: 0, label: "All" },
 ];
 
-const HORIZON_COLORS = ["var(--chart-6)", "var(--chart-5)", "var(--chart-4)", "var(--chart-3)", "var(--chart-2)", "var(--chart-1)"];
+const DEFAULT_HORIZONS = [0, 1, 2, 4, 8, 16];
+const RAMP_STEPS = 6;
+const DRAWDOWN_PX = 64;
+
+/**
+ * Horizons are ordered, so they share one hue from faint (at the fill) to
+ * strong (the longest), the same in every chart that shows them.
+ */
+function horizonColor(index: number, count: number) {
+  const step = count <= 1 ? RAMP_STEPS : Math.round((index * (RAMP_STEPS - 1)) / (count - 1)) + 1;
+  return `var(--horizon-${step})`;
+}
+
+const horizonLabel = (seconds: number) => (seconds === 0 ? "Fill" : `${seconds}s`);
 
 function historyPoints(strategyId: string) {
   const history = state.history.get(strategyId);
@@ -50,37 +64,74 @@ function FillHeight({ min, children }: { min: number; children: (height: number)
 }
 
 export function PerformanceTab({ strategyId }: { strategyId: string }) {
-  const { points, horizons } = historyPoints(strategyId);
+  const { points, horizons: historyHorizons } = historyPoints(strategyId);
+  const [hoverT, setHoverT] = useState<number | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
+  const strategy = state.strategies.get(strategyId);
+  const net = netMarkouts(strategy);
+  // One list of horizons for both markout charts, so a horizon keeps its color.
+  const horizons = historyHorizons.length
+    ? historyHorizons
+    : net.size ? Array.from(net.keys()).sort((a, b) => a - b) : DEFAULT_HORIZONS;
+  const colorOf = (seconds: number) => horizonColor(Math.max(0, horizons.indexOf(seconds)), horizons.length);
+
   const pnl = points.map(p => ({ t: p.t, v: Number(p.pnl) }));
-  // Drawdown is measured from the high water mark, so the mark is PnL plus
-  // drawdown; the shaded gap between them is the drawdown itself.
-  const hwm = points.map(p => ({ t: p.t, v: Number(p.pnl) + Math.max(0, Number(p.drawdown) || 0) }));
+  const drawdown = points.map(p => ({ t: p.t, v: -Math.max(0, Number(p.drawdown) || 0) }));
+  // Drawdown is measured from the high water mark, so the mark is PnL plus drawdown.
+  const hwm = points.map((p, i) => ({ t: p.t, v: pnl[i].v - drawdown[i].v }));
+  const last = pnl[pnl.length - 1]?.v;
+  const lastHwm = hwm[hwm.length - 1]?.v;
+  const lastDrawdown = drawdown[drawdown.length - 1]?.v;
+  const worstDrawdown = drawdown.reduce((worst, p) => (Number.isFinite(p.v) ? Math.min(worst, p.v) : worst), 0);
+
   const range = (
     <Segmented label="Time range" value={state.prefs.chartRange} onChange={value => setPref("chartRange", value)} options={RANGES} />
   );
-  const markoutSeries: Series[] = horizons.map((h, i) => ({
+  const markoutSeries: Series[] = historyHorizons.map((h, i) => ({
     key: `h${h}`,
-    label: h === 0 ? "At fill" : `${h}s`,
-    color: HORIZON_COLORS[i] ?? "var(--chart-1)",
+    label: horizonLabel(h),
+    color: colorOf(h),
     points: points.map(p => ({ t: p.t, v: Number(p.markouts?.[i]) })),
   }));
-  const last = pnl[pnl.length - 1]?.v;
-  const strategy = state.strategies.get(strategyId);
-  const net = netMarkouts(strategy);
-  const horizonBars = [0, 1, 2, 4, 8, 16].map(h => ({ key: String(h), label: h === 0 ? "Fill" : `${h}s`, value: net.get(h) ?? null }));
+  const horizonPoints = horizons.map(h => ({ key: `h${h}`, label: horizonLabel(h), color: colorOf(h), value: net.get(h) ?? null }));
+  // One precision for every horizon, so the figures line up: fewer decimals for bigger numbers.
+  const biggest = Math.max(0, ...horizonPoints.map(p => Math.abs(p.value ?? 0)));
+  const horizonDecimals = biggest >= 100 ? 0 : biggest >= 10 ? 1 : 2;
   const mosaic = design.markouts === "mosaic";
-  const pnlChart = (height: number) => (
-    <TimeChart
-      label="PnL against its high water mark"
-      height={height}
-      format={v => f.fixed(v, 2)}
-      series={[
-        { key: "pnl", label: "PnL", color: "var(--chart-1)", points: pnl, area: true },
-        { key: "hwm", label: "High water", color: "var(--color-text-muted)", points: hwm, dashed: true },
-      ]}
-      bands={[{ label: "Drawdown", upper: hwm, lower: pnl, color: "var(--color-neg)" }]}
-      empty="PnL history appears after the strategy has run for a few seconds"
-    />
+  const money = (v: number) => f.signed(v, 2);
+
+  const pnlCharts = (height: number) => (
+    <div className="pnl-stack">
+      <TimeChart
+        label="PnL against its high water mark"
+        height={Math.max(160, height - DRAWDOWN_PX - 8)}
+        format={money}
+        baseline={0}
+        hideTime
+        hoverT={hoverT}
+        onHover={setHoverT}
+        series={[
+          { key: "pnl", label: "PnL", color: "var(--color-pos)", points: pnl, signed: true, tag: true },
+          { key: "hwm", label: "High water", color: "var(--color-text-subtle)", points: hwm, dashed: true },
+        ]}
+        empty="PnL history appears after the strategy has run for a few seconds"
+      />
+      {pnl.length > 1 ? (
+        <div className="pnl-stack__drawdown">
+          <span className="pnl-stack__label">Drawdown</span>
+          <TimeChart
+            label="Drawdown from the high water mark"
+            height={DRAWDOWN_PX}
+            format={money}
+            baseline={0}
+            compact
+            hoverT={hoverT}
+            onHover={setHoverT}
+            series={[{ key: "drawdown", label: "Drawdown", color: "var(--color-neg)", points: drawdown, area: true }]}
+          />
+        </div>
+      ) : null}
+    </div>
   );
   const pnlCard = (
     <Card flush className="performance__pnl">
@@ -90,10 +141,18 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
         actions={range}
       />
       <div className="chart-pad chart-pad--fill">
-        {mosaic ? <FillHeight min={260}>{pnlChart}</FillHeight> : pnlChart(260)}
+        {pnl.length > 1 ? (
+          <dl className="pnl-figures">
+            <div><dt>High water</dt><dd>{f.signed(lastHwm, 2)}</dd></div>
+            <div><dt>Drawdown</dt><dd className={f.tone(lastDrawdown)}>{f.signed(lastDrawdown, 2)}</dd></div>
+            <div><dt>Worst in range</dt><dd className={f.tone(worstDrawdown)}>{f.signed(worstDrawdown, 2)}</dd></div>
+          </dl>
+        ) : null}
+        {mosaic ? <FillHeight min={300}>{pnlCharts}</FillHeight> : pnlCharts(300)}
         <Legend items={[
-          { label: "PnL", color: "var(--chart-1)", kind: "line" },
-          { label: "High water", color: "var(--color-text-muted)", kind: "dashed" },
+          // Half and half: the line is green above zero and red below.
+          { label: "PnL", color: "linear-gradient(90deg, var(--color-pos) 50%, var(--color-neg) 50%)", kind: "line" },
+          { label: "High water", color: "var(--color-text-subtle)", kind: "dashed" },
           { label: "Drawdown", color: "var(--color-neg)", kind: "band" },
         ]} />
       </div>
@@ -103,8 +162,19 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
     <Card flush className="performance__markout">
       <CardHeader title="Cumulative markout" subtitle="Net of fees" actions={design.markouts === "stacked" ? range : null} />
       <div className="chart-pad">
-        <TimeChart label="Cumulative markout by horizon" height={mosaic ? 170 : 220} format={v => f.fixed(v, 2)} series={markoutSeries} />
-        <Legend items={markoutSeries.map(s => ({ label: s.label, color: s.color, kind: "line" }))} />
+        <TimeChart
+          label="Cumulative markout by horizon"
+          height={mosaic ? 170 : 220}
+          format={money}
+          baseline={0}
+          series={markoutSeries}
+          emphasis={focus}
+        />
+        <Legend
+          items={markoutSeries.map(s => ({ key: s.key, label: s.label, color: s.color, kind: "line" }))}
+          active={focus}
+          onHover={setFocus}
+        />
       </div>
     </Card>
   );
@@ -112,11 +182,13 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
     <Card flush className="performance__horizon">
       <CardHeader title="Markout by horizon" subtitle="This run, net of fees" />
       <div className="chart-pad">
-        <BarChart
+        <HorizonChart
           label="Net markout at each horizon after the fill"
           height={mosaic ? 190 : 250}
-          format={v => f.signed(v, 1)}
-          bars={horizonBars}
+          format={v => f.signed(v, horizonDecimals)}
+          points={horizonPoints}
+          active={focus}
+          onHover={setFocus}
         />
       </div>
     </Card>
