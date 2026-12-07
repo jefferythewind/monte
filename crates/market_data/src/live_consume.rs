@@ -1692,4 +1692,15 @@ mod tests {
             assert!(parse_msg_header(bad).is_err(), "{bad}");
         }
     }
+
+    #[test]
+    fn canonical_rejects_malformed_unknown_header_values_and_duplicate_keys_after_null() {
+        let malformed = br#"{"schema_version":nope,"exchange":"BINANCE","instrument":"BTCUSDT","channel":"default","publisher_sequence":1,"publisher_session_id":"s","event_ts_ns":10,"received_ts_ns":10,"normalized_ts_ns":10,"published_ts_ns":10,"updates":[{"type":"RowBoundary"}]}"#;
+        assert!(canonical::parse_envelope(malformed).is_none());
+        assert!(parse_market_data_envelope(malformed).is_err());
+
+        let dup_after_null = br#"{"exchange":"BINANCE","instrument":null,"instrument":"BTCUSDT","channel":"default","publisher_sequence":1,"publisher_session_id":"s","event_ts_ns":10,"received_ts_ns":10,"normalized_ts_ns":10,"published_ts_ns":10,"updates":[{"type":"RowBoundary"}]}"#;
+        assert!(canonical::parse_envelope(dup_after_null).is_none());
+        assert!(parse_market_data_envelope(dup_after_null).is_err());
+    }
 }

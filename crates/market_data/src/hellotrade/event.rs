@@ -263,45 +263,22 @@ fn decimal(value: &Value) -> Result<f64> {
     Ok(number)
 }
 fn levels(value: &Value, descending: bool) -> Result<Vec<Level>> {
-    let levels = value
+    let raw = value
         .as_array()
         .context("book side must be an array")?
         .iter()
         .map(|l| {
-            let price = decimal(&l["price"])?;
-            let quantity = decimal(&l["quantity"])?;
-            ensure!(
-                price > 0.0 && quantity > 0.0,
-                "invalid HelloTrade book level"
-            );
+            let price = l["price"].as_str().context("expected decimal string")?;
+            let quantity = l["quantity"].as_str().context("expected decimal string")?;
             let number_of_orders = l
                 .get("numberOfOrders")
                 .filter(|v| !v.is_null())
-                .map(|v| {
-                    let count = v
-                        .as_str()
-                        .context("order count must be a string")?
-                        .parse::<i64>()?;
-                    ensure!(count >= 0, "negative order count");
-                    Ok::<_, anyhow::Error>(count)
-                })
+                .map(|v| v.as_str().context("order count must be a string"))
                 .transpose()?;
-            Ok(Level {
-                price,
-                quantity,
-                number_of_orders,
-            })
+            Ok((price, quantity, number_of_orders))
         })
         .collect::<Result<Vec<_>>>()?;
-    ensure!(
-        levels.windows(2).all(|w| if descending {
-            w[0].price > w[1].price
-        } else {
-            w[0].price < w[1].price
-        }),
-        "unordered or duplicate HelloTrade levels"
-    );
-    Ok(levels)
+    parse_typed_levels(&raw, descending)
 }
 
 fn parse_typed_levels(

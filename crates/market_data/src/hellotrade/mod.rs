@@ -351,8 +351,7 @@ impl Recording {
         };
         let receive_ns = received_ns.max(self.last_receive_ns);
         self.last_receive_ns = receive_ns;
-        // Numbered by the live envelope it joins: every event of one socket
-        // read goes out in one envelope, and its archive row records it.
+        // Numbered by the live envelope it joins, and recorded on its archive row.
         let sequence = market.live.sequence_for(receive_ns);
         let event = market
             .state

@@ -770,19 +770,31 @@ enum LiveRead {
 }
 
 /// Default duration to spin on the NATS socket and venue wake flag before
-/// falling back to `poll()` when `--busy-poll` is off. Catches market-data
-/// bursts and fast venue acks without kernel wakeup latency or dedicating a
-/// full core. Override with `MONTE_LIVE_SPIN_US` (`0` disables).
-const DEFAULT_HYBRID_SPIN_US: u64 = 100;
+/// falling back to `poll()` when `--busy-poll` is off. Opt-in via
+/// `MONTE_LIVE_SPIN_US` (e.g. `100` for 100 us) so multi-bot hosts do not burn
+/// CPU spinning by default.
+const DEFAULT_HYBRID_SPIN_US: u64 = 0;
+
+fn parse_hybrid_spin_us(raw: Option<&str>) -> u64 {
+    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return DEFAULT_HYBRID_SPIN_US;
+    };
+    match value.parse::<u64>() {
+        Ok(us) => us,
+        Err(_) => {
+            eprintln!(
+                "ignoring invalid MONTE_LIVE_SPIN_US={value:?} (expected non-negative integer microseconds); hybrid spin disabled"
+            );
+            0
+        }
+    }
+}
 
 fn hybrid_spin_duration() -> Duration {
     static SPIN: std::sync::OnceLock<Duration> = std::sync::OnceLock::new();
     *SPIN.get_or_init(|| {
-        let us = std::env::var("MONTE_LIVE_SPIN_US")
-            .ok()
-            .and_then(|v| v.parse::<u64>().ok())
-            .unwrap_or(DEFAULT_HYBRID_SPIN_US);
-        Duration::from_micros(us)
+        let raw = std::env::var("MONTE_LIVE_SPIN_US").ok();
+        Duration::from_micros(parse_hybrid_spin_us(raw.as_deref()))
     })
 }
 

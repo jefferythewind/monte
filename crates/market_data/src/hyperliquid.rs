@@ -166,8 +166,8 @@ impl App {
                     }
                 } => break,
                 message = ws.next() => {
-                    // Take every frame that is ready before publishing, so the
-                    // frames of one socket read go out as one envelope per market.
+                    // Drain every frame already ready on the socket before releasing
+                    // held Avro rows; each frame flushes its own live envelope.
                     let mut ready = ReadyFrames::new();
                     let mut frame = (message, receive_clock.last_read_ns());
                     loop {
@@ -350,7 +350,9 @@ impl App {
                     .collect::<Result<Vec<_>>>()?,
             },
         };
-        market.append_event(event)
+        market.append_event(event)?;
+        market.live.flush();
+        Ok(())
     }
 
     fn handle_bbo(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
@@ -382,12 +384,15 @@ impl App {
                     .transpose()?,
             },
         };
-        market.append_event(event)
+        market.append_event(event)?;
+        market.live.flush();
+        Ok(())
     }
 
     fn handle_trades(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let trades: Vec<WsTrade> =
             serde_json::from_str(data).context("failed to decode Hyperliquid trades")?;
+        let mut any_appended = false;
         for trade in trades {
             let Some(market) = self.markets.get_mut(trade.coin.as_str()) else {
                 continue;
@@ -409,6 +414,12 @@ impl App {
                 },
             };
             market.append_event(event)?;
+            any_appended = true;
+        }
+        if any_appended {
+            for market in self.markets.values_mut() {
+                market.live.flush();
+            }
         }
         Ok(())
     }
@@ -421,17 +432,16 @@ struct MarketRuntime {
     /// The book as replay builds it, so the live stream publishes every
     /// change a replayed book shows, `bbo` corrections included.
     book: HyperliquidBookState,
-    /// The live envelope the events of the current socket read gather in.
+    /// The live envelope the events of the current frame gather in.
     live: LiveBatcher,
     writer: BackgroundAvroWriter,
 }
 
 impl MarketRuntime {
     fn append_event(&mut self, event: HyperliquidEvent) -> Result<()> {
-        // Publish immediately so one coin's update never waits behind other
-        // coins' frames in the same socket read, and before queuing Avro.
+        // Add to the current frame's live envelope before holding the Avro
+        // row; the frame handler flushes once all events in the frame are added.
         let sequence_number = self.publish_live_event(&event);
-        self.live.flush();
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
         // The writer thread builds the row: this thread reads the next
@@ -443,7 +453,7 @@ impl MarketRuntime {
         Ok(())
     }
 
-    /// Adds `event`'s live updates to the envelope of its socket read and
+    /// Adds `event`'s live updates to the envelope of its frame and
     /// returns the envelope's sequence number, which its archive row records.
     /// A message that changes nothing, such as a `bbo` repeating the top,
     /// still joins it with no updates.
