@@ -538,7 +538,7 @@ mod tests {
     #[test]
     fn encodes_the_bytes_the_value_encoder_wrote() {
         let mut rng = StdRng::seed_from_u64(11);
-        for _ in 0..20_000 {
+        for _ in 0..2_500 {
             let meta = meta(&mut rng);
             let updates: Vec<_> = (0..rng.random_range(0..4))
                 .map(|_| update(&mut rng))

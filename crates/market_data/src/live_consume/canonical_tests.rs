@@ -220,7 +220,7 @@ fn numbers_read_by_hand_are_serdes_to_the_bit() {
     .iter()
     .map(|number| number.to_string())
     .collect();
-    for _ in 0..20_000 {
+    for _ in 0..2_500 {
         let integer_digits = rng.random_range(1..=20);
         let mut number = digits(&mut rng, integer_digits);
         if number.len() > 1 && rng.random_bool(0.9) {

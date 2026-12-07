@@ -28,7 +28,10 @@ const CANCEL_ROUNDS: usize = 3;
 /// has its receipt or acknowledgment by then, but a read can reach a node or
 /// cache that has not caught up, which would show cancelled orders still
 /// resting and spend a round on them.
+#[cfg(not(test))]
 const SETTLE_AFTER_CANCEL: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const SETTLE_AFTER_CANCEL: Duration = Duration::from_millis(10);
 
 /// A venue's view of the orders its account rests at startup.
 pub trait RestingAtStartup {
