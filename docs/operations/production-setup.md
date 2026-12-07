@@ -53,8 +53,8 @@ other MON markets.
 
 - Recorders (`<venue>_recorder`), signal sampling and strategy simulation,
   the strategy process (`monte_bot`), and LiveViewer are Rust binaries built
-  from this repo on prod. Recorders run as systemd services; Binance, Bybit, and OKX get
-  one per category (spot and perp).
+  from this repo on prod. Recorders run as systemd services; Binance, Bybit,
+  Gate, and OKX get one per category (spot and perp).
 - The sample table can come back to the control host without copying the
   market-data archive. A control host also deploys the other hosts; see
   [Control Hosts](host-roles.md#control-hosts).

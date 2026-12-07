@@ -60,7 +60,7 @@ Comparing with ordering against clock events:
 
 | Venue kind | Time a packet replays at |
 |---|---|
-| **Off-chain**<br>(Binance, Bybit, Coinbase, Hyperliquid, Kraken, Lighter, OKX, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
+| **Off-chain**<br>(Binance, Bybit, Coinbase, Gate, Hyperliquid, Kraken, Lighter, OKX, Upbit, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
 | **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4) | The recorder's receive time, `receivedTimestampNs`, or the **block time** for a row recorded without one (backfilled). Rows are read on block time and restamped afterwards; see [On-Chain Replay](#on-chain-replay). |
 
 A websocket recorder reads the clock when the socket read returns the

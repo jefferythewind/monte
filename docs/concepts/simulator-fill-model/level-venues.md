@@ -14,7 +14,7 @@
   fills it,** at its own price, from only what those levels hold. A crossed
   book message fills nothing, and on Lighter neither does one crossing an
   order whose cancel or modify is already in flight.
-- **On Coinbase and Hyperliquid the book can lead its trades.** A drop still
+- **On Coinbase, Gate, and Hyperliquid the book can lead its trades.** A drop still
   counts as a cancel, but a trade within the venue's book lead that the drop
   explains is the same trade: the cancel share goes back and the trade takes
   the queue ahead instead, so the drop is not counted twice.
@@ -191,7 +191,7 @@ a venue that sends changes, the next change to that level.
 
 ## Books That Lead Their Trades
 
-On Coinbase and Hyperliquid, the book message that shows a trade often
+On Coinbase, Gate, and Hyperliquid, the book message that shows a trade often
 arrives before the trade. Read as above, the drop would count as a cancel,
 taking a share of the quantity ahead of ours, and the trade that follows
 would take the quantity ahead again. So on those venues a drop no trade has

@@ -14,6 +14,8 @@
   take them.
 - **Live-only.** Bybit cannot be backfilled: a stopped recorder leaves a gap.
 
+Order entry: [Bybit Order Entry](../order-entry/bybit.md).
+
 ## Contents
 
 - [Instruments](#instruments)

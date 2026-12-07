@@ -200,7 +200,7 @@ types:
 
 Every order is checked against the venue's size grid, minimum quantity, and
 minimum notional value (`OrderSizeRules`), read from the venue at startup live
-(KURU2, Lighter, Perpl, Hyperliquid, HelloTrade; Crystal sets none yet) and from
+(every live venue except Crystal, which sets none yet) and from
 the recording/spec in simulation (plus the 10 USDC live minimum on Hyperliquid
 main-dex perps):
 

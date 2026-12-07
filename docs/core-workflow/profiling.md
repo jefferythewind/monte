@@ -285,9 +285,10 @@ Segment decoding and record order:
   the window size is observable: a record timestamped just before a boundary
   replays ahead of later-timestamped records it trails in the file, instead of
   behind them.
-- Only websocket venues are affected: binance, bybit, coinbase, databento,
-  hyperliquid, and lighter segments interleave streams; on-chain venues are
-  block ordered. Compare sample tables at one window size, not across sizes.
+- Only off-chain venues are affected: binance, bybit, coinbase, databento,
+  gate, hellotrade, hyperliquid, kraken, lighter, okx, and upbit segments
+  interleave streams; on-chain venues are block ordered. Compare sample tables
+  at one window size, not across sizes.
 - Signal sampling and strategy simulation share the window size
   (`CONTINUOUS_REPLAY_WINDOW_NS`), so both replay these records in the same
   order.

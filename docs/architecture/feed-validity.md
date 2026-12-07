@@ -74,9 +74,10 @@ touch, so it is too thin and usually too wide. Per-venue timing:
 A feed seeds in one of two ways:
 
 - **A snapshot.** It replaces the book outright, however deep the
-  subscription reaches (Databento's is the best bid and ask alone). Either a
-  venue snapshot, or a recorder's book snapshot for an order-by-order venue
-  (Kuru, KURU2, Perpl, Crystal), which a live strategy waits up to
+  subscription reaches (Databento's `MBP-1`/`CMBP-1` is the best bid and ask
+  alone, `MBP-10` is 10 levels, and `MBO` is order-by-order). Either a venue
+  snapshot, or a recorder's book snapshot for an order-by-order venue (Kuru,
+  KURU2, Perpl, Crystal, Databento MBO), which a live strategy waits up to
   about a minute for. After seeding, the live runtime ignores a recorder's
   later book snapshots. Venue snapshots are applied, except on a seeded
   order-by-order feed: its recorder sends its own, so a venue snapshot there
@@ -87,9 +88,9 @@ A feed seeds in one of two ways:
   older recording would wait for one that never comes.
   - Every other venue has a whole book coming within the minute, so its feed
     waits rather than pricing against whatever levels happen to have moved.
-    Binance's diff-depth stream and Kraken's `book` channel send level updates
-    and book images both, and seed only from the images
-    (`SourceExchange::feed_waits_for_a_snapshot`).
+    Binance's diff-depth stream, Gate's OBU stream, and Kraken's `book`
+    channel send level updates and book images both, and seed only from the
+    images (`SourceExchange::feed_waits_for_a_snapshot`).
   - Enough absolute level quantities fill in the book around the touch, but
     this measures activity, not completeness: a quiet market takes longer and
     arrives with less depth.
@@ -162,7 +163,7 @@ stale when **no envelope has arrived for it** for longer than its limit:
 
 | Feed | Default limit | Why |
 | --- | --- | --- |
-| Off-chain venue (Binance, Bybit, Coinbase, Gate, OKX, Kraken, Hyperliquid, Lighter, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
+| Off-chain venue (Binance, Bybit, Coinbase, Gate, OKX, Kraken, Hyperliquid, Lighter, Upbit, Databento, HelloTrade) | 30 s | Each recorder publishes every venue stream message it receives, and a venue stream keeps sending while its market trades. The same 30 s that makes arriving data stale. |
 | On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) | 90 s | The recorder publishes only blocks that touch the market, so a quiet market can send no update for minutes. It also publishes the whole book every minute of block time, which is the signal a healthy quiet feed always sends: one minute, plus the same 30 s. |
 
 In the committed fixture recordings, no off-chain venue feed goes longer than about
@@ -349,8 +350,9 @@ a known gap.
     resubscribes; an order-by-order venue repairs at its new session's first
     recorder book snapshot, which an on-chain recorder publishes for every
     market as it starts. Until then the feed stays valid on the old book.
-  - A drop between the venue and the recorder: no recorder checks the venue's
-    own sequence.
+  - A drop between the venue and the recorder: outside Binance diff-depth
+    (`U`/`u`), Gate OBU (`U`/`u`), and Kraken (CRC32 checksum), recorders do
+    not check the venue's own sequence.
 - **A wrong book that is not crossed.** A recorder that misparses an event, a
   KURU2 recorder whose book differs from the chain's (logged once per window,
   not repaired), or a missed message gives data that is fresh and wrong. Past

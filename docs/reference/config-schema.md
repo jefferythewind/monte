@@ -260,15 +260,15 @@ Top-level simulation fields:
 | `init_ns` | no | Warmup timestamp. Must be less than or equal to `start_ns`. |
 | `default_tick_size` | yes | Positive default tick size. |
 | `tick_sizes` | no | Instrument-specific tick-size overrides. |
-| `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment` or else `quantity_precision`, Hyperliquid `sz_decimals`, Lighter `size_decimals`, Coinbase `base_increment`). |
-| `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`, Coinbase `quote_min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
+| `size_steps` | no | Instrument-specific size steps: every size a reducing actor sends is a whole number of one. Defaults to the instrument's recording (KURU2 and Kuru `size_precision`, Perpl `size_decimals`, HelloTrade `quantity_increment` or else `quantity_precision`, Hyperliquid `sz_decimals`, Lighter `size_decimals`, Kraken `qty_precision`, OKX `lot_size * contract_value`, Binance `step_size`, Bybit `qty_step`, Coinbase `base_increment`). |
+| `min_order_notionals` | no | Instrument-specific minimum order values, in quote. Defaults to the instrument's recording (KURU2 `min_quote_notional`, Crystal `min_size`, Lighter `min_quote_amount`, Kraken `min_quote_amount`, Binance `min_notional`, Bybit `min_notional`, Coinbase `quote_min_size`), where its segments carry it, and for a Hyperliquid main-dex perp to the 10 USDC live order entry applies. |
 | `fees_bps` | no | Instrument-to-fees map, in bps of notional, e.g. `{"KURU2.MONUSDC": {"maker": 0, "taker": 1}}`; negative is a rebate. Each simulated instrument's fees default to its venue's lowest-volume tier (`default_fee_bps` in `crates/venues/src/fees.rs`); a side given replaces that side's default. An instrument with no default must give both. Each must be below 100 bps in magnitude, and name a simulated instrument. |
 | `gas` | no | KURU2 instrument-to-gas map, for `direct` order entry. An instrument not listed pays no gas. See [Gas](#gas). |
 | `simulator` | yes unless `simulators` is used | Single executable-instrument simulator config. |
 | `simulators` | yes unless `simulator` is used | Multiple simulator configs. Use either `simulator` or `simulators`, not both. |
 | `output` | no | Output paths for single-case specs. |
 
-A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`, Coinbase `base_min_size`), where its segments carry it.
+A simulated instrument also takes its minimum order quantity from its recording (Kuru `min_size`, HelloTrade `min_quantity`, Lighter `min_base_amount`, Kraken `min_base_amount`, OKX `min_size * contract_value`, Binance `min_qty`, Bybit `min_order_qty`, Coinbase `base_min_size`), where its segments carry it.
 
 ### Gas
 
@@ -298,8 +298,8 @@ are split into calls as live KURU2 order entry splits them.
 | `response_latency_ms` | `0` | With `clock: "venue"` only: delay from the venue stamping any response to the Strategy receiving it. |
 
 `instrument` must be on an order-by-order venue (Kuru, KURU2, Perpl,
-Crystal) or a level venue (Binance, Bybit, Coinbase, HelloTrade, Hyperliquid,
-Kraken, Lighter, OKX; see
+Crystal) or a level venue (Binance, Bybit, Coinbase, Gate, HelloTrade,
+Hyperliquid, Kraken, Lighter, OKX; see
 [Level Venues](../concepts/simulator-fill-model/level-venues.md)); strategy
 simulation rejects any other.
 

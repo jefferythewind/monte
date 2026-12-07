@@ -16,6 +16,8 @@
 - **Live-only.** Kraken cannot be backfilled: a stopped recorder leaves a
   gap.
 
+Order entry: [Kraken Order Entry](../order-entry/kraken.md).
+
 ## Contents
 
 - [Instruments](#instruments)

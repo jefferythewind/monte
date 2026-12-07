@@ -185,16 +185,25 @@ are uniform across venues:
 
 | Variable | Venues | Required | When unset |
 | --- | --- | --- | --- |
-| `STRATEGY_PRIVATE_KEY` | All | Yes, or each venue's `private_key_env` | |
+| `STRATEGY_PRIVATE_KEY` | Kuru2, Crystal, Perpl (`direct`), HelloTrade, Hyperliquid, Lighter, Kraken, Coinbase | Yes, or each venue's `private_key_env` | |
+| `KRAKEN_API_KEY` | Kraken | Yes, or `api_key_env` | |
 | `COINBASE_API_KEY_NAME` | Coinbase | Yes, or `api_key_name_env` | |
+| `OKX_API_KEY`, `OKX_API_SECRET`, `OKX_API_PASSPHRASE` | OKX | Yes, or `api_*_env` | |
+| `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Binance | Yes, or `api_*_env` | |
+| `BYBIT_API_KEY`, `BYBIT_API_SECRET` | Bybit | Yes, or `api_*_env` | |
+| `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
 | `RPC_URL` | Kuru2, Crystal, Perpl | Yes | |
 | `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
 
-- On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL`; HelloTrade,
-  Hyperliquid, and Lighter strategies need only the key (on Lighter, the API
-  key's private key); Coinbase needs `STRATEGY_PRIVATE_KEY` (the CDP private
-  key) and `COINBASE_API_KEY_NAME`.
+- On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL` (or for Perpl
+  `forwarded`, `PERPL_API_KEY`, `PERPL_API_SECRET`, and `RPC_URL`);
+  HelloTrade, Hyperliquid, and Lighter strategies need only the key (on
+  Lighter, the API key's private key); Kraken needs `KRAKEN_API_KEY` and
+  `STRATEGY_PRIVATE_KEY` (the base64 API secret); Coinbase needs
+  `COINBASE_API_KEY_NAME` and `STRATEGY_PRIVATE_KEY` (the CDP private key);
+  OKX, Binance, and Bybit use their own API credential variables instead of
+  `STRATEGY_PRIVATE_KEY`.
 - **Monad gas fees** (`gas_limit * min(max_fee, base_fee + priority_fee)`):
   - Neither gas variable set: pay network gas price (`eth_gasPrice`, refreshed
     every second).

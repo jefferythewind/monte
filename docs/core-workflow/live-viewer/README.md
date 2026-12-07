@@ -250,6 +250,11 @@ These are account balances, not funds allocated only to this strategy.
 | HelloTrade | Deposited collateral, excluding unrealized PnL, and the signed base-asset position. |
 | Hyperliquid | Deposited collateral (account value less unrealized PnL) and the signed base-asset position. |
 | Lighter | USDC collateral and the signed base-asset position. |
+| Kraken | Spot account base and quote balances. |
+| OKX | Trading account base/quote balances (spot) or settlement collateral and signed base-asset position (perpetual). |
+| Binance | Spot wallet base/quote balances or USD-M Futures margin balance and signed base-asset position. |
+| Bybit | Unified Trading Account base/quote balances (spot) or collateral and signed base-asset position (linear perpetual). |
+| Coinbase | Portfolio spot base and quote balances. |
 
 - **Deposit value** (spot): base deposits times the instrument's current
   `pnl_mark_signal`, plus quote deposits. The label names the quote currency;
@@ -261,8 +266,8 @@ These are account balances, not funds allocated only to this strategy.
 - **MON balance (gas)**: the native MON held directly by the strategy wallet,
   read with `eth_getBalance` alongside the funding balances, so you can see
   when it needs topping up for gas. It is not part of the deposit value.
-  HelloTrade, Hyperliquid, and Lighter send no transactions and do not show
-  it.
+  Off-chain/API venues (HelloTrade, Hyperliquid, Lighter, Kraken, OKX, Binance,
+  Bybit, and Coinbase) send no on-chain transactions and do not show it.
 - The strategy process reads balances in a separate thread, pausing 30 seconds between
   reads. The view shows the last update time; failed reads and samples older
   than 90 seconds show as unavailable.

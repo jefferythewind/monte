@@ -12,6 +12,8 @@
 - **Live-only.** Coinbase cannot be backfilled: a stopped recorder leaves a
   gap.
 
+Order entry: [Coinbase Order Entry](../order-entry/coinbase.md).
+
 ## Contents
 
 - [Instruments](#instruments)

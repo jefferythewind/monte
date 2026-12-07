@@ -11,6 +11,8 @@
   that shows it, so the Engine applies each trade to its book on arrival.
 - **Live-only.** OKX cannot be backfilled: a stopped recorder leaves a gap.
 
+Order entry: [OKX Order Entry](../order-entry/okx.md).
+
 ## Contents
 
 - [Instruments](#instruments)

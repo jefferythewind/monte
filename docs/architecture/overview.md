@@ -197,7 +197,7 @@ before `t`, then all packets at `t`, then clock events at exactly `t`. A
 | Signal sampling | Segments | `SignalSamplingProcess` | None | Advances lookaheads, writes rows, adds `ClockSampler` timer clocks |
 | Strategy simulation | Segments | `StrategyEngine` | Exchange simulator | Polls simulated order events, records actions and responses |
 | Shadow live | Core NATS | `StrategyEngine` | Local acknowledgements without fills | |
-| Live | Core NATS | `StrategyEngine` | Signed orders to each configured venue (KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, or Lighter; Kuru is retired) | Routes order requests through each venue's live adapter |
+| Live | Core NATS | `StrategyEngine` | Signed orders to each configured venue (KURU2, Crystal, Perpl, HelloTrade, Hyperliquid, Lighter, Kraken, OKX, Binance, Bybit, or Coinbase; Kuru is retired) | Routes order requests through each venue's live adapter |
 
 - **Simulation runs many cases at once.** Batch cases share data decoding and
   signal evaluation; each owns its order state and simulated liquidity.

@@ -166,11 +166,11 @@ commit messages. Use these terms; do not introduce synonyms.
   - Replaces: sub-exchange, sub-venue.
 - **Native ID**: the venue's own identifier for an instrument: a contract
   address (Kuru, Crystal), `market_id` (Perpl), `product_id` (Coinbase),
-  `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance and
-  Bybit need two fields, `category` and the venue's own `symbol` (`{"category":
-  "perp", "symbol": "BTCUSDT"}`), since each lists one symbol in spot and
-  perpetuals; there `symbol` is the venue's field name, not the canonical
-  symbol.
+  `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance,
+  Bybit, and Gate need two fields, `category` and the venue's own `symbol`
+  (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists one symbol
+  in spot and perpetuals; there `symbol` is the venue's field name, not the
+  canonical symbol.
   - Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
     when it holds the canonical symbol.
 - **Recorded instruments**: the instruments one recorder records on one host:
@@ -296,7 +296,8 @@ Name each activity by what it does, and qualify it with **replay** or
   simulation, the spec's `starting_positions`.
   - In code: `RuntimeBuildOptions.starting_positions`.
 - **Target base quantity**: the base balance a spot account holds when flat, set
-  as `target_base_quantity` on a `Kuru2` or `Crystal` venue in `runtime.json`. A
+  as `target_base_quantity` on a spot venue (`Kuru2`, `Crystal`, `Kraken`,
+  `Okx` spot, `Binance` spot, `Bybit` spot, or `Coinbase`) in `runtime.json`. A
   live run starts at the account's base balance minus it.
 - **Global position**: positions in several instruments converted into an
   equivalent position by a global position projector, which states the

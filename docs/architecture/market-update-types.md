@@ -50,9 +50,9 @@ MarketDataUpdatePayload
     BookUpdate
     MultiLevelBookUpdate
   Order
-    Add: Kuru or generic OrderBookUpdate (Crystal and KURU2 use generic)
-    Change: generic OrderBookUpdate (Crystal and KURU2 use generic)
-    Cancel: Kuru or generic OrderBookUpdate (Crystal and KURU2 use generic)
+    Add: Kuru or generic OrderBookUpdate (Crystal, KURU2, and Databento MBO use generic)
+    Change: generic OrderBookUpdate (Crystal, KURU2, and Databento MBO use generic)
+    Cancel: Kuru or generic OrderBookUpdate (Crystal, KURU2, and Databento MBO use generic)
   TradeOrder
     Kuru
     Kuru2
@@ -162,11 +162,12 @@ book snapshots and statistics do not change.
 
 ### From orders and trades, on order-by-order venues
 
-On Kuru, KURU2, Perpl, and Crystal, a trade or a resting order proves
-no order crossing its price is still on the book, since the venue would have
-matched it. Every consumer's feed removes those orders as it applies the
-update (`Feed::remove_stale_orders`, called from `MarketDataEngine`), so
-signal sampling, simulation, and live trading remove the same orders:
+On Kuru, KURU2, Perpl, Crystal, and Databento MBO (`DB.XNASMBO.*`), a trade or
+a resting order proves no order crossing its price is still on the book, since
+the venue would have matched it. Every consumer's feed removes those orders as
+it applies the update (`Feed::remove_stale_orders`, called from
+`MarketDataEngine`), so signal sampling, simulation, and live trading remove
+the same orders:
 
 | Update at price P | Remove |
 | --- | --- |
@@ -205,10 +206,10 @@ feed KURU2.MONUSDC removed 1 stale bid (20 at 0.0215) crossed by a trade at 0.02
 
 ### From level deltas, on level venues
 
-A level venue (Binance, Bybit, OKX, Coinbase, Lighter, Kraken, Databento,
-Hyperliquid, HelloTrade, UNIV3, UNIV4) sends an absolute quantity per price and never a
-crossing book, so a delta that leaves a level resting proves the other side
-does not rest through it:
+A level venue (Binance, Bybit, OKX, Coinbase, Gate, Lighter, Kraken, Upbit,
+non-MBO Databento, Hyperliquid, HelloTrade, UNIV3, UNIV4) sends an absolute
+quantity per price and never a crossing book, so a delta that leaves a level
+resting proves the other side does not rest through it:
 
 | Delta leaving a level resting at price P | Remove |
 | --- | --- |

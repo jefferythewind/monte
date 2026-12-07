@@ -3,8 +3,8 @@
 - **A backfill writes the same segments a recorder would,** so replay,
   signal sampling, and simulation read it like live recording.
 - **Live-only venues cannot be backfilled** (Binance, Bybit, Coinbase, Gate,
-  HelloTrade, Hyperliquid, Kraken, Lighter, OKX). A stopped recorder there
-  leaves a gap only an independent recording can fill.
+  HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). A stopped recorder
+  there leaves a gap only an independent recording can fill.
 - **On-chain backfills run by block; Databento by timestamp.**
   `backfill.py` covers Databento, Kuru, and Perpl; KURU2, Crystal, UNIV3,
   and UNIV4 run their recorder with `END_BLOCK`.
@@ -93,8 +93,8 @@ command to inspect paths before `run`.
 - **Other on-chain venues**, such as KURU2, backfill by running their recorder
   with `END_BLOCK`.
 - **Live-only venues cannot be backfilled** (Binance, Bybit, Coinbase, Gate,
-  HelloTrade, Hyperliquid, Kraken, Lighter, OKX). Stopped recording leaves a
-  gap that only an independent recording can fill. See
+  HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). Stopped recording
+  leaves a gap that only an independent recording can fill. See
   [Live recording setup](../recorder-setup/README.md).
 
 ## Databento

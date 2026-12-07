@@ -13,6 +13,8 @@
   archived but never reach a consumer.
 - **Live-only.** Binance cannot be backfilled: a stopped recorder leaves a gap.
 
+Order entry: [Binance Order Entry](../order-entry/binance.md).
+
 ## Contents
 
 - [Instruments](#instruments)

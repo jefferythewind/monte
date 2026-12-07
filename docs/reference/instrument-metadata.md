@@ -23,9 +23,9 @@ current values, and how to check and change them.
   in neither is an error, so a new venue has to choose:
   - `BASE_UNIT_VENUES`: quantities are always base units, so the multiplier
     is 1 without an entry. Hyperliquid, Binance spot and USD-M perpetuals,
-    Bybit spot and linear perpetuals, Coinbase, Kraken, Lighter, HelloTrade,
-    Databento, Kuru, KURU2, Crystal, Perpl, UNIV3, and UNIV4; each resolver refuses the
-    markets that would size otherwise.
+    Bybit spot and linear perpetuals, Coinbase, Kraken, Lighter, Upbit,
+    HelloTrade, Databento, Kuru, KURU2, Crystal, Perpl, UNIV3, and UNIV4; each
+    resolver refuses the markets that would size otherwise.
   - `CONTRACT_SIZED_VENUES`: instruments that can size in contracts, each of
     which needs an entry. Gate USDT perpetuals and OKX swaps (both naming
     rules end a perpetual's symbol, and only a perpetual's, with `P`; spot

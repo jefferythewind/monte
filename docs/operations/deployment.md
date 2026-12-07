@@ -287,7 +287,8 @@ What you run — and where — depends on what changed:
 | Services config (new recorder, jobs, tuning) | Commit + `hosts.py --execute` *(control host)* | Helper restarts affected recorders; restart strategies manually |
 
 \*Recorders that pick up `instruments` file changes automatically without a
-restart: **Hyperliquid, Binance, Bybit, OKX, Coinbase, Kraken, and Lighter**.
+restart: **Hyperliquid, Binance, Bybit, Gate, OKX, Coinbase, Kraken, Upbit, and
+Lighter**.
 
 ### Pull and rebuild
 
@@ -429,7 +430,7 @@ To add or remove instruments on a host:
      --execute
    ```
 
-4. **Restart the recorder if needed** *(target host)*. The 7 venues marked
+4. **Restart the recorder if needed** *(target host)*. The 9 venues marked
    *Hot-reloads* below pick up changes automatically without a restart. For
    other venues, restart the unit:
 
@@ -466,7 +467,7 @@ Defined by `NATIVE_ID_RECORDERS` in
   [Recorder Setup](recorder-setup/README.md#venues)).
 - **How it reaches the recorder:** `services.py validate` checks entry shape,
   duplicates, and single-category matches (`BINANCE_CATEGORY`, `BYBIT_CATEGORY`,
-  `OKX_CATEGORY`); whether an ID exists on the venue is checked by the recorder
+  `GATE_CATEGORY`, `OKX_CATEGORY`); whether an ID exists on the venue is checked by the recorder
   at startup. `generate` writes each unit's list to
   `/etc/monte/recorded-instruments/<name>.json` and sets
   `MARKET_DATA_RECORDED_INSTRUMENTS` on that unit only (never in the shared env

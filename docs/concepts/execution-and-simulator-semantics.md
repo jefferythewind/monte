@@ -216,9 +216,10 @@ The other venues are refused:
   venue time disagrees with our clock.
 - **Lighter:** some trades' venue time is seconds before they arrive (p99
   3.4 s on `LIGHTER.BTCUSDCP`), not when they matched.
-- **On chain (Kuru, KURU2, Perpl, Crystal) and HelloTrade:** an on-chain
-  event's time is its block's whole second and its place in the block decides
-  its order, and HelloTrade's replay does not read its venue time.
+- **On chain (Kuru, KURU2, Perpl, Crystal, UNIV3, UNIV4) and HelloTrade:** an
+  on-chain event's time is its block's whole second and its place in the block
+  decides its order, and HelloTrade's replay does not read its venue time.
+- **Upbit and Databento:** market-data-only (no simulator queue model).
 
 Replay holds the whole run's packets for a simulator on venue time, as it
 does for a negative `fill_delta_vs_md_ms`. It loads them only through the
@@ -249,9 +250,9 @@ Cancels:
 - Arriving before a pending submit is visible: the submit is removed and
   `CancelAccepted` is emitted.
   The simulator takes such a cancel on any instrument. Strategy simulation
-  never sends one on a Kuru, KURU2 or Perpl instrument, because its runtime
-  options give each simulated instrument its live venue's cancel rule (see
-  [Order Management](order-management.md#one-cancel-in-flight)). Another
+  never sends one on a Kuru, KURU2, Perpl, or Coinbase instrument, because its
+  runtime options give each simulated instrument its live venue's cancel rule
+  (see [Order Management](order-management.md#one-cancel-in-flight)). Another
   harness gets the same rule only when it sets it.
 - Unknown order at request time: `CancelRejected` immediately.
 - Order gone before the cancel arrives: `CancelRejected` at cancel visibility
@@ -269,10 +270,10 @@ table (`monte_core::venue_capabilities`):
   new one rests at the back of its price level (`Accepted`). A crossing
   replacement can match immediately.
 - A post-only replacement that would cross is rejected. Where the venue does
-  both or neither (Crystal, Perpl, and venues without an order adapter) the
-  old order stays resting: `CancelRejected` with the batch rollback reason,
-  then `Rejected`. On KURU2 and Hyperliquid the old order is canceled anyway:
-  `CancelAccepted`, then `Rejected`.
+  both or neither (Crystal, Perpl, OKX, and venues without an order adapter)
+  the old order stays resting: `CancelRejected` with the batch rollback reason,
+  then `Rejected`. On KURU2, Hyperliquid, and Binance the old order is
+  canceled anyway: `CancelAccepted`, then `Rejected`.
 - If the old order is already gone (e.g. fully filled), only the new order is
   rejected, with `replaced order already left the book`.
 - On a venue that pipelines modifies (Hyperliquid), a modify can name the new

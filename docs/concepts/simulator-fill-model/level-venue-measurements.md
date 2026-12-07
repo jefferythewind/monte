@@ -158,5 +158,5 @@ Each venue's book messages and book lead are set in
 
 - **Check how its trades are ordered against its book messages** first, as
   above.
-- **Databento** sends only its best level, so an order of ours off the touch
-  would always be out of view.
+- **Databento** (`mbp-1`/`cmbp-1` send only the best level, and `mbp-10` /
+  `mbo` have no queue model wired in yet).

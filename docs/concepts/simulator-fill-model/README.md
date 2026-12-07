@@ -44,11 +44,11 @@ first for the simulation loop and latency. Level venues:
 | Venue kind | Venues | Queue position |
 | --- | --- | --- |
 | Order-by-order | Kuru, KURU2, Perpl, Crystal | Behind the named resting orders ([Queue Model](#queue-model)) |
-| Level | Binance, Bybit, Coinbase, HelloTrade, Hyperliquid, Kraken, Lighter, OKX | Estimated from the levels ([Level Venues](level-venues.md)) |
+| Level | Binance, Bybit, Coinbase, Gate, HelloTrade, Hyperliquid, Kraken, Lighter, OKX | Estimated from the levels ([Level Venues](level-venues.md)) |
 
 Strategy simulation rejects a simulator on any other instrument, including
-Databento, which sends only the top of the book, and UNIV3 and UNIV4 pools,
-which fill against their curve rather than behind a queue.
+Databento (no queue model wired in), Upbit (market-data-only), and UNIV3 and
+UNIV4 pools, which fill against their curve rather than behind a queue.
 
 ## Queue Model
 

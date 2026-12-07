@@ -13,8 +13,8 @@
   the only place those facts live. Readers check the header, then the sidecar,
   never a config. Do not add a sidecar by hand.
 - **Quantities scale by `instrument-metadata.json` alone,** never by the
-  definition. OKX swaps need an entry there; without one,
-  replay and live consumption fail and their recorders refuse to start.
+  definition. OKX swaps and Gate USDT perpetuals need an entry there; without
+  one, replay and live consumption fail and their recorders refuse to start.
 
 The reference implementation is Hyperliquid. Adding a venue:
 [adding a market data source](../../skills/adding-a-market-data-source/SKILL.md).
@@ -211,11 +211,12 @@ one of two lists in `instrument_metadata.rs`, and a venue in neither is an
 error:
 
 - `BASE_UNIT_VENUES`: quantities are always base units, so instruments need
-  no entry. Every venue but OKX; each resolver refuses its
+  no entry. Every venue except Gate and OKX; each resolver refuses its
   contract-sized kinds of market.
-- `CONTRACT_SIZED_VENUES`: OKX swaps, each of which needs an entry; a missing one is an error in replay and live consumption. Their
-  recorders refuse to start without it: OKX also when a swap's contract value
-  differs from its entry. `instrument_metadata_check` checks the entries
+- `CONTRACT_SIZED_VENUES`: Gate USDT perpetuals and OKX swaps, each of which
+  needs an entry; a missing one is an error in replay and live consumption.
+  Their recorders refuse to start without it (and when a contract's multiplier
+  differs from its entry). `instrument_metadata_check` checks the entries
   against the venues.
 
 See [instrument metadata](../reference/instrument-metadata.md).

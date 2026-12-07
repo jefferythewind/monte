@@ -119,7 +119,7 @@ connection:
 
 | Client name | Process |
 | --- | --- |
-| `monte-<venue>-market-data-writer` | Recorder (Binance, Bybit, OKX run one per category) |
+| `monte-<venue>-market-data-writer` | Recorder (Binance, Bybit, Gate, OKX run one per category) |
 | `monte-live-bot` | Live strategy (distinguished by subscriptions) |
 | `monte-shadow-bot` | Shadow-live strategy |
 | `monte-live-viewer`, `monte-live-viewer-strategy` | LiveViewer |
