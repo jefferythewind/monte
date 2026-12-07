@@ -32,6 +32,7 @@ including the bugs we caught and the ideas we dropped along the way.
 - [3. Measure Predictive Power and Iterate Across Instruments](#3-measure-predictive-power-and-iterate-across-instruments)
 - [4. Harden the Winning Formula in Rust](#4-harden-the-winning-formula-in-rust)
 - [5. Lock Down Behavior With Tests](#5-lock-down-behavior-with-tests)
+- [6. The Final Signal: What We Shipped and How to Aggregate It](#6-the-final-signal-what-we-shipped-and-how-to-aggregate-it)
 - [Checklist for Your Next Signal](#checklist-for-your-next-signal)
 
 ---
@@ -402,7 +403,58 @@ We dropped two other ideas that failed to beat simpler options: a rolling 10s
 EWMA depth denominator (tied instantaneous `max(prev_depth, new_depth)`) and
 tunable geometric rank decay `r^rank` (tied parameter-free `1 / (1 + rank)`).
 
-### 3.5 From Predictive Power to Trading PnL
+### 3.5 Aggregating the Impulse for Fits
+
+Because `PassiveOFIImpulse` resets to `0.0` at the end of every packet, you
+cannot feed it directly into a valuation fit — a model sampling on a clock or
+quoting on live updates needs a continuous summary of recent passive flow.
+
+To find the best way to aggregate the winning impulse (`levels=3`,
+`power=0.5`, `unit="normalized"`, 4-way `queue`/`reprice`), we benchmarked
+three choices on **BTC** (3 days, `2026-12-04..06`, 259k rows) and **MON** (2
+days, `2026-12-05..06`, 172k rows), using expanding chronological splits:
+
+1. **Packet-clocked `EMA` vs. time-clocked bucketed `EMA`:** updating an `EMA`
+   on every non-zero impulse packet (`EMA(input=impulse, clock=abs(impulse)>0)`)
+   versus bucketing packets with `Accumulator` on a fixed `TimeClock(dt_s)`
+   and decaying with `EMA`.
+2. **Bucket width `dt_s`:** `50ms` vs. `100ms` vs. `250ms` vs. `500ms`.
+3. **Horizon ladder:** single horizons (`100ms`–`5s`), 2-horizon pairs
+   (`100ms + 500ms`, `100ms + 1s`), and a 5-horizon ladder (`100ms..5s`).
+
+Here are the 1-second incremental OOS ΔR² results over `own_imb + lead_mids`:
+
+| Aggregation | `COINBASE.BTCUSD` | `BINANCE.BTCUSDT` | `BYBIT.BTCUSDTP` | `COINBASE.MONUSD` | `BINANCE.MONUSDTP` | `BYBIT.MONUSDTP` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Packet-clocked EMA (`10+30+100` pkts) | `+9.90%` | `+1.76%` | `+1.10%` | `+1.83%` | `-0.18%` | `-0.30%` |
+| Time EMA `dt=50ms`, `100ms` only | `+16.17%` | `+2.06%` | `+1.21%` | `+3.56%` | `+1.61%` | `+1.24%` |
+| Time EMA `dt=50ms`, `500ms` only | `+19.31%` | `+1.68%` | `+1.13%` | `+5.16%` | `+1.43%` | `+0.99%` |
+| Time EMA `dt=50ms`, `2s` only | `+16.38%` | `+0.87%` | `+0.50%` | `+3.36%` | `+1.00%` | `+0.59%` |
+| Time EMA `dt=50ms`, **`100ms + 500ms`** | `+20.69%` | **`+2.25%`** | **`+1.26%`** | **`+5.36%`** | `+1.92%` | `+1.36%` |
+| Time EMA `dt=50ms`, **`100ms + 1s`** | **`+21.82%`** | `+2.20%` | `+1.23%` | `+5.30%` | **`+1.98%`** | **`+1.38%`** |
+| Time EMA `dt=50ms`, full 5-horizon (`100ms..5s`) | `+20.21%` | `+2.29%` | `+1.20%` | `+4.52%` | `+1.50%` | `+1.32%` |
+| Bucket width: `dt=100ms`, `100ms + 500ms` | `+20.58%` | `+1.99%` | `+1.17%` | `+5.21%` | `+1.91%` | `+1.28%` |
+| Bucket width: `dt=250ms`, `500ms + 2s` | `+20.47%` | `+1.45%` | `+0.92%` | `+4.73%` | `+1.27%` | `+0.85%` |
+| Bucket width: `dt=500ms`, `500ms + 2s` | `+18.58%` | `+1.22%` | `+0.73%` | `+4.38%` | `+0.97%` | `+0.57%` |
+
+Three clear conclusions came out of that test:
+
+- **Time-clocked beats packet-clocked across the board.** When a venue goes
+  quiet for two seconds after a cancel burst, a packet-clocked EMA stays
+  frozen at its stale value until new packets arrive. A time-clocked EMA
+  decays toward zero during silence, which matches how fast book information
+  actually ages. On `BINANCE.MONUSDTP`, packet-clocked EMA went negative
+  (`-0.18%`) while time-clocked hit `+1.92%`.
+- **Keep `dt_s` small (`50ms`).** Because `EMA` only updates on
+  `TimeClock(dt_s)` ticks, a `250ms` or `500ms` bucket adds up to `250–500 ms`
+  of clock lag before a cancel burst enters the EMA. `dt_s = 0.05` (`50 ms`)
+  beat `dt_s = 0.10` (`100 ms`) on 6/6 targets for `100ms + 500ms`.
+- **Two horizons (`100ms + 500ms` or `100ms + 1s`) beat the 5-horizon ladder.**
+  Fast leaders peak at `100ms` and slower followers like Coinbase peak at
+  `500ms`. Pairing `100ms` with `500ms` (or `1s`) covers both, beats the full
+  5-horizon ladder on 5/6 targets, and uses 2.5× fewer features in the fit.
+
+### 3.6 From Predictive Power to Trading PnL
 
 Strong holdout R² shows the Signal improves fair-value prediction, and
 strategy simulation decides whether a bot can monetize it:
@@ -544,6 +596,78 @@ Finally, pin the behavior with unit tests and a real-data sampling fixture:
    cargo test --workspace
    PYTHONPATH=src python3 -m unittest discover -s tests
    ```
+
+---
+
+## 6. The Final Signal: What We Shipped and How to Aggregate It
+
+After all those iterations, here is the finished product we shipped in
+[`PassiveOFIImpulse`](../signals/passive-ofi-impulse.md):
+
+- **What it measures per packet:** diffs the top `levels = 3` book levels on
+  each side with parameter-free harmonic weights `1 / (1 + rank)`, strips out
+  same-packet aggressive trades (`passive_only = True`) across every venue
+  archetype, normalizes by `max(prev_depth_notional, new_depth_notional)` so
+  every packet transition stays bounded in `[-1, 1]`, and applies concave
+  compression `power = 0.5` (`sign(x) * sqrt(|x|)`) to dampen whale tails.
+- **How it splits passive flow:** exposes four orthogonal components —
+  `queue_add`, `queue_cancel`, `reprice_add`, and `reprice_cancel` — so a
+  valuation fit can weight pre-tick defensive cancels separately from passive
+  adds and post-tick reprices.
+- **Safety and resets:** stays invalid until the first valid book snapshot
+  (and across feed invalidations/reseeds), then emits the packet's passive
+  delta and resets to `0.0` in `on_after_packet`.
+
+### Recommended Aggregation for Valuation Fits
+
+To turn the packet-level impulse into fit-ready features for a leader
+instrument, bucket it on a `50ms` `TimeClock` and smooth it with a 2-horizon
+`EMA` pair (`100ms` + `500ms`, or `100ms` + `1s`). That gives 8 compact
+features per leader (`4 components × 2 horizons`):
+
+```python
+import math
+from monte.signals import Accumulator, Constant, EMA, PassiveOFIImpulse, TimeClock
+
+COMPONENTS = ("queue_add", "queue_cancel", "reprice_add", "reprice_cancel")
+
+def passive_ofi_features(
+    instrument: str,
+    horizons_s: tuple[float, ...] = (0.1, 0.5),
+    dt_s: float = 0.05,
+) -> dict[str, EMA]:
+    """Build fit-ready time-decayed PassiveOFI features for one leader instrument."""
+    clock = TimeClock(dt_s)
+    features: dict[str, EMA] = {}
+    for comp in COMPONENTS:
+        impulse = PassiveOFIImpulse(
+            instrument,
+            levels=3,
+            unit="normalized",
+            component=comp,
+            passive_only=True,
+            power=0.5,
+        )
+        bucket = Accumulator(
+            input_signal=impulse,
+            snap_signal=Constant(1.0),
+            reset_signal=clock,
+        )
+        for h_s in horizons_s:
+            alpha = 1.0 - math.exp(-dt_s / h_s)
+            length = max(2.0, round(2.0 / alpha - 1.0, 2))
+            label = f"{int(h_s * 1000)}ms" if h_s < 1.0 else f"{int(h_s)}s"
+            features[f"pofi_{comp}_{label}"] = EMA(
+                input=bucket,
+                clock=clock,
+                length=Constant(length),
+            )
+    return features
+```
+
+For the full list of parameters (including BBO mode `band_bps = 0` and band
+mode `band_bps > 0`), see the
+[`PassiveOFIImpulse` reference](../signals/passive-ofi-impulse.md).
 
 ---
 
