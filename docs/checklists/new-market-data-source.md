@@ -17,8 +17,8 @@
 - A recorder must exit with an error whenever a connection it records from
   ends, including on a websocket Close frame, so the service manager restarts
   it. Do not run several connections in one process where one can end while
-  another keeps the process alive: give each its own unit, as Binance, Bybit,
-  Gate, KuCoin, and OKX do per category.
+  another keeps the process alive: give each its own unit, as Binance, Bitget,
+  Bybit, Gate, KuCoin, and OKX do per category.
 - Order-by-order venues must also write a full book snapshot every minute,
   in their own snapshot stream (so also one segment per window), so replay can
   seed close to any start time.
@@ -27,10 +27,10 @@
   recording loop; it already provides finality, windows, snapshots,
   resume, the spool, and the live stream.
 - Avoid duplicating recorder, parser, or replay logic across venues. Reuse
-  existing shared helpers (`OnchainVenue`, `RotatingAvroWriter`,
-  `LiveBatcher`, `ReadyFrames`, `BackgroundAvroWriter`, etc.), and when a new
-  venue shares logic with existing ones, factor it into a shared helper rather
-  than copy-pasting.
+  existing shared helpers (`OnchainVenue`, `SequencedObuVenue`,
+  `RotatingAvroWriter`, `LiveBatcher`, `ReadyFrames`, `BackgroundAvroWriter`,
+  etc.), and when a new venue shares logic with existing ones, factor it into a
+  shared helper rather than copy-pasting.
 - Do not throw away exchange timestamps. Map venue timestamps onto the common
   archive fields in `docs/reference/market-data-spec/README.md` ("Clock field
   per venue"): `receivedTimestampNs` (recorder receive time, the replay
@@ -39,6 +39,11 @@
   when reported separately from execution time). Preserve any additional
   distinct venue timestamps rather than dropping them, and update the
   clock-field table in `docs/reference/market-data-spec/README.md`.
+- Wire the venue into `supports_venue_time` in
+  `crates/simulator/src/venue_time.rs`. Decide from live recordings whether
+  venue time adds information over receive time (book and trades stamped on one
+  clock whose delivery delay varies in bursts). If the venue returns `false`,
+  document the measured reason in `supports_venue_time`'s doc comment.
 - When a venue offers multiple feed or transport options (such as diff vs.
   snapshot depth streams, combined vs. per-symbol streams, or different
   endpoints/encodings), benchmark them to see which is faster and document the
