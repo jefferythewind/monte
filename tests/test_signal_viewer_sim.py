@@ -7,7 +7,9 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
+from monte._cargo import SIGNAL_SAMPLING_BINARY_ENV
 from monte.signal_sampling.signal_viewer_sim import (
     DEFAULT_CACHE_ROOT,
     build_simulation_viewer_request,
@@ -25,11 +27,12 @@ class SignalViewerSimTests(unittest.TestCase):
     SIM_RUN = REPO_ROOT / "tests/fixtures/simulations/kuru2_monusdc_20261204"
 
     def test_build_request_infers_simulation_viewer_inputs(self) -> None:
-        request = build_simulation_viewer_request(
-            "kuru2_monusdc_20261204",
-            repo_root=self.REPO_ROOT,
-            prefer_prebuilt_binary=False,
-        )
+        with mock.patch.dict("os.environ", {SIGNAL_SAMPLING_BINARY_ENV: ""}):
+            request = build_simulation_viewer_request(
+                "kuru2_monusdc_20261204",
+                repo_root=self.REPO_ROOT,
+                prefer_prebuilt_binary=False,
+            )
 
         self.assertEqual(request.run_dir, self.SIM_RUN)
         self.assertEqual(request.start, 1_796_396_400_000_000_000)
@@ -107,10 +110,11 @@ class SignalViewerSimTests(unittest.TestCase):
             release.write_text("#!/bin/sh\n", encoding="utf-8")
             debug.write_text("#!/bin/sh\n", encoding="utf-8")
 
-            request = build_simulation_viewer_request(
-                self.SIM_RUN,
-                repo_root=repo_root,
-            )
+            with mock.patch.dict("os.environ", {SIGNAL_SAMPLING_BINARY_ENV: ""}):
+                request = build_simulation_viewer_request(
+                    self.SIM_RUN,
+                    repo_root=repo_root,
+                )
 
         self.assertEqual(request.binary_path, release)
 

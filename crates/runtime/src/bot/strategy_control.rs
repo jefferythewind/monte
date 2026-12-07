@@ -31,9 +31,15 @@ const CONTROL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 /// The longest the control listener waits between attempts while its
 /// subscription is denied.
 const CONTROL_DENIED_MAX_DELAY: Duration = Duration::from_secs(30);
+#[cfg(not(test))]
 const TELEMETRY_RECONNECT_DELAY: Duration = Duration::from_millis(500);
+#[cfg(test)]
+const TELEMETRY_RECONNECT_DELAY: Duration = Duration::from_millis(20);
 /// How often the telemetry publisher answers the server's pings.
+#[cfg(not(test))]
 const TELEMETRY_ANSWER_SERVER_INTERVAL: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const TELEMETRY_ANSWER_SERVER_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(crate) struct StrategyComms {
     pub(crate) telemetry: StrategyTelemetryHandle,
@@ -592,7 +598,7 @@ mod tests {
                     "strategy.test.control".to_owned(),
                     command_tx,
                     Duration::from_millis(10),
-                    Duration::from_secs(2),
+                    Duration::from_millis(300),
                     move || stop.load(std::sync::atomic::Ordering::Relaxed),
                 )
             })
@@ -617,9 +623,9 @@ mod tests {
             assert!(subscribed);
             (reader, writer)
         };
-        // Denied eight times, backing off to the 2 s cap: each time the
+        // Denied six times, backing off to the 300 ms cap: each time the
         // listener comes back and subscribes.
-        for _ in 0..8 {
+        for _ in 0..6 {
             let (_reader, mut writer) = accept();
             writer
                 .write_all(
@@ -628,13 +634,13 @@ mod tests {
                 .unwrap();
         }
         // Allowed, then an ordinary disconnect before any request: the
-        // listener reconnects at its base delay, not the backed-off 2 s.
+        // listener reconnects at its base delay, not the backed-off 300 ms.
         let (reader, writer) = accept();
         drop((reader, writer));
         let started = std::time::Instant::now();
         let (reader, mut writer) = accept();
         assert!(
-            started.elapsed() < Duration::from_millis(500),
+            started.elapsed() < Duration::from_millis(150),
             "reconnected after {:?}",
             started.elapsed()
         );

@@ -649,7 +649,7 @@ async fn handle_trade_ws(stream: tokio::net::TcpStream, state: Arc<Mutex<FakeByb
 fn fast_limits() -> RecoveryLimits {
     RecoveryLimits {
         reconnect: Duration::from_secs(5),
-        settle: Duration::from_secs(5),
+        settle: Duration::from_millis(300),
         poll: Duration::from_millis(50),
     }
 }

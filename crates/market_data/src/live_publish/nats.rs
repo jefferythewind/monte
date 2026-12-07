@@ -20,7 +20,10 @@ use std::{
 
 /// How often the publisher answers the server's pings, busy or idle. The
 /// server pings at most every two minutes and gives up after two unanswered.
+#[cfg(not(test))]
 const ANSWER_SERVER_INTERVAL: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const ANSWER_SERVER_INTERVAL: Duration = Duration::from_millis(50);
 /// How often the connection thread retries a backlog the socket would not
 /// take.
 const BACKLOG_RETRY_INTERVAL: Duration = Duration::from_millis(1);

@@ -5,6 +5,7 @@ Changing either function changes every ID and cache key built on it.
 
 from __future__ import annotations
 
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path
@@ -19,10 +20,17 @@ def canonical_json_digest(value: Any, length: int | None = None) -> str:
     return digest if length is None else digest[:length]
 
 
-def file_sha256(path: str | Path) -> str:
-    """Hex SHA-256 of a file's bytes, read in 1 MiB chunks."""
+@lru_cache(maxsize=64)
+def _cached_file_sha256(resolved: Path, mtime_ns: int, size: int) -> str:
     digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
+    with resolved.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def file_sha256(path: str | Path) -> str:
+    """Hex SHA-256 of a file's bytes, read in 1 MiB chunks."""
+    resolved = Path(path).resolve()
+    stat = resolved.stat()
+    return _cached_file_sha256(resolved, stat.st_mtime_ns, stat.st_size)

@@ -195,7 +195,7 @@ impl FakeKraken {
         let creds = KrakenCredentials::new(TEST_API_KEY, TEST_API_SECRET).unwrap();
         let limits = RecoveryLimits {
             reconnect: Duration::from_secs(5),
-            settle: Duration::from_secs(2),
+            settle: Duration::from_millis(300),
             poll: Duration::from_millis(50),
         };
         spawn_live_venue_with(self.config(), creds, limits).map(|(v, _)| v)

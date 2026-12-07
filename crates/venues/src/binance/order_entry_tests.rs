@@ -719,7 +719,15 @@ fn process_ws_api_request(req: &Value, state: &Arc<Mutex<FakeState>>) -> Value {
 }
 
 fn wait_for_events(venue: &mut WorkerVenue, count: usize) -> Vec<OrderEvent> {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    wait_for_events_within(venue, count, Duration::from_secs(5))
+}
+
+fn wait_for_events_within(
+    venue: &mut WorkerVenue,
+    count: usize,
+    limit: Duration,
+) -> Vec<OrderEvent> {
+    let deadline = Instant::now() + limit;
     let mut events = Vec::new();
     while events.len() < count && Instant::now() < deadline {
         events.extend(venue.poll());
@@ -1506,7 +1514,7 @@ fn perp_modify_that_would_cross_comes_back_cancelled() {
             "T": 1700000000600u64
         }
     }));
-    let late = wait_for_events(&mut venue, 1);
+    let late = wait_for_events_within(&mut venue, 1, Duration::from_millis(150));
     assert!(late.is_empty(), "{late:?}");
     venue.check_health().unwrap();
 }
