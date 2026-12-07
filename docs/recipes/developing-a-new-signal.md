@@ -5,7 +5,7 @@ checklist for adding a Rust Signal. This walkthrough covers the harder part:
 **how to actually research, design, iterate on, and validate a new Signal** so
 it earns a place in a fitted valuation model.
 
-We use [`PassiveOFIImpulse`](../reference/signal-types.md#passiveofiimpulse)
+We use [`PassiveOFIImpulse`](../signals/passive-ofi-impulse.md)
 (passive, non-trade order flow imbalance) as a complete end-to-end case study —
 including the dead ends and subtle bugs that only showed up once we tested on
 real multi-venue recordings.
@@ -378,6 +378,6 @@ changes cannot silently break it:
 - [ ] Evaluate **forward out-of-sample** R² on **real recordings** (not
       synthetic fixtures), inspect signs/t-stats/outliers, and iterate on
       normalization or component splits.
-- [ ] Document parameters in [Signal Types](../reference/signal-types.md),
+- [ ] Document parameters under [Signal Library](../signals/README.md),
       add Rust unit tests and a ≥200-row signal sampling fixture test, and run
       both full test suites.
