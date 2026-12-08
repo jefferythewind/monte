@@ -88,10 +88,10 @@ impl HelloTradeOrders {
                 )));
             }
             // A post-only order only ever rests, so it made every fill.
-            let (liquidity, rate) = if order.post_only {
-                (FillLiquidity::Passive, self.fees.maker)
+            let liquidity = if order.post_only {
+                FillLiquidity::Passive
             } else {
-                (FillLiquidity::Unknown, self.fees.taker)
+                FillLiquidity::Unknown
             };
             order.filled = venue_filled;
             order.filled_notional = total * average;
@@ -104,7 +104,7 @@ impl HelloTradeOrders {
                 side: order.side,
                 price,
                 quantity,
-                fee_quote: price * quantity * rate,
+                fee_quote: self.fees.fee_quote(liquidity, price * quantity),
                 transaction_hash: None,
                 left_book: false,
             });

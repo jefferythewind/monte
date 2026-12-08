@@ -673,6 +673,60 @@ fn settling_reports_the_missed_fills_at_their_average_price() {
 }
 
 #[test]
+fn settling_charges_fees_in_basis_points() {
+    let fees = FeeBps {
+        maker: -0.5,
+        taker: 2.0,
+    };
+    let mut orders = HelloTradeOrders::new(instrument(), btc_units(), signer(), fees, NOW);
+
+    // Non-post-only order settled with missed fill pays taker bps (not raw taker rate).
+    let mut crossing = submit("o1", Side::Buy, 65000.0, 0.01);
+    crossing.post_only = false;
+    let taker_id = orders.submit(&crossing, NOW).unwrap().trader_order_id;
+    let record = history(taker_id, "Executed", "0.01", "65000", "0");
+    let settled = orders.settle(taker_id, &record, NOW).unwrap().unwrap();
+    // Notional = 650.0 USDC, 2.0 bps = 0.13 USDC.
+    assert!(
+        matches!(
+            settled.as_slice(),
+            [
+                OrderEvent::Accepted { .. },
+                OrderEvent::Filled {
+                    liquidity: FillLiquidity::Unknown,
+                    fee_quote,
+                    ..
+                },
+            ] if (*fee_quote - 0.13).abs() < 1e-12
+        ),
+        "{settled:?}"
+    );
+
+    // Post-only order settled with missed fill receives maker bps (rebate here).
+    let passive_id = orders
+        .submit(&submit("o2", Side::Buy, 65000.0, 0.01), NOW)
+        .unwrap()
+        .trader_order_id;
+    let record = history(passive_id, "Executed", "0.01", "65000", "0");
+    let settled = orders.settle(passive_id, &record, NOW).unwrap().unwrap();
+    // Notional = 650.0 USDC, -0.5 bps = -0.0325 USDC.
+    assert!(
+        matches!(
+            settled.as_slice(),
+            [
+                OrderEvent::Accepted { .. },
+                OrderEvent::Filled {
+                    liquidity: FillLiquidity::Passive,
+                    fee_quote,
+                    ..
+                },
+            ] if (*fee_quote - (-0.0325)).abs() < 1e-12
+        ),
+        "{settled:?}"
+    );
+}
+
+#[test]
 fn settling_ends_an_order_as_the_strategy_asked_or_by_its_last_fill() {
     let mut orders = orders();
     let cancelled = placed(&mut orders, "o1");
