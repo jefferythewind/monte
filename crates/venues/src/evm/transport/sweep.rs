@@ -20,6 +20,7 @@ use crate::evm::nonce::is_nonce_error;
 use crate::evm::signer::Eip1559Transaction;
 use crate::evm::sync_send::SYNC_SEND_TIMEOUT_CODE;
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Gas limit for a 0-value self-transfer used to invalidate an unconfirmed
@@ -93,10 +94,29 @@ impl RpcTransport {
     /// replace every transaction in `self.pending` that does not yet have an
     /// executed receipt.
     pub(crate) fn settle_sends_for_sweep(&mut self) -> Result<()> {
+        let in_flight_before: HashSet<String> = self
+            .pending
+            .iter()
+            .filter(|(_, pending)| matches!(pending.state, SendState::InFlight))
+            .map(|(hash, _)| hash.clone())
+            .collect();
         self.sender.await_quiesced();
         // Drain every finished send into `self.pending` without short-circuiting
         // on an earlier transport fault.
         let _ = self.collect_sent();
+
+        let mut any_original_mined = false;
+        for (hash, pending) in &self.pending {
+            if matches!(pending.state, SendState::Executed(_)) {
+                if let Some(next) = pending.nonce.checked_add(1) {
+                    self.sweep_next_nonce =
+                        Some(self.sweep_next_nonce.map_or(next, |cur| cur.max(next)));
+                }
+                if in_flight_before.contains(hash) {
+                    any_original_mined = true;
+                }
+            }
+        }
 
         let mut unresolved: Vec<Unresolved> = self
             .pending
@@ -110,6 +130,9 @@ impl RpcTransport {
             })
             .collect();
         if unresolved.is_empty() {
+            if any_original_mined {
+                std::thread::sleep(SETTLE_AFTER_MINED);
+            }
             return Ok(());
         }
         unresolved.sort_by_key(|tx| tx.nonce);
@@ -121,7 +144,6 @@ impl RpcTransport {
 
         let mut still_unresolved = Vec::new();
         let mut blocked_reason: Option<String> = None;
-        let mut any_original_mined = false;
         for tx in &unresolved {
             if let Some(reason) = &blocked_reason {
                 still_unresolved.push(format!(
@@ -282,7 +304,9 @@ impl RpcTransport {
 }
 
 /// Bump a fee by 20% (at least 1 wei) so mempools accept the replacement
-/// transaction at the same nonce.
+/// transaction at the same nonce. Intentionally allowed to exceed a fixed
+/// `FeeCaps` ceiling by 20% because mempools reject same-price replacements
+/// and a `21,000`-gas self-transfer is ~17x cheaper than an order transaction.
 fn bump_fee(fee: u128) -> u128 {
     fee.saturating_add((fee / 5).max(1))
 }
@@ -386,6 +410,50 @@ mod tests {
         assert_eq!(client.gas_spent.wei(), REPLACEMENT_NOOP_GAS as u128 * 0x78);
         let calls = server.join().unwrap();
         assert_eq!(calls.len(), 3);
+        let expected_signer = EvmLocalSigner::from_private_key_hex(&format!("{:064x}", 1)).unwrap();
+        let expected_raw = expected_signer
+            .sign_eip1559(&Eip1559Transaction {
+                chain_id: MONAD_CHAIN_ID,
+                nonce: 5,
+                max_priority_fee_per_gas: 12,
+                max_fee_per_gas: 120,
+                gas_limit: REPLACEMENT_NOOP_GAS,
+                to: parse_contract_address(&expected_signer.address_hex()).unwrap(),
+                value: 0,
+                data: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(calls[2][0].as_str().unwrap(), hex_data(&expected_raw));
+    }
+
+    /// Pending entries that already have an executed receipt advance
+    /// `sweep_next_nonce` so subsequent sweep cancels cannot regress behind
+    /// them on a lagging node.
+    #[test]
+    fn sweep_advances_sweep_next_nonce_past_executed_pending_txs() {
+        let (url, server) = mock_rpc(vec![]);
+        let mut client = transport(url);
+        client.pending.insert(
+            "0xexec".into(),
+            Pending {
+                submitted: Instant::now(),
+                after_block: 10,
+                nonce: 8,
+                max_fee_per_gas: 100,
+                max_priority_fee_per_gas: 10,
+                gas_limit: 350_000,
+                state: SendState::Executed(json!({"status": "0x1"})),
+            },
+        );
+
+        let cancels = client
+            .sweep_after_fatal(|t| {
+                assert_eq!(t.sweep_next_nonce, Some(9));
+                Ok(0)
+            })
+            .unwrap();
+        assert_eq!(cancels, 0);
+        assert!(server.join().unwrap().is_empty());
     }
 
     /// If the unconfirmed send already mined before the sweep, no replacement
