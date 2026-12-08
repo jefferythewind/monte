@@ -14,6 +14,7 @@ import {
 import * as f from "./format.ts";
 import type { Alert, Book, ControlPayload, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
 import { MarketHistory } from "./marketHistory.ts";
+import { animateCards, animateLayout } from "../ds/motion.ts";
 
 export type Topic =
   | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
@@ -46,7 +47,6 @@ export interface Prefs {
    * that are not listed go after those that are, in their own order.
    */
   layouts: Record<string, string[]>;
-  sidebarCollapsed: boolean;
   /** The strategy side panel folded to a strip of icons. */
   railCollapsed: boolean;
   /** Width of the open side panel, in CSS pixels. */
@@ -64,6 +64,8 @@ export interface Prefs {
   notify: boolean;
   /** Shortcuts of a single character ("j", "g o"); off for speech input and the like. */
   characterKeys: boolean;
+  /** Overview: the selected strategy's traded books open under the table. */
+  overviewBooks: boolean;
 }
 
 export type MarketView = "ladders" | "price" | "both";
@@ -89,7 +91,6 @@ const DEFAULT_PREFS: Prefs = {
   levels: 12,
   bookLevels: 8,
   layouts: {},
-  sidebarCollapsed: false,
   railCollapsed: false,
   railWidth: RAIL_WIDTH.initial,
   strategyView: "online",
@@ -99,6 +100,7 @@ const DEFAULT_PREFS: Prefs = {
   expanded: [],
   notify: false,
   characterKeys: true,
+  overviewBooks: true,
 };
 
 function loadPrefs(): Prefs {
@@ -141,6 +143,7 @@ function validPrefs(prefs: Prefs): Prefs {
   }
   out.notify = out.notify === true;
   out.characterKeys = out.characterKeys !== false;
+  out.overviewBooks = out.overviewBooks !== false;
   const width = Number(out.railWidth);
   out.railWidth = Number.isFinite(width) ? Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, width)) : RAIL_WIDTH.initial;
   return out;
@@ -349,7 +352,11 @@ export function dataNow(): number {
   return Math.min(now(), last - state.serverOffsetMs);
 }
 
+/** Preferences that rearrange cards: the cards travel to their new places. */
+const LAYOUT_PREFS = new Set<keyof Prefs>(["workspace", "levels", "bookLevels", "layouts", "marketView", "expanded"]);
+
 export function setPref<K extends keyof Prefs>(key: K, value: Prefs[K]) {
+  if (LAYOUT_PREFS.has(key) && value !== state.prefs[key]) animateCards({ exits: key === "workspace" });
   state.prefs = { ...state.prefs, [key]: value };
   // Folding the panel yourself is a choice to keep; the narrow-window fold is not.
   if (key === "railCollapsed") savedRailCollapsed = null;
@@ -809,6 +816,8 @@ function saveAcks() {
 
 /** Marks an alert as seen, or takes that back. */
 export function setAcked(alert: Alert, acked: boolean) {
+  // The row leaves the open list: the rest close up over it.
+  if (typeof document !== "undefined") animateLayout(document.querySelectorAll(".alert-list"), { exits: true });
   const id = ackId(alert);
   if (acked) state.acks.add(id);
   else state.acks.delete(id);

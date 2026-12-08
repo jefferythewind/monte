@@ -123,8 +123,6 @@
   --z-tooltip: 1000;
 
   /* Layout */
-  --sidebar-width: 236px;
-  --sidebar-width-collapsed: 68px;
   --topbar-height: 64px;
   --frame-inset: var(--space-2);
   --page-gutter: var(--space-8);

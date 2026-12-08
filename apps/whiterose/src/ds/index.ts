@@ -24,7 +24,7 @@ export { HoldButton } from "./HoldButton.tsx";
 export { ScrollRow } from "./ScrollRow.tsx";
 export { Grip } from "./Grip.tsx";
 export { TooltipLayer } from "./Tooltip.tsx";
-export { useIndicator, reducedMotion } from "./motion.ts";
 export { useReorder } from "./useReorder.ts";
 export { useArrivals, FeedList } from "./arrivals.tsx";
 export { PageHeader, SectionLabel, Stack } from "./Page.tsx";
+export { animateLayout, animateCards, useAutoHeight, useIndicator, reducedMotion } from "./motion.ts";

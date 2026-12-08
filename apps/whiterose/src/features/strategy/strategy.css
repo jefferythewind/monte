@@ -78,20 +78,16 @@ a.log__hash { text-decoration: none; }
 .market-chart { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-5) var(--space-4); }
 
 /* ---- Performance cards: the first in the big slot; the others take what is left ---- */
-.performance__cards { display: grid; gap: var(--space-4); }
-.performance__cards--mosaic { grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); }
+.performance__cards { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); }
 /* PnL (or whichever card is first) as tall as the two beside it. */
-.performance__cards--mosaic > .ds-slot:first-child { grid-row: span 2; }
-.performance__cards--split { grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); }
-.performance__cards--split > .ds-slot:first-child { grid-column: 1 / -1; }
-.performance__cards--stacked { grid-template-columns: minmax(0, 1fr); }
+.performance__cards > .ds-slot:first-child { grid-row: span 2; }
 .performance__main { display: flex; flex-direction: column; }
 .chart-pad--fill { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .fill-height { position: relative; flex: 1; min-height: 0; }
 .fill-height__inner { position: absolute; inset: 0; }
 @container main (max-width: 900px) {
-  .performance__cards--mosaic, .performance__cards--split { grid-template-columns: minmax(0, 1fr); }
-  .performance__cards--mosaic > .ds-slot:first-child { grid-row: auto; }
+  .performance__cards { grid-template-columns: minmax(0, 1fr); }
+  .performance__cards > .ds-slot:first-child { grid-row: auto; }
 }
 
 /* ---- PnL: the curve, its drawdown beneath on the same clock ---- */

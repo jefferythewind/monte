@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useArrivals,
-  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx,
+  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx, useAutoHeight,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
@@ -15,7 +15,8 @@ import {
 import { parseMarket, quoteOf, sumByCurrency, venueName } from "../../lib/market.ts";
 import type { Alert, Severity, Strategy } from "../../lib/types.ts";
 import { backendLabel, controlsEnabled } from "../../lib/api.ts";
-import { navigate } from "../../app/router.ts";
+import { navigate, routeHref } from "../../app/router.ts";
+import { LadderCard } from "../books/Ladder.tsx";
 import { COLUMNS, VIEWS, VIEW_KEYS, VIEW_LABEL, firstDirection, inView, onChosenMarkets, sortedStrategies } from "../strategies/model.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { ModeState, SEVERITY_LABEL, SeverityDot, StrategyTitle, TelemetryLabel } from "../strategies/bits.tsx";
@@ -189,6 +190,8 @@ function AlertsCard() {
   useTopics("alerts");
   const fresh = useArrivals(state.alerts.map(a => a.key));
   const [showAcked, setShowAcked] = useState(false);
+  // The card eases to its new height, so the table below glides when alerts come and go.
+  const listBox = useAutoHeight();
   const alerts = state.alerts;
   const open = alerts.filter(a => !a.acked);
   const acked = alerts.length - open.length;
@@ -197,7 +200,6 @@ function AlertsCard() {
   // No data is not the same as nothing wrong: say which it is.
   const noData = state.connection.lastEventMs == null;
   const frozen = dataFrozen();
-  // Always on screen, at least three rows tall: a few alerts never move the table below.
   const critical = open.filter(a => a.severity === "critical").length;
   const summary: ReactNode[] = [];
   if (open.length) summary.push(`${open.length} alert${open.length === 1 ? "" : "s"}${critical ? `, ${critical} critical` : ""}`);
@@ -209,6 +211,7 @@ function AlertsCard() {
         title="Alerts"
         subtitle={summary.length ? summary.join(" · ") : noData ? "Waiting for the backend" : frozen ? "None when the data froze" : "All clear"}
       />
+      <div ref={listBox}>
       <ul className="alert-list">
         {open.length === 0 ? (
           noData ? (
@@ -230,6 +233,7 @@ function AlertsCard() {
           </li>
         ) : null}
       </ul>
+      </div>
     </Card>
   );
 }
@@ -327,6 +331,8 @@ function StrategyFilter({ shown, counts, total }: { shown: StrategyView; counts:
 
 function StrategiesCard() {
   const { prefs } = state;
+  // A filter or another list changes the row count: the table eases to it.
+  const tableBox = useAutoHeight();
   const filter = ui.healthFilter;
   const view = VIEWS[prefs.tableView] ?? VIEWS.overview;
   const shown = prefs.strategyView;
@@ -386,6 +392,7 @@ function StrategiesCard() {
           </>
         }
       />
+      <div ref={tableBox}>
       <DataTable
         label="Strategies"
         columns={columns}
@@ -407,6 +414,69 @@ function StrategiesCard() {
               </EmptyState>
         }
       />
+      </div>
+    </Card>
+  );
+}
+
+/** Levels per side in the overview's books: enough to read the touch and our quotes. */
+const OVERVIEW_LEVELS = 6;
+
+/**
+ * The selected strategy's traded books under the table, so the fleet and one
+ * strategy's market are on one screen. Folds away to its header.
+ */
+function SelectedBooks() {
+  useTopics("prefs", "strategies", "books", "tick");
+  const box = useAutoHeight();
+  const open = state.prefs.overviewBooks;
+  const id = state.prefs.selected;
+  const strategy = id ? state.strategies.get(id) : undefined;
+  const instruments = strategy ? tradedInstruments(strategy) : [];
+  const choices = sortedStrategies(null);
+  const picker = choices.length ? (
+    <Select<string>
+      label="Strategy"
+      value={strategy?.strategy_id ?? ""}
+      onChange={value => setPref("selected", value)}
+      options={choices.map(s => ({ value: s.strategy_id, label: f.strategyName(s.strategy_id) }))}
+    />
+  ) : null;
+  const toggle = (
+    <IconButton
+      icon={open ? "chevronUp" : "chevronDown"}
+      label={open ? "Hide books" : "Show books"}
+      shortcut="b"
+      aria-expanded={open}
+      aria-controls="overview-books-body"
+      onClick={() => setPref("overviewBooks", !open)}
+    />
+  );
+  return (
+    <Card flush className="overview-books" aria-labelledby="overview-books-title">
+      <CardHeader
+        id="overview-books-title"
+        title="Books"
+        subtitle={strategy ? <a href={routeHref({ page: "strategy", id: strategy.strategy_id })}>Open strategy</a> : "No strategy selected"}
+        actions={<>{open ? picker : null}{toggle}</>}
+      />
+      <div ref={box} id="overview-books-body">
+        {open ? (
+          <div key={id ?? "none"} className="motion-enter overview-books__body">
+            {!strategy ? (
+              <EmptyState icon="book" title="Pick a strategy">Choose one above, or move through the table with j and k: its traded books open here.</EmptyState>
+            ) : instruments.length ? (
+              <div className="ladder-grid overview-books__grid">
+                {instruments.map(instrument => (
+                  <LadderCard key={instrument} instrument={instrument} strategyId={strategy.strategy_id} levels={OVERVIEW_LEVELS} role="traded" />
+                ))}
+              </div>
+            ) : (
+              <EmptyState icon="book" title="This strategy reports no traded instrument" />
+            )}
+          </div>
+        ) : <div />}
+      </div>
     </Card>
   );
 }
@@ -432,6 +502,7 @@ export function OverviewPage() {
         <FleetStats />
         <AlertsCard />
         <StrategiesCard />
+        <SelectedBooks />
       </div>
     </div>
   );

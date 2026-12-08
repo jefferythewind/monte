@@ -17,9 +17,9 @@ import {
   fairValuesFor, now, ownKey, ownOrdersAt, setCardStrategy, setPref, setZoom, state, strategiesOn, ui, type OwnLevel,
 } from "../../lib/store.ts";
 import type { Book, Level } from "../../lib/types.ts";
-import { design } from "../../app/design.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { MarketCanvas } from "./MarketCanvas.tsx";
+import { BookOrders } from "./BookOrders.tsx";
 import { GRID_HEADER_PX, PriceLadder, useGrid } from "./PriceLadder.tsx";
 import { OwnStacks, midText, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
 import { priceToY } from "../../lib/priceGrid.ts";
@@ -74,14 +74,9 @@ function Spread({ book, decimals }: { book: Book; decimals: number }) {
   );
 }
 
-/** Depth share of each visible level, by size or accumulated from the touch. */
-function depths(levels: Level[], scale: number, cumulative: boolean): number[] {
-  let running = 0;
-  return levels.map(level => {
-    const quantity = Number(level.quantity) || 0;
-    running += quantity;
-    return Math.min(1, (cumulative ? running : quantity) / scale);
-  });
+/** Depth share of each visible level, by its own size. */
+function depths(levels: Level[], scale: number): number[] {
+  return levels.map(level => Math.min(1, (Number(level.quantity) || 0) / scale));
 }
 
 /**
@@ -103,16 +98,14 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
   const bids = (book?.bids ?? []).slice(0, levels);
   const all = asks.concat(bids);
   const decimals = bookDecimals(book, state.market.get(instrument)?.tick);
-  const cumulative = design.depth === "cumulative";
-  const sum = (side: Level[]) => side.reduce((total, level) => total + (Number(level.quantity) || 0), 0);
-  const scale = Math.max(1e-12, cumulative ? Math.max(sum(asks), sum(bids)) : Math.max(...all.map(level => Number(level.quantity) || 0), 0));
+  const scale = Math.max(1e-12, ...all.map(level => Number(level.quantity) || 0));
 
   const rows = (side: Side, list: Level[]): RowData[] => {
-    const shares = depths(list, scale, cumulative);
+    const shares = depths(list, scale);
     const out: RowData[] = list.map((level, i) => {
       const before = previous.current.get(`${side}|${level.price}`);
       const current = String(level.quantity);
-      const flash = design.motion && before != null && before !== current ? (Number(current) > Number(before) ? "up" : "down") : null;
+      const flash = before != null && before !== current ? (Number(current) > Number(before) ? "up" : "down") : null;
       return { level, depth: shares[i], flash };
     });
     while (out.length < levels) out.push({ level: null, depth: 0, flash: null });
@@ -135,7 +128,7 @@ export function Ladder({ instrument, levels, strategyId }: { instrument: string;
   const props = { own, trades, decimals };
   return (
     <div
-      className={cx("ladder", book?.valid === false && "ladder--invalid", design.motion && "ladder--motion", design.density === "compact" && "ladder--compact")}
+      className={cx("ladder", "ladder--motion", book?.valid === false && "ladder--invalid")}
       role="group"
       aria-label={`${instrument} book`}
       aria-busy={!book}
@@ -181,11 +174,17 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
   const strategy = strategyId ? state.strategies.get(strategyId) : undefined;
   const position = strategy?.positions?.find(p => p.instrument === instrument);
   const held = position ? Number(position.position) : null;
+  const traded = held != null;
   const tip = "Open orders: count and remaining quantity, including those sent and not yet acknowledged and pending cancels";
   return (
     <ScrollRow className="ladder-card__ours" data-selectable>
-      <Tag dot={bidCount ? "bid" : "muted"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
-      <Tag dot={askCount ? "ask" : "muted"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
+      {/* A reference book has none of ours: "0 bid · 0" there is noise. */}
+      {bidCount || askCount || traded ? (
+        <>
+          <Tag dot={bidCount ? "bid" : "muted"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
+          <Tag dot={askCount ? "ask" : "muted"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
+        </>
+      ) : null}
       {held != null && Number.isFinite(held) ? (
         <Tag title={`${f.strategyName(strategyId!)} position on this instrument: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
       ) : null}
@@ -261,7 +260,7 @@ function ZoomControls({ instrument, step, manual, guessed, onRecenter }: {
 const GRID_MAX_PX = 720;
 const gridHeight = (levels: number) => Math.min(GRID_MAX_PX, (2 * levels + 1) * 24);
 
-function GridBody({ instrument, levels, strategyId }: { instrument: string; levels: number; strategyId?: string }) {
+function GridBody({ instrument, levels, strategyId, traded }: { instrument: string; levels: number; strategyId?: string; traded?: boolean }) {
   const book = state.books.get(instrument);
   const height = gridHeight(levels);
   const { grid, step, manual, guessed, recenter } = useGrid(instrument, book, height);
@@ -292,6 +291,8 @@ function GridBody({ instrument, levels, strategyId }: { instrument: string; leve
           </div>
         )}
       </div>
+      {/* The book a strategy trades, opened wide: its orders and where each stands. */}
+      {traded && strategyId ? <BookOrders instrument={instrument} strategyId={strategyId} decimals={decimals} /> : null}
     </>
   );
 }
@@ -375,7 +376,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
           Feed {problems.join(", ")} · these prices may not be the venue's now
         </div>
       ) : unseeded ? <div className="ladder-card__note" role="note">Not seeded · waiting for a snapshot: only what arrived since the viewer connected</div> : null}
-      {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />}
+      {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} traded={role === "traded"} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />}
     </section>
   );
 }

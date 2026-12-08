@@ -19,14 +19,11 @@
   cursor: inherit;
   transition: color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out);
 }
-/* Shown only where it can be used: on hover, or when the grip or its header
-   has keyboard focus. Its width stays, so nothing shifts when it appears. */
+/* Always on screen, so it is plain which cards move; brighter where it can be used now. */
 @media (hover: hover) and (pointer: fine) {
-  .ds-grip { opacity: 0; transition: opacity var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out); }
-  .ds-movable:hover > .ds-grip, .ds-movable:hover > * > .ds-grip,
-  .ds-movable:focus-within > .ds-grip, .ds-movable:focus-within > * > .ds-grip,
-  .ds-grip:focus-visible, .ds-grip[aria-pressed="true"], :root[data-reordering] .ds-grip { opacity: 1; color: var(--color-text-muted); }
+  .ds-movable:hover > .ds-grip, .ds-movable:hover > * > .ds-grip { color: var(--color-text-muted); }
 }
+.ds-grip:focus-visible, :root[data-reordering] .ds-grip { color: var(--color-text-muted); }
 .ds-grip[aria-pressed="true"] { color: var(--color-accent); background: var(--color-accent-soft); }
 
 /* A slot holding a movable card: cards making room slide, the dragged one

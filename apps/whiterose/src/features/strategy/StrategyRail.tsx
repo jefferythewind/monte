@@ -8,12 +8,10 @@ import { drawdownLevel } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
 import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
-import { design } from "../../app/design.ts";
 import { openSection } from "./openSection.ts";
 import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import { parseMarket } from "../../lib/market.ts";
-import { StatsList } from "./StrategyStats.tsx";
 import { AlertSlot } from "./AlertSlot.tsx";
 import { FundsSummary } from "./Funds.tsx";
 import { gasBalance, gasRunwayMs, wallets, GAS_WARN_MS, GAS_CRITICAL_MS } from "../../lib/health.ts";
@@ -102,7 +100,7 @@ function Mode({ strategy }: { strategy: Strategy }) {
   const readOnlyNote = (
     <p className="rail__note"><Icon name="shield" size={12} /> {controlsEnabled ? "The backend refuses controls: it runs read-only" : "Read-only console"}</p>
   );
-  if (design.quietControls && readOnly) {
+  if (readOnly) {
     const tone = strategy.mode === "Stopped" ? "critical" : strategy.mode === "Normal" ? "ok" : "warning";
     return (
       <Section id="rail-mode" title="Mode" aside={<Button size="sm" variant="ghost" iconRight="chevronRight" onClick={() => openSection("controls")}>Limits</Button>}>
@@ -180,7 +178,6 @@ function StrategyRail({ strategy }: { strategy: Strategy }) {
   return (
     <div className="rail">
       <div className="rail__alerts" id="rail-alerts"><AlertSlot strategyId={strategy.strategy_id} /></div>
-      {design.stats === "rail" ? <Section id="rail-stats" title="Key figures"><StatsList strategy={strategy} /></Section> : null}
       <Risk strategy={strategy} />
       <Mode strategy={strategy} />
       <Positions strategy={strategy} />

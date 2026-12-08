@@ -4,9 +4,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { cx } from "../../ds/index.ts";
-import { design } from "../../app/design.ts";
 import * as f from "../../lib/format.ts";
-import { ZOOM_STEPS, autoZoom, buildGrid, guessTick, rowOf, type Grid, type GridRow } from "../../lib/priceGrid.ts";
+import { ZOOM_STEPS, autoZoom, buildGrid, guessTick, rowOf, type Grid } from "../../lib/priceGrid.ts";
 import { now, ownOrdersAt, state, ui, type OwnLevel } from "../../lib/store.ts";
 import type { Book } from "../../lib/types.ts";
 import { OwnStacks, midText, mergeTrades, spreadTrades, TradeMark, tradesByPrice, vars, type TradeMarkData } from "./marks.tsx";
@@ -121,18 +120,7 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
 
   const sizes = grid.rows.filter(row => row.quantity > 0).map(row => row.quantity).sort((a, b) => a - b);
   const median = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 0;
-  const cumulative = design.depth === "cumulative";
-  const depth = new Map<GridRow, number>();
-  if (cumulative) {
-    // Accumulated outward from each touch.
-    let running = 0;
-    for (let i = grid.rows.length - 1; i >= 0; i--) if (grid.rows[i].side === "ask") depth.set(grid.rows[i], (running += grid.rows[i].quantity));
-    running = 0;
-    for (const row of grid.rows) if (row.side === "bid") depth.set(row, (running += row.quantity));
-  } else {
-    for (const row of grid.rows) depth.set(row, row.quantity);
-  }
-  const scale = Math.max(1e-12, ...depth.values());
+  const scale = Math.max(1e-12, ...grid.rows.map(row => row.quantity));
   const bestAsk = [...grid.rows].reverse().find(row => row.side === "ask" && row.quantity > 0);
   const bestBid = grid.rows.find(row => row.side === "bid" && row.quantity > 0);
 
@@ -145,7 +133,7 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
   const unit = grid.group > 1 ? `${grid.group} ticks a row` : "one tick a row";
   return (
     <div
-      className={cx("ladder", "ladder--grid", sizeClass(grid.rowPx), book.valid === false && "ladder--invalid", design.motion && "ladder--motion")}
+      className={cx("ladder", "ladder--grid", sizeClass(grid.rowPx), book.valid === false && "ladder--invalid", "ladder--motion")}
       style={vars({ "--ladder-row": `${grid.rowPx}px` })}
       role="group"
       aria-label={`${instrument} book, ${unit}`}
@@ -169,7 +157,7 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
           );
         }
         const before = previous.current.get(row.price);
-        const flash = design.motion && before != null && before !== row.quantity ? (row.quantity > before ? "up" : "down") : null;
+        const flash = before != null && before !== row.quantity ? (row.quantity > before ? "up" : "down") : null;
         const mine = own[i];
         const wall = row.quantity > 0 && sizes.length >= 5 && row.quantity >= median * WALL_FACTOR;
         const split = row.side === "bid" && grid.rows[i - 1] && grid.rows[i - 1].side !== "bid";
@@ -189,7 +177,7 @@ export function PriceLadder({ instrument, book, grid, strategyId, decimals }: {
             )}
             data-price={row.price}
           >
-            <span className="ladder__bar" style={vars({ "--depth": ((depth.get(row) ?? 0) / scale).toFixed(4) })} />
+            <span className="ladder__bar" style={vars({ "--depth": (row.quantity / scale).toFixed(4) })} />
             <span className="ladder__own"><OwnStacks levels={mine} /></span>
             <span className="ladder__price">{f.price(row.price, decimals)}</span>
             <span className="ladder__size">

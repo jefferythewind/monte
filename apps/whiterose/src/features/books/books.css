@@ -40,7 +40,6 @@
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
-.ladder--compact { --ladder-row: 20px; font-size: var(--text-xs); }
 .ladder--invalid { opacity: 0.55; }
 
 .ladder__head, .ladder__row, .ladder__spread {
@@ -262,8 +261,16 @@
 .ladder--waiting { display: flex; align-items: center; justify-content: center; gap: var(--space-2); color: var(--color-text-muted); }
 
 /* An open chart needs the width: the card takes the whole row. */
+/* It goes to the top: a full row cannot share one, and left in place it
+   would drop below the cards before it. The others close up under it. */
 .ladder-grid > .ladder-card--expanded,
-.ladder-grid > .markets__slot--wide { grid-column: 1 / -1; }
+.ladder-grid > .ds-slot:has(> .ladder-card--expanded),
+.ladder-grid > .markets__slot--wide { grid-column: 1 / -1; order: -1; }
+
+/* ---- Our orders under a traded book opened wide ---- */
+.book-orders { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4) var(--space-4) var(--space-3); border-top: 1px solid var(--color-divider); }
+.book-orders__title { display: flex; align-items: baseline; gap: var(--space-2); font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.book-orders__empty { padding: var(--space-4) 0; font-size: var(--text-md); text-align: center; }
 
 /* The book's role is a quiet word, not a bordered pill: the card's content leads. */
 .ladder-card__role { color: var(--color-text-subtle); font-size: var(--text-sm); white-space: nowrap; }

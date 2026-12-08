@@ -8,11 +8,9 @@ import { OverviewPage } from "../features/overview/OverviewPage.tsx";
 import { StrategyPage, STRATEGY_TABS } from "../features/strategy/StrategyPage.tsx";
 import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
 import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
-import { ConnectionBanner, Sidebar, Topbar, TopNav } from "./Shell.tsx";
+import { ConnectionBanner, TopNav } from "./Shell.tsx";
 import { RightPanel } from "../features/strategy/StrategyRail.tsx";
-import { DebugPanel } from "./DebugPanel.tsx";
-import { debugAvailable, design, setDesign } from "./design.ts";
-import "./review.css";
+import "./layout.css";
 import { navigate, useRoute, type Route } from "./router.ts";
 import { PendingWatcher } from "./controls.tsx";
 import { connectionActions } from "./connection.ts";
@@ -234,16 +232,6 @@ function commands(toast: ToastFn, shortcuts: Shortcut[], scope: Scope): Command[
     icon: "bell",
     run: () => void toggleNotifications(toast),
   });
-  if (debugAvailable) {
-    list.push({
-      id: "debug",
-      group: "Preferences",
-      label: design.panel ? "Hide design debug panel" : "Show design debug panel",
-      shortcut: "shift+d",
-      icon: "sliders",
-      run: () => setDesign({ panel: !design.panel }),
-    });
-  }
   list.push({
     id: "theme",
     group: "Preferences",
@@ -314,26 +302,19 @@ function Console() {
 
   useTopics("strategies", "status", "tick");
   const frozen = dataFrozen();
-  const railStrategy = route.page === "strategy" && design.rail ? state.strategies.get(route.id) ?? null : null;
-  const side = design.nav === "side";
+  const railStrategy = route.page === "strategy" ? state.strategies.get(route.id) ?? null : null;
   return (
     <div
       className={cx(
         "shell",
-        side ? "shell--side" : "shell--top",
+        "shell--top",
         frozen && "shell--frozen",
-        side && state.prefs.sidebarCollapsed && "shell--collapsed",
         railStrategy && (state.prefs.railCollapsed ? "shell--rail-folded" : "shell--rail-open"),
-        design.quietBooks && "dz-quiet-books",
-        design.compactHeader && "dz-compact-header",
-        design.flatBooks && "dz-flat-books",
-        design.slimAlerts && "dz-slim-alerts",
       )}
       style={{ ["--rail-width" as string]: `${state.prefs.railWidth}px` }}
     >
-      {side ? <Sidebar route={route} /> : null}
       <div className="main">
-        {side ? <Topbar onSearch={openMenu} /> : <TopNav route={route} onSearch={openMenu} />}
+        <TopNav route={route} onSearch={openMenu} />
         <div className="frame">
           <main className="frame__page">
             {route.page === "overview" ? <OverviewPage /> : null}
@@ -345,7 +326,6 @@ function Console() {
       </div>
       <ConnectionBanner />
       <PendingWatcher />
-      <DebugPanel />
       <TooltipLayer />
       {menuOpen ? <CommandMenu commands={commands(toast, shortcuts, scope)} onClose={() => setMenuOpen(false)} /> : null}
       {sheetOpen ? <ShortcutSheet shortcuts={shortcuts} scope={scope} onClose={() => setSheetOpen(false)} /> : null}

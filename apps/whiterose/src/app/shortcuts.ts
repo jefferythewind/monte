@@ -17,7 +17,6 @@ import { STRATEGY_TABS, neighbour } from "../features/strategy/StrategyPage.tsx"
 import { openSection } from "../features/strategy/openSection.ts";
 import { VIEW_KEYS, VIEWS, sortedStrategies } from "../features/strategies/model.tsx";
 import { toggleExpanded } from "../features/books/Ladder.tsx";
-import { debugAvailable, design, setDesign } from "./design.ts";
 import { navigate, type Route } from "./router.ts";
 import type { Shortcut } from "./keys.ts";
 
@@ -226,6 +225,7 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
     },
     { id: "ov-scope-next", keys: "]", label: "Next list: online, running, all", group: "Strategies table", scope: "overview", run: () => setPref("strategyView", cycle(STRATEGY_VIEWS, state.prefs.strategyView, 1)) },
     { id: "ov-scope-prev", keys: "[", label: "Previous list", group: "Strategies table", scope: "overview", run: () => setPref("strategyView", cycle(STRATEGY_VIEWS, state.prefs.strategyView, -1)) },
+    { id: "ov-books", keys: "b", label: "Show or hide the selected strategy's books", group: "Strategies table", scope: "overview", run: () => setPref("overviewBooks", !state.prefs.overviewBooks), command: { icon: "book", label: "Show or hide books under the table" } },
     { id: "ov-filter", keys: "f", label: "Filter by health or instrument", group: "Strategies table", scope: "overview", run: () => { if (!press(".strategy-filter__trigger .ds-filter")) return false; }, command: { icon: "sliders" } },
     {
       id: "ov-clear", keys: "Escape", label: "Clear filters", group: "Strategies table", scope: "overview",
@@ -308,8 +308,5 @@ export function buildShortcuts(deps: ShortcutDeps): Shortcut[] {
     { id: "mk-more", keys: "+", also: ["="], label: "More levels", group: "Instruments", scope: "markets", run: () => stepLevels("levels", 1) },
     { id: "mk-fewer", keys: "-", label: "Fewer levels", group: "Instruments", scope: "markets", run: () => stepLevels("levels", -1) },
   ];
-  if (debugAvailable) {
-    list.push({ id: "debug", keys: "shift+d", label: "Design debug panel", group: "General", scope: "global", hidden: true, run: () => setDesign({ panel: !design.panel }) });
-  }
   return list;
 }

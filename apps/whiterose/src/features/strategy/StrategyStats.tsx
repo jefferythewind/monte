@@ -2,7 +2,7 @@
 // header, a card of stats with trends, and a list for the side panel.
 
 import type { CSSProperties } from "react";
-import { Card, Meter, Sparkline, Stat, StatGroup, cx } from "../../ds/index.ts";
+import { Meter, Sparkline } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { drawdownLevel, netMarkouts } from "../../lib/health.ts";
 import { onlyPosition, state, tradedInstruments } from "../../lib/store.ts";
@@ -79,19 +79,6 @@ function figures(strategy: Strategy) {
 
 const toneClass = (tone: string) => (tone === "warning" ? "warning-text" : tone === "critical" ? "critical-text" : tone);
 
-/** Card layout: large values, a sub-line and a trend under each. */
-export function StatsCard({ strategy }: { strategy: Strategy }) {
-  return (
-    <Card className="strategy-stats">
-      <StatGroup label="Key figures" min={150}>
-        {figures(strategy).map(item => (
-          <Stat key={item.key} label={item.label} info={item.info} value={item.value} tone={item.tone} sub={item.sub} extra={item.trend} />
-        ))}
-      </StatGroup>
-    </Card>
-  );
-}
-
 /** Header layout: one quiet line of figures; detail is in the tooltip. */
 export function StatsStrip({ strategy, omit = [] }: { strategy: Strategy; omit?: string[] }) {
   const items = figures(strategy).filter(item => !omit.includes(item.key));
@@ -105,21 +92,6 @@ export function StatsStrip({ strategy, omit = [] }: { strategy: Strategy; omit?:
           {/* Drawdown keeps its limits in words under the meter: they are not on screen anywhere else with the panel folded. */}
           {item.key === "drawdown" ? <div className="stats-strip__meter">{item.trend}</div> : null}
           <span className="stats-strip__sub">{item.sub}</span>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-/** Side panel layout: label and value on one row each. */
-export function StatsList({ strategy }: { strategy: Strategy }) {
-  return (
-    <dl className="stats-list">
-      {figures(strategy).map(item => (
-        <div key={item.key} className="stats-list__row" data-tip={item.info} tabIndex={item.info ? 0 : undefined}>
-          <dt>{item.label}</dt>
-          <dd className={cx(toneClass(item.tone))}>{item.value}</dd>
-          <span className="stats-list__sub">{item.sub}</span>
         </div>
       ))}
     </dl>

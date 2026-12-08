@@ -1,9 +1,8 @@
-// The frame around every page. By default one top bar holds navigation,
-// fleet health and connection; the left sidebar remains as an alternative
-// layout (see the design debug panel).
+// The frame around every page: one top bar holds navigation, fleet health
+// and connection.
 
-import { useState, type ReactNode } from "react";
-import { Button, cx, Icon, IconButton, Kbd, KeyCombo, Popover, StatusDot, type IconName } from "../ds/index.ts";
+import { useState } from "react";
+import { Button, cx, Icon, IconButton, KeyCombo, Popover, StatusDot } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
 import { backendLabel, controlsEnabled } from "../lib/api.ts";
 import { dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
@@ -13,125 +12,8 @@ import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
 import { MarketStack } from "../features/assets/MarketIdentity.tsx";
 import { navigate, routeHref, type Route } from "./router.ts";
 import { BrandMark } from "./BrandMark.tsx";
-import { design } from "./design.ts";
 import { connectionActions } from "./connection.ts";
 import "./shell.css";
-
-function NavLink({ href, icon, label, active, collapsed, trailing, children }: {
-  href: string;
-  icon?: IconName;
-  label: string;
-  active: boolean;
-  collapsed: boolean;
-  trailing?: ReactNode;
-  children?: ReactNode;
-}) {
-  return (
-    <a className={cx("nav-link", active && "nav-link--active")} href={href} aria-current={active ? "page" : undefined} data-tip={collapsed ? label : undefined}>
-      {icon ? <Icon name={icon} size={18} /> : children}
-      <span className="nav-link__label">{label}</span>
-      {trailing ? <span className="nav-link__trailing">{trailing}</span> : null}
-    </a>
-  );
-}
-
-function Connection({ collapsed }: { collapsed: boolean }) {
-  useTopics("status", "tick");
-  const { connection } = state;
-  const label = { live: "Live", degraded: "Degraded", down: "Disconnected", connecting: "Connecting" }[connection.state];
-  const tone = connection.state === "live" ? "ok" : connection.state === "connecting" ? "accent" : connection.state === "degraded" ? "warning" : "critical";
-  const since = connection.lastEventMs ? Date.now() - connection.lastEventMs : null;
-  return (
-    <div className="connection" role="status" aria-live="polite" data-tip={`${connection.message}\nBackend: ${backendLabel}`}>
-      <StatusDot tone={tone} pulse={connection.state === "live"} />
-      {collapsed ? null : (
-        <div className="connection__text">
-          <b>{label}</b>
-          <span>{since == null ? connection.message : `Updated ${f.age(since)}`}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
-export function Sidebar({ route }: { route: Route }) {
-  useTopics("strategies", "alerts", "prefs");
-  const collapsed = state.prefs.sidebarCollapsed;
-  const strategies = sortedStrategies(null);
-  return (
-    <aside className={cx("sidebar", collapsed && "sidebar--collapsed")} aria-label="Navigation">
-      <div className="sidebar__brand">
-        <a href="#/overview" className="brand" aria-label="monte overview">
-          <BrandMark />
-        </a>
-        <IconButton
-          icon="sidebar"
-          variant="ghost"
-          size="sm"
-          label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="sidebar__toggle"
-          onClick={() => setPref("sidebarCollapsed", !collapsed)}
-        />
-      </div>
-      <nav className="sidebar__nav">
-        <div className="sidebar__section">Monitor</div>
-        <NavLink href={routeHref({ page: "overview" })} icon="overview" label="Overview" active={route.page === "overview"} collapsed={collapsed} />
-        <NavLink
-          href={routeHref({ page: "markets" })}
-          icon="markets"
-          label="Instruments"
-          active={route.page === "markets"}
-          collapsed={collapsed}
-          trailing={state.prefs.workspace.length ? <span className="subtle">{state.prefs.workspace.length}</span> : null}
-        />
-        <div className="sidebar__section">Strategies</div>
-        <div className="sidebar__strategies">
-          {strategies.map(s => (
-            <NavLink
-              key={s.strategy_id}
-              href={routeHref({ page: "strategy", id: s.strategy_id })}
-              label={f.strategyName(s.strategy_id)}
-              active={route.page === "strategy" && route.id === s.strategy_id}
-              collapsed={collapsed}
-              trailing={<span className={cx("nav-link__pnl", f.tone(s.pnl))}>{f.signed(s.pnl, 0)}</span>}
-            >
-              <span className="nav-link__dot"><StatusDot tone={severityOf(s.strategy_id)} /></span>
-            </NavLink>
-          ))}
-          {strategies.length === 0 && !collapsed ? <div className="sidebar__none">None reporting yet</div> : null}
-        </div>
-      </nav>
-      <div className="sidebar__footer">
-        <Connection collapsed={collapsed} />
-        <div className={cx("mode-flag", controlsEnabled ? "mode-flag--armed" : "mode-flag--safe")} data-tip={controlsEnabled ? "This console can change strategy modes and limits" : "This console cannot send controls to strategies"}>
-          <Icon name={controlsEnabled ? "bolt" : "shield"} size={14} />
-          {collapsed ? null : <span>{controlsEnabled ? "Controls on" : "Read-only"}</span>}
-        </div>
-      </div>
-    </aside>
-  );
-}
-
-export function Topbar({ onSearch }: { onSearch: () => void }) {
-  useTopics("prefs");
-  const theme = state.prefs.theme;
-  return (
-    <header className="topbar">
-      <button type="button" className="search-pill" onClick={onSearch} aria-label="Search or jump to (⌘K)">
-        <Icon name="search" size={16} />
-        <span>Search strategies, instruments, actions…</span>
-        <Kbd>/</Kbd>
-      </button>
-      <div className="topbar__spacer" />
-      <IconButton
-        icon={theme === "dark" ? "sun" : "moon"}
-        label={theme === "dark" ? "Light theme" : "Dark theme"}
-      shortcut="shift+t"
-        onClick={() => setPref("theme", theme === "dark" ? "light" : "dark")}
-      />
-    </header>
-  );
-}
 
 /** Light or dark. Sits in the top right corner: in the side panel when there is one, else in the top bar. */
 export function ThemeToggle() {
@@ -233,7 +115,7 @@ function FleetPulse() {
           {/* A shape as well as a colour, so the three read apart without colour. */}
           <Icon name={PULSE_ICON[severity]} size={13} className={`pulse__icon pulse__icon--${severity}`} />
           <span>{counts[severity]}</span>
-          {design.pulseLabels ? <span className="pulse__label">{PULSE_LABEL[severity]}</span> : null}
+          
         </button>
       ))}
     </div>

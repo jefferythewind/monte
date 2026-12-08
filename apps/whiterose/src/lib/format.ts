@@ -51,7 +51,9 @@ export function compact(value: unknown, decimals = 1): string {
   if (abs >= 1e9) return `${sign}${trim((abs / 1e9).toFixed(decimals))}B`;
   if (abs >= 1e6) return `${sign}${trim((abs / 1e6).toFixed(decimals))}M`;
   if (abs >= 1e4) return `${sign}${trim((abs / 1e3).toFixed(decimals))}K`;
-  return `${sign}${trim(abs.toFixed(abs >= 100 ? 0 : 2))}`;
+  if (abs >= 1 || abs === 0) return `${sign}${trim(abs.toFixed(abs >= 100 ? 0 : 2))}`;
+  // Below one, three significant figures: an order of 0.001 BTC is not "0".
+  return `${sign}${trim(abs.toFixed(Math.min(10, 2 - Math.floor(Math.log10(abs)))))}`;
 }
 
 export function priceDecimals(value: unknown): number {

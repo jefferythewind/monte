@@ -2,7 +2,7 @@
 // the market), then its figures, charts, orders, log and controls.
 
 import {
-  Badge, Button, Card, CardHeader, EmptyState, Grip, IconButton, PageHeader, Stepper, Tabs, cx, type Reorderable, type TabItem,
+  Badge, Button, EmptyState, Grip, IconButton, PageHeader, Stepper, Tabs, cx, useAutoHeight, type Reorderable, type TabItem,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { telemetry } from "../../lib/health.ts";
@@ -14,8 +14,7 @@ import { navigate } from "../../app/router.ts";
 import { LadderCard, toggleExpanded } from "../books/Ladder.tsx";
 import { ModeState, SeverityDot, TelemetryLabel } from "../strategies/bits.tsx";
 import { sortedStrategies } from "../strategies/model.tsx";
-import { StatsCard, StatsStrip } from "./StrategyStats.tsx";
-import { design } from "../../app/design.ts";
+import { StatsStrip } from "./StrategyStats.tsx";
 import { PerformanceTab } from "./PerformanceTab.tsx";
 import { OrdersTab } from "./OrdersTab.tsx";
 import { LogTab } from "./LogTab.tsx";
@@ -76,24 +75,16 @@ function Books({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderabl
       {sortable.live}
     </div>
   );
-  if (design.flatBooks) {
-    return (
-      <section className="books-flat" aria-labelledby="books-title">
-        <header className={cx("books-flat__head", reorder && "ds-movable")} {...reorder?.handle}>
-          {reorder ? <Grip {...reorder.grip} /> : null}
-          <h2 id="books-title">Books</h2>
-          <span className="muted">{subtitle}</span>
-          <span className="books-flat__actions">{stepper}</span>
-        </header>
-        {grid}
-      </section>
-    );
-  }
   return (
-    <Card aria-labelledby="books-title">
-      <CardHeader id="books-title" title="Books" subtitle={subtitle} actions={<span className="books__actions">{stepper}</span>} reorder={reorder} />
+    <section className="books-flat" aria-labelledby="books-title">
+      <header className={cx("books-flat__head", reorder && "ds-movable")} {...reorder?.handle}>
+        {reorder ? <Grip {...reorder.grip} /> : null}
+        <h2 id="books-title">Books</h2>
+        <span className="muted">{subtitle}</span>
+        <span className="books-flat__actions">{stepper}</span>
+      </header>
       {grid}
-    </Card>
+    </section>
   );
 }
 
@@ -102,6 +93,7 @@ function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reor
   const id = strategy.strategy_id;
   const tab = state.prefs.strategyTab;
   const unread = state.unreadErrors.get(id) ?? 0;
+  const panelBox = useAutoHeight();
   const tabs: TabItem<StrategyTab>[] = STRATEGY_TABS.map(item => ({
     ...item,
     badge: item.value === "log" && unread ? <Badge title={`${unread} unread errors`}>{unread}</Badge> : undefined,
@@ -112,11 +104,14 @@ function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reor
         {reorder ? <Grip {...reorder.grip} /> : null}
         <Tabs label="Strategy sections" items={tabs} value={tab} onChange={value => setPref("strategyTab", value)} />
       </div>
-      <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined}>
-        {tab === "performance" ? <PerformanceTab strategyId={id} /> : null}
-        {tab === "orders" ? <OrdersTab strategy={strategy} /> : null}
-        {tab === "log" ? <LogTab strategyId={id} /> : null}
-        {tab === "controls" ? <ControlsTab strategy={strategy} /> : null}
+      <div className="strategy__tab" role="tabpanel" id="strategy-section" tabIndex={-1} aria-label={STRATEGY_TABS.find(item => item.value === tab)?.label as string | undefined} ref={panelBox}>
+        {/* Keyed by tab: the new section fades in while the box eases to its height. */}
+        <div key={tab} className="motion-enter">
+          {tab === "performance" ? <PerformanceTab strategyId={id} /> : null}
+          {tab === "orders" ? <OrdersTab strategy={strategy} /> : null}
+          {tab === "log" ? <LogTab strategyId={id} /> : null}
+          {tab === "controls" ? <ControlsTab strategy={strategy} /> : null}
+        </div>
       </div>
     </section>
   );
@@ -126,7 +121,7 @@ const SECTION_LABEL: Record<string, string> = { market: "Price chart", books: "B
 
 /** The page's sections, in the order they were dragged into. */
 function Sections({ strategy }: { strategy: Strategy }) {
-  const ids = design.priceChart ? ["market", "books", "tabs"] : ["books", "tabs"];
+  const ids = ["market", "books", "tabs"];
   const sortable = useSortable("strategy", ids, { label: id => SECTION_LABEL[id] ?? id });
   return (
     <div ref={sortable.container} className="strategy__stack">
@@ -174,17 +169,15 @@ export function StrategyPage({ id }: { id: string }) {
   const start = runStart(id);
   const prev = neighbour(id, -1);
   const next = neighbour(id, 1);
-  const order = walkOrder();
-  const position = order.findIndex(s => s.strategy_id === id);
   const goPrev = () => prev && navigate({ page: "strategy", id: prev });
   const goNext = () => next && navigate({ page: "strategy", id: next });
   // With the side panel open, risk and position live there; the strip keeps the rest.
-  const railOpen = design.rail && !state.prefs.railCollapsed;
-  const omit = design.flatBooks && railOpen ? ["drawdown", "position"] : [];
+  const railOpen = !state.prefs.railCollapsed;
+  const omit = railOpen ? ["drawdown", "position"] : [];
 
-  // With the side panel folded or off, alerts sit above the books instead.
+  // With the side panel folded, alerts sit above the books instead.
   // Always there, so the books never move when an alert fires or clears.
-  const alertsInline = !design.rail || state.prefs.railCollapsed;
+  const alertsInline = state.prefs.railCollapsed;
   return (
     <div className="page page--strategy">
       <PageHeader
@@ -193,13 +186,6 @@ export function StrategyPage({ id }: { id: string }) {
           <>
             <SeverityDot severity={severityOf(id)} />
             {f.strategyName(id)}
-            {design.pager && order.length > 1 ? (
-              <span className="pager">
-                <IconButton morph icon="chevronLeft" size="sm" variant="ghost" label="Previous strategy" shortcut="k" disabled={!prev || prev === id} onClick={goPrev} />
-                <span className="pager__count">{position + 1}/{order.length}</span>
-                <IconButton morph icon="chevronRight" size="sm" variant="ghost" label="Next strategy" shortcut="j" disabled={!next || next === id} onClick={goNext} />
-              </span>
-            ) : null}
           </>
         }
         subtitle={
@@ -212,21 +198,16 @@ export function StrategyPage({ id }: { id: string }) {
         }
         actions={
           <>
-            {design.pager ? null : (
-              <>
-                <IconButton morph icon="chevronUp" label="Previous strategy" shortcut="k" disabled={!prev || prev === id} onClick={goPrev} />
-                <IconButton morph icon="chevronDown" label="Next strategy" shortcut="j" disabled={!next || next === id} onClick={goNext} />
-              </>
-            )}
-            <Button variant={design.quietControls ? "ghost" : "primary"} icon="sliders" data-tip="Mode, limits and high water" data-kbd="c" onClick={() => openSection("controls")}>Controls</Button>
+            <IconButton morph icon="chevronUp" label="Previous strategy" shortcut="k" disabled={!prev || prev === id} onClick={goPrev} />
+            <IconButton morph icon="chevronDown" label="Next strategy" shortcut="j" disabled={!next || next === id} onClick={goNext} />
+            <Button variant="ghost" icon="sliders" data-tip="Mode, limits and high water" data-kbd="c" onClick={() => openSection("controls")}>Controls</Button>
           </>
         }
       />
-      {design.stats === "header" ? <StatsStrip strategy={strategy} omit={omit} /> : null}
+      <StatsStrip strategy={strategy} omit={omit} />
       <div className="strategy-layout">
         <div className="strategy">
           {alertsInline ? <AlertSlot strategyId={id} /> : null}
-          {design.stats === "card" || (design.stats === "rail" && (!design.rail || state.prefs.railCollapsed)) ? <StatsCard strategy={strategy} /> : null}
           <Sections strategy={strategy} />
         </div>
       </div>

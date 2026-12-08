@@ -35,12 +35,20 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   confirmation as on the strategy page. Fleet totals leave out strategies
   that stopped reporting (the backend keeps them listed); their alert still
   counts.
-- **Strategy page**, one per strategy, opened from the table, the sidebar
+- **Books under the table**: the selected strategy's traded books, so the
+  fleet and one strategy's market are on one screen. The strategy is chosen
+  in the card's header, or with `j` / `k` in the table; `b` folds the books
+  away. A click on a row still opens the strategy.
+- **Strategy page**, one per strategy, opened from the table, the strategy switcher
   or the command menu. Its **books** come first: its
   orders on each price as `remaining / filled`, fills fading out where they
   happened, market trades, and its fair value against the midpoint. This is
   what to read before changing anything. Every book is the same width,
-  with every column.
+  with every column. **Chart** opens a book to the full width with its price
+  grid and chart; the book the strategy trades also lists its open orders
+  and where each stands: how far behind the touch, its edge against fair
+  value, how much size can sit ahead of it at its price, and how long it has
+  rested. That is the place to work out why an order is not filling.
 - **Cards move.** Any card can be dragged by its header (six dots before
   its title) within its section, or from the keyboard: focus the dots,
   `Space`, arrows, `Space` (`Esc` puts it back). The page's sections move
@@ -256,6 +264,7 @@ Rules the keys keep:
 | `1`–`4` | Overview | Column view |
 | `[` / `]` | Overview | Online, running or all strategies |
 | `f` | Overview | Filter by health or instrument |
+| `b` | Overview | Show or hide the selected strategy's books |
 | `e` | Overview | Acknowledge the selected strategy's alerts |
 | `Esc` | Overview | Clear filters |
 | `j` / `k` | Strategy | Next / previous strategy |
@@ -272,7 +281,6 @@ Rules the keys keep:
 | `Enter` | Instruments | Show or hide the focused card's chart (ladders view) |
 | `a` / `v` / `w` / `o` | Instruments | Add an instrument / next view / next window / our orders on charts |
 | `←` / `→` on the panel edge | Strategy | Resize the side panel (`Shift` for bigger steps, `Enter` resets) |
-| `Shift`+`D` | Everywhere | Design debug panel, dev server only (also `?debug` in the URL) |
 
 `Enter`, `Space` and the arrows on a focused button, menu or set of options
 act on that control, not on the page.
@@ -291,7 +299,6 @@ act on that control, not on the page.
 | `src/lib/marketHistory.ts` | Touch, fair values, order lifetimes and fills per market, 30 minutes (pure, tested) |
 | `src/lib/timeTicks.ts` | Time axis ticks on round UTC clock times (pure, tested) |
 | `src/lib/priceGrid.ts` | A book on a fixed price grid: rows, zoom, recentring, price to height (pure, tested) |
-| `src/app/design.ts` | Layout and motion options the debug panel switches live |
 | `src/app/` | Shell, routes and URL state, keyboard, command menu, confirmed controls, tab title and notifications |
 | `mock/backend.mjs` | Synthetic backend for development |
 
@@ -308,18 +315,6 @@ Asset and venue logos come from `@web3icons/react`, imported one by one in
 `src/features/assets/MarketIdentity.tsx`; anything without a logo gets a
 monogram. Add a new asset or venue there.
 
-The design debug panel (dev server only: a built console runs on the
-defaults) switches layout options live (top bar or sidebar
-navigation, where the key figures sit, the side panel, depth bars, motion, chart layout, density) so they can
-be compared on real data. The defaults in `src/app/design.ts` are the
-current choices.
-
-Its "Layout review" group switches proposed changes on and off one by one
-(quieter books, a compact header, no nested cards,
-quiet controls, a price chart with our fills, health labels, slim alerts,
-a strategy pager). Their styles live together in `src/app/review.css`, so
-an option that is kept moves into its component and the rest is deleted.
-
 ### Motion and interaction
 
 Motion is fast and quiet, and it tells the operator something: what moved,
@@ -331,8 +326,16 @@ where it went, that a press registered. The rules, all in `src/ds/`:
 - Anything moving is moved with `transform` or `opacity`, so a change made
   mid-animation picks up from where it is. Tab underlines and segmented
   pills slide between options (`motion.ts`).
-- Keyboard changes are instant; the user is already looking at the result.
-  Every animation has a `prefers-reduced-motion` path.
+- Nothing on the page jumps. When cards are rearranged (a book opened wide,
+  levels added, a card added, removed or moved, alerts acknowledged), each
+  travels from where it was to where it lands and the ones around it make
+  room (`animateLayout` in `motion.ts`, on the Web Animations API). Boxes
+  whose content changes height (the alert list, the strategies table, a
+  tab) ease to the new height, so what sits below glides (`useAutoHeight`).
+  New content fades in over the old (`.motion-enter`).
+- A tab underline or segmented pill moved from the keyboard lands at once;
+  the user is already looking at the result. Every animation has a
+  `prefers-reduced-motion` path.
 - Hover styles apply only to fine pointers; buttons give slightly when
   pressed; touch targets are at least 44 px.
 - Labels show in one tooltip (`data-tip` on any element, `Tooltip.tsx`):
