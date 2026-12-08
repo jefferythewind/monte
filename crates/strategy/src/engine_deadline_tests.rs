@@ -381,3 +381,170 @@ fn a_deadline_cycle_quotes_again_when_a_rate_limit_mute_ends() {
     );
     assert_eq!(engine.next_deadline_ns(), None);
 }
+
+fn accept_all_submits(
+    engine: &mut StrategyEngine,
+    cycle: &StrategyEngineCycle,
+    timestamp: Timestamp,
+) {
+    for request in cycle.order_requests.clone() {
+        let OrderRequest::Submit(submit) = request else {
+            continue;
+        };
+        engine
+            .on_order_event(OrderEvent::Accepted {
+                timestamp,
+                internal_order_id: submit.internal_order_id.clone(),
+                venue_order_id: VenueOrderId::from(submit.internal_order_id.as_str()),
+                transaction_hash: None,
+            })
+            .unwrap();
+    }
+}
+
+fn empty_snapshot(timestamp: Timestamp, instrument: &str) -> MarketDataPacket {
+    MarketDataPacket::book_snapshot(BookSnapshot::new(
+        timestamp,
+        instrument,
+        Vec::<FeedBookLevel>::new(),
+        Vec::<FeedBookLevel>::new(),
+    ))
+}
+
+/// Switching to `Stopped` while a feed is unseeded must still cancel resting
+/// orders rather than letting the invalid-feed early return skip them.
+#[test]
+fn manual_stop_cancels_resting_orders_while_feed_is_unseeded() {
+    let mut engine = paused_with_marks_valid_since_1ns();
+    let resumed_ns = 1 + RESUME_DELAY_NS;
+    let quote_cycle = engine
+        .on_deadline(resumed_ns, ActionTriggerType::PnlMarkResume)
+        .unwrap();
+    assert_eq!(submits(&quote_cycle), 2);
+    accept_all_submits(&mut engine, &quote_cycle, resumed_ns + 1);
+
+    // An empty snapshot on the quoted feed unseeds it without invalidating the
+    // reference feed's PnL mark, so the strategy stays in `Normal`.
+    let unseed_cycle = engine
+        .on_market_data_packet(empty_snapshot(resumed_ns + 2, "KURU1.MONUSDC"))
+        .unwrap();
+    assert!(!engine.feeds_valid());
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
+    assert_eq!(cancels(&unseed_cycle), 0);
+
+    engine
+        .strategy
+        .state
+        .set_mode(StrategyMode::Stopped, "set by control command");
+    let stop_cycle = engine.on_manual_control(resumed_ns + 3).unwrap();
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Stopped);
+    assert_eq!(submits(&stop_cycle), 0);
+    assert_eq!(cancels(&stop_cycle), 2);
+    assert!(
+        stop_cycle
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::ManualControl)
+    );
+
+    // Orders are now PendingCancel, so another cycle does not re-cancel them.
+    let follow_up = engine.on_manual_control(resumed_ns + 4).unwrap();
+    assert_eq!(cancels(&follow_up), 0);
+}
+
+/// A trading-hours close boundary must cancel resting orders even when a feed
+/// is unseeded at the close timestamp.
+#[test]
+fn trading_hours_close_cancels_resting_orders_while_feed_is_unseeded() {
+    let mut engine = engine_with_trading_hours(Some(TEN_TO_TWENTY_SECONDS));
+    let open = 10 * SECOND_NS;
+    let open_cycle = engine
+        .on_deadline(open, engine.deadline_trigger_at(open))
+        .unwrap();
+    assert_eq!(submits(&open_cycle), 2);
+    accept_all_submits(&mut engine, &open_cycle, 11 * SECOND_NS);
+
+    engine
+        .on_market_data_packet(empty_snapshot(15 * SECOND_NS, "KURU1.MONUSDC"))
+        .unwrap();
+    assert!(!engine.feeds_valid());
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
+
+    let close = 20 * SECOND_NS;
+    let close_cycle = engine
+        .on_deadline(close, engine.deadline_trigger_at(close))
+        .unwrap();
+    assert_eq!(
+        engine.strategy.state.mode,
+        StrategyMode::NormalOutsideTradingHours
+    );
+    assert_eq!(submits(&close_cycle), 0);
+    assert_eq!(cancels(&close_cycle), 2);
+    assert!(
+        close_cycle
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::TradingHours)
+    );
+}
+
+/// Switching to `ReducePosition` while a feed is unseeded must cancel resting
+/// orders rather than leaving risk-increasing or unmanageable orders live.
+#[test]
+fn manual_reduce_position_cancels_resting_orders_while_feed_is_unseeded() {
+    let mut engine = paused_with_marks_valid_since_1ns();
+    let resumed_ns = 1 + RESUME_DELAY_NS;
+    let quote_cycle = engine
+        .on_deadline(resumed_ns, ActionTriggerType::PnlMarkResume)
+        .unwrap();
+    assert_eq!(submits(&quote_cycle), 2);
+    accept_all_submits(&mut engine, &quote_cycle, resumed_ns + 1);
+
+    engine
+        .on_market_data_packet(empty_snapshot(resumed_ns + 2, "KURU1.MONUSDC"))
+        .unwrap();
+    assert!(!engine.feeds_valid());
+    assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
+
+    engine
+        .strategy
+        .state
+        .set_mode(StrategyMode::ReducePosition, "set by control command");
+    let reduce_cycle = engine.on_manual_control(resumed_ns + 3).unwrap();
+    assert_eq!(engine.strategy.state.mode, StrategyMode::ReducePosition);
+    assert_eq!(submits(&reduce_cycle), 0);
+    assert_eq!(cancels(&reduce_cycle), 2);
+    assert!(
+        reduce_cycle
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::ManualControl)
+    );
+}
+
+/// An empty snapshot on the PnL-mark feed both unseeds the feed and pauses the
+/// strategy; resting orders must be cancelled in that cycle.
+#[test]
+fn invalid_pnl_mark_pause_cancels_resting_orders_when_empty_snapshot_unseeds_feed() {
+    let mut engine = paused_with_marks_valid_since_1ns();
+    let resumed_ns = 1 + RESUME_DELAY_NS;
+    let quote_cycle = engine
+        .on_deadline(resumed_ns, ActionTriggerType::PnlMarkResume)
+        .unwrap();
+    assert_eq!(submits(&quote_cycle), 2);
+    accept_all_submits(&mut engine, &quote_cycle, resumed_ns + 1);
+
+    let pause_cycle = engine
+        .on_market_data_packet(empty_snapshot(resumed_ns + 2, "REF.MONUSDC"))
+        .unwrap();
+    assert!(!engine.feeds_valid());
+    assert_eq!(engine.strategy.state.mode, StrategyMode::NormalPaused);
+    assert_eq!(submits(&pause_cycle), 0);
+    assert_eq!(cancels(&pause_cycle), 2);
+    assert!(
+        pause_cycle
+            .action_records
+            .iter()
+            .all(|record| record.trigger_type == ActionTriggerType::MarketData)
+    );
+}

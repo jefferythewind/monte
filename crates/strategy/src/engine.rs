@@ -647,6 +647,43 @@ impl StrategyEngine {
         })
     }
 
+    /// Cancel every cancelable open order without building `books` when none
+    /// need cancelling, for paths that run on every cycle while a feed is
+    /// invalid.
+    fn cancel_all_open_orders_if_any(
+        &mut self,
+        timestamp: Timestamp,
+        trigger_type: ActionTriggerType,
+        fair_values: &BTreeMap<SignalId, SignalSnapshot>,
+        books: &CycleBooks<'_>,
+    ) -> Result<CycleActions, OrderManagerError> {
+        let order_intents = self.cancel_all_intents();
+        if order_intents.is_empty() {
+            return Ok(CycleActions::default());
+        }
+        self.sync_resting_orders_if_dirty();
+        let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+        let action_records = if order_requests.is_empty() {
+            Vec::new()
+        } else {
+            let owned_books;
+            let books = match books {
+                CycleBooks::Shared { books, .. } => *books,
+                CycleBooks::Deferred => {
+                    owned_books = self.aggregate_books();
+                    &owned_books
+                }
+            };
+            self.action_records_for_requests_from(&order_requests, fair_values, books, trigger_type)
+        };
+        self.sync_resting_orders_if_dirty();
+        Ok(CycleActions {
+            order_intents,
+            order_requests,
+            action_records,
+        })
+    }
+
     fn cancel_all_intents(&self) -> Vec<OrderIntent> {
         self.order_manager
             .orders()
@@ -1018,6 +1055,29 @@ impl StrategyEngine {
                     .strategy
                     .actor_valuation_notifications_changed(notifications))
         {
+            // An invalid feed keeps Actors from running, so a cancel-only or
+            // `ReducePosition` mode must cancel open orders here rather than
+            // leaving resting orders live until reseed or an order event.
+            if !feeds_valid
+                && (self.strategy.state.mode.allows_only_cancels()
+                    || self.strategy.state.mode == StrategyMode::ReducePosition)
+            {
+                let mode_cancels = self.cancel_all_open_orders_if_any(
+                    timestamp,
+                    trigger_type,
+                    fair_values,
+                    &books,
+                )?;
+                crossed_cancels
+                    .order_intents
+                    .extend(mode_cancels.order_intents);
+                crossed_cancels
+                    .order_requests
+                    .extend(mode_cancels.order_requests);
+                crossed_cancels
+                    .action_records
+                    .extend(mode_cancels.action_records);
+            }
             // Cancels the backoff held back are owed even when no Actor runs,
             // as while a feed is invalid.
             if self
