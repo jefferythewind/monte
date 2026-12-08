@@ -14,10 +14,14 @@
 //! nonce over another message. Unofficial Lighter signing code that reused
 //! nonces leaked API keys in November 2026. So each signature here:
 //!
-//! - takes a hedged nonce, `k = SHA3-512(domain, key, message, 32 fresh bytes
-//!   from the OS) mod n`, rejecting zero. A failed or repeating random source
-//!   still gives a different `k` for every message, and a repeated message
-//!   still gets a fresh `k`;
+//! - takes a hedged nonce, rejecting zero:
+//!   - on the hot path, from a 16-entry idle-refilled pool of precomputed
+//!     `(k, encode(k·G))` commitments where `k = SHA3-512(precompute_domain,
+//!     key, seed, counter, 32 fresh bytes from the OS) mod n` and `seed` mixes
+//!     32 OS random bytes with startup wall-clock nanoseconds and PID (so a
+//!     stuck RNG still cannot repeat `k` within a run or across restarts);
+//!   - on the fallback path when the pool is empty, `k = SHA3-512(domain, key,
+//!     message, 32 fresh bytes from the OS) mod n`;
 //! - is refused if its `k` matches one this signer already used. `R = k·G`
 //!   repeats exactly when `k` does, since `k` is reduced below the group
 //!   order, so this needs no curve arithmetic of its own: computing `R` for
@@ -346,9 +350,20 @@ impl LighterSigner {
             secret.zeroize();
             return Err("the Lighter API private key is not a valid scalar".to_owned());
         }
-        let mut precompute_seed = [0u8; 32];
-        getrandom::fill(&mut precompute_seed)
+        let mut raw_seed = [0u8; 32];
+        getrandom::fill(&mut raw_seed)
             .map_err(|error| format!("no randomness from the OS to seed signer: {error}"))?;
+        let now_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let mut seed_hasher = Sha3_256::new();
+        seed_hasher.update(b"monte/lighter/precompute-seed/v1");
+        seed_hasher.update(raw_seed);
+        seed_hasher.update(now_ns.to_le_bytes());
+        seed_hasher.update(std::process::id().to_le_bytes());
+        raw_seed.zeroize();
+        let precompute_seed: [u8; 32] = seed_hasher.finalize().into();
         // Warms the fixed-base generator table at startup so the first live
         // order pays no table-build latency.
         let public = canonicalize_fp5(mul_generator(&secret).encode()).to_bytes_le();
