@@ -4,7 +4,7 @@ A static, browser-based replay of this repository's production **LiveViewer** UI
 
 - `BINANCE.BTCUSDTP`
 - `BINANCE.ETHUSDT`
-- `COINBASE.SOLUSDT`
+- `COINBASE.SOLUSD`
 - `HYPERLIQUID.HYPEUSDCP`
 - `LIGHTER.MONUSDCP`
 - `OKX.ZECUSDTP`

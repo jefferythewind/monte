@@ -5,14 +5,14 @@
  * Assembles `demo/live-viewer/index.html` directly from the production Rust
  * LiveViewer UI sources (`crates/live_viewer/src/ui/*` and
  * `apps/live-viewer/market-filters.*`) plus an in-browser EventSource/fetch
- * replay shim, and generates `demo/live-viewer/data.json` with 15 seconds of
- * real market data across 6 representative instruments and 6 simulated
- * strategies trading them.
+ * replay & strategy simulator shim, and generates `demo/live-viewer/data.json`
+ * with 15 seconds of real market data across 6 representative instruments and
+ * initial configs for 6 strategies trading them.
  *
  * Usage:
  *   node scripts/build_live_viewer_demo.mjs              # rebuild HTML from UI sources (and keep data.json)
- *   node scripts/build_live_viewer_demo.mjs --resim      # re-simulate strategies over existing data.json + rebuild HTML
- *   node scripts/build_live_viewer_demo.mjs --capture    # capture fresh 15s live market data + simulate + rebuild HTML
+ *   node scripts/build_live_viewer_demo.mjs --resim      # refresh strategy configs/history over existing market data + rebuild HTML
+ *   node scripts/build_live_viewer_demo.mjs --capture    # capture fresh 15s live market data + rebuild data.json & HTML
  */
 
 import fs from "node:fs";
@@ -28,7 +28,7 @@ const OUT_DIR = path.join(REPO_ROOT, "demo/live-viewer");
 const INSTRUMENTS = [
   "BINANCE.BTCUSDTP",
   "BINANCE.ETHUSDT",
-  "COINBASE.SOLUSDT",
+  "COINBASE.SOLUSD",
   "HYPERLIQUID.HYPEUSDCP",
   "LIGHTER.MONUSDCP",
   "OKX.ZECUSDTP",
@@ -61,10 +61,11 @@ const STRATEGY_SPECS = [
     initial_rejects: 2,
     initial_cancel_rejects: 14,
     initial_volume: 1_942_500,
-    fee_bps: -0.5, // maker rebate
+    fee_bps: -0.5,
     alpha_phase: 0.3,
     alpha_bps: 0.65,
-    fill_frames: [7, 19, 34, 48, 61, 70],
+    fill_interval_ticks: 12,
+    fill_offset_ticks: 5,
     markout_base: [185.4, 240.2, 312.8, 398.5, 462.1, 520.9],
   },
   {
@@ -90,17 +91,18 @@ const STRATEGY_SPECS = [
     fee_bps: 0.0,
     alpha_phase: 1.4,
     alpha_bps: 0.85,
-    fill_frames: [11, 25, 42, 57, 68],
+    fill_interval_ticks: 14,
+    fill_offset_ticks: 9,
     markout_base: [94.1, 132.6, 178.4, 219.0, 268.5, 310.2],
   },
   {
     strategy_id: "Strategy:sol_spot_mm",
     prod_strategy_id: 3,
-    instrument: "COINBASE.SOLUSDT",
+    instrument: "COINBASE.SOLUSD",
     exchange: "COINBASE",
-    mode: "Normal",
-    initial_pnl: 4680.8,
-    high_water_mark: 4815.0,
+    mode: "ReducePosition",
+    initial_pnl: -640.35,
+    high_water_mark: 410.0,
     drawdown_reduce: 1500,
     drawdown_shutdown: 3000,
     initial_pos: 145.0,
@@ -116,8 +118,9 @@ const STRATEGY_SPECS = [
     fee_bps: 0.5,
     alpha_phase: 2.5,
     alpha_bps: 1.1,
-    fill_frames: [14, 31, 52, 66],
-    markout_base: [38.2, 54.0, 72.5, 96.8, 118.4, 142.0],
+    fill_interval_ticks: 17,
+    fill_offset_ticks: 12,
+    markout_base: [-14.2, -22.8, -31.5, -45.0, -58.4, -71.2],
   },
   {
     strategy_id: "Strategy:hype_perp_mm",
@@ -142,7 +145,8 @@ const STRATEGY_SPECS = [
     fee_bps: -0.2,
     alpha_phase: 3.7,
     alpha_bps: 1.35,
-    fill_frames: [5, 18, 36, 49, 64],
+    fill_interval_ticks: 15,
+    fill_offset_ticks: 4,
     markout_base: [19.5, 31.2, 48.9, 64.2, 81.0, 94.5],
   },
   {
@@ -150,26 +154,27 @@ const STRATEGY_SPECS = [
     prod_strategy_id: 5,
     instrument: "LIGHTER.MONUSDCP",
     exchange: "LIGHTER",
-    mode: "ReducePosition",
-    initial_pnl: -640.35,
-    high_water_mark: 410.0,
-    drawdown_reduce: 1000,
-    drawdown_shutdown: 2000,
+    mode: "Normal",
+    initial_pnl: 12840.65,
+    high_water_mark: 12990.0,
+    drawdown_reduce: 1500,
+    drawdown_shutdown: 3000,
     initial_pos: 185000.0,
     quote_size: 45000.0,
     fill_size: 22000.0,
     tick_size: 0.00001,
-    initial_fills: 128,
-    initial_submits: 1790,
-    initial_cancels: 1660,
+    initial_fills: 284,
+    initial_submits: 3920,
+    initial_cancels: 3632,
     initial_rejects: 1,
     initial_cancel_rejects: 5,
-    initial_volume: 214_800,
+    initial_volume: 1_214_800,
     fee_bps: 0.0,
     alpha_phase: 4.9,
     alpha_bps: 1.8,
-    fill_frames: [9, 27, 45, 62],
-    markout_base: [-14.2, -22.8, -31.5, -45.0, -58.4, -71.2],
+    fill_interval_ticks: 14,
+    fill_offset_ticks: 8,
+    markout_base: [112.4, 158.6, 204.2, 264.8, 318.5, 372.0],
   },
   {
     strategy_id: "Strategy:zec_perp_mm",
@@ -194,7 +199,8 @@ const STRATEGY_SPECS = [
     fee_bps: -0.3,
     alpha_phase: 5.8,
     alpha_bps: 0.95,
-    fill_frames: [6, 16, 29, 41, 55, 69],
+    fill_interval_ticks: 13,
+    fill_offset_ticks: 6,
     markout_base: [64.8, 92.4, 128.1, 165.0, 204.3, 241.7],
   },
 ];
@@ -206,11 +212,6 @@ function roundNum(value, decimals) {
 
 function roundQty(q) {
   return Number(Number(q).toPrecision(8));
-}
-
-function roundToTick(price, tick) {
-  const decimals = Math.max(0, Math.round(-Math.log10(tick)));
-  return roundNum(Math.round(price / tick) * tick, decimals);
 }
 
 class LiveBook {
@@ -334,7 +335,6 @@ async function captureMarketData() {
     // default 0.01
   }
 
-  // 1. BINANCE.BTCUSDTP
   connect(
     "BINANCE.BTCUSDTP",
     "wss://fstream.binance.com/stream?streams=btcusdt@depth20@100ms/btcusdt@trade",
@@ -352,7 +352,6 @@ async function captureMarketData() {
     }
   );
 
-  // 2. BINANCE.ETHUSDT
   connect(
     "BINANCE.ETHUSDT",
     "wss://data-stream.binance.vision/stream?streams=ethusdt@depth20@100ms/ethusdt@trade",
@@ -370,19 +369,18 @@ async function captureMarketData() {
     }
   );
 
-  // 3. COINBASE.SOLUSDT
   connect(
-    "COINBASE.SOLUSDT",
+    "COINBASE.SOLUSD",
     "wss://ws-feed.exchange.coinbase.com",
     (ws) => {
       ws.send(JSON.stringify({
         type: "subscribe",
-        product_ids: ["SOL-USDT"],
+        product_ids: ["SOL-USD"],
         channels: ["level2_batch", "matches"],
       }));
     },
     (msg) => {
-      const b = books["COINBASE.SOLUSDT"];
+      const b = books["COINBASE.SOLUSD"];
       if (msg.type === "snapshot") {
         b.setSnapshot(msg.bids || [], msg.asks || []);
       } else if (msg.type === "l2update") {
@@ -402,7 +400,6 @@ async function captureMarketData() {
     }
   );
 
-  // 4. HYPERLIQUID.HYPEUSDCP
   connect(
     "HYPERLIQUID.HYPEUSDCP",
     "wss://api.hyperliquid.xyz/ws",
@@ -433,7 +430,6 @@ async function captureMarketData() {
     }
   );
 
-  // 5. LIGHTER.MONUSDCP
   connect(
     "LIGHTER.MONUSDCP",
     "wss://mainnet.zklighter.elliot.ai/stream?readonly=true",
@@ -464,7 +460,6 @@ async function captureMarketData() {
     }
   );
 
-  // 6. OKX.ZECUSDTP
   connect(
     "OKX.ZECUSDTP",
     "wss://ws.okx.com:8443/ws/v5/public",
@@ -546,219 +541,9 @@ async function captureMarketData() {
   };
 }
 
-function bookMicroprice(book) {
-  if (!book?.b?.length || !book?.a?.length) return null;
-  const [bp, bq] = book.b[0];
-  const [ap, aq] = book.a[0];
-  if (bq + aq <= 0) return (bp + ap) / 2;
-  return (bp * aq + ap * bq) / (bq + aq);
-}
-
-function simulateStrategies(marketData) {
-  const { frames } = marketData;
+function buildStrategyConfigs() {
   const horizons = [0, 1, 2, 4, 8, 16];
-
   return STRATEGY_SPECS.map((spec) => {
-    const inst = spec.instrument;
-    const startBook = frames[0].books[inst];
-    const startMark = bookMicroprice(startBook);
-    const tick = spec.tick_size;
-    const priceDecimals = Math.max(0, Math.round(-Math.log10(tick)));
-
-    let pos = spec.initial_pos;
-    let realizedDelta = 0;
-    let totalFees = 0;
-    let hwm = spec.high_water_mark;
-    let fills = spec.initial_fills;
-    let submits = spec.initial_submits;
-    let cancels = spec.initial_cancels;
-    let volume = spec.initial_volume;
-    let orderCounter = 1;
-
-    const fillRecords = []; // { frameIdx, tMs, side, price, qty, fee, markAtFill, orderId }
-    const recentFills = []; // kept for 3000ms
-    const logs = [];
-    let logId = 1;
-
-    // Seed initial startup/recent log lines before t=0
-    logs.push(
-      { id: logId++, t: -12000, level: "info", text: `Session started for ${spec.strategy_id} on ${inst} (mode=${spec.mode})` },
-      { id: logId++, t: -6400, level: "info", text: `Resting 2-sided quotes around microprice ${roundNum(startMark, priceDecimals)}` },
-      { id: logId++, t: -2100, level: "info", text: `Position synced: ${pos} ${inst.split(".")[1]} · PnL ${spec.initial_pnl >= 0 ? "+" : ""}${spec.initial_pnl.toFixed(2)}` }
-    );
-
-    let prevBidPx = null;
-    let prevAskPx = null;
-    let bidOrderId = `${spec.strategy_id}-b-${orderCounter++}`;
-    let askOrderId = `${spec.strategy_id}-a-${orderCounter++}`;
-    let bidCreatedT = -1200;
-    let askCreatedT = -1200;
-
-    // Track markout series across all frames (microprice for each frame)
-    const marks = frames.map((f) => bookMicroprice(f.books[inst]));
-
-    const frameStates = [];
-    for (let i = 0; i < frames.length; i++) {
-      const tMs = frames[i].t;
-      const book = frames[i].books[inst];
-      const mark = marks[i];
-      const bestBid = book.b[0][0];
-      const bestAsk = book.a[0][0];
-
-      // Smooth alpha skew around real microprice
-      const wave = Math.sin((i / frames.length) * Math.PI * 2 * 1.5 + spec.alpha_phase)
-        + 0.45 * Math.cos((i / frames.length) * Math.PI * 2 * 3 + spec.alpha_phase * 0.7);
-      const skewBps = wave * spec.alpha_bps;
-      const fairValue = roundNum(mark * (1 + skewBps / 10000), priceDecimals + 2);
-
-      // Desired quote prices (resting at or 1 tick outside top-of-book)
-      const invSkewTicks = spec.mode === "ReducePosition" ? (pos > 0 ? -1 : 1) : 0;
-      const desiredBid = roundToTick(Math.min(bestBid, fairValue - tick * (1 - Math.min(0, invSkewTicks))), tick);
-      const desiredAsk = roundToTick(Math.max(bestAsk, fairValue + tick * (1 + Math.max(0, invSkewTicks))), tick);
-
-      if (prevBidPx !== null && desiredBid !== prevBidPx) {
-        cancels++;
-        submits++;
-        bidOrderId = `${spec.strategy_id}-b-${orderCounter++}`;
-        bidCreatedT = tMs;
-      }
-      if (prevAskPx !== null && desiredAsk !== prevAskPx) {
-        cancels++;
-        submits++;
-        askOrderId = `${spec.strategy_id}-a-${orderCounter++}`;
-        askCreatedT = tMs;
-      }
-      prevBidPx = desiredBid;
-      prevAskPx = desiredAsk;
-
-      // Trigger realistic fills on scheduled frames
-      const fillIdx = spec.fill_frames.indexOf(i);
-      if (fillIdx !== -1) {
-        // Alternate sides (for ReducePosition, bias toward reducing inventory)
-        let side;
-        if (spec.mode === "ReducePosition") {
-          side = fillIdx % 3 === 2 ? "buy" : "sell";
-        } else {
-          side = fillIdx % 2 === 0 ? "buy" : "sell";
-        }
-        const fillPrice = side === "buy" ? desiredBid : desiredAsk;
-        const sizeJitter = 0.75 + ((fillIdx * 37 + spec.prod_strategy_id * 13) % 50) / 100;
-        const fillQty = roundQty(spec.fill_size * sizeJitter);
-        const signedQty = side === "buy" ? fillQty : -fillQty;
-        const notional = fillPrice * fillQty;
-        const fee = (notional * spec.fee_bps) / 10000;
-
-        // Realized cash delta relative to startMark
-        realizedDelta += signedQty * (startMark - fillPrice);
-        totalFees += fee;
-        pos = roundQty(pos + signedQty);
-        fills++;
-        volume += notional;
-        submits++;
-
-        const fillOrderId = `${spec.strategy_id}-f-${orderCounter++}`;
-        fillRecords.push({ frameIdx: i, tMs, side, price: fillPrice, qty: fillQty, fee, markAtFill: mark, orderId: fillOrderId });
-        recentFills.push({
-          internal_order_id: fillOrderId,
-          actor_id: `${spec.strategy_id}_quoter`,
-          instrument: inst,
-          side,
-          price: fillPrice,
-          quantity: fillQty,
-          filled_quantity: fillQty,
-          remaining_quantity: 0,
-          fee_quote: roundNum(fee, 4),
-          status: "filled",
-          created_t: Math.max(0, tMs - 600),
-          updated_t: tMs,
-        });
-        logs.push({
-          id: logId++,
-          t: tMs,
-          level: "info",
-          text: `FILL ${side.toUpperCase()} ${fillQty} ${inst} @ ${fillPrice} (pos=${pos})`,
-        });
-      }
-
-      // Prune recent fills older than 3000ms
-      while (recentFills.length > 0 && tMs - recentFills[0].updated_t >= 3000) {
-        recentFills.shift();
-      }
-
-      // Mark-to-market PnL
-      const pnl = roundNum(
-        spec.initial_pnl + realizedDelta + pos * (mark - startMark) - totalFees,
-        2
-      );
-      if (pnl > hwm) hwm = pnl;
-      const drawdown = roundNum(Math.max(0, hwm - pnl), 2);
-
-      // Dynamic markouts using instrument Microprice
-      const markouts = horizons.map((h, hIdx) => {
-        let deltaQuote = 0;
-        let deltaFee = 0;
-        for (const f of fillRecords) {
-          if (tMs - f.tMs >= h * 1000) {
-            const evalFrame = Math.min(frames.length - 1, f.frameIdx + Math.round((h * 1000) / TICK_MS));
-            const evalMark = marks[evalFrame];
-            const signed = f.side === "buy" ? f.qty : -f.qty;
-            deltaQuote += signed * (evalMark - f.price);
-            deltaFee += f.fee;
-          }
-        }
-        return {
-          horizon_seconds: h,
-          markout_quote: roundNum(spec.markout_base[hIdx] + deltaQuote, 2),
-          fee_quote: roundNum(deltaFee, 2),
-        };
-      });
-
-      const active_orders = [
-        {
-          internal_order_id: bidOrderId,
-          actor_id: `${spec.strategy_id}_quoter`,
-          instrument: inst,
-          side: "buy",
-          price: desiredBid,
-          quantity: spec.quote_size,
-          remaining_quantity: spec.quote_size,
-          filled_quantity: 0,
-          status: "resting",
-          created_t: bidCreatedT,
-          updated_t: bidCreatedT,
-        },
-        {
-          internal_order_id: askOrderId,
-          actor_id: `${spec.strategy_id}_quoter`,
-          instrument: inst,
-          side: "sell",
-          price: desiredAsk,
-          quantity: spec.quote_size,
-          remaining_quantity: spec.quote_size,
-          filled_quantity: 0,
-          status: "resting",
-          created_t: askCreatedT,
-          updated_t: askCreatedT,
-        },
-      ];
-
-      frameStates.push({
-        pnl,
-        hwm: roundNum(hwm, 2),
-        dd: drawdown,
-        pos,
-        fv: fairValue,
-        sub: submits,
-        cxl: cancels,
-        fills,
-        vol: roundNum(volume, 2),
-        mo: markouts.map((m) => [m.markout_quote, m.fee_quote]),
-        ao: active_orders.map((o) => [o.internal_order_id, o.side === "buy" ? 0 : 1, o.price, o.quantity, o.created_t]),
-        rf: recentFills.map((o) => [o.internal_order_id, o.side === "buy" ? 0 : 1, o.price, o.filled_quantity, o.fee_quote, o.created_t, o.updated_t]),
-      });
-    }
-
-    // Build 5-minute pre-run chart history (60 points @ 5s spacing) leading smoothly into frame 0
     const historyPoints = [];
     const histCount = 60;
     const stepMs = 5000;
@@ -781,23 +566,11 @@ function simulateStrategies(marketData) {
       });
       historyPoints.push([tOffsetMs, p, dd, mos]);
     }
-
     return {
-      strategy_id: spec.strategy_id,
-      prod_strategy_id: spec.prod_strategy_id,
+      ...spec,
       session_id: `demo-${spec.prod_strategy_id}`,
-      instrument: inst,
-      exchange: spec.exchange,
-      mode: spec.mode,
-      starting_position: spec.initial_pos,
-      drawdown_reduce: spec.drawdown_reduce,
-      drawdown_shutdown: spec.drawdown_shutdown,
-      rejects: spec.initial_rejects,
-      cancel_rejects: spec.initial_cancel_rejects,
       horizons,
       history: historyPoints,
-      logs,
-      frames: frameStates,
     };
   });
 }
@@ -899,6 +672,7 @@ const DEMO_SHIM_JS = `
 (function installLiveViewerDemoShim() {
   const DEFAULT_MARKETS = ${JSON.stringify(INSTRUMENTS)};
   const TRADE_FADE_MS = 3000;
+  const LOG_LIMIT = 500;
 
   // Start with all 6 ladders open unless the URL already specifies markets.
   const initUrl = new URL(window.location.href);
@@ -909,223 +683,555 @@ const DEMO_SHIM_JS = `
 
   let demoData = null;
   let demoLoadPromise = null;
-  let frameIndex = 0;
-  let loopCount = 0;
+  let stepInLoop = 0;
+  let totalTicks = 0;
   let playing = true;
   let timer = null;
   let demoStartEpochMs = Date.now();
   const clients = new Set();
 
+  // Per-instrument continuous stitched playback state (eliminates vertical cliffs on loop wrap).
+  const instPlay = new Map();
+  // Live mutable strategy states driven on each tick + interactive /strategy-control.
+  const liveStrategies = [];
+  const strategyById = new Map();
+
   const nativeFetch = window.fetch.bind(window);
 
-  function loadDemoData() {
-    if (!demoLoadPromise) {
-      demoLoadPromise = nativeFetch("./data.json")
-        .then((res) => {
-          if (!res.ok) throw new Error("Failed to load demo data: HTTP " + res.status);
-          return res.json();
-        })
-        .then((data) => {
-          demoData = data;
-          demoStartEpochMs = Date.now();
-          startLoop();
-          for (const client of clients) client.sendInitial();
-          return data;
-        });
+  function roundNum(value, decimals) {
+    const factor = Math.pow(10, decimals);
+    return Math.round(value * factor) / factor;
+  }
+
+  function roundQty(q) {
+    return Number(Number(q).toPrecision(8));
+  }
+
+  function tickDecimals(tick) {
+    return Math.max(0, Math.round(-Math.log10(tick)));
+  }
+
+  function roundToTick(price, tick) {
+    return roundNum(Math.round(price / tick) * tick, tickDecimals(tick));
+  }
+
+  function rawBookMid(fb) {
+    if (!fb || !fb.b.length || !fb.a.length) return 0;
+    return (fb.b[0][0] + fb.a[0][0]) / 2;
+  }
+
+  function bookMicroprice(bids, asks) {
+    if (!bids.length || !asks.length) return null;
+    const bp = bids[0].price, bq = bids[0].quantity;
+    const ap = asks[0].price, aq = asks[0].quantity;
+    if (bq + aq <= 0) return (bp + ap) / 2;
+    return (bp * aq + ap * bq) / (bq + aq);
+  }
+
+  function initPlaybackAndStrategies(data) {
+    demoStartEpochMs = Date.now();
+    const totalFrames = data.frames.length;
+    const tickByInst = new Map();
+    for (const cfg of data.strategyConfigs) tickByInst.set(cfg.instrument, cfg.tick_size);
+
+    data.instruments.forEach((inst, idx) => {
+      const tick = tickByInst.get(inst) || 0.01;
+      const origMid = rawBookMid(data.frames[0].books[inst]);
+      instPlay.set(inst, {
+        inst,
+        idx,
+        tick,
+        decimals: tickDecimals(tick),
+        origMid,
+        dir: 1, // +1 forward (0..N-1), -1 reverse (N-1..0)
+        rawFrame: 0,
+        offset: 0,
+        segmentCount: 0,
+        seq: data.frames[0].books[inst].s,
+        recentTrades: [], // { tsMs, side, price, qty }
+      });
+    });
+
+    const nowMs = demoStartEpochMs;
+    liveStrategies.length = 0;
+    strategyById.clear();
+
+    for (const cfg of data.strategyConfigs) {
+      const stBook = getStitchedBook(cfg.instrument, nowMs);
+      const startMark = bookMicroprice(stBook.bids, stBook.asks) || rawBookMid(data.frames[0].books[cfg.instrument]);
+      const decimals = tickDecimals(cfg.tick_size);
+
+      const s = {
+        cfg,
+        strategy_id: cfg.strategy_id,
+        prod_strategy_id: cfg.prod_strategy_id,
+        session_id: cfg.session_id,
+        instrument: cfg.instrument,
+        mode: cfg.mode,
+        pos: cfg.initial_pos,
+        starting_position: cfg.initial_pos,
+        startMark,
+        realizedDelta: 0,
+        totalFees: 0,
+        pnl: cfg.initial_pnl,
+        hwm: cfg.high_water_mark,
+        drawdown: roundNum(Math.max(0, cfg.high_water_mark - cfg.initial_pnl), 2),
+        drawdown_reduce: cfg.drawdown_reduce,
+        drawdown_shutdown: cfg.drawdown_shutdown,
+        fills: cfg.initial_fills,
+        submits: cfg.initial_submits,
+        cancels: cfg.initial_cancels,
+        rejects: cfg.initial_rejects,
+        cancel_rejects: cfg.initial_cancel_rejects,
+        volume: cfg.initial_volume,
+        fairValue: startMark,
+        sequence: 1000,
+        orderCounter: 1,
+        fillCountSinceStart: 0,
+        bidOrder: null,
+        askOrder: null,
+        recentFills: [],
+        pendingMarkoutFills: [],
+        markoutQuote: cfg.markout_base.slice(),
+        markoutFee: cfg.horizons.map(() => 0),
+        logId: 1,
+        logs: [],
+        history: cfg.history.map(([offsetMs, pnl, drawdown, markouts]) => ({
+          timestamp_ns: (nowMs + offsetMs) * 1e6,
+          pnl,
+          drawdown,
+          markouts: markouts.slice(),
+        })),
+        lastHistoryMs: nowMs,
+      };
+
+      pushLog(s, nowMs - 12000, "info", "Session started for " + s.strategy_id + " on " + s.instrument + " (mode=" + s.mode + ")", false);
+      pushLog(s, nowMs - 6400, "info", "Resting quotes around microprice " + roundNum(startMark, decimals), false);
+      pushLog(s, nowMs - 2100, "info", "Position synced: " + s.pos + " " + s.instrument.split(".")[1] + " · PnL " + (s.pnl >= 0 ? "+" : "") + s.pnl.toFixed(2), false);
+
+      updateStrategyQuotes(s, stBook, nowMs, false);
+      liveStrategies.push(s);
+      strategyById.set(s.strategy_id, s);
     }
-    return demoLoadPromise;
   }
 
-  function updateClockUi() {
-    const el = document.getElementById("demo-clock");
-    if (!el || !demoData) return;
-    const curSec = (frameIndex * demoData.tickMs) / 1000;
-    const totalSec = demoData.durationMs / 1000;
-    el.textContent = curSec.toFixed(1).padStart(4, "0") + "s / " + totalSec.toFixed(1) + "s";
+  function pushLog(s, tsMs, level, text, broadcast) {
+    const line = {
+      id: s.logId++,
+      level,
+      timestamp_ns: tsMs * 1e6,
+      text,
+    };
+    s.logs.push(line);
+    if (s.logs.length > LOG_LIMIT) s.logs.shift();
+    if (broadcast) {
+      const payload = JSON.stringify({ strategy_id: s.strategy_id, lines: [line] });
+      for (const client of clients) client.emit("strategy_log", payload);
+    }
   }
 
-  function computeTradesForFrame(inst, frameT, nowMs, bestBid, bestAsk) {
-    const raw = demoData.trades[inst] || [];
-    const byPrice = new Map();
-    let spread = null;
-    for (let i = 0; i < raw.length; i++) {
-      const [tMs, sideNum, price, qty] = raw[i];
-      let ageMs = frameT - tMs;
-      if (ageMs < 0 && loopCount > 0) ageMs += demoData.durationMs;
-      if (ageMs < 0 || ageMs >= TRADE_FADE_MS) continue;
-      const side = sideNum === 0 ? "buy" : "sell";
-      const lastUnixMs = nowMs - ageMs;
-      const prev = byPrice.get(price);
-      if (!prev || prev.side !== side) {
-        byPrice.set(price, { side, price, quantity: qty, count: 1, last_trade_unix_ms: lastUnixMs });
+  function advanceInstrument(ps, nowMs) {
+    const totalFrames = demoData.frames.length;
+    const prevRaw = ps.rawFrame;
+    const prevMid = rawBookMid(demoData.frames[prevRaw].books[ps.inst]) + ps.offset;
+
+    let nextRaw = prevRaw + ps.dir;
+    if (nextRaw >= totalFrames || nextRaw < 0) {
+      ps.segmentCount += 1;
+      // Pick next direction to keep price bounded near origMid without uniform mirror symmetry.
+      const driftRatio = ps.origMid > 0 ? (prevMid - ps.origMid) / ps.origMid : 0;
+      const forwardDelta = rawBookMid(demoData.frames[totalFrames - 1].books[ps.inst]) - rawBookMid(demoData.frames[0].books[ps.inst]);
+      let nextDir;
+      if (Math.abs(driftRatio) > 0.002 && forwardDelta !== 0) {
+        // Choose whichever direction moves back toward origMid.
+        nextDir = (driftRatio > 0) === (forwardDelta > 0) ? -1 : 1;
       } else {
-        prev.quantity = Number((prev.quantity + qty).toPrecision(8));
-        prev.count += 1;
-        if (lastUnixMs > prev.last_trade_unix_ms) prev.last_trade_unix_ms = lastUnixMs;
+        // Deterministic varied sequence per instrument so charts don't look uniformly periodic.
+        const pattern = [1, -1, 1, 1, -1, -1, 1, -1];
+        nextDir = pattern[(ps.segmentCount + ps.idx * 2) % pattern.length];
       }
-      if (bestBid != null && bestAsk != null && price > bestBid && price < bestAsk) {
-        if (!spread || spread.side !== side) {
-          spread = { side, quantity: qty, count: 1, last_trade_unix_ms: lastUnixMs };
-        } else {
-          spread.quantity = Number((spread.quantity + qty).toPrecision(8));
-          spread.count += 1;
-          if (lastUnixMs > spread.last_trade_unix_ms) spread.last_trade_unix_ms = lastUnixMs;
+      ps.dir = nextDir;
+      nextRaw = nextDir === 1 ? 0 : totalFrames - 1;
+      const nextRawMid = rawBookMid(demoData.frames[nextRaw].books[ps.inst]);
+      ps.offset = roundToTick(prevMid - nextRawMid, ps.tick);
+      // Safety floor so prices stay positive.
+      if (nextRawMid + ps.offset <= ps.tick * 20) {
+        ps.offset = 0;
+      }
+    }
+
+    ps.rawFrame = nextRaw;
+    ps.seq += 1;
+
+    // Collect real trades that occurred in this 200ms frame slice, shifted by ps.offset.
+    const t0 = nextRaw * demoData.tickMs;
+    const t1 = t0 + demoData.tickMs;
+    const rawTrades = demoData.trades[ps.inst] || [];
+    for (let i = 0; i < rawTrades.length; i++) {
+      const tr = rawTrades[i];
+      if (tr[0] >= t0 && tr[0] < t1) {
+        const shiftedPx = roundNum(tr[2] + ps.offset, ps.decimals);
+        if (shiftedPx > 0) {
+          ps.recentTrades.push({
+            tsMs: nowMs,
+            side: tr[1] === 0 ? "buy" : "sell",
+            price: shiftedPx,
+            qty: tr[3],
+          });
         }
       }
     }
+    while (ps.recentTrades.length > 0 && nowMs - ps.recentTrades[0].tsMs >= TRADE_FADE_MS) {
+      ps.recentTrades.shift();
+    }
+  }
+
+  function getStitchedBook(inst, nowMs) {
+    const ps = instPlay.get(inst);
+    const fb = demoData.frames[ps.rawFrame].books[inst];
+    const bids = fb.b.map(([p, q]) => ({ price: roundNum(p + ps.offset, ps.decimals), quantity: q }));
+    const asks = fb.a.map(([p, q]) => ({ price: roundNum(p + ps.offset, ps.decimals), quantity: q }));
+    const bestBid = bids[0] || null;
+    const bestAsk = asks[0] || null;
+    const mid = bestBid && bestAsk ? (bestBid.price + bestAsk.price) / 2 : null;
+    const spreadBps = bestBid && bestAsk && mid > 0 ? ((bestAsk.price - bestBid.price) / mid) * 10000 : null;
+
+    const byPrice = new Map();
+    let spread = null;
+    for (let i = 0; i < ps.recentTrades.length; i++) {
+      const tr = ps.recentTrades[i];
+      if (nowMs - tr.tsMs >= TRADE_FADE_MS) continue;
+      const prev = byPrice.get(tr.price);
+      if (!prev || prev.side !== tr.side) {
+        byPrice.set(tr.price, { side: tr.side, price: tr.price, quantity: tr.qty, count: 1, last_trade_unix_ms: tr.tsMs });
+      } else {
+        prev.quantity = roundQty(prev.quantity + tr.qty);
+        prev.count += 1;
+        if (tr.tsMs > prev.last_trade_unix_ms) prev.last_trade_unix_ms = tr.tsMs;
+      }
+      if (bestBid && bestAsk && tr.price > bestBid.price && tr.price < bestAsk.price) {
+        if (!spread || spread.side !== tr.side) {
+          spread = { side: tr.side, quantity: tr.qty, count: 1, last_trade_unix_ms: tr.tsMs };
+        } else {
+          spread.quantity = roundQty(spread.quantity + tr.qty);
+          spread.count += 1;
+          if (tr.tsMs > spread.last_trade_unix_ms) spread.last_trade_unix_ms = tr.tsMs;
+        }
+      }
+    }
+
     return {
+      instrument: inst,
+      valid: true,
+      bids,
+      asks,
+      best_bid: bestBid,
+      best_ask: bestAsk,
+      mid,
+      spread_bps: spreadBps,
+      last_update_ns: nowMs * 1e6,
+      publisher_sequence: ps.seq,
       trades: Array.from(byPrice.values()),
       spread_trades: spread,
+    };
+  }
+
+  function makeOrder(s, side, price, qty, nowMs) {
+    const id = s.strategy_id + "-" + (side === "buy" ? "b" : "a") + "-" + (s.orderCounter++);
+    return {
+      internal_order_id: id,
+      venue_order_id: id,
+      actor_id: s.strategy_id + "_quoter",
+      instrument: s.instrument,
+      side,
+      order_type: "limit",
+      time_in_force: "gtc",
+      price,
+      quantity: qty,
+      remaining_quantity: qty,
+      filled_quantity: 0,
+      fee_quote: 0,
+      status: "resting",
+      created_timestamp: nowMs * 1e6,
+      updated_timestamp: nowMs * 1e6,
+    };
+  }
+
+  function updateStrategyQuotes(s, book, nowMs, countActions) {
+    const tick = s.cfg.tick_size;
+    const bestBid = book.best_bid ? book.best_bid.price : s.fairValue - tick;
+    const bestAsk = book.best_ask ? book.best_ask.price : s.fairValue + tick;
+    const flatEps = s.cfg.fill_size * 0.05;
+
+    if (s.mode === "Stopped") {
+      if (s.bidOrder) {
+        if (countActions) s.cancels += 1;
+        s.bidOrder = null;
+      }
+      if (s.askOrder) {
+        if (countActions) s.cancels += 1;
+        s.askOrder = null;
+      }
+      return;
+    }
+
+    let wantBid = true;
+    let wantAsk = true;
+    let bidQty = s.cfg.quote_size;
+    let askQty = s.cfg.quote_size;
+
+    if (s.mode === "ReducePosition") {
+      if (Math.abs(s.pos) < flatEps) {
+        wantBid = false;
+        wantAsk = false;
+      } else if (s.pos > 0) {
+        wantBid = false;
+        askQty = roundQty(Math.min(s.cfg.quote_size, s.pos));
+      } else {
+        wantAsk = false;
+        bidQty = roundQty(Math.min(s.cfg.quote_size, -s.pos));
+      }
+    }
+
+    const desiredBid = roundToTick(Math.min(bestBid, s.fairValue - tick), tick);
+    const desiredAsk = roundToTick(Math.max(bestAsk, s.fairValue + tick), tick);
+
+    if (!wantBid) {
+      if (s.bidOrder) {
+        if (countActions) s.cancels += 1;
+        s.bidOrder = null;
+      }
+    } else if (!s.bidOrder || s.bidOrder.price !== desiredBid || s.bidOrder.quantity !== bidQty) {
+      if (s.bidOrder && countActions) s.cancels += 1;
+      if (countActions) s.submits += 1;
+      s.bidOrder = makeOrder(s, "buy", desiredBid, bidQty, nowMs);
+    }
+
+    if (!wantAsk) {
+      if (s.askOrder) {
+        if (countActions) s.cancels += 1;
+        s.askOrder = null;
+      }
+    } else if (!s.askOrder || s.askOrder.price !== desiredAsk || s.askOrder.quantity !== askQty) {
+      if (s.askOrder && countActions) s.cancels += 1;
+      if (countActions) s.submits += 1;
+      s.askOrder = makeOrder(s, "sell", desiredAsk, askQty, nowMs);
+    }
+  }
+
+  function stepStrategy(s, book, nowMs) {
+    const cfg = s.cfg;
+    const mark = bookMicroprice(book.bids, book.asks);
+    if (mark == null) return;
+    const decimals = tickDecimals(cfg.tick_size);
+
+    const wave = Math.sin((totalTicks / 75) * Math.PI * 2 * 1.5 + cfg.alpha_phase)
+      + 0.45 * Math.cos((totalTicks / 75) * Math.PI * 2 * 3 + cfg.alpha_phase * 0.7);
+    s.fairValue = roundNum(mark * (1 + (wave * cfg.alpha_bps) / 10000), decimals + 2);
+
+    updateStrategyQuotes(s, book, nowMs, true);
+
+    // Trigger realistic fills only on currently active resting orders.
+    const shouldFill = s.mode !== "Stopped"
+      && totalTicks > 0
+      && ((totalTicks + cfg.fill_offset_ticks) % cfg.fill_interval_ticks === 0);
+
+    if (shouldFill) {
+      const candidates = [];
+      if (s.bidOrder) candidates.push(s.bidOrder);
+      if (s.askOrder) candidates.push(s.askOrder);
+      if (candidates.length > 0) {
+        const chosen = candidates.length === 1
+          ? candidates[0]
+          : candidates[s.fillCountSinceStart % 2];
+        const jitter = 0.75 + ((s.fillCountSinceStart * 37 + cfg.prod_strategy_id * 13) % 50) / 100;
+        let fillQty = roundQty(Math.min(chosen.remaining_quantity, cfg.fill_size * jitter));
+        if (s.mode === "ReducePosition") {
+          fillQty = roundQty(Math.min(fillQty, Math.abs(s.pos)));
+        }
+        if (fillQty > 0) {
+          const side = chosen.side;
+          const fillPrice = chosen.price;
+          const signedQty = side === "buy" ? fillQty : -fillQty;
+          const notional = fillPrice * fillQty;
+          const fee = (notional * cfg.fee_bps) / 10000;
+
+          s.realizedDelta += signedQty * (s.startMark - fillPrice);
+          s.totalFees += fee;
+          s.pos = roundQty(s.pos + signedQty);
+          if (Math.abs(s.pos) < cfg.fill_size * 0.01) s.pos = 0;
+          s.fills += 1;
+          s.volume = roundNum(s.volume + notional, 2);
+          s.submits += 1;
+          s.fillCountSinceStart += 1;
+
+          const fillId = s.strategy_id + "-f-" + (s.orderCounter++);
+          s.recentFills.push({
+            internal_order_id: fillId,
+            venue_order_id: fillId,
+            actor_id: s.strategy_id + "_quoter",
+            instrument: s.instrument,
+            side,
+            order_type: "limit",
+            time_in_force: "gtc",
+            price: fillPrice,
+            quantity: fillQty,
+            remaining_quantity: 0,
+            filled_quantity: fillQty,
+            fee_quote: roundNum(fee, 4),
+            status: "filled",
+            created_timestamp: (nowMs - 500) * 1e6,
+            updated_timestamp: nowMs * 1e6,
+            tsMs: nowMs,
+          });
+          s.pendingMarkoutFills.push({
+            tsMs: nowMs,
+            signedQty,
+            price: fillPrice,
+            fee,
+            scored: cfg.horizons.map(() => false),
+          });
+          pushLog(s, nowMs, "info", "FILL " + side.toUpperCase() + " " + fillQty + " " + s.instrument + " @ " + fillPrice + " (pos=" + s.pos + ")", true);
+          // Refresh quotes immediately if ReducePosition just flattened.
+          if (s.mode === "ReducePosition") updateStrategyQuotes(s, book, nowMs, true);
+        }
+      }
+    }
+
+    // Score markouts against current Microprice as fills age past each horizon.
+    for (let i = s.pendingMarkoutFills.length - 1; i >= 0; i--) {
+      const f = s.pendingMarkoutFills[i];
+      let allScored = true;
+      for (let hIdx = 0; hIdx < cfg.horizons.length; hIdx++) {
+        if (!f.scored[hIdx]) {
+          if (nowMs - f.tsMs >= cfg.horizons[hIdx] * 1000) {
+            s.markoutQuote[hIdx] = roundNum(s.markoutQuote[hIdx] + f.signedQty * (mark - f.price), 2);
+            s.markoutFee[hIdx] = roundNum(s.markoutFee[hIdx] + f.fee, 2);
+            f.scored[hIdx] = true;
+          } else {
+            allScored = false;
+          }
+        }
+      }
+      if (allScored) s.pendingMarkoutFills.splice(i, 1);
+    }
+
+    // Prune recent fills older than 3000ms.
+    while (s.recentFills.length > 0 && nowMs - s.recentFills[0].tsMs >= 3000) {
+      s.recentFills.shift();
+    }
+
+    // Mark-to-market PnL and drawdown.
+    s.pnl = roundNum(cfg.initial_pnl + s.realizedDelta + s.pos * (mark - s.startMark) - s.totalFees, 2);
+    if (s.pnl > s.hwm) s.hwm = s.pnl;
+    s.drawdown = roundNum(Math.max(0, s.hwm - s.pnl), 2);
+
+    // Automatic drawdown protection (mirrors live strategy risk behavior).
+    if (s.mode !== "Stopped" && s.drawdown >= s.drawdown_shutdown) {
+      s.mode = "Stopped";
+      updateStrategyQuotes(s, book, nowMs, true);
+      pushLog(s, nowMs, "warn", "Drawdown " + s.drawdown.toFixed(2) + " hit shutdown limit " + s.drawdown_shutdown + " -> Stopped", true);
+    } else if (s.mode === "Normal" && s.drawdown >= s.drawdown_reduce) {
+      s.mode = "ReducePosition";
+      updateStrategyQuotes(s, book, nowMs, true);
+      pushLog(s, nowMs, "warn", "Drawdown " + s.drawdown.toFixed(2) + " hit reduce limit " + s.drawdown_reduce + " -> ReducePosition", true);
+    }
+
+    s.sequence += 1;
+
+    if (nowMs - s.lastHistoryMs >= 5000) {
+      s.lastHistoryMs = nowMs;
+      s.history.push({
+        timestamp_ns: nowMs * 1e6,
+        pnl: s.pnl,
+        drawdown: s.drawdown,
+        markouts: s.cfg.horizons.map((_, idx) => roundNum(s.markoutQuote[idx] - s.markoutFee[idx], 2)),
+      });
+      if (s.history.length > 5000) s.history.shift();
+    }
+  }
+
+  function buildStrategyStatus(s, nowMs) {
+    const activeOrders = [];
+    if (s.bidOrder) activeOrders.push(s.bidOrder);
+    if (s.askOrder) activeOrders.push(s.askOrder);
+
+    return {
+      schema_version: 1,
+      message_type: "strategy_status",
+      strategy_id: s.strategy_id,
+      prod_strategy_id: s.prod_strategy_id,
+      session_id: s.session_id,
+      status_subject: "demo.status." + s.prod_strategy_id,
+      control_subject: "demo.control." + s.prod_strategy_id,
+      timestamp_ns: nowMs * 1e6,
+      sequence: s.sequence,
+      received_unix_ms: nowMs,
+      wallet: null,
+      wallets: [],
+      mode: s.mode,
+      positions: [{ instrument: s.instrument, position: s.pos, starting_position: s.starting_position }],
+      pnl: s.pnl,
+      high_water_mark: s.hwm,
+      drawdown: s.drawdown,
+      drawdown_reduce: s.drawdown_reduce,
+      drawdown_shutdown: s.drawdown_shutdown,
+      pnl_mark_valid: true,
+      fair_value: s.fairValue,
+      submit_actions_sent: s.submits,
+      cancel_actions_sent: s.cancels,
+      fills: s.fills,
+      rejects: s.rejects,
+      cancel_rejects: s.cancel_rejects,
+      fill_volume_quote: s.volume,
+      gas_spent_mon: null,
+      markouts: s.cfg.horizons.map((h, idx) => ({
+        horizon_seconds: h,
+        markout_quote: s.markoutQuote[idx],
+        fee_quote: s.markoutFee[idx],
+      })),
+      feeds_valid: true,
+      feeds: [{ instrument: s.instrument, valid: true, stale: false, crossed: false, gapped: false }],
+      actors: [{
+        actor_id: s.strategy_id + "_quoter",
+        actor_type: "Quoter",
+        instrument: s.instrument,
+        valuation: "Microprice",
+        fair_value: s.fairValue,
+        fair_value_number: s.fairValue,
+        fair_value_is_valid: true,
+      }],
+      active_orders: activeOrders,
+      recently_filled_orders: s.recentFills.map(({ tsMs, ...order }) => order),
     };
   }
 
   function buildSnapshot(requestedSet, includeAvailable) {
     const nowMs = Date.now();
     const nowNs = nowMs * 1e6;
-    const frame = demoData.frames[frameIndex];
-    const totalFrames = demoData.frames.length;
-    const seqOffset = loopCount * totalFrames + frameIndex;
-
     const books = [];
     const feeds = [];
+
     for (const inst of demoData.instruments) {
       if (!requestedSet.has(inst)) continue;
-      const fb = frame.books[inst];
-      const bids = fb.b.map(([price, quantity]) => ({ price, quantity }));
-      const asks = fb.a.map(([price, quantity]) => ({ price, quantity }));
-      const bestBid = bids[0] || null;
-      const bestAsk = asks[0] || null;
-      const mid = bestBid && bestAsk ? (bestBid.price + bestAsk.price) / 2 : null;
-      const spreadBps = bestBid && bestAsk && mid > 0 ? ((bestAsk.price - bestBid.price) / mid) * 10000 : null;
-      const pubSeq = fb.s + loopCount * 200;
-      const { trades, spread_trades } = computeTradesForFrame(
-        inst,
-        frame.t,
-        nowMs,
-        bestBid?.price,
-        bestAsk?.price
-      );
+      const book = getStitchedBook(inst, nowMs);
       feeds.push({
         feed_id: inst,
         instrument: inst,
         exchange: inst.split(".")[0],
         channel: "default",
-        publisher_sequence: pubSeq,
+        publisher_sequence: book.publisher_sequence,
         publisher_session_id: "demo",
         event_ts_ns: nowNs,
         received_ts_ns: nowNs,
         normalized_ts_ns: nowNs,
         published_ts_ns: nowNs,
       });
-      books.push({
-        instrument: inst,
-        valid: true,
-        bids,
-        asks,
-        best_bid: bestBid,
-        best_ask: bestAsk,
-        mid,
-        spread_bps: spreadBps,
-        last_update_ns: nowNs,
-        publisher_sequence: pubSeq,
-        trades,
-        spread_trades,
-      });
+      books.push(book);
     }
 
-    const strategies = demoData.strategies.map((s) => {
-      const st = s.frames[frameIndex];
-      const active_orders = st.ao.map(([id, sideNum, price, qty, createdT]) => {
-        const ageMs = Math.max(0, frame.t - createdT);
-        const tsNs = (nowMs - ageMs) * 1e6;
-        return {
-          internal_order_id: id,
-          venue_order_id: id,
-          actor_id: s.strategy_id + "_quoter",
-          instrument: s.instrument,
-          side: sideNum === 0 ? "buy" : "sell",
-          order_type: "limit",
-          time_in_force: "gtc",
-          price,
-          quantity: qty,
-          remaining_quantity: qty,
-          filled_quantity: 0,
-          fee_quote: 0,
-          status: "resting",
-          created_timestamp: tsNs,
-          updated_timestamp: tsNs,
-        };
-      });
-      const recently_filled_orders = st.rf.map(([id, sideNum, price, filledQty, fee, createdT, updatedT]) => ({
-        internal_order_id: id,
-        venue_order_id: id,
-        actor_id: s.strategy_id + "_quoter",
-        instrument: s.instrument,
-        side: sideNum === 0 ? "buy" : "sell",
-        order_type: "limit",
-        time_in_force: "gtc",
-        price,
-        quantity: filledQty,
-        remaining_quantity: 0,
-        filled_quantity: filledQty,
-        fee_quote: fee,
-        status: "filled",
-        created_timestamp: (nowMs - Math.max(0, frame.t - createdT)) * 1e6,
-        updated_timestamp: (nowMs - Math.max(0, frame.t - updatedT)) * 1e6,
-      }));
-      const markouts = s.horizons.map((h, idx) => ({
-        horizon_seconds: h,
-        markout_quote: st.mo[idx][0],
-        fee_quote: st.mo[idx][1],
-      }));
-      return {
-        schema_version: 1,
-        message_type: "strategy_status",
-        strategy_id: s.strategy_id,
-        prod_strategy_id: s.prod_strategy_id,
-        session_id: s.session_id,
-        status_subject: "demo.status." + s.prod_strategy_id,
-        control_subject: "demo.control." + s.prod_strategy_id,
-        timestamp_ns: nowNs,
-        sequence: 1000 + seqOffset,
-        received_unix_ms: nowMs,
-        wallet: null,
-        wallets: [],
-        mode: s.mode,
-        positions: [{ instrument: s.instrument, position: st.pos, starting_position: s.starting_position }],
-        pnl: st.pnl,
-        high_water_mark: st.hwm,
-        drawdown: st.dd,
-        drawdown_reduce: s.drawdown_reduce,
-        drawdown_shutdown: s.drawdown_shutdown,
-        pnl_mark_valid: true,
-        fair_value: st.fv,
-        submit_actions_sent: st.sub,
-        cancel_actions_sent: st.cxl,
-        fills: st.fills,
-        rejects: s.rejects,
-        cancel_rejects: s.cancel_rejects,
-        fill_volume_quote: st.vol,
-        gas_spent_mon: null,
-        markouts,
-        feeds_valid: true,
-        feeds: [{ instrument: s.instrument, valid: true, stale: false, crossed: false, gapped: false }],
-        actors: [{
-          actor_id: s.strategy_id + "_quoter",
-          actor_type: "Quoter",
-          instrument: s.instrument,
-          valuation: "Microprice",
-          fair_value: st.fv,
-          fair_value_number: st.fv,
-          fair_value_is_valid: true,
-        }],
-        active_orders,
-        recently_filled_orders,
-      };
-    });
-
     const snap = {
-      sequence: seqOffset + 1,
+      sequence: totalTicks + 1,
       now_unix_ms: nowMs,
       book_depth: demoData.depth,
       status: {
@@ -1137,52 +1243,63 @@ const DEMO_SHIM_JS = `
       },
       feeds,
       books,
-      strategies,
+      strategies: liveStrategies.map((s) => buildStrategyStatus(s, nowMs)),
     };
     if (includeAvailable) snap.available_instruments = demoData.instruments.slice();
     return snap;
   }
 
-  function emitFrameLogs(prevT, curT) {
-    if (!demoData) return;
-    const nowMs = Date.now();
-    for (const s of demoData.strategies) {
-      const fresh = [];
-      for (const l of s.logs) {
-        if (l.t >= 0 && l.t > prevT && l.t <= curT) {
-          fresh.push({
-            id: loopCount * 1000 + l.id,
-            level: l.level,
-            timestamp_ns: nowMs * 1e6,
-            text: l.text,
-          });
-        }
-      }
-      if (fresh.length > 0) {
-        const payload = JSON.stringify({ strategy_id: s.strategy_id, lines: fresh });
-        for (const client of clients) client.emit("strategy_log", payload);
-      }
-    }
+  function updateClockUi() {
+    const el = document.getElementById("demo-clock");
+    if (!el || !demoData) return;
+    const curSec = (stepInLoop * demoData.tickMs) / 1000;
+    const totalSec = demoData.durationMs / 1000;
+    el.textContent = curSec.toFixed(1).padStart(4, "0") + "s / " + totalSec.toFixed(1) + "s";
   }
 
   function tick() {
     if (!demoData || !playing) return;
-    const prevT = demoData.frames[frameIndex].t;
-    frameIndex += 1;
-    if (frameIndex >= demoData.frames.length) {
-      frameIndex = 0;
-      loopCount += 1;
+    const nowMs = Date.now();
+    totalTicks += 1;
+    stepInLoop = (stepInLoop + 1) % demoData.frames.length;
+
+    const currentBooks = new Map();
+    for (const inst of demoData.instruments) {
+      const ps = instPlay.get(inst);
+      advanceInstrument(ps, nowMs);
+      currentBooks.set(inst, getStitchedBook(inst, nowMs));
     }
-    const curT = demoData.frames[frameIndex].t;
+
+    for (const s of liveStrategies) {
+      stepStrategy(s, currentBooks.get(s.instrument), nowMs);
+    }
+
     updateClockUi();
     for (const client of clients) client.sendUpdate();
-    emitFrameLogs(frameIndex === 0 ? -1 : prevT, curT);
   }
 
   function startLoop() {
     if (timer) return;
     updateClockUi();
     timer = setInterval(tick, demoData.tickMs);
+  }
+
+  function loadDemoData() {
+    if (!demoLoadPromise) {
+      demoLoadPromise = nativeFetch("./data.json")
+        .then((res) => {
+          if (!res.ok) throw new Error("Failed to load demo data: HTTP " + res.status);
+          return res.json();
+        })
+        .then((data) => {
+          demoData = data;
+          initPlaybackAndStrategies(data);
+          startLoop();
+          for (const client of clients) client.sendInitial();
+          return data;
+        });
+    }
+    return demoLoadPromise;
   }
 
   class DemoEventSource {
@@ -1244,20 +1361,8 @@ const DEMO_SHIM_JS = `
       await loadDemoData();
       const parsed = new URL(urlStr, window.location.origin);
       const strategyId = parsed.searchParams.get("strategy_id");
-      const s = demoData.strategies.find((item) => item.strategy_id === strategyId);
-      const nowMs = Date.now();
-      const curT = demoData.frames[frameIndex].t;
-      const lines = s
-        ? s.logs
-            .filter((l) => l.t <= curT)
-            .map((l) => ({
-              id: loopCount * 1000 + l.id,
-              level: l.level,
-              timestamp_ns: (nowMs - Math.max(0, curT - l.t)) * 1e6,
-              text: l.text,
-            }))
-        : [];
-      return new Response(JSON.stringify({ strategy_id: strategyId, lines }), {
+      const s = strategyById.get(strategyId);
+      return new Response(JSON.stringify({ strategy_id: strategyId, lines: s ? s.logs : [] }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -1266,21 +1371,15 @@ const DEMO_SHIM_JS = `
       await loadDemoData();
       const parsed = new URL(urlStr, window.location.origin);
       const strategyId = parsed.searchParams.get("strategy_id");
-      const s = demoData.strategies.find((item) => item.strategy_id === strategyId);
-      const anchorMs = demoStartEpochMs;
+      const s = strategyById.get(strategyId);
       const body = s
         ? {
             strategy_id: s.strategy_id,
             session_id: s.session_id,
             sample_interval_ms: 5000,
             capacity: 5000,
-            horizons_seconds: s.horizons,
-            points: s.history.map(([offsetMs, pnl, drawdown, markouts]) => ({
-              timestamp_ns: (anchorMs + offsetMs) * 1e6,
-              pnl,
-              drawdown,
-              markouts,
-            })),
+            horizons_seconds: s.cfg.horizons,
+            points: s.history,
           }
         : {
             strategy_id: strategyId || "",
@@ -1291,6 +1390,57 @@ const DEMO_SHIM_JS = `
             points: [],
           };
       return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    if (urlStr.startsWith("/strategy-control")) {
+      await loadDemoData();
+      const req = init?.body ? JSON.parse(init.body) : {};
+      const s = strategyById.get(req.strategy_id);
+      if (!s) {
+        return new Response(JSON.stringify({ accepted: false, message: "Unknown strategy" }), {
+          status: 404,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      const nowMs = Date.now();
+      const book = getStitchedBook(s.instrument, nowMs);
+      if (req.command === "set_mode" && ["Normal", "ReducePosition", "Stopped"].includes(req.mode)) {
+        const prevMode = s.mode;
+        s.mode = req.mode;
+        const openBefore = (s.bidOrder ? 1 : 0) + (s.askOrder ? 1 : 0);
+        updateStrategyQuotes(s, book, nowMs, true);
+        const note = s.mode === "Stopped" && openBefore > 0
+          ? " (canceled " + openBefore + " resting order" + (openBefore === 1 ? "" : "s") + ")"
+          : "";
+        pushLog(s, nowMs, "info", "Control: mode " + prevMode + " -> " + s.mode + note, true);
+      } else if (req.command === "set_drawdown_params") {
+        const reduce = Number(req.drawdown_reduce);
+        const shutdown = Number(req.drawdown_shutdown);
+        if (!Number.isFinite(reduce) || !Number.isFinite(shutdown) || reduce <= 0 || shutdown < reduce) {
+          return new Response(JSON.stringify({ accepted: false, message: "Invalid drawdown limits" }), {
+            status: 400,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        s.drawdown_reduce = reduce;
+        s.drawdown_shutdown = shutdown;
+        pushLog(s, nowMs, "info", "Control: drawdown limits set to reduce=" + reduce + ", shutdown=" + shutdown, true);
+      } else if (req.command === "reset_high_water_mark") {
+        s.hwm = s.pnl;
+        s.drawdown = 0;
+        pushLog(s, nowMs, "info", "Control: high-water mark reset to " + s.hwm.toFixed(2), true);
+      } else {
+        return new Response(JSON.stringify({ accepted: false, message: "Unsupported control command" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      s.sequence += 1;
+      const status = buildStrategyStatus(s, nowMs);
+      for (const client of clients) client.sendUpdate();
+      return new Response(JSON.stringify({ accepted: true, message: "applied", status }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -1316,9 +1466,9 @@ function buildHtml() {
   const fontsCss = fs.readFileSync(path.join(UI_DIR, "fonts.css"), "utf8");
   const viewerCss = fs.readFileSync(path.join(UI_DIR, "viewer.css"), "utf8");
   const marketFiltersCss = fs.readFileSync(path.join(SHARED_DIR, "market-filters.css"), "utf8");
+  // Keep .read-only-tag hidden so interactive strategy controls are enabled.
   const bodyHtml = fs
     .readFileSync(path.join(UI_DIR, "body.html"), "utf8")
-    .replace('class="read-only-tag" hidden', 'class="read-only-tag"')
     .replace("<body>\n", `<body>\n${DEMO_BANNER_HTML}`);
 
   const marketFiltersJs = fs.readFileSync(path.join(SHARED_DIR, "market-filters.js"), "utf8");
@@ -1376,16 +1526,17 @@ async function main() {
 
   if (doCapture || !fs.existsSync(dataPath)) {
     const marketData = await captureMarketData();
-    const strategies = simulateStrategies(marketData);
-    const payload = { ...marketData, strategies };
+    const strategyConfigs = buildStrategyConfigs();
+    const payload = { ...marketData, strategyConfigs };
     fs.writeFileSync(dataPath, JSON.stringify(payload) + "\n", "utf8");
     console.log(`Wrote ${dataPath} (${(fs.statSync(dataPath).size / 1024).toFixed(1)} KiB)`);
   } else if (doResim) {
     const existing = JSON.parse(fs.readFileSync(dataPath, "utf8"));
-    const strategies = simulateStrategies(existing);
-    const payload = { ...existing, strategies };
+    const { strategies: _oldStrategies, ...marketOnly } = existing;
+    const strategyConfigs = buildStrategyConfigs();
+    const payload = { ...marketOnly, strategyConfigs };
     fs.writeFileSync(dataPath, JSON.stringify(payload) + "\n", "utf8");
-    console.log(`Re-simulated strategies -> ${dataPath} (${(fs.statSync(dataPath).size / 1024).toFixed(1)} KiB)`);
+    console.log(`Updated strategyConfigs -> ${dataPath} (${(fs.statSync(dataPath).size / 1024).toFixed(1)} KiB)`);
   }
 
   const html = buildHtml();
