@@ -596,6 +596,33 @@ fn a_failed_cancel_is_rejected_unless_the_order_already_left() {
 }
 
 #[test]
+fn reports_whose_message_is_an_object_parse() {
+    let mut orders = orders();
+    // The reply to the leverage update sent at startup, as HelloTrade sends it.
+    let leverage = r#"{"type":"executionReport","messageType":"UpdateLeverage","id":59795110114919,"message":{"messageType":"updateLeverage","leverage":5,"instrument":"BTC","status":"settled","signature":{"sig":"0x01","payload":"0x02"},"transactionHash":"0x03"},"eventTimestamp":1796707411969691687}"#;
+    let reaction = orders.on_text(leverage, NOW).unwrap();
+    assert!(reaction.events.is_empty() && reaction.send.is_empty());
+
+    let liquidation =
+        r#"{"type":"executionReport","messageType":"Liquidation","message":{"instrument":"BTC"}}"#;
+    let error = orders.on_text(liquidation, NOW).unwrap_err();
+    assert!(
+        error.message().contains(r#"{"instrument":"BTC"}"#),
+        "{}",
+        error.message()
+    );
+
+    // An error's text is unescaped before it is matched and reported.
+    let unattributed = r#"{"type":"error","code":4003,"message":"Not \"authenticated\""}"#;
+    let error = orders.on_text(unattributed, NOW).unwrap_err();
+    assert!(
+        error.message().contains(r#"Not "authenticated""#),
+        "{}",
+        error.message()
+    );
+}
+
+#[test]
 fn what_the_order_state_cannot_explain_is_fatal() {
     let mut orders = orders();
     let id = placed(&mut orders, "o1");

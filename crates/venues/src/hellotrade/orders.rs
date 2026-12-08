@@ -30,6 +30,7 @@ use monte_core::{InstrumentId, InternalOrderId, OrderType, Side, TimeInForce, Ti
 use monte_execution::{
     ExecutionError, FeeBps, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
 };
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
@@ -392,7 +393,7 @@ impl HelloTradeOrders {
             }
             Some("error") => self.on_error_fields(
                 incoming.code.unwrap_or_default(),
-                incoming.message.as_deref().unwrap_or_default(),
+                &incoming.message.map(error_text).unwrap_or_default(),
                 incoming.trader_order_id,
                 now,
                 &mut reaction,
@@ -406,7 +407,7 @@ impl HelloTradeOrders {
                     order_id: incoming.order_id,
                     cancel_reason: incoming.cancel_reason.as_deref(),
                     match_id: incoming.match_id,
-                    message: incoming.message.as_deref(),
+                    message: incoming.message,
                     side: incoming.side.as_deref(),
                     last_filled_price: incoming.last_filled_price.as_deref(),
                     last_filled_quantity: incoming.last_filled_quantity.as_deref(),
@@ -429,70 +430,15 @@ impl HelloTradeOrders {
 
     /// Apply one message from the trading websocket. An error is fatal: the
     /// venue did something this state cannot account for, such as filling an
-    /// order this strategy did not place or busting a fill.
+    /// order this strategy did not place or busting a fill. Tests build
+    /// messages as `Value`s; this sends them through the live parser.
     #[cfg(test)]
     pub(crate) fn on_message(
         &mut self,
         message: &Value,
         now: Timestamp,
     ) -> Result<Reaction, ExecutionError> {
-        let mut reaction = Reaction::default();
-        match message["type"].as_str() {
-            Some("orderPlaced") => self.on_placed(message, now, &mut reaction)?,
-            Some("error") => self.on_error_fields(
-                message["code"].as_i64().unwrap_or_default(),
-                message["message"].as_str().unwrap_or_default(),
-                message["traderOrderId"].as_u64(),
-                now,
-                &mut reaction,
-            )?,
-            Some("executionReport") => {
-                let view = ReportView {
-                    message_type: message["messageType"].as_str().unwrap_or_default(),
-                    instrument: message["instrument"].as_str(),
-                    trader_order_id: message["traderOrderId"].as_u64(),
-                    event_timestamp: message["eventTimestamp"].as_u64(),
-                    order_id: message["orderId"].as_u64(),
-                    cancel_reason: message["cancelReason"].as_str(),
-                    match_id: message["matchId"].as_u64(),
-                    message: message["message"].as_str(),
-                    side: message["side"].as_str(),
-                    last_filled_price: message["lastFilledPrice"].as_str(),
-                    last_filled_quantity: message["lastFilledQuantity"].as_str(),
-                    remaining_open_quantity: message["remainingOpenQuantity"].as_str(),
-                    maker_taker: message["makerTaker"].as_str(),
-                    raw: message,
-                };
-                self.on_report_view(&view, now, &mut reaction)?;
-            }
-            // A `cancelAll`'s reply; each order it cancelled has its own report.
-            Some("massCanceled") => eprintln!(
-                "HelloTrade cancelled {} resting orders",
-                message["numberOfOrders"]
-            ),
-            // Acknowledged cancels end with their `Cancelled` report; session
-            // replies are handled where the session is opened.
-            _ => {}
-        }
-        Ok(reaction)
-    }
-
-    #[cfg(test)]
-    fn on_placed(
-        &mut self,
-        message: &Value,
-        now: Timestamp,
-        reaction: &mut Reaction,
-    ) -> Result<(), ExecutionError> {
-        let Some(trader_order_id) = message["traderOrderId"].as_u64() else {
-            return Err(fatal(format!(
-                "orderPlaced without traderOrderId: {message}"
-            )));
-        };
-        if self.orders.contains_key(&trader_order_id) {
-            self.placement_done(trader_order_id, now, reaction);
-        }
-        Ok(())
+        self.on_text(&message.to_string(), now)
     }
 
     /// The venue has processed the order's placement, so a cancel waiting on
@@ -613,7 +559,7 @@ impl HelloTradeOrders {
             "Liquidation" | "ManualLiquidation" => {
                 return Err(fatal(format!(
                     "HelloTrade liquidated the account: {}",
-                    report.message.unwrap_or("null")
+                    report.message.map_or("null", RawValue::get)
                 )));
             }
             _ => return Ok(()),
@@ -784,8 +730,10 @@ struct WsIncoming<'a> {
     trader_order_id: Option<u64>,
     #[serde(default)]
     code: Option<i64>,
+    /// Text on an `error`, but an object on some reports, such as
+    /// `UpdateLeverage`, `FundingRates`, and `Liquidation`.
     #[serde(default, borrow)]
-    message: Option<std::borrow::Cow<'a, str>>,
+    message: Option<&'a RawValue>,
     #[serde(default)]
     number_of_orders: Option<u64>,
     #[serde(default, borrow)]
@@ -820,7 +768,7 @@ struct ReportView<'a> {
     order_id: Option<u64>,
     cancel_reason: Option<&'a str>,
     match_id: Option<u64>,
-    message: Option<&'a str>,
+    message: Option<&'a RawValue>,
     side: Option<&'a str>,
     last_filled_price: Option<&'a str>,
     last_filled_quantity: Option<&'a str>,
@@ -913,6 +861,11 @@ fn decimal_opt(
     text.and_then(|text| text.parse::<f64>().ok())
         .filter(|value| value.is_finite())
         .ok_or_else(|| fatal(format!("HelloTrade report has no valid {field}: {raw}")))
+}
+
+/// An `error`'s `message`, which is text; anything else is shown as JSON.
+fn error_text(message: &RawValue) -> String {
+    serde_json::from_str(message.get()).unwrap_or_else(|_| message.get().to_owned())
 }
 
 fn fatal(message: String) -> ExecutionError {
