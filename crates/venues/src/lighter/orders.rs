@@ -49,7 +49,8 @@ use monte_execution::{
     CancelOrderRequest, ExecutionError, OrderEvent, RejectReason, SubmitOrderRequest,
 };
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt::Write as _;
 
 /// The most transactions one `sendTxBatch` may carry.
 pub(crate) const MAX_BATCH: usize = 50;
@@ -127,10 +128,16 @@ enum Carried {
     CancelAll,
 }
 
-/// A batch the session sends: `sendTx` for one transaction, `sendTxBatch`
-/// for more.
+/// The most transactions kept in flight across pipelined batches at once,
+/// matching Lighter's per-API-key nonce window.
+pub(crate) const MAX_IN_FLIGHT_TXS: usize = 16;
+
+/// A batch the session sends: `jsonapi/sendtx` (`sendTx`) for one transaction,
+/// `jsonapi/sendtxbatch` (`sendTxBatch`) for more.
 #[derive(Clone, Debug)]
 pub(crate) struct OutgoingBatch {
+    /// Request correlation ID for WebSocket `jsonapi/sendtx` / `jsonapi/sendtxbatch`.
+    pub(crate) id: String,
     pub(crate) txs: Vec<SignedTx>,
     /// The strategy's requests it carries, by order, in the order it sends
     /// them: a placement or cancel each, and every request a cancel-all
@@ -139,7 +146,8 @@ pub(crate) struct OutgoingBatch {
 }
 
 impl OutgoingBatch {
-    /// The form fields of the request: `(path, fields)`.
+    /// The REST form fields of the request: `(path, fields)`. Used for startup
+    /// and shutdown/fatal cancel sweeps.
     pub(crate) fn request(&self) -> (&'static str, Vec<(&'static str, String)>) {
         match self.txs.as_slice() {
             [tx] => (
@@ -162,13 +170,48 @@ impl OutgoingBatch {
             }
         }
     }
+
+    /// The WebSocket JSON frame for `jsonapi/sendtx` (single tx, raw JSON
+    /// object `tx_info`) or `jsonapi/sendtxbatch` (stringified `tx_types` and
+    /// `tx_infos` arrays).
+    pub(crate) fn ws_message(&self) -> String {
+        match self.txs.as_slice() {
+            [tx] => {
+                let mut out = String::with_capacity(64 + self.id.len() + tx.tx_info.len());
+                let _ = write!(
+                    out,
+                    r#"{{"type":"jsonapi/sendtx","data":{{"id":"{}","tx_type":{},"tx_info":{}}}}}"#,
+                    self.id, tx.tx_type, tx.tx_info
+                );
+                out
+            }
+            txs => {
+                let types: Vec<u8> = txs.iter().map(|tx| tx.tx_type).collect();
+                let infos: Vec<&str> = txs.iter().map(|tx| tx.tx_info.as_str()).collect();
+                let tx_types = serde_json::to_string(&types).expect("numbers");
+                let tx_infos = serde_json::to_string(&infos).expect("strings");
+                let tx_types_json = serde_json::to_string(&tx_types).expect("string");
+                let tx_infos_json = serde_json::to_string(&tx_infos).expect("string");
+                let mut out = String::with_capacity(
+                    80 + self.id.len() + tx_types_json.len() + tx_infos_json.len(),
+                );
+                let _ = write!(
+                    out,
+                    r#"{{"type":"jsonapi/sendtxbatch","data":{{"id":"{}","tx_types":{tx_types_json},"tx_infos":{tx_infos_json}}}}}"#,
+                    self.id
+                );
+                out
+            }
+        }
+    }
 }
 
-/// The batch awaiting its reply. Each entry stays `Some` until either
+/// One batch awaiting its reply. Each entry stays `Some` until either
 /// `on_send_reply` moves it into `executing` or an early `account_tx` frame
 /// settles it first.
 #[derive(Debug)]
 struct InFlight {
+    id: String,
     first_nonce: i64,
     entries: Vec<(String, Option<Carried>)>,
 }
@@ -202,6 +245,7 @@ pub(crate) struct LighterOrders {
     signer: LighterSigner,
     context: TxContext,
     next_client_index: ClientIndex,
+    next_request_id: u64,
     /// The API key's next transaction nonce; `None` until read from the
     /// venue, and again once a refusal leaves it unknown.
     next_nonce: Option<i64>,
@@ -211,7 +255,7 @@ pub(crate) struct LighterOrders {
     queued_cancels: Vec<ClientIndex>,
     /// Whether a cancel-all for the market waits to be sent.
     queued_cancel_all: bool,
-    in_flight: Option<InFlight>,
+    in_flight: VecDeque<InFlight>,
     /// Transactions the API server took, by hash, until `account_tx` says
     /// what they did.
     executing: HashMap<String, Carried>,
@@ -237,13 +281,14 @@ impl LighterOrders {
             signer,
             context,
             next_client_index: (now / 1_000_000) as i64 * 100,
+            next_request_id: 1,
             next_nonce: None,
             orders: HashMap::new(),
             indexes: HashMap::new(),
             queued_places: Vec::new(),
             queued_cancels: Vec::new(),
             queued_cancel_all: false,
-            in_flight: None,
+            in_flight: VecDeque::new(),
             executing: HashMap::new(),
             seen_trades: HashSet::new(),
             position: 0,
@@ -445,10 +490,27 @@ impl LighterOrders {
         events
     }
 
-    /// Whether a flush has anything to send now: something queued, no batch
-    /// in flight, and the nonce known.
+    /// Number of transactions currently awaiting their WebSocket send reply.
+    pub(crate) fn in_flight_tx_count(&self) -> usize {
+        self.in_flight.iter().map(|batch| batch.entries.len()).sum()
+    }
+
+    /// Whether any batch is currently awaiting its WebSocket send reply.
+    pub(crate) fn has_in_flight(&self) -> bool {
+        !self.in_flight.is_empty()
+    }
+
+    /// Whether `id` matches an in-flight batch's request ID.
+    pub(crate) fn has_in_flight_id(&self, id: &str) -> bool {
+        self.in_flight.iter().any(|batch| batch.id == id)
+    }
+
+    /// Whether a flush has anything to send now: something queued, room in the
+    /// in-flight transaction window, and the nonce known.
     pub(crate) fn can_send(&self) -> bool {
-        self.has_queued_requests() && self.in_flight.is_none() && self.next_nonce.is_some()
+        self.has_queued_requests()
+            && self.in_flight_tx_count() < MAX_IN_FLIGHT_TXS
+            && self.next_nonce.is_some()
     }
 
     /// Whether anything waits to be sent, whatever holds it back.
@@ -544,10 +606,18 @@ impl LighterOrders {
             )?);
         }
         self.next_nonce = Some(first_nonce + txs.len() as i64);
+        let id = self.allocate_request_id();
         Ok(OutgoingBatch {
+            id,
             txs,
             requests: Vec::new(),
         })
+    }
+
+    fn allocate_request_id(&mut self) -> String {
+        let id = format!("tx-{}", self.next_request_id);
+        self.next_request_id += 1;
+        id
     }
 
     fn sign_batch(
@@ -593,11 +663,13 @@ impl LighterOrders {
             txs.push(signed);
         }
         self.next_nonce = Some(first_nonce + txs.len() as i64);
-        self.in_flight = Some(InFlight {
+        let id = self.allocate_request_id();
+        self.in_flight.push_back(InFlight {
+            id: id.clone(),
             first_nonce,
             entries,
         });
-        Ok(OutgoingBatch { txs, requests })
+        Ok(OutgoingBatch { id, txs, requests })
     }
 
     fn tx_for(&self, entry: Carried, now_ms: i64) -> Tx {
@@ -629,29 +701,54 @@ impl LighterOrders {
     }
 
     /// Take a transaction's `Carried` entry from `executing`, or from
-    /// `in_flight` if its `account_tx` outcome arrived before the HTTP reply.
+    /// `in_flight` if its `account_tx` outcome arrived before the send reply.
     fn take_tracked_tx(&mut self, hash: &str) -> Option<Carried> {
         if let Some(entry) = self.executing.remove(hash) {
             return Some(entry);
         }
-        self.in_flight.as_mut().and_then(|in_flight| {
-            in_flight
-                .entries
-                .iter_mut()
-                .find(|(ours, _)| ours == hash)
-                .and_then(|(_, entry)| entry.take())
-        })
+        for batch in &mut self.in_flight {
+            if let Some((_, entry)) = batch.entries.iter_mut().find(|(ours, _)| ours == hash)
+                && let Some(taken) = entry.take()
+            {
+                return Some(taken);
+            }
+        }
+        None
     }
 
-    /// The reply to the batch in flight. An error is fatal.
+    /// The reply to the in-flight batch identified by `request_id`. An error is fatal.
+    pub(crate) fn on_send_reply_for(
+        &mut self,
+        request_id: &str,
+        reply: SendReply,
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
+        let Some(pos) = self.in_flight.iter().position(|b| b.id == request_id) else {
+            return Ok(Vec::new());
+        };
+        let batch = self.in_flight.remove(pos).expect("position valid");
+        self.apply_send_reply(batch, reply, now)
+    }
+
+    /// Convenience for tests that send one batch at a time without tracking IDs.
+    #[cfg(test)]
     pub(crate) fn on_send_reply(
         &mut self,
         reply: SendReply,
         now: Timestamp,
     ) -> Result<Vec<VenueEvent>, ExecutionError> {
-        let Some(batch) = self.in_flight.take() else {
+        let Some(batch) = self.in_flight.pop_front() else {
             return Ok(Vec::new());
         };
+        self.apply_send_reply(batch, reply, now)
+    }
+
+    fn apply_send_reply(
+        &mut self,
+        batch: InFlight,
+        reply: SendReply,
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
         let mut events = Vec::new();
         match reply {
             SendReply::Accepted(body) => {
@@ -682,11 +779,17 @@ impl LighterOrders {
                         "Lighter refused our signature ({message}); signing is broken"
                     )));
                 }
-                // Nothing in the batch consumed a nonce.
-                self.next_nonce = match code {
-                    Some(INVALID_NONCE | NON_INCREASING_NONCE) => None,
-                    _ => Some(batch.first_nonce),
-                };
+                // Nothing in the batch consumed a nonce. If later pipelined
+                // batches are still in flight, clear `next_nonce` so we pause
+                // new sends and re-read the venue's nonce once they settle.
+                if self.in_flight.is_empty() {
+                    self.next_nonce = match code {
+                        Some(INVALID_NONCE | NON_INCREASING_NONCE) => None,
+                        _ => Some(batch.first_nonce),
+                    };
+                } else {
+                    self.next_nonce = None;
+                }
                 let reason = refusal_reason(code, &message);
                 for (_, entry) in batch.entries {
                     if let Some(entry) = entry {

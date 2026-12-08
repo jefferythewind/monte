@@ -16,7 +16,7 @@ impl LighterOrders {
     /// whose placement was sent stay open until the venue says what became
     /// of them. The nonce is read again before anything else is sent.
     pub(crate) fn lose_connection(&mut self, now: Timestamp) -> Vec<OrderEvent> {
-        self.in_flight = None;
+        self.in_flight.clear();
         self.executing.clear();
         self.next_nonce = None;
         for index in std::mem::take(&mut self.queued_cancels) {

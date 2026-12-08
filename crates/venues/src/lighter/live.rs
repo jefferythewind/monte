@@ -9,10 +9,10 @@
 //! and its transactions' outcomes (`account_tx`).
 //!
 //! From then on, the worker signs the strategy's requests into batches (see
-//! [`super::orders`]) and sends them over REST (`sendTx`, `sendTxBatch`),
-//! one at a time, so the key's nonces reach the venue in order and each
-//! reply is the answer to one batch. Requests that arrive while a batch is
-//! out wait for the next, and go out together as one batch. Nothing else
+//! [`super::orders`]) and sends them over the WebSocket (`jsonapi/sendtx`,
+//! `jsonapi/sendtxbatch`), pipelining up to [`super::orders::MAX_IN_FLIGHT_TXS`]
+//! transactions in flight without waiting for earlier replies, so nonces reach
+//! the venue in order without queueing behind HTTP round trips. Nothing else
 //! paces requests: one over the account's rate limit comes back as a
 //! rejection like any other.
 //!
@@ -36,15 +36,15 @@
 mod recovery;
 mod rest;
 
-use super::orders::{CancelAction, LighterOrders, OutgoingBatch, SendReply};
+use super::orders::{CancelAction, LighterOrders, SendReply};
 use super::signing::LighterSigner;
 use super::tx::{TxContext, auth_token};
 use super::units::MarketUnits;
 use super::{MarketDefinition, MarketKind};
 pub(crate) use crate::live_session::RecoveryLimits;
 use crate::live_session::{
-    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, spawn_session,
-    within,
+    SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, send_text,
+    spawn_session, within,
 };
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
 use crate::worker::{
@@ -55,6 +55,7 @@ use monte_execution::{ExecutionError, OrderEvent, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 pub(crate) use rest::Rest;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::Instant;
@@ -72,35 +73,18 @@ const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
 /// No frame at all for this long, pongs included, means the connection is
 /// dead.
 const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+/// Bounds waiting for a WebSocket `jsonapi/sendtx` / `jsonapi/sendtxbatch`
+/// reply before recovering the connection.
+const SEND_REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// An auth token's life, in seconds; the venue takes up to 8 hours.
 const AUTH_LIFETIME_S: i64 = 7 * 60 * 60;
 /// How often the connection is replaced, to renew its subscriptions' auth.
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
 /// A read's auth token is renewed once this old.
 const AUTH_REUSE: Duration = Duration::from_secs(60 * 60);
-/// How long shutdown waits for an in-flight REST send and a final flush of
+/// How long shutdown waits for in-flight WS send replies and a final flush of
 /// queued cancels before falling back to `cancel_everything`.
 const SHUTDOWN_SEND_GRACE: Duration = Duration::from_secs(5);
-
-type SendTaskOutput = (
-    OutgoingBatch,
-    Result<SendReply, String>,
-    Option<monte_core::Timestamp>,
-);
-
-/// An in-flight REST batch send. Aborts its background task automatically if
-/// dropped on any exit path.
-struct InFlightSend {
-    requests: Vec<monte_core::InternalOrderId>,
-    started: monte_core::Timestamp,
-    handle: tokio::task::JoinHandle<SendTaskOutput>,
-}
-
-impl Drop for InFlightSend {
-    fn drop(&mut self) {
-        self.handle.abort();
-    }
-}
 
 /// Everything the venue needs to trade one Lighter perp.
 #[derive(Clone)]
@@ -327,45 +311,26 @@ impl Session {
 
     async fn trade(&mut self) -> SessionEnd {
         let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
-        let mut in_flight_send: Option<InFlightSend> = None;
+        let mut sent_at: VecDeque<(String, Instant)> = VecDeque::new();
         loop {
-            if in_flight_send.is_none() {
-                match self.start_flush().await {
-                    Ok(handle) => in_flight_send = handle,
-                    Err(end) => return end,
-                }
+            if let Err(end) = self.flush(&mut sent_at).await {
+                return end;
             }
             let orders = &self.orders;
-            let in_flight_ids = in_flight_send
-                .as_ref()
-                .map(|send| send.requests.as_slice())
-                .unwrap_or(&[]);
-            self.untimed.settle(&self.output, |internal_order_id| {
-                orders.is_queued(internal_order_id) || in_flight_ids.contains(internal_order_id)
-            });
+            self.untimed
+                .settle(&self.output, |internal_order_id| orders.is_queued(internal_order_id));
+            let next_deadline = sent_at.front().map(|(_, at)| *at + SEND_REPLY_TIMEOUT);
             tokio::select! {
-                joined = async {
-                    match in_flight_send.as_mut() {
-                        Some(send) => (&mut send.handle).await,
+                _ = async {
+                    match next_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
                         None => std::future::pending().await,
                     }
                 } => {
-                    let send = in_flight_send.take().expect("in-flight send just completed");
-                    let (batch, reply, done) = match joined {
-                        Ok(result) => result,
-                        Err(error) => {
-                            self.untimed
-                                .sent(&self.output, &send.requests, send.started, None);
-                            return disconnected(format!("Lighter send task failed: {error}"));
-                        }
-                    };
-                    if let Err(end) = self.finish_send(&batch, send.started, reply, done) {
-                        return end;
-                    }
+                    return disconnected("Lighter send reply timed out".to_owned());
                 }
                 frame = self.socket.next() => {
-                    if let Err(end) = self.on_frame(frame).await {
-                        self.abort_in_flight(&mut in_flight_send);
+                    if let Err(end) = self.on_frame(frame, &mut sent_at).await {
                         return end;
                     }
                 }
@@ -379,26 +344,24 @@ impl Session {
                         }
                     }
                     None => {
-                        self.drain_on_shutdown(&mut in_flight_send).await;
+                        self.drain_on_shutdown(&mut sent_at).await;
                         return SessionEnd::Shutdown;
                     }
                 },
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
-                        self.abort_in_flight(&mut in_flight_send);
                         return disconnected(format!(
                             "Lighter sent nothing for {}s",
                             SILENCE_LIMIT.as_secs()
                         ));
                     }
                     if let Err(error) = self.socket.send(Message::Ping(Vec::new().into())).await {
-                        self.abort_in_flight(&mut in_flight_send);
                         return disconnected(format!("Lighter ping failed: {error}"));
                     }
                     if self.opened.elapsed() >= CONNECTION_LIFETIME
+                        && !self.orders.has_in_flight()
                         && let Err(end) = self.renew_connection().await
                     {
-                        self.abort_in_flight(&mut in_flight_send);
                         return end;
                     }
                 }
@@ -406,39 +369,25 @@ impl Session {
         }
     }
 
-    fn abort_in_flight(&mut self, in_flight: &mut Option<InFlightSend>) {
-        if let Some(send) = in_flight.take() {
-            self.untimed
-                .sent(&self.output, &send.requests, send.started, None);
-            drop(send);
-        }
-    }
-
-    /// Wait for an in-flight send to finish (bounded by `SHUTDOWN_SEND_GRACE`)
-    /// and flush any queued shutdown cancels before returning to `run()`, so a
-    /// placement already on the wire cannot race `cancel_everything`'s nonce
-    /// and queued shutdown cancels are not dropped.
-    async fn drain_on_shutdown(&mut self, in_flight: &mut Option<InFlightSend>) {
-        if let Some(send) = in_flight.take() {
-            self.await_shutdown_send(send).await;
-        }
-        if let Ok(Some(send)) = self.start_flush().await {
-            self.await_shutdown_send(send).await;
+    /// Flush any queued shutdown cancels over WebSocket and wait briefly
+    /// (bounded by `SHUTDOWN_SEND_GRACE`) for in-flight send replies before
+    /// returning to `run()`, so an in-flight placement cannot race
+    /// `cancel_everything`'s nonce and queued shutdown cancels are not dropped.
+    async fn drain_on_shutdown(&mut self, sent_at: &mut VecDeque<(String, Instant)>) {
+        let _ = self.flush(sent_at).await;
+        let deadline = Instant::now() + SHUTDOWN_SEND_GRACE;
+        while self.orders.has_in_flight() {
+            match tokio::time::timeout_at(deadline, self.socket.next()).await {
+                Ok(frame) => {
+                    if self.on_frame(frame, sent_at).await.is_err() {
+                        break;
+                    }
+                    let _ = self.flush(sent_at).await;
+                }
+                Err(_) => break,
+            }
         }
         self.untimed.drain(&self.output);
-    }
-
-    async fn await_shutdown_send(&mut self, mut send: InFlightSend) {
-        match tokio::time::timeout(SHUTDOWN_SEND_GRACE, &mut send.handle).await {
-            Ok(Ok((batch, reply, done))) => {
-                let _ = self.finish_send(&batch, send.started, reply, done);
-            }
-            Ok(Err(_)) | Err(_) => {
-                self.untimed
-                    .sent(&self.output, &send.requests, send.started, None);
-                drop(send);
-            }
-        }
     }
 
     fn on_command(&mut self, command: WorkerCommand) {
@@ -484,6 +433,7 @@ impl Session {
     async fn on_frame(
         &mut self,
         frame: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>,
+        sent_at: &mut VecDeque<(String, Instant)>,
     ) -> Result<(), SessionEnd> {
         self.last_frame = Instant::now();
         let Some(text) = read_frame(&mut self.socket, frame, VENUE)
@@ -496,6 +446,27 @@ impl Session {
             error: ExecutionError::new(format!("Lighter sent invalid JSON ({error}): {text}")),
             connected: true,
         })?;
+        // Replies to `jsonapi/sendtx` / `jsonapi/sendtxbatch` carry our request
+        // `id`, including refusals (`{"error":{"code":...,"message":...},"id":...}`).
+        // Match them before `error_frame` so normal transaction rejections are
+        // handled as order/cancel rejections instead of triggering `SessionEnd::Fatal`.
+        if let Some(id) = message["id"].as_str().map(str::to_owned)
+            && self.orders.has_in_flight_id(&id)
+        {
+            if let Some(pos) = sent_at.iter().position(|(sent_id, _)| sent_id == &id) {
+                sent_at.remove(pos);
+            }
+            let reply = ws_send_reply(message);
+            let events = self
+                .orders
+                .on_send_reply_for(&id, reply, now_timestamp_ns())
+                .map_err(|error| SessionEnd::Fatal {
+                    error,
+                    connected: true,
+                })?;
+            self.output.emit_all(events);
+            return Ok(());
+        }
         if let Some(error) = error_frame(&message) {
             return Err(SessionEnd::Fatal {
                 error: ExecutionError::new(format!("Lighter websocket error: {error}")),
@@ -513,12 +484,13 @@ impl Session {
         Ok(())
     }
 
-    /// Sign and spawn the next queued batch on a background task so WebSocket
-    /// reads and incoming commands are never blocked by the HTTP round trip.
-    async fn start_flush(&mut self) -> Result<Option<InFlightSend>, SessionEnd> {
+    /// Sign and send queued batches over WebSocket (`jsonapi/sendtx` /
+    /// `jsonapi/sendtxbatch`), pipelining up to `MAX_IN_FLIGHT_TXS` without
+    /// waiting for earlier replies.
+    async fn flush(&mut self, sent_at: &mut VecDeque<(String, Instant)>) -> Result<(), SessionEnd> {
         if self.orders.needs_nonce() {
-            if !self.orders.has_queued_requests() {
-                return Ok(None);
+            if !self.orders.has_queued_requests() || self.orders.has_in_flight() {
+                return Ok(());
             }
             match self.rest.next_nonce().await {
                 Ok(nonce) => self.orders.set_next_nonce(nonce),
@@ -527,57 +499,28 @@ impl Session {
                 }
             }
         }
-        if !self.orders.can_send() {
-            return Ok(None);
+        while self.orders.can_send() {
+            let batch = self
+                .orders
+                .take_batch(now_timestamp_ns())
+                .map_err(|error| SessionEnd::Fatal {
+                    error: ExecutionError::new(error),
+                    connected: true,
+                })?;
+            let Some(batch) = batch else {
+                break;
+            };
+            let text = batch.ws_message();
+            let started = now_timestamp_ns();
+            let sent = send_text(&mut self.socket, text).await;
+            let done = sent.is_ok().then(now_timestamp_ns);
+            self.untimed
+                .sent(&self.output, &batch.requests, started, done);
+            if let Err(error) = sent {
+                return Err(disconnected(format!("Lighter send failed: {error}")));
+            }
+            sent_at.push_back((batch.id, Instant::now()));
         }
-        let batch = self
-            .orders
-            .take_batch(now_timestamp_ns())
-            .map_err(|error| SessionEnd::Fatal {
-                error: ExecutionError::new(error),
-                connected: true,
-            })?;
-        let Some(batch) = batch else {
-            return Ok(None);
-        };
-        let requests = batch.requests.clone();
-        // Signing is done: record send start before spawning so aborted sends
-        // still report their start time.
-        let started = now_timestamp_ns();
-        let rest = self.rest.clone();
-        let handle = tokio::spawn(async move {
-            let reply = rest.send(&batch).await;
-            let done = reply.is_ok().then(now_timestamp_ns);
-            (batch, reply, done)
-        });
-        Ok(Some(InFlightSend {
-            requests,
-            started,
-            handle,
-        }))
-    }
-
-    /// Apply the reply of a completed tracked send. A send whose outcome is
-    /// unknown is recovered as a lost connection.
-    fn finish_send(
-        &mut self,
-        batch: &OutgoingBatch,
-        started: monte_core::Timestamp,
-        reply: Result<super::orders::SendReply, String>,
-        done: Option<monte_core::Timestamp>,
-    ) -> Result<(), SessionEnd> {
-        self.untimed
-            .sent(&self.output, &batch.requests, started, done);
-        let reply = reply
-            .map_err(|error| disconnected(format!("Lighter send outcome unknown: {error}")))?;
-        let events = self
-            .orders
-            .on_send_reply(reply, now_timestamp_ns())
-            .map_err(|error| SessionEnd::Fatal {
-                error,
-                connected: true,
-            })?;
-        self.output.emit_all(events);
         Ok(())
     }
 
@@ -635,6 +578,35 @@ fn error_frame(message: &Value) -> Option<&Value> {
         .get("error")
         .filter(|error| !error.is_null())
         .or_else(|| (message["type"] == "error").then_some(message))
+}
+
+/// Convert a WebSocket `jsonapi/sendtx` / `jsonapi/sendtxbatch` reply frame
+/// (matched by `id`) into a [`SendReply`].
+///
+/// Lighter returns `{"error":{"code":...,"message":"..."},"id":"..."}` on
+/// refusal and `{"code":200,"id":"...","tx_hash":...}` on acceptance.
+fn ws_send_reply(message: Value) -> SendReply {
+    if let Some(error) = message.get("error").filter(|value| !value.is_null()) {
+        return SendReply::Refused {
+            code: error.get("code").and_then(Value::as_i64),
+            message: error
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| error.to_string(), str::to_owned),
+        };
+    }
+    let code = message.get("code").and_then(Value::as_i64);
+    if code == Some(200) {
+        SendReply::Accepted(message)
+    } else {
+        SendReply::Refused {
+            code,
+            message: message
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| message.to_string(), str::to_owned),
+        }
+    }
 }
 
 /// Connect and subscribe to the account's orders on `market_index`, its

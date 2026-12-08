@@ -107,7 +107,7 @@ impl Session {
             let reply = self.rest.send(&batch).await?;
             let refused = matches!(reply, SendReply::Refused { .. });
             self.orders
-                .on_send_reply(reply.clone(), now_timestamp_ns())
+                .on_send_reply_for(&batch.id, reply.clone(), now_timestamp_ns())
                 .map_err(|error| error.to_string())?;
             if refused {
                 return Err(format!("Lighter refused the cancel-all: {reply:?}"));

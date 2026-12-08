@@ -1117,11 +1117,40 @@ enum MockAction {
     Close,
 }
 
+struct WsSend {
+    kind: String,
+    id: String,
+    data: Value,
+}
+
+impl WsSend {
+    fn txs(&self) -> Vec<(u8, Value)> {
+        if self.kind == "jsonapi/sendtx" {
+            return vec![(
+                self.data["tx_type"].as_u64().unwrap() as u8,
+                self.data["tx_info"].clone(),
+            )];
+        }
+        let types: Vec<u8> =
+            serde_json::from_str(self.data["tx_types"].as_str().unwrap()).unwrap();
+        let infos: Vec<String> =
+            serde_json::from_str(self.data["tx_infos"].as_str().unwrap()).unwrap();
+        types
+            .into_iter()
+            .zip(infos)
+            .map(|(kind, info)| (kind, serde_json::from_str(&info).unwrap()))
+            .collect()
+    }
+}
+
 struct MockSocket {
     url: String,
     received: std_mpsc::Receiver<Value>,
     pongs: std_mpsc::Receiver<Vec<u8>>,
     connections: Arc<Mutex<Vec<tokio::sync::mpsc::UnboundedSender<MockAction>>>>,
+    send_replies: Arc<Mutex<VecDeque<Value>>>,
+    hold_sends: Arc<std::sync::atomic::AtomicBool>,
+    held_replies: Arc<Mutex<Vec<Value>>>,
 }
 
 impl MockSocket {
@@ -1132,7 +1161,13 @@ impl MockSocket {
         let (received_tx, received) = std_mpsc::channel();
         let (pongs_tx, pongs) = std_mpsc::channel();
         let connections = Arc::new(Mutex::new(Vec::new()));
+        let send_replies = Arc::new(Mutex::new(VecDeque::new()));
+        let hold_sends = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let held_replies = Arc::new(Mutex::new(Vec::new()));
         let shared = connections.clone();
+        let shared_replies = send_replies.clone();
+        let shared_hold = hold_sends.clone();
+        let shared_held = held_replies.clone();
         thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -1148,6 +1183,9 @@ impl MockSocket {
                         received_tx.clone(),
                         pongs_tx.clone(),
                         from_test,
+                        shared_replies.clone(),
+                        shared_hold.clone(),
+                        shared_held.clone(),
                     ));
                 }
             });
@@ -1157,11 +1195,35 @@ impl MockSocket {
             received,
             pongs,
             connections,
+            send_replies,
+            hold_sends,
+            held_replies,
         }
     }
 
     fn connection_count(&self) -> usize {
         self.connections.lock().unwrap().len()
+    }
+
+    /// Script the replies for subsequent `jsonapi/sendtx` / `jsonapi/sendtxbatch`
+    /// frames. `json!("accept")` replies with `code: 200`; any JSON object has
+    /// the request's `id` attached automatically.
+    fn send_replies(&self, replies: Vec<Value>) {
+        *self.send_replies.lock().unwrap() = replies.into();
+    }
+
+    fn hold_sends(&self) {
+        self.hold_sends
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn release_sends(&self) {
+        self.hold_sends
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let held: Vec<Value> = self.held_replies.lock().unwrap().drain(..).collect();
+        for reply in held {
+            self.send(reply);
+        }
     }
 
     /// Send `message` on the newest connection.
@@ -1211,6 +1273,26 @@ impl MockSocket {
             }
         }
     }
+
+    /// The next `jsonapi/sendtx` or `jsonapi/sendtxbatch` frame.
+    fn expect_send(&self) -> WsSend {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let message = self.received.recv_timeout(left).expect("no ws send");
+            if let Some(kind) = message["type"].as_str()
+                && (kind == "jsonapi/sendtx" || kind == "jsonapi/sendtxbatch")
+            {
+                let data = message["data"].clone();
+                let id = data["id"].as_str().unwrap_or_default().to_owned();
+                return WsSend {
+                    kind: kind.to_owned(),
+                    id,
+                    data,
+                };
+            }
+        }
+    }
 }
 
 async fn serve(
@@ -1218,6 +1300,9 @@ async fn serve(
     received: std_mpsc::Sender<Value>,
     pongs: std_mpsc::Sender<Vec<u8>>,
     mut from_test: tokio::sync::mpsc::UnboundedReceiver<MockAction>,
+    send_replies: Arc<Mutex<VecDeque<Value>>>,
+    hold_sends: Arc<std::sync::atomic::AtomicBool>,
+    held_replies: Arc<Mutex<Vec<Value>>>,
 ) {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::Message;
@@ -1240,6 +1325,25 @@ async fn serve(
                     Some(Ok(_)) => continue,
                 };
                 let request: Value = serde_json::from_str(&text).unwrap();
+                let req_type = request["type"].as_str().unwrap_or_default();
+                if req_type == "jsonapi/sendtx" || req_type == "jsonapi/sendtxbatch" {
+                    let id = request["data"]["id"].as_str().unwrap_or_default().to_owned();
+                    let scripted = send_replies.lock().unwrap().pop_front();
+                    let mut reply = match scripted {
+                        Some(v) if v != json!("accept") => v,
+                        _ => json!({"code": 200, "tx_hash": [], "predicted_execution_time_ms": 1}),
+                    };
+                    if let Some(obj) = reply.as_object_mut() {
+                        obj.insert("id".to_owned(), Value::String(id));
+                    }
+                    let _ = received.send(request);
+                    if hold_sends.load(std::sync::atomic::Ordering::SeqCst) {
+                        held_replies.lock().unwrap().push(reply);
+                    } else {
+                        socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                    }
+                    continue;
+                }
                 let channel = request["channel"].as_str().unwrap_or_default().to_owned();
                 let kind = channel.split('/').next().unwrap_or_default().to_owned();
                 let reply = match kind.as_str() {
@@ -1576,7 +1680,7 @@ fn trading_with_a_partial_fill(
     venue
         .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
         .unwrap();
-    let sent = api.expect_send();
+    let sent = socket.expect_send();
     let index = sent.txs()[0].1["ClientOrderIndex"].as_i64().unwrap();
     socket.send(ws_order(index, 700, "open", "0.0"));
     socket.send(trades(vec![trade_json(
@@ -1596,7 +1700,8 @@ fn trading_with_a_partial_fill(
 }
 
 /// Startup checks the API key and reads the nonce, subscribes with an auth
-/// token our key signed, and then sends orders and cancels over REST.
+/// token our key signed, and then sends orders and cancels over WebSocket
+/// (`jsonapi/sendtx` / `jsonapi/sendtxbatch`).
 #[test]
 fn the_live_venue_starts_and_trades() {
     let socket = MockSocket::start();
@@ -1633,8 +1738,9 @@ fn the_live_venue_starts_and_trades() {
     venue
         .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
         .unwrap();
-    let sent = api.expect_send();
-    assert_eq!(sent.path, "sendTx");
+    let sent = socket.expect_send();
+    assert_eq!(sent.kind, "jsonapi/sendtx");
+    assert!(!sent.id.is_empty());
     let (kind, info) = &sent.txs()[0];
     assert_eq!(*kind, 14);
     assert_eq!(info["Nonce"], 40);
@@ -1642,7 +1748,8 @@ fn the_live_venue_starts_and_trades() {
     let index = info["ClientOrderIndex"].as_i64().unwrap();
     // A cancel before any acknowledgment goes out at once, by client index.
     venue.cancel(cancel("o1")).unwrap();
-    let cancelled = api.expect_send();
+    let cancelled = socket.expect_send();
+    assert_eq!(cancelled.kind, "jsonapi/sendtx");
     assert_eq!(cancelled.txs()[0].0, 15);
     assert_eq!(cancelled.txs()[0].1["Index"], index);
     assert_eq!(cancelled.txs()[0].1["Nonce"], 41);
@@ -1660,36 +1767,52 @@ fn the_live_venue_starts_and_trades() {
     );
 }
 
-/// A burst of submits while a send is unanswered goes in one batch once it
-/// is answered: one batch is in flight at a time, so the nonces reach the
-/// venue in order.
+/// Submits sent while an earlier WebSocket send is unanswered pipeline
+/// immediately without waiting for the first reply, with strictly increasing
+/// nonces; once `MAX_IN_FLIGHT_TXS` are in flight, further submits wait until
+/// replies arrive and go out together in one `jsonapi/sendtxbatch`.
 #[test]
 fn a_burst_of_submits_goes_out_in_one_batch() {
     let socket = MockSocket::start();
     let api = MockApi::start();
     let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
     socket.expect_subscription("account_tx");
-    api.hold_sends();
-    venue
-        .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
-        .unwrap();
-    assert_eq!(api.expect_send().txs().len(), 1);
-    for n in 2..=4 {
+    socket.hold_sends();
+    // Fill the 16-tx in-flight window without releasing any WS reply: proves
+    // pipelining does not block behind the first send's RTT.
+    let mut seen_nonces = Vec::new();
+    for n in 1..=super::orders::MAX_IN_FLIGHT_TXS {
         venue
-            .submit(submit(&format!("o{n}"), Side::Buy, 0.0097, 2500.0))
+            .submit(submit(&format!("o{n}"), Side::Buy, 0.0098, 2500.0))
             .unwrap();
     }
-    // Let the worker take all three before the first send is answered.
-    thread::sleep(Duration::from_millis(200));
-    api.release_sends();
-    let batch = api.expect_send();
-    assert_eq!(batch.path, "sendTxBatch");
+    while seen_nonces.len() < super::orders::MAX_IN_FLIGHT_TXS {
+        let sent = socket.expect_send();
+        for (_, info) in sent.txs() {
+            seen_nonces.push(info["Nonce"].as_i64().unwrap());
+        }
+    }
+    assert_eq!(
+        seen_nonces,
+        (40..40 + super::orders::MAX_IN_FLIGHT_TXS as i64).collect::<Vec<_>>()
+    );
+    // Window is full: three more submits queue until replies arrive, then go
+    // out together as one `jsonapi/sendtxbatch`.
+    for n in 1..=3 {
+        venue
+            .submit(submit(&format!("queued-{n}"), Side::Buy, 0.0097, 2500.0))
+            .unwrap();
+    }
+    thread::sleep(Duration::from_millis(100));
+    socket.release_sends();
+    let batch = socket.expect_send();
+    assert_eq!(batch.kind, "jsonapi/sendtxbatch");
     let nonces: Vec<i64> = batch
         .txs()
         .iter()
         .map(|(_, info)| info["Nonce"].as_i64().unwrap())
         .collect();
-    assert_eq!(nonces, vec![41, 42, 43]);
+    assert_eq!(nonces, vec![56, 57, 58]);
 }
 
 #[test]
@@ -1906,25 +2029,23 @@ fn dropping_the_venue_with_orders_open_cancels_them() {
     assert_eq!(cancel_all.txs()[0].0, 16);
 }
 
-/// A batch the API server refused: the order is rejected and the next batch
-/// reuses the nonce.
+/// A batch the API server refused via WS `{"error":{"code":...,"message":...},"id":...}`:
+/// the order is rejected cleanly without triggering `SessionEnd::Fatal`, and
+/// the next batch reuses the nonce.
 #[test]
 fn a_refused_send_rejects_and_the_next_reuses_the_nonce() {
     let socket = MockSocket::start();
     let api = MockApi::start();
     let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
     socket.expect_subscription("account_tx");
-    api.replies(
-        "sendTx",
-        vec![
-            json!({"code": 21739, "message": "not enough margin to create the order"}),
-            json!("accept"),
-        ],
-    );
+    socket.send_replies(vec![
+        json!({"error": {"code": 21739, "message": "not enough margin to create the order"}}),
+        json!("accept"),
+    ]);
     venue
         .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
         .unwrap();
-    assert_eq!(api.expect_send().txs()[0].1["Nonce"], 40);
+    assert_eq!(socket.expect_send().txs()[0].1["Nonce"], 40);
     let events = wait_for(&mut venue, |events| !events.is_empty());
     assert!(matches!(
         events.as_slice(),
@@ -1933,10 +2054,11 @@ fn a_refused_send_rejects_and_the_next_reuses_the_nonce() {
             ..
         }]
     ));
+    assert!(venue.check_health().is_ok());
     venue
         .submit(submit("o2", Side::Buy, 0.0098, 2500.0))
         .unwrap();
-    assert_eq!(api.expect_send().txs()[0].1["Nonce"], 40);
+    assert_eq!(socket.expect_send().txs()[0].1["Nonce"], 40);
 }
 
 /// Every request is timed, so the strategy writes its action record: those
@@ -1950,22 +2072,32 @@ fn every_request_is_timed_sent_or_not() {
     let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
     assert!(venue.defers_action_records_until_timing());
     socket.expect_subscription("account_tx");
-    api.hold_sends();
-    venue
-        .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
-        .unwrap();
-    api.expect_send();
-    // While o1's send is out:
+    socket.hold_sends();
+    // Fill the 16-tx in-flight window so subsequent orders queue locally.
+    for n in 1..=super::orders::MAX_IN_FLIGHT_TXS {
+        venue
+            .submit(submit(&format!("w{n}"), Side::Buy, 0.0098, 2500.0))
+            .unwrap();
+    }
+    let mut sent_window = 0;
+    while sent_window < super::orders::MAX_IN_FLIGHT_TXS {
+        sent_window += socket.expect_send().txs().len();
+    }
+    // Drain the 16 window timings.
+    let window_timings = crate::worker::wait_for_timings(&mut venue, super::orders::MAX_IN_FLIGHT_TXS);
+    assert!(window_timings.iter().all(|(_, sent)| *sent));
+
+    // While the in-flight window is full:
     // - o2 and its cancel short-circuit locally without hitting the wire (and a
     //   second cancel of o2 is refused as not open);
-    // - cancel of already-sent o1 and submit of o3 wait for the next batch;
+    // - cancel of already-sent w1 and submit of o3 wait for the next batch;
     // - two requests are refused locally.
     venue
         .submit(submit("o2", Side::Buy, 0.0097, 2500.0))
         .unwrap();
     venue.cancel(cancel("o2")).unwrap();
     venue.cancel(cancel("o2")).unwrap();
-    venue.cancel(cancel("o1")).unwrap();
+    venue.cancel(cancel("w1")).unwrap();
     venue
         .submit(submit("o3", Side::Buy, 0.0096, 2500.0))
         .unwrap();
@@ -1974,13 +2106,11 @@ fn every_request_is_timed_sent_or_not() {
         .unwrap();
     venue.cancel(cancel("unknown")).unwrap();
     thread::sleep(Duration::from_millis(100));
-    api.release_sends();
-    // Only cancel(o1) and place(o3) go out; o2 never touches the wire.
-    assert_eq!(api.expect_send().txs().len(), 2);
+    socket.release_sends();
+    // Only cancel(w1) and place(o3) go out; o2 never touches the wire.
+    assert_eq!(socket.expect_send().txs().len(), 2);
 
-    let sent = crate::worker::wait_for_timings(&mut venue, 8);
-    // Locally cancelled and refused requests are answered while o1's HTTP send
-    // is still out, without waiting for the REST round trip to return.
+    let sent = crate::worker::wait_for_timings(&mut venue, 7);
     assert_eq!(
         sent,
         [
@@ -1989,14 +2119,13 @@ fn every_request_is_timed_sent_or_not() {
             ("o2".to_owned(), false),
             ("off-tick".to_owned(), false),
             ("unknown".to_owned(), false),
-            ("o1".to_owned(), true),
-            ("o1".to_owned(), true),
+            ("w1".to_owned(), true),
             ("o3".to_owned(), true),
         ]
     );
 }
 
-/// Cancelling a queued unsent order while a REST batch is in flight emits
+/// Cancelling a queued unsent order while the in-flight window is full emits
 /// `CancelAccepted` immediately, transitions `OrderManager` cleanly to
 /// `Canceled`, sends nothing on the wire for it, and times both requests.
 #[test]
@@ -2008,32 +2137,23 @@ fn cancelling_unsent_order_while_in_flight_skips_wire_and_updates_order_manager(
     let api = MockApi::start();
     let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
     socket.expect_subscription("account_tx");
-    api.hold_sends();
+    socket.hold_sends();
 
     let mut manager =
         OrderManager::new("s").with_cancel_identifier(CancelOrderIdentifier::InternalOrderId);
-    let OrderRequest::Submit(req1) = manager
-        .apply_intents(
-            [OrderIntent::SubmitLimit {
-                actor_id: "a1".into(),
-                instrument: instrument(),
-                side: Side::Buy,
-                price: 0.0098,
-                quantity: 2500.0,
-                post_only: true,
-            }],
-            NOW,
-        )
-        .unwrap()
-        .remove(0)
-    else {
-        panic!("expected submit");
-    };
-    let id1 = req1.internal_order_id.clone();
-    venue.submit(req1).unwrap();
-    api.expect_send();
+    // Fill the 16-tx in-flight window so the next order queues locally.
+    for n in 1..=super::orders::MAX_IN_FLIGHT_TXS {
+        venue
+            .submit(submit(&format!("w{n}"), Side::Buy, 0.0098, 2500.0))
+            .unwrap();
+    }
+    let mut sent_window = 0;
+    while sent_window < super::orders::MAX_IN_FLIGHT_TXS {
+        sent_window += socket.expect_send().txs().len();
+    }
+    let _ = crate::worker::wait_for_timings(&mut venue, super::orders::MAX_IN_FLIGHT_TXS);
 
-    // Queue o2 while o1 is in flight, then cancel o2 before o1 returns.
+    // Queue o2 while the window is full, then cancel o2 before replies arrive.
     let OrderRequest::Submit(req2) = manager
         .apply_intents(
             [OrderIntent::SubmitLimit {
@@ -2073,7 +2193,7 @@ fn cancelling_unsent_order_while_in_flight_skips_wire_and_updates_order_manager(
     );
     venue.cancel(c2).unwrap();
 
-    // CancelAccepted arrives immediately while o1's send is still held.
+    // CancelAccepted arrives immediately while the window is still held.
     let evs = wait_for(&mut venue, |evs| !evs.is_empty());
     assert!(
         matches!(
@@ -2091,23 +2211,20 @@ fn cancelling_unsent_order_while_in_flight_skips_wire_and_updates_order_manager(
         OrderStatus::Canceled
     );
 
-    // Both o2's submit and cancel are timed locally before o1 returns.
+    // Both o2's submit and cancel are timed locally before replies arrive.
     assert_eq!(
         crate::worker::wait_for_timings(&mut venue, 2),
         [(id2.to_string(), false), (id2.to_string(), false)]
     );
 
-    // Release o1's send; no second batch is sent for o2.
-    api.release_sends();
-    assert_eq!(
-        crate::worker::wait_for_timings(&mut venue, 1),
-        [(id1.to_string(), true)]
-    );
-    assert!(api.requests.try_recv().is_err());
+    // Release held replies; no frame is sent for o2.
+    socket.release_sends();
+    thread::sleep(Duration::from_millis(50));
+    assert!(socket.received.try_recv().is_err());
 }
 
-/// While a REST send is in flight, `account_tx` can deliver the transaction's
-/// outcome before the HTTP reply returns. Both status 2 (applied error) and
+/// While a send is in flight, `account_tx` can deliver the transaction's
+/// outcome before the send reply returns. Both status 2 (applied error) and
 /// status 0 (dropped, invalidating the cached nonce) must still settle the
 /// order instead of being dropped.
 #[test]
@@ -2132,7 +2249,7 @@ fn account_tx_arriving_before_send_reply_settles_in_flight_order() {
         }] if internal_order_id.as_str() == "o1"
     ));
     assert!(orders.open_orders().is_empty());
-    // The later HTTP Accepted reply does not double-reject or re-insert o1.
+    // The later Accepted reply does not double-reject or re-insert o1.
     assert!(
         orders
             .on_send_reply(accepted(&batch1), NOW)
@@ -2165,8 +2282,8 @@ fn account_tx_arriving_before_send_reply_settles_in_flight_order() {
     assert!(orders.needs_nonce());
 }
 
-/// Closing the command channel while a placement is in flight waits for that
-/// send to finish and flushes queued shutdown cancels before exiting, so the
+/// Closing the command channel while a placement is in flight flushes queued
+/// shutdown cancels and waits for in-flight WS replies before exiting, so the
 /// in-flight placement cannot race `cancel_everything`'s nonce and queued
 /// cancels are not dropped.
 #[test]
@@ -2175,29 +2292,83 @@ fn shutdown_waits_for_in_flight_send_and_flushes_queued_cancels() {
     let api = MockApi::start();
     let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
     socket.expect_subscription("account_tx");
-    api.hold_sends();
+    socket.hold_sends();
 
     venue
         .submit(submit("o1", Side::Buy, 0.0098, 2500.0))
         .unwrap();
-    let first = api.expect_send();
+    let first = socket.expect_send();
     assert_eq!(first.txs()[0].0, 14);
     assert_eq!(first.txs()[0].1["Nonce"], 40);
 
-    // Queue a cancel while o1's placement is still in flight, then drop the
-    // venue (closing the command channel) while the HTTP send is still held.
+    // Queue a cancel while o1's placement reply is still held, then drop the
+    // venue (closing the command channel).
     venue.cancel(cancel("o1")).unwrap();
-    thread::sleep(Duration::from_millis(50));
-    let dropper = thread::spawn(move || drop(venue));
-    thread::sleep(Duration::from_millis(50));
-    api.release_sends();
-
-    // The worker must finish o1's send and flush the queued cancel (tx_type 15)
-    // with the next nonce (41) before exiting.
-    let second = api.expect_send();
+    let second = socket.expect_send();
     assert_eq!(second.txs()[0].0, 15);
     assert_eq!(second.txs()[0].1["Nonce"], 41);
+
+    let dropper = thread::spawn(move || drop(venue));
+    thread::sleep(Duration::from_millis(50));
+    socket.release_sends();
     dropper.join().unwrap();
+}
+
+/// An error frame whose `id` does not match any in-flight send (e.g. a
+/// connection or subscription error) still ends the session fatally.
+#[test]
+fn unmatched_ws_error_frame_is_fatal() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    socket.expect_subscription("account_tx");
+    socket.send(json!({"error": {"code": 20001, "message": "subscription failed"}}));
+    let error = wait_unhealthy(&mut venue);
+    assert!(error.contains("subscription failed"), "{error}");
+}
+
+/// When an earlier pipelined batch is refused while a later batch is still in
+/// flight, the venue pauses new sends (`next_nonce = None`) until the later
+/// batch settles and then re-reads `nextNonce` from REST.
+#[test]
+fn pipelined_refusal_pauses_and_rereads_nonce_after_later_batch_settles() {
+    let mut orders = orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
+        .unwrap();
+    let batch1 = take(&mut orders);
+    orders
+        .submit(&submit("o2", Side::Buy, 0.0097, 2500.0), NOW)
+        .unwrap();
+    let batch2 = take(&mut orders);
+
+    let evs = orders
+        .on_send_reply_for(
+            &batch1.id,
+            SendReply::Refused {
+                code: Some(21739),
+                message: "not enough margin".to_owned(),
+            },
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(evs.len(), 1);
+    assert!(orders.needs_nonce(), "must re-read nonce after pipelined refusal");
+    assert!(orders.has_in_flight());
+
+    let evs2 = orders
+        .on_send_reply_for(
+            &batch2.id,
+            SendReply::Refused {
+                code: Some(21104),
+                message: "invalid nonce".to_owned(),
+            },
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(evs2.len(), 1);
+    assert!(!orders.has_in_flight());
+    assert!(orders.needs_nonce());
 }
 
 /// Whether Lighter reports each order a market's `CancelAllOrders` removes,
