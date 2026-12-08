@@ -46,12 +46,27 @@ fn engine() -> StrategyEngine {
         "#,
     )
     .unwrap();
-    let engine = StrategyEngine::from_config(
+    let mut engine = StrategyEngine::from_config(
         &config,
         &RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:runner"),
         &SignalRegistry::with_builtins(),
     )
     .unwrap();
+    // Give the PnL mark a valid two-sided book so order events do not pause
+    // the strategy and cancel the orders under test.
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(0, Side::Buy, 99.0, 0.0, 100.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "REF.MONUSDC",
+            BookUpdate::new(0, Side::Sell, 101.0, 0.0, 100.0),
+        )
+        .unwrap();
+    engine.take_mode_changes();
     engine
 }
 

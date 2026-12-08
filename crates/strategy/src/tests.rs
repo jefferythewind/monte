@@ -284,6 +284,105 @@ fn runtime_allows_only_cancels_when_stopped_or_paused() {
     }
 }
 
+#[test]
+fn runtime_cancels_quoter_in_cancel_only_modes_when_book_or_valuation_missing() {
+    let cancel_all = vec![OrderIntent::CancelAllForActor {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+    }];
+    let empty_books: BTreeMap<InstrumentId, BookEvent> = BTreeMap::new();
+    let empty_fair_values: BTreeMap<SignalId, SignalSnapshot> = BTreeMap::new();
+    let valid_fair_values =
+        BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let accepted = ActorOrderEvent {
+        timestamp: 42,
+        internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+        side: Side::Buy,
+        status: ActorOrderStatus::Resting,
+        remaining_quantity: 10.0,
+        filled_quantity: 0.0,
+        event: ActorOrderEventKind::Accepted,
+    };
+
+    for mode in [
+        StrategyMode::NormalPaused,
+        StrategyMode::ReducePositionPaused,
+        StrategyMode::NormalOutsideTradingHours,
+        StrategyMode::ReducePositionOutsideTradingHours,
+        StrategyMode::Stopped,
+    ] {
+        let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+        state.mode = mode;
+        let mut runtime = StrategyRuntime::new(state);
+        runtime.add_actor(ActorSlot::new(
+            Box::new(sample_quoter()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        ));
+        runtime.add_actor(ActorSlot::new(
+            Box::new(sample_aggressor()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        ));
+
+        for fair_values in [&empty_fair_values, &valid_fair_values] {
+            assert_eq!(
+                runtime.collect_actor_intents_from_updates(fair_values, &empty_books, &[], true),
+                cancel_all,
+                "forced update in {mode:?}"
+            );
+            assert_eq!(
+                runtime.collect_actor_intents_from_order_events(
+                    fair_values,
+                    &empty_books,
+                    std::slice::from_ref(&accepted),
+                    false,
+                ),
+                cancel_all,
+                "order event in {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn runtime_skips_actors_in_trading_modes_when_book_or_valuation_missing() {
+    let empty_books: BTreeMap<InstrumentId, BookEvent> = BTreeMap::new();
+    let empty_fair_values: BTreeMap<SignalId, SignalSnapshot> = BTreeMap::new();
+    let valid_fair_values =
+        BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+
+    for mode in [StrategyMode::Normal, StrategyMode::ReducePosition] {
+        let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+        state.mode = mode;
+        let mut runtime = StrategyRuntime::new(state);
+        runtime.set_position_for_instrument("KURU1.MONUSDC", 10.0);
+        runtime.add_actor(ActorSlot::new(
+            Box::new(sample_quoter()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        ));
+
+        assert!(
+            runtime
+                .collect_actor_intents_from_updates(&valid_fair_values, &empty_books, &[], true)
+                .is_empty(),
+            "missing book in {mode:?}"
+        );
+        assert!(
+            runtime
+                .collect_actor_intents_from_updates(&empty_fair_values, &books(), &[], true)
+                .is_empty(),
+            "missing valuation in {mode:?}"
+        );
+    }
+}
+
 /// A runtime in `ReducePosition` with an Aggressor on `KURU1.MONUSDC`, whose
 /// venue sizes orders in 0.001s with a minimum order value of 10.
 fn reduce_position_runtime() -> StrategyRuntime {
@@ -3081,7 +3180,13 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
 
     assert!(empty_fair_cycle.signal_notifications.is_empty());
     assert!(empty_fair_cycle.metrics.is_none());
-    assert!(empty_fair_cycle.order_intents.is_empty());
+    assert_eq!(
+        empty_fair_cycle.order_intents,
+        vec![OrderIntent::CancelAllForActor {
+            actor_id: ActorId::from("Quoter:engine"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+        }]
+    );
     assert!(empty_fair_cycle.order_requests.is_empty());
 
     let fair_cycle = engine
