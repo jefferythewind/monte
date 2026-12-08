@@ -149,7 +149,8 @@ There is no checkpoint of the book.
   (`PERPL_SEED_FROM_CHAIN`, on unless `false`): for a bounded backfill at the
   block before `START_BLOCK`, for a live resume at the block of the archive's
   newest snapshot, and for a fresh live start with an empty archive at the
-  block before the finalized head.
+  block before `START_BLOCK` (or before the finalized head when `START_BLOCK`
+  is omitted).
 - **If the walk is off or fails**, it seeds from the archive's newest
   snapshot.
 - **A bounded backfill or fresh live start with a failed walk and an empty

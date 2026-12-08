@@ -232,6 +232,7 @@ pub async fn run_from_env() -> Result<()> {
         Some(config.ws_rpc_url.clone()),
         config.rpc_timeout_secs,
     )?;
+    let run_config = RunConfig::from_env()?;
     let venue = PerplVenue::new(
         config.instance_address,
         config.markets.clone(),
@@ -241,8 +242,8 @@ pub async fn run_from_env() -> Result<()> {
     )
     // Hand the RPC over so bounded backfills, live resumes, and fresh live
     // starts can seed the book by walking the contract.
-    .with_rpc(rpc.clone());
-    let run_config = RunConfig::from_env()?;
+    .with_rpc(rpc.clone())
+    .with_start_block(run_config.start);
     let publisher = "perpl-market-data-writer";
 
     // A bounded backfill can read its logs from the ClickHouse mirror, which

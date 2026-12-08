@@ -405,6 +405,21 @@ fn fresh_follow_with_empty_archive_walks_chain_at_finalized_head_minus_one() {
             assert_eq!(order.side, BookSide::Buy);
             assert_eq!(order.price_raw, BigUint::from(price));
             assert_eq!(order.lot_raw, BigUint::from(lot));
+
+            // With an explicit START_BLOCK on an empty archive, walk at
+            // START_BLOCK - 1 rather than skipping forward to finalized_head.
+            let with_start = venue.with_start_block(Some(500));
+            let seed = runtime
+                .block_on(with_start.seed(&root, None))
+                .expect("seed with start_block")
+                .expect("walked seed with start_block");
+            assert_eq!(seed.at, SeedBlock::At(499));
+            assert!(seed.ahead.is_empty());
+            assert!(
+                seed.state.markets[0]
+                    .orders
+                    .contains_key(&OrderKey::new(account_id as u64, order_id as u64))
+            );
         },
     );
     let _ = fs::remove_dir_all(&root);
