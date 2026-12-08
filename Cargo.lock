@@ -1382,6 +1382,7 @@ dependencies = [
  "getrandom 0.3.4",
  "goldilocks-crypto",
  "hex",
+ "libc",
  "monte-actors",
  "monte-core",
  "monte-execution",

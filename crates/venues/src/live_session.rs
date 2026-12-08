@@ -228,25 +228,70 @@ pub(crate) async fn post_json(
     serde_json::from_str(&text).map_err(|error| format!("{what}: {error}: {text}"))
 }
 
+/// Room tungstenite zeroes before each socket read. Its 128 KiB default is
+/// zeroed in full on every read even though TLS records are at most 16 KiB.
+const WEBSOCKET_READ_BUFFER_BYTES: usize = 16 * 1024;
+
+#[cfg(target_os = "linux")]
+const BUSY_POLL_USECS: libc::c_int = 50;
+
+#[cfg(target_os = "linux")]
+fn tune_tcp_socket(socket: &Socket) {
+    use std::os::fd::AsRawFd;
+    let fd = match socket.get_ref() {
+        MaybeTlsStream::Plain(tcp) => tcp.as_raw_fd(),
+        MaybeTlsStream::Rustls(tls) => tls.get_ref().0.as_raw_fd(),
+        _ => return,
+    };
+    let usecs: libc::c_int = BUSY_POLL_USECS;
+    let one: libc::c_int = 1;
+    // SAFETY: setsockopt on the TCP socket owned by `socket`, with int values.
+    // Failures are non-fatal and simply leave kernel defaults in place.
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_BUSY_POLL,
+            (&usecs as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+        libc::setsockopt(
+            fd,
+            libc::IPPROTO_TCP,
+            libc::TCP_QUICKACK,
+            (&one as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn tune_tcp_socket(_socket: &Socket) {}
+
 pub(crate) async fn connect(url: &str) -> Result<Socket, String> {
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .read_buffer_size(WEBSOCKET_READ_BUFFER_BYTES);
     let (socket, _) = within(CONNECT_TIMEOUT, url, async {
-        connect_async_with_config(url, None, true).await.map_err(|error| {
-            // A refused upgrade says why in its body, e.g. that trading is
-            // not available from this host's region.
-            let body = match &error {
-                tungstenite::Error::Http(response) => response
-                    .body()
-                    .as_deref()
-                    .map(|body| format!(": {}", String::from_utf8_lossy(body))),
-                _ => None,
-            };
-            format!(
-                "cannot connect to {url}: {error}{}",
-                body.unwrap_or_default()
-            )
-        })
+        connect_async_with_config(url, Some(config), true)
+            .await
+            .map_err(|error| {
+                // A refused upgrade says why in its body, e.g. that trading is
+                // not available from this host's region.
+                let body = match &error {
+                    tungstenite::Error::Http(response) => response
+                        .body()
+                        .as_deref()
+                        .map(|body| format!(": {}", String::from_utf8_lossy(body))),
+                    _ => None,
+                };
+                format!(
+                    "cannot connect to {url}: {error}{}",
+                    body.unwrap_or_default()
+                )
+            })
     })
     .await?;
+    tune_tcp_socket(&socket);
     Ok(socket)
 }
 

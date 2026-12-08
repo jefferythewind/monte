@@ -230,6 +230,30 @@ impl Drop for BufferedOnly<'_> {
     }
 }
 
+/// Ask the kernel to busy-poll the NIC briefly before sleeping on the socket,
+/// matching `net.core.busy_poll=50` without dedicating a spinning core.
+#[cfg(target_os = "linux")]
+const BUSY_POLL_USECS: libc::c_int = 50;
+
+#[cfg(target_os = "linux")]
+fn set_busy_poll(fd: RawFd) {
+    let usecs: libc::c_int = BUSY_POLL_USECS;
+    // SAFETY: setsockopt on a socket this stream owns, with an int value.
+    // A failure (e.g. kernel without SO_BUSY_POLL) is non-fatal.
+    unsafe {
+        libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_BUSY_POLL,
+            (&usecs as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_busy_poll(_fd: RawFd) {}
+
 /// Connect a recorder's websocket, with a [`WEBSOCKET_READ_BUFFER_BYTES`]
 /// read buffer, and return the clock its messages are stamped with. Every
 /// recorder connects through this.
@@ -256,6 +280,7 @@ where
     let socket = TcpStream::connect((host, port)).await?;
     // A recorder writes only subscribes and pongs; send them at once.
     socket.set_nodelay(true)?;
+    set_busy_poll(socket.as_raw_fd());
     let last_read_ns = Arc::new(AtomicI64::new(now_ns()));
     let buffered_only = Arc::new(AtomicBool::new(false));
     let stream = ReadStamped {
