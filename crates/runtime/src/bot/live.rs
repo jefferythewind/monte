@@ -167,6 +167,8 @@ fn live_loop<V: LiveVenue>(
     stats: &mut ShadowLiveStats,
     settings: &ShadowLiveSettings,
 ) -> Result<String, CliError> {
+    const MAX_CONSECUTIVE_BAD_ENVELOPES: u64 = 50;
+    let mut consecutive_bad_envelopes: u64 = 0;
     loop {
         if shutdown_requested() {
             return graceful_shutdown(runtime, stats, "signal");
@@ -258,17 +260,30 @@ fn live_loop<V: LiveVenue>(
                 stats
                     .busy
                     .set_cause(envelope_timing::BusyCause::Envelope(instrument));
+                consecutive_bad_envelopes = 0;
             }
             Ok(None) => {
                 stats.heartbeats += 1;
                 stats.busy.set_cause(envelope_timing::BusyCause::Heartbeat);
+                consecutive_bad_envelopes = 0;
             }
             Err(error) => {
                 stats.bad_envelopes += 1;
+                consecutive_bad_envelopes += 1;
                 eprintln!(
                     "failed to parse market data envelope on {}: {error:#}",
                     message.subject
                 );
+                if consecutive_bad_envelopes >= MAX_CONSECUTIVE_BAD_ENVELOPES {
+                    return Err(stop_after_feed_error(
+                        runtime,
+                        stats,
+                        anyhow::anyhow!(
+                            "{consecutive_bad_envelopes} consecutive malformed market data envelopes on {}: {error:#}",
+                            message.subject
+                        ),
+                    ));
+                }
             }
         }
 

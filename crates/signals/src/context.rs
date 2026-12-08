@@ -179,6 +179,12 @@ impl SignalContext {
     }
 
     pub(crate) fn update_snapshot(&mut self, index: usize, snapshot: SignalSnapshot) {
+        debug_assert!(
+            !snapshot.is_valid
+                || !matches!(snapshot.value, SignalValue::Number(value) if !value.is_finite()),
+            "valid signal snapshot at index {index} has non-finite value: {:?}",
+            snapshot.value
+        );
         self.snapshots[index] = snapshot;
     }
 
