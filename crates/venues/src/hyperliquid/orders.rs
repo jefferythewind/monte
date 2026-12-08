@@ -599,20 +599,22 @@ impl HyperliquidOrders {
             (Some("orderUpdates"), Some(data)) => {
                 if let Ok(updates) = serde_json::from_str::<Vec<&RawValue>>(data.get()) {
                     for raw in updates {
-                        if let Ok(update) = serde_json::from_str::<WsOrderUpdate<'_>>(raw.get()) {
-                            let order = update.order.as_ref();
-                            let view = OrderUpdateView {
-                                coin: order.and_then(|o| o.coin.as_deref()),
-                                cloid: order.and_then(|o| o.cloid.as_deref()),
-                                oid: order.and_then(|o| o.oid),
-                                orig_sz: order.and_then(|o| o.orig_sz.as_deref()),
-                                sz: order.and_then(|o| o.sz.as_deref()),
-                                status: update.status.as_deref().unwrap_or_default(),
-                                status_timestamp: update.status_timestamp,
-                                raw: &raw,
-                            };
-                            self.on_order_update_view(&view, now, &mut events)?;
-                        }
+                        let update: WsOrderUpdate<'_> =
+                            serde_json::from_str(raw.get()).map_err(|error| {
+                                fatal(format!("Hyperliquid order update invalid JSON ({error}): {raw}"))
+                            })?;
+                        let order = update.order.as_ref();
+                        let view = OrderUpdateView {
+                            coin: order.and_then(|o| o.coin.as_deref()),
+                            cloid: order.and_then(|o| o.cloid.as_deref()),
+                            oid: order.and_then(|o| o.oid),
+                            orig_sz: order.and_then(|o| o.orig_sz.as_deref()),
+                            sz: order.and_then(|o| o.sz.as_deref()),
+                            status: update.status.as_deref().unwrap_or_default(),
+                            status_timestamp: update.status_timestamp,
+                            raw: &raw,
+                        };
+                        self.on_order_update_view(&view, now, &mut events)?;
                     }
                 }
             }
@@ -623,29 +625,36 @@ impl HyperliquidOrders {
                     && !user_fills.is_snapshot
                 {
                     for raw in user_fills.fills {
-                        if let Ok(fill) = serde_json::from_str::<WsFill<'_>>(raw.get()) {
-                            let view = FillView {
-                                liquidated_user: fill
-                                    .liquidation
-                                    .as_ref()
-                                    .map(|liq| liq.liquidated_user.as_deref()),
-                                coin: fill.coin.as_deref(),
-                                tid: fill.tid,
-                                oid: fill.oid,
-                                side: fill.side.as_deref(),
-                                sz: fill.sz.as_deref(),
-                                px: fill.px.as_deref(),
-                                fee: fill.fee.as_deref(),
-                                time: fill.time,
-                                crossed: fill.crossed,
-                                raw: &raw,
-                            };
-                            self.apply_fill_view(&view, now, &mut events, || {
-                                serde_json::from_str::<Value>(raw.get()).map_err(|error| {
-                                    fatal(format!("Hyperliquid invalid fill JSON ({error}): {raw}"))
-                                })
+                        let fill: WsFill<'_> =
+                            serde_json::from_str(raw.get()).map_err(|error| {
+                                fatal(format!("Hyperliquid fill invalid JSON ({error}): {raw}"))
                             })?;
-                        }
+                        let liquidated_user = fill
+                            .liquidation
+                            .filter(|liq| liq.get() != "null")
+                            .map(|liq| {
+                                serde_json::from_str::<WsLiquidation<'_>>(liq.get())
+                                    .ok()
+                                    .and_then(|parsed| parsed.liquidated_user)
+                            });
+                        let view = FillView {
+                            liquidated_user: liquidated_user.as_ref().map(|u| u.as_deref()),
+                            coin: fill.coin.as_deref(),
+                            tid: fill.tid,
+                            oid: fill.oid,
+                            side: fill.side.as_deref(),
+                            sz: fill.sz.as_deref(),
+                            px: fill.px.as_deref(),
+                            fee: fill.fee.as_deref(),
+                            time: fill.time,
+                            crossed: fill.crossed,
+                            raw: &raw,
+                        };
+                        self.apply_fill_view(&view, now, &mut events, || {
+                            serde_json::from_str::<Value>(raw.get()).map_err(|error| {
+                                fatal(format!("Hyperliquid invalid fill JSON ({error}): {raw}"))
+                            })
+                        })?;
                     }
                 }
             }
@@ -1225,7 +1234,7 @@ struct WsFill<'a> {
     #[serde(default)]
     crossed: Option<bool>,
     #[serde(borrow, default)]
-    liquidation: Option<WsLiquidation<'a>>,
+    liquidation: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
