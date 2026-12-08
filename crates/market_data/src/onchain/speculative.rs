@@ -30,7 +30,9 @@ use super::engine::Engine;
 use super::live::LiveSink;
 use super::proposed_logs::ProposedBlock;
 use super::source::LogSource;
-use super::{BlockRef, HeldMarkets, MarketKey, OnchainVenue};
+#[cfg(test)]
+use super::HeldMarkets;
+use super::{BlockRef, MarketKey, OnchainVenue};
 use crate::evm_rpc::RpcLog;
 use monte_engine::MarketDataUpdate;
 use anyhow::Result;
@@ -276,10 +278,9 @@ impl<V: OnchainVenue, S: LiveSink> Speculator<V, S> {
             .is_some_and(|due| due <= block.number);
         let mut published = Vec::new();
         if !logs.is_empty() || scheduled {
-            let output =
-                venue.apply_block(&mut book.state, &header, logs, &HeldMarkets::default())?;
+            let live = venue.apply_block_live(&mut book.state, &header, logs)?;
             let mut by_market: BTreeMap<usize, Vec<MarketDataUpdate>> = BTreeMap::new();
-            for (index, update) in output.live {
+            for (index, update) in live {
                 by_market.entry(index).or_default().push(update);
             }
             let received_ns = receive_now(&mut self.last_received_ns);

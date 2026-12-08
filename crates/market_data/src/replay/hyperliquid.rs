@@ -142,7 +142,9 @@ pub(crate) enum HyperliquidRawEventKind {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+use crate::live_publish::{LiveBookLevel, LiveMarketDataUpdate, LiveSide};
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub(crate) struct HyperliquidLevel {
     pub(crate) price: f64,
     pub(crate) size: f64,
@@ -150,7 +152,7 @@ pub(crate) struct HyperliquidLevel {
     pub(crate) num_orders: i64,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct SavedBbo {
     venue_ts: i64,
     bid: Option<HyperliquidLevel>,
@@ -189,6 +191,133 @@ impl HyperliquidBookState {
         Ok(updates)
     }
 
+    /// Apply an `l2Book` snapshot directly for the live stream, emitting a flat
+    /// [`LiveMarketDataUpdate::BookSnapshot`] without intermediate
+    /// `FeedBookLevel` or `BookSnapshot` copies.
+    pub(crate) fn apply_l2_book_live(
+        &mut self,
+        venue_timestamp_ns: Option<i64>,
+        bids: &[HyperliquidLevel],
+        asks: &[HyperliquidLevel],
+        instrument: &str,
+    ) -> LiveMarketDataUpdate {
+        self.bids.clear();
+        self.bids.extend_from_slice(bids);
+        self.asks.clear();
+        self.asks.extend_from_slice(asks);
+        self.finish_l2_book(venue_timestamp_ns, instrument);
+        self.live_book_snapshot()
+    }
+
+    /// Apply a `bbo` update directly for the live stream, returning a flat
+    /// [`LiveMarketDataUpdate::BookSnapshot`] only when the book changed.
+    pub(crate) fn apply_bbo_live(
+        &mut self,
+        venue_timestamp_ns: Option<i64>,
+        bid: Option<HyperliquidLevel>,
+        ask: Option<HyperliquidLevel>,
+        instrument: &str,
+    ) -> Option<LiveMarketDataUpdate> {
+        if self.apply_bbo_state(venue_timestamp_ns, bid, ask, instrument) {
+            Some(self.live_book_snapshot())
+        } else {
+            None
+        }
+    }
+
+    /// Build a flat [`LiveMarketDataUpdate::Trade`] directly for the live stream.
+    pub(crate) fn apply_trade_live(side: Side, price: f64, size: f64) -> LiveMarketDataUpdate {
+        LiveMarketDataUpdate::Trade {
+            side: LiveSide::from(side),
+            price,
+            quantity: size,
+            trade_id: None,
+        }
+    }
+
+    fn finish_l2_book(&mut self, venue_timestamp_ns: Option<i64>, instrument: &str) {
+        self.sort();
+        if let (Some(ts), Some(saved_bbo)) = (venue_timestamp_ns, self.last_bbo)
+            && ts < saved_bbo.venue_ts
+        {
+            self.apply_bbo_level(Side::Buy, saved_bbo.bid);
+            self.apply_bbo_level(Side::Sell, saved_bbo.ask);
+            self.l2_book_preserved_bbo_top += 1;
+            if self.l2_book_preserved_bbo_top == 1
+                || self.l2_book_preserved_bbo_top.is_multiple_of(1000)
+            {
+                eprintln!(
+                    "Hyperliquid {instrument}: preserved newer bbo top (venue_ts={}) \
+                     over older l2Book (venue_ts={ts}); count={}",
+                    saved_bbo.venue_ts, self.l2_book_preserved_bbo_top
+                );
+            }
+        } else if venue_timestamp_ns.is_some() {
+            self.last_bbo = None;
+        }
+        if let Some(ts) = venue_timestamp_ns {
+            self.last_book_venue_ts =
+                Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
+        }
+    }
+
+    fn apply_bbo_state(
+        &mut self,
+        venue_timestamp_ns: Option<i64>,
+        bid: Option<HyperliquidLevel>,
+        ask: Option<HyperliquidLevel>,
+        instrument: &str,
+    ) -> bool {
+        if let (Some(ts), Some(last)) = (venue_timestamp_ns, self.last_book_venue_ts)
+            && ts < last
+        {
+            self.stale_bbo_dropped += 1;
+            if self.stale_bbo_dropped == 1 || self.stale_bbo_dropped.is_multiple_of(1000) {
+                eprintln!(
+                    "Hyperliquid {instrument}: dropped stale bbo (venue_ts={ts} < {last}); \
+                     count={}",
+                    self.stale_bbo_dropped
+                );
+            }
+            return false;
+        }
+        if let Some(ts) = venue_timestamp_ns {
+            self.last_book_venue_ts =
+                Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
+            self.last_bbo = Some(SavedBbo {
+                venue_ts: ts,
+                bid,
+                ask,
+            });
+        } else {
+            self.last_bbo = None;
+        }
+        let bid_changed = self.apply_bbo_level(Side::Buy, bid);
+        let ask_changed = self.apply_bbo_level(Side::Sell, ask);
+        bid_changed || ask_changed
+    }
+
+    fn live_book_snapshot(&self) -> LiveMarketDataUpdate {
+        LiveMarketDataUpdate::BookSnapshot {
+            bids: self.live_levels(Side::Buy),
+            asks: self.live_levels(Side::Sell),
+        }
+    }
+
+    fn live_levels(&self, side: Side) -> Vec<LiveBookLevel> {
+        let levels = match side {
+            Side::Buy => &self.bids,
+            Side::Sell => &self.asks,
+        };
+        levels
+            .iter()
+            .map(|level| {
+                LiveBookLevel::new(level.price, level.size)
+                    .with_order_count(u32::try_from(level.num_orders).ok())
+            })
+            .collect()
+    }
+
     fn updates(
         &mut self,
         timestamp: Timestamp,
@@ -203,29 +332,7 @@ impl HyperliquidBookState {
                 // an older venue timestamp across the two subscriptions.
                 self.bids = bids;
                 self.asks = asks;
-                self.sort();
-                if let (Some(ts), Some(saved_bbo)) = (venue_timestamp_ns, self.last_bbo.clone())
-                    && ts < saved_bbo.venue_ts
-                {
-                    self.apply_bbo_level(Side::Buy, saved_bbo.bid);
-                    self.apply_bbo_level(Side::Sell, saved_bbo.ask);
-                    self.l2_book_preserved_bbo_top += 1;
-                    if self.l2_book_preserved_bbo_top == 1
-                        || self.l2_book_preserved_bbo_top.is_multiple_of(1000)
-                    {
-                        eprintln!(
-                            "Hyperliquid {instrument}: preserved newer bbo top (venue_ts={}) \
-                             over older l2Book (venue_ts={ts}); count={}",
-                            saved_bbo.venue_ts, self.l2_book_preserved_bbo_top
-                        );
-                    }
-                } else if venue_timestamp_ns.is_some() {
-                    self.last_bbo = None;
-                }
-                if let Some(ts) = venue_timestamp_ns {
-                    self.last_book_venue_ts =
-                        Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
-                }
+                self.finish_l2_book(venue_timestamp_ns, instrument.as_str());
                 Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
                     instrument,
@@ -234,33 +341,7 @@ impl HyperliquidBookState {
                 ))])
             }
             HyperliquidRawEventKind::Bbo { bid, ask } => {
-                if let (Some(ts), Some(last)) = (venue_timestamp_ns, self.last_book_venue_ts)
-                    && ts < last
-                {
-                    self.stale_bbo_dropped += 1;
-                    if self.stale_bbo_dropped == 1 || self.stale_bbo_dropped.is_multiple_of(1000) {
-                        eprintln!(
-                            "Hyperliquid {instrument}: dropped stale bbo (venue_ts={ts} < {last}); \
-                             count={}",
-                            self.stale_bbo_dropped
-                        );
-                    }
-                    return Ok(Vec::new());
-                }
-                if let Some(ts) = venue_timestamp_ns {
-                    self.last_book_venue_ts =
-                        Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
-                    self.last_bbo = Some(SavedBbo {
-                        venue_ts: ts,
-                        bid: bid.clone(),
-                        ask: ask.clone(),
-                    });
-                } else {
-                    self.last_bbo = None;
-                }
-                let bid_changed = self.apply_bbo_level(Side::Buy, bid);
-                let ask_changed = self.apply_bbo_level(Side::Sell, ask);
-                if bid_changed || ask_changed {
+                if self.apply_bbo_state(venue_timestamp_ns, bid, ask, instrument.as_str()) {
                     Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                         timestamp,
                         instrument,
@@ -282,33 +363,32 @@ impl HyperliquidBookState {
 
     fn apply_bbo_level(&mut self, side: Side, level: Option<HyperliquidLevel>) -> bool {
         let Some(level) = level else {
-            return !self.clear_side(side).is_empty();
+            return self.clear_side(side);
         };
 
-        let removed_count = self.remove_levels_better_than(side, level.price).len();
-        let before = self.set_level(side, level.clone());
-        removed_count > 0 || before != level.size
+        let removed = self.remove_levels_better_than(side, level.price);
+        let before = self.set_level(side, level);
+        removed || before != level.size
     }
 
-    fn clear_side(&mut self, side: Side) -> Vec<HyperliquidLevel> {
-        match side {
-            Side::Buy => std::mem::take(&mut self.bids),
-            Side::Sell => std::mem::take(&mut self.asks),
-        }
-    }
-
-    fn remove_levels_better_than(&mut self, side: Side, price: f64) -> Vec<HyperliquidLevel> {
+    fn clear_side(&mut self, side: Side) -> bool {
         let levels = match side {
             Side::Buy => &mut self.bids,
             Side::Sell => &mut self.asks,
         };
-        let removed = levels
-            .iter()
-            .filter(|level| better_price(side, level.price, price))
-            .cloned()
-            .collect::<Vec<_>>();
+        let was_non_empty = !levels.is_empty();
+        levels.clear();
+        was_non_empty
+    }
+
+    fn remove_levels_better_than(&mut self, side: Side, price: f64) -> bool {
+        let levels = match side {
+            Side::Buy => &mut self.bids,
+            Side::Sell => &mut self.asks,
+        };
+        let before = levels.len();
         levels.retain(|level| !better_price(side, level.price, price));
-        removed
+        levels.len() != before
     }
 
     fn set_level(&mut self, side: Side, level: HyperliquidLevel) -> f64 {
