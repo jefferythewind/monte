@@ -665,6 +665,7 @@ fn a_failed_read_fails_only_its_poll() {
     client.read_off_thread().unwrap();
     let (polled, waits) = poll_until_finished(&mut client, &done);
     assert!(polled.is_err());
+    assert!(!client.behind());
     assert_eq!(waits, 1);
     assert_eq!(client.next_block, 10);
     let (polled, waits) = poll_until_finished(&mut client, &done);

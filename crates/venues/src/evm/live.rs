@@ -70,9 +70,7 @@ pub trait PolledVenue: ExecutionVenue {
     fn behind(&self) -> bool;
     /// The last poll returned early while waiting for an off-thread read, so
     /// it neither succeeded nor failed.
-    fn poll_waiting(&self) -> bool {
-        false
-    }
+    fn poll_waiting(&self) -> bool;
     /// Call `waker` whenever a send returns.
     fn on_send_done(&mut self, waker: SendWaker);
     /// Make polling's RPC reads off the worker thread, waking it with each
@@ -460,6 +458,7 @@ mod tests {
 
     struct ScriptedVenue {
         polls: VecDeque<ScriptedPoll>,
+        polls_run: Arc<AtomicUsize>,
         behind: bool,
         waiting: bool,
     }
@@ -484,6 +483,7 @@ mod tests {
 
     impl PolledVenue for ScriptedVenue {
         fn try_poll(&mut self) -> Result<Vec<VenueEvent>, ExecutionError> {
+            self.polls_run.fetch_add(1, Ordering::SeqCst);
             let next = self.polls.pop_front().unwrap_or(ScriptedPoll {
                 result: Ok(Vec::new()),
                 behind: false,
@@ -546,6 +546,7 @@ mod tests {
                     waiting: false,
                 },
             ]),
+            polls_run: Arc::new(AtomicUsize::new(0)),
             behind: false,
             waiting: false,
         };
@@ -585,6 +586,7 @@ mod tests {
     /// consecutive failure counter.
     #[test]
     fn completed_behind_poll_resets_failure_streak() {
+        let polls_run = Arc::new(AtomicUsize::new(0));
         let venue = ScriptedVenue {
             polls: VecDeque::from([
                 ScriptedPoll {
@@ -603,6 +605,7 @@ mod tests {
                     waiting: false,
                 },
             ]),
+            polls_run: polls_run.clone(),
             behind: false,
             waiting: false,
         };
@@ -617,7 +620,15 @@ mod tests {
         )
         .unwrap();
 
-        thread::sleep(Duration::from_millis(60));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while polls_run.load(Ordering::SeqCst) < 4 {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for scripted polls to run (ran {})",
+                polls_run.load(Ordering::SeqCst)
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
         assert!(
             worker.check_health().is_ok(),
             "completed catch-up poll should have reset the failure streak"

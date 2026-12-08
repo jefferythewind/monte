@@ -881,6 +881,9 @@ impl ChainTransport for RpcTransport {
         let polled = self.poll_once();
         let Some(reader) = &mut self.reader else {
             self.waiting = false;
+            if polled.is_err() {
+                self.behind = false;
+            }
             return polled;
         };
         if reader.take_waiting() {
@@ -891,6 +894,9 @@ impl ChainTransport for RpcTransport {
             return Ok(Vec::new());
         }
         self.waiting = false;
+        if polled.is_err() {
+            self.behind = false;
+        }
         reader.finish();
         polled
     }
