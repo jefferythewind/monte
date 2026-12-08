@@ -18,6 +18,7 @@ use super::{OUTSIDE_SENDER, Result, RpcTransport, SendState, error};
 use crate::evm::hex::{hex_data, parse_contract_address};
 use crate::evm::nonce::is_nonce_error;
 use crate::evm::signer::Eip1559Transaction;
+use crate::evm::sync_send::SYNC_SEND_TIMEOUT_CODE;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -40,11 +41,27 @@ const SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(200);
 #[cfg(test)]
 const SETTLE_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
+/// Brief pause before reading resting orders when an original unconfirmed
+/// transaction was just confirmed as mined, so load-balanced RPC nodes catch
+/// up before `eth_call` reads `"latest"`.
+#[cfg(not(test))]
+const SETTLE_AFTER_MINED: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const SETTLE_AFTER_MINED: Duration = Duration::from_millis(10);
+
 struct Unresolved {
     hash: String,
     nonce: u64,
     max_fee_per_gas: u128,
     max_priority_fee_per_gas: u128,
+}
+
+enum SettledAs {
+    /// Our 0-value replacement mined, so the original order tx cannot execute.
+    Replaced,
+    /// The original tx (or another tx at its nonce) mined; a resting order may
+    /// have been placed in a very recent block.
+    OriginalMined,
 }
 
 impl RpcTransport {
@@ -104,6 +121,7 @@ impl RpcTransport {
 
         let mut still_unresolved = Vec::new();
         let mut blocked_reason: Option<String> = None;
+        let mut any_original_mined = false;
         for tx in &unresolved {
             if let Some(reason) = &blocked_reason {
                 still_unresolved.push(format!(
@@ -112,14 +130,22 @@ impl RpcTransport {
                 ));
                 continue;
             }
-            if let Err(err) = self.settle_one(tx, outside_sender) {
-                let reason = err.message().to_owned();
-                still_unresolved.push(format!("nonce {} ({}): {reason}", tx.nonce, tx.hash));
-                // EVM nonces execute strictly in order: once a lower nonce
-                // cannot be confirmed or replaced, higher nonces cannot mine
-                // either, and trying each one would multiply shutdown timeouts.
-                blocked_reason = Some(reason);
+            match self.settle_one(tx, outside_sender) {
+                Ok(SettledAs::Replaced) => {}
+                Ok(SettledAs::OriginalMined) => any_original_mined = true,
+                Err(err) => {
+                    let reason = err.message().to_owned();
+                    still_unresolved.push(format!("nonce {} ({}): {reason}", tx.nonce, tx.hash));
+                    // EVM nonces execute strictly in order: once a lower nonce
+                    // cannot be confirmed or replaced, higher nonces cannot mine
+                    // either, and trying each one would multiply shutdown timeouts.
+                    blocked_reason = Some(reason);
+                }
             }
+        }
+
+        if any_original_mined {
+            std::thread::sleep(SETTLE_AFTER_MINED);
         }
 
         if still_unresolved.is_empty() {
@@ -134,17 +160,17 @@ impl RpcTransport {
         )))
     }
 
-    fn settle_one(&mut self, tx: &Unresolved, outside_sender: bool) -> Result<()> {
+    fn settle_one(&mut self, tx: &Unresolved, outside_sender: bool) -> Result<SettledAs> {
         if let Ok(Some(_receipt)) = self
             .rpc
             .nullable::<Value>("eth_getTransactionReceipt", json!([tx.hash]))
         {
             self.pending.remove(&tx.hash);
-            return Ok(());
+            return Ok(SettledAs::OriginalMined);
         }
         if self.nonce_confirmed(tx.nonce) {
             self.pending.remove(&tx.hash);
-            return Ok(());
+            return Ok(SettledAs::OriginalMined);
         }
         if outside_sender {
             return Err(error(
@@ -183,22 +209,33 @@ impl RpcTransport {
                 self.gas_spent
                     .charge(REPLACEMENT_NOOP_GAS, receipt["effectiveGasPrice"].as_str());
                 self.pending.remove(&tx.hash);
-                Ok(())
+                Ok(SettledAs::Replaced)
             }
             Ok(None) => {
                 if self.wait_for_nonce_confirmed(tx.nonce) {
                     self.pending.remove(&tx.hash);
-                    Ok(())
+                    Ok(SettledAs::OriginalMined)
                 } else {
                     Err(error(
                         "replacement send returned no receipt and nonce is still unconfirmed",
                     ))
                 }
             }
+            Err(err) if err.may_be_live || err.code == Some(SYNC_SEND_TIMEOUT_CODE) => {
+                if self.wait_for_nonce_confirmed(tx.nonce) {
+                    self.pending.remove(&tx.hash);
+                    Ok(SettledAs::OriginalMined)
+                } else {
+                    Err(error(format!(
+                        "replacement send unconfirmed ({}) and nonce is still unconfirmed",
+                        err.message
+                    )))
+                }
+            }
             Err(refusal) if is_nonce_error(&refusal.message) => {
                 if self.wait_for_nonce_confirmed(tx.nonce) {
                     self.pending.remove(&tx.hash);
-                    Ok(())
+                    Ok(SettledAs::OriginalMined)
                 } else {
                     Err(error(format!(
                         "replacement refused ({}) and nonce is still unconfirmed",
@@ -209,7 +246,7 @@ impl RpcTransport {
             Err(err) => {
                 if self.nonce_confirmed(tx.nonce) {
                     self.pending.remove(&tx.hash);
-                    Ok(())
+                    Ok(SettledAs::OriginalMined)
                 } else {
                     Err(error(format!("replacement send failed: {}", err.message)))
                 }
@@ -496,5 +533,30 @@ mod tests {
         let cancels = client.sweep_after_fatal(|_| Ok(2)).unwrap();
         assert_eq!(cancels, 2);
         assert!(server.join().unwrap().is_empty());
+    }
+
+    /// An EIP-7966 sync-send timeout (code 4) on the replacement polls the
+    /// account's confirmed nonce until the nonce settles.
+    #[test]
+    fn sweep_polls_confirmed_nonce_after_eip7966_sync_send_timeout() {
+        let (url, server) = mock_rpc(vec![
+            ("eth_getTransactionReceipt", json!({"result": null})),
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            (
+                "eth_sendRawTransactionSync",
+                json!({"error": {"code": SYNC_SEND_TIMEOUT_CODE, "message": "timeout"}}),
+            ),
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            ("eth_getTransactionCount", json!({"result": "0x6"})),
+        ]);
+        let mut client = transport(url);
+        client
+            .pending
+            .insert("0xorig".into(), unconfirmed(5, 100, 10));
+
+        let cancels = client.sweep_after_fatal(|_| Ok(0)).unwrap();
+        assert_eq!(cancels, 0);
+        assert!(client.pending.is_empty());
+        assert_eq!(server.join().unwrap().len(), 5);
     }
 }
