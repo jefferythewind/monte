@@ -572,11 +572,13 @@ fn poll_until_finished(
     loop {
         let polled = client.poll();
         if client.reader.as_ref().unwrap().polls_finished() > finished {
+            assert!(!client.poll_waiting());
             return (polled, waits);
         }
         // A waiting run changes nothing and comes back soon.
         assert!(polled.unwrap().is_empty());
         assert!(client.behind());
+        assert!(client.poll_waiting());
         waits += 1;
         wait(done);
     }

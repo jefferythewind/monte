@@ -46,6 +46,10 @@ impl<T: ChainTransport> PolledVenue for CrystalExecutionVenue<T> {
         self.transport().behind()
     }
 
+    fn poll_waiting(&self) -> bool {
+        self.transport().poll_waiting()
+    }
+
     fn on_send_done(&mut self, waker: SendWaker) {
         self.transport_mut().on_send_done(waker);
     }
