@@ -21,7 +21,7 @@ use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, normalize_symbol,
     now_timestamp_ns, optional_bool_value, optional_long_value, optional_value, parse_decimal_f64,
-    raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
+    periodic_images_enabled, raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -167,7 +167,7 @@ impl CategoryApp {
                 _ = rotate_tick.tick() => {
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
-                _ = image_tick.tick() => {
+                _ = image_tick.tick(), if periodic_images_enabled() => {
                     self.write_due_images(now_timestamp_ns()?)?;
                 }
                 refresh = recv_refresh(&mut config_refresh) => {

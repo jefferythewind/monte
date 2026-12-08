@@ -22,7 +22,7 @@ use crate::live_publish::{
 };
 use crate::recorder_common::{
     AvroCodecChoice, IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns,
-    optional_long_value,
+    optional_long_value, periodic_images_enabled,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -145,7 +145,7 @@ impl App {
                     }
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
-                _ = image_tick.tick() => {
+                _ = image_tick.tick(), if periodic_images_enabled() => {
                     self.write_due_images(now_timestamp_ns()?)?;
                 }
                 refresh = recv_refresh(&mut config_refresh) => {

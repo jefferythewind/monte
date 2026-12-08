@@ -281,13 +281,12 @@ impl CategoryApp {
         Ok(())
     }
 
-    /// Retry snapshots that are due, and write minute images that are.
-    pub(super) fn tick_diff_books(&mut self, now_ns: i64, now: Instant) -> Result<()> {
-        let category = self.category;
+    /// Retry depth-snapshot fetches whose backoff has elapsed.
+    pub(super) fn retry_due_snapshots(&mut self, now: Instant) {
         for (symbol, diff_book) in &mut self.diff_books {
-            let Some(market) = self.markets.get_mut(symbol) else {
+            if !self.markets.contains_key(symbol) {
                 continue;
-            };
+            }
             if diff_book.sync.awaiting_snapshot()
                 && !diff_book.fetch_in_flight
                 && diff_book.retry_at.is_some_and(|at| at <= now)
@@ -296,6 +295,16 @@ impl CategoryApp {
                 diff_book.retry_at = None;
                 self.fetcher.spawn(symbol.clone());
             }
+        }
+    }
+
+    /// Write the book image of each diff-depth market whose minute image is due.
+    pub(super) fn write_due_images(&mut self, now_ns: i64) -> Result<()> {
+        let category = self.category;
+        for (symbol, diff_book) in &mut self.diff_books {
+            let Some(market) = self.markets.get_mut(symbol) else {
+                continue;
+            };
             let (Some(due_ns), Some(last_update_id)) =
                 (diff_book.next_image_ns, diff_book.sync.last_update_id())
             else {

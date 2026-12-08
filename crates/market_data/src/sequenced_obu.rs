@@ -22,7 +22,7 @@ use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     AvroCodecChoice, IMAGE_TICK, ShutdownSignal, env_var_any, initial_lookback_env,
     market_data_root_env, next_image_ns, now_timestamp_ns, optional_long_value,
-    parse_segment_duration_env, run_seconds_env,
+    parse_segment_duration_env, periodic_images_enabled, run_seconds_env,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -404,7 +404,7 @@ impl<V: SequencedObuVenue> CategoryApp<V> {
                     }
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
-                _ = image_tick.tick() => {
+                _ = image_tick.tick(), if periodic_images_enabled() => {
                     self.write_due_images(now_timestamp_ns()?)?;
                 }
                 refresh = recv_refresh(&mut config_refresh) => {
