@@ -29,6 +29,10 @@
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
 //! # in `crates/runtime`, so give an absolute path or one relative to it:
 //! PLAN=plan.json cargo test -p monte-runtime --lib simulation_test -- --ignored --nocapture
+//! # Print each run's plan, then its record once it ends, in time order, each
+//! # line tagged with its seed and stamped with simulated seconds since the
+//! # run's start:
+//! SIM_LOG=1 SEED=0x2a cargo test -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # Also run it a second time and check both runs agree:
 //! CHECK_DETERMINISM=1 SEED=0x2a cargo test -p monte-runtime --lib simulation_test -- --ignored
 //! ```
@@ -67,7 +71,7 @@ fn simulation_test() {
 fn run_plan(plan: &Plan, determinism: bool) {
     if let Err(problems) = check(plan, determinism) {
         panic!(
-            "SEED={:#x} failed: {problems}\nplan:\n{}",
+            "SEED={:#x} failed: {problems}\nSIM_LOG=1 prints the run's record.\nplan:\n{}",
             plan.seed,
             serde_json::to_string_pretty(plan).expect("a plan serializes")
         );
@@ -163,12 +167,31 @@ fn parse_seed(text: &str) -> u64 {
     .unwrap_or_else(|error| panic!("SEED={text}: {error}"))
 }
 
+/// The plan, as JSON a `PLAN` file can hold, then the record: one block per
+/// run, so a sweep's seeds do not interleave.
+fn print_record(plan: &Plan, record: &[String]) {
+    let mut block = format!(
+        "sim SEED={:#x} plan {}\n",
+        plan.seed,
+        serde_json::to_string(plan).expect("a plan serializes")
+    );
+    for line in record {
+        let (_, text) = line.split_once(' ').unwrap_or_default();
+        let seconds = (world::stamp_ns(line) - plan.run.start_ns) as f64 / 1e9;
+        block += &format!("sim SEED={:#x} {seconds:>11.6}s {text}\n", plan.seed);
+    }
+    eprint!("{block}");
+}
+
 /// Run `plan` and check it against the venue; with `determinism`, run it
 /// again and check both runs agree.
 fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
     let config = runtime_config(plan);
     let started = std::time::Instant::now();
     let run = world::run(plan, &config);
+    if env::var_os("SIM_LOG").is_some() {
+        print_record(plan, &run.record);
+    }
     println!(
         "SEED={:#x} position={} crashes={} fills={} simulated={:.1}s wall={:.2}s",
         plan.seed,

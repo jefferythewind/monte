@@ -44,7 +44,15 @@ impl SimFeed {
             .feed
             .disconnect_at_ms
             .map(|at_ms| plan.run.start_ns + at_ms * 1_000_000);
-        let (mut messages, log) = schedule(plan, market);
+        let (mut messages, mut log) = schedule(plan, market);
+        if let Some(at_ns) = disconnect_ns {
+            // Faults on messages the disconnect keeps from the bot never happen.
+            log.retain(|line| super::world::stamp_ns(line) < at_ns);
+            let dropped = messages.iter().filter(|(at, _)| *at >= at_ns).count();
+            log.push(format!(
+                "{at_ns} feed NATS disconnects: {dropped} messages never delivered"
+            ));
+        }
         messages.retain(|(at_ns, _)| disconnect_ns.is_none_or(|disconnect| *at_ns < disconnect));
         Self {
             messages,

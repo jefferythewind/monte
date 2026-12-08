@@ -34,8 +34,8 @@ pub(super) struct Run {
     pub(super) fills: usize,
     /// Simulated time from the run's start to its end.
     pub(super) simulated_ns: u64,
-    /// Everything that happened, in a form two runs of the same plan must
-    /// agree on.
+    /// Everything that happened, each line stamped with when, in time
+    /// order: a form two runs of the same plan must agree on.
     pub(super) record: Vec<String>,
 }
 
@@ -52,6 +52,33 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
     let mut crashes = plan.crashes_at_ms.iter().map(|at_ms| ms(*at_ms)).peekable();
     let restart_delay_ns = plan.restart.delay_ms * 1_000_000;
     let mut record = Vec::new();
+    let seconds = |at_ns: u64| format!("{:.6}s", (at_ns - plan.run.start_ns) as f64 / 1e9);
+    let crashes_at = match plan.crashes_at_ms.as_slice() {
+        [] => "no crashes".to_owned(),
+        at_ms => {
+            let at: Vec<_> = at_ms.iter().map(|at_ms| seconds(ms(*at_ms))).collect();
+            format!("crashes at {}", at.join(", "))
+        }
+    };
+    record.push(format!(
+        "{} run starts: {} over {}ms; {crashes_at}; restarts after {}ms, operator resume {}; \
+         NATS disconnect {}",
+        plan.run.start_ns,
+        count(market.len(), "market event"),
+        plan.run.duration_ms,
+        plan.restart.delay_ms,
+        plan.restart
+            .resume_after_ms
+            .map_or("none".to_owned(), |after_ms| format!(
+                "{after_ms}ms after a restart"
+            )),
+        plan.feed
+            .disconnect_at_ms
+            .map_or("none".to_owned(), |at_ms| format!(
+                "at {}",
+                seconds(ms(at_ms))
+            )),
+    ));
 
     let mut process = 0;
     let strategy_position = loop {
@@ -60,7 +87,24 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
             "{MAX_PROCESSES} processes never finished the run"
         );
         if process > 0 {
-            clock.advance_to(clock.now_ns() + restart_delay_ns);
+            let now = clock.now_ns();
+            record.push(format!(
+                "{now} process {process} restart triggered: starts up after {}ms, at {}",
+                plan.restart.delay_ms,
+                seconds(now + restart_delay_ns)
+            ));
+            clock.advance_to(now + restart_delay_ns);
+        }
+        {
+            let mut venue = venue.borrow_mut();
+            venue.catch_up();
+            record.push(format!(
+                "{} process {process} starting up: {} resting, {} pending, venue position {}",
+                clock.now_ns(),
+                count(venue.resting_count(), "order"),
+                count(venue.pending_requests(), "request"),
+                venue.position
+            ));
         }
         let position = match start_up(&venue) {
             Ok(position) => position,
@@ -98,6 +142,7 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
                     serde_json::json!({"command": "set_mode", "mode": "Normal"}),
                 )
             });
+        let resume_ns = resume.as_ref().map(|(at_ns, _)| *at_ns);
         feed.operator
             .restart(comms.control_sender(), ready_ns, resume);
         while crashes.next_if(|at_ns| *at_ns < ready_ns).is_some() {}
@@ -133,12 +178,37 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
                 .then_some(remaining as u64),
             ..ShadowLiveSettings::default()
         };
+        record.push(format!(
+            "{ready_ns} process {process} runs: mode {:?}, crash {}, operator resume {}, {} left",
+            if process == 0 {
+                StrategyMode::Normal
+            } else {
+                StrategyMode::Stopped
+            },
+            feed.crash_ns
+                .map_or("none".to_owned(), |at_ns| format!("at {}", seconds(at_ns))),
+            resume_ns.map_or("none".to_owned(), |at_ns| format!("at {}", seconds(at_ns))),
+            count(remaining, "message"),
+        ));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             drive_live(&mut runtime, &mut feed, &comms, &settings, "simulation")
         }));
         let outcome = match result {
             Err(payload) if payload.is::<Crashed>() => {
-                record.push(format!("{} process {process} crashed", clock.now_ns()));
+                let venue = venue.borrow();
+                record.push(format!(
+                    "{} process {process} crashed: killed by the plan with {} resting, {} in \
+                     flight; strategy position {}, venue position {}",
+                    clock.now_ns(),
+                    count(venue.resting_count(), "order"),
+                    count(venue.pending_requests(), "request"),
+                    runtime
+                        .runner
+                        .engine
+                        .strategy
+                        .position_for_instrument(&traded),
+                    venue.position
+                ));
                 process += 1;
                 continue;
             }
@@ -164,6 +234,21 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
     record.extend(feed.log);
     record.extend(feed.operator.log);
     record.extend(venue.log.iter().cloned());
+    // The feed's faults are planned for the whole market, but the run may
+    // end first. Each source logs in its own order, and the venue only once
+    // the bot next looks; a stable sort puts every line in time order.
+    let end_ns = clock.now_ns();
+    record.retain(|line| stamp_ns(line) <= end_ns);
+    record.sort_by_key(|line| stamp_ns(line));
+    record.push(format!(
+        "{} run ends after {}: {} resting, strategy position {strategy_position}, venue \
+         position {}, {}",
+        clock.now_ns(),
+        count(process + 1, "process"),
+        count(venue.resting_count(), "order"),
+        venue.position,
+        count(venue.fills, "fill")
+    ));
     Run {
         strategy_position,
         venue_position: venue.position - venue.unreported_quantity(process),
@@ -210,4 +295,20 @@ fn start_up(venue: &Rc<RefCell<Venue>>) -> Result<f64, String> {
     let mut venue = venue.borrow_mut();
     venue.catch_up();
     Ok(venue.position)
+}
+
+/// When a record line happened: the nanoseconds it starts with.
+pub(super) fn stamp_ns(line: &str) -> u64 {
+    line.split_once(' ')
+        .and_then(|(stamp, _)| stamp.parse().ok())
+        .unwrap_or_else(|| panic!("a record line starts with its time: {line:?}"))
+}
+
+/// `n` of `noun`, plural unless one: "1 order", "2 orders".
+fn count(n: usize, noun: &str) -> String {
+    match (n, noun.ends_with('s')) {
+        (1, _) => format!("1 {noun}"),
+        (_, true) => format!("{n} {noun}es"),
+        _ => format!("{n} {noun}s"),
+    }
 }
