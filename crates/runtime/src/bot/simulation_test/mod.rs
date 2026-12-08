@@ -24,10 +24,11 @@
 //! # Every seed in a range, end excluded, in one process; a failure is
 //! # printed as it happens, and the run fails at the end if any did.
 //! # Seeds run on one thread per core; `THREADS=2` runs at most two at once.
-//! # `--profile dst` runs release code, 6-8x faster, and after the first
+//! # `--profile dst` runs optimized code with `debug_assert!` and integer
+//! # overflow checks enabled, 6-8x faster than `dev`, and after the first
 //! # build an edit rebuilds in seconds (see `[profile.dst]` in Cargo.toml).
 //! # If a seed fails only under it, rerun it with `--release` to rule out
-//! # its incremental cache:
+//! # its incremental cache (or with `dev` if a `debug_assert!` fired):
 //! SEEDS=1..1000 cargo test --profile dst -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
 //! # in `crates/runtime`, so give an absolute path or one relative to it:
