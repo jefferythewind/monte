@@ -55,13 +55,12 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | Venue | Market Data | Order Entry | Chain | Type | Granularity |
 | :--- | :---: | :---: | :--- | :--- | :--- |
 | **Kuru (KURU2)** | [✓](docs/venues/market-data/kuru2.md) | [✓](docs/venues/order-entry/kuru2.md) | Monad | Spot | Order by order |
-| **Perpl** | [✓](docs/venues/market-data/perpl.md) | [✓](docs/venues/order-entry/perpl.md) | Monad | Perpetual | Order by order |
 | **HelloTrade** | [✓](docs/venues/market-data/hellotrade.md) | [✓](docs/venues/order-entry/hellotrade.md) | Monad | Perpetual | Levels |
 | **Crystal** | [✓](docs/venues/market-data/crystal.md) | [✓](docs/venues/order-entry/crystal.md) | Monad | Spot | Order by order |
-| **Hyperliquid** | [✓](docs/venues/market-data/hyperliquid.md) | [✓](docs/venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
-| **Lighter** | [✓](docs/venues/market-data/lighter.md) | [✓](docs/venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | **Uniswap v3 (UNIV3)** | [✓](docs/venues/market-data/univ3.md) | | Monad | Spot (AMM) | Levels (from pool) |
 | **Uniswap v4 (UNIV4)** | [✓](docs/venues/market-data/univ4.md) | | Monad | Spot (AMM) | Levels (from pool) |
+| **Hyperliquid** | [✓](docs/venues/market-data/hyperliquid.md) | [✓](docs/venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
+| **Lighter** | [✓](docs/venues/market-data/lighter.md) | [✓](docs/venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | **Binance** | [✓](docs/venues/market-data/binance.md) | [✓](docs/venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
 | **Bitget** | [✓](docs/venues/market-data/bitget.md) | | Off-chain | Spot, perpetual | Levels |
 | **Bybit** | [✓](docs/venues/market-data/bybit.md) | [✓](docs/venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
