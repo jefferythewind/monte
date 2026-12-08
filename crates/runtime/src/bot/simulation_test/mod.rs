@@ -24,8 +24,11 @@
 //! # Every seed in a range, end excluded, in one process; a failure is
 //! # printed as it happens, and the run fails at the end if any did.
 //! # Seeds run on one thread per core; `THREADS=2` runs at most two at once.
-//! # `--release` runs 6-8x faster, which pays for its build past a few seeds:
-//! SEEDS=1..1000 cargo test --release -p monte-runtime --lib simulation_test -- --ignored --nocapture
+//! # `--profile dst` runs release code, 6-8x faster, and after the first
+//! # build an edit rebuilds in seconds (see `[profile.dst]` in Cargo.toml).
+//! # If a seed fails only under it, rerun it with `--release` to rule out
+//! # its incremental cache:
+//! SEEDS=1..1000 cargo test --profile dst -p monte-runtime --lib simulation_test -- --ignored --nocapture
 //! # A plan from a file: a failure's plan saved, or one in `scenarios/`. Tests run
 //! # in `crates/runtime`, so give an absolute path or one relative to it:
 //! PLAN=plan.json cargo test -p monte-runtime --lib simulation_test -- --ignored --nocapture
