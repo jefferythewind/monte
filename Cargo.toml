@@ -111,15 +111,18 @@ opt-level = 1
 [profile.dev.package.monte-signal-sampling]
 opt-level = 1
 
-# Release code, rebuilt incrementally, for running the live-bot
-# simulation_test over many seeds (`--profile dst`). `release` recompiles each
+# Release code, rebuilt incrementally, with debug assertions and integer
+# overflow checks left on, for running the live-bot simulation_test over many
+# seeds (`--profile dst`). `release` strips `debug_assert!`s and recompiles each
 # changed crate from scratch: an edit in monte-venues costs ~55s to rebuild
-# there and ~5s here, and an edit in monte-runtime ~12s and ~2.4s. Seeds run
-# as fast as under `release`, with the same results. Ship `release`, not this.
+# there and ~5s here, and an edit in monte-runtime ~12s and ~2.4s. Ship
+# `release`, not this.
 [profile.dst]
 inherits = "release"
 incremental = true
 codegen-units = 256
+debug-assertions = true
+overflow-checks = true
 
 [workspace.lints.clippy]
 correctness = { level = "deny", priority = -1 }
