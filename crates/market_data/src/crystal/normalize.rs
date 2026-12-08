@@ -12,10 +12,13 @@
 //! decode. Order moves are emitted by the contract as separate cancel + place,
 //! so no `previous_order_location` handling is needed.
 //!
-//! A fill/cancel/decrease for an untracked order is a sign of a missed earlier
-//! event. Following [`super`]'s stale-order policy for order-by-order sources,
-//! the book mutation is skipped (fills still print their trade); the book
-//! self-heals once a later event references a known order.
+//! A cancel/decrease for an untracked order is a sign of a missed earlier
+//! event and is skipped; the book self-heals once a later event references a
+//! known order. An untracked fill can also arise when Crystal buffers
+//! `OrdersUpdated` and emits a `Fill` for a newly placed order before its
+//! `Place` entry in the same transaction: seeding any positive remainder and
+//! suppressing the matching deferred `Place` in that transaction keeps the
+//! per-order book aligned with on-chain state.
 use super::CrystalMarket;
 use super::order_events::{CrystalOrderEvent, decode_log};
 use super::seed::{SeedOrder, seed_snapshot};
@@ -59,6 +62,15 @@ pub(crate) struct CrystalBookState {
     instrument: String,
     orders: HashMap<String, CrystalRestingOrder>,
     next_queue: u64,
+    /// Transaction `(block_number, transaction_index)` that
+    /// `deferred_places_filled_in_tx` belongs to. Cleared on transaction
+    /// boundaries so reused cloid order keys in later transactions are never
+    /// suppressed.
+    current_tx: Option<(u64, Option<u64>)>,
+    /// Counts of untracked `Fill`s seen per order key in `current_tx` before
+    /// their buffered `OrdersUpdated` `Place` arrived. Each count suppresses
+    /// one matching deferred `Place` in the same transaction.
+    deferred_places_filled_in_tx: HashMap<String, usize>,
 }
 
 fn order_key(price_raw: u128, order_id: u128) -> String {
@@ -80,6 +92,8 @@ impl CrystalBookState {
             instrument,
             orders: HashMap::new(),
             next_queue: 0,
+            current_tx: None,
+            deferred_places_filled_in_tx: HashMap::new(),
         }
     }
 
@@ -255,6 +269,11 @@ impl CrystalBookState {
         maker: &str,
         updates: &mut Vec<MarketDataUpdate>,
     ) {
+        let tx = (ctx.block_number, ctx.transaction_index);
+        if self.current_tx != Some(tx) {
+            self.current_tx = Some(tx);
+            self.deferred_places_filled_in_tx.clear();
+        }
         match event {
             CrystalOrderEvent::Place {
                 side,
@@ -262,20 +281,24 @@ impl CrystalBookState {
                 order_id,
                 size_raw,
             } => {
+                let key = order_key(price_raw, order_id);
+                if let Some(count) = self.deferred_places_filled_in_tx.get_mut(&key) {
+                    // Buffered OrdersUpdated Place for an order already filled
+                    // earlier in this transaction: its size_raw is the original
+                    // placement size, so skip it to preserve the post-fill state.
+                    *count -= 1;
+                    if *count == 0 {
+                        self.deferred_places_filled_in_tx.remove(&key);
+                    }
+                    return;
+                }
                 let price = self.market.price(price_raw);
                 let base = self.to_base(side, price, size_raw);
                 let qty_before = self.quantity_at(side, price_raw);
                 self.insert(side, price_raw, order_id, size_raw);
                 let qty_after = self.quantity_at(side, price_raw);
-                let obu = self.order_book_update(
-                    ctx,
-                    side,
-                    price,
-                    qty_before,
-                    qty_after,
-                    order_key(price_raw, order_id),
-                    base,
-                );
+                let obu =
+                    self.order_book_update(ctx, side, price, qty_before, qty_after, key, base);
                 updates.push(MarketDataUpdate::crystal_order_update(
                     self.instrument.clone(),
                     CrystalSourceEventType::OrderPlaced,
@@ -345,15 +368,24 @@ impl CrystalBookState {
                 let qty_before = self.quantity_at(maker_side, price_raw);
                 let tracked = self.orders.contains_key(&key);
                 if !tracked {
-                    // Untracked maker order: still print the trade, but leave the
-                    // book to self-heal. Emit a plain public trade.
-                    updates.push(MarketDataUpdate::trade_update(
-                        self.instrument.clone(),
-                        trade,
-                    ));
-                    return;
-                }
-                if remaining_raw == 0 {
+                    *self
+                        .deferred_places_filled_in_tx
+                        .entry(key.clone())
+                        .or_insert(0) += 1;
+                    if remaining_raw == 0 {
+                        // Untracked maker order with nothing left resting: emit
+                        // a plain public trade and suppress any deferred Place
+                        // for this order later in the same transaction.
+                        updates.push(MarketDataUpdate::trade_update(
+                            self.instrument.clone(),
+                            trade,
+                        ));
+                        return;
+                    }
+                    // Seed the order with its post-fill remainder so the book
+                    // reflects the net resting liquidity immediately.
+                    self.insert(maker_side, price_raw, order_id, remaining_raw);
+                } else if remaining_raw == 0 {
                     self.orders.remove(&key);
                 } else if let Some(order) = self.orders.get_mut(&key) {
                     order.size_raw = remaining_raw;
