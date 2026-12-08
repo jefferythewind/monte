@@ -2,6 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { forwardRef } from "react";
 import { cx } from "./cx.ts";
 import { Icon, type IconName } from "./Icon.tsx";
+import { keysForAria } from "./Status.tsx";
 import "./Button.css";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -37,11 +38,13 @@ export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>
   size?: "sm" | "md" | "lg";
   /** A chevron that turns into an arrow on hover: for buttons that go somewhere. */
   morph?: boolean;
+  /** The keyboard shortcut for the same action, shown in the tooltip ("k", "g o"). */
+  shortcut?: string;
 }
 
 /** A round button with only an icon; `label` is its accessible name and tooltip. */
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, label, variant = "secondary", size = "md", morph, className, type = "button", ...rest },
+  { icon, label, variant = "secondary", size = "md", morph, shortcut, className, type = "button", ...rest },
   ref,
 ) {
   return (
@@ -50,6 +53,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(functio
       type={type}
       aria-label={label}
       data-tip={label}
+      data-kbd={shortcut}
+      aria-keyshortcuts={shortcut ? keysForAria(shortcut) : undefined}
       className={cx("ds-button", "ds-button--icon", `ds-button--${variant}`, `ds-button--${size}`, morph && "ds-button--morph", className)}
       {...rest}
     >

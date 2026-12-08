@@ -84,6 +84,8 @@
   --text-md: 13px;
   --text-base: 14px;
   --text-lg: 16px;
+  /* Key figures in a strip under a page title: big enough to scan, a step under the title. */
+  --text-figure: 18px;
   --text-xl: 20px;
   --text-2xl: 24px;
   --text-3xl: 30px;

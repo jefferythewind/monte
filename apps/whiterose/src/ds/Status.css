@@ -71,3 +71,10 @@
   color: var(--color-text-muted);
   font: var(--weight-medium) var(--text-xs) / 1 var(--font-sans);
 }
+
+/* A shortcut: caps side by side, and "then" between the steps of a sequence. */
+.ds-keycombo { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ds-keycombo__step { display: inline-flex; align-items: center; gap: 3px; }
+.ds-keycombo__then { color: var(--color-text-subtle); font-size: var(--text-2xs); }
+/* Touch screens have no keyboard to speak of: shortcut hints would only be noise. */
+@media (pointer: coarse) { .ds-keycombo { display: none; } }

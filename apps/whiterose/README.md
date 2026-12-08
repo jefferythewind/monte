@@ -224,18 +224,58 @@ when the console is built or served.
 
 ## Keyboard
 
-| Keys | Action |
-| --- | --- |
-| `⌘K`, `/` | Command menu |
-| `J` / `K` | Overview: move through strategies. Strategy page: next / previous strategy |
-| `Enter` | Overview: open the selected strategy |
-| `1`–`4` | Overview: table column view |
-| `[` / `]` | Strategy page: previous / next section |
-| `P` | Strategy page: fold or open the side panel |
-| `←` / `→` on the panel edge | Resize the side panel (`Shift` for bigger steps, `Enter` resets) |
-| `G` | Switch between Overview and Instruments |
-| `Shift`+`D` | Design debug panel, dev server only (also `?debug` in the URL) |
-| `Esc` | Close menus and dialogs; on a strategy page, back to Overview |
+Everything can be done from the keyboard. `?` shows every shortcut, this
+page's first, with a search; `⌘K` (Ctrl+K elsewhere) lists every action with
+its key. Tooltips name the key of the button they belong to. All of these read
+one table, `src/app/shortcuts.ts`, so what is shown is what works.
+
+Rules the keys keep:
+
+- The same key means the same thing on every page: `1`–`4` pick the page's
+  views, `[` and `]` step through them, `+` and `-` change book levels, `Esc`
+  goes back.
+- No single key changes what a strategy does. `m` and `c` open the controls;
+  mode, limits and the high-water reset still ask to confirm.
+- Single-character shortcuts can be turned off (in the `?` sheet or the menu)
+  for voice input; shortcuts with ⌘, Ctrl or Alt, the arrows, `Enter` and
+  `Esc` keep working.
+- Symbols match what they type, so `[`, `]` and `?` work on layouts where they
+  need Option or AltGr.
+
+| Keys | Where | Action |
+| --- | --- | --- |
+| `⌘K`, `/` | Everywhere | Search or run a command |
+| `?` | Everywhere | Keyboard shortcuts |
+| `g` then `o` / `i` / `s` | Everywhere | Overview / Instruments / the strategy list |
+| `g` then `1`–`9` | Everywhere | Strategy 1 to 9, in the list's order |
+| `n` / `Shift`+`n` | Everywhere | Next / previous strategy needing attention, worst first |
+| `F6` / `Shift`+`F6` | Everywhere | Move between the top bar, the page and the side panel |
+| `Shift`+`T` | Everywhere | Light or dark theme |
+| `j` / `k`, `↓` / `↑` | Overview | Move through strategies |
+| `Enter`, `o` | Overview | Open the selected strategy |
+| `1`–`4` | Overview | Column view |
+| `[` / `]` | Overview | Online, running or all strategies |
+| `f` | Overview | Filter by health or instrument |
+| `e` | Overview | Acknowledge the selected strategy's alerts |
+| `Esc` | Overview | Clear filters |
+| `j` / `k` | Strategy | Next / previous strategy |
+| `1`–`4`, `[` / `]` | Strategy | Performance, Orders, Log, Controls |
+| `c` / `m` | Strategy | Controls / the mode options (still asks to confirm) |
+| `p` | Strategy | Fold or open the side panel |
+| `e` | Strategy | Acknowledge this strategy's alerts |
+| `w` | Strategy | Next price chart window |
+| `+` / `-` | Strategy, Instruments | More / fewer book levels |
+| `Esc` | Strategy | Fold the floating panel, then back to Overview |
+| Arrows | Instruments | Move between cards |
+| `Alt`+arrows | Instruments | Move the focused card |
+| `x`, `Delete` | Instruments | Remove the focused card |
+| `Enter` | Instruments | Show or hide the focused card's chart (ladders view) |
+| `a` / `v` / `w` / `o` | Instruments | Add an instrument / next view / next window / our orders on charts |
+| `←` / `→` on the panel edge | Strategy | Resize the side panel (`Shift` for bigger steps, `Enter` resets) |
+| `Shift`+`D` | Everywhere | Design debug panel, dev server only (also `?debug` in the URL) |
+
+`Enter`, `Space` and the arrows on a focused button, menu or set of options
+act on that control, not on the page.
 
 ## Layout
 

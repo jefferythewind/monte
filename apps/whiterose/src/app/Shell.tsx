@@ -3,7 +3,7 @@
 // layout (see the design debug panel).
 
 import { useState, type ReactNode } from "react";
-import { Button, cx, Icon, IconButton, Kbd, Popover, StatusDot, type IconName } from "../ds/index.ts";
+import { Button, cx, Icon, IconButton, Kbd, KeyCombo, Popover, StatusDot, type IconName } from "../ds/index.ts";
 import * as f from "../lib/format.ts";
 import { backendLabel, controlsEnabled } from "../lib/api.ts";
 import { dataFrozen, setHealthFilter, setInstrumentFilter, setPref, severityOf, state, tradedInstruments, useTopics } from "../lib/store.ts";
@@ -126,6 +126,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
       <IconButton
         icon={theme === "dark" ? "sun" : "moon"}
         label={theme === "dark" ? "Light theme" : "Dark theme"}
+      shortcut="shift+t"
         onClick={() => setPref("theme", theme === "dark" ? "light" : "dark")}
       />
     </header>
@@ -142,6 +143,7 @@ export function ThemeToggle() {
       variant="ghost"
       size="sm"
       label={theme === "dark" ? "Light theme" : "Dark theme"}
+      shortcut="shift+t"
       onClick={() => setPref("theme", theme === "dark" ? "light" : "dark")}
     />
   );
@@ -164,6 +166,8 @@ function StrategySwitcher({ route }: { route: Route }) {
         <button
           type="button"
           className={cx("topnav__link", "topnav__switcher", current && "topnav__link--active")}
+          data-tip="Strategies"
+          data-kbd="g s"
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
@@ -258,7 +262,7 @@ function ConnectionPill() {
   );
 }
 
-export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSearch: () => void; railAvailable: boolean }) {
+export function TopNav({ route, onSearch }: { route: Route; onSearch: () => void }) {
   useTopics("strategies", "alerts", "prefs");
   return (
     <header className="topbar topbar--nav">
@@ -266,21 +270,21 @@ export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSea
         <BrandMark />
       </a>
       <nav className="topnav" aria-label="Pages">
-        <a className={cx("topnav__link", route.page === "overview" && "topnav__link--active")} href={routeHref({ page: "overview" })} aria-current={route.page === "overview" ? "page" : undefined}>
+        <a className={cx("topnav__link", route.page === "overview" && "topnav__link--active")} href={routeHref({ page: "overview" })} aria-current={route.page === "overview" ? "page" : undefined} data-tip="Overview" data-kbd="g o">
           <Icon name="overview" size={16} /><span className="topnav__label">Overview</span>
         </a>
         <StrategySwitcher route={route} />
-        <a className={cx("topnav__link", route.page === "markets" && "topnav__link--active")} href={routeHref({ page: "markets" })} aria-current={route.page === "markets" ? "page" : undefined}>
+        <a className={cx("topnav__link", route.page === "markets" && "topnav__link--active")} href={routeHref({ page: "markets" })} aria-current={route.page === "markets" ? "page" : undefined} data-tip="Instruments" data-kbd="g i">
           <Icon name="markets" size={16} /><span className="topnav__label">Instruments</span>
           {state.prefs.workspace.length ? <span className="subtle">{state.prefs.workspace.length}</span> : null}
         </a>
       </nav>
-      <button type="button" className="search-pill search-pill--compact" onClick={onSearch} aria-label="Search or jump to (⌘K)" data-tip="Search or jump to (/ or ⌘K)">
-        <Icon name="search" size={16} />
-        <span className="search-pill__label">Search…</span>
-        <Kbd>/</Kbd>
-      </button>
       <div className="topbar__spacer" />
+      <button type="button" className="search-pill search-pill--compact" onClick={onSearch} aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K /">
+        <Icon name="search" size={16} />
+        <span className="search-pill__label">Search or jump to…</span>
+        <KeyCombo keys="mod+k" />
+      </button>
       <FleetPulse />
       <ConnectionPill />
       {controlsEnabled ? (
@@ -289,7 +293,7 @@ export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSea
           <span className="status-pill__text">Controls on</span>
         </span>
       ) : null}
-      {railAvailable ? null : <ThemeToggle />}
+      <ThemeToggle />
     </header>
   );
 }

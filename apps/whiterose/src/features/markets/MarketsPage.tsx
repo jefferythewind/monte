@@ -152,14 +152,14 @@ export function MarketsPage() {
   };
   const confirm = useConfirm();
   const addButton = (
-    <Button variant="primary" icon="plus" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}>Add instrument</Button>
+    <Button variant="primary" icon="plus" aria-expanded={catalogOpen} data-shortcut="add" data-tip="Add an instrument" data-kbd="a" onClick={() => setCatalogOpen(!catalogOpen)}>Add instrument</Button>
   );
 
   return (
-    <div className="page page--fluid">
+    <div className="page">
       <PageHeader
         title="Instruments"
-        subtitle={`${panels.length} instrument${panels.length === 1 ? "" : "s"} · drag a card by its header to reorder`}
+        subtitle={`${panels.length} instrument${panels.length === 1 ? "" : "s"}`}
         actions={
           <>
             <Stepper label="Levels" value={state.prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
@@ -190,7 +190,9 @@ export function MarketsPage() {
       {panels.length ? (
         <ScrollRow className="markets-toolbar" role="toolbar" aria-label="Markets view">
           <Segmented label="View" value={view} onChange={value => setPref("marketView", value)} options={VIEWS} />
+          <span className="markets-toolbar__sep" aria-hidden="true" />
           <Segmented label="Chart window" value={state.prefs.marketWindow} onChange={value => setPref("marketWindow", value)} options={MARKET_WINDOWS.map(w => ({ ...w, title: `The last ${w.label.replace("m", " min")}` }))} />
+          <span className="markets-toolbar__sep" aria-hidden="true" />
           <Button
             size="sm"
             variant={state.prefs.marketOrders ? "secondary" : "ghost"}
@@ -201,6 +203,7 @@ export function MarketsPage() {
           >
             Orders
           </Button>
+          <span className="markets-toolbar__sep" aria-hidden="true" />
           <span className="markets-toolbar__group" role="group" aria-label="Sort instruments">
             <Button size="sm" variant="ghost" data-tip="Sort the open instruments by name" onClick={() => reorderTo([...panels].sort((a, b) => a.instrument.localeCompare(b.instrument)))}>A–Z</Button>
             <Button size="sm" variant="ghost" data-tip="Instruments a trading strategy uses first, keeping their order otherwise" onClick={() => reorderTo(tradedFirst(panels))}>Traded first</Button>
@@ -218,7 +221,7 @@ export function MarketsPage() {
           </EmptyState>
         </div>
       ) : (
-        <div ref={reorder.container} className={cx("ladder-grid", "markets", view === "price" && "markets--price")}>
+        <div ref={reorder.container} className={cx("ladder-grid", "markets", view === "price" && "markets--price")} style={{ "--markets-cols": Math.min(4, Math.max(2, panels.length)) } as React.CSSProperties}>
           {panels.map((panel, index) => {
             // Removes by name from the workspace as it is when clicked, not by a
             // position that may have changed since the card was drawn.
@@ -235,7 +238,7 @@ export function MarketsPage() {
             const handles = { handle: reorder.handle(index), grip: reorder.grip(index) };
             const expanded = view === "both" || state.prefs.expanded.includes(panel.instrument);
             return (
-              <div key={panel.instrument} className={cx("markets__slot", view !== "price" && expanded && "markets__slot--wide")} data-reorder-item>
+              <div key={panel.instrument} className={cx("markets__slot", view !== "price" && expanded && "markets__slot--wide")} data-reorder-item data-instrument={panel.instrument} tabIndex={-1} aria-label={panel.instrument}>
                 {view === "price" ? (
                   <PriceTile instrument={panel.instrument} actions={remove} reorder={handles} />
                 ) : (

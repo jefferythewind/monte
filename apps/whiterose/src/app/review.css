@@ -5,9 +5,11 @@
  */
 
 /* ---- 1. Quiet books: faint per-level bars, neutral prices ---- */
-.dz-quiet-books .ladder__row--ask .ladder__bar { background: color-mix(in oklab, var(--color-ask) 7%, transparent); }
-.dz-quiet-books .ladder__row--bid .ladder__bar { background: color-mix(in oklab, var(--color-bid) 8%, transparent); }
-.dz-quiet-books .ladder__row:not(.ladder__row--mine) .ladder__price { color: var(--color-text); }
+/* Depth is a neutral tint: a faint orange over a dark surface reads as brown.
+   The side is carried by the price colour, which is legible as text, and by
+   the spread row between them.
+   Colour comes back where it means something: a wall, our own orders. */
+.dz-quiet-books .ladder__row:not(.ladder__row--wall) .ladder__bar { background: color-mix(in oklab, var(--color-text) 6%, transparent); }
 .dz-quiet-books .ladder__row:not(.ladder__row--mine) .ladder__size { color: var(--color-text-muted); }
 
 /* ---- 3. Compact header ---- */

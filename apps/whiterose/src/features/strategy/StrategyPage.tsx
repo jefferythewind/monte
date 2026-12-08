@@ -195,9 +195,9 @@ export function StrategyPage({ id }: { id: string }) {
             {f.strategyName(id)}
             {design.pager && order.length > 1 ? (
               <span className="pager">
-                <IconButton morph icon="chevronLeft" size="sm" variant="ghost" label="Previous strategy (K)" disabled={!prev || prev === id} onClick={goPrev} />
+                <IconButton morph icon="chevronLeft" size="sm" variant="ghost" label="Previous strategy" shortcut="k" disabled={!prev || prev === id} onClick={goPrev} />
                 <span className="pager__count">{position + 1}/{order.length}</span>
-                <IconButton morph icon="chevronRight" size="sm" variant="ghost" label="Next strategy (J)" disabled={!next || next === id} onClick={goNext} />
+                <IconButton morph icon="chevronRight" size="sm" variant="ghost" label="Next strategy" shortcut="j" disabled={!next || next === id} onClick={goNext} />
               </span>
             ) : null}
           </>
@@ -214,11 +214,11 @@ export function StrategyPage({ id }: { id: string }) {
           <>
             {design.pager ? null : (
               <>
-                <IconButton morph icon="chevronUp" label="Previous strategy (K)" disabled={!prev || prev === id} onClick={goPrev} />
-                <IconButton morph icon="chevronDown" label="Next strategy (J)" disabled={!next || next === id} onClick={goNext} />
+                <IconButton morph icon="chevronUp" label="Previous strategy" shortcut="k" disabled={!prev || prev === id} onClick={goPrev} />
+                <IconButton morph icon="chevronDown" label="Next strategy" shortcut="j" disabled={!next || next === id} onClick={goNext} />
               </>
             )}
-            <Button variant={design.quietControls ? "ghost" : "primary"} icon="sliders" onClick={() => openSection("controls")}>Controls</Button>
+            <Button variant={design.quietControls ? "ghost" : "primary"} icon="sliders" data-tip="Mode, limits and high water" data-kbd="c" onClick={() => openSection("controls")}>Controls</Button>
           </>
         }
       />

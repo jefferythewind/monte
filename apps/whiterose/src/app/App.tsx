@@ -3,9 +3,9 @@ import { CommandMenu, ConfirmProvider, ToastProvider, TooltipLayer, cx, useToast
 import * as api from "../lib/api.ts";
 import * as f from "../lib/format.ts";
 import * as store from "../lib/store.ts";
-import { dataFrozen, onAlerts, setPref, state, strategyInstruments, ui, useTopics } from "../lib/store.ts";
+import { dataFrozen, onAlerts, setPref, state, strategyInstruments, useTopics } from "../lib/store.ts";
 import { OverviewPage } from "../features/overview/OverviewPage.tsx";
-import { StrategyPage, STRATEGY_TABS, neighbour } from "../features/strategy/StrategyPage.tsx";
+import { StrategyPage, STRATEGY_TABS } from "../features/strategy/StrategyPage.tsx";
 import { MarketsPage, addPanels } from "../features/markets/MarketsPage.tsx";
 import { VIEWS, VIEW_KEYS, sortedStrategies } from "../features/strategies/model.tsx";
 import { ConnectionBanner, Sidebar, Topbar, TopNav } from "./Shell.tsx";
@@ -18,10 +18,10 @@ import { PendingWatcher } from "./controls.tsx";
 import { connectionActions } from "./connection.ts";
 import { enableNotifications, updateTabSignal } from "./tabSignal.ts";
 import { useUrlState } from "./urlState.ts";
-import { openSection } from "../features/strategy/openSection.ts";
+import { buildShortcuts, NARROW_RAIL } from "./shortcuts.ts";
+import { available, cancelPending, dispatch, type Scope, type Shortcut } from "./keys.ts";
+import { SequenceHint, ShortcutSheet } from "./ShortcutSheet.tsx";
 
-/** Where the open side panel floats over the books (shell.css). */
-const NARROW_RAIL = "(max-width: 1100px)";
 
 
 /** Keeps the event stream, history and log in step with what is on screen. */
@@ -136,21 +136,6 @@ function explainModes() {
   }
 }
 
-function typing(target: EventTarget | null) {
-  return (target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable='true']");
-}
-
-function moveOverviewSelection(step: number) {
-  const list = sortedStrategies(ui.healthFilter, state.prefs.strategyView);
-  if (!list.length) return;
-  const index = list.findIndex(s => s.strategy_id === state.prefs.selected);
-  const next = list[Math.min(list.length - 1, Math.max(0, index < 0 ? 0 : index + step))];
-  setPref("selected", next.strategy_id);
-  requestAnimationFrame(() => {
-    document.querySelector(`.strategies-table tr[data-key="${CSS.escape(next.strategy_id)}"]`)?.scrollIntoView?.({ block: "nearest" });
-  });
-}
-
 async function toggleNotifications(toast: ToastFn) {
   if (state.prefs.notify) {
     setPref("notify", false);
@@ -164,12 +149,24 @@ async function toggleNotifications(toast: ToastFn) {
     : "The browser blocked notifications for this page; allow them in its site settings", granted ? "ok" : "error");
 }
 
-function commands(toast: ToastFn): Command[] {
+function commands(toast: ToastFn, shortcuts: Shortcut[], scope: Scope): Command[] {
+  // What can be done here first, each with its key, so the menu teaches them.
+  const actions: Command[] = available(shortcuts, scope)
+    .filter(shortcut => shortcut.command && shortcut.id !== "menu")
+    .map(shortcut => ({
+      id: `k-${shortcut.id}`,
+      group: "Actions",
+      label: shortcut.command!.label ?? shortcut.label,
+      icon: shortcut.command!.icon,
+      shortcut: shortcut.keys,
+      run: () => { shortcut.run(new KeyboardEvent("keydown")); },
+    }));
   const list: Command[] = [
-    { id: "go-overview", group: "Go to", label: "Overview", icon: "overview", run: () => navigate({ page: "overview" }) },
-    { id: "go-markets", group: "Go to", label: "Instruments", icon: "markets", run: () => navigate({ page: "markets" }) },
+    ...actions,
+    { id: "go-overview", group: "Go to", label: "Overview", icon: "overview", shortcut: "g o", run: () => navigate({ page: "overview" }) },
+    { id: "go-markets", group: "Go to", label: "Instruments", icon: "markets", shortcut: "g i", run: () => navigate({ page: "markets" }) },
   ];
-  for (const s of sortedStrategies(null)) {
+  for (const [index, s] of sortedStrategies(null).entries()) {
     list.push({
       id: `s-${s.strategy_id}`,
       group: "Strategies",
@@ -177,17 +174,19 @@ function commands(toast: ToastFn): Command[] {
       hint: f.modeLabel(s.mode),
       icon: "strategy",
       keywords: strategyInstruments(s).join(" "),
+      shortcut: index < 9 ? `g ${index + 1}` : undefined,
       run: () => navigate({ page: "strategy", id: s.strategy_id }),
     });
   }
   const current = state.prefs.selected;
   if (current) {
-    for (const tab of STRATEGY_TABS) {
+    for (const [index, tab] of STRATEGY_TABS.entries()) {
       list.push({
         id: `t-${tab.value}`,
         group: `${f.strategyName(current)}`,
         label: tab.label,
         icon: tab.value === "log" ? "log" : tab.value === "controls" ? "sliders" : tab.value === "orders" ? "orders" : "chart",
+        shortcut: scope === "strategy" ? String(index + 1) : undefined,
         run: () => {
           setPref("strategyTab", tab.value);
           navigate({ page: "strategy", id: current });
@@ -195,12 +194,13 @@ function commands(toast: ToastFn): Command[] {
       });
     }
   }
-  VIEW_KEYS.forEach(key => list.push({
+  VIEW_KEYS.forEach((key, index) => list.push({
     id: `v-${key}`,
     group: "Table columns",
     label: `${VIEWS[key].label} columns`,
     hint: VIEWS[key].hint,
     icon: "layers",
+    shortcut: scope === "overview" ? String(index + 1) : undefined,
     run: () => {
       setPref("tableView", key);
       navigate({ page: "overview" });
@@ -219,6 +219,14 @@ function commands(toast: ToastFn): Command[] {
     });
   }
   list.push({
+    id: "keys",
+    group: "Preferences",
+    label: state.prefs.characterKeys ? "Turn off single-key shortcuts" : "Turn on single-key shortcuts",
+    hint: "For voice input",
+    icon: "sliders",
+    run: () => setPref("characterKeys", !state.prefs.characterKeys),
+  });
+  list.push({
     id: "notify",
     group: "Preferences",
     label: state.prefs.notify ? "Turn off desktop notifications" : "Turn on desktop notifications",
@@ -231,7 +239,7 @@ function commands(toast: ToastFn): Command[] {
       id: "debug",
       group: "Preferences",
       label: design.panel ? "Hide design debug panel" : "Show design debug panel",
-      hint: "Shift+D",
+      shortcut: "shift+d",
       icon: "sliders",
       run: () => setDesign({ panel: !design.panel }),
     });
@@ -241,6 +249,7 @@ function commands(toast: ToastFn): Command[] {
     group: "Preferences",
     label: state.prefs.theme === "dark" ? "Switch to light theme" : "Switch to dark theme",
     icon: state.prefs.theme === "dark" ? "sun" : "moon",
+    shortcut: "shift+t",
     run: () => setPref("theme", state.prefs.theme === "dark" ? "light" : "dark"),
   });
   return list;
@@ -249,6 +258,7 @@ function commands(toast: ToastFn): Command[] {
 function Console() {
   const route = useRoute();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const toast = useToast();
   useBackend(route);
   useUrlState();
@@ -275,57 +285,32 @@ function Console() {
     return () => query.removeEventListener?.("change", onChange);
   }, []);
 
+  // One table of shortcuts feeds the key handler, the sheet, the menu and the hints.
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const shortcuts = useMemo(() => buildShortcuts({
+    route: () => routeRef.current,
+    toggleMenu: () => { setSheetOpen(false); setMenuOpen(open => !open); },
+    openMenu: () => setMenuOpen(true),
+    toggleSheet: () => { setMenuOpen(false); setSheetOpen(open => !open); },
+    toast,
+  }), [toast]);
+  const scope: Scope = route.page;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setMenuOpen(open => !open);
-        return;
-      }
-      if (menuOpen || document.querySelector(".ds-scrim") || typing(event.target) || event.metaKey || event.ctrlKey || event.altKey) {
-        if (event.key === "Escape" && typing(event.target)) (event.target as HTMLElement).blur();
-        return;
-      }
-      if (event.defaultPrevented) return;
-      const key = event.key;
-      // Enter and the arrows belong to a focused control (a button, a link, a
-      // menu), not to the table behind it.
-      const onControl = event.target instanceof Element && event.target.closest("button, a, [role^='menu'], [role='option'], [role='radio'], [role='tab']") != null;
-      if (onControl && (key === "Enter" || key === " " || key.startsWith("Arrow"))) return;
-      if (key === "D" && event.shiftKey && debugAvailable) {
-        setDesign({ panel: !design.panel });
-      } else if (key === "/") {
-        event.preventDefault();
-        setMenuOpen(true);
-      } else if (key === "g") {
-        navigate({ page: route.page === "markets" ? "overview" : "markets" });
-      } else if (route.page === "overview") {
-        if (key === "j" || key === "ArrowDown") { event.preventDefault(); moveOverviewSelection(1); }
-        else if (key === "k" || key === "ArrowUp") { event.preventDefault(); moveOverviewSelection(-1); }
-        else if (key === "Enter" && state.prefs.selected) navigate({ page: "strategy", id: state.prefs.selected });
-        else if (/^[1-4]$/.test(key)) setPref("tableView", VIEW_KEYS[Number(key) - 1]);
-      } else if (route.page === "strategy") {
-        if (key === "j" || key === "k") {
-          const next = neighbour(route.id, key === "j" ? 1 : -1);
-          if (next && next !== route.id) navigate({ page: "strategy", id: next });
-        } else if (key === "[" || key === "]") {
-          const index = STRATEGY_TABS.findIndex(tab => tab.value === state.prefs.strategyTab);
-          const next = STRATEGY_TABS[(index + (key === "]" ? 1 : -1) + STRATEGY_TABS.length) % STRATEGY_TABS.length];
-          openSection(next.value);
-        } else if (key === "p") {
-          setPref("railCollapsed", !state.prefs.railCollapsed);
-        } else if (key === "Escape" && !document.querySelector('[data-phase="holding"]')
-          && (document.activeElement === document.body || document.activeElement == null)) {
-          // Only when nothing has focus: Esc on a control or menu is for that, not for leaving the page.
-          // Where the open panel floats over the books, Esc folds it first.
-          if (!state.prefs.railCollapsed && window.matchMedia?.(NARROW_RAIL).matches) setPref("railCollapsed", true);
-          else navigate({ page: "overview" });
-        }
-      }
+      const overlay = menuOpen || sheetOpen || document.querySelector(".ds-scrim, .ds-popover") != null;
+      if (dispatch(event, shortcuts, { scope: routeRef.current.page, characterKeys: state.prefs.characterKeys, overlay })) return;
+      // Esc in a field leaves the field, so the page's keys work again.
+      if (event.key === "Escape" && event.target instanceof HTMLElement && event.target.matches("input, textarea, select")) event.target.blur();
     };
+    const onBlur = () => cancelPending();
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [menuOpen, route]);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [menuOpen, sheetOpen, shortcuts]);
 
   useTopics("strategies", "status", "tick");
   const frozen = dataFrozen();
@@ -348,7 +333,7 @@ function Console() {
     >
       {side ? <Sidebar route={route} /> : null}
       <div className="main">
-        {side ? <Topbar onSearch={openMenu} /> : <TopNav route={route} onSearch={openMenu} railAvailable={railStrategy != null} />}
+        {side ? <Topbar onSearch={openMenu} /> : <TopNav route={route} onSearch={openMenu} />}
         <div className="frame">
           <main className="frame__page">
             {route.page === "overview" ? <OverviewPage /> : null}
@@ -362,7 +347,9 @@ function Console() {
       <PendingWatcher />
       <DebugPanel />
       <TooltipLayer />
-      {menuOpen ? <CommandMenu commands={commands(toast)} onClose={() => setMenuOpen(false)} /> : null}
+      {menuOpen ? <CommandMenu commands={commands(toast, shortcuts, scope)} onClose={() => setMenuOpen(false)} /> : null}
+      {sheetOpen ? <ShortcutSheet shortcuts={shortcuts} scope={scope} onClose={() => setSheetOpen(false)} /> : null}
+      <SequenceHint shortcuts={shortcuts} scope={scope} />
     </div>
   );
 }

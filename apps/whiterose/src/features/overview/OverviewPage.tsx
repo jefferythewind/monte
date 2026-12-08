@@ -339,7 +339,7 @@ function StrategiesCard() {
   const hidden = state.strategies.size - listed.length;
 
   const columns: Column<Strategy>[] = [
-    { key: "severity", header: <span className="sr-only">Severity</span>, sortable: true, title: "Sort by severity", width: 20, render: s => <SeverityDot severity={severityOf(s.strategy_id)} /> },
+    { key: "severity", header: <span className="sr-only">Severity</span>, sortable: true, restingDir: 1, title: "Sort by severity", width: 20, render: s => <SeverityDot severity={severityOf(s.strategy_id)} /> },
     { key: "name", header: "Strategy", sortable: true, render: s => <StrategyTitle strategy={s} markets={tradedInstruments(s)} link /> },
     { key: "telemetry", header: "Status", sortable: true, render: s => <TelemetryLabel strategy={s} /> },
     { key: "mode", header: "Mode", sortable: true, render: s => <ModeCell strategy={s} /> },

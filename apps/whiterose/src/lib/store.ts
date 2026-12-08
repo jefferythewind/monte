@@ -62,6 +62,8 @@ export interface Prefs {
   expanded: string[];
   /** Desktop notifications for new critical alerts while the tab is in the background. */
   notify: boolean;
+  /** Shortcuts of a single character ("j", "g o"); off for speech input and the like. */
+  characterKeys: boolean;
 }
 
 export type MarketView = "ladders" | "price" | "both";
@@ -96,6 +98,7 @@ const DEFAULT_PREFS: Prefs = {
   marketOrders: true,
   expanded: [],
   notify: false,
+  characterKeys: true,
 };
 
 function loadPrefs(): Prefs {
@@ -137,6 +140,7 @@ function validPrefs(prefs: Prefs): Prefs {
     out[key] = Number.isFinite(value) ? Math.min(LEVELS.max, Math.max(LEVELS.min, value)) : DEFAULT_PREFS[key];
   }
   out.notify = out.notify === true;
+  out.characterKeys = out.characterKeys !== false;
   const width = Number(out.railWidth);
   out.railWidth = Number.isFinite(width) ? Math.min(RAIL_WIDTH.max, Math.max(RAIL_WIDTH.min, width)) : RAIL_WIDTH.initial;
   return out;

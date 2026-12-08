@@ -75,9 +75,10 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     panel: color("--color-surface-sunken", "#111"),
     surface: color("--color-surface", "#1a1a1a"),
     text: color("--color-text", "#eee"),
-    font: color("--font-mono", "monospace"),
+    font: color("--font-sans", "system-ui, sans-serif"),
   };
-  ctx.font = `10px ${colors.font}`;
+  // The app's own face at 11px, like every other small label; not a code font.
+  ctx.font = `11px ${colors.font}`;
 
   const { entry, windowMs, nowMs } = o;
   const t1 = nowMs;
@@ -160,7 +161,9 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
     ctx.beginPath();
     ctx.rect(pad.left, pad.top, w, plotH);
     ctx.clip();
+    // Faint: it marks an absence, so it should not outweigh the prices beside it.
     ctx.strokeStyle = colors.grid;
+    ctx.globalAlpha = 0.55;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let d = -plotH; d < w; d += 8) {
@@ -168,6 +171,7 @@ function draw(canvas: HTMLCanvasElement, width: number, height: number, o: DrawO
       ctx.lineTo(pad.left + d + plotH, pad.top);
     }
     ctx.stroke();
+    ctx.globalAlpha = 1;
     ctx.restore();
     const note = samples.length ? "Before this page opened" : "Collecting since this page opened";
     const nw = ctx.measureText(note).width;

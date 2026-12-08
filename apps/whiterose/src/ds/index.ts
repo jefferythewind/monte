@@ -6,7 +6,7 @@ export { Avatar, AvatarPair } from "./Avatar.tsx";
 export { Icon, type IconName } from "./Icon.tsx";
 export { Button, IconButton } from "./Button.tsx";
 export { Card, CardHeader, CardBody, type Reorderable } from "./Card.tsx";
-export { StatusDot, Tag, Badge, Kbd, type StatusTone } from "./Status.tsx";
+export { StatusDot, Tag, Badge, Kbd, KeyCombo, keyName, keysForAria, type StatusTone } from "./Status.tsx";
 export { StatGroup, Stat } from "./Stat.tsx";
 export {
   Segmented, FilterPill, Tabs, SearchField, Stepper, Switch, Meter, TextField, Notice, EmptyState,

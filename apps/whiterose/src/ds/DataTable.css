@@ -11,7 +11,6 @@
   color: var(--color-text-subtle);
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
- 
   letter-spacing: var(--tracking-caps);
   text-align: left;
   white-space: nowrap;
@@ -21,6 +20,8 @@
 .ds-table th.ds-table__right, .ds-table td.ds-table__right { text-align: right; }
 .ds-table__sort {
   display: inline-flex; align-items: center; gap: 4px;
+  /* As tall as the header cell, so sortable and plain headers share one centre line. */
+  height: 40px; vertical-align: middle;
   padding: 0; border: 0; background: transparent;
   color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit;
 }

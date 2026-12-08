@@ -1,4 +1,10 @@
-.markets { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+/* A few cards share the width between them (at least two columns' worth,
+   so one card never spans a wide window); many wrap at their minimum width. */
+.markets {
+  --markets-min: 320px;
+  --markets-share: calc((100% - (var(--markets-cols) - 1) * var(--space-4)) / var(--markets-cols));
+  grid-template-columns: repeat(auto-fill, minmax(max(min(100%, var(--markets-min)), var(--markets-share)), 1fr));
+}
 .markets { align-items: stretch; }
 .markets__slot {
   position: relative;
@@ -33,7 +39,9 @@
   margin-bottom: var(--space-4);
 }
 .markets-toolbar__group { display: inline-flex; gap: 2px; }
-.markets--price { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); }
+/* A hairline between groups, so the row reads as separate controls, not one run of words. */
+.markets-toolbar__sep { flex: none; align-self: center; width: 1px; height: 16px; background: var(--color-divider); }
+.markets--price { --markets-min: 360px; }
 .price-tile {
   display: flex;
   flex-direction: column;
@@ -52,3 +60,6 @@
 }
 .price-tile__head .market-name { min-width: 0; }
 .price-tile__facts { flex: 1; gap: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* A card reached with the arrow keys: the ring sits just outside it. */
+.markets__slot:focus { outline: none; }
+.markets__slot:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }

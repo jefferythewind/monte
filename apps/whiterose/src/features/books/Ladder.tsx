@@ -187,7 +187,7 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
       <Tag dot={bidCount ? "bid" : "muted"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
       <Tag dot={askCount ? "ask" : "muted"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
       {held != null && Number.isFinite(held) ? (
-        <Tag outline title={`${f.strategyName(strategyId!)} position on this instrument: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
+        <Tag title={`${f.strategyName(strategyId!)} position on this instrument: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
       ) : null}
       {Array.from(fair, ([label, item]) => {
         const offset = book?.mid ? ((item.value - book.mid) / book.mid) * 1e4 : null;
@@ -340,7 +340,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
             <MarketName instrument={instrument} />
           </span>
           <span className="ladder-card__end">
-            {role ? <Tag caps outline className="ladder-card__role">{role === "traded" ? "Trades" : "Reference"}</Tag> : null}
+            {role ? <span className={cx("ladder-card__role", role === "traded" && "ladder-card__role--traded")}>{role === "traded" ? "Traded" : "Reference"}</span> : null}
             {fixed ? null : <StrategyPicker instrument={instrument} />}
             {onToggleChart ? (
               <Button

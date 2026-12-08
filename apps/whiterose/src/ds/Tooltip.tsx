@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { KeyCombo } from "./Status.tsx";
 import "./Tooltip.css";
 
 /** How long a pointer rests on something before its tooltip shows. */
@@ -25,7 +26,7 @@ function undescribe(el: HTMLElement | null) {
   else el.removeAttribute("aria-describedby");
 }
 
-interface Tip { text: string; x: number; y: number; below: boolean; instant: boolean }
+interface Tip { text: string; keys?: string; x: number; y: number; below: boolean; instant: boolean }
 
 /**
  * One tooltip for the whole app. Any element with `data-tip` gets it: on a
@@ -48,11 +49,12 @@ export function TooltipLayer() {
   useEffect(() => {
     const show = (el: HTMLElement, instant: boolean) => {
       const text = el.dataset.tip;
+      const keys = el.dataset.kbd;
       if (!text || !el.isConnected) return;
       const box = el.getBoundingClientRect();
       const below = box.top < 40;
       describe(el);
-      setTip({ text, x: box.left + box.width / 2, y: below ? box.bottom + GAP : box.top - GAP, below, instant });
+      setTip({ text, keys, x: box.left + box.width / 2, y: below ? box.bottom + GAP : box.top - GAP, below, instant });
     };
     const hide = () => {
       window.clearTimeout(timer.current);
@@ -131,6 +133,7 @@ export function TooltipLayer() {
       style={{ top: tip.y, left: tip.x }}
     >
       {tip.text}
+      {tip.keys ? <KeyCombo keys={tip.keys} className="ds-tooltip__keys" /> : null}
     </div>,
     document.body,
   );

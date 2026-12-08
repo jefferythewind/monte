@@ -264,3 +264,7 @@
 /* An open chart needs the width: the card takes the whole row. */
 .ladder-grid > .ladder-card--expanded,
 .ladder-grid > .markets__slot--wide { grid-column: 1 / -1; }
+
+/* The book's role is a quiet word, not a bordered pill: the card's content leads. */
+.ladder-card__role { color: var(--color-text-subtle); font-size: var(--text-sm); white-space: nowrap; }
+.ladder-card__role--traded { color: var(--color-text-muted); }

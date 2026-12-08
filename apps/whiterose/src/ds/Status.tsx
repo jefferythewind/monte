@@ -40,3 +40,38 @@ export function Badge({ children, muted, tone = muted ? "neutral" : "critical", 
 export function Kbd({ children }: { children: ReactNode }) {
   return <kbd className="ds-kbd">{children}</kbd>;
 }
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const KEY_NAMES: Record<string, string> = {
+  mod: IS_MAC ? "⌘" : "Ctrl", shift: "⇧", alt: IS_MAC ? "⌥" : "Alt",
+  ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→",
+  Enter: "↵", Escape: "esc", Backspace: "⌫", " ": "Space",
+};
+
+/** How one key of a shortcut reads: "mod" as ⌘ on a Mac and Ctrl elsewhere, letters in capitals. */
+export function keyName(key: string): string {
+  return KEY_NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key);
+}
+
+/**
+ * A shortcut as key caps. `keys` is the shortcut's spelling: chords join with
+ * "+" ("mod+k", "shift+n"), a sequence separates steps with a space ("g o").
+ */
+export function KeyCombo({ keys, className }: { keys: string; className?: string }) {
+  const steps = keys.split(" ");
+  return (
+    <span className={cx("ds-keycombo", className)} aria-hidden="true">
+      {steps.map((step, i) => (
+        <span key={i} className="ds-keycombo__step">
+          {i > 0 ? <span className="ds-keycombo__then">then</span> : null}
+          {(step === "+" ? ["+"] : step.split("+")).map((key, j) => <kbd key={j} className="ds-kbd">{keyName(key)}</kbd>)}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** The shortcut as words, for aria-keyshortcuts and screen readers. */
+export function keysForAria(keys: string): string {
+  return keys.split(" ").map(step => step.split("+").map(k => k === "mod" ? (IS_MAC ? "Meta" : "Control") : k === "shift" ? "Shift" : k === "alt" ? "Alt" : k).join("+")).join(" ");
+}

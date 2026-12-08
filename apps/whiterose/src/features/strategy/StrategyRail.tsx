@@ -12,7 +12,6 @@ import { design } from "../../app/design.ts";
 import { openSection } from "./openSection.ts";
 import { MODE_CHOICES, controlState, pendingLabel, settableMode, useStrategyControl } from "../../app/controls.tsx";
 import { MarketName } from "../assets/MarketIdentity.tsx";
-import { ThemeToggle } from "../../app/Shell.tsx";
 import { parseMarket } from "../../lib/market.ts";
 import { StatsList } from "./StrategyStats.tsx";
 import { AlertSlot } from "./AlertSlot.tsx";
@@ -339,19 +338,18 @@ export function RightPanel({ strategy }: { strategy: Strategy }) {
           </div>
         )}
         <div className="right-panel__actions">
-          {collapsed ? null : <ThemeToggle />}
           <IconButton
             icon="panelRight"
             size="sm"
             variant="ghost"
-            label={collapsed ? "Open side panel (P)" : "Fold side panel (P)"}
+            label={collapsed ? "Open side panel" : "Fold side panel"}
+            shortcut="p"
             aria-pressed={!collapsed}
             onClick={() => setPref("railCollapsed", !collapsed)}
           />
         </div>
       </header>
       {collapsed ? <RailStrip strategy={strategy} onOpen={open} /> : <StrategyRail strategy={strategy} />}
-      {collapsed ? <div className="right-panel__foot"><ThemeToggle /></div> : null}
     </aside>
   );
 }

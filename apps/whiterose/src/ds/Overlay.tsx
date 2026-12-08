@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { cx } from "./cx.ts";
 import { Button } from "./Button.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
-import { Kbd } from "./Status.tsx";
+import { Kbd, KeyCombo } from "./Status.tsx";
 import "./Overlay.css";
 
 // ---------- Modal ----------
@@ -146,6 +146,8 @@ export interface Command {
   hint?: string;
   icon?: IconName;
   keywords?: string;
+  /** The same action's keyboard shortcut, shown at the end of the row. */
+  shortcut?: string;
   run: () => void;
 }
 
@@ -219,6 +221,7 @@ export function CommandMenu({ commands, onClose }: { commands: Command[]; onClos
                 {command.icon ? <Icon name={command.icon} size={16} /> : null}
                 {command.label}
                 {command.hint ? <span className="ds-command__hint">{command.hint}</span> : null}
+                {command.shortcut ? <KeyCombo keys={command.shortcut} className="ds-command__keys" /> : null}
               </button>
             </div>
           );
@@ -228,6 +231,7 @@ export function CommandMenu({ commands, onClose }: { commands: Command[]; onClos
         <span><Kbd>↑</Kbd><Kbd>↓</Kbd> move</span>
         <span><Kbd>↵</Kbd> open</span>
         <span><Kbd>esc</Kbd> close</span>
+        <span className="ds-command__footer-end"><Kbd>?</Kbd> all shortcuts</span>
       </div>
     </Modal>
   );

@@ -10,6 +10,9 @@ export interface Column<Row> {
   title?: string;
   align?: "left" | "right";
   sortable?: boolean;
+  /** This column's sort in this direction is the table's resting order: no
+      arrow for it, since an arrow says "you changed the order". */
+  restingDir?: 1 | -1;
   width?: number | string;
   render: (row: Row) => ReactNode;
 }
@@ -44,6 +47,7 @@ export function DataTable<Row>({
           <tr>
             {columns.map(column => {
               const active = sort?.key === column.key;
+              const resting = active && column.restingDir != null && sort!.dir === column.restingDir;
               const right = column.align === "right";
               return (
                 <th
@@ -55,9 +59,9 @@ export function DataTable<Row>({
                 >
                   {column.sortable && onSort ? (
                     <button type="button" className={cx("ds-table__sort", active && "ds-table__sort--active")} data-tip={column.title} onClick={() => onSort(column.key)}>
-                      {right ? <SortArrow active={active} dir={sort?.dir} /> : null}
+                      {right ? <SortArrow active={active && !resting} dir={sort?.dir} /> : null}
                       {column.header}
-                      {right ? null : <SortArrow active={active} dir={sort?.dir} />}
+                      {right ? null : <SortArrow active={active && !resting} dir={sort?.dir} />}
                     </button>
                   ) : (
                     <span data-tip={column.title}>{column.header}</span>

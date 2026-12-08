@@ -227,12 +227,16 @@
   .topbar--nav .brand { margin-right: 0; }
 }
 
-/* Pages keep a readable measure and sit centred in the sheet, so a very wide
-   window adds even margins instead of stretching figures, charts and rows
-   apart. The instruments page is the exception: a grid of equal tiles that
-   simply gains columns. */
-.page { padding: var(--space-4) var(--page-gutter) var(--space-12); width: 100%; max-width: 1680px; margin-inline: auto; }
-.page--fluid { max-width: none; }
+/* Every page shares one container: a readable measure, centred in the sheet,
+   so a very wide window adds even margins instead of stretching figures,
+   charts, rows and tiles apart. */
+.page {
+  --page-inline: max(var(--space-3), calc(var(--page-gutter) - var(--frame-inset) - 1px));
+  padding: var(--space-4) var(--page-inline) var(--space-12);
+  width: 100%;
+  max-width: 1680px;
+  margin: 0 auto;
+}
 .dot-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--color-text-subtle); }
 
 @media (max-width: 1100px) {
