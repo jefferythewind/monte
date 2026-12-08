@@ -4,8 +4,10 @@
 
 import type { ComponentType } from "react";
 import {
-  ExchangeBinance, ExchangeCoinbase, ExchangeHyperliquid, ExchangeOkx,
-  TokenBTC, TokenETH, TokenHYPE, TokenMON, TokenSOL, TokenUSDC, TokenUSDT, TokenDAI, TokenWBTC,
+  ExchangeBinance, ExchangeBitget, ExchangeBybit, ExchangeCoinbase, ExchangeHyperliquid, ExchangeKraken, ExchangeOkx,
+  ExchangeUniswap, ExchangeUpbit,
+  TokenBNB, TokenBTC, TokenETH, TokenHYPE, TokenLIT, TokenMON, TokenNEAR, TokenSOL, TokenUSDC, TokenUSDT, TokenDAI,
+  TokenWBTC, TokenXAUT, TokenXRP, TokenZEC,
 } from "@web3icons/react";
 import { Avatar, AvatarPair, Tag, cx } from "../../ds/index.ts";
 import { parseMarket, venueName } from "../../lib/market.ts";
@@ -14,12 +16,15 @@ import "./assets.css";
 type Logo = ComponentType<{ size?: number | string; variant?: "branded" | "mono" | "background" }>;
 
 const TOKENS: Record<string, Logo> = {
-  BTC: TokenBTC, WBTC: TokenWBTC, ETH: TokenETH, SOL: TokenSOL, MON: TokenMON, HYPE: TokenHYPE,
+  BTC: TokenBTC, WBTC: TokenWBTC, ETH: TokenETH, WETH: TokenETH, SOL: TokenSOL, MON: TokenMON, HYPE: TokenHYPE,
+  BNB: TokenBNB, XRP: TokenXRP, NEAR: TokenNEAR, ZEC: TokenZEC, XAUT: TokenXAUT, LIT: TokenLIT,
   USDC: TokenUSDC, USDT: TokenUSDT, DAI: TokenDAI,
 };
 
 const VENUES: Record<string, Logo> = {
   COINBASE: ExchangeCoinbase, OKX: ExchangeOkx, HYPERLIQUID: ExchangeHyperliquid, BINANCE: ExchangeBinance,
+  BYBIT: ExchangeBybit, BITGET: ExchangeBitget, KRAKEN: ExchangeKraken, UPBIT: ExchangeUpbit,
+  UNIV3: ExchangeUniswap, UNIV4: ExchangeUniswap,
 };
 
 export function TokenLogo({ symbol, size = 20 }: { symbol: string; size?: number }) {

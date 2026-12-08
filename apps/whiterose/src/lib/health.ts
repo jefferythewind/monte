@@ -63,6 +63,9 @@ export function countsAsError(line: LogLine | null | undefined): boolean {
 /** Markouts net of fees, keyed by horizon in seconds. */
 export function netMarkouts(strategy: Strategy | null | undefined): Map<number, number> {
   const out = new Map<number, number>();
+  // Before the first fill the bot still sends every horizon at 0: that is no
+  // markout yet, not a markout of zero.
+  if (strategy?.fills != null && Number(strategy.fills) === 0) return out;
   for (const entry of strategy?.markouts ?? []) {
     const markout = Number(entry?.markout_quote);
     if (entry?.markout_quote == null || !Number.isFinite(markout)) continue;

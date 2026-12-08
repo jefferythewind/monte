@@ -420,9 +420,9 @@ export function OverviewPage() {
         title="Overview"
         subtitle={
           <>
-            <span>{state.strategies.size} strategies</span>
+            <span>{state.strategies.size} strateg{state.strategies.size === 1 ? "y" : "ies"}</span>
             <span className="dot-sep" />
-            <span>{instruments.size} instruments</span>
+            <span>{instruments.size} feed{instruments.size === 1 ? "" : "s"}</span>
             <span className="dot-sep" />
             <Tag outline>{backendLabel}</Tag>
           </>

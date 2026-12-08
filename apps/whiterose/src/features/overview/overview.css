@@ -3,9 +3,8 @@
 .fleet-stats__of { font-size: var(--text-lg); font-weight: var(--weight-regular); }
 
 /* Five rows tall whatever fires; more scroll inside. */
-/* Sized to its alerts between three rows and five: a few alerts come and go
-   without moving the table below; more than five scroll inside. */
-.alert-list { list-style: none; margin: 0; padding: 0 var(--space-2) var(--space-2); min-height: calc(3 * 48px + var(--space-2)); max-height: calc(5 * 48px + var(--space-2)); overflow: auto; overscroll-behavior: contain; }
+/* Sized to its alerts, up to five rows; more than five scroll inside. */
+.alert-list { list-style: none; margin: 0; padding: 0 var(--space-2) var(--space-2); max-height: calc(5 * 48px + var(--space-2)); overflow: auto; overscroll-behavior: contain; }
 .alert-list > li { border-radius: var(--radius-sm); --arrive-tint: var(--color-warning-soft); }
 .alert-item { position: relative; display: grid; grid-template-columns: 1fr auto; align-items: center; }
 .alert-item .alert-row { padding-right: var(--space-2); }

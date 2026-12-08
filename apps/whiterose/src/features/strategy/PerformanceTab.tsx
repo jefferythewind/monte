@@ -96,7 +96,8 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
   const range = (
     <Segmented label="Time range" value={state.prefs.chartRange} onChange={value => setPref("chartRange", value)} options={RANGES} />
   );
-  const markoutSeries: Series[] = historyHorizons.map((h, i) => ({
+  const noFills = strategy?.fills != null && Number(strategy.fills) === 0;
+  const markoutSeries: Series[] = noFills ? [] : historyHorizons.map((h, i) => ({
     key: `h${h}`,
     label: horizonLabel(h),
     color: colorOf(h),
@@ -182,6 +183,7 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       baseline={0}
       series={markoutSeries}
       emphasis={focus}
+      empty="Markouts appear after the first fills"
     />
   );
   const markoutCard = (main: boolean) => (
@@ -189,11 +191,11 @@ export function PerformanceTab({ strategyId }: { strategyId: string }) {
       <CardHeader title="Cumulative markout" subtitle="Net of fees" actions={design.markouts === "stacked" ? range : null} reorder={sortable.reorder("markout")} />
       <div className={cx("chart-pad", fill(main) && "chart-pad--fill")}>
         {fill(main) ? <FillHeight min={260}>{markoutChart}</FillHeight> : markoutChart(main ? 300 : mosaic ? 170 : 220)}
-        <Legend
+        {markoutSeries.length ? <Legend
           items={markoutSeries.map(s => ({ key: s.key, label: s.label, color: s.color, kind: "line" }))}
           active={focus}
           onHover={setFocus}
-        />
+        /> : null}
       </div>
     </Card>
   );

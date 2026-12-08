@@ -74,6 +74,12 @@ test("markouts are net of fees", () => {
   assert.equal(mo.get(16), 7.5);
 });
 
+test("no markouts before the first fill", () => {
+  const zeros = [{ horizon_seconds: 16, markout_quote: 0, fee_quote: 0 }];
+  assert.equal(netMarkouts({ strategy_id: "s", fills: 0, markouts: zeros }).size, 0);
+  assert.equal(netMarkouts({ strategy_id: "s", fills: 1, markouts: zeros }).get(16), 0);
+});
+
 test("a cancel that lost the race with its fill is not an error", () => {
   assert.equal(countsAsError({ level: "error", kind: "cancel_reject", reject_reason: "order_already_filled" }), false);
   assert.equal(countsAsError({ level: "error", kind: "submit_reject", reject_reason: "tick" }), true);

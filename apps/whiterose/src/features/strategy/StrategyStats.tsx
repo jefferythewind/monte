@@ -66,7 +66,7 @@ function figures(strategy: Strategy) {
     },
     {
       key: "mo16", label: "Markout 16s", info: "Marked to the strategy's PnL mark: use it to watch this run, not to compare strategies",
-      value: f.signed(mo, 2), tone: f.tone(mo), sub: `Net of ${f.fixed(strategy.markouts?.[0]?.fee_quote, 2)} fees`,
+      value: f.signed(mo, 2), tone: f.tone(mo), sub: mo == null && !fills ? "No fills yet" : `Net of ${f.fixed(strategy.markouts?.[0]?.fee_quote, 2)} fees`,
       trend: <Sparkline values={points.slice(-240).map(p => Number(p.markouts?.[mo16Index]))} width={120} height={22} baseline={0} tone={f.tone(mo)} />,
     },
     {
