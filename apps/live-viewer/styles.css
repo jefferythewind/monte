@@ -73,8 +73,13 @@ h1 {
 }
 
 .brand-logo {
+  color: #000000;
   display: block;
   flex: none;
+}
+
+:root[data-theme="dark"] .brand-logo {
+  color: #ffffff;
 }
 
 button, input { font: inherit; }

@@ -1,4 +1,4 @@
-# monte
+![monte](assets/monte-logo-purple.svg)
 
 An open-source Rust and Python framework for recording market data, researching
 microstructure signals, running queue-accurate simulations, and operating live

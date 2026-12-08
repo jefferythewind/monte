@@ -111,7 +111,10 @@ const config = withMermaid({
     );
   },
   themeConfig: {
-    logo: "/monte-logo.svg",
+    logo: {
+      light: "/monte-logo-black.svg",
+      dark: "/monte-logo-white.svg",
+    },
     siteTitle: false,
     search: {
       provider: "local",

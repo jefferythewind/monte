@@ -252,11 +252,11 @@ function loadAssets() {
     },
   ];
 
-  // Rasterize monte-logo.svg once at 2x resolution so gradients & clip paths render identically.
-  const logoSvgPath = path.join(appRoot, "public/monte-logo.svg");
+  // Rasterize monte-logo-purple.svg once at 2x resolution for crisp rendering in satori.
+  const logoSvgPath = path.join(appRoot, "public/monte-logo-purple.svg");
   const logoSvg = fs.readFileSync(logoSvgPath, "utf8");
   const logoPng = new Resvg(logoSvg, {
-    fitTo: { mode: "width", value: 244 },
+    fitTo: { mode: "width", value: 338 },
   })
     .render()
     .asPng();
@@ -377,7 +377,7 @@ function buildCardElement({
                       type: "img",
                       props: {
                         src: logoDataUri,
-                        width: 152,
+                        width: 169,
                         height: 40,
                         style: {
                           display: "block",

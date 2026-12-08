@@ -1,4 +1,8 @@
-# monte
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/monte-logo-white.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/monte-logo-black.svg">
+  <img alt="monte" src="docs/assets/monte-logo-black.svg" width="220">
+</picture>
 
 An open-source Rust and Python framework for recording market data, researching microstructure signals, running queue-accurate simulations, and operating live algorithmic market-making strategies across centralized exchanges and on-chain order books.
 
