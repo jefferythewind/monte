@@ -90,7 +90,7 @@ class StrategySimulationTests(unittest.TestCase):
 
     def assert_pnl_above_regression_floor(self, produced: dict, label: str) -> None:
         pnl = produced.get("pnl")
-        if isinstance(pnl, (int, float)):
+        if isinstance(pnl, (int, float)) and not isinstance(pnl, bool):
             self.assertGreater(
                 pnl,
                 self.PNL_REGRESSION_FLOOR,

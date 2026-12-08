@@ -259,6 +259,36 @@ fn a_panic_cancels_resting_orders_and_sweeps_before_the_run_stops() {
     );
 }
 
+/// Even when 6 cancel rejects arrive in a single batch and trigger an
+/// immediate stop, the venue's shutdown sweep still runs as a backstop.
+#[test]
+fn immediate_cancel_reject_stop_still_sweeps_venue() {
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    let submitted = acknowledge_submits(&venue, &mut runtime, &comms, &mut stats);
+
+    let event = OrderEvent::CancelRejected {
+        timestamp: now_timestamp_ns(),
+        internal_order_id: submitted[0].clone(),
+        reason: monte_execution::RejectReason::VenueError("rejected".to_owned()),
+        transaction_hash: None,
+    };
+    for _ in 0..6 {
+        runtime
+            .cancel_reject_policy
+            .record_applied_order_event(&event);
+    }
+
+    let error = maybe_handle_cancel_reject_policy(&mut runtime, &mut stats).unwrap_err();
+    assert!(
+        error.to_string().contains("cancel_rejected_limit"),
+        "{error}"
+    );
+    assert_eq!(venue.state().sweeps, 1);
+}
+
 /// A run that ends without a panic passes its result through untouched.
 #[test]
 fn a_run_without_a_panic_keeps_its_result() {

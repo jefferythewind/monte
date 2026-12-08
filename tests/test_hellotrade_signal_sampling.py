@@ -1,5 +1,6 @@
 """Recorded public-feed contract; no network required."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import unittest
@@ -20,26 +21,28 @@ def recorded_instruments(root):
     return str(path)
 
 
-import os
+def _configured_binary(env_var: str, default_rel: str) -> Path:
+    configured = os.environ.get(env_var)
+    if configured:
+        path = Path(configured)
+        if not path.is_file():
+            raise FileNotFoundError(f"{env_var} points to missing binary: {path}")
+        return path
+    return REPO / default_rel
 
 
 def hellotrade_recorder_binary() -> Path:
-    configured = os.environ.get('MONTE_HELLOTRADE_RECORDER_BINARY')
-    return Path(configured) if configured else REPO / 'target/debug/hellotrade_recorder'
+    return _configured_binary('MONTE_HELLOTRADE_RECORDER_BINARY', 'target/debug/hellotrade_recorder')
 
 
 def signal_sampling_binary() -> Path:
-    configured = os.environ.get('MONTE_SIGNAL_SAMPLING_BINARY')
-    return Path(configured) if configured else REPO / 'target/debug/signal_sampling'
+    return _configured_binary('MONTE_SIGNAL_SAMPLING_BINARY', 'target/debug/signal_sampling')
 
 
 def build_binaries():
-    if (
-        os.environ.get('MONTE_HELLOTRADE_RECORDER_BINARY')
-        and os.environ.get('MONTE_SIGNAL_SAMPLING_BINARY')
-        and hellotrade_recorder_binary().is_file()
-        and signal_sampling_binary().is_file()
-    ):
+    if os.environ.get('MONTE_HELLOTRADE_RECORDER_BINARY') and os.environ.get('MONTE_SIGNAL_SAMPLING_BINARY'):
+        hellotrade_recorder_binary()
+        signal_sampling_binary()
         return
     subprocess.run(['cargo', 'build', '-q', '-p', 'monte-market-data-recorder',
                     '--bin', 'hellotrade_recorder', '-p', 'monte-signal-sampling',
