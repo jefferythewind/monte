@@ -307,8 +307,6 @@ const EXPIRY_EVERY: u64 = 4;
 /// Four 900s windows at 0.4s per block.
 const RT_BLOCKS: u64 = 9_000;
 const RT_LOGS_PER_BLOCK: usize = 4;
-/// Mirrors `HEADER_BATCH` in `source.rs`: headers per batched request.
-const HEADER_BATCH_MODEL: usize = 100;
 
 /// Counts RPC round trips the way `RpcLogSource` would make them: logs cost one
 /// request per batch, and a header costs one only when it misses the cache.

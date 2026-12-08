@@ -410,7 +410,7 @@ impl SignalGraph {
         self.context.clear_book_pricing_cache();
         let subscribers = event.feed.subscriptions().book_update_subscribers();
         let notifications =
-            self.process_event_for(&subscribers, SignalEventKind::Book, |signal, ctx| {
+            self.process_event_for(subscribers, SignalEventKind::Book, |signal, ctx| {
                 signal.on_book_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
@@ -429,7 +429,7 @@ impl SignalGraph {
         self.context.clear_book_pricing_cache();
         let subscribers = event.feed.subscriptions().book_update_subscribers();
         let notifications =
-            self.process_event_for(&subscribers, SignalEventKind::Book, |signal, ctx| {
+            self.process_event_for(subscribers, SignalEventKind::Book, |signal, ctx| {
                 signal.on_multi_level_book_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
@@ -444,7 +444,7 @@ impl SignalGraph {
         let start = self.profile.enabled().then(Instant::now);
         let subscribers = event.feed.subscriptions().trade_update_subscribers();
         let notifications =
-            self.process_event_for(&subscribers, SignalEventKind::Trade, |signal, ctx| {
+            self.process_event_for(subscribers, SignalEventKind::Trade, |signal, ctx| {
                 signal.on_trade_update(ctx, event)
             });
         #[cfg(feature = "profiling")]
@@ -733,7 +733,7 @@ impl SignalGraph {
             );
             #[cfg(feature = "profiling")]
             let phase_start = self.profile.enabled().then(Instant::now);
-            Self::record_update(&mut notifications, &id, update);
+            Self::record_update(&mut notifications, id, update);
             self.schedule_dependents_for_update(
                 index,
                 update,
@@ -818,6 +818,7 @@ impl SignalGraph {
         // Signal dependency phase. For each node, value callbacks run before
         // validity callbacks, and any mutation marks that node dirty immediately
         // for downstream nodes later in this same topological propagation.
+        #[allow(clippy::while_let_loop)]
         loop {
             #[cfg(feature = "profiling")]
             let phase_start = self.profile.enabled().then(Instant::now);

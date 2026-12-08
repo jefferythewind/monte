@@ -543,7 +543,7 @@ impl RestingAtStartup for RestingHelloTradeOrders<'_> {
                     config.instrument.clone(),
                     OrderUnits::new(&config.native_id, &instrument)?,
                     signer,
-                    config.fees.clone(),
+                    config.fees,
                     now_timestamp_ns(),
                 );
                 cancel_all_on_new_session(&config.trading_url, &mut orders).await

@@ -66,7 +66,7 @@ pub(crate) fn read_rows_while<T: DeserializeOwned>(
         let (count, borrowed) = header
             .next_block(&mut input, &mut block)
             .with_context(|| format!("failed to decode {}", path.display()))?;
-        let mut records = borrowed.unwrap_or_else(|| block.as_slice());
+        let mut records = borrowed.unwrap_or(block.as_slice());
         for _ in 0..count {
             let row = T::deserialize(Decoder {
                 plan: &header.schema.plan,

@@ -84,7 +84,7 @@ impl<P: BookSidePricer> Signal for BookPriceSignal<P> {
     }
 
     fn on_book_update(&mut self, ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.update_from_book(ctx, &event.feed)
+        self.update_from_book(ctx, event.feed)
     }
 
     fn on_multi_level_book_update(
@@ -92,7 +92,7 @@ impl<P: BookSidePricer> Signal for BookPriceSignal<P> {
         ctx: &SignalContext,
         event: &FeedMultiLevelBookUpdate,
     ) -> SignalUpdate {
-        self.update_from_book(ctx, &event.feed)
+        self.update_from_book(ctx, event.feed)
     }
 
     fn value(&self) -> SignalValue {

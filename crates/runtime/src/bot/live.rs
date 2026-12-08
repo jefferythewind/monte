@@ -46,7 +46,7 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
 /// `build` assembles the venue-specific runtime from the post-trade sink.
 pub(super) fn run_live<V: LiveVenue>(
     config: &RuntimeConfig,
-    config_path: &PathBuf,
+    config_path: &Path,
     prod_strategy_id: u64,
     settings: ShadowLiveSettings,
     output: RunOutput,
@@ -1099,9 +1099,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
     fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         self.runner
             .poll_venue()
-            .map(|cycles| {
-                self.record_order_event_cycles(&cycles);
-                cycles
+            .inspect(|cycles| {
+                self.record_order_event_cycles(cycles);
             })
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }
@@ -1112,9 +1111,8 @@ impl<V: LiveVenue> LiveRuntime<V> {
     ) -> Result<StrategyEngineCycle, CliError> {
         self.runner
             .request_shutdown_cancels(timestamp)
-            .map(|cycle| {
-                self.record_market_cycles(std::slice::from_ref(&cycle));
-                cycle
+            .inspect(|cycle| {
+                self.record_market_cycles(std::slice::from_ref(cycle));
             })
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }

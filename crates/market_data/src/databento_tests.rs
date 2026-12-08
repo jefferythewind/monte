@@ -105,7 +105,7 @@ fn the_recorded_instruments_file_lists_raw_symbols_once() {
     refused("databento_ids", &[json!("DB.EQUSM.SPY")], &[], "invalid");
     refused(
         "databento_dataset",
-        &[spy.clone()],
+        std::slice::from_ref(&spy),
         &[("DATABENTO_DATASET", Some("GLBX.MDP3"))],
         "not a US equity dataset",
     );
@@ -160,7 +160,6 @@ fn dbn_body<R: DbnEncodable>(schema: DbnSchema, records: &[R]) -> Vec<u8> {
     for record in records {
         encoder.encode_record(record).unwrap();
     }
-    drop(encoder);
     body
 }
 

@@ -60,7 +60,7 @@ pub(crate) const SIGNATURE_BYTES: usize = 80;
 /// Positive multiples `1..=64` per 7-bit window in signed radix-128 recoding
 /// (`46 * 64 = 2,944` affine points of 80 bytes, ~230 KiB).
 const WINDOW_BITS: usize = 7;
-const WINDOW_ROWS: usize = (319 + WINDOW_BITS - 1) / WINDOW_BITS;
+const WINDOW_ROWS: usize = 319_usize.div_ceil(WINDOW_BITS);
 const WINDOW_MULTIPLES: usize = 1 << (WINDOW_BITS - 1);
 
 /// Precomputed fixed-base table for the ECgFp5 generator `G`:

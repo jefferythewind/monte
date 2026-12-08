@@ -43,7 +43,7 @@ pub(super) fn build_order_event_avro(
         ),
         ("marketId".to_string(), Value::Long(config.id as i64)),
         ("symbol".to_string(), Value::String(config.symbol.clone())),
-        ("payload".to_string(), payload_avro(payload, &config)?),
+        ("payload".to_string(), payload_avro(payload, config)?),
         unreceived_field(),
     ]))
 }
@@ -567,7 +567,7 @@ pub(super) fn build_snapshot_avro(
             "bids".to_string(),
             Value::Array(
                 bids.into_iter()
-                    .map(|order| snapshot_order_value(order, &config))
+                    .map(|order| snapshot_order_value(order, config))
                     .collect::<Result<Vec<_>>>()?,
             ),
         ),
@@ -575,7 +575,7 @@ pub(super) fn build_snapshot_avro(
             "asks".to_string(),
             Value::Array(
                 asks.into_iter()
-                    .map(|order| snapshot_order_value(order, &config))
+                    .map(|order| snapshot_order_value(order, config))
                     .collect::<Result<Vec<_>>>()?,
             ),
         ),

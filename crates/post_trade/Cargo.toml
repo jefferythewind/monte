@@ -17,3 +17,6 @@ monte-signals.workspace = true
 ryu.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

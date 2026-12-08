@@ -266,7 +266,7 @@ impl BookSidePricing {
         side: Side,
         mut done: impl FnMut(&BookPricingLevel) -> bool,
     ) {
-        while self.levels.last().map_or(true, |level| !done(level))
+        while self.levels.last().is_none_or(|level| !done(level))
             && self.next_level_index < feed_levels.len()
         {
             let feed_level = &feed_levels[self.next_level_index];

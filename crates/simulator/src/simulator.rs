@@ -1286,14 +1286,11 @@ impl OrderBookExchangeSimulator {
     }
 
     fn match_crossing_order(&mut self, timestamp: Timestamp, local_order_id: &InternalOrderId) {
-        loop {
-            let Some((side, limit_price, remaining_size)) = self
-                .live_orders
-                .get(local_order_id)
-                .map(|order| (order.side, order.price, order.remaining_size))
-            else {
-                break;
-            };
+        while let Some((side, limit_price, remaining_size)) = self
+            .live_orders
+            .get(local_order_id)
+            .map(|order| (order.side, order.price, order.remaining_size))
+        {
             if remaining_size <= QTY_EPSILON {
                 break;
             }

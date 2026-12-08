@@ -20,7 +20,7 @@ const LAST_BLOCK: u64 = FIRST_BLOCK + 130;
 fn perpetual_info(symbol: &str, price_decimals: u128, lot_decimals: u128, status: u128) -> String {
     let string = |text: &str| {
         let mut padded = hex::encode(text);
-        while padded.len() % 64 != 0 || padded.is_empty() {
+        while !padded.len().is_multiple_of(64) || padded.is_empty() {
             padded.push('0');
         }
         format!("{:064x}{padded}", text.len())

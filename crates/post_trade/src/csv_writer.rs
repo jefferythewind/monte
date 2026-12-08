@@ -295,10 +295,10 @@ mod tests {
             5e-324,
             // Ties between two shortest decimals, where ryu alone rounds the
             // last digit to even and Display rounds it away from zero.
-            1690060720831323.25,
-            233115890514796.125,
-            -26829767983277.3125,
-            -80268389491067.125,
+            1_690_060_720_831_323.3,
+            233_115_890_514_796.13,
+            -26_829_767_983_277.313,
+            -80_268_389_491_067.13,
             0.5,
             2.5,
         ];

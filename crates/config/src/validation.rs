@@ -1857,7 +1857,7 @@ fn validate_kuru2_gas(venue: &KuruVenueConfig, direct: bool, errors: &mut Vec<Va
                                 KURU2_GAS_FIELDS.join(", ")
                             ),
                         ));
-                    } else if !value.as_u64().is_some_and(|gas| gas > 0) {
+                    } else if value.as_u64().is_none_or(|gas| gas == 0) {
                         errors.push(ValidationError::new(
                             path,
                             "must be a positive whole number of gas",

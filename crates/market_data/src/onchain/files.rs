@@ -513,7 +513,7 @@ fn newest_event_block_in_day(partition: &Path, day_ns: i64, target_ns: i64) -> R
             _ => {}
         }
     }
-    candidates.sort_by(|left, right| right.0.cmp(&left.0));
+    candidates.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (_, path) in candidates {
         if let Some(block) = newest_event_block_in_file(&path, target_ns)? {
             return Ok(Some(block));

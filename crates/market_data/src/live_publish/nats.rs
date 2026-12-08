@@ -633,8 +633,7 @@ mod tests {
                 .unwrap();
         });
         let error = connect_nats(&format!("recorder:wrong-secret@{host}"), "test")
-            .err()
-            .expect("a rejected identity fails the connect");
+            .expect_err("a rejected identity fails the connect");
         let message = error.to_string();
         assert!(
             message.contains("rejected this client's authentication"),

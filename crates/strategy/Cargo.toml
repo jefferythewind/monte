@@ -22,3 +22,6 @@ monte-feed.workspace = true
 monte-post-trade.workspace = true
 monte-signals.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

@@ -38,7 +38,6 @@ use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 const DEFAULT_INIT_LOOKBACK_NS: Timestamp = 10 * 1_000_000_000;
-const NS_PER_MS: Timestamp = 1_000_000;
 
 pub(crate) fn run_simulation(
     spec: SimulationSpec,

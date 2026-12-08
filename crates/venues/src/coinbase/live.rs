@@ -724,9 +724,7 @@ impl Session {
         let now = now_timestamp_ns();
         let stamp = parse_rfc3339_ns(msg["timestamp"].as_str())
             .map_or(Stamp::Local(now), Stamp::Venue);
-        let Some(events) = msg["events"].as_array() else {
-            return None;
-        };
+        let events = msg["events"].as_array()?;
         for event in events {
             let Some(orders) = event["orders"].as_array() else {
                 continue;

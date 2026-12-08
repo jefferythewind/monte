@@ -110,3 +110,23 @@ opt-level = 1
 opt-level = 1
 [profile.dev.package.monte-signal-sampling]
 opt-level = 1
+
+[workspace.lints.clippy]
+correctness = { level = "deny", priority = -1 }
+suspicious = { level = "deny", priority = -1 }
+await_holding_lock = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# Stylistic lints with existing workspace-wide occurrences are allowed so
+# `cargo clippy --workspace --all-targets -- -D warnings` gates correctness,
+# suspicious patterns, and determinism without unrelated churn.
+collapsible_if = "allow"
+collapsible_match = "allow"
+field_reassign_with_default = "allow"
+items_after_test_module = "allow"
+large_enum_variant = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+result_large_err = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+wrong_self_convention = "allow"

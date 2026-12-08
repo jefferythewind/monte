@@ -42,7 +42,7 @@ impl Signal for MidpointSignal {
     }
 
     fn on_book_update(&mut self, _ctx: &SignalContext, event: &FeedBookUpdate) -> SignalUpdate {
-        self.update_from_book(&event.feed)
+        self.update_from_book(event.feed)
     }
 
     fn on_multi_level_book_update(
@@ -50,7 +50,7 @@ impl Signal for MidpointSignal {
         _ctx: &SignalContext,
         event: &FeedMultiLevelBookUpdate,
     ) -> SignalUpdate {
-        self.update_from_book(&event.feed)
+        self.update_from_book(event.feed)
     }
 
     fn value(&self) -> SignalValue {

@@ -14,3 +14,6 @@ monte-core.workspace = true
 monte-engine.workspace = true
 monte-execution.workspace = true
 monte-feed.workspace = true
+
+[lints]
+workspace = true

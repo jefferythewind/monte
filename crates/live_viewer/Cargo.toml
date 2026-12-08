@@ -13,7 +13,6 @@ path = "src/main.rs"
 [dependencies]
 monte-core.workspace = true
 monte-engine.workspace = true
-monte-feed.workspace = true
 monte-market-data.workspace = true
 monte-signals.workspace = true
 anyhow.workspace = true
@@ -21,3 +20,6 @@ flate2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zstd.workspace = true
+
+[lints]
+workspace = true

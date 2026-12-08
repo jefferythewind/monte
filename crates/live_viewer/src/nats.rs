@@ -229,9 +229,10 @@ pub(crate) fn run_nats_once(config: &ViewerConfig, shared: &SharedState) -> Resu
                 });
             }
             for subject in desired {
-                if !subscriptions.contains_key(&subject) {
-                    client.subscribe(&subject, next_sid)?;
-                    subscriptions.insert(subject, next_sid);
+                if let std::collections::btree_map::Entry::Vacant(e) = subscriptions.entry(subject)
+                {
+                    client.subscribe(e.key(), next_sid)?;
+                    e.insert(next_sid);
                     next_sid += 1;
                 }
             }

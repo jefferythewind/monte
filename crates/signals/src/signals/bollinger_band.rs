@@ -608,8 +608,7 @@ mod tests {
             ),
         ];
         let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
-            .err()
-            .expect("unknown output should fail to build");
+            .expect_err("unknown output should fail to build");
         assert!(
             matches!(&error, BuildError::InvalidField { field, .. } if field == "output"),
             "unexpected error: {error:?}"

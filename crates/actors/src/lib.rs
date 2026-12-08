@@ -471,7 +471,7 @@ mod tests {
 
         // 0.3 / 0.1 is 2.9999999999999996 in f64: still 3 iterations, so it
         // reaches iterations_widen = 3 (widen) and iterations_max = 3 (stop).
-        assert!(0.3_f64 / 0.1 < 3.0);
+        assert!(std::hint::black_box(0.3_f64) / 0.1 < 3.0);
         let widen_at_3 = ActorParams {
             limits: IterationLimits::quoter(3.0, 4.0, 1.0),
             ..params.clone()

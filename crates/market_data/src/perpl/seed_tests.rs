@@ -155,7 +155,7 @@ async fn walking_the_chain_reproduces_the_books_order_count() {
     );
     // Expired orders still rest in the walk, so the raw book can read as
     // crossed; `walk_state` is what prunes them.
-    let state = walk_state(&rpc, &instance, target, &[config.clone()])
+    let state = walk_state(&rpc, &instance, target, std::slice::from_ref(&config))
         .await
         .expect("walk state");
     let pruned = state.markets[0]
@@ -230,7 +230,7 @@ async fn a_walked_book_plus_its_logs_is_the_later_walk() {
         std::time::Duration::from_secs(60),
     );
     let logs = rpc
-        .logs(&address_hex(&instance), &ORDER_EVENT_TOPIC0S, from + 1, to)
+        .logs(&address_hex(&instance), ORDER_EVENT_TOPIC0S, from + 1, to)
         .await
         .expect("logs");
     eprintln!("replaying blocks {}..={to} ({} logs)", from + 1, logs.len());

@@ -509,8 +509,7 @@ mod tests {
         )
         .unwrap();
         let error = recorded_market::<serde_json::Value, Entry>(&root, "PERPL.BTCAUSDP")
-            .err()
-            .expect("an unknown schema version is refused");
+            .expect_err("an unknown schema version is refused");
         assert!(error.to_string().contains("schema_version 2"), "{error}");
         let _ = fs::remove_dir_all(&root);
     }

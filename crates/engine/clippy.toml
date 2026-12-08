@@ -1,0 +1,10 @@
+allow-unwrap-in-tests = true
+
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "Deterministic crate: use simulated timestamps or monte_core::clock instead of wall-clock SystemTime::now" },
+]
+
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "Deterministic crate: use BTreeMap for deterministic iteration order" },
+    { path = "std::collections::HashSet", reason = "Deterministic crate: use BTreeSet for deterministic iteration order" },
+]

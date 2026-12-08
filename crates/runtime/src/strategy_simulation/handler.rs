@@ -644,7 +644,7 @@ impl MultiSimulationReplayHandler {
 
         let fair_values = self.snapshots();
         let books = self.books();
-        for (case, events) in self.cases.iter_mut().zip(events_by_case.into_iter()) {
+        for (case, events) in self.cases.iter_mut().zip(events_by_case) {
             if events.is_empty() {
                 continue;
             }
@@ -926,7 +926,7 @@ impl LookaheadReplayHandler for MultiSimulationReplayHandler {
 
         let fair_values = self.snapshots();
         let books = self.books();
-        for (case, events) in self.cases.iter_mut().zip(events_by_case.into_iter()) {
+        for (case, events) in self.cases.iter_mut().zip(events_by_case) {
             if events.is_empty() {
                 continue;
             }

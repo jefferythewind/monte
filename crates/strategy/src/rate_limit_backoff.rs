@@ -397,7 +397,7 @@ fn cancel_targets(intent: &OrderIntent, manager: &OrderManager) -> Vec<InternalO
 }
 
 fn format_wait(wait_ns: Timestamp) -> String {
-    if wait_ns % SECOND == 0 {
+    if wait_ns.is_multiple_of(SECOND) {
         format!("{}s", wait_ns / SECOND)
     } else {
         format!("{}ms", wait_ns / MS)

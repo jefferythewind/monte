@@ -154,7 +154,7 @@ pub(crate) fn address(value: &str) -> String {
 /// Hex return data of one ABI string.
 pub(crate) fn string(text: &str) -> String {
     let mut padded = hex::encode(text);
-    while padded.len() % 64 != 0 || padded.is_empty() {
+    while !padded.len().is_multiple_of(64) || padded.is_empty() {
         padded.push('0');
     }
     format!("0x{:064x}{:064x}{padded}", 32, text.len())

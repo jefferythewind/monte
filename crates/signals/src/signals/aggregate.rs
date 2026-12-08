@@ -501,8 +501,7 @@ mod tests {
             aggregate("Aggregate:x", CLOCK, "median", vec![]),
         ];
         let error = SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins())
-            .err()
-            .expect("median is not a mode");
+            .expect_err("median is not a mode");
         assert!(error.to_string().contains("median"), "{error}");
     }
 }

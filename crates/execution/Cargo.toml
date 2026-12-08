@@ -14,3 +14,6 @@ monte-actors.workspace = true
 monte-core.workspace = true
 libc.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

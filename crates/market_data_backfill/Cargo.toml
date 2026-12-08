@@ -11,3 +11,6 @@ anyhow.workspace = true
 apache-avro.workspace = true
 dotenvy.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

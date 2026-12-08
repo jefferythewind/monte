@@ -186,7 +186,7 @@ fn run_with_registry(
     }
 }
 
-fn load_secrets_env(path: &PathBuf) -> Result<(), CliError> {
+fn load_secrets_env(path: &Path) -> Result<(), CliError> {
     crate::secrets_env::load(path).map_err(CliError::Secrets)
 }
 
@@ -539,7 +539,7 @@ impl From<KuruClientError> for CliError {
 
 fn run_shadow_live(
     config: &RuntimeConfig,
-    config_path: &PathBuf,
+    config_path: &Path,
     prod_strategy_id: u64,
     settings: ShadowLiveSettings,
     output: RunOutput,
@@ -1404,9 +1404,8 @@ impl ShadowRuntime {
     fn poll_venue(&mut self) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         self.runner
             .poll_venue()
-            .map(|cycles| {
-                self.record_order_event_cycles(&cycles);
-                cycles
+            .inspect(|cycles| {
+                self.record_order_event_cycles(cycles);
             })
             .map_err(|error| CliError::Shadow(format!("{error:?}")))
     }
@@ -4858,19 +4857,17 @@ mod tests {
     #[test]
     fn perpl_config_validates_and_dry_runs_offline() {
         let dir = test_dir("perpl-dry-run");
-        let config = format!(
-            r#"{{
+        let config = r#"{
               "strategy_id": "Strategy:perpl",
-              "venue": {{
+              "venue": {
                 "type": "Perpl",
                 "instrument": "PERPL.MONAUSDP",
                 "tick_size": 0.000001,
                 "leverage": 5,
                 "max_order_quantity": 10000,
                 "max_order_quote_notional": 200
-              }}
-            }}"#
-        );
+              }
+            }"#.to_string();
         let strategy = crystal_strategy_json().replace("CRYSTAL.MONUSDC", "PERPL.MONAUSDP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
@@ -4879,10 +4876,9 @@ mod tests {
     #[test]
     fn hellotrade_config_validates_and_dry_runs_offline() {
         let dir = test_dir("hellotrade-dry-run");
-        let config = format!(
-            r#"{{
+        let config = r#"{
               "strategy_id": "Strategy:hellotrade",
-              "venue": {{
+              "venue": {
                 "type": "HelloTrade",
                 "instrument": "HELLOTRADE.BTCUSDCP",
                 "tick_size": 0.5,
@@ -4890,9 +4886,8 @@ mod tests {
                 "leverage": 5,
                 "max_order_quantity": 0.01,
                 "max_order_quote_notional": 1000
-              }}
-            }}"#
-        );
+              }
+            }"#.to_string();
         let strategy = strategy_json().replace("KURU2.XAUT0USDC", "HELLOTRADE.BTCUSDCP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
@@ -4901,10 +4896,9 @@ mod tests {
     #[test]
     fn hyperliquid_config_validates_and_dry_runs_offline() {
         let dir = test_dir("hyperliquid-dry-run");
-        let config = format!(
-            r#"{{
+        let config = r#"{
               "strategy_id": "Strategy:hyperliquid",
-              "venue": {{
+              "venue": {
                 "type": "Hyperliquid",
                 "instrument": "HYPERLIQUID.BTCUSDCP",
                 "tick_size": 1,
@@ -4913,9 +4907,8 @@ mod tests {
                 "account_address": "0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A",
                 "max_order_quantity": 0.01,
                 "max_order_quote_notional": 1000
-              }}
-            }}"#
-        );
+              }
+            }"#.to_string();
         let strategy = strategy_json().replace("KURU2.XAUT0USDC", "HYPERLIQUID.BTCUSDCP");
         assert_validates_and_dry_runs_offline(&dir, &config, &strategy);
     }
@@ -5004,10 +4997,9 @@ mod tests {
     }
 
     fn crystal_runtime_config_json() -> String {
-        format!(
-            r#"{{
+        r#"{
               "strategy_id": "Strategy:crystal",
-              "venue": {{
+              "venue": {
                 "type": "Crystal",
                 "instrument": "CRYSTAL.MONUSDC",
                 "tick_size": 0.000001,
@@ -5015,9 +5007,8 @@ mod tests {
                 "deposited_balances": true,
                 "max_order_quantity": 500,
                 "max_order_quote_notional": 20
-              }}
-            }}"#
-        )
+              }
+            }"#.to_string()
     }
 
     fn crystal_strategy_json() -> String {
