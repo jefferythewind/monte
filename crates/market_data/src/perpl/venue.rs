@@ -63,8 +63,7 @@ impl PerplVenue {
         }
     }
 
-    /// Let a bounded backfill seed itself from the chain instead of the
-    /// archive.
+    /// Let the venue seed itself from the chain instead of the archive.
     pub(super) fn with_rpc(mut self, rpc: EvmRpcClient) -> Self {
         self.rpc = Some(rpc);
         self
@@ -330,6 +329,11 @@ impl OnchainVenue for PerplVenue {
     /// the chain: re-seeding from the snapshot's own orders is what carried a
     /// wrong book forward across restarts, as the makers a failed settlement
     /// removed did for months.
+    ///
+    /// A fresh follow-mode start with an empty archive walks at the block
+    /// before the finalized head so the first live snapshot is complete rather
+    /// than partial, and refuses to start empty if the walk fails unless
+    /// `ALLOW_EMPTY_BOOK_START=true`.
     async fn seed(&self, root: &Path, at: Option<&BlockRef>) -> Result<Option<Seed<PerplState>>> {
         let walk = match (self.rpc.as_ref(), seed::walk_enabled()?) {
             (Some(rpc), true) => Some(rpc),
@@ -379,6 +383,25 @@ impl OnchainVenue for PerplVenue {
             if let Some(walked) = self.walked_seed(root, rpc, *block, ahead).await? {
                 return Ok(Some(walked));
             }
+        }
+        // A fresh follow with nothing archived: walk the book at the block
+        // before the finalized head so the first live snapshot is complete
+        // rather than starting from an empty book.
+        if let (None, Some(rpc), None) = (at, walk, seed.as_ref()) {
+            let (finalized, _) = rpc.finalized_head().await?;
+            let block = finalized.saturating_sub(1);
+            if let Some(walked) = self.walked_seed(root, rpc, block, &[]).await? {
+                return Ok(Some(walked));
+            }
+            ensure!(
+                empty_book_start_allowed(),
+                "PERPL: cannot seed live recording at block {block}: the chain walk failed \
+                 and the archive under {} holds nothing to fall back to. Starting from an \
+                 empty book would publish a partial book snapshot and silently record every \
+                 resting order as absent. Fix the RPC, or set {ALLOW_EMPTY_BOOK_START}=true \
+                 if the book really is empty there.",
+                root.display()
+            );
         }
         Ok(seed)
     }

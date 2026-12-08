@@ -59,6 +59,7 @@ impl FakeChain {
             "eth_getLogs" => json!([]),
             // Monad mainnet.
             "eth_chainId" => json!("0x8f"),
+            "eth_getCode" => json!("0x6000"),
             "eth_call" => {
                 let to = params[0]["to"]
                     .as_str()

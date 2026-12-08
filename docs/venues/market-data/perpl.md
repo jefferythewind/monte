@@ -147,12 +147,13 @@ There is no checkpoint of the book.
 
 - **By default the recorder walks the contract's order book**
   (`PERPL_SEED_FROM_CHAIN`, on unless `false`): for a bounded backfill at the
-  block before `START_BLOCK`, and for a live resume at the block of the
-  archive's newest snapshot.
+  block before `START_BLOCK`, for a live resume at the block of the archive's
+  newest snapshot, and for a fresh live start with an empty archive at the
+  block before the finalized head.
 - **If the walk is off or fails**, it seeds from the archive's newest
   snapshot.
-- **A bounded backfill with a failed walk and an empty archive** refuses to
-  start unless `ALLOW_EMPTY_BOOK_START=true`.
+- **A bounded backfill or fresh live start with a failed walk and an empty
+  archive** refuses to start unless `ALLOW_EMPTY_BOOK_START=true`.
 - **Expired-order metadata is the one state the archive cannot rebuild**: a
   later change names an expired order without its side or type. It is written
   to `MARKET_DATA_ROOT/perpl/checkpoint/expired_orders.json` after each window

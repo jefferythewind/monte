@@ -290,8 +290,9 @@ async fn a_resume_without_an_rpc_reads_the_archived_book() {
 
 /// Holding a run to the archive has to work for a resume too, not only for a
 /// backfill, or the switch would not be a way back out of a bad walk.
-#[tokio::test]
-async fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
+#[test]
+fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = std::env::temp_dir().join(format!("perpl-resume-off-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     // An RPC that would be walked if the switch were ignored: the walk falls
@@ -305,15 +306,164 @@ async fn perpl_seed_from_chain_false_holds_a_resume_to_the_archive() {
         1,
     )
     .expect("rpc");
-    let venue = recorded_archive(&root).await.with_rpc(rpc);
+    let venue = runtime.block_on(recorded_archive(&root)).with_rpc(rpc);
 
-    // SAFETY: the suite is single-threaded over this variable.
-    unsafe { std::env::set_var("PERPL_SEED_FROM_CHAIN", "false") };
-    let seed = venue.seed(&root, None).await.expect("seed").expect("book");
-    unsafe { std::env::remove_var("PERPL_SEED_FROM_CHAIN") };
+    crate::test_env::with_env(&[("PERPL_SEED_FROM_CHAIN", Some("false"))], || {
+        let seed = runtime
+            .block_on(venue.seed(&root, None))
+            .expect("seed")
+            .expect("book");
+        assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
+    });
 
-    assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
     assert!(listener.accept().is_err(), "the walk reached the RPC");
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A fresh follow-mode start on an empty archive walks the chain at
+/// `finalized_head - 1` so the first live snapshot includes pre-existing
+/// resting orders instead of starting empty.
+#[test]
+fn fresh_follow_with_empty_archive_walks_chain_at_finalized_head_minus_one() {
+    use crate::onchain::test_chain::{FakeChain, words};
+    use monte_venues::evm::abi::uint_word;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = std::env::temp_dir().join(format!("perpl-fresh-walk-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    let config = test_markets().into_iter().next().expect("test market");
+    let price = 21_000u128;
+    let lot = 100u128;
+    let account_id = 25u128;
+    let order_id = 7u128;
+
+    let mut chain = FakeChain::new(100, 1_700_000_000, 1_000);
+    // getOrderIdIndex(perpId) -> (root, leaves_offset, numOrders)
+    chain.view(
+        DEFAULT_INSTANCE_ADDRESS,
+        "getOrderIdIndex(uint256)",
+        &[uint_word(config.id.into())],
+        words(&[0, 96, 1]),
+    );
+    // getNextPriceAboveWithOrders(perpId, 0) -> price, then (perpId, price) -> 0
+    chain.view(
+        DEFAULT_INSTANCE_ADDRESS,
+        "getNextPriceAboveWithOrders(uint256,uint256)",
+        &[uint_word(config.id.into()), uint_word(0)],
+        words(&[price]),
+    );
+    chain.view(
+        DEFAULT_INSTANCE_ADDRESS,
+        "getNextPriceAboveWithOrders(uint256,uint256)",
+        &[uint_word(config.id.into()), uint_word(price)],
+        words(&[0]),
+    );
+    // getOrdersAtPriceLevel(perpId, price, 0, 200) -> (offset=64, numOrders=1, len=1, order[11])
+    let level_words = [
+        64, 1, 1, account_id, 0, price, lot, 0, 0, 100, order_id, 0, 0, 300,
+    ];
+    chain.view(
+        DEFAULT_INSTANCE_ADDRESS,
+        "getOrdersAtPriceLevel(uint256,uint256,uint256,uint256)",
+        &[
+            uint_word(config.id.into()),
+            uint_word(price),
+            uint_word(0),
+            uint_word(200),
+        ],
+        words(&level_words),
+    );
+    let url = chain.serve();
+    let rpc = crate::evm_rpc::EvmRpcClient::new(url, None, 5).expect("rpc");
+    let venue = PerplVenue::new(
+        parse_address(DEFAULT_INSTANCE_ADDRESS).expect("address"),
+        vec![config.clone()],
+        None,
+        None,
+        Duration::from_secs(60),
+    )
+    .with_rpc(rpc);
+
+    crate::test_env::with_env(
+        &[
+            ("PERPL_SEED_FROM_CHAIN", None),
+            ("ALLOW_EMPTY_BOOK_START", None),
+        ],
+        || {
+            let seed = runtime
+                .block_on(venue.seed(&root, None))
+                .expect("seed")
+                .expect("walked seed");
+            assert_eq!(seed.at, SeedBlock::At(999));
+            assert!(seed.ahead.is_empty());
+            assert_eq!(seed.state.markets.len(), 1);
+            let order = seed.state.markets[0]
+                .orders
+                .get(&OrderKey::new(account_id as u64, order_id as u64))
+                .expect("walked resting order");
+            assert_eq!(order.side, BookSide::Buy);
+            assert_eq!(order.price_raw, BigUint::from(price));
+            assert_eq!(order.lot_raw, BigUint::from(lot));
+        },
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// If the chain walk fails on a fresh follow-mode start with an empty archive,
+/// the recorder refuses to start empty unless `ALLOW_EMPTY_BOOK_START=true`.
+#[test]
+fn fresh_follow_with_empty_archive_refuses_empty_book_when_walk_fails() {
+    use crate::onchain::test_chain::FakeChain;
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let root = std::env::temp_dir().join(format!("perpl-fresh-fail-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+
+    let config = test_markets().into_iter().next().expect("test market");
+    // No views registered: eth_call returns "0x", which fails ABI decode (not a
+    // contract revert) and causes walked_seed to fail.
+    let url = FakeChain::new(100, 1_700_000_000, 1_000).serve();
+    let rpc = crate::evm_rpc::EvmRpcClient::new(url, None, 5).expect("rpc");
+    let venue = PerplVenue::new(
+        parse_address(DEFAULT_INSTANCE_ADDRESS).expect("address"),
+        vec![config],
+        None,
+        None,
+        Duration::from_secs(60),
+    )
+    .with_rpc(rpc);
+
+    crate::test_env::with_env(
+        &[
+            ("PERPL_SEED_FROM_CHAIN", None),
+            ("ALLOW_EMPTY_BOOK_START", None),
+        ],
+        || {
+            let error = runtime
+                .block_on(venue.seed(&root, None))
+                .err()
+                .expect("should refuse empty start when walk fails");
+            let message = format!("{error:#}");
+            assert!(
+                message.contains("ALLOW_EMPTY_BOOK_START"),
+                "unexpected error: {message}"
+            );
+        },
+    );
+
+    crate::test_env::with_env(
+        &[
+            ("PERPL_SEED_FROM_CHAIN", None),
+            ("ALLOW_EMPTY_BOOK_START", Some("true")),
+        ],
+        || {
+            let seed = runtime
+                .block_on(venue.seed(&root, None))
+                .expect("allowed empty start");
+            assert!(seed.is_none());
+        },
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
