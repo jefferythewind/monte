@@ -552,8 +552,16 @@ impl LighterOrders {
         if std::mem::take(&mut self.queued_cancel_all) {
             carried.push(Carried::CancelAll);
         }
-        // Anything past the batch limit waits for the next flush, in order.
-        let rest = carried.split_off(carried.len().min(MAX_BATCH));
+        // Anything past the batch limit (or remaining pipelining window when
+        // another batch is already in flight) waits for the next flush, in order.
+        let limit = if self.in_flight.is_empty() {
+            MAX_BATCH
+        } else {
+            MAX_IN_FLIGHT_TXS
+                .saturating_sub(self.in_flight_tx_count())
+                .min(MAX_BATCH)
+        };
+        let rest = carried.split_off(carried.len().min(limit));
         for entry in rest {
             match entry {
                 Carried::Place(index) => self.queued_places.push(index),
@@ -780,9 +788,11 @@ impl LighterOrders {
                     )));
                 }
                 // Nothing in the batch consumed a nonce. If later pipelined
-                // batches are still in flight, clear `next_nonce` so we pause
-                // new sends and re-read the venue's nonce once they settle.
-                if self.in_flight.is_empty() {
+                // batches are still in flight, or if `next_nonce` was already
+                // cleared (e.g. by an earlier pipelined refusal or dropped tx),
+                // keep `next_nonce` as `None` so we re-read the venue's nonce
+                // once in-flight batches settle.
+                if self.in_flight.is_empty() && self.next_nonce.is_some() {
                     self.next_nonce = match code {
                         Some(INVALID_NONCE | NON_INCREASING_NONCE) => None,
                         _ => Some(batch.first_nonce),

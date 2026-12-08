@@ -2371,6 +2371,83 @@ fn pipelined_refusal_pauses_and_rereads_nonce_after_later_batch_settles() {
     assert!(orders.needs_nonce());
 }
 
+/// If an earlier pipelined batch is refused (clearing `next_nonce`), a later
+/// batch refused with a non-nonce error (such as rate-limiting) must NOT
+/// overwrite `next_nonce` back to `Some(batch2.first_nonce)`.
+#[test]
+fn pipelined_non_nonce_refusal_does_not_overwrite_cleared_nonce() {
+    let mut orders = orders();
+    orders
+        .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
+        .unwrap();
+    let batch1 = take(&mut orders);
+    orders
+        .submit(&submit("o2", Side::Buy, 0.0097, 2500.0), NOW)
+        .unwrap();
+    let batch2 = take(&mut orders);
+
+    orders
+        .on_send_reply_for(
+            &batch1.id,
+            SendReply::Refused {
+                code: Some(21739),
+                message: "not enough margin".to_owned(),
+            },
+            NOW,
+        )
+        .unwrap();
+    assert!(orders.needs_nonce());
+
+    orders
+        .on_send_reply_for(
+            &batch2.id,
+            SendReply::Refused {
+                code: Some(23000),
+                message: "too many requests".to_owned(),
+            },
+            NOW,
+        )
+        .unwrap();
+    assert!(!orders.has_in_flight());
+    assert!(
+        orders.needs_nonce(),
+        "must not restore batch2's nonce after batch1 was refused"
+    );
+}
+
+/// Pipelining behind an already in-flight batch caps the new batch at the
+/// remaining `MAX_IN_FLIGHT_TXS` window instead of `MAX_BATCH`.
+#[test]
+fn pipelined_batch_caps_at_remaining_in_flight_window() {
+    let mut orders = orders();
+    for n in 0..10 {
+        orders
+            .submit(&submit(&format!("a{n}"), Side::Buy, 0.0098, 2500.0), NOW)
+            .unwrap();
+    }
+    let first = take(&mut orders);
+    assert_eq!(first.txs.len(), 10);
+    assert_eq!(orders.in_flight_tx_count(), 10);
+
+    for n in 0..10 {
+        orders
+            .submit(&submit(&format!("b{n}"), Side::Buy, 0.0097, 2500.0), NOW)
+            .unwrap();
+    }
+    let second = take(&mut orders);
+    assert_eq!(second.txs.len(), super::orders::MAX_IN_FLIGHT_TXS - 10);
+    assert_eq!(orders.in_flight_tx_count(), super::orders::MAX_IN_FLIGHT_TXS);
+    assert!(!orders.can_send());
+    assert!(orders.has_queued_requests());
+
+    // Once the first batch settles, the remaining 4 queued orders can go out.
+    orders
+        .on_send_reply_for(&first.id, accepted(&first), NOW)
+        .unwrap();
+    let third = take(&mut orders);
+    assert_eq!(third.txs.len(), 4);
+}
+
 /// Whether Lighter reports each order a market's `CancelAllOrders` removes,
 /// which a graceful shutdown relies on to end each order. Against mainnet
 /// with a funded test account (`LIGHTER_TEST_ACCOUNT`, its API key's private
