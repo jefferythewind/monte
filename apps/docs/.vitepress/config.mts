@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { withMermaid } from "vitepress-plugin-mermaid";
 import {
   DEFAULT_SITE_DESCRIPTION,
@@ -42,6 +43,78 @@ const config = withMermaid({
   ignoreDeadLinks: true,
   markdown: {
     html: false,
+    config(md) {
+      const repoGithubUrl = "https://github.com/monad-crypto/monte";
+      const configDir = path.dirname(fileURLToPath(import.meta.url));
+      const repoRoot = path.resolve(configDir, "../../..");
+      const docsRoot = path.join(repoRoot, "docs");
+      const externalUrlRe = /^(?:[a-z]+:|\/\/)/i;
+      const readmeLinkRe = /(^|\/)README\.md(?=$|[?#])/i;
+
+      md.core.ruler.push("rewrite-docs-links", (state) => {
+        const relativePath = state.env?.relativePath as string | undefined;
+        const pageDir = relativePath
+          ? path.dirname(path.join(docsRoot, relativePath))
+          : null;
+
+        const rewriteTokens = (tokens: typeof state.tokens) => {
+          for (const token of tokens) {
+            if (token.type === "link_open") {
+              const hrefIndex = token.attrIndex("href");
+              if (hrefIndex >= 0 && token.attrs) {
+                const href = token.attrs[hrefIndex][1];
+                if (
+                  !externalUrlRe.test(href) &&
+                  !href.startsWith("#") &&
+                  !href.startsWith("/")
+                ) {
+                  const match = href.match(/^([^?#]*)(.*)$/);
+                  const rawPath = match?.[1] ?? "";
+                  const suffix = match?.[2] ?? "";
+
+                  if (rawPath && pageDir) {
+                    const resolved = path.resolve(pageDir, decodeURI(rawPath));
+                    const relToDocs = path.relative(docsRoot, resolved);
+                    const isOutsideDocs =
+                      relToDocs.startsWith("..") || path.isAbsolute(relToDocs);
+
+                    if (isOutsideDocs) {
+                      const relToRepo = path.relative(repoRoot, resolved);
+                      if (
+                        !relToRepo.startsWith("..") &&
+                        !path.isAbsolute(relToRepo) &&
+                        fs.existsSync(resolved)
+                      ) {
+                        const kind = fs.statSync(resolved).isDirectory()
+                          ? "tree"
+                          : "blob";
+                        const githubPath = relToRepo
+                          .split(path.sep)
+                          .map(encodeURIComponent)
+                          .join("/");
+                        token.attrs[hrefIndex][1] = `${repoGithubUrl}/${kind}/main/${githubPath}${suffix}`;
+                        continue;
+                      }
+                    }
+                  }
+
+                  if (readmeLinkRe.test(href)) {
+                    token.attrs[hrefIndex][1] = href.replace(
+                      readmeLinkRe,
+                      "$1index.md"
+                    );
+                  }
+                }
+              }
+            }
+            if (token.children) {
+              rewriteTokens(token.children);
+            }
+          }
+        };
+        rewriteTokens(state.tokens);
+      });
+    },
   },
   rewrites: {
     "README.md": "index.md",
