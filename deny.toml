@@ -18,6 +18,7 @@ ignore = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 deny = [
     { crate = "openssl-sys", reason = "workspace standardizes on rustls-tls" },
 ]
