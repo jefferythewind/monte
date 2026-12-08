@@ -67,10 +67,10 @@ pub(crate) struct CrystalBookState {
     /// boundaries so reused cloid order keys in later transactions are never
     /// suppressed.
     current_tx: Option<(u64, Option<u64>)>,
-    /// Counts of untracked `Fill`s seen per order key in `current_tx` before
-    /// their buffered `OrdersUpdated` `Place` arrived. Each count suppresses
-    /// one matching deferred `Place` in the same transaction.
-    deferred_places_filled_in_tx: HashMap<String, usize>,
+    /// Counts of untracked `Fill`s seen per `(is_ask, price_raw, order_id)` in
+    /// `current_tx` before their buffered `OrdersUpdated` `Place` arrived. Each
+    /// count suppresses one matching deferred `Place` in the same transaction.
+    deferred_places_filled_in_tx: HashMap<(bool, u128, u128), usize>,
 }
 
 fn order_key(price_raw: u128, order_id: u128) -> String {
@@ -281,17 +281,18 @@ impl CrystalBookState {
                 order_id,
                 size_raw,
             } => {
-                let key = order_key(price_raw, order_id);
-                if let Some(count) = self.deferred_places_filled_in_tx.get_mut(&key) {
+                let deferred_key = (side == Side::Sell, price_raw, order_id);
+                if let Some(count) = self.deferred_places_filled_in_tx.get_mut(&deferred_key) {
                     // Buffered OrdersUpdated Place for an order already filled
                     // earlier in this transaction: its size_raw is the original
                     // placement size, so skip it to preserve the post-fill state.
                     *count -= 1;
                     if *count == 0 {
-                        self.deferred_places_filled_in_tx.remove(&key);
+                        self.deferred_places_filled_in_tx.remove(&deferred_key);
                     }
                     return;
                 }
+                let key = order_key(price_raw, order_id);
                 let price = self.market.price(price_raw);
                 let base = self.to_base(side, price, size_raw);
                 let qty_before = self.quantity_at(side, price_raw);
@@ -370,7 +371,7 @@ impl CrystalBookState {
                 if !tracked {
                     *self
                         .deferred_places_filled_in_tx
-                        .entry(key.clone())
+                        .entry((maker_side == Side::Sell, price_raw, order_id))
                         .or_insert(0) += 1;
                     if remaining_raw == 0 {
                         // Untracked maker order with nothing left resting: emit
