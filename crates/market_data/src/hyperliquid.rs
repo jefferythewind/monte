@@ -501,11 +501,12 @@ impl MarketRuntime {
                 asks,
                 self.instrument.as_str(),
             )],
-            HyperliquidPayload::Bbo { bid, ask } => self
-                .book
-                .apply_bbo_live(venue_timestamp_ns, *bid, *ask, self.instrument.as_str())
-                .into_iter()
-                .collect(),
+            HyperliquidPayload::Bbo { bid, ask } => self.book.apply_bbo_live(
+                venue_timestamp_ns,
+                *bid,
+                *ask,
+                self.instrument.as_str(),
+            ),
             HyperliquidPayload::Trade {
                 side, price, size, ..
             } => vec![HyperliquidBookState::apply_trade_live(

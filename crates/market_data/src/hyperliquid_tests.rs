@@ -330,19 +330,18 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         }
         recorder.writer.close().unwrap();
 
-        // The moving bbo reaches the live book; the repeat publishes nothing.
+        // The moving bbo reaches the live book as compact book deltas (1 new bid,
+        // 2 removed better asks, 1 new ask); the repeat publishes nothing.
         assert_eq!(live.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0, 1]);
-        let moved = live[1][0].as_book_snapshot().expect("a book snapshot");
-        let prices = |levels: &[monte_feed::FeedBookLevel]| {
-            levels.iter().map(|level| level.price).collect::<Vec<_>>()
-        };
-        assert_eq!(prices(&moved.bids), [0.009403, 0.0094, 0.009399]);
-        // Both old asks are better than the new top ask, so both leave.
-        assert_eq!(prices(&moved.asks), [0.009405]);
+        assert!(
+            live[1][0].as_multi_level_book_update().is_some()
+                || live[1][0].as_book_update().is_some(),
+            "expected compact book delta update on live bbo"
+        );
 
         let reader =
             crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
-        let mut replayed: Vec<_> = reader
+        let replayed: Vec<_> = reader
             .load_packets(
                 &market.instrument(),
                 (start_ns - 1_000_000_000) as u64,
@@ -352,12 +351,79 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
             .into_iter()
             .flat_map(|packet| packet.into_updates())
             .collect();
-        // Replay notes each update's venue time for a simulator on venue time;
-        // the live stream, which only strategies read, does not carry it.
-        for update in &mut replayed {
-            update.header.venue_timestamp_ns = None;
-        }
-        assert_eq!(live.concat(), replayed);
+
+        // Applying live updates (snapshot + BBO deltas) and replayed updates
+        // (snapshots) yields the exact same order book levels and trades.
+        let apply = |updates: &[monte_engine::MarketDataUpdate]| {
+            let mut bids = std::collections::BTreeMap::<u64, f64>::new();
+            let mut asks = std::collections::BTreeMap::<u64, f64>::new();
+            let mut trades = Vec::new();
+            for update in updates {
+                if let Some(snap) = update.as_book_snapshot() {
+                    bids.clear();
+                    asks.clear();
+                    for lvl in &snap.bids {
+                        if lvl.quantity() > 0.0 {
+                            bids.insert(lvl.price.to_bits(), lvl.quantity());
+                        }
+                    }
+                    for lvl in &snap.asks {
+                        if lvl.quantity() > 0.0 {
+                            asks.insert(lvl.price.to_bits(), lvl.quantity());
+                        }
+                    }
+                } else if let Some(delta) = update.as_book_update() {
+                    let side_map = match delta.side {
+                        monte_core::Side::Buy => &mut bids,
+                        monte_core::Side::Sell => &mut asks,
+                    };
+                    if delta.qty_after <= 0.0 {
+                        side_map.remove(&delta.price.to_bits());
+                    } else {
+                        side_map.insert(delta.price.to_bits(), delta.qty_after);
+                    }
+                } else if let Some(multi) = update.as_multi_level_book_update() {
+                    for delta in &multi.updates {
+                        let side_map = match delta.side {
+                            monte_core::Side::Buy => &mut bids,
+                            monte_core::Side::Sell => &mut asks,
+                        };
+                        if delta.qty_after <= 0.0 {
+                            side_map.remove(&delta.price.to_bits());
+                        } else {
+                            side_map.insert(delta.price.to_bits(), delta.qty_after);
+                        }
+                    }
+                } else if let Some(trade) = update.as_trade_update() {
+                    trades.push((trade.side, trade.price, trade.size));
+                }
+            }
+            let mut bid_vec: Vec<(f64, f64)> = bids
+                .into_iter()
+                .map(|(p, q)| (f64::from_bits(p), q))
+                .collect();
+            bid_vec.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut ask_vec: Vec<(f64, f64)> = asks
+                .into_iter()
+                .map(|(p, q)| (f64::from_bits(p), q))
+                .collect();
+            ask_vec.sort_by(|a, b| a.0.total_cmp(&b.0));
+            (bid_vec, ask_vec, trades)
+        };
+
+        let (live_bids, live_asks, live_trades) = apply(&live.concat());
+        let (replay_bids, replay_asks, replay_trades) = apply(&replayed);
+        assert_eq!(live_bids, replay_bids);
+        assert_eq!(live_asks, replay_asks);
+        assert_eq!(live_trades, replay_trades);
+        assert_eq!(
+            live_bids.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![0.009403, 0.0094, 0.009399]
+        );
+        assert_eq!(
+            live_asks.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
+            vec![0.009405]
+        );
     });
 }
 

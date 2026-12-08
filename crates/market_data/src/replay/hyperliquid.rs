@@ -167,10 +167,19 @@ struct SavedBbo {
 /// timestamp than the latest book update is ignored. Replay and the recorder's
 /// live stream both normalize through it, so a live book changes on every
 /// message a replayed one does.
+#[derive(Clone, Copy, Debug)]
+struct BboDelta {
+    side: Side,
+    price: f64,
+    qty_before: f64,
+    qty_after: f64,
+}
+
 #[derive(Default)]
 pub(crate) struct HyperliquidBookState {
     bids: Vec<HyperliquidLevel>,
     asks: Vec<HyperliquidLevel>,
+    seeded: bool,
     last_book_venue_ts: Option<i64>,
     last_bbo: Option<SavedBbo>,
     stale_bbo_dropped: u64,
@@ -205,24 +214,45 @@ impl HyperliquidBookState {
         self.bids.extend_from_slice(bids);
         self.asks.clear();
         self.asks.extend_from_slice(asks);
+        self.seeded = true;
         self.finish_l2_book(venue_timestamp_ns, instrument);
         self.live_book_snapshot()
     }
 
-    /// Apply a `bbo` update directly for the live stream, returning a flat
-    /// [`LiveMarketDataUpdate::BookSnapshot`] only when the book changed.
+    /// Apply a `bbo` update directly for the live stream, emitting compact
+    /// [`LiveMarketDataUpdate::BookDelta`]s once seeded by an `l2Book`
+    /// snapshot (or a small `BookSnapshot` if a `bbo` arrives before the first
+    /// `l2Book`). Returns an empty `Vec` when the book did not change.
     pub(crate) fn apply_bbo_live(
         &mut self,
         venue_timestamp_ns: Option<i64>,
         bid: Option<HyperliquidLevel>,
         ask: Option<HyperliquidLevel>,
         instrument: &str,
-    ) -> Option<LiveMarketDataUpdate> {
-        if self.apply_bbo_state(venue_timestamp_ns, bid, ask, instrument) {
-            Some(self.live_book_snapshot())
-        } else {
-            None
+    ) -> Vec<LiveMarketDataUpdate> {
+        let mut deltas = Vec::with_capacity(4);
+        if !self.apply_bbo_state_with_deltas(
+            venue_timestamp_ns,
+            bid,
+            ask,
+            instrument,
+            Some(&mut deltas),
+        ) {
+            return Vec::new();
         }
+        if !self.seeded {
+            return vec![self.live_book_snapshot()];
+        }
+        deltas
+            .into_iter()
+            .map(|delta| LiveMarketDataUpdate::BookDelta {
+                side: LiveSide::from(delta.side),
+                price: delta.price,
+                qty_before: Some(delta.qty_before),
+                qty_after: delta.qty_after,
+                level: None,
+            })
+            .collect()
     }
 
     /// Build a flat [`LiveMarketDataUpdate::Trade`] directly for the live stream.
@@ -268,6 +298,17 @@ impl HyperliquidBookState {
         ask: Option<HyperliquidLevel>,
         instrument: &str,
     ) -> bool {
+        self.apply_bbo_state_with_deltas(venue_timestamp_ns, bid, ask, instrument, None)
+    }
+
+    fn apply_bbo_state_with_deltas(
+        &mut self,
+        venue_timestamp_ns: Option<i64>,
+        bid: Option<HyperliquidLevel>,
+        ask: Option<HyperliquidLevel>,
+        instrument: &str,
+        mut deltas: Option<&mut Vec<BboDelta>>,
+    ) -> bool {
         if let (Some(ts), Some(last)) = (venue_timestamp_ns, self.last_book_venue_ts)
             && ts < last
         {
@@ -292,8 +333,8 @@ impl HyperliquidBookState {
         } else {
             self.last_bbo = None;
         }
-        let bid_changed = self.apply_bbo_level(Side::Buy, bid);
-        let ask_changed = self.apply_bbo_level(Side::Sell, ask);
+        let bid_changed = self.apply_bbo_level_with_deltas(Side::Buy, bid, deltas.as_deref_mut());
+        let ask_changed = self.apply_bbo_level_with_deltas(Side::Sell, ask, deltas);
         bid_changed || ask_changed
     }
 
@@ -362,31 +403,83 @@ impl HyperliquidBookState {
     }
 
     fn apply_bbo_level(&mut self, side: Side, level: Option<HyperliquidLevel>) -> bool {
+        self.apply_bbo_level_with_deltas(side, level, None)
+    }
+
+    fn apply_bbo_level_with_deltas(
+        &mut self,
+        side: Side,
+        level: Option<HyperliquidLevel>,
+        mut deltas: Option<&mut Vec<BboDelta>>,
+    ) -> bool {
         let Some(level) = level else {
-            return self.clear_side(side);
+            return self.clear_side_with_deltas(side, deltas);
         };
 
-        let removed = self.remove_levels_better_than(side, level.price);
+        let removed =
+            self.remove_levels_better_than_with_deltas(side, level.price, deltas.as_deref_mut());
         let before = self.set_level(side, level);
+        let qty_after = if level.size <= 0.0 { 0.0 } else { level.size };
+        if before != qty_after
+            && let Some(deltas) = deltas
+        {
+            deltas.push(BboDelta {
+                side,
+                price: level.price,
+                qty_before: before,
+                qty_after,
+            });
+        }
         removed || before != level.size
     }
 
-    fn clear_side(&mut self, side: Side) -> bool {
+    fn clear_side_with_deltas(
+        &mut self,
+        side: Side,
+        deltas: Option<&mut Vec<BboDelta>>,
+    ) -> bool {
         let levels = match side {
             Side::Buy => &mut self.bids,
             Side::Sell => &mut self.asks,
         };
         let was_non_empty = !levels.is_empty();
+        if let Some(deltas) = deltas {
+            for level in levels.iter() {
+                deltas.push(BboDelta {
+                    side,
+                    price: level.price,
+                    qty_before: level.size,
+                    qty_after: 0.0,
+                });
+            }
+        }
         levels.clear();
         was_non_empty
     }
 
-    fn remove_levels_better_than(&mut self, side: Side, price: f64) -> bool {
+    fn remove_levels_better_than_with_deltas(
+        &mut self,
+        side: Side,
+        price: f64,
+        deltas: Option<&mut Vec<BboDelta>>,
+    ) -> bool {
         let levels = match side {
             Side::Buy => &mut self.bids,
             Side::Sell => &mut self.asks,
         };
         let before = levels.len();
+        if let Some(deltas) = deltas {
+            for level in levels.iter() {
+                if better_price(side, level.price, price) {
+                    deltas.push(BboDelta {
+                        side,
+                        price: level.price,
+                        qty_before: level.size,
+                        qty_after: 0.0,
+                    });
+                }
+            }
+        }
         levels.retain(|level| !better_price(side, level.price, price));
         levels.len() != before
     }
