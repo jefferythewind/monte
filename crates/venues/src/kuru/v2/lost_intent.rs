@@ -191,6 +191,18 @@ pub(super) fn finalized_block_past(
     deadline: u64,
     catch_up: Duration,
 ) -> Result<(u64, u64), KuruClientError> {
+    finalized_block_past_ts(rpc, deadline, catch_up, "the intent deadline")
+}
+
+/// The number and timestamp of the node's finalized block once its timestamp is
+/// strictly past `target`, polling until `catch_up` has passed. `target_label`
+/// names `target` in the timeout error.
+pub(super) fn finalized_block_past_ts(
+    rpc: &JsonRpc,
+    target: u64,
+    catch_up: Duration,
+    target_label: &str,
+) -> Result<(u64, u64), KuruClientError> {
     let give_up = Instant::now() + catch_up;
     loop {
         let head: BlockHead = rpc.call("eth_getBlockByNumber", json!(["finalized", false]))?;
@@ -198,13 +210,13 @@ pub(super) fn finalized_block_past(
             parse_hex_u64(&head.number)?,
             parse_hex_u64(&head.timestamp)?,
         );
-        if timestamp > deadline {
+        if timestamp > target {
             return Ok((number, timestamp));
         }
         if Instant::now() >= give_up {
             return Err(KuruClientError::new(format!(
-                "the node's finalized block {number} (timestamp {timestamp}) is not past the \
-                 intent deadline {deadline}"
+                "the node's finalized block {number} (timestamp {timestamp}) is not past \
+                 {target_label} {target}"
             )));
         }
         thread::sleep(CATCH_UP_POLL);

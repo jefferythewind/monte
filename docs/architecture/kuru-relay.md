@@ -172,8 +172,9 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   here"), matching a direct call, which binds none. The slot map's reuse
   rule is what keeps a delayed op off a slot's next occupant.
 - The account's slots are shared with anything else trading it in that
-  market; the account lock keeps other strategies off it. Startup cancels
-  every occupied slot.
+  market; the account lock keeps other strategies off it. Startup waits for a
+  `finalized` block stamped strictly after startup began, reads every slot
+  pinned to that block, and cancels every occupied slot.
 
 ## Reading Receipts
 
