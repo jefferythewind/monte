@@ -884,7 +884,7 @@ const DEMO_BANNER_CSS = `
 const DEMO_BANNER_HTML = `<div class="demo-banner" role="region" aria-label="Demo controls">
   <div class="demo-banner-main">
     <span class="demo-banner-badge">DEMO</span>
-    <span>Interactive <strong>LiveViewer</strong> replay: 15 seconds of real market data across 6 venues with 6 strategies quoting and filling in a continuous loop. Try <strong>Chart</strong>, <strong>Log</strong>, <strong>Risk</strong>, or <strong>Price</strong> / <strong>Both</strong> views.</span>
+    <span>LiveViewer is for controlling strategies and viewing live market ladders/price charts. Try toggling between Ladders / Price / Both views, or checking the ladder, chart or log buttons on a strategy. This demo runs a 15 second loop of data.</span>
   </div>
   <div class="demo-banner-controls">
     <span class="demo-clock" id="demo-clock">00.0s / 15.0s</span>
