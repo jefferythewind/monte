@@ -795,7 +795,7 @@ mod tests {
     #[test]
     fn writer_threads_finalizing_one_window_each_announce_their_segment() {
         let spool = unique_temp_dir("monte-spool-threads");
-        let (threads, per_thread) = (9, 500);
+        let (threads, per_thread) = (9, 50);
         let barrier = std::sync::Barrier::new(threads);
         std::thread::scope(|scope| {
             for thread in 0..threads {

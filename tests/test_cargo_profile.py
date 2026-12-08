@@ -7,6 +7,7 @@ from unittest import mock
 
 from monte._cargo import (
     CARGO_PROFILE_ENV,
+    STRATEGY_SIMULATION_BINARY_ENV,
     cargo_profile,
     cargo_profile_args,
     cargo_profile_dir,
@@ -54,7 +55,10 @@ class SignalSamplingProfileTests(unittest.TestCase):
 class StrategySimulationProfileTests(unittest.TestCase):
     def test_run_uses_the_selected_profile(self) -> None:
         completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
-        with mock.patch("subprocess.run", return_value=completed) as run:
+        with (
+            mock.patch("subprocess.run", return_value=completed) as run,
+            mock.patch.dict("os.environ", {STRATEGY_SIMULATION_BINARY_ENV: ""}),
+        ):
             run_strategy_simulation_binary(
                 Path("simulation.json"), Path("."), env={CARGO_PROFILE_ENV: "release"}
             )

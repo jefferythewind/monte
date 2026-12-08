@@ -49,12 +49,15 @@ SHARED_DROPINS: tuple[tuple[str, str], ...] = (
 BUSY_POLL_RECORDERS = frozenset(
     {
         "binance_recorder",
+        "bitget_recorder",
         "bybit_recorder",
+        "cdc_recorder",
         "coinbase_recorder",
         "gate_recorder",
         "hellotrade_recorder",
         "hyperliquid_recorder",
         "kraken_recorder",
+        "kucoin_recorder",
         "lighter_recorder",
         "okx_recorder",
         "upbit_recorder",

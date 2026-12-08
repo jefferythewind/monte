@@ -1,6 +1,6 @@
 # monte Docs & Interactive Demo Site
 
-VitePress site built directly from `docs/` and bundling the static Signal Viewer replay from `demo/` at `/demo/`.
+VitePress site built directly from `docs/` and bundling the static Signal Viewer replay (`demo/` at `/demo/`) and LiveViewer replay (`demo/live-viewer/` at `/demo/live-viewer/`).
 
 ## Local Preview
 
@@ -27,3 +27,7 @@ Create a Vercel project linked to `monad-crypto/monte` with:
 - **Output Directory:** `dist`
 - **Install Command:** `npm ci`
 - Ensure *"Include source files outside of the Root Directory in the Build Step"* is enabled (Vercel default) so VitePress can read `../../docs` and copy `../../demo`.
+
+## OpenGraph Images
+
+`npm run build` automatically generates a `1200×630` PNG OpenGraph image for every docs page under `dist/og/` and injects `og:*` and `twitter:*` meta tags into each page's `<head>`. Image URLs default to `https://monte.trade` (or `SITE_URL` when set, and `VERCEL_URL` on Vercel preview deployments).

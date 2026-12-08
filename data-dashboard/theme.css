@@ -110,7 +110,8 @@ h1 { font-family: var(--font-display); font-size: 32px; font-weight: 500; line-h
 .top-tabs { background: var(--bg); }
 .top-tabs-inner { padding: 0 24px; gap: 24px; height: 56px; align-items: center; }
 .brand-link { display: inline-flex; align-items: center; flex: none; margin-right: 4px; text-decoration: none; }
-.brand-logo { display: block; flex: none; }
+.brand-logo { display: block; flex: none; color: #000000; }
+:root[data-theme="dark"] .brand-logo { color: #ffffff; }
 .top-tab { min-width: auto; height: 56px; padding: 0 4px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; font: 400 12px var(--font-data); letter-spacing: .08em; text-transform: uppercase; }
 .top-tab:hover { background: transparent; color: var(--ink); }
 .top-tab[aria-current="page"] { color: var(--ink); border-color: var(--accent); background: transparent; box-shadow: none; }

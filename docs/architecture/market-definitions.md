@@ -13,8 +13,9 @@
   the only place those facts live. Readers check the header, then the sidecar,
   never a config. Do not add a sidecar by hand.
 - **Quantities scale by `instrument-metadata.json` alone,** never by the
-  definition. OKX swaps and Gate USDT perpetuals need an entry there; without
-  one, replay and live consumption fail and their recorders refuse to start.
+  definition. Gate USDT perpetuals, KuCoin linear perpetuals, and OKX swaps
+  need an entry there; without one, replay and live consumption fail and their
+  recorders refuse to start.
 
 The reference implementation is Hyperliquid. Adding a venue:
 [adding a market data source](../../skills/adding-a-market-data-source/SKILL.md).
@@ -86,7 +87,7 @@ dot. A rule must:
 - give two markets the same name never: the resolver refuses a duplicate;
 - use only uppercase ASCII letters and digits, plus a dot where a venue has
   namespaces within it (a Hyperliquid builder dex: `HYPERLIQUID.XYZ.TSLAUSDCP`;
-  a Databento dataset: `DB.EQUSM.SPY`).
+  a Databento subscription: `DB.EQUSM.SPY`, `XNAS.DBMBP10.SPY`).
 
 ## Where each piece lives
 
@@ -109,14 +110,17 @@ Venues that resolve their own markets, and the entry each lists:
 | --- | --- |
 | Hyperliquid | `{"coin": "xyz:ANT"}` |
 | Binance | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` |
+| Bitget | `{"category": "spot" \| "perp", "symbol": "BTCUSDT"}` |
 | Bybit | `{"category": "spot" \| "linear", "symbol": "BTCUSDT"}` |
 | Gate | `{"category": "spot" \| "perp", "symbol": "BTC_USDT"}` |
+| KuCoin | `{"category": "spot", "symbol": "BTC-USDT"}` / `{"category": "perp", "symbol": "XBTUSDTM"}` |
 | OKX | `{"inst_id": "BTC-USDT-SWAP"}` |
+| CDC | `{"instrument_name": "BTC_USD"}` or `{"instrument_name": "BTCUSD-PERP"}` |
 | Coinbase | `{"product_id": "MON-USD"}` |
 | Kraken | `{"pair": "BTC/USD"}` |
 | Upbit | `{"market": "KRW-BTC"}` |
 | Lighter | `{"market_index": 91}` |
-| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET`; named `DB.<dataset namespace>.<symbol>` |
+| Databento | `{"raw_symbol": "SPY"}`, within `DATABENTO_DATASET` / `DATABENTO_SCHEMA`; named `DB.EQUSM.<symbol>` for `EQUS.MINI` and `<MIC>.<schema namespace>.<symbol>` (e.g. `XNAS.DBCMBP1.<symbol>`, `XNAS.DBMBP10.<symbol>`, `XNAS.DBMBO.<symbol>`) for single-exchange feeds |
 | HelloTrade | `{"native_id": "BTC"}` |
 | Kuru | `{"market_address": "0x..."}` |
 | KURU2 | `{"market_address": "0x..."}` |
@@ -211,13 +215,13 @@ one of two lists in `instrument_metadata.rs`, and a venue in neither is an
 error:
 
 - `BASE_UNIT_VENUES`: quantities are always base units, so instruments need
-  no entry. Every venue except Gate and OKX; each resolver refuses its
+  no entry. Every venue except Gate, KuCoin, and OKX; each resolver refuses its
   contract-sized kinds of market.
-- `CONTRACT_SIZED_VENUES`: Gate USDT perpetuals and OKX swaps, each of which
-  needs an entry; a missing one is an error in replay and live consumption.
-  Their recorders refuse to start without it (and when a contract's multiplier
-  differs from its entry). `instrument_metadata_check` checks the entries
-  against the venues.
+- `CONTRACT_SIZED_VENUES`: Gate USDT perpetuals, KuCoin linear perpetuals, and
+  OKX swaps, each of which needs an entry; a missing one is an error in replay
+  and live consumption. Their recorders refuse to start without it (and when a
+  contract's multiplier differs from its entry). `instrument_metadata_check`
+  checks the entries against the venues.
 
 See [instrument metadata](../reference/instrument-metadata.md).
 

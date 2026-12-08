@@ -4,7 +4,6 @@
 use super::{CancelAction, CancelState, HelloTradeOrders, SIMPLE_DEADLINE_SECS};
 use monte_core::Timestamp;
 use monte_execution::{CancelOrderRequest, OrderEvent, RejectReason};
-use serde_json::{Value, json};
 
 impl HelloTradeOrders {
     pub(crate) fn cancel(&mut self, request: &CancelOrderRequest, now: Timestamp) -> CancelAction {
@@ -45,7 +44,7 @@ impl HelloTradeOrders {
         &mut self,
         requests: &[CancelOrderRequest],
         now: Timestamp,
-    ) -> (Option<Value>, Vec<OrderEvent>) {
+    ) -> (Option<String>, Vec<OrderEvent>) {
         let mut covered = Vec::new();
         let mut rejected = Vec::new();
         for request in requests {
@@ -90,17 +89,22 @@ impl HelloTradeOrders {
     }
 
     /// A signed `cancelAll` for this instrument.
-    pub(crate) fn cancel_all(&mut self, now: Timestamp) -> Result<Value, String> {
+    pub(crate) fn cancel_all(&mut self, now: Timestamp) -> Result<String, String> {
+        use std::fmt::Write as _;
+
         let signature = self.signer.simple(
             self.nonces.next(now / 1_000_000),
             now / 1_000_000_000 + SIMPLE_DEADLINE_SECS,
         )?;
-        Ok(json!({
-            "type": "cancelAll",
-            "targetScope": "Instrument",
-            "instrument": self.units.native_id,
-            "signature": signature.to_json(),
-        }))
+        let mut out = String::with_capacity(512);
+        let _ = write!(
+            out,
+            r#"{{"type":"cancelAll","targetScope":"Instrument","instrument":"{}","signature":"#,
+            self.units.native_id
+        );
+        signature.write_json(&mut out);
+        out.push('}');
+        Ok(out)
     }
 }
 

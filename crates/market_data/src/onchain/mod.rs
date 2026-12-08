@@ -213,6 +213,20 @@ pub(crate) trait OnchainVenue {
         held: &HeldMarkets,
     ) -> Result<BlockOutput>;
 
+    /// Apply one block's logs to the book for live updates only, skipping
+    /// archive Avro row construction. Used by the proposed channel, which
+    /// never writes to the archive.
+    fn apply_block_live(
+        &mut self,
+        state: &mut Self::State,
+        block: &BlockRef,
+        logs: &[RpcLog],
+    ) -> Result<Vec<(usize, MarketDataUpdate)>> {
+        Ok(self
+            .apply_block(state, block, logs, &HeldMarkets::default())?
+            .live)
+    }
+
     /// Archive snapshot row of `market`'s book after block `at`, stamped
     /// `timestamp_ns`. `None` declines the snapshot, for a venue that bounds
     /// which timestamps it persists.

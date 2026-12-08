@@ -431,72 +431,125 @@ class DeploymentServicesTests(unittest.TestCase):
             "databento-equsm and databento both record databento_recorder EQUS.MINI:mbp-1", errors
         )
 
-    def test_validate_allows_xnas_itch_mbp10_and_mbo_together(self) -> None:
-        config = DeploymentConfig.from_dict(
+    def test_validate_allows_depth_datasets_mbp10_and_mbo_together(self) -> None:
+        for dataset, mbp10_name, mbo_name in (
+            ("XNAS.ITCH", "databento-xnasi", "databento-xnasmbo"),
+            ("ARCX.PILLAR", "databento-arcxp", "databento-arcxmbo"),
+            ("BATS.PITCH", "databento-batsp", "databento-batsmbo"),
+            ("XNYS.PILLAR", "databento-xnysp", "databento-xnysmbo"),
+            ("EDGX.PITCH", "databento-edgxp", "databento-edgxmbo"),
+        ):
+            with self.subTest(dataset=dataset):
+                config = DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/monte", "colo": "fal",
+                        "recorders": [
+                            {
+                                "name": mbp10_name,
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {
+                                    "DATABENTO_DATASET": dataset,
+                                    "DATABENTO_SCHEMA": "mbp-10",
+                                },
+                            },
+                            {
+                                "name": mbo_name,
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {
+                                    "DATABENTO_DATASET": dataset,
+                                    "DATABENTO_SCHEMA": "mbo",
+                                },
+                            },
+                        ],
+                    }
+                )
+
+                errors = validate_deployment(config, repo_root=".")
+                self.assertEqual([e for e in errors if "both record" in e], [])
+
+                # Implicit (omitted) and explicit mbp-10 collide.
+                dup_config = DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/monte", "colo": "fal",
+                        "recorders": [
+                            {
+                                "name": f"{mbp10_name}-default",
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {"DATABENTO_DATASET": dataset},
+                            },
+                            {
+                                "name": f"{mbp10_name}-explicit",
+                                "binary": "databento_recorder",
+                                "instruments": [{"raw_symbol": "SPY"}],
+                                "extra_env": {
+                                    "DATABENTO_DATASET": dataset,
+                                    "DATABENTO_SCHEMA": "mbp10",
+                                },
+                            },
+                        ],
+                    }
+                )
+                dup_errors = validate_deployment(dup_config, repo_root=".")
+                self.assertIn(
+                    f"{mbp10_name}-explicit and {mbp10_name}-default both record "
+                    f"databento_recorder {dataset}:mbp-10",
+                    dup_errors,
+                )
+
+        # IEXG.TOPS defaults to mbp-1, collides implicit vs explicit mbp1, and rejects mbo/mbp-10.
+        iex_dup_config = DeploymentConfig.from_dict(
             {
                 "repo_path": "/srv/monte", "colo": "fal",
                 "recorders": [
                     {
-                        "name": "databento-xnasi",
+                        "name": "databento-iexgt-default",
                         "binary": "databento_recorder",
                         "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp-10"},
+                        "extra_env": {"DATABENTO_DATASET": "IEXG.TOPS"},
                     },
                     {
-                        "name": "databento-xnasmbo",
+                        "name": "databento-iexgt-explicit",
                         "binary": "databento_recorder",
                         "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbo"},
+                        "extra_env": {"DATABENTO_DATASET": "IEXG.TOPS", "DATABENTO_SCHEMA": "mbp1"},
                     },
                 ],
             }
         )
-
-        errors = validate_deployment(config, repo_root=".")
-        self.assertEqual([e for e in errors if "both record" in e], [])
-
-        # Implicit (omitted) and explicit mbp-10 on XNAS.ITCH collide.
-        dup_config = DeploymentConfig.from_dict(
-            {
-                "repo_path": "/srv/monte", "colo": "fal",
-                "recorders": [
-                    {
-                        "name": "databento-xnasi-default",
-                        "binary": "databento_recorder",
-                        "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH"},
-                    },
-                    {
-                        "name": "databento-xnasi-explicit",
-                        "binary": "databento_recorder",
-                        "instruments": [{"raw_symbol": "SPY"}],
-                        "extra_env": {"DATABENTO_DATASET": "XNAS.ITCH", "DATABENTO_SCHEMA": "mbp10"},
-                    },
-                ],
-            }
-        )
-        dup_errors = validate_deployment(dup_config, repo_root=".")
+        iex_dup_errors = validate_deployment(iex_dup_config, repo_root=".")
         self.assertIn(
-            "databento-xnasi-explicit and databento-xnasi-default both record "
-            "databento_recorder XNAS.ITCH:mbp-10",
-            dup_errors,
+            "databento-iexgt-explicit and databento-iexgt-default both record "
+            "databento_recorder IEXG.TOPS:mbp-1",
+            iex_dup_errors,
         )
 
         # Unsupported DATABENTO_SCHEMA for a dataset is rejected.
-        with self.assertRaisesRegex(ValueError, "not supported for EQUS.MINI"):
-            DeploymentConfig.from_dict(
-                {
-                    "repo_path": "/srv/monte", "colo": "fal",
-                    "recorders": [
+        for dataset, bad_schema in (
+            ("EQUS.MINI", "mbo"),
+            ("IEXG.TOPS", "mbo"),
+            ("IEXG.TOPS", "mbp-10"),
+        ):
+            with self.subTest(dataset=dataset, bad_schema=bad_schema):
+                with self.assertRaisesRegex(ValueError, f"not supported for {dataset}"):
+                    DeploymentConfig.from_dict(
                         {
-                            "name": "databento-bad-schema",
-                            "binary": "databento_recorder",
-                            "instruments": [{"raw_symbol": "SPY"}],
-                            "extra_env": {"DATABENTO_DATASET": "EQUS.MINI", "DATABENTO_SCHEMA": "mbo"},
+                            "repo_path": "/srv/monte", "colo": "fal",
+                            "recorders": [
+                                {
+                                    "name": "databento-bad-schema",
+                                    "binary": "databento_recorder",
+                                    "instruments": [{"raw_symbol": "SPY"}],
+                                    "extra_env": {
+                                        "DATABENTO_DATASET": dataset,
+                                        "DATABENTO_SCHEMA": bad_schema,
+                                    },
+                                }
+                            ],
                         }
-                    ],
-                }
-            )
+                    )
 
     def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
         recorder = {"name": "coinbase", "binary": "coinbase_recorder"}
@@ -550,6 +603,7 @@ class DeploymentServicesTests(unittest.TestCase):
 
     def test_resolving_recorders_take_their_venues_native_ids(self) -> None:
         for binary, valid, invalid in (
+            ("cdc_recorder", {"instrument_name": "BTC_USD"}, {"instrument_name": ""}),
             ("coinbase_recorder", {"product_id": "MON-USD"}, {"product_id": 1}),
             ("kraken_recorder", {"pair": "BTC/USD"}, {"pair": ""}),
             ("upbit_recorder", {"market": "KRW-BTC"}, {"market": ""}),
@@ -734,12 +788,20 @@ class DeploymentServicesTests(unittest.TestCase):
     def test_category_recorders_list_their_venues_own_ids(self) -> None:
         for binary, entries in (
             ("binance_recorder", [{"category": "spot", "symbol": "BTCUSDT"}]),
+            ("bitget_recorder", [{"category": "perp", "symbol": "BTCUSDT"}]),
             ("bybit_recorder", [{"category": "linear", "symbol": "BTCUSDT"}]),
             ("gate_recorder", [{"category": "perp", "symbol": "BTC_USDT"}]),
+            ("kucoin_recorder", [{"category": "perp", "symbol": "XBTUSDTM"}]),
             ("okx_recorder", [{"inst_id": "BTC-USDT-SWAP"}]),
         ):
-            env = {"binance_recorder": "BINANCE_CATEGORY", "bybit_recorder": "BYBIT_CATEGORY",
-                   "gate_recorder": "GATE_CATEGORY", "okx_recorder": "OKX_CATEGORY"}[binary]
+            env = {
+                "binance_recorder": "BINANCE_CATEGORY",
+                "bitget_recorder": "BITGET_CATEGORY",
+                "bybit_recorder": "BYBIT_CATEGORY",
+                "gate_recorder": "GATE_CATEGORY",
+                "kucoin_recorder": "KUCOIN_CATEGORY",
+                "okx_recorder": "OKX_CATEGORY",
+            }[binary]
             category = "spot" if binary == "binance_recorder" else "perp"
             recorder = {"name": "unit", "binary": binary, "extra_env": {env: category}}
             for refused in (
@@ -763,10 +825,14 @@ class DeploymentServicesTests(unittest.TestCase):
         recorders = [
             ("binance-spot", "binance_recorder", "BINANCE_CATEGORY", "spot",
              {"category": "perp", "symbol": "BTCUSDT"}),
+            ("bitget-spot", "bitget_recorder", "BITGET_CATEGORY", "spot",
+             {"category": "perp", "symbol": "BTCUSDT"}),
             ("bybit-spot", "bybit_recorder", "BYBIT_CATEGORY", "spot",
              {"category": "linear", "symbol": "BTCUSDT"}),
             ("gate-spot", "gate_recorder", "GATE_CATEGORY", "spot",
              {"category": "perp", "symbol": "BTC_USDT"}),
+            ("kucoin-spot", "kucoin_recorder", "KUCOIN_CATEGORY", "spot",
+             {"category": "perp", "symbol": "XBTUSDTM"}),
             ("okx-perp", "okx_recorder", "OKX_CATEGORY", "perp", {"inst_id": "BTC-USDT"}),
         ]
         config = DeploymentConfig.from_dict(
@@ -784,8 +850,10 @@ class DeploymentServicesTests(unittest.TestCase):
             validate_deployment(config, repo_root="."),
             [
                 "binance-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
+                "bitget-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTCUSDT'}",
                 "bybit-spot: a spot unit cannot record {'category': 'linear', 'symbol': 'BTCUSDT'}",
                 "gate-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'BTC_USDT'}",
+                "kucoin-spot: a spot unit cannot record {'category': 'perp', 'symbol': 'XBTUSDTM'}",
                 "okx-perp: a perp unit cannot record {'inst_id': 'BTC-USDT'}",
             ],
         )

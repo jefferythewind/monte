@@ -12,7 +12,7 @@
 //! to `on_before_end_of_packet`, which runs after packet feed callbacks and
 //! before `on_after_packet`.
 
-use monte_config::SignalConfig;
+use monte_config::{SignalConfig, ValidationRegistry};
 use monte_core::{InstrumentId, SignalId};
 use monte_feed::{
     Feed, FeedBookUpdate, FeedMultiLevelBookUpdate, FeedSubscriptions, FeedTradeUpdate,
@@ -48,7 +48,8 @@ use signals::{
     build_bollinger_band_signal, build_book_field_signal, build_cond_signal, build_constant_signal,
     build_ema_signal, build_expression_signal, build_hold_signal, build_invalid_signal,
     build_linear_combination_signal, build_market_data_counter_signal, build_microprice_signal,
-    build_midpoint_signal, build_now_signal, build_previous_packet_signal,
+    build_midpoint_signal, build_now_signal, build_passive_ofi_impulse_signal,
+    build_previous_packet_signal,
     build_price_for_notional_signal, build_price_for_resting_quantity_signal,
     build_price_for_size_signal, build_time_clock_signal, build_trade_attr_impulse_signal,
     build_trade_packet_accumulator_impulse_signal, build_volume_clocked_ema_signal,
@@ -172,9 +173,9 @@ pub trait Signal {
     fn is_valid(&self) -> bool;
 }
 
-type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
+pub type SignalConstructor = fn(&SignalConfig) -> Result<Box<dyn Signal>, BuildError>;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct SignalRegistry {
     constructors: BTreeMap<String, SignalConstructor>,
 }
@@ -209,6 +210,7 @@ impl SignalRegistry {
         registry.register("Hold", build_hold_signal);
         registry.register("PreviousPacket", build_previous_packet_signal);
         registry.register("BookField", build_book_field_signal);
+        registry.register("PassiveOFIImpulse", build_passive_ofi_impulse_signal);
         registry.register("BlockchainAttr", build_blockchain_attr_signal);
         registry.register("TradeAttrImpulse", build_trade_attr_impulse_signal);
         registry.register(
@@ -222,6 +224,16 @@ impl SignalRegistry {
 
     pub fn register(&mut self, signal_type: impl Into<String>, constructor: SignalConstructor) {
         self.constructors.insert(signal_type.into(), constructor);
+    }
+
+    pub fn signal_types(&self) -> impl Iterator<Item = &str> {
+        self.constructors.keys().map(String::as_str)
+    }
+
+    /// Build a [`ValidationRegistry`] that accepts exactly the signal types
+    /// registered in `self` alongside the built-in sampler types.
+    pub fn validation_registry(&self) -> ValidationRegistry {
+        ValidationRegistry::with_default_samplers(self.signal_types())
     }
 
     fn build(&self, config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
@@ -486,11 +498,27 @@ impl SignalGraph {
     }
 
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
+        if self.before_end_of_packet_subscribers.is_empty() {
+            return Vec::new();
+        }
         let (mut value_pending, mut validity_pending) = self.take_pending();
         let mut notifications = Vec::new();
+        let mut propagation_started = false;
 
         for subscriber_index in 0..self.before_end_of_packet_subscribers.len() {
             let index = self.before_end_of_packet_subscribers[subscriber_index];
+            // Flush pending dependency updates up through this subscriber's
+            // topological index so it sees settled inputs from earlier EOP
+            // callbacks and their non-EOP dependents, without eagerly running
+            // downstream nodes whose other EOP parents have not fired yet.
+            self.process_signal_dependency_changes_up_to(
+                index,
+                &mut propagation_started,
+                &mut value_pending,
+                &mut validity_pending,
+                &mut notifications,
+                None,
+            );
             let id = self.order[index].clone();
             let update = {
                 let signal = self.signals[index].as_mut();
@@ -506,7 +534,9 @@ impl SignalGraph {
             );
         }
 
-        self.process_signal_dependency_changes(
+        self.process_signal_dependency_changes_up_to(
+            usize::MAX,
+            &mut propagation_started,
             &mut value_pending,
             &mut validity_pending,
             &mut notifications,
@@ -763,26 +793,49 @@ impl SignalGraph {
         value_pending: &mut PendingSignals,
         validity_pending: &mut PendingSignals,
         notifications: &mut Vec<SignalNotification>,
+        event_kind: Option<SignalEventKind>,
+    ) {
+        let mut propagation_started = false;
+        self.process_signal_dependency_changes_up_to(
+            usize::MAX,
+            &mut propagation_started,
+            value_pending,
+            validity_pending,
+            notifications,
+            event_kind,
+        );
+    }
+
+    fn process_signal_dependency_changes_up_to(
+        &mut self,
+        max_index: usize,
+        propagation_started: &mut bool,
+        value_pending: &mut PendingSignals,
+        validity_pending: &mut PendingSignals,
+        notifications: &mut Vec<SignalNotification>,
         _event_kind: Option<SignalEventKind>,
     ) {
-        if !value_pending.is_empty() || !validity_pending.is_empty() {
-            self.context.advance_propagation_id();
-        }
         // Signal dependency phase. For each node, value callbacks run before
         // validity callbacks, and any mutation marks that node dirty immediately
         // for downstream nodes later in this same topological propagation.
-        while !value_pending.is_empty() || !validity_pending.is_empty() {
+        loop {
             #[cfg(feature = "profiling")]
             let phase_start = self.profile.enabled().then(Instant::now);
-            let (index, dependency_value_dirty, dependency_validity_changed) =
-                Self::pop_next_dependency(value_pending, validity_pending)
-                    .expect("pending dependency exists");
+            let Some((index, dependency_value_dirty, dependency_validity_changed)) =
+                Self::pop_next_dependency_up_to(value_pending, validity_pending, max_index)
+            else {
+                break;
+            };
             #[cfg(feature = "profiling")]
             if let (Some(event_kind), Some(phase_start)) = (_event_kind, phase_start) {
                 self.profile
                     .event_profile_mut(event_kind)
                     .dependency_dirty_check
                     .record(phase_start.elapsed());
+            }
+            if !*propagation_started {
+                self.context.advance_propagation_id();
+                *propagation_started = true;
             }
 
             let id = self.order[index].clone();
@@ -1039,9 +1092,10 @@ impl SignalGraph {
         }
     }
 
-    fn pop_next_dependency(
+    fn pop_next_dependency_up_to(
         value_pending: &mut PendingSignals,
         validity_pending: &mut PendingSignals,
+        max_index: usize,
     ) -> Option<(usize, bool, bool)> {
         let next = match (value_pending.first(), validity_pending.first()) {
             (Some(value), Some(validity)) => Some(value.min(validity)),
@@ -1049,6 +1103,9 @@ impl SignalGraph {
             (None, Some(validity)) => Some(validity),
             (None, None) => None,
         }?;
+        if next > max_index {
+            return None;
+        }
         let value_dirty = value_pending.remove(next);
         let validity_changed = validity_pending.remove(next);
         Some((next, value_dirty, validity_changed))
@@ -1240,7 +1297,7 @@ impl fmt::Display for BuildError {
 
 impl std::error::Error for BuildError {}
 
-pub(crate) trait MutableSignalState {
+pub trait MutableSignalState {
     fn value_mut(&mut self) -> &mut SignalValue;
     fn valid_mut(&mut self) -> &mut bool;
 
@@ -1266,7 +1323,7 @@ pub(crate) trait MutableSignalState {
     }
 }
 
-pub(crate) fn required_id(config: &SignalConfig) -> Result<SignalId, BuildError> {
+pub fn required_id(config: &SignalConfig) -> Result<SignalId, BuildError> {
     config.id.clone().ok_or_else(|| BuildError::MissingField {
         signal: None,
         field: "id".to_owned(),
@@ -1283,10 +1340,7 @@ fn required_signal_type(config: &SignalConfig) -> Result<&str, BuildError> {
         })
 }
 
-pub(crate) fn required_string_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<String, BuildError> {
+pub fn required_string_param(config: &SignalConfig, field: &str) -> Result<String, BuildError> {
     match config.params.get(field) {
         Some(Value::String(value)) => Ok(value.clone()),
         Some(_) => Err(BuildError::InvalidField {
@@ -1301,7 +1355,7 @@ pub(crate) fn required_string_param(
     }
 }
 
-pub(crate) fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f64, BuildError> {
+pub fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f64, BuildError> {
     match config.params.get(field).and_then(Value::as_f64) {
         Some(value) => Ok(value),
         None if config.params.contains_key(field) => Err(BuildError::InvalidField {
@@ -1316,10 +1370,7 @@ pub(crate) fn required_f64_param(config: &SignalConfig, field: &str) -> Result<f
     }
 }
 
-pub(crate) fn optional_f64_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Option<f64>, BuildError> {
+pub fn optional_f64_param(config: &SignalConfig, field: &str) -> Result<Option<f64>, BuildError> {
     match config.params.get(field).and_then(Value::as_f64) {
         Some(value) => Ok(Some(value)),
         None if config.params.contains_key(field) => Err(BuildError::InvalidField {
@@ -1331,7 +1382,7 @@ pub(crate) fn optional_f64_param(
     }
 }
 
-pub(crate) fn optional_bool_param(
+pub fn optional_bool_param(
     config: &SignalConfig,
     field: &str,
     default: bool,
@@ -1347,7 +1398,7 @@ pub(crate) fn optional_bool_param(
     }
 }
 
-pub(crate) fn optional_usize_param(
+pub fn optional_usize_param(
     config: &SignalConfig,
     field: &str,
     default: usize,
@@ -1367,10 +1418,7 @@ pub(crate) fn optional_usize_param(
     }
 }
 
-pub(crate) fn required_usize_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<usize, BuildError> {
+pub fn required_usize_param(config: &SignalConfig, field: &str) -> Result<usize, BuildError> {
     match config.params.get(field).and_then(Value::as_u64) {
         Some(value) => usize::try_from(value).map_err(|_| BuildError::InvalidField {
             signal: config.id.clone(),
@@ -1389,10 +1437,7 @@ pub(crate) fn required_usize_param(
     }
 }
 
-pub(crate) fn required_f64_array_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<Vec<f64>, BuildError> {
+pub fn required_f64_array_param(config: &SignalConfig, field: &str) -> Result<Vec<f64>, BuildError> {
     let Some(Value::Array(values)) = config.params.get(field) else {
         return if config.params.contains_key(field) {
             Err(BuildError::InvalidField {
@@ -1420,7 +1465,7 @@ pub(crate) fn required_f64_array_param(
         .collect()
 }
 
-pub(crate) fn required_signal_id_array_param(
+pub fn required_signal_id_array_param(
     config: &SignalConfig,
     field: &str,
 ) -> Result<Vec<SignalId>, BuildError> {
@@ -1452,10 +1497,7 @@ pub(crate) fn required_signal_id_array_param(
         .collect()
 }
 
-pub(crate) fn required_signal_id_param(
-    config: &SignalConfig,
-    field: &str,
-) -> Result<SignalId, BuildError> {
+pub fn required_signal_id_param(config: &SignalConfig, field: &str) -> Result<SignalId, BuildError> {
     match config.params.get(field) {
         Some(Value::String(value)) => Ok(SignalId::from(value.as_str())),
         Some(_) => Err(BuildError::InvalidField {

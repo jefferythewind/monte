@@ -231,6 +231,39 @@ impl OnchainVenue for Kuru2Venue {
         Ok(output)
     }
 
+    fn apply_block_live(
+        &mut self,
+        state: &mut Kuru2State,
+        block: &BlockRef,
+        logs: &[RpcLog],
+    ) -> Result<Vec<(usize, MarketDataUpdate)>> {
+        let mut live = Vec::new();
+        for log in logs {
+            let Some(address) = log.address.as_deref() else {
+                continue;
+            };
+            let Some(index) = self
+                .addresses
+                .iter()
+                .position(|known| known.eq_ignore_ascii_case(address))
+            else {
+                continue;
+            };
+            let records = decode_log(log, block.timestamp_ns).with_context(|| {
+                format!(
+                    "failed to decode KURU2 log {}:{}",
+                    log.transaction_hash, log.log_index
+                )
+            })?;
+            for record in &records {
+                for update in state.books[index].apply(record) {
+                    live.push((index, update));
+                }
+            }
+        }
+        Ok(live)
+    }
+
     fn snapshot(
         &self,
         state: &Kuru2State,

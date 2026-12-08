@@ -1,4 +1,4 @@
-"""Write the synthetic Databento segments under this directory.
+"""Write the synthetic Databento segments under tests/fixtures/market_data/.
 
 These segments stand in for recorded Databento data, which may not be
 redistributed. Every price, size, and time in them is synthetic; only the
@@ -27,7 +27,7 @@ And each dataset's feed follows the recorder:
 
 - EQUS.MINI (`equsm`): one publisher (95), quote updates, and each trade
   archived as a `T` quote row followed by its trade row.
-- XNAS.BASIC (`xnasb`): Nasdaq's own quotes (publisher 93) and trades
+- XNAS.BASIC (`xnas/dbcmbp1`): Nasdaq's own quotes (publisher 93) and trades
   (publisher 81), plus off-exchange prints from Nasdaq PSX, Nasdaq Texas, and
   the FINRA/Nasdaq TRFs (82, 83, 88, 89): inside the spread at sub-penny
   prices, often the midpoint, and a few late reports far from the book.
@@ -331,7 +331,7 @@ def metadata(segment: Segment) -> dict[str, str]:
         "quote": "USD",
     }
     meta = {
-        "exchange": "db",
+        "exchange": segment.instrument.split(".", 1)[0].lower(),
         "market_symbol": f"{segment.namespace.upper()}.{segment.symbol}",
         "market_definition": json.dumps(definition, separators=(",", ":")),
     }
@@ -360,10 +360,10 @@ ANT = dict(
 
 SEGMENTS = [
     Segment(
-        path="xnasb/events/ANT/2026/11/23/1795445100000000000_1795445105000000000.avro",
-        instrument="DB.XNASB.ANT",
+        path="xnas/dbcmbp1/events/ANT/2026/11/23/1795445100000000000_1795445105000000000.avro",
+        instrument="XNAS.DBCMBP1.ANT",
         dataset="XNAS.BASIC",
-        namespace="xnasb",
+        namespace="dbcmbp1",
         quotes=436,
         trades={NASDAQ: 50, 82: 380, 83: 4, 88: 8, 89: 6},
         seed=1,
@@ -372,7 +372,7 @@ SEGMENTS = [
         **ANT,
     ),
     Segment(
-        path="equsm/events/ANT/2026/11/23/1795445100000000000_1795445105000000000.avro",
+        path="db/equsm/events/ANT/2026/11/23/1795445100000000000_1795445105000000000.avro",
         instrument="DB.EQUSM.ANT",
         dataset="EQUS.MINI",
         namespace="equsm",
@@ -383,7 +383,7 @@ SEGMENTS = [
         **ANT,
     ),
     Segment(
-        path="equsm/events/SPY/2026/09/18/1789741800000000000_1789741859962540540.avro",
+        path="db/equsm/events/SPY/2026/09/18/1789741800000000000_1789741859962540540.avro",
         instrument="DB.EQUSM.SPY",
         dataset="EQUS.MINI",
         namespace="equsm",
@@ -406,9 +406,10 @@ SEGMENTS = [
 
 
 def main() -> None:
+    market_data_root = ROOT.parent
     for segment in SEGMENTS:
         records = build(segment)
-        path = ROOT / segment.path
+        path = market_data_root / segment.path
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("wb") as output:
             fastavro.writer(

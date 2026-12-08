@@ -11,7 +11,8 @@ use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
     AvroCodecChoice, ShutdownSignal, WsStr, env_var_any, initial_lookback_env,
     market_data_root_env, normalize_symbol, now_timestamp_ns, optional_long_value, optional_value,
-    parse_decimal_f64, parse_segment_duration_env, run_seconds_env, timestamp_ms_to_ns,
+    parse_decimal_f64, parse_segment_duration_env, periodic_images_enabled, run_seconds_env,
+    timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -249,7 +250,10 @@ impl CategoryApp {
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
                 _ = book_tick.tick() => {
-                    self.tick_diff_books(now_timestamp_ns()?, Instant::now())?;
+                    self.retry_due_snapshots(Instant::now());
+                    if periodic_images_enabled() {
+                        self.write_due_images(now_timestamp_ns()?)?;
+                    }
                 }
                 Some(result) = snapshot_results.recv() => {
                     self.handle_depth_snapshot(result)?;
@@ -414,6 +418,8 @@ impl CategoryApp {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())

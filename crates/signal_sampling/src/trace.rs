@@ -145,10 +145,11 @@ struct TraceNotification {
 }
 
 impl HistoricalSignalTraceRun {
-    pub(crate) fn new(
+    pub(crate) fn new_with_registry(
         config: SignalSamplingConfig,
         market_data_root: Option<PathBuf>,
         viewer_instruments: Vec<InstrumentId>,
+        registry: &SignalRegistry,
     ) -> Result<Self> {
         let start_ns = required_timestamp_ns(config.start_ts.as_ref(), "start_ts")?;
         let end_ns = required_timestamp_ns(config.end_ts.as_ref(), "end_ts")?;
@@ -160,7 +161,6 @@ impl HistoricalSignalTraceRun {
             bail!("start_ts must be < end_ts");
         }
 
-        let registry = SignalRegistry::with_builtins();
         let mut instruments = feed_instruments_from_config(&config)?;
         let viewer_instruments = if viewer_instruments.is_empty() {
             instruments.iter().cloned().collect::<Vec<_>>()
@@ -181,7 +181,7 @@ impl HistoricalSignalTraceRun {
             EventLoopClockConfig::from_signal_configs(&config.signals)?,
         )?;
         let market_data =
-            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), &registry)?;
+            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
         let replay = HistoricalReplayRun::new(
             HistoricalMarketDataReader::new(market_data_root)?,
             instruments,
@@ -614,11 +614,14 @@ pub(crate) fn packet_instruments(packet: &MarketDataPacket) -> Vec<String> {
 fn trace_source_exchange(exchange: &SourceExchange) -> String {
     match exchange {
         SourceExchange::Binance => "BINANCE".to_owned(),
+        SourceExchange::Bitget => "BITGET".to_owned(),
         SourceExchange::Bybit => "BYBIT".to_owned(),
+        SourceExchange::Cdc => "CDC".to_owned(),
         SourceExchange::Coinbase => "COINBASE".to_owned(),
         SourceExchange::Gate => "GATE".to_owned(),
         SourceExchange::Hyperliquid => "HYPERLIQUID".to_owned(),
         SourceExchange::Kraken => "KRAKEN".to_owned(),
+        SourceExchange::Kucoin => "KUCOIN".to_owned(),
         SourceExchange::Kuru => "KURU1".to_owned(),
         SourceExchange::Kuru2 => "KURU2".to_owned(),
         SourceExchange::Lighter => "LIGHTER".to_owned(),
@@ -629,7 +632,7 @@ fn trace_source_exchange(exchange: &SourceExchange) -> String {
         SourceExchange::Univ3 => "UNIV3".to_owned(),
         SourceExchange::Univ4 => "UNIV4".to_owned(),
         SourceExchange::Upbit => "UPBIT".to_owned(),
-        SourceExchange::DatabentoMbo => "DB".to_owned(),
+        SourceExchange::DatabentoMbo(venue) => venue.clone(),
         SourceExchange::Other(value) if value.is_empty() => "UNKNOWN".to_owned(),
         SourceExchange::Other(value) => value.clone(),
     }

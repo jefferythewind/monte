@@ -237,6 +237,173 @@ fn after_packet_subscribers_run_in_topological_order() {
 }
 
 #[test]
+fn before_end_of_packet_propagates_non_eop_dependents_before_downstream_eop_subscribers() {
+    let configs = [
+        signal_config(
+            "Constant:step",
+            "Constant",
+            vec![("value", Value::from(7.0))],
+        ),
+        signal_config(
+            "Constant:snap",
+            "Constant",
+            vec![("value", Value::from(1.0))],
+        ),
+        signal_config(
+            "Accumulator:acc",
+            "Accumulator",
+            vec![
+                ("input_signal", Value::String("Constant:step".to_owned())),
+                ("snap_signal", Value::String("Constant:snap".to_owned())),
+            ],
+        ),
+        signal_config(
+            "Expression:doubled",
+            "Expression",
+            vec![
+                ("expression", Value::String("s0 * 2".to_owned())),
+                (
+                    "signals",
+                    Value::Array(vec![Value::String("Accumulator:acc".to_owned())]),
+                ),
+            ],
+        ),
+        signal_config(
+            "Aggregate:last",
+            "Aggregate",
+            vec![
+                (
+                    "input_signal",
+                    Value::String("Expression:doubled".to_owned()),
+                ),
+                ("mode", Value::String("last".to_owned())),
+            ],
+        ),
+    ];
+    let mut runtime =
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+
+    let first = runtime.on_before_end_of_packet();
+    assert_eq!(
+        notification_summary(&first),
+        vec![
+            ("Accumulator:acc".to_owned(), true, false),
+            ("Expression:doubled".to_owned(), true, false),
+            ("Aggregate:last".to_owned(), true, true),
+        ]
+    );
+    assert_eq!(
+        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        Some(SignalValue::Number(14.0))
+    );
+
+    let second = runtime.on_before_end_of_packet();
+    assert_eq!(
+        notification_summary(&second),
+        vec![
+            ("Accumulator:acc".to_owned(), true, false),
+            ("Expression:doubled".to_owned(), true, false),
+            ("Aggregate:last".to_owned(), true, false),
+        ]
+    );
+    assert_eq!(
+        runtime.signal_value(&SignalId::from("Aggregate:last")),
+        Some(SignalValue::Number(28.0))
+    );
+}
+
+#[test]
+fn before_end_of_packet_diamond_updates_shared_non_eop_dependent_once() {
+    let configs = [
+        signal_config("Constant:a", "Constant", vec![("value", Value::from(10.0))]),
+        signal_config("Constant:b", "Constant", vec![("value", Value::from(5.0))]),
+        signal_config(
+            "Constant:snap",
+            "Constant",
+            vec![("value", Value::from(1.0))],
+        ),
+        signal_config(
+            "Accumulator:a",
+            "Accumulator",
+            vec![
+                ("input_signal", Value::String("Constant:a".to_owned())),
+                ("snap_signal", Value::String("Constant:snap".to_owned())),
+            ],
+        ),
+        signal_config(
+            "Accumulator:b",
+            "Accumulator",
+            vec![
+                ("input_signal", Value::String("Constant:b".to_owned())),
+                ("snap_signal", Value::String("Constant:snap".to_owned())),
+            ],
+        ),
+        signal_config(
+            "Expression:sum",
+            "Expression",
+            vec![
+                ("expression", Value::String("s0 + s1".to_owned())),
+                (
+                    "signals",
+                    Value::Array(vec![
+                        Value::String("Accumulator:a".to_owned()),
+                        Value::String("Accumulator:b".to_owned()),
+                    ]),
+                ),
+            ],
+        ),
+        signal_config(
+            "Aggregate:sum",
+            "Aggregate",
+            vec![
+                ("input_signal", Value::String("Expression:sum".to_owned())),
+                ("mode", Value::String("sum".to_owned())),
+            ],
+        ),
+    ];
+    let mut runtime =
+        SignalGraph::from_configs(&configs, &SignalRegistry::with_builtins()).unwrap();
+
+    let first = runtime.on_before_end_of_packet();
+    assert_eq!(
+        notification_summary(&first),
+        vec![
+            ("Accumulator:a".to_owned(), true, false),
+            ("Accumulator:b".to_owned(), true, false),
+            ("Expression:sum".to_owned(), true, false),
+            ("Aggregate:sum".to_owned(), true, false),
+        ]
+    );
+    assert_eq!(
+        runtime.signal_value(&SignalId::from("Expression:sum")),
+        Some(SignalValue::Number(15.0))
+    );
+    assert_eq!(
+        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        Some(SignalValue::Number(15.0))
+    );
+
+    let second = runtime.on_before_end_of_packet();
+    assert_eq!(
+        notification_summary(&second),
+        vec![
+            ("Accumulator:a".to_owned(), true, false),
+            ("Accumulator:b".to_owned(), true, false),
+            ("Expression:sum".to_owned(), true, false),
+            ("Aggregate:sum".to_owned(), true, false),
+        ]
+    );
+    assert_eq!(
+        runtime.signal_value(&SignalId::from("Expression:sum")),
+        Some(SignalValue::Number(30.0))
+    );
+    assert_eq!(
+        runtime.signal_value(&SignalId::from("Aggregate:sum")),
+        Some(SignalValue::Number(45.0))
+    );
+}
+
+#[test]
 fn rejects_unknown_signal_type() {
     let error = SignalGraph::from_configs(
         &[signal_config("Custom:x", "Custom", vec![])],
@@ -484,5 +651,52 @@ fn every_built_in_signal_type_passes_config_validation() {
         built, validated,
         "SignalRegistry::with_builtins() and ValidationRegistry::default() \
          (crates/config/src/validation.rs) must list the same signal types"
+    );
+}
+
+#[test]
+fn validation_registry_includes_custom_signal_types() {
+    struct CustomSignal {
+        id: SignalId,
+    }
+    impl Signal for CustomSignal {
+        fn id(&self) -> &SignalId {
+            &self.id
+        }
+        fn dependencies(&self) -> &[SignalId] {
+            &[]
+        }
+        fn value(&self) -> SignalValue {
+            SignalValue::Number(42.0)
+        }
+        fn is_valid(&self) -> bool {
+            true
+        }
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register("PrivateAlpha", |config| {
+        Ok(Box::new(CustomSignal {
+            id: required_id(config)?,
+        }))
+    });
+
+    let validation = registry.validation_registry();
+    assert!(validation.contains_signal_type("PrivateAlpha"));
+    assert!(validation.contains_signal_type("Midpoint"));
+    assert!(validation.contains_sampler_type("BookSampler"));
+
+    let json = r#"{
+        "samplers": [],
+        "signals": [{"id": "PrivateAlpha:0123456789abcdef", "type": "PrivateAlpha"}],
+        "output_signals": ["PrivateAlpha:0123456789abcdef"]
+    }"#;
+    assert!(monte_config::SignalSamplingConfig::from_json(json).is_err());
+    let parsed =
+        monte_config::SignalSamplingConfig::from_json_with_registry(json, &validation).unwrap();
+    let graph = SignalGraph::from_configs(&parsed.signals, &registry).unwrap();
+    assert_eq!(
+        graph.signal_value(&SignalId::from("PrivateAlpha:0123456789abcdef")),
+        Some(SignalValue::Number(42.0))
     );
 }

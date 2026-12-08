@@ -23,9 +23,18 @@ pub(crate) struct HistoricalSignalSamplingRun {
     signal_sampling: SignalSamplingProcess,
 }
 impl HistoricalSignalSamplingRun {
+    #[cfg(test)]
     pub(crate) fn new(
         config: SignalSamplingConfig,
         market_data_root: Option<PathBuf>,
+    ) -> Result<Self> {
+        Self::new_with_registry(config, market_data_root, &SignalRegistry::with_builtins())
+    }
+
+    pub(crate) fn new_with_registry(
+        config: SignalSamplingConfig,
+        market_data_root: Option<PathBuf>,
+        registry: &SignalRegistry,
     ) -> Result<Self> {
         let output_format = config.output_format.as_deref().unwrap_or("csv");
         if output_format != "csv" {
@@ -42,12 +51,11 @@ impl HistoricalSignalSamplingRun {
             bail!("start_ts must be < end_ts");
         }
 
-        let registry = SignalRegistry::with_builtins();
         let instruments = feed_instruments_from_config(&config)?;
         #[cfg(feature = "profiling")]
         let profiling_enabled = profiling_enabled_from_env();
         let mut market_data =
-            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), &registry)?;
+            MarketDataEngine::from_signal_configs(&config.signals, instruments.clone(), registry)?;
         // A sampling spec carries feeds like a strategy does, so a sample is
         // taken against the same book depth the strategy would price against.
         market_data.set_max_book_depth_bps(max_book_depth_bps_from_settings(&config.feed_settings));

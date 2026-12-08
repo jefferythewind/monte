@@ -55,10 +55,16 @@ def build_release_ship_plan(
     services_config: DeploymentConfig,
     local_bundle: str = DEFAULT_LOCAL_BUNDLE,
     staging_token: str | None = None,
+    extension_manifest: str | None = None,
 ) -> HostDeployPlan:
     if not target_hosts:
         raise ValueError("at least one target host is required")
     build_repo = _repo_path(build_host, services_config)
+    resolved_manifest = extension_manifest or build_host.extension_manifest
+    build_args: list[str] = ["--pull"]
+    if resolved_manifest:
+        build_args.extend(["--extension-manifest", resolved_manifest])
+    build_args.extend(["--stage", f"{build_repo}/{STAGE_DIR}"])
     actions = [
         _ssh_action(
             build_host,
@@ -67,7 +73,7 @@ def build_release_ship_plan(
                 services_config,
                 build_repo,
                 build_host.rust_toolchain,
-                ("--pull", "--stage", f"{build_repo}/{STAGE_DIR}"),
+                tuple(build_args),
             )
             + " && "
             + _as_service_user(
@@ -238,6 +244,10 @@ def main(argv: list[str] | None = None) -> int:
         help=f"where the bundle is kept between hosts (default {DEFAULT_LOCAL_BUNDLE})",
     )
     parser.add_argument(
+        "--extension-manifest",
+        help="path on the build host to an extension repo's Cargo.toml",
+    )
+    parser.add_argument(
         "--execute",
         action="store_true",
         help="run the SSH/SCP plan; the configs must be committed in the control repo",
@@ -261,6 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         target_hosts=configs[1:],
         services_config=DeploymentConfig.from_file(args.services_config),
         local_bundle=args.local_bundle,
+        extension_manifest=args.extension_manifest,
     )
     if args.execute:
         results = execute_host_deploy_plan(plan)

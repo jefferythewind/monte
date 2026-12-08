@@ -1,8 +1,12 @@
 # Writing A New Signal
 
-This guide walks through implementing a custom Rust Signal, exposing it to
-Python, registering it for validation/deserialization, and pinning its behavior
-with a signal sampling test.
+This guide walks through implementing a custom Rust Signal in this repository,
+exposing it to Python, registering it for validation/deserialization, and
+pinning its behavior with a signal sampling test.
+
+> To add private Signals in your own **extension repo** without pushing them
+> back into this repository, see [Extension Repo](extension-repo.md) and
+> [`examples/extension-repo/`](../../examples/extension-repo/).
 
 ### Files you'll touch
 

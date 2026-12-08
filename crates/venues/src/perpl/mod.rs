@@ -64,6 +64,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                 perp_id: params.perp_id,
                 account_id,
                 leverage_hdths,
+                sweep: false,
             },
             "Perpl",
         )?;
@@ -72,21 +73,22 @@ impl PerplExecutionVenue<PerplRpcTransport> {
         Ok(
             Self::new(transport, params, exchange, account_id, leverage_hdths)?.with_fatal_sweep(
                 Box::new(move |venue| {
-                    // Let every request still in flight land first, so the
-                    // first read sees what it placed: an empty read ends the
-                    // sweep before it sends anything. After a fatal error the
-                    // worker sends nothing else, so nothing lands after it.
-                    venue.transport().await_sends();
-                    cancel_resting(
-                        &mut rpc::RestingPerplOrders {
-                            transport: venue.transport_mut(),
-                            perp_id,
-                            account_id,
-                            leverage_hdths,
-                        },
-                        "Perpl",
-                        "fatal error",
-                    )
+                    // Wait for in-flight sends and confirm or replace any
+                    // unconfirmed nonces before reading resting orders, so an
+                    // unconfirmed submit cannot mine after an empty sweep.
+                    venue.transport_mut().sweep_after_fatal(|transport| {
+                        cancel_resting(
+                            &mut rpc::RestingPerplOrders {
+                                transport,
+                                perp_id,
+                                account_id,
+                                leverage_hdths,
+                                sweep: true,
+                            },
+                            "Perpl",
+                            "fatal error",
+                        )
+                    })
                 }),
             ),
         )

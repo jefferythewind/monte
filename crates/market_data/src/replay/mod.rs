@@ -5,7 +5,9 @@
 //! so exchange parsing and book reconstruction stay consistent.
 
 mod binance;
+mod bitget;
 mod bybit;
+mod cdc;
 mod coinbase;
 pub(crate) mod continuation;
 mod databento;
@@ -13,6 +15,7 @@ mod gate;
 pub(crate) mod hellotrade;
 pub(crate) mod hyperliquid;
 mod kraken;
+mod kucoin;
 mod kuru;
 pub(crate) mod level_archive;
 mod lighter;
@@ -50,7 +53,9 @@ use monte_feed::BlockchainAttrs;
 use monte_signals::TimedCounter;
 use anyhow::{Result, anyhow, bail};
 use binance::BinanceHistoricalSource;
+use bitget::BitgetHistoricalSource;
 use bybit::BybitHistoricalSource;
+use cdc::CdcHistoricalSource;
 use coinbase::CoinbaseHistoricalSource;
 use continuation::ReplayContinuation;
 use databento::DatabentoHistoricalSource;
@@ -58,6 +63,7 @@ use gate::GateHistoricalSource;
 use hellotrade::HelloTradeHistoricalSource;
 use hyperliquid::HyperliquidHistoricalSource;
 use kraken::KrakenHistoricalSource;
+use kucoin::KucoinHistoricalSource;
 use kuru::KuruHistoricalSource;
 use lighter::LighterHistoricalSource;
 use num_bigint::BigInt;
@@ -653,16 +659,17 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
-            monte_venues::databento::VENUE => DatabentoHistoricalSource.load_packets(
-                &self.market_data_root,
-                instrument,
-                start_ns,
-                end_ns,
-                require_end_coverage,
-                continuation.as_deref_mut(),
-                #[cfg(feature = "profiling")]
-                profile.as_deref_mut(),
-            ),
+            venue if monte_venues::databento::is_venue(venue) => DatabentoHistoricalSource
+                .load_packets(
+                    &self.market_data_root,
+                    instrument,
+                    start_ns,
+                    end_ns,
+                    require_end_coverage,
+                    continuation.as_deref_mut(),
+                    #[cfg(feature = "profiling")]
+                    profile.as_deref_mut(),
+                ),
             "BYBIT" => BybitHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
@@ -683,6 +690,26 @@ impl HistoricalMarketDataReader {
                 #[cfg(feature = "profiling")]
                 profile.as_deref_mut(),
             ),
+            "BITGET" => BitgetHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "CDC" => CdcHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
             "GATE" => GateHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
@@ -694,6 +721,16 @@ impl HistoricalMarketDataReader {
                 profile.as_deref_mut(),
             ),
             "KRAKEN" => KrakenHistoricalSource.load_packets(
+                &self.market_data_root,
+                instrument,
+                start_ns,
+                end_ns,
+                require_end_coverage,
+                continuation.as_deref_mut(),
+                #[cfg(feature = "profiling")]
+                profile.as_deref_mut(),
+            ),
+            "KUCOIN" => KucoinHistoricalSource.load_packets(
                 &self.market_data_root,
                 instrument,
                 start_ns,

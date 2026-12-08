@@ -9,6 +9,11 @@
 # target/ that the service user cannot replace, breaking every later build,
 # so this refuses to run as root.
 #
+# --extension-manifest PATH (or MONTE_CARGO_MANIFEST_PATH) also builds the
+# binaries from an extension repo's Cargo.toml and installs them into
+# target/release (and into DIR/bin when staging), replacing the matching stock
+# binaries (such as monte_bot, signal_sampling, and strategy_simulation).
+#
 # --stage DIR also copies the binaries it built into DIR/bin and writes their
 # commit to DIR/COMMIT, for scripts/deployment/ship-release.py to install on
 # another host. It refuses a checkout with uncommitted changes, since those
@@ -23,7 +28,7 @@ PACKAGES="-p monte-market-data -p monte-market-data-recorder
     -p monte-runtime -p monte-live-viewer"
 
 usage() {
-    echo "usage: build-release.sh [--pull] [--stage DIR]" >&2
+    echo "usage: build-release.sh [--pull] [--extension-manifest PATH] [--stage DIR]" >&2
     exit 2
 }
 
@@ -34,9 +39,11 @@ main() {
     fi
     pull=false
     stage=
+    extension_manifest=${MONTE_CARGO_MANIFEST_PATH:-}
     while [ $# -gt 0 ]; do
         case "$1" in
             --pull) pull=true ;;
+            --extension-manifest) [ $# -ge 2 ] || usage; extension_manifest=$2; shift ;;
             --stage) [ $# -ge 2 ] || usage; stage=$2; shift ;;
             *) usage ;;
         esac
@@ -58,32 +65,71 @@ main() {
     fi
     # shellcheck disable=SC2086 # PACKAGES is a list of arguments.
     "$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins
+    if [ -n "$extension_manifest" ]; then
+        build_extension_binaries "$extension_manifest"
+    fi
     if [ -n "$stage" ]; then
-        stage_binaries "$stage"
+        stage_binaries "$stage" "$extension_manifest"
     fi
     git log -1 --format='built %h %s'
+}
+
+# Build extension repo binaries and atomically place them into target/release
+# so systemd units and local tools pick them up.
+build_extension_binaries() {
+    manifest=$1
+    "$HOME/.cargo/bin/cargo" build --release --manifest-path "$manifest" --bins
+    mkdir -p target/release
+    ext_list=$(mktemp)
+    trap 'rm -f "$ext_list"' EXIT
+    "$HOME/.cargo/bin/cargo" build --release --manifest-path "$manifest" --bins \
+        --message-format=json-render-diagnostics \
+        | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 >"$ext_list"
+    if [ ! -s "$ext_list" ]; then
+        echo "build-release.sh: extension manifest $manifest produced no binaries" >&2
+        exit 1
+    fi
+    while IFS= read -r exe; do
+        name=$(basename "$exe")
+        tmp="target/release/.${name}.ext.$$"
+        cp -p "$exe" "$tmp"
+        mv -f "$tmp" "target/release/$name"
+    done <"$ext_list"
+    rm -f "$ext_list"
+    trap - EXIT
 }
 
 # Copy exactly the binaries this build produced, not every executable left in
 # target/release by earlier builds. The build above is done, so this cargo run
 # only reports its artifacts.
 stage_binaries() {
-    rm -rf "$1"
-    mkdir -p "$1/bin"
+    stage_dir=$1
+    manifest=$2
+    rm -rf "$stage_dir"
+    mkdir -p "$stage_dir/bin"
     # shellcheck disable=SC2086
     "$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins \
         --message-format=json-render-diagnostics \
-        | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 >"$1/executables"
-    if [ ! -s "$1/executables" ]; then
+        | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 >"$stage_dir/executables"
+    if [ ! -s "$stage_dir/executables" ]; then
         echo "build-release.sh: cargo reported no binaries to stage" >&2
         exit 1
     fi
     while IFS= read -r exe; do
-        cp -p "$exe" "$1/bin/"
-    done <"$1/executables"
-    rm "$1/executables"
-    git rev-parse HEAD >"$1/COMMIT"
-    echo "staged $(ls "$1/bin" | wc -l) binaries in $1"
+        cp -p "$exe" "$stage_dir/bin/"
+    done <"$stage_dir/executables"
+    if [ -n "$manifest" ]; then
+        "$HOME/.cargo/bin/cargo" build --release --manifest-path "$manifest" --bins \
+            --message-format=json-render-diagnostics \
+            | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 >"$stage_dir/extension_executables"
+        while IFS= read -r exe; do
+            cp -p "$exe" "$stage_dir/bin/"
+        done <"$stage_dir/extension_executables"
+        rm "$stage_dir/extension_executables"
+    fi
+    rm "$stage_dir/executables"
+    git rev-parse HEAD >"$stage_dir/COMMIT"
+    echo "staged $(ls "$stage_dir/bin" | wc -l) binaries in $stage_dir"
 }
 
 main "$@"

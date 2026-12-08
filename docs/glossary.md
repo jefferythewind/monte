@@ -31,12 +31,13 @@ commit messages. Use these terms; do not introduce synonyms.
 ## Market Data Recording
 
 - **Recorder**: the long-running process, one per venue (one per category for
-  Binance, Bybit, Gate, and OKX, and one per Databento dataset), that
-  subscribes to a venue, writes segments, and publishes the live stream.
+  Binance, Bitget, Bybit, Gate, KuCoin, and OKX, and one per Databento
+  `(dataset, schema)` subscription),
+  that subscribes to a venue, writes segments, and publishes the live stream.
   **Recording** is what it does.
   - In code: the `<venue>_recorder` binaries in `market_data_recorder`, run as
     `monte-recorder-<venue>.service` units (`monte-recorder-<venue>-spot`
-    and `-perp` for those four) listed under `recorders` in the deployment
+    and `-perp` for those six) listed under `recorders` in the deployment
     config.
   - Replaces: listener, capture writer, capture service, market data writer,
     feed writer, `*_market_data_writer`, and, for Kuru and Perpl,
@@ -141,10 +142,13 @@ commit messages. Use these terms; do not introduce synonyms.
   then has an **owner key**, which owns the AccountCore root account holding its
   funds, and a separate **trading key** (`STRATEGY_PRIVATE_KEY`), which the
   owner grants `TRADE` and which only signs intents.
-- **Databento**: the market data vendor we record US equities from, venue
-  `DB`. It is not a venue we trade on. Each Databento dataset is its own
-  namespace (`EQUSM` for `EQUS.MINI`), so one share recorded from two
-  datasets is two instruments: `DB.EQUSM.ANT` and `DB.XNASB.ANT`.
+- **Databento**: the market data vendor we record US equities from. It is not
+  a venue we trade on. Composite `EQUS.MINI` uses venue `DB` (`DB.EQUSM.ANT`);
+  single-exchange feeds put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`,
+  `XNYS`, `IEXG`, `EDGX`) with a Databento schema namespace (`DBMBP1`,
+  `DBCMBP1`, `DBMBP10`, `DBMBO`), so one share recorded from multiple
+  subscriptions is multiple instruments: `DB.EQUSM.ANT`, `XNAS.DBCMBP1.ANT`,
+  `XNAS.DBMBP10.ANT`, and `XNAS.DBMBO.ANT`.
   - Replaces: `DATABENTO` as the venue ID. Unlike `KURU`, the archive was
     rewritten to the new names, so nothing persisted keeps the old one.
 - **UNIV4** and **UNIV3**: Uniswap v4 and v3 pools on Monad, venues `UNIV4`
@@ -160,16 +164,17 @@ commit messages. Use these terms; do not introduce synonyms.
   example `MONUSDC`. Never the full instrument ID, and never the venue's own
   spelling. A dot inside a symbol separates a **namespace** from the rest:
   a Hyperliquid builder dex, as in `HYPERLIQUID.XYZ.TSLAUSDCP` (symbol
-  `XYZ.TSLAUSDCP`), or a Databento dataset, as in `DB.EQUSM.SPY`. Split an
+  `XYZ.TSLAUSDCP`), or a Databento subscription, as in `DB.EQUSM.SPY` or
+  `XNAS.DBMBP10.SPY`. Split an
   instrument ID on its first dot only: its last dot-separated part alone
   (`TSLAUSDCP`) can name a different market. Print the whole instrument ID.
   - Replaces: sub-exchange, sub-venue.
 - **Native ID**: the venue's own identifier for an instrument: a contract
   address (Kuru, Crystal), `market_id` (Perpl), `product_id` (Coinbase),
   `coin` (Hyperliquid), `inst_id` (OKX), `pair` (Kraken), and so on. Binance,
-  Bybit, and Gate need two fields, `category` and the venue's own `symbol`
-  (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists one symbol
-  in spot and perpetuals; there `symbol` is the venue's field name, not the
+  Bitget, Bybit, Gate, and KuCoin need two fields, `category` and the venue's
+  own `symbol` (`{"category": "perp", "symbol": "BTCUSDT"}`), since each lists
+  spot and perpetuals; there `symbol` is the venue's field name, not the
   canonical symbol.
   - Replaces: `symbol` when it holds `MON_USDC` or `MON/USDC`; `venue_symbol`
     when it holds the canonical symbol.
@@ -266,7 +271,7 @@ Name each activity by what it does, and qualify it with **replay** or
   and the venue's own time for the event, when its matching engine handled
   it or, for some venues' books, published it. Replay and live trading run
   on receive time; an exchange simulator on Hyperliquid, Binance perps,
-  Bybit, or OKX can match on venue time (`clock: "venue"`). See
+  Bitget, Bybit, or OKX can match on venue time (`clock: "venue"`). See
   [Venue Time](concepts/execution-and-simulator-semantics.md#venue-time).
   - In code: `MarketUpdateHeader::venue_timestamp_ns`, read from an
     archived row's `timestampNs`.
@@ -428,6 +433,11 @@ telemetry, and accepting control commands, but not trading.
   (`deploy/hosts/<host>/`), and its prod strategies (`prod/`).
   `MONTE_CONTROL_REPO` names a control host's clone; start one from
   `control-repo-example/`.
+- **Extension repo**: a private repo that extends `monte` with custom Rust
+  Signals, Python Signal wrappers, fitting scripts, and strategy builders
+  without modifying `monte` itself. It may be the same repo as the control
+  repo or a separate one; start one from `examples/extension-repo/`. See
+  [Extension Repo](core-workflow/extension-repo.md).
 
 ## Tools And UIs
 

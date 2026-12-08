@@ -13,10 +13,12 @@ use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 /// One MessagePack value with ordered maps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Wire {
+    #[allow(dead_code)]
     Nil,
     Bool(bool),
     UInt(u64),
     Str(String),
+    StaticStr(&'static str),
     Array(Vec<Wire>),
     Map(Vec<(&'static str, Wire)>),
 }
@@ -28,19 +30,21 @@ impl Wire {
 
     /// The MessagePack encoding, as Python's `msgpack.packb` writes it: each
     /// integer, string, array, and map in its shortest form.
+    #[cfg(test)]
     pub(crate) fn msgpack(&self) -> Vec<u8> {
         let mut output = Vec::new();
         self.write_msgpack(&mut output);
         output
     }
 
-    fn write_msgpack(&self, output: &mut Vec<u8>) {
+    pub(crate) fn write_msgpack(&self, output: &mut Vec<u8>) {
         match self {
             Self::Nil => output.push(0xc0),
             Self::Bool(false) => output.push(0xc2),
             Self::Bool(true) => output.push(0xc3),
             Self::UInt(value) => write_uint(*value, output),
             Self::Str(text) => write_str(text, output),
+            Self::StaticStr(text) => write_str(text, output),
             Self::Array(items) => {
                 write_length(items.len(), 0x90, 0xdc, output);
                 for item in items {
@@ -57,9 +61,63 @@ impl Wire {
         }
     }
 
+    /// Write JSON text directly into `out`, keys in order.
+    pub(crate) fn write_json(&self, out: &mut String) {
+        use std::fmt::Write as _;
+
+        match self {
+            Self::Nil => out.push_str("null"),
+            Self::Bool(false) => out.push_str("false"),
+            Self::Bool(true) => out.push_str("true"),
+            Self::UInt(value) => {
+                let _ = write!(out, "{value}");
+            }
+            Self::Str(text) => write_json_str(text, out),
+            Self::StaticStr(text) => write_json_str(text, out),
+            Self::Array(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    item.write_json(out);
+                }
+                out.push(']');
+            }
+            Self::Map(entries) => {
+                out.push('{');
+                for (index, (key, value)) in entries.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    write_json_str(key, out);
+                    out.push(':');
+                    value.write_json(out);
+                }
+                out.push('}');
+            }
+        }
+    }
+
     /// The JSON text, keys in order.
+    #[cfg(test)]
     pub(crate) fn to_json(&self) -> String {
-        serde_json::to_string(self).expect("a Wire value always serializes")
+        let mut out = String::with_capacity(256);
+        self.write_json(&mut out);
+        out
+    }
+}
+
+fn write_json_str(text: &str, out: &mut String) {
+    if text
+        .bytes()
+        .all(|b| b >= 0x20 && b != b'"' && b != b'\\')
+    {
+        out.push('"');
+        out.push_str(text);
+        out.push('"');
+    } else {
+        out.push_str(&serde_json::to_string(text).expect("str serializes"));
     }
 }
 
@@ -117,6 +175,7 @@ impl Serialize for Wire {
             Self::Bool(value) => serializer.serialize_bool(*value),
             Self::UInt(value) => serializer.serialize_u64(*value),
             Self::Str(text) => serializer.serialize_str(text),
+            Self::StaticStr(text) => serializer.serialize_str(text),
             Self::Array(items) => {
                 let mut seq = serializer.serialize_seq(Some(items.len()))?;
                 for item in items {

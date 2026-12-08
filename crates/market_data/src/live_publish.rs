@@ -268,6 +268,83 @@ pub fn live_updates_from_market_data_updates(
         .collect()
 }
 
+/// Whether `header` holds only fields the live consumer rebuilds from the
+/// envelope (`timestamp_ns`, `instrument`, default `source_exchange`, and
+/// `expected_event_type`), so flattening the update is lossless.
+fn header_is_plain(
+    header: &monte_engine::MarketUpdateHeader,
+    expected_event_type: monte_engine::SourceEventType,
+) -> bool {
+    header.source_event_type == expected_event_type
+        && header.source_exchange
+            == monte_engine::SourceExchange::from_instrument(&header.instrument)
+        && header.source_received_timestamp_ns.is_none()
+        && header.venue_timestamp_ns.is_none()
+        && header.writer_sequence.is_none()
+        && header.source_sequence.is_none()
+        && header.source_message_id.is_none()
+}
+
+/// Convert normalized updates into the flat wire variants where lossless, so
+/// publishers use the hand-written serializer and consumers stay on the fast
+/// canonical parser instead of falling back to `serde_json`.
+pub fn flat_live_updates_from_market_data_updates(
+    updates: Vec<MarketDataUpdate>,
+) -> Vec<LiveMarketDataUpdate> {
+    use monte_engine::{
+        GenericSourceEventType, MarketDataUpdatePayload, PublicTradeUpdate, SnapshotUpdate,
+        SourceEventType,
+    };
+    updates
+        .into_iter()
+        .map(|update| match update.payload {
+            MarketDataUpdatePayload::Snapshot(SnapshotUpdate::BookSnapshot(snapshot))
+                if header_is_plain(
+                    &update.header,
+                    SourceEventType::Generic(GenericSourceEventType::BookSnapshot),
+                ) && snapshot.bids.iter().all(|l| l.orders().is_empty())
+                    && snapshot.asks.iter().all(|l| l.orders().is_empty()) =>
+            {
+                LiveMarketDataUpdate::BookSnapshot {
+                    bids: snapshot
+                        .bids
+                        .into_iter()
+                        .map(|level| {
+                            LiveBookLevel::new(level.price, level.quantity())
+                                .with_order_count(level.order_count)
+                        })
+                        .collect(),
+                    asks: snapshot
+                        .asks
+                        .into_iter()
+                        .map(|level| {
+                            LiveBookLevel::new(level.price, level.quantity())
+                                .with_order_count(level.order_count)
+                        })
+                        .collect(),
+                }
+            }
+            MarketDataUpdatePayload::PublicTrade(PublicTradeUpdate::TradeUpdate(trade))
+                if header_is_plain(
+                    &update.header,
+                    SourceEventType::Generic(GenericSourceEventType::PublicTrade),
+                ) =>
+            {
+                LiveMarketDataUpdate::Trade {
+                    side: LiveSide::from(trade.side),
+                    price: trade.price,
+                    quantity: trade.size,
+                    trade_id: None,
+                }
+            }
+            payload => LiveMarketDataUpdate::Update(Box::new(MarketDataUpdate::new(
+                update.header,
+                payload,
+            ))),
+        })
+        .collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LiveBookLevel {
     pub price: f64,
@@ -794,24 +871,24 @@ mod tests {
         let mut cases = typed_cases();
         cases.extend([
             (
-                "db",
-                "XNASMBO.SPY",
-                MarketDataUpdate::order_added("DB.XNASMBO.SPY", order(Side::Buy, 500.0, "101", 50.0)),
+                "xnas",
+                "DBMBO.SPY",
+                MarketDataUpdate::order_added("XNAS.DBMBO.SPY", order(Side::Buy, 500.0, "101", 50.0)),
             ),
             (
-                "db",
-                "XNASMBO.SPY",
+                "xnas",
+                "DBMBO.SPY",
                 MarketDataUpdate::order_changed(
-                    "DB.XNASMBO.SPY",
+                    "XNAS.DBMBO.SPY",
                     order(Side::Buy, 500.01, "101", 25.0)
                         .with_previous_order_location(Side::Buy, 500.0),
                 ),
             ),
             (
-                "db",
-                "XNASMBO.SPY",
+                "xnas",
+                "DBMBO.SPY",
                 MarketDataUpdate::order_canceled(
-                    "DB.XNASMBO.SPY",
+                    "XNAS.DBMBO.SPY",
                     order(Side::Buy, 500.01, "101", 0.0),
                 ),
             ),
@@ -1216,6 +1293,57 @@ mod tests {
             engine.on_update(update);
         }
         assert!(resting(&engine).is_empty(), "{:?}", resting(&engine));
+    }
+
+    #[test]
+    fn flat_live_updates_only_flattens_lossless_headers() {
+        let instrument = InstrumentId::from("HELLOTRADE.BTCUSDCP");
+        let plain_book = MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            100,
+            instrument.clone(),
+            vec![FeedBookLevel::aggregate(100.0, 1.0)],
+            vec![FeedBookLevel::aggregate(101.0, 2.0)],
+        ));
+        let plain_trade = MarketDataUpdate::trade_update(
+            instrument.clone(),
+            TradeUpdate::new(100, Side::Buy, 100.5, 0.5),
+        );
+        let flattened = flat_live_updates_from_market_data_updates(vec![plain_book, plain_trade]);
+        assert!(matches!(
+            flattened.as_slice(),
+            [
+                LiveMarketDataUpdate::BookSnapshot { .. },
+                LiveMarketDataUpdate::Trade { .. }
+            ]
+        ));
+
+        let mut venue_timed_book = MarketDataUpdate::book_snapshot(BookSnapshot::new(
+            100,
+            instrument.clone(),
+            vec![FeedBookLevel::aggregate(100.0, 1.0)],
+            Vec::<FeedBookLevel>::new(),
+        ));
+        venue_timed_book.header.venue_timestamp_ns = Some(99);
+        let mut venue_timed_trade = MarketDataUpdate::trade_update(
+            instrument.clone(),
+            TradeUpdate::new(100, Side::Sell, 99.5, 1.0),
+        );
+        venue_timed_trade.header.venue_timestamp_ns = Some(99);
+        let mut custom_event_trade = MarketDataUpdate::trade_update(
+            instrument,
+            TradeUpdate::new(100, Side::Buy, 100.0, 1.0),
+        );
+        custom_event_trade.header.source_event_type =
+            monte_engine::SourceEventType::Generic(monte_engine::GenericSourceEventType::LevelUpdate);
+
+        let kept = flat_live_updates_from_market_data_updates(vec![
+            venue_timed_book,
+            venue_timed_trade,
+            custom_event_trade,
+        ]);
+        assert!(kept
+            .iter()
+            .all(|u| matches!(u, LiveMarketDataUpdate::Update(_))));
     }
 }
 

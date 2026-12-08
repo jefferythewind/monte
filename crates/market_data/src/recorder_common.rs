@@ -250,6 +250,17 @@ pub(crate) fn next_image_ns(now_ns: i64) -> i64 {
     now_ns - now_ns.rem_euclid(IMAGE_INTERVAL_NS) + IMAGE_INTERVAL_NS
 }
 
+/// Whether a recorder's background tick loop should emit wall-clock minute
+/// images.
+///
+/// Always `true` in production. Disabled under `#[cfg(test)]` so short
+/// fake-websocket recorder tests do not flake when the system clock happens to
+/// cross a minute boundary mid-run; tests that cover minute-image emission
+/// invoke `write_due_images` directly with deterministic timestamps.
+pub(crate) const fn periodic_images_enabled() -> bool {
+    !cfg!(test)
+}
+
 /// A venue-reported decimal string as a finite `f64`.
 pub(crate) fn parse_decimal_f64(venue: &str, value: &str, field: &str) -> Result<f64> {
     let parsed = value
@@ -294,6 +305,11 @@ pub(crate) fn optional_value(value: Option<Value>) -> Value {
 /// A nullable `long`, as every recording schema declares it: `["null", "long"]`.
 pub(crate) fn optional_long_value(value: Option<i64>) -> Value {
     optional_value(value.map(Value::Long))
+}
+
+/// A nullable `boolean`: `["null", "boolean"]`.
+pub(crate) fn optional_bool_value(value: Option<bool>) -> Value {
+    optional_value(value.map(Value::Boolean))
 }
 
 /// The recording schemas' side enums, whose symbols are `[Reserved0, Buy, Sell]`.

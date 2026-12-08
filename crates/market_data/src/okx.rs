@@ -323,6 +323,8 @@ impl CategoryApp {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())
@@ -339,8 +341,24 @@ impl CategoryApp {
         if text == "pong" {
             return Ok(());
         }
-        // Route on a few fields read without building the message, then
-        // decode the message straight from its text.
+        // Fast path: OKX data frames lead with `{"arg":{"channel":...`. Going
+        // straight to the typed decoder avoids scanning the entire JSON payload
+        // twice (once for WsRoute, once for WsBooksMessage/WsTradesMessage).
+        if let Some(rest) = text.strip_prefix(r#"{"arg":{"channel":""#) {
+            if rest.starts_with(r#"books""#)
+                || rest.starts_with(r#"books5""#)
+                || rest.starts_with(r#"bbo-tbt""#)
+                || rest.starts_with(r#"books50-l2-tbt""#)
+                || rest.starts_with(r#"books-l2-tbt""#)
+            {
+                return self.handle_books(text, received_timestamp_ns);
+            }
+            if rest.starts_with(r#"trades""#) {
+                return self.handle_trades(text, received_timestamp_ns);
+            }
+        }
+        // Fallback: route on a few fields read without building the message,
+        // then decode the message straight from its text.
         let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad OKX message {text}"))?;
         if let Some(event) = route.event.and_then(raw_str) {

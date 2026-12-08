@@ -395,7 +395,7 @@ impl Session {
     async fn flush(&mut self) -> Result<(), SessionEnd> {
         while let Some(post) = self.orders.next_post() {
             let start = now_timestamp_ns();
-            let result = send_text(&mut self.socket, &post.text).await;
+            let result = send_text(&mut self.socket, post.text).await;
             let done = result.is_ok().then(now_timestamp_ns);
             self.untimed.sent(&self.output, &post.requests, start, done);
             if let Err(error) = result {
@@ -408,7 +408,7 @@ impl Session {
     async fn cancel_everything(&mut self, connected: bool) {
         if connected {
             for post in self.orders.cancel_all_posts() {
-                if let Err(error) = send_text(&mut self.socket, &post).await {
+                if let Err(error) = send_text(&mut self.socket, post).await {
                     eprintln!("{VENUE} cancel_everything WS send failed: {error}");
                 }
             }

@@ -748,6 +748,15 @@ DATABENTO_SUBSCRIPTIONS: tuple[tuple[str, str], ...] = (
     ("XNAS.BASIC", "cmbp-1"),
     ("XNAS.ITCH", "mbp-10"),
     ("XNAS.ITCH", "mbo"),
+    ("ARCX.PILLAR", "mbp-10"),
+    ("ARCX.PILLAR", "mbo"),
+    ("BATS.PITCH", "mbp-10"),
+    ("BATS.PITCH", "mbo"),
+    ("XNYS.PILLAR", "mbp-10"),
+    ("XNYS.PILLAR", "mbo"),
+    ("IEXG.TOPS", "mbp-1"),
+    ("EDGX.PITCH", "mbp-10"),
+    ("EDGX.PITCH", "mbo"),
 )
 DATABENTO_DATASETS = tuple(dict.fromkeys(dataset for dataset, _ in DATABENTO_SUBSCRIPTIONS))
 
@@ -777,8 +786,10 @@ def _resolve_databento_schema(dataset: str, raw_schema: object) -> str:
 # restarted it and the first category went unrecorded for days.
 CATEGORY_RECORDERS: dict[str, tuple[str, tuple[str, ...]]] = {
     "binance_recorder": ("BINANCE_CATEGORY", SPOT_OR_PERP),
+    "bitget_recorder": ("BITGET_CATEGORY", SPOT_OR_PERP),
     "bybit_recorder": ("BYBIT_CATEGORY", SPOT_OR_PERP),
     "gate_recorder": ("GATE_CATEGORY", SPOT_OR_PERP),
+    "kucoin_recorder": ("KUCOIN_CATEGORY", SPOT_OR_PERP),
     "okx_recorder": ("OKX_CATEGORY", SPOT_OR_PERP),
     "databento_recorder": ("DATABENTO_DATASET", DATABENTO_DATASETS),
 }

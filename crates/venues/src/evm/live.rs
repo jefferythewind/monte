@@ -68,6 +68,9 @@ pub trait PolledVenue: ExecutionVenue {
     fn has_left_book(&self, id: &InternalOrderId) -> bool;
     /// The last poll left something it could load right away.
     fn behind(&self) -> bool;
+    /// The last poll returned early while waiting for an off-thread read, so
+    /// it neither succeeded nor failed.
+    fn poll_waiting(&self) -> bool;
     /// Call `waker` whenever a send returns.
     fn on_send_done(&mut self, waker: SendWaker);
     /// Make polling's RPC reads off the worker thread, waking it with each
@@ -256,7 +259,9 @@ impl<V: PolledVenue> Worker<V> {
         self.report_timings();
         match polled {
             Ok(events) => {
-                self.poll_failures = 0;
+                if !self.venue.poll_waiting() {
+                    self.poll_failures = 0;
+                }
                 self.output.emit_all(events);
             }
             Err(failure) => {
@@ -278,5 +283,355 @@ impl<V: PolledVenue> Worker<V> {
         if let Err(fatal) = self.venue.check_health() {
             self.stop(fatal);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::evm::fees::FeeCaps;
+    use crate::evm::transport::{ChainTransport, LogTopics, MONAD_CHAIN_ID, RpcTransport};
+    use crate::mock_rpc::mock_rpc;
+    use monte_execution::{
+        CancelOrderRequest, OrderEvent, RejectReason, ReplaceOrderRequest, SubmitOrderRequest,
+    };
+    use serde_json::json;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
+    const CONTRACT: &str = "0x508254c838B2e936B0631440c5C6E3AB3a4a98BD";
+    const ACCOUNT: &str = "0x1111111111111111111111111111111111111111";
+
+    struct TransportVenue {
+        transport: RpcTransport,
+        sweeps: Arc<AtomicUsize>,
+    }
+
+    impl ExecutionVenue for TransportVenue {
+        fn submit(&mut self, _request: SubmitOrderRequest) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn cancel(&mut self, _request: CancelOrderRequest) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn replace(&mut self, _request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<OrderEvent> {
+            Vec::new()
+        }
+        fn check_health(&mut self) -> Result<(), ExecutionError> {
+            self.transport.fault().map_or(Ok(()), Err)
+        }
+    }
+
+    impl PolledVenue for TransportVenue {
+        fn try_poll(&mut self) -> Result<Vec<VenueEvent>, ExecutionError> {
+            self.transport.poll().map(|_| Vec::new())
+        }
+        fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {
+            Vec::new()
+        }
+        fn has_left_book(&self, _id: &InternalOrderId) -> bool {
+            false
+        }
+        fn behind(&self) -> bool {
+            self.transport.behind()
+        }
+        fn poll_waiting(&self) -> bool {
+            self.transport.poll_waiting()
+        }
+        fn on_send_done(&mut self, waker: SendWaker) {
+            self.transport.on_send_done(waker);
+        }
+        fn read_off_thread(&mut self) -> Result<(), ExecutionError> {
+            self.transport.read_off_thread()
+        }
+        fn gas_spent(&self) -> GasSpent {
+            self.transport.gas_spent()
+        }
+        fn sweep_after_fatal(&mut self) -> Result<Option<usize>, ExecutionError> {
+            self.sweeps.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(1))
+        }
+    }
+
+    /// With off-thread reads enabled (as `spawn_live_venue` always does), each
+    /// failed RPC poll is preceded by a waiting run that returns `Ok(vec![])`.
+    /// That waiting run must not reset `poll_failures`, or sustained RPC errors
+    /// would never trip `max_consecutive_poll_failures` and sweep.
+    #[test]
+    fn off_thread_rpc_errors_reach_max_consecutive_poll_failures_and_sweep() {
+        let anchor_hash = format!("0x{:064x}", 0xb009);
+        let parent_hash = format!("0x{:064x}", 0xb008);
+        let (url, server) = mock_rpc(vec![
+            // Startup checks for `connect_watching`.
+            (
+                "eth_chainId",
+                json!({"result": format!("0x{MONAD_CHAIN_ID:x}")}),
+            ),
+            ("eth_blockNumber", json!({"result": "0x9"})),
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"hash": anchor_hash, "parentHash": parent_hash, "timestamp": "0x64"}}),
+            ),
+            // Three consecutive failed polls: anchor header read succeeds,
+            // eth_blockNumber fails (interleaved with waiting-Ok runs).
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"hash": anchor_hash, "parentHash": parent_hash, "timestamp": "0x64"}}),
+            ),
+            (
+                "eth_blockNumber",
+                json!({"error": {"code": -32000, "message": "rpc down"}}),
+            ),
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"hash": anchor_hash, "parentHash": parent_hash, "timestamp": "0x64"}}),
+            ),
+            (
+                "eth_blockNumber",
+                json!({"error": {"code": -32000, "message": "rpc down"}}),
+            ),
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"hash": anchor_hash, "parentHash": parent_hash, "timestamp": "0x64"}}),
+            ),
+            (
+                "eth_blockNumber",
+                json!({"error": {"code": -32000, "message": "rpc down"}}),
+            ),
+        ]);
+        let transport = RpcTransport::connect_watching(
+            "Test",
+            MONAD_CHAIN_ID,
+            url,
+            FeeCaps::fixed(10, 1),
+            CONTRACT.into(),
+            ACCOUNT,
+            |_| Ok(LogTopics(Vec::new())),
+        )
+        .unwrap();
+        let sweeps = Arc::new(AtomicUsize::new(0));
+        let venue = TransportVenue {
+            transport,
+            sweeps: sweeps.clone(),
+        };
+        let mut worker = spawn_live_venue(
+            "Test",
+            "test-evm-oe",
+            venue,
+            LiveSettings {
+                poll_interval: Duration::from_millis(5),
+                max_consecutive_poll_failures: 3,
+            },
+        )
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while worker.check_health().is_ok() {
+            assert!(
+                Instant::now() < deadline,
+                "worker did not stop after 3 consecutive off-thread poll failures"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        let error = worker.check_health().unwrap_err();
+        assert!(
+            error.message().contains("failed 3 times in a row"),
+            "{error}"
+        );
+        while sweeps.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "fatal sweep did not run");
+            thread::sleep(Duration::from_millis(5));
+        }
+        drop(worker);
+        server.join().unwrap();
+    }
+
+    struct ScriptedPoll {
+        result: Result<Vec<VenueEvent>, ExecutionError>,
+        behind: bool,
+        waiting: bool,
+    }
+
+    struct ScriptedVenue {
+        polls: VecDeque<ScriptedPoll>,
+        polls_run: Arc<AtomicUsize>,
+        behind: bool,
+        waiting: bool,
+    }
+
+    impl ExecutionVenue for ScriptedVenue {
+        fn submit(&mut self, _request: SubmitOrderRequest) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn cancel(&mut self, _request: CancelOrderRequest) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn replace(&mut self, _request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn poll(&mut self) -> Vec<OrderEvent> {
+            Vec::new()
+        }
+        fn check_health(&mut self) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+    }
+
+    impl PolledVenue for ScriptedVenue {
+        fn try_poll(&mut self) -> Result<Vec<VenueEvent>, ExecutionError> {
+            self.polls_run.fetch_add(1, Ordering::SeqCst);
+            let next = self.polls.pop_front().unwrap_or(ScriptedPoll {
+                result: Ok(Vec::new()),
+                behind: false,
+                waiting: true,
+            });
+            self.behind = next.behind;
+            self.waiting = next.waiting;
+            next.result
+        }
+        fn take_action_timings(&mut self) -> Vec<TimedActionLifecycle> {
+            Vec::new()
+        }
+        fn has_left_book(&self, _id: &InternalOrderId) -> bool {
+            false
+        }
+        fn behind(&self) -> bool {
+            self.behind
+        }
+        fn poll_waiting(&self) -> bool {
+            self.waiting
+        }
+        fn on_send_done(&mut self, _waker: SendWaker) {}
+        fn read_off_thread(&mut self) -> Result<(), ExecutionError> {
+            Ok(())
+        }
+        fn gas_spent(&self) -> GasSpent {
+            GasSpent::default()
+        }
+    }
+
+    fn local_reject(id: &str) -> VenueEvent {
+        VenueEvent::local(OrderEvent::Rejected {
+            timestamp: 1,
+            internal_order_id: InternalOrderId::from(id),
+            reason: RejectReason::NotSent("refused".into()),
+            transaction_hash: None,
+        })
+    }
+
+    /// Even if a waiting poll emits non-chain events (such as Perpl forwarded
+    /// API refusals), it must still emit them without resetting the chain poll
+    /// failure streak.
+    #[test]
+    fn waiting_poll_with_events_does_not_reset_failure_streak() {
+        let venue = ScriptedVenue {
+            polls: VecDeque::from([
+                ScriptedPoll {
+                    result: Err(ExecutionError::new("rpc fail 1")),
+                    behind: false,
+                    waiting: false,
+                },
+                ScriptedPoll {
+                    result: Ok(vec![local_reject("o1")]),
+                    behind: true,
+                    waiting: true,
+                },
+                ScriptedPoll {
+                    result: Err(ExecutionError::new("rpc fail 2")),
+                    behind: false,
+                    waiting: false,
+                },
+            ]),
+            polls_run: Arc::new(AtomicUsize::new(0)),
+            behind: false,
+            waiting: false,
+        };
+        let mut worker = spawn_live_venue(
+            "Test",
+            "test-waiting-events",
+            venue,
+            LiveSettings {
+                poll_interval: Duration::from_millis(5),
+                max_consecutive_poll_failures: 2,
+            },
+        )
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut events = Vec::new();
+        while worker.check_health().is_ok() {
+            events.extend(worker.poll());
+            assert!(Instant::now() < deadline, "worker did not stop");
+            thread::sleep(Duration::from_millis(2));
+        }
+        events.extend(worker.poll());
+        assert_eq!(
+            events.len(),
+            1,
+            "local event from waiting poll must still be emitted"
+        );
+        let error = worker.check_health().unwrap_err();
+        assert!(
+            error.message().contains("failed 2 times in a row"),
+            "{error}"
+        );
+    }
+
+    /// A completed empty poll that is still catching up (`behind() == true`,
+    /// `poll_waiting() == false`) genuinely succeeded and must reset the
+    /// consecutive failure counter.
+    #[test]
+    fn completed_behind_poll_resets_failure_streak() {
+        let polls_run = Arc::new(AtomicUsize::new(0));
+        let venue = ScriptedVenue {
+            polls: VecDeque::from([
+                ScriptedPoll {
+                    result: Err(ExecutionError::new("rpc fail 1")),
+                    behind: false,
+                    waiting: false,
+                },
+                ScriptedPoll {
+                    result: Ok(Vec::new()),
+                    behind: true,
+                    waiting: false,
+                },
+                ScriptedPoll {
+                    result: Err(ExecutionError::new("rpc fail 2")),
+                    behind: false,
+                    waiting: false,
+                },
+            ]),
+            polls_run: polls_run.clone(),
+            behind: false,
+            waiting: false,
+        };
+        let mut worker = spawn_live_venue(
+            "Test",
+            "test-behind-reset",
+            venue,
+            LiveSettings {
+                poll_interval: Duration::from_millis(5),
+                max_consecutive_poll_failures: 2,
+            },
+        )
+        .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while polls_run.load(Ordering::SeqCst) < 4 {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for scripted polls to run (ran {})",
+                polls_run.load(Ordering::SeqCst)
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert!(
+            worker.check_health().is_ok(),
+            "completed catch-up poll should have reset the failure streak"
+        );
     }
 }

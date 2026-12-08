@@ -10,7 +10,9 @@ mod avro_decode;
 pub mod avro_files;
 mod background_avro_writer;
 pub mod binance;
+pub mod bitget;
 pub mod bybit;
+pub mod cdc;
 pub mod clickhouse;
 mod clmm;
 pub mod coinbase;
@@ -27,6 +29,7 @@ pub mod hyperliquid;
 pub mod instrument_list;
 pub mod instrument_metadata;
 pub mod kraken;
+pub mod kucoin;
 pub mod kuru;
 pub mod kuru2;
 #[cfg(test)]
@@ -49,6 +52,7 @@ mod recorder_websocket;
 pub mod replay;
 mod rotating_writer;
 pub mod segment_compaction;
+mod sequenced_obu;
 mod stale_orders;
 #[cfg(test)]
 mod test_env;

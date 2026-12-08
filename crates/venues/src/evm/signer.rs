@@ -76,20 +76,38 @@ impl EvmLocalSigner {
         &self,
         transaction: &Eip1559Transaction,
     ) -> Result<Vec<u8>, EvmError> {
-        let unsigned_payload = transaction.rlp_unsigned();
-        let mut signing_payload = Vec::with_capacity(1 + unsigned_payload.len());
-        signing_payload.push(0x02);
-        signing_payload.extend_from_slice(&unsigned_payload);
-        let digest: [u8; 32] = Keccak256::digest(&signing_payload).into();
+        // Reserve headroom for the 0x02 type byte and up to 9 bytes of RLP
+        // list prefix so the unsigned fields are encoded once and reused for
+        // the signed transaction in a single allocation.
+        const HEADROOM: usize = 1 + 9;
+        let unsigned_payload_len = transaction.fields_payload_len();
+        // Signature fields (y_parity + r + s) take at most 1 + 33 + 33 = 67 bytes.
+        let mut buf = Vec::with_capacity(HEADROOM + unsigned_payload_len + 67);
+        buf.resize(HEADROOM, 0);
+        transaction.push_fields(&mut buf);
+        let fields_len = buf.len() - HEADROOM;
+
+        let mut prefix = [0u8; 9];
+        let unsigned_prefix_len = write_rlp_prefix_array(&mut prefix, 0xc0, fields_len);
+        let mut hasher = Keccak256::new();
+        hasher.update([0x02]);
+        hasher.update(&prefix[..unsigned_prefix_len]);
+        hasher.update(&buf[HEADROOM..]);
+        let digest: [u8; 32] = hasher.finalize().into();
+
         let (y_parity, signature) = self.sign(&digest);
-        let mut signed = Vec::new();
-        signed.push(0x02);
-        signed.extend_from_slice(&transaction.rlp_signed(
-            y_parity,
-            &signature[..32],
-            &signature[32..],
-        ));
-        Ok(signed)
+        push_rlp_u128(&mut buf, u128::from(y_parity));
+        push_rlp_bytes_trimmed(&mut buf, &signature[..32]);
+        push_rlp_bytes_trimmed(&mut buf, &signature[32..]);
+
+        let signed_payload_len = buf.len() - HEADROOM;
+        let signed_prefix_len = write_rlp_prefix_array(&mut prefix, 0xc0, signed_payload_len);
+        let header_len = 1 + signed_prefix_len;
+        buf[0] = 0x02;
+        buf[1..header_len].copy_from_slice(&prefix[..signed_prefix_len]);
+        buf.copy_within(HEADROOM.., header_len);
+        buf.truncate(header_len + signed_payload_len);
+        Ok(buf)
     }
 }
 
@@ -106,90 +124,141 @@ pub(crate) struct Eip1559Transaction {
 }
 
 impl Eip1559Transaction {
-    fn fields(&self) -> Vec<Vec<u8>> {
-        vec![
-            rlp_u128(u128::from(self.chain_id)),
-            rlp_u128(u128::from(self.nonce)),
-            rlp_u128(self.max_priority_fee_per_gas),
-            rlp_u128(self.max_fee_per_gas),
-            rlp_u128(u128::from(self.gas_limit)),
-            rlp_bytes(&self.to),
-            rlp_u128(self.value),
-            rlp_bytes(&self.data),
-            rlp_list(&[]),
-        ]
+    fn fields_payload_len(&self) -> usize {
+        rlp_u128_len(u128::from(self.chain_id))
+            + rlp_u128_len(u128::from(self.nonce))
+            + rlp_u128_len(self.max_priority_fee_per_gas)
+            + rlp_u128_len(self.max_fee_per_gas)
+            + rlp_u128_len(u128::from(self.gas_limit))
+            + rlp_bytes_len(&self.to)
+            + rlp_u128_len(self.value)
+            + rlp_bytes_len(&self.data)
+            + 1 // empty access list: 0xc0
     }
 
+    fn push_fields(&self, out: &mut Vec<u8>) {
+        push_rlp_u128(out, u128::from(self.chain_id));
+        push_rlp_u128(out, u128::from(self.nonce));
+        push_rlp_u128(out, self.max_priority_fee_per_gas);
+        push_rlp_u128(out, self.max_fee_per_gas);
+        push_rlp_u128(out, u128::from(self.gas_limit));
+        push_rlp_bytes(out, &self.to);
+        push_rlp_u128(out, self.value);
+        push_rlp_bytes(out, &self.data);
+        out.push(0xc0); // empty access list
+    }
+
+    #[cfg(test)]
     pub(crate) fn rlp_unsigned(&self) -> Vec<u8> {
-        rlp_list(&self.fields())
+        let payload_len = self.fields_payload_len();
+        let mut out = Vec::with_capacity(rlp_prefix_len(payload_len) + payload_len);
+        push_rlp_prefix(&mut out, 0xc0, payload_len);
+        self.push_fields(&mut out);
+        out
     }
+}
 
-    fn rlp_signed(&self, y_parity: u8, r: &[u8], s: &[u8]) -> Vec<u8> {
-        let mut fields = self.fields();
-        fields.extend([
-            rlp_u128(u128::from(y_parity)),
-            rlp_bytes_trimmed(r),
-            rlp_bytes_trimmed(s),
-        ]);
-        rlp_list(&fields)
+fn rlp_prefix_len(payload_len: usize) -> usize {
+    if payload_len < 56 {
+        1
+    } else {
+        1 + minimal_be_len(payload_len)
+    }
+}
+
+fn minimal_be_len(value: usize) -> usize {
+    let leading_zero_bytes = (value.leading_zeros() as usize) / 8;
+    std::mem::size_of::<usize>() - leading_zero_bytes.min(std::mem::size_of::<usize>() - 1)
+}
+
+fn write_rlp_prefix_array(out: &mut [u8; 9], offset: u8, payload_len: usize) -> usize {
+    if payload_len < 56 {
+        out[0] = offset + payload_len as u8;
+        return 1;
+    }
+    let bytes = payload_len.to_be_bytes();
+    let first_nonzero = bytes
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(bytes.len() - 1);
+    let len_slice = &bytes[first_nonzero..];
+    out[0] = offset + 55 + len_slice.len() as u8;
+    out[1..1 + len_slice.len()].copy_from_slice(len_slice);
+    1 + len_slice.len()
+}
+
+fn push_rlp_prefix(out: &mut Vec<u8>, offset: u8, payload_len: usize) {
+    let mut prefix = [0u8; 9];
+    let len = write_rlp_prefix_array(&mut prefix, offset, payload_len);
+    out.extend_from_slice(&prefix[..len]);
+}
+
+fn rlp_u128_len(value: u128) -> usize {
+    if value == 0 || value < 0x80 {
+        1
+    } else {
+        let byte_len = 16 - (value.leading_zeros() as usize) / 8;
+        1 + byte_len
+    }
+}
+
+fn rlp_bytes_len(bytes: &[u8]) -> usize {
+    if bytes.len() == 1 && bytes[0] < 0x80 {
+        1
+    } else {
+        rlp_prefix_len(bytes.len()) + bytes.len()
+    }
+}
+
+fn push_rlp_u128(out: &mut Vec<u8>, value: u128) {
+    if value == 0 {
+        out.push(0x80);
+        return;
+    }
+    let bytes = value.to_be_bytes();
+    let first_nonzero = bytes
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(bytes.len() - 1);
+    push_rlp_bytes(out, &bytes[first_nonzero..]);
+}
+
+fn push_rlp_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.len() == 1 && bytes[0] < 0x80 {
+        out.push(bytes[0]);
+        return;
+    }
+    push_rlp_prefix(out, 0x80, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+fn push_rlp_bytes_trimmed(out: &mut Vec<u8>, bytes: &[u8]) {
+    match bytes.iter().position(|byte| *byte != 0) {
+        Some(index) => push_rlp_bytes(out, &bytes[index..]),
+        None => out.push(0x80),
     }
 }
 
 pub(crate) fn rlp_u128(value: u128) -> Vec<u8> {
-    if value == 0 {
-        return vec![0x80];
-    }
-    let bytes = value.to_be_bytes();
-    let first_nonzero = bytes
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(bytes.len() - 1);
-    rlp_bytes(&bytes[first_nonzero..])
+    let mut out = Vec::with_capacity(rlp_u128_len(value));
+    push_rlp_u128(&mut out, value);
+    out
 }
 
 pub(crate) fn rlp_bytes(bytes: &[u8]) -> Vec<u8> {
-    if bytes.len() == 1 && bytes[0] < 0x80 {
-        return vec![bytes[0]];
-    }
-    let mut output = rlp_prefix(0x80, bytes.len());
-    output.extend_from_slice(bytes);
-    output
-}
-
-fn rlp_bytes_trimmed(bytes: &[u8]) -> Vec<u8> {
-    let first_nonzero = bytes.iter().position(|byte| *byte != 0);
-    match first_nonzero {
-        Some(index) => rlp_bytes(&bytes[index..]),
-        None => rlp_u128(0),
-    }
+    let mut out = Vec::with_capacity(rlp_bytes_len(bytes));
+    push_rlp_bytes(&mut out, bytes);
+    out
 }
 
 pub(crate) fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let payload_len = items.iter().map(Vec::len).sum();
-    let mut output = rlp_prefix(0xc0, payload_len);
+    let payload_len: usize = items.iter().map(Vec::len).sum();
+    let mut out = Vec::with_capacity(rlp_prefix_len(payload_len) + payload_len);
+    push_rlp_prefix(&mut out, 0xc0, payload_len);
     for item in items {
-        output.extend_from_slice(item);
+        out.extend_from_slice(item);
     }
-    output
-}
-
-fn rlp_prefix(offset: u8, payload_len: usize) -> Vec<u8> {
-    if payload_len < 56 {
-        return vec![offset + payload_len as u8];
-    }
-    let len_bytes = usize_to_minimal_be_bytes(payload_len);
-    let mut output = vec![offset + 55 + len_bytes.len() as u8];
-    output.extend_from_slice(&len_bytes);
-    output
-}
-
-fn usize_to_minimal_be_bytes(value: usize) -> Vec<u8> {
-    let bytes = value.to_be_bytes();
-    let first_nonzero = bytes
-        .iter()
-        .position(|byte| *byte != 0)
-        .unwrap_or(bytes.len() - 1);
-    bytes[first_nonzero..].to_vec()
+    out
 }
 
 #[cfg(test)]
@@ -309,5 +378,58 @@ mod tests {
             rlp_list(&[rlp_bytes(b"cat"), rlp_bytes(b"dog")]),
             vec![0xc8, 0x83, b'c', b'a', b't', 0x83, b'd', b'o', b'g']
         );
+    }
+
+    #[test]
+    fn sign_eip1559_matches_reference_rlp_encoding() {
+        let signer = EvmLocalSigner::from_private_key_hex(
+            "0x0000000000000000000000000000000000000000000000000000000000000001",
+        )
+        .unwrap();
+        for data in [vec![], vec![0x01], vec![0xab, 0xcd], vec![0xef; 200]] {
+            let tx = Eip1559Transaction {
+                chain_id: 10_143,
+                nonce: 42,
+                max_priority_fee_per_gas: 1_500_000_000,
+                max_fee_per_gas: 50_000_000_000,
+                gas_limit: 250_000,
+                to: [0x22; 20],
+                value: 0,
+                data,
+            };
+            let ref_fields = vec![
+                rlp_u128(u128::from(tx.chain_id)),
+                rlp_u128(u128::from(tx.nonce)),
+                rlp_u128(tx.max_priority_fee_per_gas),
+                rlp_u128(tx.max_fee_per_gas),
+                rlp_u128(u128::from(tx.gas_limit)),
+                rlp_bytes(&tx.to),
+                rlp_u128(tx.value),
+                rlp_bytes(&tx.data),
+                rlp_list(&[]),
+            ];
+            let ref_unsigned = rlp_list(&ref_fields);
+            assert_eq!(tx.rlp_unsigned(), ref_unsigned);
+
+            let mut signing_payload = Vec::with_capacity(1 + ref_unsigned.len());
+            signing_payload.push(0x02);
+            signing_payload.extend_from_slice(&ref_unsigned);
+            let digest: [u8; 32] = Keccak256::digest(&signing_payload).into();
+            let (y_parity, sig) = signer.sign(&digest);
+
+            let trim = |b: &[u8]| match b.iter().position(|x| *x != 0) {
+                Some(i) => rlp_bytes(&b[i..]),
+                None => rlp_u128(0),
+            };
+            let mut signed_fields = ref_fields;
+            signed_fields.extend([
+                rlp_u128(u128::from(y_parity)),
+                trim(&sig[..32]),
+                trim(&sig[32..]),
+            ]);
+            let mut expected = vec![0x02];
+            expected.extend_from_slice(&rlp_list(&signed_fields));
+            assert_eq!(signer.sign_eip1559(&tx).unwrap(), expected);
+        }
     }
 }

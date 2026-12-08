@@ -47,7 +47,10 @@ impl QueueModel {
             SourceExchange::Hyperliquid => levels(true, HYPERLIQUID_BOOK_LEAD_NS),
             SourceExchange::Coinbase => levels(false, COINBASE_BOOK_LEAD_NS),
             SourceExchange::Gate => levels(false, GATE_BOOK_LEAD_NS),
-            SourceExchange::Bybit | SourceExchange::Kraken | SourceExchange::Okx => {
+            SourceExchange::Bitget
+            | SourceExchange::Bybit
+            | SourceExchange::Kraken
+            | SourceExchange::Okx => {
                 levels(false, 0)
             }
             SourceExchange::Lighter => Some(Self::Levels(LevelFeed {
@@ -56,12 +59,15 @@ impl QueueModel {
                 crossing_spares_canceling: true,
             })),
             // A pool fills an order against its curve, not behind a queue,
-            // and it is recorded for its prices only. Upbit is market-data-only
-            // until its level-queue measurements are established.
-            SourceExchange::Univ3
+            // and it is recorded for its prices only. CDC, KuCoin, and Upbit are
+            // market-data-only until their multi-hour level-queue measurements
+            // are established.
+            SourceExchange::Cdc
+            | SourceExchange::Univ3
             | SourceExchange::Univ4
+            | SourceExchange::Kucoin
             | SourceExchange::Upbit
-            | SourceExchange::DatabentoMbo
+            | SourceExchange::DatabentoMbo(_)
             | SourceExchange::Other(_) => None,
         }
     }

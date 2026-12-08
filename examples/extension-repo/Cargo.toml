@@ -1,0 +1,22 @@
+[package]
+name = "my-signals"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+# Standalone workspace so this crate builds independently of the monte
+# repository. When copying this template into your own private repo, update
+# the `path = "../../crates/..."` entries below to point at your monte
+# checkout (for example `path = "../monte/crates/..."`).
+[workspace]
+
+[dependencies]
+anyhow = "1"
+monte-config = { path = "../../crates/config" }
+monte-core = { path = "../../crates/core" }
+monte-feed = { path = "../../crates/feed" }
+monte-runtime = { path = "../../crates/runtime" }
+monte-signal-sampling = { path = "../../crates/signal_sampling" }
+monte-signals = { path = "../../crates/signals" }
+tikv-jemallocator = "0.6"

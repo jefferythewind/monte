@@ -7,7 +7,12 @@ from pathlib import Path
 import subprocess
 from typing import Any, Collection, Mapping, Sequence
 
-from monte._cargo import cargo_profile_args
+from monte._cargo import (
+    STRATEGY_SIMULATION_BINARY_ENV,
+    cargo_profile_args,
+    cargo_target_args,
+    prebuilt_binary_override,
+)
 from monte.market_data.venue_names import canonicalize_payload
 from .strategies import Strategy
 
@@ -28,7 +33,7 @@ class SimulatorConfig:
     # "venue" matches on the venue's own time on each update: request
     # latencies then run to the venue stamping the request, and each response
     # reaches the strategy response_latency_ms after the venue stamped it.
-    # Hyperliquid, Binance perps, Bybit, and OKX only; see "Venue Time" in
+    # Hyperliquid, Binance perps, Bitget, Bybit, and OKX only; see "Venue Time" in
     # docs/concepts/execution-and-simulator-semantics.md.
     clock: str = "receive"
     response_latency_ms: int = 0
@@ -486,20 +491,22 @@ def run_strategy_simulation_binary(
     run_env = os.environ.copy()
     if env is not None:
         run_env.update(env)
-    return subprocess.run(
-        [
+    override = prebuilt_binary_override(STRATEGY_SIMULATION_BINARY_ENV, run_env)
+    if override is not None:
+        command = [str(override), "--config", str(config_path)]
+    else:
+        command = [
             cargo,
             "run",
             "-q",
             *cargo_profile_args(run_env),
-            "-p",
-            "monte-runtime",
-            "--bin",
-            "strategy_simulation",
+            *cargo_target_args("monte-runtime", "strategy_simulation", run_env),
             "--",
             "--config",
             str(config_path),
-        ],
+        ]
+    return subprocess.run(
+        command,
         cwd=repo_root,
         env=run_env,
         text=True,

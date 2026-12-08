@@ -10,11 +10,12 @@ use std::collections::BTreeMap;
 /// (`SimulatorClock::Venue`): only where it is useful. Venue time adds to
 /// receive time only where the delay from the venue to the recorder varies;
 /// a steady delay is a latency receive time already models. Hyperliquid,
-/// Binance perps, Bybit, and OKX stamp their book and trades on one clock, and
+/// Binance perps, Bitget, Bybit, and OKX stamp their book and trades on one clock, and
 /// their recent recordings show a steady delay that grows in bursts.
 ///
 /// Not the others:
 /// - **Binance spot:** its 20-level partial book carries no venue time.
+/// - **CDC:** deferred until multi-hour recordings characterize clock stability.
 /// - **Coinbase:** its book's venue time is a steady delay before receipt,
 ///   and its trades' match times come before the book messages that show
 ///   them, which an instrument's venue time never steps back to. It would
@@ -25,6 +26,10 @@ use std::collections::BTreeMap;
 ///   on receive time.
 /// - **Kraken:** its recordings' delay runs negative and drifts by tens of
 ///   milliseconds within an hour, so its venue time disagrees with our clock.
+/// - **KuCoin:** ~9.9% of futures trades arrive after an OBU book message
+///   carrying a newer matching-engine timestamp (`d.M`), so monotonic clamping
+///   pushes late trades forward to the book message before them, matching as
+///   on receive time (and KuCoin is not yet a simulation venue).
 /// - **Lighter:** some trades' venue time is seconds before they arrive, not
 ///   when they matched.
 /// - **On chain and HelloTrade:** replay carries no venue time.
@@ -32,14 +37,19 @@ use std::collections::BTreeMap;
 /// See "Venue Time" in `docs/concepts/execution-and-simulator-semantics.md`.
 pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
     match SourceExchange::from_instrument(instrument) {
-        SourceExchange::Hyperliquid | SourceExchange::Bybit | SourceExchange::Okx => true,
+        SourceExchange::Hyperliquid
+        | SourceExchange::Bitget
+        | SourceExchange::Bybit
+        | SourceExchange::Okx => true,
         SourceExchange::Binance => instrument
             .as_str()
             .split_once('.')
             .is_some_and(|(_, symbol)| is_perp_symbol(symbol)),
-        SourceExchange::Coinbase
+        SourceExchange::Cdc
+        | SourceExchange::Coinbase
         | SourceExchange::Gate
         | SourceExchange::Kraken
+        | SourceExchange::Kucoin
         | SourceExchange::Lighter
         | SourceExchange::Kuru
         | SourceExchange::Kuru2
@@ -49,7 +59,7 @@ pub fn supports_venue_time(instrument: &InstrumentId) -> bool {
         | SourceExchange::Univ4
         | SourceExchange::HelloTrade
         | SourceExchange::Upbit
-        | SourceExchange::DatabentoMbo
+        | SourceExchange::DatabentoMbo(_)
         | SourceExchange::Other(_) => false,
     }
 }
@@ -125,6 +135,8 @@ mod tests {
         for instrument in [
             "HYPERLIQUID.BTCUSDCP",
             "BINANCE.BTCUSDTP",
+            "BITGET.BTCUSDTP",
+            "BITGET.BTCUSDT",
             "BYBIT.BTCUSDTP",
             "BYBIT.BTCUSDT",
             "OKX.BTCUSDTP",
@@ -136,6 +148,8 @@ mod tests {
             "BINANCE.BTCUSDT",
             // Spot, though its symbol ends in `P`.
             "BINANCE.BTCGBP",
+            "CDC.BTCUSD",
+            "CDC.BTCUSDP",
             "COINBASE.BTCUSD",
             "GATE.BTCUSDT",
             "GATE.BTCUSDTP",

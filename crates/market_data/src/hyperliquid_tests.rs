@@ -300,16 +300,28 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         let mut live = Vec::new();
         for event in events {
             let updates = recorder.live_updates(&event);
-            live.push(
-                updates
-                    .into_iter()
-                    .map(|update| match update {
-                        LiveMarketDataUpdate::Update(update) => *update,
-                        other => panic!("not a normalized update: {other:?}"),
-                    })
-                    .collect::<Vec<_>>(),
-            );
             let sequence_number = recorder.live.sequence_for(event.received_timestamp_ns);
+            let payload = crate::live_publish::encode_envelope(
+                crate::live_publish::LiveEnvelopeMeta::new(
+                    "HYPERLIQUID",
+                    &market.symbol,
+                    sequence_number,
+                    "test",
+                    event.timestamp_ns,
+                    event.received_timestamp_ns,
+                )
+                .with_market_type("perp"),
+                updates,
+            );
+            let parsed = crate::live_consume::parse_market_data_envelope(&payload)
+                .unwrap()
+                .expect("parsed live envelope");
+            live.push(
+                parsed
+                    .packet
+                    .map(|packet| packet.into_updates())
+                    .unwrap_or_default(),
+            );
             recorder
                 .writer
                 .hold_with(event.received_timestamp_ns, move || {
@@ -318,28 +330,43 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         }
         recorder.writer.close().unwrap();
 
-        // The moving bbo reaches the live book; the repeat publishes nothing.
+        // The moving bbo reaches the live book as compact book deltas (1 new bid,
+        // 2 removed better asks, 1 new ask); the repeat publishes nothing.
         assert_eq!(live.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 0, 1]);
-        let moved = live[1][0].as_book_snapshot().expect("a book snapshot");
-        let prices = |levels: &[monte_feed::FeedBookLevel]| {
-            levels.iter().map(|level| level.price).collect::<Vec<_>>()
-        };
-        assert_eq!(prices(&moved.bids), [0.009403, 0.0094, 0.009399]);
-        // Both old asks are better than the new top ask, so both leave.
-        assert_eq!(prices(&moved.asks), [0.009405]);
+        let moved = live[1][0]
+            .as_multi_level_book_update()
+            .expect("compact multi-level book delta on live bbo");
+        assert_eq!(
+            moved
+                .updates
+                .iter()
+                .map(|u| (u.side, u.price, u.qty_before, u.qty_after))
+                .collect::<Vec<_>>(),
+            vec![
+                (monte_core::Side::Buy, 0.009403, 0.0, 2000.0),
+                (monte_core::Side::Sell, 0.009402, 0.0, 0.0),
+                (monte_core::Side::Sell, 0.009403, 0.0, 0.0),
+                (monte_core::Side::Sell, 0.009405, 0.0, 3000.0),
+            ]
+        );
 
         let reader =
             crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
-        let replayed: Vec<_> = reader
+        let mut replayed: Vec<_> = reader
             .load_packets(
                 &market.instrument(),
                 (start_ns - 1_000_000_000) as u64,
-                (start_ns + 1_000_000_000) as u64,
+                (start_ns + 5_000_000_000) as u64,
             )
             .unwrap()
             .into_iter()
             .flat_map(|packet| packet.into_updates())
             .collect();
+        // Replay notes each update's venue time for a simulator on venue time;
+        // the live stream, which only strategies read, does not carry it.
+        for update in &mut replayed {
+            update.header.venue_timestamp_ns = None;
+        }
         assert_eq!(live.concat(), replayed);
     });
 }
@@ -424,6 +451,77 @@ fn book_and_bbo_older_than_lookback_are_not_dropped() {
                 vec!["L2Book".to_string(), "Bbo".to_string()],
                 "l2Book and bbo must be kept even when older than the lookback, while stale trade is dropped"
             );
+        },
+    );
+}
+
+/// Every fill in a single Hyperliquid `trades` frame shares one receive
+/// timestamp and must go out in one live envelope (same sequence number),
+/// matching replay's packet grouping.
+#[test]
+fn a_multi_trade_frame_shares_one_envelope_sequence() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let trades = json!({
+        "channel": "trades",
+        "data": [
+            {
+                "coin": "xyz:ANT",
+                "side": "B",
+                "px": "101.75",
+                "sz": "0.5",
+                "time": now_ms,
+                "hash": "0x1",
+                "tid": 1,
+                "users": ["0x1", "0x2"]
+            },
+            {
+                "coin": "xyz:ANT",
+                "side": "B",
+                "px": "101.80",
+                "sz": "0.75",
+                "time": now_ms,
+                "hash": "0x2",
+                "tid": 2,
+                "users": ["0x1", "0x3"]
+            }
+        ]
+    });
+    let socket = runtime.block_on(scripted_socket(3, vec![trades]));
+    with_recorder_env(
+        &runtime,
+        "hyperliquid_multi_trade_frame",
+        &["xyz:ANT"],
+        &[("HYPERLIQUID_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+            let files = segment_files(&root.join("market_data/hyperliquid/events/xyz:ANT"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let reader =
+                apache_avro::Reader::new(std::fs::File::open(&files[0]).unwrap()).unwrap();
+            let sequences: Vec<i64> = reader
+                .map(|row| match row.unwrap() {
+                    apache_avro::types::Value::Record(fields) => fields
+                        .into_iter()
+                        .find(|(name, _)| name == "sequenceNumber")
+                        .and_then(|(_, value)| match value {
+                            apache_avro::types::Value::Long(seq) => Some(seq),
+                            _ => None,
+                        })
+                        .expect("sequenceNumber long"),
+                    other => panic!("expected record, got {other:?}"),
+                })
+                .collect();
+            assert_eq!(sequences, vec![0, 0]);
         },
     );
 }

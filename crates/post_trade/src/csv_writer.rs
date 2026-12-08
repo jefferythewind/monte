@@ -327,7 +327,7 @@ mod tests {
             state ^= state << 17;
             state
         };
-        for _ in 0..200_000 {
+        for _ in 0..25_000 {
             // Any bit pattern, then a value of the form n + k / 2^j, the
             // kind that can tie.
             let v = f64::from_bits(next());

@@ -173,6 +173,20 @@ impl StrategyState {
         starting_position_value: f64,
         timestamp: Timestamp,
     ) -> Option<StrategyMetrics> {
+        let candidate_starting_value = if self.launch_fair_value_initialized {
+            self.starting_position_value
+        } else {
+            starting_position_value
+        };
+        let pnl = self.quote_pnl + position_value - candidate_starting_value;
+        if !representative_fair_value.is_finite()
+            || !position_value.is_finite()
+            || !starting_position_value.is_finite()
+            || !pnl.is_finite()
+        {
+            self.mark_invalid_pnl_marks();
+            return None;
+        }
         if self.pnl_mark_signal_resume_delay_elapsed(timestamp) {
             self.resume_after_valid_fair_value();
         }
@@ -182,7 +196,6 @@ impl StrategyState {
             self.launch_fair_value_initialized = true;
             self.high_water_mark = 0.0;
         }
-        let pnl = self.pnl_from_position_value(position_value);
         if pnl > self.high_water_mark {
             self.high_water_mark = pnl;
         }

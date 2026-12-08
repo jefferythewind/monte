@@ -293,3 +293,279 @@ fn a_resting_order_drops_the_stale_orders_it_crosses_from_the_snapshot() {
         .collect();
     assert_eq!(resting, [(Side::Buy, 19_000_000), (Side::Sell, 21_000_000)]);
 }
+
+fn ctx_tx(block_number: u64, transaction_index: u64, log_index: u64) -> CrystalBlockContext {
+    CrystalBlockContext {
+        timestamp_ns: 1_000,
+        block_number,
+        transaction_index: Some(transaction_index),
+        log_index,
+        transaction_hash: Some(format!("0x{block_number:x}{transaction_index:x}")),
+    }
+}
+
+/// Crystal buffers `OrdersUpdated` until the end of a call, so a `Fill` for a
+/// newly placed order can arrive before its `Place` entry in the same
+/// transaction. The partial fill seeds the post-fill remainder and suppresses
+/// the deferred `Place` so the original size does not overwrite it.
+#[test]
+fn partial_fill_before_deferred_place_keeps_net_remainder() {
+    let mut state = CrystalBookState::new(market());
+    // Ask id=1 @ 0.022: Fill 2 MON leaving 3 MON, then deferred Place for 5 MON.
+    let fill = state
+        .apply_log(
+            &fill_log(
+                0,
+                22_000_000,
+                1,
+                3_000_000_000_000_000_000,
+                44_002,
+                2_000_000_000_000_000_000,
+            ),
+            &ctx_tx(110, 0, 0),
+        )
+        .unwrap();
+    let place = state
+        .apply_log(
+            &orders_updated_log(&[(3, 22_000_000, 1, 5_000_000_000_000_000_000)]),
+            &ctx_tx(110, 0, 2),
+        )
+        .unwrap();
+
+    assert_eq!(fill.len(), 1);
+    let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Crystal(f)) = &fill[0].payload else {
+        panic!("expected crystal trade order");
+    };
+    approx(f.filled_size, 2.0);
+    approx(f.remaining_size, 3.0);
+    approx(f.order_book_update.book_update.qty_before, 0.0);
+    approx(f.order_book_update.book_update.qty_after, 3.0);
+    approx(f.order_book_update.order_qty_after, 3.0);
+    assert!(place.is_empty(), "deferred Place should be suppressed");
+
+    let orders = state.orders();
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].side, Side::Sell);
+    assert_eq!(orders[0].price_raw, 22_000_000);
+    assert_eq!(orders[0].order_id, 1);
+    assert_eq!(orders[0].size_raw, 3_000_000_000_000_000_000);
+
+    let mut feed = Feed::new("CRYSTAL.MONUSDC");
+    for update in fill.into_iter().chain(place) {
+        if let Some(obu) = update.as_order_book_update() {
+            feed.apply_order_book_update(obu);
+        }
+    }
+    approx(feed.sell_book().quantity_at(0.022), 3.0);
+}
+
+/// A full fill (`remaining_raw == 0`) before a deferred `Place` in the same
+/// transaction must not resurrect ghost liquidity when the buffered `Place`
+/// arrives.
+#[test]
+fn full_fill_before_deferred_place_leaves_no_ghost_liquidity() {
+    let mut state = CrystalBookState::new(market());
+    let fill = state
+        .apply_log(
+            &fill_log(0, 22_000_000, 1, 0, 110_005, 5_000_000_000_000_000_000),
+            &ctx_tx(110, 0, 0),
+        )
+        .unwrap();
+    let place = state
+        .apply_log(
+            &orders_updated_log(&[(3, 22_000_000, 1, 5_000_000_000_000_000_000)]),
+            &ctx_tx(110, 0, 1),
+        )
+        .unwrap();
+
+    assert_eq!(fill.len(), 1);
+    assert!(matches!(
+        fill[0].payload,
+        MarketDataUpdatePayload::PublicTrade(_)
+    ));
+    approx(fill[0].as_trade_update().unwrap().size, 5.0);
+    assert!(place.is_empty(), "deferred Place should be suppressed");
+    assert!(state.orders().is_empty());
+}
+
+/// Partial fill followed by a full fill before the deferred `Place` in the same
+/// transaction must also leave the book empty.
+#[test]
+fn partial_then_full_fill_before_deferred_place_leaves_no_ghost_liquidity() {
+    let mut state = CrystalBookState::new(market());
+    let fill1 = state
+        .apply_log(
+            &fill_log(
+                0,
+                22_000_000,
+                1,
+                3_000_000_000_000_000_000,
+                44_002,
+                2_000_000_000_000_000_000,
+            ),
+            &ctx_tx(110, 0, 0),
+        )
+        .unwrap();
+    let fill2 = state
+        .apply_log(
+            &fill_log(0, 22_000_000, 1, 0, 66_003, 3_000_000_000_000_000_000),
+            &ctx_tx(110, 0, 1),
+        )
+        .unwrap();
+    let place = state
+        .apply_log(
+            &orders_updated_log(&[(3, 22_000_000, 1, 5_000_000_000_000_000_000)]),
+            &ctx_tx(110, 0, 2),
+        )
+        .unwrap();
+
+    assert_eq!(fill1.len(), 1);
+    assert_eq!(fill2.len(), 1);
+    assert!(place.is_empty());
+    assert!(state.orders().is_empty());
+
+    let mut feed = Feed::new("CRYSTAL.MONUSDC");
+    for update in fill1.into_iter().chain(fill2).chain(place) {
+        if let Some(obu) = update.as_order_book_update() {
+            feed.apply_order_book_update(obu);
+        }
+    }
+    approx(feed.sell_book().quantity_at(0.022), 0.0);
+}
+
+/// If a newly placed order is partially filled and then decreased or canceled
+/// in the same transaction, the buffered `OrdersUpdated` carries `[Place,
+/// Decrease/Cancel]`. Skipping only the deferred `Place` lets the subsequent
+/// `Decrease` or `Cancel` apply cleanly to the seeded remainder.
+#[test]
+fn partial_fill_before_deferred_place_and_decrease_or_cancel_nets_cleanly() {
+    let mut state = CrystalBookState::new(market());
+    let fill = state
+        .apply_log(
+            &fill_log(
+                0,
+                22_000_000,
+                1,
+                3_000_000_000_000_000_000,
+                44_002,
+                2_000_000_000_000_000_000,
+            ),
+            &ctx_tx(110, 0, 0),
+        )
+        .unwrap();
+    let batch = state
+        .apply_log(
+            &orders_updated_log(&[
+                (3, 22_000_000, 1, 5_000_000_000_000_000_000),
+                (5, 22_000_000, 1, 1_000_000_000_000_000_000),
+            ]),
+            &ctx_tx(110, 0, 1),
+        )
+        .unwrap();
+    assert_eq!(batch.len(), 1);
+    assert!(matches!(
+        batch[0].header.source_event_type,
+        SourceEventType::Crystal(CrystalSourceEventType::OrderDecreased)
+    ));
+    approx(
+        batch[0].as_order_book_update().unwrap().order_qty_after,
+        2.0,
+    );
+    assert_eq!(state.orders()[0].size_raw, 2_000_000_000_000_000_000);
+
+    // Now test Fill -> [Place, Cancel] for another order.
+    let fill2 = state
+        .apply_log(
+            &fill_log(
+                0,
+                23_000_000,
+                2,
+                3_000_000_000_000_000_000,
+                46_002,
+                2_000_000_000_000_000_000,
+            ),
+            &ctx_tx(111, 0, 0),
+        )
+        .unwrap();
+    let batch2 = state
+        .apply_log(
+            &orders_updated_log(&[
+                (3, 23_000_000, 2, 5_000_000_000_000_000_000),
+                (1, 23_000_000, 2, 3_000_000_000_000_000_000),
+            ]),
+            &ctx_tx(111, 0, 1),
+        )
+        .unwrap();
+    assert_eq!(batch2.len(), 1);
+    assert!(matches!(
+        batch2[0].header.source_event_type,
+        SourceEventType::Crystal(CrystalSourceEventType::OrderCanceled)
+    ));
+
+    let mut feed = Feed::new("CRYSTAL.MONUSDC");
+    for update in fill.into_iter().chain(batch).chain(fill2).chain(batch2) {
+        if let Some(obu) = update.as_order_book_update() {
+            feed.apply_order_book_update(obu);
+        }
+    }
+    approx(feed.sell_book().quantity_at(0.022), 2.0);
+    approx(feed.sell_book().quantity_at(0.023), 0.0);
+}
+
+/// Deferred-Place suppression is scoped to the current transaction, so reusing
+/// the same `(price, cloid)` order key in a later transaction is not dropped.
+#[test]
+fn untracked_fill_does_not_suppress_place_in_later_transaction() {
+    let mut state = CrystalBookState::new(market());
+    state
+        .apply_log(
+            &fill_log(0, 22_000_000, 1, 0, 110_005, 5_000_000_000_000_000_000),
+            &ctx_tx(110, 0, 0),
+        )
+        .unwrap();
+    let later_place = state
+        .apply_log(
+            &orders_updated_log(&[(3, 22_000_000, 1, 7_000_000_000_000_000_000)]),
+            &ctx_tx(110, 1, 0),
+        )
+        .unwrap();
+
+    assert_eq!(later_place.len(), 1);
+    assert_eq!(state.orders().len(), 1);
+    assert_eq!(state.orders()[0].size_raw, 7_000_000_000_000_000_000);
+}
+
+/// Replaying offset 110 of `tests/fixtures/crystal_event_book.json` through the
+/// per-order normalizer nets to the same 3 MON ask as `EventBook`.
+#[test]
+fn fixture_offset_110_fill_before_place_nets_to_event_book() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/crystal_event_book.json"
+    ))
+    .unwrap();
+    let market: CrystalMarket =
+        serde_json::from_value(fixture["config"]["markets"][0].clone()).unwrap();
+    let block = fixture["blocks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["offset"] == 110)
+        .unwrap();
+
+    let mut state = CrystalBookState::new(market);
+    let mut feed = Feed::new("CRYSTAL.MONUSDC");
+    for (idx, log) in block["logs"].as_array().unwrap().iter().enumerate() {
+        for update in state.apply_log(log, &ctx_tx(110, 0, idx as u64)).unwrap() {
+            if let Some(obu) = update.as_order_book_update() {
+                feed.apply_order_book_update(obu);
+            }
+        }
+    }
+
+    let orders = state.orders();
+    assert_eq!(orders.len(), 1);
+    assert_eq!(orders[0].side, Side::Sell);
+    assert_eq!(orders[0].price_raw, 22_000_000);
+    assert_eq!(orders[0].size_raw, 3_000_000_000_000_000_000);
+    approx(feed.sell_book().quantity_at(0.022), 3.0);
+}

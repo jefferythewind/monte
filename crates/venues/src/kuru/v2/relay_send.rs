@@ -39,7 +39,10 @@ const MAX_RETRIES: usize = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(2);
 /// How often an idle sender checks its token and socket, so a renewal or a
 /// reconnect does not land on the next order's path.
+#[cfg(not(test))]
 const IDLE_CHECK: Duration = Duration::from_secs(5);
+#[cfg(test)]
+const IDLE_CHECK: Duration = Duration::from_millis(500);
 /// Per chain read when settling a lost reply. Its key sends nothing until the
 /// reads finish, so a hung node must fail fast rather than at reqwest's 30 s.
 const LOST_INTENT_READ_TIMEOUT: Duration = Duration::from_secs(5);
@@ -292,7 +295,10 @@ struct Unverified {
 /// How many times the check of a failed intent reads the chain before it
 /// gives up, and how long it waits between tries.
 const VERIFY_TRIES: usize = 3;
+#[cfg(not(test))]
 const VERIFY_RETRY_WAIT: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const VERIFY_RETRY_WAIT: Duration = Duration::from_millis(50);
 
 /// Check each intent answered as failed once it has expired. Until then
 /// Relay could still land the signed intent, so the answer is not final, but
@@ -753,13 +759,14 @@ fn run_worker(
 
 impl KuruRpcTransactionClient {
     /// Submit one startup or shutdown intent through Relay and wait for its
-    /// receipt. An intent Relay's wrapper caught is an error, with its reason.
+    /// receipt, returning the block it landed in. An intent Relay's wrapper
+    /// caught is an error, with its reason.
     pub(super) fn relay_startup_call(
         &mut self,
         intent: &WalletIntent,
         client_order_id: [u8; 32],
         label: &str,
-    ) -> Result<(), KuruClientError> {
+    ) -> Result<Option<u64>, KuruClientError> {
         let relay = self
             .kuru2_relays
             .first_mut()
@@ -791,7 +798,7 @@ impl KuruRpcTransactionClient {
                         "{label} {tx_hash} does not show intent nonce {} run",
                         sent.header.nonce
                     ))),
-                    None => Ok(()),
+                    None => Ok(receipt.block_number),
                 };
             }
             if Instant::now() >= deadline {

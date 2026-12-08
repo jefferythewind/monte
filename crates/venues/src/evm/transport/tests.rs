@@ -74,6 +74,9 @@ fn pending(after_block: u64, state: SendState) -> Pending {
     Pending {
         submitted: Instant::now(),
         after_block,
+        nonce: 0,
+        max_fee_per_gas: 10,
+        max_priority_fee_per_gas: 1,
         gas_limit: 300_000,
         state,
     }
@@ -572,11 +575,13 @@ fn poll_until_finished(
     loop {
         let polled = client.poll();
         if client.reader.as_ref().unwrap().polls_finished() > finished {
+            assert!(!client.poll_waiting());
             return (polled, waits);
         }
         // A waiting run changes nothing and comes back soon.
         assert!(polled.unwrap().is_empty());
         assert!(client.behind());
+        assert!(client.poll_waiting());
         waits += 1;
         wait(done);
     }
@@ -663,6 +668,7 @@ fn a_failed_read_fails_only_its_poll() {
     client.read_off_thread().unwrap();
     let (polled, waits) = poll_until_finished(&mut client, &done);
     assert!(polled.is_err());
+    assert!(!client.behind());
     assert_eq!(waits, 1);
     assert_eq!(client.next_block, 10);
     let (polled, waits) = poll_until_finished(&mut client, &done);
@@ -670,4 +676,187 @@ fn a_failed_read_fails_only_its_poll() {
     assert_eq!(waits, 3);
     assert_eq!(client.next_block, 10);
     server.join().unwrap();
+}
+
+/// The hex-encoded signed transaction `client` produces for `(nonce, data, gas_limit)`.
+fn signed_hex(nonce: u64, data: Vec<u8>, gas_limit: u64) -> String {
+    let client = client("http://127.0.0.1:1".into());
+    let (max_fee_per_gas, max_priority_fee_per_gas) = client.fees.current();
+    let transaction = Eip1559Transaction {
+        chain_id: MONAD_CHAIN_ID,
+        nonce,
+        max_priority_fee_per_gas,
+        max_fee_per_gas,
+        gas_limit,
+        to: parse_contract_address(CONTRACT).unwrap(),
+        value: 0,
+        data,
+    };
+    let raw = client
+        .signer
+        .as_ref()
+        .unwrap()
+        .sign_eip1559(&transaction)
+        .unwrap();
+    format!("0x{}", hex::encode(raw))
+}
+
+/// A fatal sweep still sends cancels after a latched fault, with an off-thread
+/// reader and timed-out pending transaction present; it re-seeds the nonce from
+/// the chain, keeps the fault latched for normal sends, charges gas, and does
+/// not regress its nonce on a later sweep round against a lagging node.
+#[test]
+fn sweep_sends_bypass_latched_fault_and_reseed_nonce() {
+    let (url, server) = mock_rpc(vec![
+        // 1. Trigger a refused send to latch `self.fault`.
+        (
+            "eth_sendRawTransactionSync",
+            json!({"error":{"code":-32000,"message":"temporary refusal"}}),
+        ),
+        // 2. Round 1 of fatal sweep: chain nonce is 5, two cancels go out at 5 and 6.
+        ("eth_getTransactionCount", json!({"result":"0x5"})),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"result": executed(&format!("0x{:064x}", 1), 12, "0x1")}),
+        ),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"result": executed(&format!("0x{:064x}", 2), 12, "0x1")}),
+        ),
+        // 3. Round 2 of fatal sweep: a lagging node still reports 5, but the
+        //    sweep continues at 7 rather than reusing an already-mined nonce.
+        ("eth_getTransactionCount", json!({"result":"0x5"})),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"result": executed(&format!("0x{:064x}", 3), 13, "0x1")}),
+        ),
+    ]);
+    let mut client = client(url);
+    let done = on_send_done(&mut client);
+    client.read_off_thread().unwrap();
+
+    // Latch a fault via a refused send.
+    let _ = client.send(vec![0xff], 250_000).unwrap();
+    wait(&done);
+    let _ = client.send_timings();
+    assert!(client.fault().is_some());
+    // Normal sends remain blocked by the latched fault.
+    assert!(client.send(vec![0xfe], 250_000).is_err());
+
+    // Also add a timed-out pending entry to prove sweep does not call `poll()`.
+    client.pending.insert(
+        format!("0x{:064x}", 99),
+        Pending {
+            submitted: Instant::now() - Duration::from_secs(120),
+            after_block: 9,
+            nonce: 0,
+            max_fee_per_gas: 10,
+            max_priority_fee_per_gas: 1,
+            gas_limit: 250_000,
+            state: SendState::Unconfirmed,
+        },
+    );
+
+    client
+        .send_sweep_and_await_receipts(vec![(vec![1], 250_000), (vec![2], 250_000)])
+        .unwrap();
+    // Fault stays latched and normal sends are still refused.
+    assert!(client.fault().is_some());
+    assert!(client.send(vec![0xfe], 250_000).is_err());
+    // Both sweep cancels charged gas (250_000 * 0x64 each = 50_000_000 wei).
+    assert_eq!(client.gas_spent().wei(), 50_000_000);
+
+    // Round 2 against a lagging node continues at nonce 7.
+    client
+        .send_sweep_and_await_receipts(vec![(vec![3], 250_000)])
+        .unwrap();
+    assert_eq!(client.gas_spent().wei(), 75_000_000);
+
+    let params = server.join().unwrap();
+    assert_eq!(params[1][1], "pending");
+    assert_eq!(params[2][0], signed_hex(5, vec![1], 250_000));
+    assert_eq!(params[3][0], signed_hex(6, vec![2], 250_000));
+    assert_eq!(params[4][1], "pending");
+    assert_eq!(params[5][0], signed_hex(7, vec![3], 250_000));
+}
+
+/// After an outside-sender fault is latched by polling, the fatal sweep still
+/// re-seeds its nonce from the chain and submits cancels.
+#[test]
+fn sweep_sends_after_outside_sender_fault_reseed_from_chain() {
+    let (url, server) = mock_rpc(vec![
+        // Outside-sender check sees confirmed nonce 9 > issued_end 0.
+        ("eth_getTransactionCount", json!({"result":"0x9"})),
+        // Fatal sweep fetches pending nonce 9 and submits cancel at nonce 9.
+        ("eth_getTransactionCount", json!({"result":"0x9"})),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"result": executed(&format!("0x{:064x}", 1), 12, "0x1")}),
+        ),
+    ]);
+    let mut client = client(url);
+    client.last_outside_sender_check = None;
+    let error = client.poll().unwrap_err();
+    assert!(error.to_string().contains(OUTSIDE_SENDER), "{error}");
+    assert!(client.fault().is_some());
+
+    client
+        .send_sweep_and_await_receipts(vec![(vec![1], 250_000)])
+        .unwrap();
+
+    let params = server.join().unwrap();
+    assert_eq!(params[1][1], "pending");
+    assert_eq!(params[2][0], signed_hex(9, vec![1], 250_000));
+}
+
+/// A watch-only transport has no signing key and still refuses sweep sends.
+#[test]
+fn sweep_sends_refuse_watch_only_transport() {
+    let config = RpcTransportConfig {
+        rpc_url: "http://127.0.0.1:1".into(),
+        private_key_hex: String::new(),
+        fees: FeeCaps::fixed(10, 1),
+        pending_timeout: Duration::from_secs(60),
+    };
+    let mut client = RpcTransport::unchecked(
+        "Test",
+        MONAD_CHAIN_ID,
+        config,
+        None,
+        CONTRACT.into(),
+        LogTopics(vec![]),
+    )
+    .unwrap();
+    let error = client
+        .send_sweep_and_await_receipts(vec![(vec![1], 250_000)])
+        .unwrap_err();
+    assert!(error.to_string().contains("watches"), "{error}");
+}
+
+/// When the main sender hits `MAX_IN_FLIGHT_SENDS`, `send` latches a fault and
+/// refuses further sends, but the fatal sweep uses a fresh sender and still
+/// submits cancels.
+#[test]
+fn sweep_sends_work_when_main_sender_is_at_in_flight_ceiling() {
+    let (url, server) = mock_rpc(vec![
+        ("eth_getTransactionCount", json!({"result":"0x2"})),
+        (
+            "eth_sendRawTransactionSync",
+            json!({"result": executed(&format!("0x{:064x}", 1), 12, "0x1")}),
+        ),
+    ]);
+    let mut client = client(url);
+    client.sender.saturate_in_flight();
+
+    let error = client.send(vec![0xff], 250_000).unwrap_err();
+    assert!(error.to_string().contains("send not started"), "{error}");
+    assert!(client.fault().is_some());
+
+    client
+        .send_sweep_and_await_receipts(vec![(vec![1], 250_000)])
+        .unwrap();
+
+    let params = server.join().unwrap();
+    assert_eq!(params[0][1], "pending");
+    assert_eq!(params[1][0], signed_hex(2, vec![1], 250_000));
 }

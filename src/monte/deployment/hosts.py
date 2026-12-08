@@ -70,6 +70,9 @@ class HostDeployConfig:
     # research host that runs it fetches each day from object storage.
     market_stats_job: bool | None = None
     package_names: tuple[str, ...] = DEFAULT_PACKAGES
+    # Optional path on the build host to an extension repo's Cargo.toml
+    # (passed to build-release.sh --extension-manifest).
+    extension_manifest: str | None = None
     # The host's alias: the name of its folder in the control repo
     # (`deploy/hosts/<name>/`), such as `fal0`. Unset for a config not read
     # from a file.
@@ -147,6 +150,7 @@ class HostDeployConfig:
                 str(package)
                 for package in data.get("package_names", list(DEFAULT_PACKAGES))
             ),
+            extension_manifest=_optional_str(data.get("extension_manifest")),
         )
 
     @property
@@ -359,12 +363,18 @@ def build_host_deploy_plan(
         )
 
     if host_config.build_release:
+        build_args: tuple[str, ...] = ()
+        if host_config.extension_manifest:
+            build_args = ("--extension-manifest", host_config.extension_manifest)
         actions.append(
             _ssh_action(
                 host_config,
                 "build release binaries",
                 _build_release_command(
-                    services_config, repo_path, host_config.rust_toolchain
+                    services_config,
+                    repo_path,
+                    host_config.rust_toolchain,
+                    build_args,
                 ),
             )
         )

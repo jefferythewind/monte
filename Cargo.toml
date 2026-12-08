@@ -72,6 +72,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha3 = "0.10"
 sha2 = "0.10"
+subtle = "2.6"
 ed25519-dalek = "=2.2.0"
 tikv-jemallocator = "0.6"
 tokio = { version = "1", features = ["net"] }
@@ -81,12 +82,31 @@ zstd = "0.13"
 
 # Keep debug builds small and test runs fast: a full `cargo test --workspace`
 # build was ~12 GB, mostly debuginfo, and unoptimized dependencies (Avro, zstd,
-# serde, crypto) slowed down dev-mode tests. Workspace crates stay at
-# opt-level = 0 with overflow checks and debug_assert! intact; backtraces keep
-# file:line while debuggers lose locals.
+# serde, crypto) slowed down dev-mode tests. Large crates (venues, market_data,
+# runtime) stay at opt-level = 0 for fast incremental compiles, while the small
+# hot-loop replay/simulation crates optimize at opt-level = 1 with overflow
+# checks and debug_assert! still enabled; backtraces keep file:line while
+# debuggers lose locals.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
 opt-level = 2
+
+[profile.dev.package.monte-core]
+opt-level = 1
+[profile.dev.package.monte-feed]
+opt-level = 1
+[profile.dev.package.monte-engine]
+opt-level = 1
+[profile.dev.package.monte-signals]
+opt-level = 1
+[profile.dev.package.monte-actors]
+opt-level = 1
+[profile.dev.package.monte-simulator]
+opt-level = 1
+[profile.dev.package.monte-strategy]
+opt-level = 1
+[profile.dev.package.monte-signal-sampling]
+opt-level = 1

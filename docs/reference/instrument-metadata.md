@@ -23,22 +23,24 @@ current values, and how to check and change them.
   in neither is an error, so a new venue has to choose:
   - `BASE_UNIT_VENUES`: quantities are always base units, so the multiplier
     is 1 without an entry. Hyperliquid, Binance spot and USD-M perpetuals,
-    Bybit spot and linear perpetuals, Coinbase, Kraken, Lighter, Upbit,
-    HelloTrade, Databento, Kuru, KURU2, Crystal, Perpl, UNIV3, and UNIV4; each
-    resolver refuses the markets that would size otherwise.
+    Bybit spot and linear perpetuals, CDC spot and perpetuals, Coinbase,
+    Kraken, Lighter, Upbit, HelloTrade, Databento, Kuru, KURU2, Crystal,
+    Perpl, UNIV3, and UNIV4; each resolver refuses the markets that would size
+    otherwise.
   - `CONTRACT_SIZED_VENUES`: instruments that can size in contracts, each of
-    which needs an entry. Gate USDT perpetuals and OKX swaps (both naming
-    rules end a perpetual's symbol, and only a perpetual's, with `P`; spot
-    sizes in the base).
+    which needs an entry. Gate USDT perpetuals, KuCoin linear perpetuals, and
+    OKX swaps (all three naming rules end a perpetual's symbol, and only a
+    perpetual's, with `P`; spot sizes in the base).
 - A contract-sized instrument without an entry fails in replay and in live
   consumption alike: a strategy reading it off the live stream drops every
   envelope as unparseable, and the feed never becomes valid. Replay reads
   only this catalog, never a segment's `market_definition`, so the two
   always scale alike.
 - Recorders refuse to start rather than publish what consumers cannot scale:
-  the Gate recorder on a perpetual whose `quanto_multiplier` and the OKX
-  recorder on a swap whose `ctVal` has no entry or differs from it. The error
-  says which entry to add or fix.
+  the Gate recorder on a perpetual whose `quanto_multiplier`, the KuCoin
+  recorder on a perpetual whose `unitSize`, and the OKX recorder on a swap
+  whose `ctVal` has no entry or differs from it. The error says which entry to
+  add or fix.
 - Nonpositive multipliers fail explicitly.
 - One value applies to all history. A contract change would need an
   effective-dated schema and a book-state conversion at the boundary; neither
@@ -53,15 +55,19 @@ current values, and how to check and change them.
 
 ## Catalog values
 
-The catalog lists every contract-sized perpetual the two venues list, not
+The catalog lists every contract-sized perpetual the three venues list, not
 only the ones recorded today, so a recorder can start on any of them without
-a code change. Both lists were taken from the venues' APIs on 2026-12-07:
+a code change. All three lists were taken from the venues' APIs on 2026-12-07:
 
 - **Gate:** every USDT-settled linear (`type == "direct"`) perpetual on
   [Gate's public futures contracts API](https://api.gateio.ws/api/v4/futures/usdt/contracts),
   at its `quanto_multiplier`: 1,033 contracts. The 5 contracts whose names
   are not uppercase ASCII letters and digits (such as `牛逼_USDT`) are left
   out, because the naming rule refuses them.
+- **KuCoin:** every linear (`contractType == "0"`, `isInverse == false`,
+  `settlementCurrency == quoteCurrency`) perpetual on
+  [KuCoin's UTA futures instrument API](https://api.kucoin.com/api/ua/v1/market/instrument?tradeType=FUTURES),
+  at its `unitSize`: 729 contracts (USDT- and USDC-settled).
 - **OKX:** every live linear swap with a `ctMult` of 1 on
   [OKX's public instruments API](https://www.okx.com/api/v5/public/instruments?instType=SWAP),
   at its `ctVal`: 544 swaps, all USDT-settled.
@@ -84,6 +90,8 @@ PYTHONPATH=src python3 scripts/market_data/check_instrument_metadata.py --exchan
 - Omit `--exchanges` to check every entry.
 - Gate: the USDT-settled linear (`type == "direct"`) perpetual the naming
   rule names and its `quanto_multiplier`.
+- KuCoin: the linear (`contractType == "0"`, `isInverse == false`) perpetual
+  the naming rule names and its `unitSize`.
 - OKX: the swap the naming rule names, its `ctVal`, linear `ctType`, and
   `ctMult` of 1.
 - `OK`: the API agrees with the catalog.

@@ -68,6 +68,82 @@ fn level((price, size): (&u64, &f64)) -> Level {
     }
 }
 
+/// Outcome of applying an OBU incremental update `(first_seq, last_seq)`
+/// against `last_update_id`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SequenceCheck {
+    /// Update connects contiguously to the previous sequence
+    /// (`first_seq <= last_seq_prev + 1 <= last_seq_new`).
+    Apply,
+    /// Stale or duplicate update (`last_seq_new <= last_seq_prev`); ignore
+    /// without resyncing.
+    Stale,
+    /// Sequence gap (`first_seq > last_seq_prev + 1`); caller must mark
+    /// unsynced and resubscribe.
+    Gap { expected_next: i64, got_first: i64 },
+}
+
+/// A [`LocalBook`] paired with the latest applied venue sequence ID, shared by
+/// OBU recorders (Gate `U`/`u` and KuCoin `O`/`C`) that verify sequence
+/// continuity and archive minute book images.
+#[derive(Default)]
+pub(crate) struct SequencedLocalBook {
+    inner: LocalBook,
+    last_update_id: Option<i64>,
+}
+
+impl SequencedLocalBook {
+    pub(crate) fn is_synced(&self) -> bool {
+        self.last_update_id.is_some()
+    }
+
+    pub(crate) fn last_update_id(&self) -> Option<i64> {
+        self.last_update_id
+    }
+
+    /// Clear state after a sequence gap so subsequent incrementals are ignored
+    /// until a fresh venue snapshot arrives.
+    pub(crate) fn invalidate(&mut self) {
+        self.inner.clear();
+        self.last_update_id = None;
+    }
+
+    /// Replace the book with a full venue snapshot.
+    pub(crate) fn reset(&mut self, bids: &[Level], asks: &[Level], update_id: i64) {
+        self.inner.reset(bids, asks);
+        self.last_update_id = Some(update_id);
+    }
+
+    /// Check whether an incremental update `(first_seq, last_seq)` connects to
+    /// the current book state.
+    pub(crate) fn check_sequence(&self, first_seq: i64, last_seq: i64) -> Option<SequenceCheck> {
+        let prev = self.last_update_id?;
+        if last_seq <= prev {
+            return Some(SequenceCheck::Stale);
+        }
+        let expected_next = prev.saturating_add(1);
+        if first_seq > expected_next {
+            return Some(SequenceCheck::Gap {
+                expected_next,
+                got_first: first_seq,
+            });
+        }
+        Some(SequenceCheck::Apply)
+    }
+
+    /// Apply incremental level changes and advance `last_update_id`.
+    pub(crate) fn apply(&mut self, changes: &[LevelChange], update_id: i64) {
+        self.inner.apply(changes);
+        self.last_update_id = Some(update_id);
+    }
+
+    /// Snapshot the book in canonical order: bids best-first (descending),
+    /// asks best-first (ascending).
+    pub(crate) fn image(&self) -> (Vec<Level>, Vec<Level>) {
+        self.inner.image()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +186,58 @@ mod tests {
         assert_eq!(bids, vec![level(100.5, 4.0), level(100.0, 2.0)]);
         assert_eq!(asks, vec![level(101.0, 1.5), level(102.0, 1.0)]);
         book.clear();
+        assert_eq!(book.image(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn sequenced_book_reset_apply_and_sequence_checks() {
+        let mut book = SequencedLocalBook::default();
+        assert!(!book.is_synced());
+        assert_eq!(book.check_sequence(10, 12), None);
+
+        book.reset(
+            &[level(100.0, 2.0), level(99.5, 5.0)],
+            &[level(100.5, 3.0), level(101.0, 4.0)],
+            100,
+        );
+        assert!(book.is_synced());
+        assert_eq!(book.check_sequence(99, 100), Some(SequenceCheck::Stale));
+        assert_eq!(book.check_sequence(101, 105), Some(SequenceCheck::Apply));
+        assert_eq!(
+            book.check_sequence(102, 105),
+            Some(SequenceCheck::Gap {
+                expected_next: 101,
+                got_first: 102
+            })
+        );
+
+        book.apply(
+            &[
+                LevelChange {
+                    side: Side::Buy,
+                    price: 100.0,
+                    size: 0.0,
+                },
+                LevelChange {
+                    side: Side::Buy,
+                    price: 99.8,
+                    size: 1.5,
+                },
+                LevelChange {
+                    side: Side::Sell,
+                    price: 100.5,
+                    size: 2.5,
+                },
+            ],
+            105,
+        );
+        assert_eq!(book.last_update_id(), Some(105));
+        let (bids, asks) = book.image();
+        assert_eq!(bids, vec![level(99.8, 1.5), level(99.5, 5.0)]);
+        assert_eq!(asks, vec![level(100.5, 2.5), level(101.0, 4.0)]);
+
+        book.invalidate();
+        assert!(!book.is_synced());
         assert_eq!(book.image(), (vec![], vec![]));
     }
 }

@@ -1,5 +1,7 @@
 pub mod binance;
+pub mod bitget;
 pub mod bybit;
+pub mod cdc;
 pub mod clmm;
 pub mod coinbase;
 pub mod crystal;
@@ -10,6 +12,7 @@ pub mod gate;
 pub mod hellotrade;
 pub mod hyperliquid;
 pub mod kraken;
+pub mod kucoin;
 pub mod kuru;
 pub mod kuru2;
 pub mod lighter;

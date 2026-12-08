@@ -1,4 +1,8 @@
-# monte
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/monte-logo-white.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/monte-logo-black.svg">
+  <img alt="monte" src="docs/assets/monte-logo-black.svg" width="220">
+</picture>
 
 An open-source Rust and Python framework for recording market data, researching microstructure signals, running queue-accurate simulations, and operating live algorithmic market-making strategies across centralized exchanges and on-chain order books.
 
@@ -55,21 +59,27 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | Venue | Market Data | Order Entry | Chain | Type | Granularity |
 | :--- | :---: | :---: | :--- | :--- | :--- |
 | **Kuru (KURU2)** | [✓](docs/venues/market-data/kuru2.md) | [✓](docs/venues/order-entry/kuru2.md) | Monad | Spot | Order by order |
-| **Perpl** | [✓](docs/venues/market-data/perpl.md) | [✓](docs/venues/order-entry/perpl.md) | Monad | Perpetual | Order by order |
 | **HelloTrade** | [✓](docs/venues/market-data/hellotrade.md) | [✓](docs/venues/order-entry/hellotrade.md) | Monad | Perpetual | Levels |
 | **Crystal** | [✓](docs/venues/market-data/crystal.md) | [✓](docs/venues/order-entry/crystal.md) | Monad | Spot | Order by order |
-| **Hyperliquid** | [✓](docs/venues/market-data/hyperliquid.md) | [✓](docs/venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
-| **Lighter** | [✓](docs/venues/market-data/lighter.md) | [✓](docs/venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | **Uniswap v3 (UNIV3)** | [✓](docs/venues/market-data/univ3.md) | | Monad | Spot (AMM) | Levels (from pool) |
 | **Uniswap v4 (UNIV4)** | [✓](docs/venues/market-data/univ4.md) | | Monad | Spot (AMM) | Levels (from pool) |
+| **Hyperliquid** | [✓](docs/venues/market-data/hyperliquid.md) | [✓](docs/venues/order-entry/hyperliquid.md) | Hyperliquid | Perpetual | Levels |
+| **Lighter** | [✓](docs/venues/market-data/lighter.md) | [✓](docs/venues/order-entry/lighter.md) | Lighter | Perpetual | Levels |
 | **Binance** | [✓](docs/venues/market-data/binance.md) | [✓](docs/venues/order-entry/binance.md) | Off-chain | Spot, perpetual | Levels |
+| **Bitget** | [✓](docs/venues/market-data/bitget.md) | | Off-chain | Spot, perpetual | Levels |
 | **Bybit** | [✓](docs/venues/market-data/bybit.md) | [✓](docs/venues/order-entry/bybit.md) | Off-chain | Spot, perpetual | Levels |
+| **Crypto.com (CDC)** | [✓](docs/venues/market-data/cdc.md) | | Off-chain | Spot, perpetual | Levels |
 | **Coinbase** | [✓](docs/venues/market-data/coinbase.md) | [✓](docs/venues/order-entry/coinbase.md) | Off-chain | Spot | Levels |
 | **Gate** | [✓](docs/venues/market-data/gate.md) | | Off-chain | Spot, perpetual | Levels |
 | **Kraken** | [✓](docs/venues/market-data/kraken.md) | [✓](docs/venues/order-entry/kraken.md) | Off-chain | Spot | Levels |
 | **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
 | **Upbit** | [✓](docs/venues/market-data/upbit.md) | | Off-chain | Spot | Levels |
 | **NASDAQ** | [✓](docs/venues/market-data/nasdaq.md) (Databento) | | Off-chain | US equities | Top of book, levels, order by order |
+| **NYSE** | [✓](docs/venues/market-data/nyse.md) (Databento) | | Off-chain | US equities | Levels, order by order |
+| **NYSE Arca** | [✓](docs/venues/market-data/arca.md) (Databento) | | Off-chain | US equities | Levels, order by order |
+| **Cboe BZX (BATS)** | [✓](docs/venues/market-data/bats.md) (Databento) | | Off-chain | US equities | Levels, order by order |
+| **Cboe EDGX** | [✓](docs/venues/market-data/edgx.md) (Databento) | | Off-chain | US equities | Levels, order by order |
+| **IEX** | [✓](docs/venues/market-data/iex.md) (Databento) | | Off-chain | US equities | Top of book |
 | **Databento blended markets** (`EQUS.MINI`) | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
 
 ---

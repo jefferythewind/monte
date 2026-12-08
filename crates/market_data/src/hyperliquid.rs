@@ -2,7 +2,7 @@ use crate::background_avro_writer::BackgroundAvroWriter;
 use crate::config_refresh::{recv_refresh, spawn_config_watcher};
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, LiveMarketDataUpdate,
-    live_updates_from_market_data_updates, new_publisher_session_id,
+    new_publisher_session_id,
 };
 use crate::recorded_instruments::{RECORDED_INSTRUMENTS_ENV, load_recorded};
 use crate::recorder_common::{
@@ -11,10 +11,7 @@ use crate::recorder_common::{
     parse_segment_duration_env, rest_client, run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
-use crate::replay::hyperliquid::{
-    HyperliquidBookState, HyperliquidLevel as NormalizedLevel, HyperliquidRawEvent,
-    HyperliquidRawEventKind,
-};
+use crate::replay::hyperliquid::{HyperliquidBookState, HyperliquidLevel};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use monte_core::InstrumentId;
 use monte_venues::hyperliquid::{self, MarketDefinition};
@@ -166,8 +163,8 @@ impl App {
                     }
                 } => break,
                 message = ws.next() => {
-                    // Take every frame that is ready before publishing, so the
-                    // frames of one socket read go out as one envelope per market.
+                    // Drain every frame already ready on the socket before releasing
+                    // held Avro rows; each frame flushes its own live envelope.
                     let mut ready = ReadyFrames::new();
                     let mut frame = (message, receive_clock.last_read_ns());
                     loop {
@@ -294,6 +291,8 @@ impl App {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())
@@ -307,9 +306,36 @@ impl App {
     }
 
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
-        let envelope: WsEnvelope = serde_json::from_str(text)
+        // Fast path: Hyperliquid frames lead with `{"channel":"<name>","data":...}`.
+        // Routing by prefix avoids scanning the entire JSON payload twice; if a
+        // frame has trailing envelope fields or whitespace, the JSON decode
+        // fails and falls through to the general `WsEnvelope` path below.
+        if let Some(rest) = text.strip_prefix(r#"{"channel":""#) {
+            if let Some(data) = rest
+                .strip_prefix(r#"l2Book","data":"#)
+                .and_then(|body| body.strip_suffix('}'))
+                && let Ok(parsed) = serde_json::from_str::<WsL2Book<'_>>(data)
+            {
+                return self.apply_l2_book(parsed, received_timestamp_ns);
+            }
+            if let Some(data) = rest
+                .strip_prefix(r#"bbo","data":"#)
+                .and_then(|body| body.strip_suffix('}'))
+                && let Ok(parsed) = serde_json::from_str::<WsBbo<'_>>(data)
+            {
+                return self.apply_bbo(parsed, received_timestamp_ns);
+            }
+            if let Some(data) = rest
+                .strip_prefix(r#"trades","data":"#)
+                .and_then(|body| body.strip_suffix('}'))
+                && let Ok(parsed) = serde_json::from_str::<Vec<WsTrade<'_>>>(data)
+            {
+                return self.apply_trades(parsed, received_timestamp_ns);
+            }
+        }
+        let envelope: WsEnvelope<'_> = serde_json::from_str(text)
             .with_context(|| format!("bad Hyperliquid message {text}"))?;
-        match envelope.channel.as_str() {
+        match &*envelope.channel {
             "subscriptionResponse" => Ok(()),
             "l2Book" => self.handle_l2_book(envelope.data(), received_timestamp_ns),
             "bbo" => self.handle_bbo(envelope.data(), received_timestamp_ns),
@@ -319,12 +345,17 @@ impl App {
     }
 
     fn handle_l2_book(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
-        let data: WsL2Book =
+        let data: WsL2Book<'_> =
             serde_json::from_str(data).context("failed to decode Hyperliquid l2Book")?;
-        let Some(market) = self.markets.get_mut(data.coin.as_str()) else {
+        self.apply_l2_book(data, received_timestamp_ns)
+    }
+
+    fn apply_l2_book(&mut self, data: WsL2Book<'_>, received_timestamp_ns: i64) -> Result<()> {
+        let Some(market) = self.markets.get_mut(&*data.coin) else {
             return Ok(());
         };
         let timestamp_ns = timestamp_ms_to_ns(VENUE, data.time)?;
+        let [raw_bids, raw_asks] = data.levels;
         // Unlike trades, book snapshots are not dropped as older than the
         // lookback: a quiet market's initial l2Book may carry an older venue
         // timestamp, and dropping it leaves the book unseeded.
@@ -332,31 +363,33 @@ impl App {
             timestamp_ns,
             received_timestamp_ns,
             payload: HyperliquidPayload::L2Book {
-                bids: data
-                    .levels
-                    .first()
-                    .ok_or_else(|| anyhow!("l2Book missing bid levels"))?
+                bids: raw_bids
                     .iter()
-                    .map(HyperliquidLevel::from_ws)
+                    .map(level_from_ws)
                     .collect::<Result<Vec<_>>>()?,
-                asks: data
-                    .levels
-                    .get(1)
-                    .ok_or_else(|| anyhow!("l2Book missing ask levels"))?
+                asks: raw_asks
                     .iter()
-                    .map(HyperliquidLevel::from_ws)
+                    .map(level_from_ws)
                     .collect::<Result<Vec<_>>>()?,
             },
         };
-        market.append_event(event)
+        market.append_event(event)?;
+        market.live.flush();
+        Ok(())
     }
 
     fn handle_bbo(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
-        let data: WsBbo = serde_json::from_str(data).context("failed to decode Hyperliquid bbo")?;
-        let Some(market) = self.markets.get_mut(data.coin.as_str()) else {
+        let data: WsBbo<'_> =
+            serde_json::from_str(data).context("failed to decode Hyperliquid bbo")?;
+        self.apply_bbo(data, received_timestamp_ns)
+    }
+
+    fn apply_bbo(&mut self, data: WsBbo<'_>, received_timestamp_ns: i64) -> Result<()> {
+        let Some(market) = self.markets.get_mut(&*data.coin) else {
             return Ok(());
         };
         let timestamp_ns = timestamp_ms_to_ns(VENUE, data.time)?;
+        let [raw_bid, raw_ask] = data.bbo;
         // Unlike trades, bbo updates are not dropped as older than the
         // lookback: a consumer applies each update to the book the records
         // before it built.
@@ -364,30 +397,25 @@ impl App {
             timestamp_ns,
             received_timestamp_ns,
             payload: HyperliquidPayload::Bbo {
-                bid: data
-                    .bbo
-                    .first()
-                    .cloned()
-                    .flatten()
-                    .map(|level| HyperliquidLevel::from_ws(&level))
-                    .transpose()?,
-                ask: data
-                    .bbo
-                    .get(1)
-                    .cloned()
-                    .flatten()
-                    .map(|level| HyperliquidLevel::from_ws(&level))
-                    .transpose()?,
+                bid: raw_bid.as_ref().map(level_from_ws).transpose()?,
+                ask: raw_ask.as_ref().map(level_from_ws).transpose()?,
             },
         };
-        market.append_event(event)
+        market.append_event(event)?;
+        market.live.flush();
+        Ok(())
     }
 
     fn handle_trades(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
-        let trades: Vec<WsTrade> =
+        let trades: Vec<WsTrade<'_>> =
             serde_json::from_str(data).context("failed to decode Hyperliquid trades")?;
+        self.apply_trades(trades, received_timestamp_ns)
+    }
+
+    fn apply_trades(&mut self, trades: Vec<WsTrade<'_>>, received_timestamp_ns: i64) -> Result<()> {
+        let mut any_appended = false;
         for trade in trades {
-            let Some(market) = self.markets.get_mut(trade.coin.as_str()) else {
+            let Some(market) = self.markets.get_mut(&*trade.coin) else {
                 continue;
             };
             let timestamp_ns = timestamp_ms_to_ns(VENUE, trade.time)?;
@@ -407,6 +435,12 @@ impl App {
                 },
             };
             market.append_event(event)?;
+            any_appended = true;
+        }
+        if any_appended {
+            for market in self.markets.values_mut() {
+                market.live.flush();
+            }
         }
         Ok(())
     }
@@ -419,27 +453,28 @@ struct MarketRuntime {
     /// The book as replay builds it, so the live stream publishes every
     /// change a replayed book shows, `bbo` corrections included.
     book: HyperliquidBookState,
-    /// The live envelope the events of the current socket read gather in.
+    /// The live envelope the events of the current frame gather in.
     live: LiveBatcher,
     writer: BackgroundAvroWriter,
 }
 
 impl MarketRuntime {
     fn append_event(&mut self, event: HyperliquidEvent) -> Result<()> {
-        // Batch for the live stream first: it should not wait on the archive.
+        // Add to the current frame's live envelope before holding the Avro
+        // row; the frame handler flushes once all events in the frame are added.
         let sequence_number = self.publish_live_event(&event);
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
         // The writer thread builds the row: this thread reads the next
         // message once it returns.
-        // Held until the envelope is published (`flush_live`): queueing
-        // it wakes the writer thread, which the live stream must not wait on.
+        // Held until the burst finishes (`flush_live`): queueing it wakes
+        // the writer thread, which the live stream must not wait on.
         self.writer
             .hold_with(timestamp_ns, move || event.to_avro(sequence_number));
         Ok(())
     }
 
-    /// Adds `event`'s live updates to the envelope of its socket read and
+    /// Adds `event`'s live updates to the envelope of its frame and
     /// returns the envelope's sequence number, which its archive row records.
     /// A message that changes nothing, such as a `bbo` repeating the top,
     /// still joins it with no updates.
@@ -457,25 +492,28 @@ impl MarketRuntime {
     /// and on the same clock (receive time), so a live book changes on every
     /// `bbo` a replayed one does.
     fn live_updates(&mut self, event: &HyperliquidEvent) -> Vec<LiveMarketDataUpdate> {
-        let normalized = HyperliquidRawEvent {
-            timestamp_ns: event.received_timestamp_ns,
-            venue_timestamp_ns: crate::replay::venue_time(
-                event.timestamp_ns,
-                event.received_timestamp_ns,
+        let venue_timestamp_ns =
+            crate::replay::venue_time(event.timestamp_ns, event.received_timestamp_ns);
+        match &event.payload {
+            HyperliquidPayload::L2Book { bids, asks } => vec![self.book.apply_l2_book_live(
+                venue_timestamp_ns,
+                bids,
+                asks,
+                self.instrument.as_str(),
+            )],
+            HyperliquidPayload::Bbo { bid, ask } => self.book.apply_bbo_live(
+                venue_timestamp_ns,
+                *bid,
+                *ask,
+                self.instrument.as_str(),
             ),
-            kind: event.payload.normalized_kind(),
-        };
-        match self
-            .book
-            .apply_to_updates(normalized, self.instrument.clone())
-        {
-            Ok(updates) => live_updates_from_market_data_updates(updates),
-            Err(error) => {
-                eprintln!("{error:#}");
-                vec![LiveMarketDataUpdate::Status {
-                    message: format!("{error:#}"),
-                }]
-            }
+            HyperliquidPayload::Trade {
+                side, price, size, ..
+            } => vec![HyperliquidBookState::apply_trade_live(
+                side.core(),
+                *price,
+                *size,
+            )],
         }
     }
 }
@@ -664,52 +702,12 @@ enum HyperliquidPayload {
     },
 }
 
-impl HyperliquidPayload {
-    /// The payload as replay reads it back from the archive.
-    fn normalized_kind(&self) -> HyperliquidRawEventKind {
-        match self {
-            Self::L2Book { bids, asks } => HyperliquidRawEventKind::L2Book {
-                bids: bids.iter().map(HyperliquidLevel::normalized).collect(),
-                asks: asks.iter().map(HyperliquidLevel::normalized).collect(),
-            },
-            Self::Bbo { bid, ask } => HyperliquidRawEventKind::Bbo {
-                bid: bid.as_ref().map(HyperliquidLevel::normalized),
-                ask: ask.as_ref().map(HyperliquidLevel::normalized),
-            },
-            Self::Trade {
-                side, price, size, ..
-            } => HyperliquidRawEventKind::Trade {
-                side: side.core(),
-                price: *price,
-                size: *size,
-            },
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-struct HyperliquidLevel {
-    price: f64,
-    size: f64,
-    num_orders: i64,
-}
-
-impl HyperliquidLevel {
-    fn from_ws(value: &WsLevel<'_>) -> Result<Self> {
-        Ok(Self {
-            price: parse_decimal_f64(VENUE, &value.price, "level px")?,
-            size: parse_decimal_f64(VENUE, &value.size, "level sz")?,
-            num_orders: value.num_orders,
-        })
-    }
-
-    fn normalized(&self) -> NormalizedLevel {
-        NormalizedLevel {
-            price: self.price,
-            size: self.size,
-            num_orders: self.num_orders,
-        }
-    }
+fn level_from_ws(value: &WsLevel<'_>) -> Result<HyperliquidLevel> {
+    Ok(HyperliquidLevel {
+        price: parse_decimal_f64(VENUE, &value.price, "level px")?,
+        size: parse_decimal_f64(VENUE, &value.size, "level sz")?,
+        num_orders: value.num_orders,
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -744,7 +742,8 @@ impl Side {
 
 #[derive(Deserialize)]
 struct WsEnvelope<'a> {
-    channel: String,
+    #[serde(borrow)]
+    channel: WsStr<'a>,
     /// Decoded once the channel says what it holds.
     #[serde(default, borrow)]
     data: Option<&'a RawValue>,
@@ -759,21 +758,23 @@ impl WsEnvelope<'_> {
 
 #[derive(Deserialize)]
 struct WsL2Book<'a> {
-    coin: String,
+    #[serde(borrow)]
+    coin: WsStr<'a>,
     time: i64,
     #[serde(borrow)]
-    levels: Vec<Vec<WsLevel<'a>>>,
+    levels: [Vec<WsLevel<'a>>; 2],
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 struct WsBbo<'a> {
-    coin: String,
+    #[serde(borrow)]
+    coin: WsStr<'a>,
     time: i64,
     #[serde(borrow)]
-    bbo: Vec<Option<WsLevel<'a>>>,
+    bbo: [Option<WsLevel<'a>>; 2],
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 struct WsLevel<'a> {
     #[serde(rename = "px", borrow)]
     price: WsStr<'a>,
@@ -784,13 +785,15 @@ struct WsLevel<'a> {
 }
 
 #[derive(Deserialize)]
-struct WsTrade {
-    coin: String,
-    side: String,
-    #[serde(rename = "px")]
-    price: String,
-    #[serde(rename = "sz")]
-    size: String,
+struct WsTrade<'a> {
+    #[serde(borrow)]
+    coin: WsStr<'a>,
+    #[serde(borrow)]
+    side: WsStr<'a>,
+    #[serde(rename = "px", borrow)]
+    price: WsStr<'a>,
+    #[serde(rename = "sz", borrow)]
+    size: WsStr<'a>,
     time: i64,
     hash: String,
     #[serde(rename = "tid")]

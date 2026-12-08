@@ -115,8 +115,15 @@ impl OnchainBlocks {
 
 impl RuntimeConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
+        Self::from_json_with_registry(input, &ValidationRegistry::default())
+    }
+
+    pub fn from_json_with_registry(
+        input: &str,
+        registry: &ValidationRegistry,
+    ) -> Result<Self, ConfigError> {
         let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, &ValidationRegistry::default())
+        Self::validate_and_return(config, registry)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -1428,8 +1435,15 @@ impl StrategyConfig {
     }
 
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
+        Self::from_json_with_registry(input, &ValidationRegistry::default())
+    }
+
+    pub fn from_json_with_registry(
+        input: &str,
+        registry: &ValidationRegistry,
+    ) -> Result<Self, ConfigError> {
         let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, &ValidationRegistry::default())
+        Self::validate_and_return(config, registry)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -1491,8 +1505,15 @@ pub struct StrategyRunConfig {
 
 impl StrategyRunConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
+        Self::from_json_with_registry(input, &ValidationRegistry::default())
+    }
+
+    pub fn from_json_with_registry(
+        input: &str,
+        registry: &ValidationRegistry,
+    ) -> Result<Self, ConfigError> {
         let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, &ValidationRegistry::default())
+        Self::validate_and_return(config, registry)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
@@ -1541,8 +1562,15 @@ pub struct SignalSamplingConfig {
 
 impl SignalSamplingConfig {
     pub fn from_json(input: &str) -> Result<Self, ConfigError> {
+        Self::from_json_with_registry(input, &ValidationRegistry::default())
+    }
+
+    pub fn from_json_with_registry(
+        input: &str,
+        registry: &ValidationRegistry,
+    ) -> Result<Self, ConfigError> {
         let config = serde_json::from_str(input)?;
-        Self::validate_and_return(config, &ValidationRegistry::default())
+        Self::validate_and_return(config, registry)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {

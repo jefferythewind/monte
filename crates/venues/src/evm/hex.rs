@@ -58,7 +58,21 @@ pub(crate) fn decode_secret_hex(value: &str) -> Result<Vec<u8>, EvmError> {
 }
 
 pub fn hex_data(bytes: impl AsRef<[u8]>) -> String {
-    format!("0x{}", hex::encode(bytes))
+    let bytes = bytes.as_ref();
+    let mut out = String::with_capacity(2 + bytes.len() * 2);
+    push_hex_prefixed(&mut out, bytes);
+    out
+}
+
+/// Append `0x` followed by lowercase hex for `bytes` directly into `out`.
+pub(crate) fn push_hex_prefixed(out: &mut String, bytes: &[u8]) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    out.push_str("0x");
+    out.reserve(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
 }
 
 /// Exactly `N` bytes of hex, such as an address (20) or a hash or topic (32).

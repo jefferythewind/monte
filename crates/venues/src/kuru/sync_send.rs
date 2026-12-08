@@ -111,8 +111,13 @@ impl KuruSendOutcomes {
                 );
                 // The node puts the block's time on each log; a receipt
                 // without logs, or a node that leaves it out, has none.
+                let block_number = receipt
+                    .block_number
+                    .as_deref()
+                    .and_then(|hex| parse_hex_u64(hex).ok());
                 let block_ts = receipt.log_block_timestamp_ns().ok().flatten();
-                let receipt = receipt.into_kuru_receipt(submit_start, submit_done, block_ts);
+                let receipt =
+                    receipt.into_kuru_receipt(submit_start, submit_done, block_number, block_ts);
                 let timing = ResponseLifecycleTimestamps {
                     answer_observed_ts: Some(submit_done),
                     venue_ts: block_ts,

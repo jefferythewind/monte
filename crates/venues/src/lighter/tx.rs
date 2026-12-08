@@ -79,9 +79,21 @@ impl Tx {
         }
     }
 
-    /// The fields after the common header, in hash order.
-    fn body(&self) -> Vec<u64> {
-        match *self {
+    /// The message the key signs.
+    pub(crate) fn message_hash(
+        &self,
+        context: &TxContext,
+        nonce: i64,
+        expired_at_ms: i64,
+    ) -> [u8; ELEMENT_BYTES] {
+        let mut elements = [Goldilocks::zero(); 16];
+        elements[0] = Goldilocks::from_noncanonical_u64(u64::from(context.chain_id));
+        elements[1] = Goldilocks::from_noncanonical_u64(u64::from(self.tx_type()));
+        elements[2] = Goldilocks::from_noncanonical_u64(nonce as u64);
+        elements[3] = Goldilocks::from_noncanonical_u64(expired_at_ms as u64);
+        elements[4] = Goldilocks::from_noncanonical_u64(context.account_index as u64);
+        elements[5] = Goldilocks::from_noncanonical_u64(u64::from(context.api_key_index));
+        let len = match *self {
             Self::CreateOrder {
                 market_index,
                 client_order_index,
@@ -90,70 +102,43 @@ impl Tx {
                 is_ask,
                 time_in_force,
                 order_expiry,
-            } => vec![
-                market_index as u64,
-                client_order_index as u64,
-                base_amount as u64,
-                u64::from(price),
-                u64::from(is_ask),
-                ORDER_TYPE_LIMIT,
-                time_in_force as u64,
-                0, // ReduceOnly
-                0, // TriggerPrice
-                order_expiry as u64,
-            ],
+            } => {
+                elements[6] = Goldilocks::from_noncanonical_u64(market_index as u64);
+                elements[7] = Goldilocks::from_noncanonical_u64(client_order_index as u64);
+                elements[8] = Goldilocks::from_noncanonical_u64(base_amount as u64);
+                elements[9] = Goldilocks::from_noncanonical_u64(u64::from(price));
+                elements[10] = Goldilocks::from_noncanonical_u64(u64::from(is_ask));
+                elements[11] = Goldilocks::from_noncanonical_u64(ORDER_TYPE_LIMIT);
+                elements[12] = Goldilocks::from_noncanonical_u64(time_in_force as u64);
+                // elements[13] = 0 (ReduceOnly), elements[14] = 0 (TriggerPrice)
+                elements[15] = Goldilocks::from_noncanonical_u64(order_expiry as u64);
+                16
+            }
             Self::CancelOrder {
                 market_index,
                 index,
-            } => vec![market_index as u64, index as u64],
-            // TimeInForce: immediate; Time: none.
-            Self::CancelAllOrders { .. } => vec![0, 0],
-        }
-    }
-
-    /// The attributes, as (type, value), in ascending type.
-    fn attributes(&self) -> Vec<(u64, u64)> {
-        match *self {
-            Self::CancelAllOrders {
-                market_index: Some(market_index),
-            } => vec![(ATTRIBUTE_CANCEL_ALL_MARKET_INDEX, market_index as u64)],
-            _ => Vec::new(),
-        }
-    }
-
-    /// The message the key signs.
-    pub(crate) fn message_hash(
-        &self,
-        context: &TxContext,
-        nonce: i64,
-        expired_at_ms: i64,
-    ) -> [u8; ELEMENT_BYTES] {
-        let mut elements = vec![
-            u64::from(context.chain_id),
-            u64::from(self.tx_type()),
-            nonce as u64,
-            expired_at_ms as u64,
-            context.account_index as u64,
-            u64::from(context.api_key_index),
-        ];
-        elements.extend(self.body());
-        let tx_hash = hash(&elements);
-        let attributes = self.attributes();
-        if attributes.is_empty() {
+            } => {
+                elements[6] = Goldilocks::from_noncanonical_u64(market_index as u64);
+                elements[7] = Goldilocks::from_noncanonical_u64(index as u64);
+                8
+            }
+            // TimeInForce: immediate (0); Time: none (0).
+            Self::CancelAllOrders { .. } => 8,
+        };
+        let tx_hash = hash_to_quintic_extension(&elements[..len]);
+        let Self::CancelAllOrders {
+            market_index: Some(market_index),
+        } = *self
+        else {
             return tx_hash.to_bytes_le();
-        }
-        let mut pairs = Vec::with_capacity(ATTRIBUTES_PER_TX * 2);
-        for slot in 0..ATTRIBUTES_PER_TX {
-            let (kind, value) = attributes.get(slot).copied().unwrap_or((0, 0));
-            pairs.extend([kind, value]);
-        }
-        let attributes_hash = hash(&pairs);
-        let combined: Vec<Goldilocks> = tx_hash
-            .0
-            .iter()
-            .chain(&attributes_hash.0)
-            .copied()
-            .collect();
+        };
+        let mut pairs = [Goldilocks::zero(); ATTRIBUTES_PER_TX * 2];
+        pairs[0] = Goldilocks::from_noncanonical_u64(ATTRIBUTE_CANCEL_ALL_MARKET_INDEX);
+        pairs[1] = Goldilocks::from_noncanonical_u64(market_index as u64);
+        let attributes_hash = hash_to_quintic_extension(&pairs);
+        let mut combined = [Goldilocks::zero(); 10];
+        combined[..5].copy_from_slice(&tx_hash.0);
+        combined[5..].copy_from_slice(&attributes_hash.0);
         hash_to_quintic_extension(&combined).to_bytes_le()
     }
 
@@ -165,11 +150,15 @@ impl Tx {
         expired_at_ms: i64,
         signature: &[u8],
     ) -> String {
-        let head = format!(
+        use std::fmt::Write as _;
+
+        let mut out = String::with_capacity(384);
+        let _ = write!(
+            out,
             "{{\"AccountIndex\":{},\"ApiKeyIndex\":{}",
             context.account_index, context.api_key_index
         );
-        let body = match *self {
+        match *self {
             Self::CreateOrder {
                 market_index,
                 client_order_index,
@@ -178,34 +167,42 @@ impl Tx {
                 is_ask,
                 time_in_force,
                 order_expiry,
-            } => format!(
-                ",\"MarketIndex\":{market_index},\"ClientOrderIndex\":{client_order_index},\
-                 \"BaseAmount\":{base_amount},\"Price\":{price},\"IsAsk\":{},\"Type\":{ORDER_TYPE_LIMIT},\
-                 \"TimeInForce\":{},\"ReduceOnly\":0,\"TriggerPrice\":0,\"OrderExpiry\":{order_expiry}",
-                u8::from(is_ask),
-                time_in_force as u8
-            ),
+            } => {
+                let _ = write!(
+                    out,
+                    ",\"MarketIndex\":{market_index},\"ClientOrderIndex\":{client_order_index},\
+                     \"BaseAmount\":{base_amount},\"Price\":{price},\"IsAsk\":{},\"Type\":{ORDER_TYPE_LIMIT},\
+                     \"TimeInForce\":{},\"ReduceOnly\":0,\"TriggerPrice\":0,\"OrderExpiry\":{order_expiry}",
+                    u8::from(is_ask),
+                    time_in_force as u8
+                );
+            }
             Self::CancelOrder {
                 market_index,
                 index,
-            } => format!(",\"MarketIndex\":{market_index},\"Index\":{index}"),
-            Self::CancelAllOrders { .. } => ",\"TimeInForce\":0,\"Time\":0".to_owned(),
-        };
-        let attributes = self.attributes();
-        let attributes = if attributes.is_empty() {
-            "null".to_owned()
-        } else {
-            let entries: Vec<String> = attributes
-                .iter()
-                .map(|(kind, value)| format!("\"{kind}\":{value}"))
-                .collect();
-            format!("{{{}}}", entries.join(","))
-        };
-        let signature = base64::engine::general_purpose::STANDARD.encode(signature);
-        format!(
-            "{head}{body},\"ExpiredAt\":{expired_at_ms},\"Nonce\":{nonce},\"Sig\":\"{signature}\",\
-             \"L2TxAttributes\":{attributes}}}"
-        )
+            } => {
+                let _ = write!(out, ",\"MarketIndex\":{market_index},\"Index\":{index}");
+            }
+            Self::CancelAllOrders { .. } => {
+                out.push_str(",\"TimeInForce\":0,\"Time\":0");
+            }
+        }
+        let _ = write!(out, ",\"ExpiredAt\":{expired_at_ms},\"Nonce\":{nonce},\"Sig\":\"");
+        base64::engine::general_purpose::STANDARD.encode_string(signature, &mut out);
+        match *self {
+            Self::CancelAllOrders {
+                market_index: Some(market_index),
+            } => {
+                let _ = write!(
+                    out,
+                    "\",\"L2TxAttributes\":{{\"{ATTRIBUTE_CANCEL_ALL_MARKET_INDEX}\":{market_index}}}}}"
+                );
+            }
+            _ => {
+                out.push_str("\",\"L2TxAttributes\":null}");
+            }
+        }
+        out
     }
 
     /// Hash and sign the transaction under `nonce`, expiring at
@@ -226,14 +223,6 @@ impl Tx {
             nonce,
         })
     }
-}
-
-fn hash(elements: &[u64]) -> poseidon_hash::Fp5Element {
-    let elements: Vec<Goldilocks> = elements
-        .iter()
-        .map(|&value| Goldilocks::from_noncanonical_u64(value))
-        .collect();
-    hash_to_quintic_extension(&elements)
 }
 
 /// An auth token for private REST endpoints and websocket channels:

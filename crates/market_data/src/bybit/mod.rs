@@ -20,8 +20,8 @@ use crate::live_publish::{
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, WsStr, json_scalar_to_string, next_image_ns, normalize_symbol,
-    now_timestamp_ns, optional_long_value, optional_value, parse_decimal_f64, raw_bool, raw_field,
-    raw_str, timestamp_ms_to_ns,
+    now_timestamp_ns, optional_bool_value, optional_long_value, optional_value, parse_decimal_f64,
+    periodic_images_enabled, raw_bool, raw_field, raw_str, timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -167,7 +167,7 @@ impl CategoryApp {
                 _ = rotate_tick.tick() => {
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
-                _ = image_tick.tick() => {
+                _ = image_tick.tick(), if periodic_images_enabled() => {
                     self.write_due_images(now_timestamp_ns()?)?;
                 }
                 refresh = recv_refresh(&mut config_refresh) => {
@@ -378,6 +378,8 @@ impl CategoryApp {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets.values_mut() {
             market.writer.release()?;
         }
         Ok(())
@@ -393,6 +395,17 @@ impl CategoryApp {
     /// Route on a few fields read without building the message, then
     /// decode the message straight from its text.
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
+        // Fast path: Bybit data frames lead with `{"topic":"orderbook.` or
+        // `{"topic":"publicTrade.`. Going straight to the typed decoder avoids
+        // scanning the entire JSON payload twice.
+        if let Some(rest) = text.strip_prefix(r#"{"topic":""#) {
+            if rest.starts_with("orderbook.") {
+                return self.handle_orderbook(text, received_timestamp_ns);
+            }
+            if rest.starts_with("publicTrade.") {
+                return self.handle_trades(text, received_timestamp_ns);
+            }
+        }
         let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad Bybit message {text}"))?;
         if route.success.and_then(raw_bool) == Some(false) {
@@ -765,10 +778,6 @@ fn optional_string_value(value: Option<String>) -> Value {
 
 fn optional_int_value(value: Option<i32>) -> Value {
     optional_value(value.map(Value::Int))
-}
-
-fn optional_bool_value(value: Option<bool>) -> Value {
-    optional_value(value.map(Value::Boolean))
 }
 
 fn side_from_bybit_code(value: &str) -> Result<Side> {

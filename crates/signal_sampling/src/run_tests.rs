@@ -149,3 +149,61 @@ fn continuation_does_not_reseed_stale_orders_or_drop_boundary_trades() {
     run.run_sampling_chunked(60_000_000_000, None).unwrap();
     assert_eq!(run.signal_sampling.to_csv(), expected);
 }
+
+#[test]
+fn custom_signal_runs_through_signal_sampling_with_custom_registry() {
+    use monte_config::SignalConfig;
+    use monte_core::SignalId;
+    use monte_signals::{BuildError, Signal, SignalRegistry, SignalValue, required_id};
+
+    struct FixedSignal {
+        id: SignalId,
+    }
+    impl Signal for FixedSignal {
+        fn id(&self) -> &SignalId {
+            &self.id
+        }
+        fn dependencies(&self) -> &[SignalId] {
+            &[]
+        }
+        fn value(&self) -> SignalValue {
+            SignalValue::Number(7.5)
+        }
+        fn is_valid(&self) -> bool {
+            true
+        }
+    }
+
+    fn build_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
+        Ok(Box::new(FixedSignal {
+            id: required_id(config)?,
+        }))
+    }
+
+    let mut registry = SignalRegistry::with_builtins();
+    registry.register("CustomFixed", build_fixed);
+
+    let json = json!({
+        "samplers": [{"id": "ClockSampler:1s", "type": "ClockSampler", "interval_ms": 1000}],
+        "signals": [{"id": "CustomFixed:0123456789abcdef", "type": "CustomFixed"}],
+        "output_signals": ["CustomFixed:0123456789abcdef"],
+        "feeds": [{"instrument": "KURU1.MONUSDC"}],
+        "init_ts": 0, "start_ts": 10_000_000_000_u64, "end_ts": 12_000_000_000_u64
+    })
+    .to_string();
+
+    assert!(SignalSamplingConfig::from_json(&json).is_err());
+    let config =
+        SignalSamplingConfig::from_json_with_registry(&json, &registry.validation_registry())
+            .unwrap();
+    let mut run =
+        HistoricalSignalSamplingRun::new_with_registry(config, Some(fixture_root()), &registry)
+            .unwrap();
+    let mut out = Vec::new();
+    run.write_csv(&mut out).unwrap();
+    let csv = String::from_utf8(out).unwrap();
+    let lines: Vec<&str> = csv.lines().collect();
+    assert_eq!(lines[0], "timestamp,ClockSampler:1s,CustomFixed:0123456789abcdef");
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1].ends_with(",7.5"));
+}

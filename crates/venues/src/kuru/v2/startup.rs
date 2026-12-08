@@ -1,9 +1,11 @@
 //! What a KURU2 venue reads from chain before it trades.
+use super::lost_intent::{CHAIN_CATCH_UP, finalized_block_past_ts};
 use super::*;
 use crate::evm::abi::{encode_call, uint_word};
 use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views::{self, MarketParams};
 use crate::resting_at_startup::{RestingAtStartup, cancel_resting};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Read what a KURU2 market and account need before trading: the market's
 /// scales and minimum, which account to trade, and that the signer may trade
@@ -219,6 +221,19 @@ pub fn cancel_kuru2_resting_at_startup(
     client: &mut KuruRpcTransactionClient,
     params: &KuruOrderBookParams,
 ) -> Result<(), KuruClientError> {
+    let started_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    cancel_kuru2_resting_at_startup_at(client, params, started_at, CHAIN_CATCH_UP)
+}
+
+fn cancel_kuru2_resting_at_startup_at(
+    client: &mut KuruRpcTransactionClient,
+    params: &KuruOrderBookParams,
+    started_at: u64,
+    catch_up: Duration,
+) -> Result<(), KuruClientError> {
     let context = &params.kuru2;
     if client.kuru2_relays.is_empty() {
         // Kept, so the startup cancels and the live sender continue from it
@@ -229,17 +244,24 @@ pub fn cancel_kuru2_resting_at_startup(
             "KURU2",
         )?);
     }
-    cancel_kuru2_resting_slots(client, context, "startup")?;
+    // Anchor startup slot reads to a finalized block stamped strictly after
+    // startup began so a lagging or load-balanced node cannot return stale
+    // empty slots and let an unmanaged order survive a restart.
+    let (anchor, _) = finalized_block_past_ts(&client.rpc, started_at, catch_up, "startup time")?;
+    cancel_kuru2_resting_slots(client, context, "startup", Some(anchor))?;
     Ok(())
 }
 
 /// Cancel every order the account rests in the market and confirm none is
 /// left; `moment` (`startup`, `shutdown`) names the pass in logs and errors.
-/// Returns how many cancels were sent.
+/// When `anchor` is given, the first read is pinned to that block rather than
+/// `"latest"`, and each cancel advances the read block to the cancel's receipt
+/// block. Returns how many cancels were sent.
 pub(super) fn cancel_kuru2_resting_slots(
     client: &mut KuruRpcTransactionClient,
     context: &Kuru2Context,
     moment: &'static str,
+    anchor: Option<u64>,
 ) -> Result<usize, KuruClientError> {
     cancel_resting(
         &mut RestingSlots {
@@ -248,6 +270,7 @@ pub(super) fn cancel_kuru2_resting_slots(
             account_id: context.account_id,
             gas: context.gas,
             moment,
+            read_block: anchor,
         },
         "KURU2",
         moment,
@@ -274,15 +297,20 @@ struct RestingSlots<'a> {
     gas: Kuru2Gas,
     /// `startup` or `shutdown`: names the cancel call.
     moment: &'static str,
+    /// Block to pin slot reads to; `None` reads `"latest"`.
+    read_block: Option<u64>,
 }
 
 impl RestingAtStartup for RestingSlots<'_> {
     type Order = OccupiedSlot;
 
     fn resting_orders(&mut self) -> Result<Vec<OccupiedSlot>, ExecutionError> {
+        let block = self
+            .read_block
+            .map_or_else(|| "latest".to_owned(), |number| format!("0x{number:x}"));
         let mut occupied = Vec::new();
         for slot in 0..slots::MAX_SLOTS {
-            let data = self.client.rpc.eth_call(
+            let data = self.client.rpc.eth_call_at(
                 self.market_address,
                 &encode_call(
                     views::GET_ORDER_ID,
@@ -291,6 +319,7 @@ impl RestingAtStartup for RestingSlots<'_> {
                         uint_word(u128::from(slot)),
                     ],
                 ),
+                &block,
             )?;
             let order_id = data
                 .get(..32)
@@ -312,21 +341,34 @@ impl RestingAtStartup for RestingSlots<'_> {
         let id = InternalOrderId::new(format!("{}-cancel", self.moment));
         let client_order_id = client_order_id_word(&[&id]);
         let label = format!("{} cancel", self.moment);
-        if !self.client.kuru2_relays.is_empty() {
-            return self
-                .client
+        let cancel_block = if !self.client.kuru2_relays.is_empty() {
+            self.client
                 .relay_startup_call(&WalletIntent::Replace { ops }, client_order_id, &label)
-                .map_err(|error| ExecutionError::new(error.to_string()));
-        }
-        let data = encode_replace(self.account_id, &ops, &client_order_id);
-        self.client
-            .send_startup_call(
-                self.market_address,
-                data,
-                self.gas.packed(ops.len()),
-                &label,
-            )
-            .map_err(|error| ExecutionError::new(error.to_string()))
+                .map_err(|error| ExecutionError::new(error.to_string()))?
+        } else {
+            let data = encode_replace(self.account_id, &ops, &client_order_id);
+            self.client
+                .send_startup_call(
+                    self.market_address,
+                    data,
+                    self.gas.packed(ops.len()),
+                    &label,
+                )
+                .map_err(|error| ExecutionError::new(error.to_string()))?
+        };
+        // Advance the pinned block to the cancel's receipt block so the
+        // read-back sees the cancel and cannot fall back to an older node.
+        self.read_block = match (self.read_block, cancel_block) {
+            (Some(prev), Some(block)) => Some(prev.max(block)),
+            (None, Some(block)) => Some(block),
+            (Some(_), None) => {
+                return Err(ExecutionError::new(format!(
+                    "{label} receipt has no blockNumber"
+                )));
+            }
+            (None, None) => None,
+        };
+        Ok(())
     }
 }
 
@@ -382,6 +424,7 @@ mod tests {
                 account_id: 7,
                 gas,
                 moment: "startup",
+                read_block: None,
             },
             "KURU2",
         )
@@ -407,6 +450,144 @@ mod tests {
             .live_nonces()
             .allocate(|| -> Result<u64, ()> { panic!("the nonce is known") });
         assert_eq!(next, Ok(6));
+    }
+
+    fn startup_params() -> KuruOrderBookParams {
+        let context = Arc::new(Kuru2Context::new(
+            7,
+            MARKET,
+            100,
+            10_000,
+            Kuru2Gas::default(),
+            SlotBook::with_occupants(&[]),
+        ));
+        KuruOrderBookParams::new(100_000_000, 1_000_000, 18, 6, context)
+    }
+
+    fn finalized(number: &str, timestamp: u64) -> (&'static str, Value) {
+        (
+            "eth_getBlockByNumber",
+            json!({"result": {"number": number, "timestamp": format!("0x{timestamp:x}")}}),
+        )
+    }
+
+    /// Startup refuses to proceed when the node's finalized block lags startup
+    /// time, rather than reading stale empty slots and letting unmanaged orders
+    /// survive a restart.
+    #[test]
+    fn startup_refuses_to_start_when_the_finalized_block_lags_startup_time() {
+        let started_at = 1_000_000;
+        let (url, server) = mock_rpc(vec![finalized("0x200", started_at)]);
+        let mut client = KuruRpcTransactionClient::try_new(
+            KuruRpcTransactionClientConfig::new(url, format!("{:064x}", 1))
+                .with_chain_id(143)
+                .with_fees(10, 1),
+        )
+        .unwrap();
+        client.kuru2_relays = vec![Kuru2Relay::for_test_key(
+            "http://127.0.0.1:1".into(),
+            1,
+            3,
+            0,
+            true,
+        )];
+
+        let error = cancel_kuru2_resting_at_startup_at(
+            &mut client,
+            &startup_params(),
+            started_at,
+            Duration::ZERO,
+        )
+        .unwrap_err();
+
+        assert!(
+            error.to_string().contains("not past startup time"),
+            "{error}"
+        );
+        // No slot reads were attempted against a stale view.
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    /// Startup waits for a finalized block strictly past startup time and pins
+    /// every slot read to that block, never `"latest"`.
+    #[test]
+    fn startup_pins_slot_reads_to_a_finalized_block_past_startup_time() {
+        let started_at = 1_000_000;
+        let mut script = vec![
+            finalized("0x1ff", started_at),
+            finalized("0x200", started_at + 1),
+        ];
+        script.extend(slot_reads(&[]));
+        let (url, server) = mock_rpc(script);
+        let mut client = KuruRpcTransactionClient::try_new(
+            KuruRpcTransactionClientConfig::new(url, format!("{:064x}", 1))
+                .with_chain_id(143)
+                .with_fees(10, 1),
+        )
+        .unwrap();
+        client.kuru2_relays = vec![Kuru2Relay::for_test_key(
+            "http://127.0.0.1:1".into(),
+            1,
+            3,
+            0,
+            true,
+        )];
+
+        cancel_kuru2_resting_at_startup_at(
+            &mut client,
+            &startup_params(),
+            started_at,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+
+        let params = server.join().unwrap();
+        assert_eq!(params[0], json!(["finalized", false]));
+        assert_eq!(params[1], json!(["finalized", false]));
+        for call in &params[2..] {
+            assert_eq!(call[1], "0x200");
+        }
+    }
+
+    /// An anchored cancel whose receipt omits `blockNumber` errors rather than
+    /// silently degrading the confirmation read-back to unanchored `"latest"`.
+    #[test]
+    fn an_anchored_cancel_without_a_receipt_block_number_is_an_error() {
+        let mut script = slot_reads(&[(4, 700_001)]);
+        script.extend([
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            (
+                "eth_sendRawTransactionSync",
+                json!({"result": {"status": "0x1"}}),
+            ),
+        ]);
+        let (url, server) = mock_rpc(script);
+        let mut client = KuruRpcTransactionClient::try_new(
+            KuruRpcTransactionClientConfig::new(url, format!("{:064x}", 1))
+                .with_chain_id(143)
+                .with_fees(10, 1),
+        )
+        .unwrap();
+        let error = cancel_resting_at_startup(
+            &mut RestingSlots {
+                client: &mut client,
+                market_address: MARKET,
+                account_id: 7,
+                gas: Kuru2Gas::default(),
+                moment: "shutdown",
+                read_block: Some(0x200),
+            },
+            "KURU2",
+        )
+        .unwrap_err();
+
+        assert!(
+            error.message().contains("receipt has no blockNumber"),
+            "{}",
+            error.message()
+        );
+        server.join().unwrap();
     }
 }
 

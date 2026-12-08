@@ -102,6 +102,8 @@ fn recorded(market_data_root: &Path, instrument: &str) -> Result<Option<Recorded
         "OKX" => ("okx/spot/events", okx_rules),
         "BINANCE" if monte_core::is_perp_symbol(symbol) => ("binance/usdm/events", binance_rules),
         "BINANCE" => ("binance/spot/events", binance_rules),
+        "BITGET" if monte_core::is_perp_symbol(symbol) => ("bitget/perp/events", bitget_rules),
+        "BITGET" => ("bitget/spot/events", bitget_rules),
         "BYBIT" if monte_core::is_perp_symbol(symbol) => ("bybit/linear/events", bybit_rules),
         "BYBIT" => ("bybit/spot/events", bybit_rules),
         "COINBASE" => ("coinbase/events", coinbase_rules),
@@ -265,6 +267,11 @@ fn okx_rules(definition: &Value) -> Result<RecordedSizeRules> {
 /// text. A sidecar written before Binance definitions carries none of them.
 fn binance_rules(definition: &Value) -> Result<RecordedSizeRules> {
     step_and_min_rules(definition, "step_size", "min_qty", "min_notional")
+}
+
+/// Whole steps of `qty_step`, `min_size`, and `min_notional`, all decimal text.
+fn bitget_rules(definition: &Value) -> Result<RecordedSizeRules> {
+    step_and_min_rules(definition, "qty_step", "min_size", "min_notional")
 }
 
 /// Whole steps of `qty_step`, `min_order_qty`, and `min_notional` (schema v2).
@@ -686,6 +693,32 @@ mod tests {
             RecordedSizeRules {
                 size_units: Some(10.0),
                 min_notional: None,
+                min_quantity: None,
+            }
+        );
+    }
+
+    #[test]
+    fn bitget_rules_read_qty_step_and_minimums() {
+        assert_eq!(
+            bitget_rules(&json!({
+                "qty_step": "0.0001",
+                "min_size": "0.0001",
+                "min_notional": "5"
+            }))
+            .unwrap(),
+            RecordedSizeRules {
+                size_units: Some(10_000.0),
+                min_notional: Some(5.0),
+                min_quantity: Some(0.0001),
+            }
+        );
+        // Spot definition without min_size still reads qty_step and min_notional.
+        assert_eq!(
+            bitget_rules(&json!({"qty_step": "0.000001", "min_notional": "1"})).unwrap(),
+            RecordedSizeRules {
+                size_units: Some(1_000_000.0),
+                min_notional: Some(1.0),
                 min_quantity: None,
             }
         );

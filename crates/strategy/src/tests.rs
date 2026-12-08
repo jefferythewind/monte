@@ -284,6 +284,105 @@ fn runtime_allows_only_cancels_when_stopped_or_paused() {
     }
 }
 
+#[test]
+fn runtime_cancels_quoter_in_cancel_only_modes_when_book_or_valuation_missing() {
+    let cancel_all = vec![OrderIntent::CancelAllForActor {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+    }];
+    let empty_books: BTreeMap<InstrumentId, BookEvent> = BTreeMap::new();
+    let empty_fair_values: BTreeMap<SignalId, SignalSnapshot> = BTreeMap::new();
+    let valid_fair_values =
+        BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let accepted = ActorOrderEvent {
+        timestamp: 42,
+        internal_order_id: InternalOrderId::from("Strategy:test|Quoter:q1|buy|1"),
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+        side: Side::Buy,
+        status: ActorOrderStatus::Resting,
+        remaining_quantity: 10.0,
+        filled_quantity: 0.0,
+        event: ActorOrderEventKind::Accepted,
+    };
+
+    for mode in [
+        StrategyMode::NormalPaused,
+        StrategyMode::ReducePositionPaused,
+        StrategyMode::NormalOutsideTradingHours,
+        StrategyMode::ReducePositionOutsideTradingHours,
+        StrategyMode::Stopped,
+    ] {
+        let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+        state.mode = mode;
+        let mut runtime = StrategyRuntime::new(state);
+        runtime.add_actor(ActorSlot::new(
+            Box::new(sample_quoter()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        ));
+        runtime.add_actor(ActorSlot::new(
+            Box::new(sample_aggressor()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        ));
+
+        for fair_values in [&empty_fair_values, &valid_fair_values] {
+            assert_eq!(
+                runtime.collect_actor_intents_from_updates(fair_values, &empty_books, &[], true),
+                cancel_all,
+                "forced update in {mode:?}"
+            );
+            assert_eq!(
+                runtime.collect_actor_intents_from_order_events(
+                    fair_values,
+                    &empty_books,
+                    std::slice::from_ref(&accepted),
+                    false,
+                ),
+                cancel_all,
+                "order event in {mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn runtime_skips_actors_in_trading_modes_when_book_or_valuation_missing() {
+    let empty_books: BTreeMap<InstrumentId, BookEvent> = BTreeMap::new();
+    let empty_fair_values: BTreeMap<SignalId, SignalSnapshot> = BTreeMap::new();
+    let valid_fair_values =
+        BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+
+    for mode in [StrategyMode::Normal, StrategyMode::ReducePosition] {
+        let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+        state.mode = mode;
+        let mut runtime = StrategyRuntime::new(state);
+        runtime.set_position_for_instrument("KURU1.MONUSDC", 10.0);
+        runtime.add_actor(ActorSlot::new(
+            Box::new(sample_quoter()),
+            "Midpoint:fair",
+            "KURU1.MONUSDC",
+            0.01,
+        ));
+
+        assert!(
+            runtime
+                .collect_actor_intents_from_updates(&valid_fair_values, &empty_books, &[], true)
+                .is_empty(),
+            "missing book in {mode:?}"
+        );
+        assert!(
+            runtime
+                .collect_actor_intents_from_updates(&empty_fair_values, &books(), &[], true)
+                .is_empty(),
+            "missing valuation in {mode:?}"
+        );
+    }
+}
+
 /// A runtime in `ReducePosition` with an Aggressor on `KURU1.MONUSDC`, whose
 /// venue sizes orders in 0.001s with a minimum order value of 10.
 fn reduce_position_runtime() -> StrategyRuntime {
@@ -3081,7 +3180,13 @@ fn engine_processes_book_events_through_valuation_and_strategy() {
 
     assert!(empty_fair_cycle.signal_notifications.is_empty());
     assert!(empty_fair_cycle.metrics.is_none());
-    assert!(empty_fair_cycle.order_intents.is_empty());
+    assert_eq!(
+        empty_fair_cycle.order_intents,
+        vec![OrderIntent::CancelAllForActor {
+            actor_id: ActorId::from("Quoter:engine"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+        }]
+    );
     assert!(empty_fair_cycle.order_requests.is_empty());
 
     let fair_cycle = engine
@@ -5742,5 +5847,365 @@ fn an_accept_and_fill_polled_together_run_the_actors_once_after_both() {
             .action_records
             .iter()
             .all(|record| record.trigger_type == ActionTriggerType::Fill)
+    );
+}
+
+#[test]
+fn pnl_mark_values_from_rejects_non_finite_marks() {
+    let config = StrategyConfig::from_json(
+        r#"
+        {
+          "actors": [
+            {
+              "id": "Quoter:kuru",
+              "type": "Quoter",
+              "valuation": "Midpoint:kuru",
+              "instrument": "KURU1.MONUSDC",
+              "post_only": true,
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            },
+            {
+              "id": "Quoter:perpl",
+              "type": "Quoter",
+              "valuation": "Midpoint:perpl",
+              "instrument": "PERPL.MONAUSDP",
+              "post_only": true,
+              "quantity": 1000,
+              "iterations_widen": 50,
+              "iterations_max": 100,
+              "baseline_edge_bps": 2,
+              "prop_skew_entry": 0.5,
+              "prop_skew_exit": 0.25,
+              "prop_maintain": 0.3
+            }
+          ],
+          "signals": [
+            {
+              "id": "Midpoint:kuru",
+              "type": "Midpoint",
+              "instrument": "KURU1.MONUSDC"
+            },
+            {
+              "id": "Midpoint:perpl",
+              "type": "Midpoint",
+              "instrument": "PERPL.MONAUSDP"
+            }
+          ],
+          "feeds": [
+            {
+              "instrument": "KURU1.MONUSDC"
+            },
+            {
+              "instrument": "PERPL.MONAUSDP"
+            }
+          ],
+          "pnl_monitor_params": {
+            "drawdown_reduce": 500,
+            "drawdown_shutdown": 1500,
+            "pnl_mark_resume_delay_seconds": 0
+          }
+        }
+        "#,
+    )
+    .unwrap();
+
+    let engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+
+    let valid_marks = BTreeMap::from([
+        (SignalId::from("Midpoint:kuru"), fair_value(100.0, true)),
+        (SignalId::from("Midpoint:perpl"), fair_value(200.0, true)),
+    ]);
+    assert_eq!(
+        engine.pnl_mark_values_from(&valid_marks),
+        Some(BTreeMap::from([
+            (InstrumentId::from("KURU1.MONUSDC"), 100.0),
+            (InstrumentId::from("PERPL.MONAUSDP"), 200.0),
+        ]))
+    );
+
+    for bad_value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let one_bad = BTreeMap::from([
+            (SignalId::from("Midpoint:kuru"), fair_value(bad_value, true)),
+            (SignalId::from("Midpoint:perpl"), fair_value(200.0, true)),
+        ]);
+        assert!(
+            engine.pnl_mark_values_from(&one_bad).is_none(),
+            "expected non-finite PnL mark {bad_value} to be rejected"
+        );
+    }
+}
+
+#[test]
+fn mark_to_position_value_at_pauses_and_preserves_risk_state_on_non_finite_inputs() {
+    let mut state = flat_state(DrawdownParams::new(10.0, 20.0));
+    let initial = state
+        .mark_to_position_value_at(100.0, 5.0, 0.0, 1)
+        .expect("finite mark should succeed");
+    assert_eq!(initial.high_water_mark, 5.0);
+    assert_eq!(initial.mode, StrategyMode::Normal);
+
+    for (fair_value, position_value, starting_position_value) in [
+        (f64::NAN, 5.0, 0.0),
+        (100.0, f64::NAN, 0.0),
+        (100.0, f64::INFINITY, 0.0),
+        (100.0, f64::NEG_INFINITY, 0.0),
+        (100.0, 5.0, f64::INFINITY),
+    ] {
+        assert!(
+            state
+                .mark_to_position_value_at(fair_value, position_value, starting_position_value, 2)
+                .is_none()
+        );
+        assert_eq!(state.mode, StrategyMode::NormalPaused);
+        assert_eq!(state.high_water_mark, 5.0);
+        assert_eq!(state.pnl_marks_valid_since, None);
+    }
+
+    // A subsequent finite mark resumes normally instead of tripping drawdown shutdown
+    // against a poisoned high-water mark.
+    let recovered = state
+        .mark_to_position_value_at(100.0, 5.0, 0.0, 3)
+        .expect("finite mark after invalid mark should succeed");
+    assert_eq!(recovered.mode, StrategyMode::Normal);
+    assert_eq!(recovered.high_water_mark, 5.0);
+    assert_eq!(recovered.drawdown, 0.0);
+}
+
+#[test]
+fn cancel_only_modes_retry_venue_error_cancel_rejection() {
+    for mode in [
+        StrategyMode::Stopped,
+        StrategyMode::NormalPaused,
+        StrategyMode::NormalOutsideTradingHours,
+    ] {
+        let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine");
+        let (mut engine, bid_id, _) = quote_with_ask_resting(options);
+        engine
+            .on_order_event(OrderEvent::Accepted {
+                timestamp: 7,
+                internal_order_id: bid_id.clone(),
+                venue_order_id: VenueOrderId::from("bid-venue"),
+                transaction_hash: None,
+            })
+            .unwrap();
+
+        engine
+            .strategy
+            .state
+            .drawdown_params
+            .pnl_mark_resume_delay_ns = 1_000_000_000;
+        engine.strategy.state.set_mode(mode, "cancel-only test");
+        let cancel_requests = engine
+            .order_manager
+            .apply_intents(
+                vec![OrderIntent::CancelAllForActor {
+                    actor_id: ActorId::from("Quoter:engine"),
+                    instrument: InstrumentId::from("KURU1.MONUSDC"),
+                }],
+                8,
+            )
+            .unwrap();
+        assert!(
+            cancel_requests.iter().any(|request| matches!(
+                request,
+                OrderRequest::Cancel(cancel) if cancel.internal_order_id == bid_id
+            )),
+            "initial cancel request for {mode:?}: {cancel_requests:?}"
+        );
+        assert_eq!(
+            engine.order_manager.live_order(&bid_id).unwrap().status,
+            monte_execution::OrderStatus::PendingCancel
+        );
+
+        let retry_cycle = engine
+            .on_order_event(OrderEvent::CancelRejected {
+                timestamp: 9,
+                internal_order_id: bid_id.clone(),
+                reason: RejectReason::VenueError("Hyperliquid: transient error".to_owned()),
+                transaction_hash: None,
+            })
+            .unwrap();
+
+        assert!(
+            matches!(
+                retry_cycle.order_requests.as_slice(),
+                [OrderRequest::Cancel(cancel)] if cancel.internal_order_id == bid_id
+            ),
+            "VenueError cancel rejection in {mode:?} must immediately retry cancel: {:?}",
+            retry_cycle.order_requests
+        );
+        assert_eq!(
+            engine.order_manager.live_order(&bid_id).unwrap().status,
+            monte_execution::OrderStatus::PendingCancel
+        );
+    }
+}
+
+#[test]
+fn stopped_rate_limited_cancel_rejection_still_respects_backoff() {
+    let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine");
+    let (mut engine, bid_id, _) = quote_with_ask_resting(options);
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 7,
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid-venue"),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    engine.request_shutdown_cancels(1_000_000_000).unwrap();
+
+    let reject_ts = 1_001_000_000;
+    let reject_cycle = engine
+        .on_order_event(OrderEvent::CancelRejected {
+            timestamp: reject_ts,
+            internal_order_id: bid_id.clone(),
+            reason: RejectReason::RateLimited("Hyperliquid: Rate limited".to_owned()),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    assert!(
+        reject_cycle.order_requests.is_empty(),
+        "rate-limited cancel rejection must wait for backoff: {:?}",
+        reject_cycle.order_requests
+    );
+    let (deadline_ns, trigger) = engine
+        .next_deadline()
+        .expect("rate-limit backoff deadline should be scheduled");
+    assert_eq!(trigger, ActionTriggerType::RateLimitBackoff);
+    assert!(deadline_ns > reject_ts);
+
+    let deadline_cycle = engine.on_deadline(deadline_ns, trigger).unwrap();
+    assert!(
+        matches!(
+            deadline_cycle.order_requests.as_slice(),
+            [OrderRequest::Cancel(cancel)] if cancel.internal_order_id == bid_id
+        ),
+        "backoff deadline must send the owed cancel: {:?}",
+        deadline_cycle.order_requests
+    );
+}
+
+#[test]
+fn stopped_already_filled_cancel_rejection_does_not_retry_cancel() {
+    let options = RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine");
+    let (mut engine, bid_id, _) = quote_with_ask_resting(options);
+    engine
+        .on_order_event(OrderEvent::Accepted {
+            timestamp: 7,
+            internal_order_id: bid_id.clone(),
+            venue_order_id: VenueOrderId::from("bid-venue"),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    engine.request_shutdown_cancels(8).unwrap();
+
+    let reject_cycle = engine
+        .on_order_event(OrderEvent::CancelRejected {
+            timestamp: 9,
+            internal_order_id: bid_id.clone(),
+            reason: RejectReason::OrderAlreadyFilled,
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    assert!(
+        reject_cycle.order_requests.is_empty(),
+        "OrderAlreadyFilled moves order to PendingFill and must not resend cancel: {:?}",
+        reject_cycle.order_requests
+    );
+    assert_eq!(
+        engine.order_manager.live_order(&bid_id).unwrap().status,
+        monte_execution::OrderStatus::PendingFill
+    );
+}
+
+#[test]
+fn runtime_reevaluates_only_rejected_actor_on_cancel_rejected_when_stopped() {
+    let mut state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    state.set_mode(StrategyMode::Stopped, "operator stop");
+    let mut runtime = StrategyRuntime::new(state);
+    runtime.add_actor(ActorSlot::new(
+        Box::new(StaticIntentActor::new(
+            "Actor:kuru",
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Actor:kuru"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+            }],
+        )),
+        "Midpoint:fair",
+        "KURU1.MONUSDC",
+        0.01,
+    ));
+    runtime.add_actor(ActorSlot::new(
+        Box::new(StaticIntentActor::new(
+            "Actor:perpl",
+            vec![OrderIntent::CancelAllForActor {
+                actor_id: ActorId::from("Actor:perpl"),
+                instrument: InstrumentId::from("PERPL.MONAUSDP"),
+            }],
+        )),
+        "Midpoint:fair",
+        "PERPL.MONAUSDP",
+        0.01,
+    ));
+    let fair_values = BTreeMap::from([(SignalId::from("Midpoint:fair"), fair_value(100.0, true))]);
+    let books = BTreeMap::from([
+        (
+            InstrumentId::from("KURU1.MONUSDC"),
+            BookEvent::new(
+                "KURU1.MONUSDC",
+                vec![BookLevel::new(99.0, 1000.0)],
+                vec![BookLevel::new(101.0, 1000.0)],
+            ),
+        ),
+        (
+            InstrumentId::from("PERPL.MONAUSDP"),
+            BookEvent::new(
+                "PERPL.MONAUSDP",
+                vec![BookLevel::new(99.0, 1000.0)],
+                vec![BookLevel::new(101.0, 1000.0)],
+            ),
+        ),
+    ]);
+    let event = ActorOrderEvent {
+        timestamp: 42,
+        internal_order_id: InternalOrderId::from("Strategy:test|Actor:kuru|buy|1"),
+        actor_id: ActorId::from("Actor:kuru"),
+        instrument: InstrumentId::from("KURU1.MONUSDC"),
+        side: Side::Buy,
+        status: ActorOrderStatus::Resting,
+        remaining_quantity: 10.0,
+        filled_quantity: 0.0,
+        event: ActorOrderEventKind::CancelRejected {
+            reason: "Hyperliquid: transient error".to_owned(),
+        },
+    };
+
+    assert_eq!(
+        runtime.collect_actor_intents_from_order_events(
+            &fair_values,
+            &books,
+            std::slice::from_ref(&event),
+            false
+        ),
+        vec![OrderIntent::CancelAllForActor {
+            actor_id: ActorId::from("Actor:kuru"),
+            instrument: InstrumentId::from("KURU1.MONUSDC"),
+        }]
     );
 }

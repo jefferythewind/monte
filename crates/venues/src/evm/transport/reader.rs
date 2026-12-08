@@ -96,14 +96,29 @@ impl Reader {
     /// The answer to `method` with `params`, if it has arrived. Otherwise ask
     /// for it, once per poll, and note that this run is waiting.
     pub(super) fn read(&mut self, method: &str, params: Value) -> Option<Result<Value>> {
-        while let Ok(answer) = self.answers.try_recv() {
-            if answer.generation == self.generation {
-                self.received.insert(answer.key, answer.result);
+        let mut disconnected = false;
+        loop {
+            match self.answers.try_recv() {
+                Ok(answer) => {
+                    if answer.generation == self.generation {
+                        self.received.insert(answer.key, answer.result);
+                    }
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    disconnected = true;
+                    break;
+                }
             }
         }
         let key = format!("{method} {params}");
         if let Some(result) = self.received.get(&key) {
             return Some(result.clone());
+        }
+        if disconnected {
+            // The thread is gone; answer so the poll fails rather than waits forever.
+            self.waiting = false;
+            return Some(Err(ExecutionError::new("RPC reader thread stopped")));
         }
         self.waiting = true;
         if self.asked.insert(key.clone()) {
@@ -140,5 +155,40 @@ impl Reader {
         self.received.clear();
         self.asked.clear();
         self.waiting = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn disconnected_reader_fails_even_for_in_flight_request() {
+        let (requests, request_rx) = mpsc::channel();
+        let (answer_tx, answers) = mpsc::channel();
+        let mut reader = Reader {
+            requests,
+            answers,
+            generation: 0,
+            received: HashMap::new(),
+            asked: HashSet::new(),
+            waiting: false,
+        };
+
+        // First call puts the key in `asked` and waits for an answer.
+        assert!(reader.read("eth_blockNumber", json!([])).is_none());
+        assert!(reader.take_waiting());
+
+        // Simulate the reader thread dying while that request is in flight.
+        drop(request_rx);
+        drop(answer_tx);
+
+        let err = reader
+            .read("eth_blockNumber", json!([]))
+            .expect("must return error rather than wait forever")
+            .unwrap_err();
+        assert!(err.message().contains("stopped"), "{err}");
+        assert!(!reader.take_waiting());
     }
 }

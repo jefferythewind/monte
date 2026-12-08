@@ -175,6 +175,39 @@ impl MarketState {
             payload,
         })
     }
+
+    /// Typed fast-path for `orderbook` frames, avoiding `serde_json::Value` DOM
+    /// allocation per level.
+    pub fn parse_orderbook(
+        &mut self,
+        raw_symbol: &str,
+        source_ms: i64,
+        raw_bids: &[(&str, &str, Option<&str>)],
+        raw_asks: &[(&str, &str, Option<&str>)],
+        timestamp_ns: i64,
+        sequence: i64,
+        session: &str,
+    ) -> Result<Event> {
+        ensure!(timestamp_ns > 0, "invalid receive timestamp");
+        ensure!(source_ms >= 0, "negative source timestamp");
+        let bids = parse_typed_levels(raw_bids, true)?;
+        let asks = parse_typed_levels(raw_asks, false)?;
+        self.bbo = bids
+            .first()
+            .zip(asks.first())
+            .and_then(|(bid, ask)| (bid.price < ask.price).then_some((bid.price, ask.price)));
+        Ok(Event {
+            timestamp_ns,
+            source_timestamp_ns: source_ms
+                .checked_mul(1_000_000)
+                .context("source timestamp overflow")?,
+            raw_symbol: raw_symbol.to_owned(),
+            sequence,
+            session: session.into(),
+            checkpoint: false,
+            payload: Payload::Book { bids, asks },
+        })
+    }
     fn infer_side(&mut self, price: f64) -> Option<Direction> {
         let side = match self.bbo {
             Some((_, ask)) if price >= ask => Some(Direction::Buy),
@@ -230,43 +263,60 @@ fn decimal(value: &Value) -> Result<f64> {
     Ok(number)
 }
 fn levels(value: &Value, descending: bool) -> Result<Vec<Level>> {
-    let levels = value
+    let raw = value
         .as_array()
         .context("book side must be an array")?
         .iter()
         .map(|l| {
-            let price = decimal(&l["price"])?;
-            let quantity = decimal(&l["quantity"])?;
-            ensure!(
-                price > 0.0 && quantity > 0.0,
-                "invalid HelloTrade book level"
-            );
+            let price = l["price"].as_str().context("expected decimal string")?;
+            let quantity = l["quantity"].as_str().context("expected decimal string")?;
             let number_of_orders = l
                 .get("numberOfOrders")
                 .filter(|v| !v.is_null())
-                .map(|v| {
-                    let count = v
-                        .as_str()
-                        .context("order count must be a string")?
-                        .parse::<i64>()?;
-                    ensure!(count >= 0, "negative order count");
-                    Ok::<_, anyhow::Error>(count)
-                })
+                .map(|v| v.as_str().context("order count must be a string"))
                 .transpose()?;
-            Ok(Level {
-                price,
-                quantity,
-                number_of_orders,
-            })
+            Ok((price, quantity, number_of_orders))
         })
         .collect::<Result<Vec<_>>>()?;
+    parse_typed_levels(&raw, descending)
+}
+
+fn parse_typed_levels(
+    raw: &[(&str, &str, Option<&str>)],
+    descending: bool,
+) -> Result<Vec<Level>> {
+    let mut out = Vec::with_capacity(raw.len());
+    for &(price_s, qty_s, orders_s) in raw {
+        let price = price_s.parse::<f64>()?;
+        let quantity = qty_s.parse::<f64>()?;
+        ensure!(
+            price.is_finite() && quantity.is_finite(),
+            "non-finite HelloTrade number"
+        );
+        ensure!(
+            price > 0.0 && quantity > 0.0,
+            "invalid HelloTrade book level"
+        );
+        let number_of_orders = orders_s
+            .map(|s| {
+                let count = s.parse::<i64>()?;
+                ensure!(count >= 0, "negative order count");
+                Ok::<_, anyhow::Error>(count)
+            })
+            .transpose()?;
+        out.push(Level {
+            price,
+            quantity,
+            number_of_orders,
+        });
+    }
     ensure!(
-        levels.windows(2).all(|w| if descending {
+        out.windows(2).all(|w| if descending {
             w[0].price > w[1].price
         } else {
             w[0].price < w[1].price
         }),
         "unordered or duplicate HelloTrade levels"
     );
-    Ok(levels)
+    Ok(out)
 }

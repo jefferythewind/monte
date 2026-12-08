@@ -1,9 +1,33 @@
+import fs from "node:fs";
+import path from "node:path";
 import { withMermaid } from "vitepress-plugin-mermaid";
+import {
+  DEFAULT_SITE_DESCRIPTION,
+  OG_HEIGHT,
+  OG_WIDTH,
+  extractPageDescription,
+  generateOgImages,
+  getCategoryLabel,
+  getOgImageRelPath,
+  getRoutePath,
+  resolveSiteUrl,
+} from "./og.mjs";
+
+const siteUrl = resolveSiteUrl();
+const ogPages = new Map<
+  string,
+  {
+    title: string;
+    description: string;
+    category: string;
+    routePath: string;
+    ogImageRelPath: string;
+  }
+>();
 
 const config = withMermaid({
   title: "monte",
-  description:
-    "Open-source Rust & Python market-making framework across CEXs and on-chain order books.",
+  description: DEFAULT_SITE_DESCRIPTION,
   srcDir: "./content",
   outDir: "./dist",
   cleanUrls: true,
@@ -15,8 +39,82 @@ const config = withMermaid({
     "README.md": "index.md",
     "(.*)/README.md": "(.*)/index.md",
   },
+  transformPageData(pageData, ctx) {
+    if (pageData.frontmatter?.description) {
+      return;
+    }
+    const sourcePath = path.join(ctx.siteConfig.srcDir, pageData.filePath);
+    if (fs.existsSync(sourcePath)) {
+      const markdown = fs.readFileSync(sourcePath, "utf8");
+      pageData.description = extractPageDescription(
+        markdown,
+        DEFAULT_SITE_DESCRIPTION
+      );
+    }
+  },
+  transformHead({ pageData }) {
+    if (!pageData.relativePath || pageData.isNotFound) {
+      return [];
+    }
+
+    const routePath = getRoutePath(pageData.relativePath);
+    const ogImageRelPath = getOgImageRelPath(pageData.relativePath);
+    const ogImageUrl = `${siteUrl}/${ogImageRelPath}`;
+    const pageUrl = `${siteUrl}${routePath}`;
+    const rawTitle = pageData.title || "monte";
+    const ogTitle =
+      routePath === "/"
+        ? "monte — Rust & Python Market-Making Framework"
+        : `${rawTitle} | monte`;
+    const cardTitle =
+      routePath === "/" ? "Rust & Python Market-Making Framework" : rawTitle;
+    const description = pageData.description || DEFAULT_SITE_DESCRIPTION;
+    const category = getCategoryLabel(pageData.relativePath);
+
+    ogPages.set(pageData.relativePath, {
+      title: cardTitle,
+      description,
+      category,
+      routePath,
+      ogImageRelPath,
+    });
+
+    return [
+      [
+        "meta",
+        {
+          property: "og:type",
+          content: routePath === "/" ? "website" : "article",
+        },
+      ],
+      ["meta", { property: "og:site_name", content: "monte" }],
+      ["meta", { property: "og:title", content: ogTitle }],
+      ["meta", { property: "og:description", content: description }],
+      ["meta", { property: "og:url", content: pageUrl }],
+      ["meta", { property: "og:image", content: ogImageUrl }],
+      ["meta", { property: "og:image:width", content: String(OG_WIDTH) }],
+      ["meta", { property: "og:image:height", content: String(OG_HEIGHT) }],
+      ["meta", { property: "og:image:type", content: "image/png" }],
+      ["meta", { property: "og:image:alt", content: ogTitle }],
+      ["meta", { name: "twitter:card", content: "summary_large_image" }],
+      ["meta", { name: "twitter:title", content: ogTitle }],
+      ["meta", { name: "twitter:description", content: description }],
+      ["meta", { name: "twitter:image", content: ogImageUrl }],
+    ];
+  },
+  async buildEnd(siteConfig) {
+    const startMs = Date.now();
+    const count = await generateOgImages(ogPages, siteConfig.outDir, siteUrl);
+    ogPages.clear();
+    console.log(
+      `Generated ${count} OpenGraph images in ${((Date.now() - startMs) / 1000).toFixed(2)}s`
+    );
+  },
   themeConfig: {
-    logo: "/monte-logo.svg",
+    logo: {
+      light: "/monte-logo-black.svg",
+      dark: "/monte-logo-white.svg",
+    },
     siteTitle: false,
     search: {
       provider: "local",
@@ -26,7 +124,13 @@ const config = withMermaid({
       { text: "Quickstart", link: "/quickstart" },
       { text: "Architecture", link: "/architecture/overview" },
       { text: "Venues", link: "/venues/market-data/" },
-      { text: "Interactive Demo ↗", link: "/demo/", target: "_self" },
+      {
+        text: "Interactive Demos",
+        items: [
+          { text: "Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
+          { text: "LiveViewer Demo ↗", link: "/demo/live-viewer/", target: "_self" },
+        ],
+      },
     ],
     sidebar: [
       {
@@ -41,6 +145,7 @@ const config = withMermaid({
           { text: "Glossary", link: "/glossary" },
           { text: "Troubleshooting & FAQ", link: "/troubleshooting" },
           { text: "Interactive Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
+          { text: "Interactive LiveViewer Demo ↗", link: "/demo/live-viewer/", target: "_self" },
         ],
       },
       {
@@ -71,17 +176,100 @@ const config = withMermaid({
         text: "Research Workflow",
         collapsed: true,
         items: [
-          { text: "Signal Library", link: "/signals/" },
-          { text: "Fit Signals", link: "/signals/fit-signals" },
+          {
+            text: "Signal Library",
+            link: "/signals/",
+            collapsed: true,
+            items: [
+              {
+                text: "Price and Depth",
+                collapsed: true,
+                items: [
+                  { text: "Midpoint", link: "/signals/midpoint" },
+                  { text: "Microprice", link: "/signals/microprice" },
+                  { text: "PriceForSize", link: "/signals/price-for-size" },
+                  { text: "PriceForNotional", link: "/signals/price-for-notional" },
+                  {
+                    text: "PriceForRestingQuantity",
+                    link: "/signals/price-for-resting-quantity",
+                  },
+                  { text: "BookField", link: "/signals/book-field" },
+                  { text: "PassiveOFIImpulse", link: "/signals/passive-ofi-impulse" },
+                ],
+              },
+              {
+                text: "Trade and Metadata",
+                collapsed: true,
+                items: [
+                  { text: "TradeAttrImpulse", link: "/signals/trade-attr-impulse" },
+                  {
+                    text: "TradePacketAccumulatorImpulse",
+                    link: "/signals/trade-packet-accumulator-impulse",
+                  },
+                  { text: "BlockchainAttr", link: "/signals/blockchain-attr" },
+                  { text: "MarketDataCounter", link: "/signals/market-data-counter" },
+                ],
+              },
+              {
+                text: "Time and State",
+                collapsed: true,
+                items: [
+                  { text: "TimeClock", link: "/signals/time-clock" },
+                  { text: "Now", link: "/signals/now" },
+                  { text: "Hold", link: "/signals/hold" },
+                  { text: "PreviousPacket", link: "/signals/previous-packet" },
+                  { text: "Accumulator", link: "/signals/accumulator" },
+                  { text: "Aggregate", link: "/signals/aggregate" },
+                ],
+              },
+              {
+                text: "Smoothing and Bands",
+                collapsed: true,
+                items: [
+                  { text: "EMA", link: "/signals/ema" },
+                  { text: "WeightedEMA", link: "/signals/weighted-ema" },
+                  { text: "VolumeClockedEMA", link: "/signals/volume-clocked-ema" },
+                  { text: "BollingerBand", link: "/signals/bollinger-band" },
+                ],
+              },
+              {
+                text: "Math and Control Flow",
+                collapsed: true,
+                items: [
+                  { text: "Expression", link: "/signals/expression" },
+                  { text: "LinearCombination", link: "/signals/linear-combination" },
+                  { text: "Cond", link: "/signals/cond" },
+                  { text: "Constant", link: "/signals/constant" },
+                  { text: "Invalid", link: "/signals/invalid" },
+                ],
+              },
+              { text: "Fit Signals", link: "/signals/fit-signals" },
+            ],
+          },
           { text: "Sample Signals", link: "/core-workflow/signal-sampling" },
           { text: "Signal Viewer", link: "/core-workflow/signal-viewer" },
           { text: "Fit a Model", link: "/core-workflow/fitting-a-model" },
           { text: "Build a Strategy & Simulate", link: "/core-workflow/build-a-strategy" },
           { text: "Post-Trade Analysis", link: "/core-workflow/post-trade-analysis" },
           { text: "Write a New Signal", link: "/core-workflow/writing-a-new-signal" },
+          {
+            text: "Signal Research Best Practices",
+            link: "/core-workflow/signal-research-best-practices",
+          },
           { text: "Feed Replay", link: "/core-workflow/feed-replay" },
           { text: "Profiling", link: "/core-workflow/profiling" },
           { text: "Testing", link: "/core-workflow/testing" },
+        ],
+      },
+      {
+        text: "Recipes",
+        collapsed: false,
+        items: [
+          { text: "All Recipes", link: "/recipes/" },
+          {
+            text: "Developing a New Signal: PassiveOFIImpulse",
+            link: "/recipes/developing-a-new-signal",
+          },
         ],
       },
       {

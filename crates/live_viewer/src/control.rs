@@ -13,13 +13,13 @@ pub(crate) fn send_strategy_control(
     shared: &SharedState,
     body: &[u8],
 ) -> Result<Vec<u8>> {
-    let mut value: JsonValue =
+    let value: JsonValue =
         serde_json::from_slice(body).context("strategy control request is not valid JSON")?;
     let object = value
-        .as_object_mut()
+        .as_object()
         .ok_or_else(|| anyhow!("strategy control request must be an object"))?;
     let strategy_id = object
-        .remove("strategy_id")
+        .get("strategy_id")
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
         .ok_or_else(|| anyhow!("strategy control request is missing strategy_id"))?;
     if !object.contains_key("command") {

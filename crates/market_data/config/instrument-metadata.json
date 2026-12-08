@@ -3100,6 +3100,2193 @@
     "GATE.ZTTUSDTP": {
       "quantity_multiplier": 1
     },
+    "KUCOIN.0GUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.1000000MOGUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.10000CATUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.10000REKTUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.10000SATSUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.1000BONKUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.1000CHEEMSUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.1000RATSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.1INCHUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.1MBABYDOGEUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.2U2USDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.2ZUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.4USDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AAOIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AAPLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AAVEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ACEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ACHUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.ACNXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ACTSOLUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ACUUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ADAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ADBEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AEONUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AEROUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AEVOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AGLDUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AGPUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.AGTUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.AIGENSYNUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.AINUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AIOTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AIOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AIXBTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AKEUSDTP": {
+      "quantity_multiplier": 10000.0
+    },
+    "KUCOIN.ALABUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ALCHUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ALGOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ALICEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ALLOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ALPINEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ALTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AMATUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AMCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AMDLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.AMDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AMZNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ANIMEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ANKRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ANTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.APEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.API3USDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.APLDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.APPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.APRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.APTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ARBUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ARCUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ARIAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ARKMUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ARKUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ARMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ARPAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ARUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ARXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ASMLUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.ASRUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ASTERUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ASTRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ASTSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ATHUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ATOMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ATUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AUCTIONUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.AUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AVAAIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AVAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AVAXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.AVGOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AVNTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AWEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AXISUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.AXLUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.AXSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.AXTIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.AZTECUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.B2USDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BABAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BABYUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BANANAS31USDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.BANANAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BANDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BANKUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BANUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BARDUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BASEDUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BASUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BATUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BBUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BBXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BCHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BDXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BEATUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BELUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BERAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BICOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BIGTIMEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BILLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BINANCELIFEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BIOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BIRBUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BITOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BLENDUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BLESSUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.BLUAIUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.BLURUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BMNRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BMTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BNBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BNCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BNTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.BOMEUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.BOTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BRETTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BREVUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BRKBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BROCCOLI714USDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.BRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BSBUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BSPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BSVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BTCUSDCP": {
+      "quantity_multiplier": 0.0001
+    },
+    "KUCOIN.BTCUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.BTRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BTWUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.BWETUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.BXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.BYDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.BZUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.C98USDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CAKEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CAPUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.CARVUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CASHCATUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CATIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CBRSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CCUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CELOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CELRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CETUSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CFGUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CFXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CGPTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CHILLGUYUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CHIPUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.CHRUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CHZUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CIENUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CKBUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.CLANKERUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.CLOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.COAIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.COHRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.COINUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.COLLECTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.COMPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.COOKIEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.COPPERUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.COSTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.COTIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.COWUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CPUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.CRCLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CRDOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CRMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CROSSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CROUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CRVUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CRWDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CRWVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CSCOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.CSOPSAMSUNG2LUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.CSOPSKHYNIX2LUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CTRUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.CTSIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CVCUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.CVXUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CYBERUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CYPHUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.CYSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DASHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.DATAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DEEPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DELLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.DISUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.DJTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.DKNGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.DODOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DOGEUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.DOGSUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.DOLOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DOODUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.DOSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DOTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.DRAMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.DRIFTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.DUSKUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.DYDXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.DYMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.EBAYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.EDENUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.EDGEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.EDUUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.EGLDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.EIGENUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ELSAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ENAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ENJUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ENSOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ENSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ERAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ESEUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.ESIMUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.ESPORTSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ESPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ETCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ETHFIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ETHUSDCP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.ETHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.EULUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.EVAAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.EWJUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.EWYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.EWZSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.EWZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.FARTCOINUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.FETUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.FFUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.FHEUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.FIGHTUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.FILUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.FLEXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.FLNCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.FLOCKUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.FLOKIUSDTP": {
+      "quantity_multiplier": 100000.0
+    },
+    "KUCOIN.FLOWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.FLUIDUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.FLUXUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.FOGOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.FOLKSUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.FORMUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.FRAXUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.FRHCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.FUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.FWDIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.GALAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GASUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GDXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.GENIUSUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GEVUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.GIGADEVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.GIGGLEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.GLWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.GMEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.GMTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GMXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.GOATUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GOOGLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.GPROUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GPSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.GRAMUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GRASSUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GRIFFAINUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GRTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GRVTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.GSUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.GTCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.GUAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.GUNUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.GUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.GWEIUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.HAEDALUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HAJIMIUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.HANAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HANMIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.HBARUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.HEIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.HEMIUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.HIMSUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.HIVEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HMSTRUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.HOLOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HOMEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.HOODUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.HOTUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.HPEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.HUMAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HYPERUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.HYPEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.HYUNDAIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.IBITUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.IBMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ICNTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ICPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.IDOLUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.IDUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.IGVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ILVUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.IMXUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.INFQUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.INITUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.INJUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.INTCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.INTWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.INUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.INXUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.IONQUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.IOTAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.IOTXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.IOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.IRENUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.IRYSUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.IWMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.JASMYUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.JCTUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.JELLYJELLYUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.JNJUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.JOEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.JPMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.JTOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.JUPUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.KAIAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.KAITOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.KASUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.KATUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.KAVAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.KCSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.KERNELUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.KGENUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.KIOXIAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.KITEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.KLACUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.KNCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.KOMAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.KORUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.KOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.KSMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.KSTRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.KUAISHOUUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LABUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.LAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LDOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.LIGHTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LINEAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.LINKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.LISTAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LITEUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.LITUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LLYUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.LONGXIAUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.LPTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LQTYUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LRCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LRCXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.LTCUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.LUNAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.LUNCUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.LUNRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.LYNUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.LYTEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MAGICUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MAGMAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MANAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MANTAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MANTRAUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.MARAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MARSCOINUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MASKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MAVIAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MAVUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MCDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MEGAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MEITUANUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MELANIAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MEMEUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.MERLUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.METAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.METISUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.METUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MEWUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.MINAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MINIMAXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MIRAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MMTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MOCAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MONUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MOODENGUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MOONSHOTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MORPHOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MOVEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MOVRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MRNAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MRVLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MSFTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MSTRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MSTUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MTLUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.MUBARAKUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.MUUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MUUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.MVLLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.MYXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.NAORISUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.NATGASUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.NAVERUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.NBISUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.NEARUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NEIROCTOUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.NEOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NESUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.NETUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.NEWTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.NEXUSDTP": {
+      "quantity_multiplier": 100000.0
+    },
+    "KUCOIN.NFLXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.NIGHTUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.NILUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.NIOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.NIULAIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.NKEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NMRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NOKUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NOMUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.NOTUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.NOWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.NPCUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.NVDAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.NVDLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NVOUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.NXPCUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.OGNUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.OGUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.OKLOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ONDOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ONDSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ONEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ONTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ONUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.OPENAIUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.OPENUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.OPGUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.OPNUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.OPUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ORBSUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.ORCAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ORCLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ORDERUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ORDIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.OURAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.OUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.PANWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.PARTIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PAXGUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.PAYPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.PDDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.PENDLEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.PENGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.PENGUUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PEOPLEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PEPEUSDTP": {
+      "quantity_multiplier": 520000.0
+    },
+    "KUCOIN.PFEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.PHAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PIEVERSEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PIPPINUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PIXELUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.PLTRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.PLUMEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PNUTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.POETUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.POLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.POLYXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PONSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.POPCATUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.POPMARTUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.PORTALUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.POWERUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.POWRUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PREDICTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.PRLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.PROMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.PROSUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.PROVEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.PUMPUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.PURRUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.PYBOBOUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.PYPLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.PYTHUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.QCOMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.QNTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.QNTXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.QQQUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.QTUMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.QUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.RAMUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.RAREUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.RAVEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.RAYUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.RDDTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.RDWUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.READYUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.RECALLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.REDSTONEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.RENDERUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.RESOLVUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.REUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.REZUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.RIFUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.RIVERUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.RIVNUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.RKLBUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ROBOUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.RONUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ROSEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.RSRUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.RUMUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.RUNEUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.RVNUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SAGAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SAHARAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SAMSUNGEMUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.SAMSUNGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SANDUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SAPIENUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SCRUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SECZUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SEIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SENTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SFPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SHAZUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SHEINHKDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SHELLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SHIBUSDTP": {
+      "quantity_multiplier": 100000.0
+    },
+    "KUCOIN.SHOPUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SIGNUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.SIRENUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SKDDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SKHYNIXUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.SKHYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SKLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SKRUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.SKUUUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SKYAIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SKYUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SLXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SMCIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SMHUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SNDKUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SNOWUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SNXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SOFIUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SOLAYERUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SOLUSDCP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SOLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SOLVUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SOMIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SONICUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SONYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SOONUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SOPHUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.SOXLUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SOXSUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.SOXXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SPACEUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.SPCXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SPELLUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.SPKUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.SPXUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SPYUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SQDUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SQQQUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SSVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.STABLEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.STARUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.STBLUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.STEEMUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.STOUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.STRCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.STRKUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.STXUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.STXXUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.SUIUSDCP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SUIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SUNUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.SUPERUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SUSHIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.SWARMSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SXTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.SYRUPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.TACUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.TAGUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.TAIKOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TAKEUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.TAOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.TEMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TENCENTHKDUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TENCENTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TERUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.THETAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.THEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TIAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TMFUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.TNSRUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TOSHIUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.TOWNSUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.TQQQUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TRADOORUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TRBUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.TREEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TRIAUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.TRUMPUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.TRUSTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.TRUTHUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.TRXUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.TSLAUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TSLLUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.TSMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TSTBSCUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.TTWOUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TURBOUSDTP": {
+      "quantity_multiplier": 10000.0
+    },
+    "KUCOIN.TURTLEUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.TUTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.TWSTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TWTUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.TXNUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.TZAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.UAIUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.UBERUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.UBUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.UMAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.UNIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.URNMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.USARUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.USDCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.USDEXUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.USDGUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.USELESSUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.USTCUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.USUALUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.USUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.UVXYUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.VANAUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.VELOUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.VELVETUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.VETUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.VIRTUALUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.VRTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.VRUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.VSTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.VUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.VVVUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.WALUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.WAVESUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.WAXPUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.WCTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.WDCUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.WENUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.WETUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.WIFUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.WLDUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.WLFIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.WMTUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.WOOUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.WUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.XAGUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.XAIUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.XANUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.XAUTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.XDCUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.XDPUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.XECUSDTP": {
+      "quantity_multiplier": 100000.0
+    },
+    "KUCOIN.XIAOMIHKDUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.XLEUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.XLMUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.XMRUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.XNYUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.XOMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.XPDUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.XPINUSDTP": {
+      "quantity_multiplier": 1000.0
+    },
+    "KUCOIN.XPLUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.XPTUSDTP": {
+      "quantity_multiplier": 0.001
+    },
+    "KUCOIN.XRPUSDCP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.XRPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.XTZUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.XVGUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.XVSUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.YBUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.YFIUSDTP": {
+      "quantity_multiplier": 0.0001
+    },
+    "KUCOIN.YGGUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ZAMAUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ZBTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ZCSHUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ZECUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ZENUSDTP": {
+      "quantity_multiplier": 0.1
+    },
+    "KUCOIN.ZEREBROUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ZESTUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ZETAUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ZHIPUUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ZHONGJIUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ZILUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ZKCUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ZKPUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ZKUSDTP": {
+      "quantity_multiplier": 10.0
+    },
+    "KUCOIN.ZMUSDTP": {
+      "quantity_multiplier": 0.01
+    },
+    "KUCOIN.ZORAUSDTP": {
+      "quantity_multiplier": 100.0
+    },
+    "KUCOIN.ZROUSDTP": {
+      "quantity_multiplier": 1.0
+    },
+    "KUCOIN.ZRXUSDTP": {
+      "quantity_multiplier": 10.0
+    },
     "OKX.0GUSDTP": {
       "quantity_multiplier": 1
     },

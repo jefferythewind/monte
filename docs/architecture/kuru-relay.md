@@ -172,8 +172,9 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   here"), matching a direct call, which binds none. The slot map's reuse
   rule is what keeps a delayed op off a slot's next occupant.
 - The account's slots are shared with anything else trading it in that
-  market; the account lock keeps other strategies off it. Startup cancels
-  every occupied slot.
+  market; the account lock keeps other strategies off it. Startup waits for a
+  `finalized` block stamped strictly after startup began, reads every slot
+  pinned to that block, and cancels every occupied slot.
 
 ## Reading Receipts
 
@@ -308,13 +309,17 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   1. Close the signing gate every key's worker signs through. A call still
      queued is dropped unsigned.
   2. Wait until the latest deadline any key signed, plus 2 s for block
-     time, has passed. After that, no intent of this run can still land.
-  3. Cancel every occupied slot with the first key and read the slots again,
-     as startup does (up to three rounds). Logs read `resting at shutdown`.
-     A cancel Relay's wrapper caught fails the sweep (and startup) with its
-     reason, such as `shutdown cancel 0x…: intent failed: <error>`. So does
-     a transaction that shows neither the cancel's intent run nor a failure
-     (`does not show intent nonce N run`).
+     time, has passed on the host clock, then read the node's `finalized`
+     block until one is stamped strictly after that deadline (up to 10 s
+     more), as in [Lost Replies](#lost-replies). After that block, no intent
+     of this run can still land.
+  3. Read every slot pinned to that finalized block, cancel every occupied
+     slot with the first key, and read the slots again pinned to the cancel's
+     receipt block, as startup does (up to three rounds). Logs read `resting
+     at shutdown`. A cancel Relay's wrapper caught fails the sweep (and
+     startup) with its reason, such as `shutdown cancel 0x…: intent failed:
+     <error>`. So does a transaction that shows neither the cancel's intent
+     run nor a failure (`does not show intent nonce N run`).
 - The wait is at most `KURU_RELAY_DEADLINE_SECS` (10 s) past the last
   signature, and usually less, since the shutdown cancels take time too.
 - A process killed without a graceful shutdown skips the sweep; the next

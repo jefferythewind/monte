@@ -514,6 +514,7 @@ fn receipt(success: bool, logs: Vec<KuruTransactionLog>) -> KuruTransactionRecei
         tx_hash: "0xfeed".to_owned(),
         timestamp: 5,
         receipt_poll_start_ts: 4,
+        block_number: None,
         block_ts: None,
         success,
         logs,
@@ -1351,9 +1352,10 @@ fn relay_worker_renews_token_and_socket_between_orders() {
     use crate::mock_rpc::mock_rpc;
     use serde_json::json;
 
-    // 4 s above TOKEN_RENEW_MARGIN (120 s): fresh for orders 1..4 (sent in the
-    // first ~2.5 s), then due for renewal once order 4 settles past IDLE_CHECK.
-    let expires_soon = chrono::Utc::now() + chrono::Duration::seconds(124);
+    // 350 ms above TOKEN_RENEW_MARGIN (120 s): fresh for orders 1..4 (sent in
+    // the first ~250 ms), then due for renewal once order 4 settles past the
+    // 500 ms test IDLE_CHECK.
+    let expires_soon = chrono::Utc::now() + chrono::Duration::milliseconds(120_350);
     let mut relay_script = login_script_with(&expires_soon.to_rfc3339(), "jwt-1");
     for byte in ["b1", "b2", "b3", "b4"] {
         relay_script.push(broadcast(&hash(byte)));
@@ -1373,12 +1375,12 @@ fn relay_worker_renews_token_and_socket_between_orders() {
             json!({"result": {"timestamp": "0x1"}}),
         ));
     }
-    // Order 4 stays pending across the 5 s IDLE_CHECK boundary (~3.3 s: ~133
-    // fast polls at 15 ms across the 2 s fast window + ~27 steady polls at
-    // 50 ms) while never letting the worker hit pop_timeout(IDLE_CHECK).
+    // Order 4 stays pending across the 500 ms test IDLE_CHECK boundary (~360 ms:
+    // 24 fast polls at 15 ms) while never letting the worker hit
+    // pop_timeout(IDLE_CHECK).
     rpc_script.extend(std::iter::repeat_n(
         ("eth_getTransactionReceipt", json!({"result": null})),
-        160,
+        24,
     ));
     rpc_script.push((
         "eth_getTransactionReceipt",
@@ -1422,17 +1424,17 @@ fn relay_worker_renews_token_and_socket_between_orders() {
     };
 
     send_and_wait(&mut client, "o1", 0.0206);
-    std::thread::sleep(std::time::Duration::from_secs(1));
+    std::thread::sleep(std::time::Duration::from_millis(100));
     send_and_wait(&mut client, "o2", 0.0205);
-    std::thread::sleep(std::time::Duration::from_secs(1));
+    std::thread::sleep(std::time::Duration::from_millis(100));
     send_and_wait(&mut client, "o3", 0.0204);
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    std::thread::sleep(std::time::Duration::from_millis(50));
     send_and_wait(&mut client, "o4", 0.0203);
 
     // Order 4 settled past IDLE_CHECK. Pause briefly (far below IDLE_CHECK)
     // so run_worker's between-orders check finishes login + socket reopen
     // before order 5 is even submitted.
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    std::thread::sleep(std::time::Duration::from_millis(100));
     let before_fifth = std::time::Instant::now();
     send_and_wait(&mut client, "o5", 0.0202);
 
@@ -1718,15 +1720,18 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
         ("/relay", 0, json!(null)),
         broadcast(&format!("0x{}", "b1".repeat(32))),
     ]);
-    let mut rpc = slot_reads(Some((0, 900)));
-    // The sweep's cancel is the intent after the lost one.
+    let mut rpc = vec![finalized_past_deadline()];
+    rpc.extend(slot_reads(Some((0, 900))));
+    // The sweep's cancel is the intent after the lost one, landing after the
+    // finalized anchor block.
     rpc.push((
         "eth_getTransactionReceipt",
-        receipt_with(vec![wallet_log(
-            1,
-            LOST_LAST_NONCE + 2,
-            &["shutdown-cancel"],
-        )]),
+        json!({"result": {
+            "transactionHash": "0xa1",
+            "status": "0x1",
+            "blockNumber": "0x205",
+            "logs": [wallet_log(1, LOST_LAST_NONCE + 2, &["shutdown-cancel"])],
+        }}),
     ));
     rpc.push((
         "eth_getBlockByNumber",
@@ -1746,7 +1751,7 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
     let mut tx_client = KuruRpcTransactionClient::try_new(config).unwrap();
     tx_client.kuru2_relays = vec![
         Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
-            .with_deadline(Duration::ZERO)
+            .with_deadline(Duration::from_secs(1))
             .with_rpc(lost_rpc_url),
     ];
     let mut client = KuruAsyncExecutionClient::new(tx_client, params(&context));
@@ -1774,17 +1779,26 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
     assert_eq!(client.sweep_after_shutdown().unwrap(), Some(1));
     // Swept once; a second shutdown path finds nothing to do.
     assert_eq!(client.sweep_after_shutdown().unwrap(), None);
-    rpc_server.join().unwrap();
+    let rpc_params = rpc_server.join().unwrap();
+    let max_slots = usize::from(slots::MAX_SLOTS);
+    assert_eq!(rpc_params[0], json!(["finalized", false]));
+    // Initial slot reads are pinned to the finalized block past the deadline.
+    for call in &rpc_params[1..=max_slots] {
+        assert_eq!(call[1], LOST_ANCHOR);
+    }
+    // Post-cancel read-back is pinned to the cancel's receipt block.
+    for call in &rpc_params[max_slots + 3..] {
+        assert_eq!(call[1], "0x205");
+    }
     let received = relay_server.join().unwrap();
     // The sweep cancels slot 0, which the lost placement took...
     assert_eq!(
         received[1].body["payload"]["packedOps"],
         format!("0x{}", hex::encode(packed_op(0, 0, 0, 0)))
     );
-    // ...once the lost intent's deadline (the second it was signed in) and
-    // the block-time margin have passed.
+    // ...once the lost intent's deadline and the block-time margin have passed.
     assert!(
-        received[1].at - received[0].at >= Duration::from_secs(1),
+        received[1].at - received[0].at >= super::shutdown::BLOCK_TIME_MARGIN,
         "{:?}",
         received[1].at - received[0].at
     );

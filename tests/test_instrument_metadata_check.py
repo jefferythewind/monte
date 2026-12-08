@@ -37,10 +37,13 @@ class MetadataCheckTests(unittest.TestCase):
         expected = checker.catalog_multipliers(checker.CATALOG)
         self.assertEqual(expected['GATE.BTCUSDTP'], Decimal('0.0001'))
         self.assertEqual(expected['GATE.ETHUSDTP'], Decimal('0.01'))
+        self.assertEqual(expected['KUCOIN.BTCUSDTP'], Decimal('0.001'))
+        self.assertEqual(expected['KUCOIN.ETHUSDTP'], Decimal('0.01'))
         self.assertEqual(expected['OKX.XAUUSDTP'], Decimal('0.001'))
         self.assertTrue({i.partition('.')[0] for i in expected} <= sources.FETCHERS.keys())
-        # Gate and OKX spot size in the base, so have no entries.
+        # Gate, KuCoin, and OKX spot size in the base, so have no entries.
         self.assertFalse([i for i in expected if i.startswith('GATE.') and not i.endswith('P')])
+        self.assertFalse([i for i in expected if i.startswith('KUCOIN.') and not i.endswith('P')])
         self.assertFalse([i for i in expected if i.startswith('OKX.') and not i.endswith('P')])
 
     def test_catalog_rejects_duplicate_and_unsupported_keys(self):
@@ -106,6 +109,54 @@ class MetadataCheckTests(unittest.TestCase):
         self.assertEqual(sources.gate(FakeClient([four]), '4USDTP').multiplier, Decimal('100'))
         with self.assertRaisesRegex(CheckError, 'invalid base symbol'):
             sources.gate(FakeClient([btc]), 'btcUSDTP')
+
+    def test_kucoin_finds_perp_and_enforces_guardrails(self):
+        btc = {
+            'symbol': 'XBTUSDTM',
+            'baseCurrency': 'XBT',
+            'quoteCurrency': 'USDT',
+            'settlementCurrency': 'USDT',
+            'contractType': '0',
+            'isInverse': False,
+            'unitSize': '0.001',
+        }
+        eth = {
+            'symbol': 'ETHUSDTM',
+            'baseCurrency': 'ETH',
+            'quoteCurrency': 'USDT',
+            'settlementCurrency': 'USDT',
+            'contractType': '0',
+            'isInverse': False,
+            'unitSize': '0.01',
+        }
+        aixbt = {
+            'symbol': 'AIXBTUSDTM',
+            'baseCurrency': 'AIXBT',
+            'quoteCurrency': 'USDT',
+            'settlementCurrency': 'USDT',
+            'contractType': '0',
+            'isInverse': False,
+            'unitSize': '10.0',
+        }
+        payload = {'code': '200000', 'data': {'list': [eth, btc, aixbt]}}
+        client = FakeClient(payload)
+        self.assertEqual(sources.kucoin(client, 'BTCUSDTP').multiplier, Decimal('0.001'))
+        self.assertEqual(sources.kucoin(client, 'AIXBTUSDTP').multiplier, Decimal('10.0'))
+        self.assertIn('/api/ua/v1/market/instrument', client.calls[0][0])
+        with self.assertRaisesRegex(CheckError, 'not a perpetual'):
+            sources.kucoin(client, 'BTCUSDT')
+        missing_inverse = {k: v for k, v in btc.items() if k != 'isInverse'}
+        for bad in [
+            {'code': '400000', 'data': {'list': [btc]}},
+            {'code': '200000', 'data': {'list': []}},
+            {'code': '200000', 'data': {'list': [btc, btc]}},
+            {'code': '200000', 'data': {'list': [{**btc, 'isInverse': True}]}},
+            {'code': '200000', 'data': {'list': [missing_inverse]}},
+            {'code': '200000', 'data': {'list': [{**btc, 'contractType': '1'}]}},
+            {'code': '200000', 'data': {'list': [{**btc, 'settlementCurrency': 'XBT'}]}},
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(CheckError):
+                sources.kucoin(FakeClient(bad), 'BTCUSDTP')
 
     def test_http_success_and_errors_are_cached(self):
         client = Client()

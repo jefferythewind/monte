@@ -23,6 +23,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 mod reader;
+mod sweep;
 use reader::Reader;
 
 type Result<T> = std::result::Result<T, ExecutionError>;
@@ -99,6 +100,11 @@ pub trait ChainTransport {
     fn behind(&self) -> bool {
         false
     }
+    /// The last poll returned early while waiting for an off-thread read, so
+    /// it neither succeeded nor failed.
+    fn poll_waiting(&self) -> bool {
+        false
+    }
     /// What this transport's sends have spent on gas so far, kept up to date
     /// as it polls.
     fn gas_spent(&self) -> GasSpent {
@@ -161,6 +167,9 @@ struct Pending {
     /// The newest block seen when it was signed. It lands in a later block,
     /// so polling may load up to this one without missing it.
     after_block: u64,
+    nonce: u64,
+    max_fee_per_gas: u128,
+    max_priority_fee_per_gas: u128,
     gas_limit: u64,
     state: SendState,
 }
@@ -216,6 +225,8 @@ pub struct RpcTransport {
     timings: Vec<(String, ActionLifecycleTimestamps)>,
     /// The last poll left blocks it could have loaded for the next one.
     behind: bool,
+    /// The last poll returned early while waiting for an off-thread read.
+    waiting: bool,
     /// Set when a send is refused or another sender used this account; the
     /// venue then stops.
     fault: Option<ExecutionError>,
@@ -223,6 +234,9 @@ pub struct RpcTransport {
     /// Makes polling's reads off the caller's thread, once
     /// [`ChainTransport::read_off_thread`] starts it.
     reader: Option<Reader>,
+    /// Next nonce after the last receipt confirmed by a fatal sweep, so a
+    /// subsequent sweep round cannot regress behind a lagging node.
+    sweep_next_nonce: Option<u64>,
 }
 
 impl RpcTransport {
@@ -345,9 +359,11 @@ impl RpcTransport {
             gas_spent: GasSpent::default(),
             timings: Vec::new(),
             behind: false,
+            waiting: false,
             fault: None,
             last_outside_sender_check: None,
             reader: None,
+            sweep_next_nonce: None,
         })
     }
 
@@ -363,13 +379,6 @@ impl RpcTransport {
     /// A read-only call to the venue's contract.
     pub(crate) fn eth_call(&self, data: &[u8]) -> Result<Vec<u8>> {
         Ok(self.rpc.eth_call(&self.contract, data)?)
-    }
-
-    /// Block until every send this transport started has returned, so a
-    /// read of the account that follows sees what they placed. Bounded by
-    /// the longest a send can run.
-    pub(crate) fn await_sends(&self) {
-        self.sender.await_quiesced();
     }
 
     /// Send each `(data, gas_limit)` call and poll until every one has a
@@ -403,6 +412,66 @@ impl RpcTransport {
                 )));
             }
             std::thread::sleep(STARTUP_RECEIPT_POLL);
+        }
+        Ok(())
+    }
+
+    /// Send each `(data, gas_limit)` call and block until it has a receipt,
+    /// for a fatal sweep after the transport has stopped. Bypasses any latched
+    /// fault, avoids `poll()` (which fails on faults, reorgs, or timed-out
+    /// pending transactions and may have an off-thread reader attached), uses
+    /// a fresh [`SyncSender`] so a saturated in-flight count cannot block
+    /// cleanup, and re-seeds the nonce from the chain so an outside sender or
+    /// prior nonce gap does not prevent cancels from landing.
+    pub(crate) fn send_sweep_and_await_receipts(
+        &mut self,
+        calls: Vec<(Vec<u8>, u64)>,
+    ) -> Result<()> {
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let Some(signer) = &self.signer else {
+            return Err(error(format!(
+                "{} transport only watches {}; it sends nothing",
+                self.venue, self.address
+            )));
+        };
+        let to = parse_contract_address(&self.contract)?;
+        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
+        let sender = SyncSender::new(self.venue, self.rpc.url(), NonceSequence::default())?;
+        let pending_nonce = self.rpc.hex_u64(
+            "eth_getTransactionCount",
+            json!([self.address(), "pending"]),
+        )?;
+        let mut nonce = self
+            .sweep_next_nonce
+            .map_or(pending_nonce, |next| pending_nonce.max(next));
+        for (data, gas_limit) in calls {
+            let transaction = Eip1559Transaction {
+                chain_id: self.chain_id,
+                nonce,
+                max_priority_fee_per_gas,
+                max_fee_per_gas,
+                gas_limit,
+                to,
+                value: 0,
+                data,
+            };
+            let raw = signer
+                .sign_eip1559(&transaction)
+                .map_err(|_| error(format!("{} transaction signing failed", self.venue)))?;
+            let signed = SignedTransaction::new(raw, nonce, gas_limit);
+            let receipt = sender.send_and_await_receipt(
+                signed,
+                &format!("fatal sweep nonce {nonce}"),
+                self.config.pending_timeout,
+            )?;
+            self.gas_spent
+                .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
+            nonce = nonce
+                .checked_add(1)
+                .ok_or_else(|| error("nonce overflow"))?;
+            self.sweep_next_nonce = Some(nonce);
         }
         Ok(())
     }
@@ -798,6 +867,9 @@ impl ChainTransport for RpcTransport {
             Pending {
                 submitted: Instant::now(),
                 after_block: self.head,
+                nonce,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
                 gas_limit,
                 state: SendState::InFlight,
             },
@@ -808,13 +880,22 @@ impl ChainTransport for RpcTransport {
     fn poll(&mut self) -> Result<Vec<ChainReceipt>> {
         let polled = self.poll_once();
         let Some(reader) = &mut self.reader else {
+            self.waiting = false;
+            if polled.is_err() {
+                self.behind = false;
+            }
             return polled;
         };
         if reader.take_waiting() {
             // The answer wakes the owner, and this poll runs again with it;
             // behind brings it back soon should the wake be lost.
             self.behind = true;
+            self.waiting = true;
             return Ok(Vec::new());
+        }
+        self.waiting = false;
+        if polled.is_err() {
+            self.behind = false;
         }
         reader.finish();
         polled
@@ -843,6 +924,10 @@ impl ChainTransport for RpcTransport {
 
     fn behind(&self) -> bool {
         self.behind
+    }
+
+    fn poll_waiting(&self) -> bool {
+        self.waiting
     }
 
     fn gas_spent(&self) -> GasSpent {

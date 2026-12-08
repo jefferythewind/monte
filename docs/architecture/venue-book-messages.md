@@ -28,7 +28,7 @@ message is one of:
   No before-quantity, so it only means something against a book the listener
   already holds.
 - **Order update.** One resting order placed, changed, or removed. On-chain
-  order-by-order venues and Databento MBO (`DB.XNASMBO.*`).
+  order-by-order venues and Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`).
 
 Trades are separate messages, except on chain, where a fill arrives combined
 with the order change it causes.
@@ -43,13 +43,14 @@ message" does not mean "whole book"; see
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
-| Databento | `MBP-1` (EQUS.MINI), `CMBP-1` (XNAS.BASIC), `MBP-10` (XNAS.ITCH) + `Trades`; or `MBO` (XNAS.ITCH) | A venue snapshot of the top 1 or 10 levels every time (`MBP-1`/`CMBP-1`/`MBP-10`), or order-by-order updates with minute recorder book snapshots (`MBO`) | Every book message (`MBO`: on start and every minute) | Not measured | One |
+| Databento | `MBP-1` (EQUS.MINI, IEXG.TOPS), `CMBP-1` (XNAS.BASIC), `MBP-10` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH, XNYS.PILLAR, EDGX.PITCH) + `Trades`; or `MBO` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH, XNYS.PILLAR, EDGX.PITCH) | A venue snapshot of the top 1 or 10 levels every time (`MBP-1`/`CMBP-1`/`MBP-10`), or order-by-order updates with minute recorder book snapshots (`MBO`) | Every book message (`MBO`: on start and every minute) | Not measured | One |
 | HelloTrade | `orderbook` and `trades` | A venue snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
 | Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. Each `bbo` corrects its top, and the corrected book goes out as a snapshot | Every book message | About 4 on ETH, 2 on MON | Several |
 | Upbit | `orderbook` and `trade` | A venue snapshot of the top 30 levels a side, every time | Every book message | About 10 | One |
 | Binance | `<symbol>@depth@100ms` and `<symbol>@trade`, with a REST depth snapshot (`<symbol>@depth20@100ms` with `book_stream: partial`, and before the diff stream) | Level deltas against the REST snapshot; the recorder adds an image of its whole book every minute (the partial stream: a venue snapshot of the top 20 levels a side, every time) | On start, after a lost diff, and every minute (partial: every book message) | At most 10; about 9 on ETH perp, 3 on MON perp, measured on the partial stream | One |
 | Bybit | `orderbook.<depth>.<symbol>` at depths 1, 50, 200 and 1000, and `publicTrade.<symbol>` | Each depth: one venue snapshot, then level deltas. The recorder merges the depths into one book and records the level changes to it, plus an image of it every minute. Before 2026-10-29: `orderbook.50` alone | On start, when a depth deeper than 1 restarts, and every minute (before 2026-10-29: on subscribe only) | About 65 merged changes on BTC perp, 50 on ETH perp, 12 on MON perp | Several |
 | Gate | `spot.obu` / `futures.obu` (`ob.<PAIR>.50`) and `trades` | One 50-level venue snapshot on subscribe, then `U`/`u`-sequenced level deltas every ~20 ms; the recorder keeps the book and adds an image every minute | On subscribe and every minute | Up to 50 | Several |
+| KuCoin | UTA `obu` (`increment@10ms`) and `trade` | One 500-level venue snapshot on subscribe, then `O`/`C`-sequenced level updates every 10 ms; the recorder keeps the book and adds an image every minute | On subscribe and every minute | Up to 500 | Several |
 | Kraken | `book` at depth 1000 and `trade` | One venue snapshot of the book at that depth, then level changes, one or two levels a message. Every book message carries a CRC32 of the top ten levels a side; the recorder verifies its book against it and adds an image of that book every minute | On subscribe and every minute | About 123 on BTC, 112 on ETH, 4 on USDC | Several on BTC, where a third of the messages carry more than one, up to 17; usually one on ETH and USDC |
 | Coinbase | `level2`, `market_trades`, and `heartbeats` | One venue snapshot of the whole book, then level deltas. The venue guarantees delivery of book updates | On subscribe only | About 15 on ETH, 4 on MON | Several, batched on a short interval |
 | Lighter | `order_book/{market_index}` and `trade/{market_index}` | One venue snapshot of the book, not capped by the subscription, then level deltas | On subscribe only | About 15 on ETH, 1 on MON | Several, with liquidations in the same message |
@@ -164,13 +165,13 @@ What the Engine keeps:
 
 - Replay and the strategy keep a deep level venue's book only within
   `max_book_depth_bps` of the midpoint, 200 bps by default (Binance, Bybit,
-  Coinbase, Gate, Kraken, Lighter, OKX, UNIV3, UNIV4); see
+  Coinbase, Gate, Kraken, KuCoin, Lighter, OKX, UNIV3, UNIV4); see
   [Feed settings](../concepts/strategies/config.md#feed-settings). Binance and
   Kraken books, and Coinbase, Lighter, and OKX MON books, are therefore much
   shallower than the venue sends.
 - Non-MBO Databento resolves to `SourceExchange::Other`: not capped, does not
   wait for a book image, applies no trade to its book. Databento MBO
-  (`DB.XNASMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
+  (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
   not capped, waits for a book snapshot, and applies no trade to its book.
 - Shallow full-image level venues (HelloTrade, Hyperliquid, Upbit): not
   capped, wait for a book image (HelloTrade also applies leading trades).

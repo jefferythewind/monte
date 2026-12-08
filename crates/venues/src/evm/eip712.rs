@@ -32,8 +32,13 @@ impl Eip712Domain {
 
 /// `hashStruct`: the type hash of `type_signature`, then each field's word.
 pub fn struct_hash(type_signature: &str, fields: &[Word]) -> Word {
+    struct_hash_with_type_hash(&keccak_signature(type_signature), fields)
+}
+
+/// `hashStruct` with a precomputed `type_hash` (`keccak256(type_signature)`).
+pub fn struct_hash_with_type_hash(type_hash: &Word, fields: &[Word]) -> Word {
     let mut hasher = Keccak256::new();
-    hasher.update(keccak_signature(type_signature));
+    hasher.update(type_hash);
     for field in fields {
         hasher.update(field);
     }

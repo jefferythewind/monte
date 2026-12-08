@@ -10,8 +10,9 @@
 //! A venue with no fee confirmed has no default, so a simulation must give one.
 
 use crate::{
-    binance, bybit, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kuru, kuru2, lighter,
-    okx, perpl,
+    binance, bitget, bybit, cdc, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kucoin,
+    kuru,
+    kuru2, lighter, okx, perpl,
 };
 use monte_execution::FeeBps;
 
@@ -30,12 +31,22 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // binance.com/en/fee/schedule (VIP 0) and the USDⓈ-M FAQ, 2026-11.
         binance::VENUE if perp => bps(2.0, 5.0),
         binance::VENUE => bps(10.0, 10.0),
+        // Bitget VIP 0 spot and USDT-M perpetual rates (bitget.com/fee), 2026-12.
+        bitget::VENUE if perp => bps(2.0, 6.0),
+        bitget::VENUE => bps(10.0, 10.0),
         // Bybit's non-VIP spot and USDT perpetual rates, 2026-11.
         bybit::VENUE if perp => bps(2.0, 5.5),
         bybit::VENUE => bps(10.0, 10.0),
+        // Crypto.com Exchange Level 1 (no CRO balance) spot (crypto.com/exchange/document/fees-limits)
+        // and derivatives rates, 2026-12.
+        cdc::VENUE if perp => bps(2.0, 4.0),
+        cdc::VENUE => bps(25.0, 50.0),
         // Gate's VIP 0 spot and USDT perpetual rates (gate.com/fee), 2026-12.
         gate::VENUE if perp => bps(2.0, 5.0),
         gate::VENUE => bps(10.0, 10.0),
+        // KuCoin's VIP 0 Class A spot and futures rates (kucoin.com/vip/privilege), 2026-12.
+        kucoin::VENUE if perp => bps(2.0, 6.0),
+        kucoin::VENUE => bps(10.0, 10.0),
         // OKX's regular-user Lv1 rates, 2026-11.
         okx::VENUE if perp => bps(2.0, 5.0),
         okx::VENUE => bps(8.0, 10.0),
@@ -97,11 +108,17 @@ mod tests {
             ("BINANCE.BTCUSDT", (10.0, 10.0)),
             ("BINANCE.BTCUSDTP", (2.0, 5.0)),
             ("BINANCE.BTCGBP", (10.0, 10.0)),
+            ("BITGET.BTCUSDT", (10.0, 10.0)),
+            ("BITGET.BTCUSDTP", (2.0, 6.0)),
             ("BYBIT.BTCUSDT", (10.0, 10.0)),
+            ("CDC.BTCUSD", (25.0, 50.0)),
+            ("CDC.BTCUSDP", (2.0, 4.0)),
             ("BYBIT.BTCUSDTP", (2.0, 5.5)),
             ("BYBIT.ETHGBP", (10.0, 10.0)),
             ("GATE.BTCUSDT", (10.0, 10.0)),
             ("GATE.BTCUSDTP", (2.0, 5.0)),
+            ("KUCOIN.BTCUSDT", (10.0, 10.0)),
+            ("KUCOIN.BTCUSDTP", (2.0, 6.0)),
             ("OKX.BTCUSDT", (8.0, 10.0)),
             ("OKX.BTCUSDTP", (2.0, 5.0)),
             ("COINBASE.BTCUSD", (50.0, 90.0)),

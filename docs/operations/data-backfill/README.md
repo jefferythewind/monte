@@ -2,7 +2,8 @@
 
 - **A backfill writes the same segments a recorder would,** so replay,
   signal sampling, and simulation read it like live recording.
-- **Live-only venues cannot be backfilled** (Binance, Bybit, Coinbase, Gate,
+- **Live-only venues cannot be backfilled** (Binance, Bitget, Bybit, Coinbase,
+  Gate, KuCoin,
   HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). A stopped recorder
   there leaves a gap only an independent recording can fill.
 - **On-chain backfills run by block; Databento by timestamp.**
@@ -81,7 +82,7 @@ command to inspect paths before `run`.
 
 | Venue | Entry point | Range given by | Book seed for a bounded run | Repair procedures |
 | --- | --- | --- | --- | --- |
-| Databento | `backfill.py --exchange db` | Timestamps | None for `mbp-1`/`cmbp-1`/`mbp-10`; most recent `04:00 UTC` (or `DATABENTO_MBO_SEED_START_NS`) for `mbo` | None |
+| Databento | `backfill.py --exchange db\|xnas\|arcx\|bats\|xnys\|iexg\|edgx` | Timestamps | None for `mbp-1`/`cmbp-1`/`mbp-10`; most recent `20:30 America/New_York` (or `DATABENTO_MBO_SEED_START_NS`) for `mbo` | None |
 | Kuru (retired) | `backfill.py --exchange kuru` | Blocks | See the storage contract in [the market data spec](../../venues/market-data/kuru.md) | None |
 | Perpl | `backfill.py --exchange perpl` | Blocks | Chain walk at `START_BLOCK - 1` | [Closing orders; V1/V2 and expiry](perpl.md#repairing-recorded-history) |
 | Crystal | `crystal_recorder` with `END_BLOCK` | Blocks | Chain walk at `START_BLOCK - 1` | None |
@@ -92,7 +93,8 @@ command to inspect paths before `run`.
   because the checked-in Kuru fixtures still reproduce from them.
 - **Other on-chain venues**, such as KURU2, backfill by running their recorder
   with `END_BLOCK`.
-- **Live-only venues cannot be backfilled** (Binance, Bybit, Coinbase, Gate,
+- **Live-only venues cannot be backfilled** (Binance, Bitget, Bybit, Coinbase,
+  Gate, KuCoin,
   HelloTrade, Hyperliquid, Kraken, Lighter, OKX, Upbit). Stopped recording
   leaves a gap that only an independent recording can fill. See
   [Live recording setup](../recorder-setup/README.md).
@@ -105,12 +107,17 @@ command to inspect paths before `run`.
   in the recorded instruments file. Same Avro schemas and `market_definition`
   header as live recording, then the shared finalize, promote, catalog, and
   upload flow.
-- **Dataset & schema:** `DATABENTO_DATASET` (default `EQUS.MINI`) and
-  optional `DATABENTO_SCHEMA` (`mbp-1`, `cmbp-1`, `mbp-10`, or `mbo`). It
+- **Exchange, dataset, & schema:** pass `--exchange db` for `EQUS.MINI`, or
+  `--exchange xnas` / `arcx` / `bats` / `xnys` / `iexg` / `edgx` for
+  single-exchange feeds, paired with `DATABENTO_DATASET` (default `EQUS.MINI`)
+  and optional `DATABENTO_SCHEMA` (`mbp-1`, `cmbp-1`, `mbp-10`, or `mbo`). It
   reads no market config.
 - **`DATABENTO_MBO_SEED_START_NS`:** optional start of the MBO book-seeding
-  window before `WRITE_START_NS` (defaults to the most recent `04:00 UTC` at
-  or before `WRITE_START_NS`, when Nasdaq ITCH is closed and empty year-round).
+  window before `WRITE_START_NS` (defaults to the most recent
+  `20:30 America/New_York` — `01:30 UTC` in EST, `00:30 UTC` in EDT — at or
+  before `WRITE_START_NS`, inside the daily `20:00–21:00 ET` 23/5 pause for
+  Nasdaq ITCH, NYSE Arca, and Cboe EDGX, the `20:00–02:30 ET` closed window
+  for Cboe BZX, and the `16:00–06:30 ET` closed window for NYSE).
 - **`DATABENTO_API_KEY`:** required.
 - **`DATABENTO_BACKFILL_CHUNK_SECONDS`:** bounds one API request window.
 - **`DATABENTO_BACKFILL_REQUEST_PAD_SECONDS`:** pads API requests; events are

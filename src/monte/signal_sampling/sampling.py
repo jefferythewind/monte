@@ -21,7 +21,14 @@ from monte.signal_sampling._spec import (
 from monte.signal_sampling.lookaheads import Lookahead
 from monte.signal_sampling.samplers import Sampler
 from monte.signals import Signal
-from monte._cargo import cargo_profile_args, cargo_profile_dir
+from monte._cargo import (
+    SIGNAL_SAMPLING_BINARY_ENV,
+    cargo_manifest_path,
+    cargo_profile_args,
+    cargo_profile_dir,
+    cargo_target_args,
+    prebuilt_binary_override,
+)
 from monte._hashing import canonical_json_digest, file_sha256
 
 SIGNAL_SAMPLING_ROOT_ENV = "SIGNAL_SAMPLING_ROOT"
@@ -378,6 +385,9 @@ def _sampling_command(
     env: Mapping[str, str] | None = None,
 ) -> list[str]:
     if binary_path is None:
+        override = prebuilt_binary_override(SIGNAL_SAMPLING_BINARY_ENV, env)
+        if override is not None:
+            return [str(override)]
         return _default_sampling_command(env)
     if isinstance(binary_path, Sequence) and not isinstance(binary_path, str | bytes | bytearray):
         return [str(part) for part in binary_path]
@@ -389,6 +399,10 @@ def _sampling_command_and_binary(
     env: Mapping[str, str],
 ) -> tuple[list[str], JsonObject]:
     if binary_path is None:
+        override = prebuilt_binary_override(SIGNAL_SAMPLING_BINARY_ENV, env)
+        if override is not None:
+            command = [str(override)]
+            return command, _binary_fingerprint(command)
         binary = _build_default_sampling_binary(env)
         command = [str(binary["path"])]
         fingerprint = {
@@ -409,10 +423,7 @@ def _build_default_sampling_binary(env: Mapping[str, str]) -> JsonObject:
         "build",
         "--message-format=json",
         *cargo_profile_args(env),
-        "-p",
-        "monte-signal-sampling",
-        "--bin",
-        "signal_sampling",
+        *cargo_target_args("monte-signal-sampling", "signal_sampling", env),
     ]
     result = subprocess.run(
         build_command,
@@ -455,9 +466,11 @@ def _compiled_binary_from_cargo_output(output: str) -> Path | None:
 
 
 def _default_sampling_binary_path(env: Mapping[str, str]) -> Path:
-    target_dir = Path(env.get("CARGO_TARGET_DIR", _repo_root() / "target"))
+    manifest = cargo_manifest_path(env)
+    base_dir = manifest.parent if manifest is not None else _repo_root()
+    target_dir = Path(env.get("CARGO_TARGET_DIR", base_dir / "target"))
     if not target_dir.is_absolute():
-        target_dir = _repo_root() / target_dir
+        target_dir = base_dir / target_dir
     executable = "signal_sampling.exe" if os.name == "nt" else "signal_sampling"
     return target_dir / cargo_profile_dir(env) / executable
 
@@ -468,10 +481,7 @@ def _default_sampling_command(env: Mapping[str, str] | None = None) -> list[str]
         "run",
         "-q",
         *cargo_profile_args(env),
-        "-p",
-        "monte-signal-sampling",
-        "--bin",
-        "signal_sampling",
+        *cargo_target_args("monte-signal-sampling", "signal_sampling", env),
         "--",
     ]
 

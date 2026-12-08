@@ -42,6 +42,10 @@ impl<T: ChainTransport> PolledVenue for PerplExecutionVenue<T> {
         self.transport().behind()
     }
 
+    fn poll_waiting(&self) -> bool {
+        self.transport().poll_waiting()
+    }
+
     fn on_send_done(&mut self, waker: SendWaker) {
         // The API's reports wake the worker too, so a refusal or an order ID
         // is applied without waiting out the poll interval.

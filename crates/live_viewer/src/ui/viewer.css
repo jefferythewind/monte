@@ -157,8 +157,12 @@ h1 {
   margin: 0;
 }
 .brand-logo {
+  color: #000000;
   display: block;
   flex: none;
+}
+:root:not([data-theme="light"]) .brand-logo {
+  color: #ffffff;
 }
 .read-only-tag {
   border: 1px solid currentColor;

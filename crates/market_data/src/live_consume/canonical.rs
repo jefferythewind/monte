@@ -24,32 +24,31 @@
 //! JSON numbers serde reads in one exact step (see [`Reader::number`]).
 //! Anything else, down to a space between tokens, and the caller parses the
 //! envelope with serde instead, so the result is always what that parse
-//! gives. The header is always serde's: it is short, and is parsed from the
-//! payload with the updates cut out.
+//! gives. The top-level header is parsed in the same pass, falling back to
+//! serde on any duplicate known key, escaped string, whitespace, or malformed
+//! value.
 use super::wire::{FlatLevel, FlatUpdate, WireEnvelope, WireUpdate};
 use monte_core::Side;
-use serde::de::IgnoredAny;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// The envelope, if its updates are exactly in the shapes above; `None`
+fn mark_seen(seen: &mut u16, bit: u16) -> Option<()> {
+    if (*seen & bit) != 0 {
+        return None;
+    }
+    *seen |= bit;
+    Some(())
+}
+
+/// The envelope, if its header and updates are in the canonical shapes; `None`
 /// sends it to serde.
 pub(super) fn parse_envelope(payload: &[u8]) -> Option<WireEnvelope<Vec<WireUpdate>>> {
     let mut reader = Reader {
         bytes: payload,
         at: 0,
     };
-    let (updates, start, end) = reader.updates_field()?;
-    let mut header = Vec::with_capacity(payload.len() - (end - start) + 2);
-    header.extend_from_slice(&payload[..start]);
-    header.extend_from_slice(b"[]");
-    header.extend_from_slice(&payload[end..]);
-    let envelope: WireEnvelope<IgnoredAny> = serde_json::from_slice(&header).ok()?;
-    // Serde must find the updates where they were cut out, which it does
-    // unless the rest of the payload is not what it seemed.
-    envelope.updates.as_ref()?;
-    Some(envelope.map_updates(|_| updates))
+    reader.envelope()
 }
 
 /// Says so on stderr when serde parsed an envelope whose updates are all flat
@@ -108,7 +107,7 @@ fn rejected_at(payload: &[u8]) -> usize {
         bytes: payload,
         at: 0,
     };
-    let _ = reader.updates_field();
+    let _ = reader.envelope();
     reader.at
 }
 
@@ -161,26 +160,81 @@ impl<'a> Reader<'a> {
         (self.bytes.get(self.at..end)? == literal).then(|| self.at = end)
     }
 
-    /// The top-level object's `updates`, read, with where its value starts
-    /// and ends. Every other value is only stepped over; serde reads them.
-    fn updates_field(&mut self) -> Option<(Vec<WireUpdate>, usize, usize)> {
+    /// Parse the entire canonical top-level envelope object in one pass without
+    /// copying header bytes or invoking `serde_json`. Any duplicate known key,
+    /// escaped string, non-u64 timestamp, or whitespace returns `None` so the
+    /// caller falls back to `serde_json`.
+    fn envelope(&mut self) -> Option<WireEnvelope<Vec<WireUpdate>>> {
         self.eat(b"{")?;
-        let mut updates = None;
         if self.eat(b"}").is_some() {
             return None;
         }
+        let mut seen: u16 = 0;
+        let mut packet_type = None;
+        let mut exchange = None;
+        let mut instrument = None;
+        let mut channel = None;
+        let mut feed_id = None;
+        let mut publisher_sequence = None;
+        let mut publisher_session_id = None;
+        let mut event_ts_ns = None;
+        let mut received_ts_ns = None;
+        let mut normalized_ts_ns = None;
+        let mut published_ts_ns = None;
+        let mut updates = None;
         loop {
             let key = self.string()?;
             self.eat(b":")?;
-            if key == b"updates" {
-                if updates.is_some() {
-                    return None;
+            match key {
+                b"updates" => {
+                    mark_seen(&mut seen, 1 << 0)?;
+                    updates = Some(self.updates()?);
                 }
-                let start = self.at;
-                let read = self.updates()?;
-                updates = Some((read, start, self.at));
-            } else {
-                self.skip_value(0)?;
+                b"packet_type" => {
+                    mark_seen(&mut seen, 1 << 1)?;
+                    packet_type = self.opt_ascii_string()?;
+                }
+                b"exchange" => {
+                    mark_seen(&mut seen, 1 << 2)?;
+                    exchange = self.opt_ascii_string()?;
+                }
+                b"instrument" => {
+                    mark_seen(&mut seen, 1 << 3)?;
+                    instrument = self.opt_ascii_string()?;
+                }
+                b"channel" => {
+                    mark_seen(&mut seen, 1 << 4)?;
+                    channel = self.opt_ascii_string()?;
+                }
+                b"feed_id" => {
+                    mark_seen(&mut seen, 1 << 5)?;
+                    feed_id = self.opt_ascii_string()?;
+                }
+                b"publisher_session_id" => {
+                    mark_seen(&mut seen, 1 << 6)?;
+                    publisher_session_id = self.opt_ascii_string()?;
+                }
+                b"publisher_sequence" => {
+                    mark_seen(&mut seen, 1 << 7)?;
+                    publisher_sequence = self.loose_u64()?;
+                }
+                b"event_ts_ns" => {
+                    mark_seen(&mut seen, 1 << 8)?;
+                    event_ts_ns = self.loose_u64()?;
+                }
+                b"received_ts_ns" => {
+                    mark_seen(&mut seen, 1 << 9)?;
+                    received_ts_ns = self.loose_u64()?;
+                }
+                b"normalized_ts_ns" => {
+                    mark_seen(&mut seen, 1 << 10)?;
+                    normalized_ts_ns = self.loose_u64()?;
+                }
+                b"published_ts_ns" => {
+                    mark_seen(&mut seen, 1 << 11)?;
+                    published_ts_ns = self.loose_u64()?;
+                }
+                _ => self.skip_value(0)?,
             }
             if self.eat(b",").is_none() {
                 self.eat(b"}")?;
@@ -188,7 +242,66 @@ impl<'a> Reader<'a> {
             }
         }
         (self.at == self.bytes.len()).then_some(())?;
-        updates
+        updates.as_ref()?;
+        Some(WireEnvelope {
+            packet_type,
+            exchange,
+            instrument,
+            channel,
+            feed_id,
+            publisher_sequence,
+            publisher_session_id,
+            event_ts_ns,
+            received_ts_ns,
+            normalized_ts_ns,
+            published_ts_ns,
+            updates,
+        })
+    }
+
+    fn opt_ascii_string(&mut self) -> Option<Option<String>> {
+        if self.eat(b"null").is_some() {
+            return Some(None);
+        }
+        let bytes = self.string()?;
+        // `self.string()` guarantees printable ASCII (0x20..=0x7e), valid UTF-8.
+        let s = std::str::from_utf8(bytes).ok()?;
+        Some(Some(s.to_owned()))
+    }
+
+    fn loose_u64(&mut self) -> Option<Option<u64>> {
+        if self.peek() == Some(b'"') {
+            let bytes = self.string()?;
+            let s = std::str::from_utf8(bytes).ok()?;
+            return Some(Some(s.parse::<u64>().ok()?));
+        }
+        Some(Some(self.u64()?))
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        let first = *self.bytes.get(self.at)?;
+        if first == b'0' {
+            self.at += 1;
+            if self.peek().is_some_and(|b| b.is_ascii_digit() || b == b'.' || b == b'e' || b == b'E') {
+                return None;
+            }
+            return Some(0);
+        }
+        if !first.is_ascii_digit() {
+            return None;
+        }
+        let mut value: u64 = 0;
+        while let Some(b) = self.peek() {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            value = value.checked_mul(10)?.checked_add(u64::from(b - b'0'))?;
+            self.at += 1;
+        }
+        if self.peek().is_some_and(|b| b == b'.' || b == b'e' || b == b'E') {
+            return None;
+        }
+        Some(value)
     }
 
     /// A string's contents, which must be printable ASCII with no escapes:
@@ -205,7 +318,11 @@ impl<'a> Reader<'a> {
         Some(&self.bytes[start..end])
     }
 
-    /// Steps over a string, escapes and all, leaving serde to judge it.
+    /// Steps over an unknown header string, accepting printable ASCII and
+    /// standard single-character JSON escapes (`\"`, `\\`, `\/`, `\b`, `\f`,
+    /// `\n`, `\r`, `\t`). Anything else (control characters, non-ASCII, `\u`
+    /// escapes, or invalid escapes) returns `None` so serde validates or
+    /// rejects it.
     fn skip_string(&mut self) -> Option<()> {
         self.eat(b"\"")?;
         loop {
@@ -214,17 +331,23 @@ impl<'a> Reader<'a> {
                     self.at += 1;
                     return Some(());
                 }
-                b'\\' => self.at += 2,
-                _ => self.at += 1,
+                b'\\' => {
+                    let esc = *self.bytes.get(self.at + 1)?;
+                    if !matches!(esc, b'"' | b'\\' | b'/' | b'b' | b'f' | b'n' | b'r' | b't') {
+                        return None;
+                    }
+                    self.at += 2;
+                }
+                b' '..=b'~' => self.at += 1,
+                _ => return None,
             }
         }
     }
 
-    /// Steps over any value of the header. Serde reads the header again,
-    /// so this only has to find where the value ends, which it does exactly
-    /// for any JSON with no space between tokens; a space anywhere else
-    /// gives `None`. That is what makes the cut serde parses the header from
-    /// fall exactly around the top-level `updates`.
+    /// Steps over an unknown header value, validating that it is well-formed
+    /// compact JSON (valid strings, literals, numbers, objects, and arrays
+    /// with no whitespace). Anything else returns `None` so serde validates or
+    /// rejects it.
     fn skip_value(&mut self, depth: usize) -> Option<()> {
         if depth > 64 {
             return None;
@@ -248,18 +371,52 @@ impl<'a> Reader<'a> {
                     }
                 }
             }
-            // A number, `true`, `false`, or `null`, none of which holds
-            // anything that could end it early.
-            b'-' | b'0'..=b'9' | b't' | b'f' | b'n' => {
-                let length = self.bytes[self.at..]
-                    .iter()
-                    .position(|byte| !(byte.is_ascii_alphanumeric() || b"+-.".contains(byte)))
-                    .unwrap_or(self.bytes.len() - self.at);
-                self.at += length;
-                Some(())
-            }
+            b't' => self.eat(b"true"),
+            b'f' => self.eat(b"false"),
+            b'n' => self.eat(b"null"),
+            b'-' | b'0'..=b'9' => self.skip_json_number(),
             _ => None,
         }
+    }
+
+    /// Steps over a syntactically valid RFC 8259 JSON number.
+    fn skip_json_number(&mut self) -> Option<()> {
+        let _ = self.eat(b"-");
+        match self.peek()? {
+            b'0' => {
+                self.at += 1;
+            }
+            b'1'..=b'9' => {
+                self.at += 1;
+                while matches!(self.peek(), Some(b'0'..=b'9')) {
+                    self.at += 1;
+                }
+            }
+            _ => return None,
+        }
+        if self.eat(b".").is_some() {
+            let start = self.at;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.at += 1;
+            }
+            if self.at == start {
+                return None;
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.at += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.at += 1;
+            }
+            let start = self.at;
+            while matches!(self.peek(), Some(b'0'..=b'9')) {
+                self.at += 1;
+            }
+            if self.at == start {
+                return None;
+            }
+        }
+        Some(())
     }
 
     fn updates(&mut self) -> Option<Vec<WireUpdate>> {

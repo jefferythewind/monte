@@ -337,13 +337,9 @@ impl Session {
         else {
             return Ok(());
         };
-        let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
-            error: ExecutionError::new(format!("Hyperliquid sent invalid JSON ({error}): {text}")),
-            connected: true,
-        })?;
         let events = self
             .orders
-            .on_message(&message, now_timestamp_ns())
+            .on_text(&text, now_timestamp_ns())
             .map_err(|error| SessionEnd::Fatal {
                 error,
                 connected: true,
@@ -378,7 +374,7 @@ impl Session {
             // Signing is done: the time is the write's alone. The reply is
             // the venue's answer, timed as each event is.
             let started = now_timestamp_ns();
-            let sent = send_text(&mut self.socket, &post.text).await;
+            let sent = send_text(&mut self.socket, post.text).await;
             let done = sent.is_ok().then(now_timestamp_ns);
             self.untimed
                 .sent(&self.output, &post.requests, started, done);
@@ -414,7 +410,7 @@ impl Session {
         let Some((id, post)) = self.orders.cancel_all_post(now_timestamp_ns())? else {
             return Ok(());
         };
-        send_text(&mut self.socket, &post).await?;
+        send_text(&mut self.socket, post).await?;
         let reply = expect_post_reply(&mut self.socket, id, CANCEL_ALL_TIMEOUT).await?;
         if reply["response"]["payload"]["status"] != "ok" {
             return Err(format!("Hyperliquid cancel-all failed: {reply}"));
@@ -429,7 +425,7 @@ async fn open_session(url: &str, account: &str) -> Result<Socket, String> {
     for kind in ["orderUpdates", "userFills"] {
         let subscribe =
             json!({"method": "subscribe", "subscription": {"type": kind, "user": account}});
-        send_text(&mut socket, &subscribe.to_string()).await?;
+        send_text(&mut socket, subscribe.to_string()).await?;
     }
     let mut pending = vec!["orderUpdates", "userFills"];
     within(HANDSHAKE_TIMEOUT, "the subscriptions", async {

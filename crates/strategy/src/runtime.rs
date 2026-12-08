@@ -587,7 +587,10 @@ impl StrategyRuntime {
     /// applied. Every Actor then re-evaluates on a fill, which moves the
     /// position they share, or when `mode_changed`, as a fill or a reject
     /// that stops the strategy does, so each sees the new mode now rather
-    /// than when its valuation next moves.
+    /// than when its valuation next moves. In a cancel-only mode (`Stopped`,
+    /// paused, or outside trading hours), an Actor whose cancel was rejected
+    /// also re-evaluates so the order left resting is cancelled again instead
+    /// of waiting for an unrelated trigger.
     ///
     /// An Actor's handlers each return what the state calls for, and every
     /// one sees the same state, so the re-evaluation can repeat an intent
@@ -606,6 +609,7 @@ impl StrategyRuntime {
             || events
                 .iter()
                 .any(|event| matches!(event.event, ActorOrderEventKind::Filled { .. }));
+        let allows_only_cancels = self.state.mode.allows_only_cancels();
 
         self.collect_actor_intents_phase(
             books,
@@ -623,7 +627,12 @@ impl StrategyRuntime {
                 if !owned.is_empty() {
                     intents = slot.actor.on_order_events(ctx, &owned);
                 }
-                if evaluate_all {
+                let reevaluate = evaluate_all
+                    || (allows_only_cancels
+                        && owned.iter().any(|event| {
+                            matches!(event.event, ActorOrderEventKind::CancelRejected { .. })
+                        }));
+                if reevaluate {
                     let earlier = intents.len();
                     for intent in slot.actor.on_signal_update(ctx) {
                         if !intents[..earlier].contains(&intent) {
@@ -666,12 +675,28 @@ impl StrategyRuntime {
         snapshot_for: impl Fn(&SignalId) -> Option<SignalSnapshot>,
         mut actor_intents: impl FnMut(&ActorSlot, &ActorContext) -> Vec<OrderIntent>,
     ) {
+        // In cancel-only modes, still evaluate Actors when the book is empty or
+        // the valuation has no snapshot, so Quoters can cancel resting orders
+        // (for example, orders accepted before public book depth arrives).
+        // `gate_intent` ensures only cancel intents can pass in these modes.
+        let cancel_only = self.state.mode.allows_only_cancels();
         for slot in &self.actors {
-            let Some(book) = books.get(&slot.instrument) else {
-                continue;
+            let book = match books.get(&slot.instrument) {
+                Some(book) => Cow::Borrowed(book),
+                None if cancel_only => Cow::Owned(BookEvent::new(
+                    slot.instrument.clone(),
+                    Vec::new(),
+                    Vec::new(),
+                )),
+                None => continue,
             };
-            let Some(fair_value) = snapshot_for(&slot.valuation) else {
-                continue;
+            let fair_value = match snapshot_for(&slot.valuation) {
+                Some(fair_value) => fair_value,
+                None if cancel_only => SignalSnapshot {
+                    value: monte_signals::SignalValue::Number(f64::NAN),
+                    is_valid: false,
+                },
+                None => continue,
             };
             // A configured side valuation with no snapshot is invalid, so
             // that side cancels rather than falling back to `valuation`.
@@ -690,7 +715,7 @@ impl StrategyRuntime {
                 fair_value,
                 bid_fair_value: side_fair_value(&slot.bid_valuation),
                 ask_fair_value: side_fair_value(&slot.ask_valuation),
-                book: Cow::Borrowed(book),
+                book,
                 tick_size: slot.tick_size,
                 order_rules: slot.order_rules,
                 can_cancel_pending_submit: slot.can_cancel_pending_submit,

@@ -13,7 +13,7 @@
   replay earlier than live received them, and feeds recorded on different
   hosts can interleave differently.
 - **A simulator can match on venue time** on Hyperliquid, Binance perps,
-  Bybit, and OKX, while the strategy stays on receive time; see
+  Bitget, Bybit, and OKX, while the strategy stays on receive time; see
   [Venue Time](execution-and-simulator-semantics.md#venue-time).
 - **On chain, some things stay on block time:** segment names, the replay
   range filter, and feed age, which is how a recorder behind the chain shows
@@ -60,7 +60,7 @@ Comparing with ordering against clock events:
 
 | Venue kind | Time a packet replays at |
 |---|---|
-| **Off-chain**<br>(Binance, Bybit, Coinbase, Gate, Hyperliquid, Kraken, Lighter, OKX, Upbit, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
+| **Off-chain**<br>(Binance, Bitget, Bybit, Coinbase, Gate, Hyperliquid, Kraken, KuCoin, Lighter, OKX, Upbit, Databento, HelloTrade) | The recorder's receive time, read straight off each row. Rows group into packets by it, segments are named by it, and the replay-range row filter runs on it. |
 | **On-chain**<br>(Crystal, Kuru, KURU2, Perpl, UNIV3, UNIV4) | The recorder's receive time, `receivedTimestampNs`, or the **block time** for a row recorded without one (backfilled). Rows are read on block time and restamped afterwards; see [On-Chain Replay](#on-chain-replay). |
 
 A websocket recorder reads the clock when the socket read returns the
@@ -152,8 +152,8 @@ Beyond backfilled rows, two things stay on block time for on-chain venues:
 | Recorder stamping, archive and live | `crates/market_data/src/onchain/engine.rs` |
 | Replay restamping | `crates/market_data/src/replay/receive_time.rs` |
 | Live envelope parsing and restamping | `crates/market_data/src/live_consume.rs` |
-| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bin/monte_bot.rs` and `crates/runtime/src/bin/monte_bot/live.rs` |
-| Feed age | `update_feed_age` in `crates/runtime/src/bin/monte_bot.rs` |
+| Live strategy time | `set_live_now_ns` in `crates/engine/src/market_data_engine.rs`, set per packet and clock event in `crates/runtime/src/bot/mod.rs` and `crates/runtime/src/bot/live.rs` |
+| Feed age | `update_feed_age` in `crates/runtime/src/bot/mod.rs` |
 | Per-venue field table, archive format | [Market data spec](../reference/market-data-spec/README.md) |
 
 [Replay vs Live](../architecture/overview.md#replay-vs-live) covers a separate question: how packets

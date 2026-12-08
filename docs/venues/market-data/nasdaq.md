@@ -1,25 +1,25 @@
 # NASDAQ Market Data (via Databento)
 
 - **NASDAQ US equities market data is recorded via Databento,** under venue ID
-  `DB`. For Databento's blended US equities feed (`EQUS.MINI`), see
-  [Databento Blended Markets](databento.md).
+  `XNAS`. For Databento's blended US equities feed (`EQUS.MINI`, venue `DB`),
+  see [Databento Blended Markets](databento.md).
 - **Supported NASDAQ subscriptions:**
-  - `XNAS.BASIC` (`cmbp-1`, namespace `XNASB`): Nasdaq's own best bid and ask
+  - `XNAS.BASIC` (`cmbp-1`, namespace `DBCMBP1`): Nasdaq's own best bid and ask
     (`CMBP-1`) plus Nasdaq's own prints (`Trades`, publisher 81).
-  - `XNAS.ITCH` (`mbp-10`, namespace `XNASI`): 10-level depth (`MBP-10`) plus
+  - `XNAS.ITCH` (`mbp-10`, namespace `DBMBP10`): 10-level depth (`MBP-10`) plus
     `Trades` on Nasdaq TotalView-ITCH.
-  - `XNAS.ITCH` (`mbo`, namespace `XNASMBO`): full L3 order-by-order book
+  - `XNAS.ITCH` (`mbo`, namespace `DBMBO`): full L3 order-by-order book
     (`MBO`, which carries trades inline) with live snapshot seeding and
     1-minute full book snapshots in `snapshots/` for replay seeding.
 - **Other DBN schemas** (`OHLCV`, `TBBO`, `BBO`, `Imbalance`, `Statistics`,
   `Status`) are not recorded.
 - **Each `(dataset, schema)` subscription is its own namespace,** so one share
-  recorded from multiple subscriptions is multiple instruments: `DB.XNASB.SPY`,
-  `DB.XNASI.SPY`, and `DB.XNASMBO.SPY`.
+  recorded from multiple subscriptions is multiple instruments:
+  `XNAS.DBCMBP1.SPY`, `XNAS.DBMBP10.SPY`, and `XNAS.DBMBO.SPY`.
 - **Engine handling:** `CMBP-1` and `MBP-10` subscriptions resolve to
-  `SourceExchange::Other("DB")` (every book message is a full image, so the
-  Feed is valid immediately). `MBO` (`DB.XNASMBO.*`) resolves to
-  `SourceExchange::DatabentoMbo` (`is_order_by_order() == true`,
+  `SourceExchange::Other("XNAS")` (every book message is a full image, so the
+  Feed is valid immediately). `MBO` (`XNAS.DBMBO.*`) resolves to
+  `SourceExchange::DatabentoMbo("XNAS")` (`is_order_by_order() == true`,
   `feed_waits_for_a_snapshot() == true`), so a live consumer joining
   mid-session waits up to 1 minute for the next `RecorderBookSnapshot` and
   gets the Engine's order-by-order stale-order and snapshot guards. Neither is
@@ -41,18 +41,18 @@
 
 | Dataset | Schema (`DATABENTO_SCHEMA`) | Namespace | Book | Trades |
 | --- | --- | --- | --- | --- |
-| `XNAS.BASIC` | `cmbp-1` (default) | `XNASB` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq's own prints (publisher 81). The archive also holds PSX, Texas, and the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83, which can print well away from the book), but the instrument does not carry them, live or in replay |
-| `XNAS.ITCH` | `mbp-10` (default) | `XNASI` | `MBP-10`: 10-level depth on Nasdaq TotalView-ITCH | Nasdaq TotalView prints |
-| `XNAS.ITCH` | `mbo` | `XNASMBO` | `MBO`: full L3 order-by-order book on Nasdaq TotalView-ITCH, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
+| `XNAS.BASIC` | `cmbp-1` (default) | `DBCMBP1` | `CMBP-1`: Nasdaq's own best bid and ask | Nasdaq's own prints (publisher 81). The archive also holds PSX, Texas, and the FINRA/Nasdaq TRFs' off-exchange prints (publishers 82 and 83, which can print well away from the book), but the instrument does not carry them, live or in replay |
+| `XNAS.ITCH` | `mbp-10` (default) | `DBMBP10` | `MBP-10`: 10-level depth on Nasdaq TotalView-ITCH | Nasdaq TotalView prints |
+| `XNAS.ITCH` | `mbo` | `DBMBO` | `MBO`: full L3 order-by-order book on Nasdaq TotalView-ITCH, plus 1-minute snapshots in `snapshots/` | Inline `MBO` `Trade` records (`Fill` records are archived but not emitted as duplicate trades or book reductions) |
 
 - **Native ID: the raw symbol** (`raw_symbol`), trimmed and uppercase, such
   as `SPY`.
-- **Instrument ID:** `DB.<namespace>.<symbol>`, from the naming rule in
+- **Instrument ID:** `XNAS.<namespace>.<symbol>`, from the naming rule in
   `crates/venues/src/databento.rs`. The namespace identifies the subscription
-  (`XNASB` for `XNAS.BASIC`, `XNASI` for `XNAS.ITCH` `mbp-10`, `XNASMBO` for
+  (`DBCMBP1` for `XNAS.BASIC`, `DBMBP10` for `XNAS.ITCH` `mbp-10`, `DBMBO` for
   `XNAS.ITCH` `mbo`); the symbol is the raw symbol keeping only letters and
-  digits. `BRK.B` on `XNAS.ITCH` `mbo` is `DB.XNASMBO.BRKB`. Split an
-  instrument ID on its first dot only: the symbol is `XNASMBO.BRKB`.
+  digits. `BRK.B` on `XNAS.ITCH` `mbo` is `XNAS.DBMBO.BRKB`. Split an
+  instrument ID on its first dot only: the symbol is `DBMBO.BRKB`.
 - **Market definition:** each segment's header carries instrument, raw
   symbol, dataset, kind, base, and quote under `market_definition`, so a
   symbol any installation recorded replays and registers. See
@@ -93,8 +93,8 @@
   `Trade`, `Book`, and `Mbo`; every row keeps its `publisherId`. MBO snapshots
   use `databento_orderbook_snapshot.avsc`.
 - **The Engine keeps it all and corrects nothing.** Non-MBO subscriptions
-  resolve to `SourceExchange::Other("DB")` and `MBO` resolves to
-  `SourceExchange::DatabentoMbo`: neither is capped by `max_book_depth_bps`,
+  resolve to `SourceExchange::Other("XNAS")` and `MBO` resolves to
+  `SourceExchange::DatabentoMbo("XNAS")`: neither is capped by `max_book_depth_bps`,
   and neither applies trades to its book. See
   [How Much Book The Engine Keeps](../../concepts/market-data.md#how-much-book-the-engine-keeps)
   and [Adjusting Books for Trades](../../concepts/market-data.md#adjusting-books-for-trades).
@@ -196,8 +196,8 @@
 
 ```text
 MARKET_DATA_ROOT/
-  db/
-    <namespace, lowercase: xnasb | xnasi | xnasmbo>/
+  xnas/
+    <namespace, lowercase: dbcmbp1 | dbmbp10 | dbmbo>/
       events/
         <raw_symbol>/
           YYYY/MM/DD/<segment_start_ns>_<segment_end_ns>.avro
@@ -207,9 +207,9 @@ MARKET_DATA_ROOT/
 ```
 
 - **Each subscription's recorder locks only its own namespace directory,** so
-  `XNASI` (`mbp-10`) and `XNASMBO` (`mbo`) can record side by side.
-- **The live bus source is `DB`,** and the symbol includes the namespace
-  (`XNASB.SPY`, `XNASI.SPY`, `XNASMBO.SPY`).
+  `DBMBP10` (`mbp-10`) and `DBMBO` (`mbo`) can record side by side.
+- **The live bus source is `XNAS`,** and the symbol includes the namespace
+  (`DBCMBP1.SPY`, `DBMBP10.SPY`, `DBMBO.SPY`).
 
 ### Backfill
 
@@ -218,11 +218,12 @@ range:
 
 - **Range:** `WRITE_START_NS` and `WRITE_END_NS`. For `MBO` backfills, the
   recorder first seeds the resting book from `DATABENTO_MBO_SEED_START_NS`
-  (default: the most recent `04:00 UTC` at or before `WRITE_START_NS`, when
-  Nasdaq ITCH is closed and empty year-round in both EST and EDT) up to
-  `WRITE_START_NS`, writes an initial snapshot at `WRITE_START_NS`, and writes
-  1-minute snapshots throughout `[WRITE_START_NS, WRITE_END_NS)`. Note that
-  seeding from `04:00 UTC` downloads pre-window MBO volume on metered plans;
+  (default: the most recent `20:30 America/New_York` — `01:30 UTC` in EST,
+  `00:30 UTC` in EDT — at or before `WRITE_START_NS`, inside Nasdaq's daily
+  `20:00–21:00 ET` 23/5 maintenance pause) up to `WRITE_START_NS`, writes an
+  initial snapshot at `WRITE_START_NS`, and writes 1-minute snapshots
+  throughout `[WRITE_START_NS, WRITE_END_NS)`. Note that seeding from
+  `20:30 America/New_York` downloads pre-window MBO volume on metered plans;
   set `DATABENTO_MBO_SEED_START_NS` explicitly only to a timestamp known to
   begin on an empty book (or containing a `Clear`).
 - **Symbols:** the raw symbols of the recorded instruments file

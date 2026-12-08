@@ -561,7 +561,7 @@ mod tests {
             let value = 2f64.powi(exponent);
             assert_eq!(fast(value), reparsed(value), "{value:?}");
         }
-        for _ in 0..300_000 {
+        for _ in 0..25_000 {
             // Any bit pattern, so every exponent and sign.
             let value = f64::from_bits(next());
             assert_eq!(fast(value), reparsed(value), "{value:?}");

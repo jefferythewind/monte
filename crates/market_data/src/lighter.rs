@@ -312,6 +312,8 @@ impl App {
     fn flush_live(&mut self) -> Result<()> {
         for market in self.markets_by_index.values_mut() {
             market.live.flush();
+        }
+        for market in self.markets_by_index.values_mut() {
             market.writer.release()?;
         }
         Ok(())

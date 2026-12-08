@@ -48,7 +48,7 @@ const LOG_WINDOWS: u64 = 3;
 
 /// How long to wait, once the host clock is past the deadline, for the node's
 /// finalized block to be too. A node further behind than this is fatal.
-const CHAIN_CATCH_UP: Duration = Duration::from_secs(10);
+pub(super) const CHAIN_CATCH_UP: Duration = Duration::from_secs(10);
 /// How often to read the finalized block while waiting for it.
 const CATCH_UP_POLL: Duration = Duration::from_millis(500);
 /// How far past an intent's deadline the finalized block may be when
@@ -186,10 +186,22 @@ struct BlockHead {
 /// The number and timestamp of the node's finalized block once its timestamp is past
 /// `deadline`, reading it again until `catch_up` has passed. Strictly past:
 /// a block stamped at the deadline could still have run the intent.
-fn finalized_block_past(
+pub(super) fn finalized_block_past(
     rpc: &JsonRpc,
     deadline: u64,
     catch_up: Duration,
+) -> Result<(u64, u64), KuruClientError> {
+    finalized_block_past_ts(rpc, deadline, catch_up, "the intent deadline")
+}
+
+/// The number and timestamp of the node's finalized block once its timestamp is
+/// strictly past `target`, polling until `catch_up` has passed. `target_label`
+/// names `target` in the timeout error.
+pub(super) fn finalized_block_past_ts(
+    rpc: &JsonRpc,
+    target: u64,
+    catch_up: Duration,
+    target_label: &str,
 ) -> Result<(u64, u64), KuruClientError> {
     let give_up = Instant::now() + catch_up;
     loop {
@@ -198,13 +210,13 @@ fn finalized_block_past(
             parse_hex_u64(&head.number)?,
             parse_hex_u64(&head.timestamp)?,
         );
-        if timestamp > deadline {
+        if timestamp > target {
             return Ok((number, timestamp));
         }
         if Instant::now() >= give_up {
             return Err(KuruClientError::new(format!(
-                "the node's finalized block {number} (timestamp {timestamp}) is not past the \
-                 intent deadline {deadline}"
+                "the node's finalized block {number} (timestamp {timestamp}) is not past \
+                 {target_label} {target}"
             )));
         }
         thread::sleep(CATCH_UP_POLL);

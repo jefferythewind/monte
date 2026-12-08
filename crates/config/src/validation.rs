@@ -34,6 +34,15 @@ pub struct ValidationRegistry {
 }
 
 impl ValidationRegistry {
+    const DEFAULT_SAMPLER_TYPES: &'static [&'static str] = &[
+        "BookSampler",
+        "TradeSampler",
+        "ClockSampler",
+        "EOPSignalSampler",
+        "ImpulseSampler",
+        "EndSampler",
+    ];
+
     pub fn new(
         signal_types: impl IntoIterator<Item = impl Into<String>>,
         sampler_types: impl IntoIterator<Item = impl Into<String>>,
@@ -42,6 +51,16 @@ impl ValidationRegistry {
             signal_types: signal_types.into_iter().map(Into::into).collect(),
             sampler_types: sampler_types.into_iter().map(Into::into).collect(),
         }
+    }
+
+    pub fn with_default_samplers(
+        signal_types: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self::new(signal_types, Self::DEFAULT_SAMPLER_TYPES.iter().copied())
+    }
+
+    pub fn register_signal_type(&mut self, signal_type: impl Into<String>) {
+        self.signal_types.insert(signal_type.into());
     }
 
     pub fn contains_signal_type(&self, signal_type: &str) -> bool {
@@ -55,47 +74,42 @@ impl ValidationRegistry {
     pub fn contains_sampler_type(&self, sampler_type: &str) -> bool {
         self.sampler_types.contains(sampler_type)
     }
+
+    pub fn sampler_types(&self) -> impl Iterator<Item = &str> {
+        self.sampler_types.iter().map(String::as_str)
+    }
 }
 
 impl Default for ValidationRegistry {
     fn default() -> Self {
-        Self::new(
-            [
-                "PriceForSize",
-                "PriceForNotional",
-                "PriceForRestingQuantity",
-                "Midpoint",
-                "Microprice",
-                "LinearCombination",
-                "Constant",
-                "Invalid",
-                "Cond",
-                "TimeClock",
-                "EMA",
-                "WeightedEMA",
-                "VolumeClockedEMA",
-                "BollingerBand",
-                "Expression",
-                "Accumulator",
-                "Aggregate",
-                "Hold",
-                "PreviousPacket",
-                "BookField",
-                "BlockchainAttr",
-                "TradeAttrImpulse",
-                "TradePacketAccumulatorImpulse",
-                "MarketDataCounter",
-                "Now",
-            ],
-            [
-                "BookSampler",
-                "TradeSampler",
-                "ClockSampler",
-                "EOPSignalSampler",
-                "ImpulseSampler",
-                "EndSampler",
-            ],
-        )
+        Self::with_default_samplers([
+            "PriceForSize",
+            "PriceForNotional",
+            "PriceForRestingQuantity",
+            "Midpoint",
+            "Microprice",
+            "LinearCombination",
+            "Constant",
+            "Invalid",
+            "Cond",
+            "TimeClock",
+            "EMA",
+            "WeightedEMA",
+            "VolumeClockedEMA",
+            "BollingerBand",
+            "Expression",
+            "Accumulator",
+            "Aggregate",
+            "Hold",
+            "PreviousPacket",
+            "BookField",
+            "PassiveOFIImpulse",
+            "BlockchainAttr",
+            "TradeAttrImpulse",
+            "TradePacketAccumulatorImpulse",
+            "MarketDataCounter",
+            "Now",
+        ])
     }
 }
 

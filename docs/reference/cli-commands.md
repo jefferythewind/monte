@@ -23,6 +23,9 @@ flags.
 | --- | --- | --- |
 | `PYTHONPATH=src` | Python scripts/tests | Makes the local `monte` package importable without installing it. |
 | `MONTE_CARGO_PROFILE` | Python wrappers (`signal_sampling`, `strategy_simulation`) | Set to `release` for research runs (5–7× faster, identical output); leave unset (`dev`) for tests. |
+| `MONTE_CARGO_MANIFEST_PATH` | Python wrappers, `build-release.sh` | Path to an extension repo's `Cargo.toml`; see [Extension Repo](../core-workflow/extension-repo.md). |
+| `MONTE_SIGNAL_SAMPLING_BINARY`, `MONTE_STRATEGY_SIMULATION_BINARY` | Python wrappers | Prebuilt binary path overrides for `signal_sampling` / `strategy_simulation`. |
+| `MONTE_SIGNAL_MODULES` | `monte.signals.serde` | Comma-separated Python module names to auto-import for custom Signal deserialization. |
 | `MARKET_DATA_ROOT` | replay, signal sampling, viewer, stats | Local root containing normalized historical market-data files. |
 | `SIGNAL_SAMPLING_ROOT` | `SignalSamplingSpec(name=...)` | Root for named sampling runs when `output_path` is omitted. |
 | `MONTE_PROFILE=1` | profiling builds | Enables runtime profile output when the binary was built with the `profiling` feature. |
@@ -239,7 +242,10 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py plan \
   --seed-checkpoint /data/market_data/kuru/checkpoints/seed.checkpoint.json
 ```
 
-Databento backfill (timestamps only; no block, checkpoint, or RPC options):
+Databento backfill (timestamps only; no block, checkpoint, or RPC options —
+use `--exchange db` for `EQUS.MINI`, or `--exchange xnas` / `arcx` / `bats` /
+`xnys` / `iexg` / `edgx` with matching `DATABENTO_DATASET` and optional
+`DATABENTO_SCHEMA` for single-exchange feeds):
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py run \

@@ -16,20 +16,39 @@ use databento::dbn::{
 };
 use std::io::Cursor;
 
-const NANOS_PER_DAY: i64 = 86_400_000_000_000;
-/// 04:00 UTC: Nasdaq TotalView-ITCH is closed and its book is empty from
-/// 20:00 ET (01:00 UTC in EST, 00:00 UTC in EDT) until 04:00 ET (09:00 UTC in
-/// EST, 08:00 UTC in EDT), so 04:00 UTC is empty year-round.
-const MBO_EMPTY_HOUR_UTC_NS: i64 = 4 * 3_600_000_000_000;
-
+/// 20:30 `America/New_York` (`01:30 UTC` in EST, `00:30 UTC` in EDT): inside
+/// the daily 20:00–21:00 ET maintenance pause for 23/5 US equity MBO venues
+/// (`XNAS.ITCH`, `ARCX.PILLAR`, and `EDGX.PITCH`, which launched 23/5 trading
+/// on 2026-12-06 and begin accepting/queuing orders for the Overnight session
+/// at 20:55–21:00 ET), inside the 20:00–02:30 ET closed window for `BATS.PITCH`
+/// (where early order acceptance starts at 02:30 ET), and inside the
+/// 16:00–06:30 ET closed window for `XNYS.PILLAR` (where pre-opening order
+/// entry starts at 06:30 ET). 20:30 local time is never ambiguous or
+/// nonexistent across US DST transitions.
 pub(super) fn default_mbo_seed_start_ns(write_start_ns: i64) -> i64 {
-    let day_start = write_start_ns - (write_start_ns % NANOS_PER_DAY);
-    let four_am = day_start + MBO_EMPTY_HOUR_UTC_NS;
-    if write_start_ns >= four_am {
-        four_am
+    let dt_utc = chrono::DateTime::from_timestamp_nanos(write_start_ns);
+    let dt_et = dt_utc.with_timezone(&chrono_tz::America::New_York);
+    let date_et = dt_et.date_naive();
+    let seed_today = eastern_2030_ns(date_et);
+    if write_start_ns >= seed_today {
+        seed_today.max(0)
     } else {
-        (four_am - NANOS_PER_DAY).max(0)
+        date_et
+            .pred_opt()
+            .map(eastern_2030_ns)
+            .unwrap_or(0)
+            .max(0)
     }
+}
+
+fn eastern_2030_ns(date: chrono::NaiveDate) -> i64 {
+    let naive = date
+        .and_hms_opt(20, 30, 0)
+        .expect("20:30:00 is a valid wall-clock time");
+    let dt = chrono::TimeZone::from_local_datetime(&chrono_tz::America::New_York, &naive)
+        .single()
+        .expect("20:30 America/New_York is never ambiguous or nonexistent");
+    dt.timestamp_nanos_opt().unwrap_or(0)
 }
 
 pub(super) struct BackfillApp {
@@ -114,10 +133,10 @@ impl BackfillApp {
             .ok_or_else(|| anyhow!("missing MBO snapshot schema"))?;
         let dataset_root = self.config.data_dir.join(&self.config.namespace_dir);
         let instrument = InstrumentId::from(
-            format!("{}.{}", monte_venues::databento::VENUE, market.symbol).as_str(),
+            format!("{}.{}", market.dataset.venue, market.symbol).as_str(),
         );
         let mut book = MboBookState::default();
-        // Starting from the most recent 04:00 UTC overnight closed window (or
+        // Starting from the most recent 20:30 America/New_York pause window (or
         // an explicit DATABENTO_MBO_SEED_START_NS pointing at an empty book)
         // guarantees the book image is complete before applying seed events.
         book.mark_complete_empty();

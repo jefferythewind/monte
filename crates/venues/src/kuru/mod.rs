@@ -669,6 +669,8 @@ pub struct KuruTransactionReceipt {
     pub tx_hash: String,
     pub timestamp: Timestamp,
     pub receipt_poll_start_ts: Timestamp,
+    /// The block holding the transaction, when the receipt carries one.
+    pub block_number: Option<u64>,
     /// The time of the block holding the transaction.
     pub block_ts: Option<Timestamp>,
     pub success: bool,
@@ -1537,7 +1539,7 @@ impl KuruRpcTransactionClient {
         data: Vec<u8>,
         gas_limit: u64,
         label: &str,
-    ) -> Result<(), KuruClientError> {
+    ) -> Result<Option<u64>, KuruClientError> {
         let nonce = match self.startup_next_nonce {
             Some(nonce) => nonce,
             None => next_nonce_none_pending(&self.rpc, &self.signer.address_hex(), "Kuru")?,
@@ -1559,7 +1561,10 @@ impl KuruRpcTransactionClient {
             .send_and_await_receipt(signed, label, STARTUP_RECEIPT_WAIT)?;
         self.gas_spent
             .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
-        Ok(())
+        Ok(receipt["blockNumber"]
+            .as_str()
+            .map(parse_hex_u64)
+            .transpose()?)
     }
 
     /// The nonce sequence the live sender continues: after the startup calls,
@@ -1642,6 +1647,11 @@ impl KuruRpcReceiptClient {
             return Ok(None);
         };
         let answer_observed_ts = now_timestamp_ns();
+        let block_number = receipt
+            .block_number
+            .as_deref()
+            .map(parse_hex_u64)
+            .transpose()?;
         // The events wait on this, so read the block time from the logs where
         // the node puts it there: a block lookup is a second round trip.
         let block_ts = match receipt.log_block_timestamp_ns()? {
@@ -1651,6 +1661,7 @@ impl KuruRpcReceiptClient {
         Ok(Some(receipt.into_kuru_receipt(
             receipt_poll_start_ts,
             answer_observed_ts,
+            block_number,
             block_ts,
         )))
     }
@@ -1708,12 +1719,14 @@ impl KuruRpcTransactionReceipt {
         self,
         receipt_poll_start_ts: Timestamp,
         answer_observed_ts: Timestamp,
+        block_number: Option<u64>,
         block_ts: Option<Timestamp>,
     ) -> KuruTransactionReceipt {
         KuruTransactionReceipt {
             tx_hash: self.transaction_hash,
             timestamp: answer_observed_ts,
             receipt_poll_start_ts,
+            block_number,
             block_ts,
             success: self.status == "0x1",
             effective_gas_price: self.effective_gas_price,

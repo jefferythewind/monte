@@ -1043,6 +1043,17 @@ def _viewer_binary_path(
 ) -> str | Path | Sequence[str | Path] | None:
     if binary_path is not None:
         return binary_path
+    from monte._cargo import (
+        SIGNAL_SAMPLING_BINARY_ENV,
+        cargo_manifest_path,
+        prebuilt_binary_override,
+    )
+
+    override = prebuilt_binary_override(SIGNAL_SAMPLING_BINARY_ENV)
+    if override is not None:
+        return override
+    if cargo_manifest_path() is not None:
+        return None
     if not prefer_prebuilt_binary:
         return None
     executable = "signal_sampling.exe" if _is_windows() else "signal_sampling"

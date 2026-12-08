@@ -3,8 +3,8 @@
 //! [`super::speculative`]).
 use super::MarketKey;
 use crate::live_publish::{
-    BestEffortNatsPublisher, LiveEnvelopeMeta, live_updates_from_market_data_updates,
-    new_publisher_session_id,
+    BestEffortNatsPublisher, LiveEnvelopeFields, LiveEnvelopeHeader, LiveEnvelopeMeta,
+    flat_live_updates_from_market_data_updates, new_publisher_session_id,
 };
 use monte_engine::MarketDataUpdate;
 use std::collections::HashMap;
@@ -53,13 +53,18 @@ pub(crate) trait LiveSink {
     fn new_session(&mut self) {}
 }
 
-/// Best-effort NATS publishing with per-market sequence numbers.
+struct MarketPublishState {
+    header: LiveEnvelopeHeader,
+    sequence: i64,
+}
+
+/// Best-effort NATS publishing with per-market cached headers and sequence numbers.
 pub(crate) struct NatsLiveSink {
     publisher: BestEffortNatsPublisher,
     session_prefix: String,
     channel: &'static str,
     session: String,
-    sequences: HashMap<String, i64>,
+    markets: HashMap<String, MarketPublishState>,
 }
 
 impl NatsLiveSink {
@@ -70,7 +75,7 @@ impl NatsLiveSink {
             session_prefix: session_prefix.to_owned(),
             channel,
             session: new_publisher_session_id(session_prefix),
-            sequences: HashMap::new(),
+            markets: HashMap::new(),
         }
     }
 }
@@ -85,27 +90,35 @@ impl LiveSink for NatsLiveSink {
         received_ns: i64,
         updates: Vec<MarketDataUpdate>,
     ) {
-        let updates = live_updates_from_market_data_updates(updates);
+        let updates = flat_live_updates_from_market_data_updates(updates);
         if updates.is_empty() {
             return;
         }
-        let sequence = self.sequences.entry(market.symbol.clone()).or_insert(0);
-        let mut meta = LiveEnvelopeMeta::new(
-            exchange,
-            &market.symbol,
-            *sequence,
-            &self.session,
-            timestamp_ns,
-            received_ns,
-        )
-        .with_market_type(market_type);
-        meta.channel = self.channel.to_owned();
-        *sequence += 1;
-        self.publisher.publish_envelope(meta, updates);
+        let state = if let Some(state) = self.markets.get_mut(&market.symbol) {
+            state
+        } else {
+            let mut meta = LiveEnvelopeMeta::new(exchange, &market.symbol, 0, &self.session, 0, 0)
+                .with_market_type(market_type);
+            meta.channel = self.channel.to_owned();
+            let header = LiveEnvelopeHeader::new(&meta);
+            self.markets
+                .entry(market.symbol.clone())
+                .or_insert(MarketPublishState {
+                    header,
+                    sequence: 0,
+                })
+        };
+        let sequence = state.sequence;
+        state.sequence += 1;
+        self.publisher.publish(
+            &state.header,
+            LiveEnvelopeFields::new(sequence, timestamp_ns, received_ns),
+            &updates,
+        );
     }
 
     fn new_session(&mut self) {
         self.session = new_publisher_session_id(&self.session_prefix);
-        self.sequences.clear();
+        self.markets.clear();
     }
 }

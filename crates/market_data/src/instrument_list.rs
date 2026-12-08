@@ -23,7 +23,10 @@ use std::time::Duration;
 
 /// How often a publisher sends its lists, so how soon a consumer that
 /// subscribes hears from every publisher.
+#[cfg(not(test))]
 pub const INSTRUMENT_LIST_INTERVAL: Duration = Duration::from_secs(2);
+#[cfg(test)]
+pub const INSTRUMENT_LIST_INTERVAL: Duration = Duration::from_millis(100);
 
 const LIST_TOKEN: &str = "instruments";
 

@@ -42,12 +42,67 @@ class ExchangeBackfillDefinition:
 
 
 EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
-    # Databento's archive tree is `db/<dataset namespace>`; the binary picks
-    # the dataset from DATABENTO_DATASET (EQUS.MINI when unset).
+    # Databento's composite tree is `db/equsm`; single-exchange feeds live under
+    # their ISO MIC (`xnas`, `arcx`, `bats`). The binary picks the dataset from
+    # DATABENTO_DATASET (EQUS.MINI when unset).
     "db": ExchangeBackfillDefinition(
         exchange="db",
         binary="databento_backfill",
         data_subdir="db",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "xnas": ExchangeBackfillDefinition(
+        exchange="xnas",
+        binary="databento_backfill",
+        data_subdir="xnas",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "arcx": ExchangeBackfillDefinition(
+        exchange="arcx",
+        binary="databento_backfill",
+        data_subdir="arcx",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "bats": ExchangeBackfillDefinition(
+        exchange="bats",
+        binary="databento_backfill",
+        data_subdir="bats",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "xnys": ExchangeBackfillDefinition(
+        exchange="xnys",
+        binary="databento_backfill",
+        data_subdir="xnys",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "iexg": ExchangeBackfillDefinition(
+        exchange="iexg",
+        binary="databento_backfill",
+        data_subdir="iexg",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "edgx": ExchangeBackfillDefinition(
+        exchange="edgx",
+        binary="databento_backfill",
+        data_subdir="edgx",
         extra_env={},
         block_based=False,
         writer_finalizes_segments=True,
@@ -65,6 +120,17 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
         data_subdir="perpl",
         extra_env={},
     ),
+}
+
+# Which DATABENTO_DATASET values record into each Databento-backed exchange tree.
+DATABENTO_EXCHANGE_DATASETS: dict[str, tuple[str, ...]] = {
+    "db": ("EQUS.MINI",),
+    "xnas": ("XNAS.BASIC", "XNAS.ITCH"),
+    "arcx": ("ARCX.PILLAR",),
+    "bats": ("BATS.PITCH",),
+    "xnys": ("XNYS.PILLAR",),
+    "iexg": ("IEXG.TOPS",),
+    "edgx": ("EDGX.PITCH",),
 }
 
 
@@ -128,6 +194,18 @@ class BackfillRequest:
                 raise ValueError(
                     f"{definition.exchange} backfill is timestamp-based; "
                     f"block/RPC options are not supported: {', '.join(used)}"
+                )
+        allowed_datasets = DATABENTO_EXCHANGE_DATASETS.get(definition.exchange)
+        if allowed_datasets is not None:
+            dataset = (
+                os.environ.get("DATABENTO_DATASET")
+                or os.environ.get("MARKET_DATA_DATASET")
+                or "EQUS.MINI"
+            ).strip()
+            if dataset not in allowed_datasets:
+                raise ValueError(
+                    f"--exchange {definition.exchange} expects DATABENTO_DATASET in "
+                    f"{', '.join(allowed_datasets)}, got {dataset!r}"
                 )
         if self.remote is not None and self.catalog_root is None:
             raise ValueError("catalog_root is required when remote upload is configured")

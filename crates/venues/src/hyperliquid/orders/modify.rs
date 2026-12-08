@@ -2,15 +2,15 @@
 //! cloid and gives the new order its own, and the reading of its reply. See
 //! the module docs of [`super`] for how the venue applies one.
 
+use super::replies::StatusView;
 use super::{
     Batch, CancelState, Cloid, HyperliquidOrders, MAX_POSTS_IN_FLIGHT, MODIFY_PLACEMENT_FAILED,
-    MODIFY_TARGET_GONE, Post, cloid_text, text,
+    MODIFY_TARGET_GONE, Post, cloid_text,
 };
 use crate::hyperliquid::wire::Wire;
 use crate::worker::{Stamp, VenueEvent};
 use monte_core::{OrderType, TimeInForce, Timestamp};
 use monte_execution::{ExecutionError, OrderEvent, RejectReason, ReplaceOrderRequest};
-use serde_json::Value;
 
 impl HyperliquidOrders {
     /// Queue a modify that cancels `request.cancel`'s order and rests
@@ -72,7 +72,7 @@ impl HyperliquidOrders {
             })
             .collect();
         let action = Wire::Map(vec![
-            ("type", Wire::str("batchModify")),
+            ("type", Wire::StaticStr("batchModify")),
             ("modifies", Wire::Array(entries)),
         ]);
         for (parent, child) in &modifies {
@@ -104,17 +104,16 @@ impl HyperliquidOrders {
         &mut self,
         parent: Cloid,
         child: Cloid,
-        status: &Value,
+        status: StatusView<'_>,
         now: Timestamp,
         events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
-        let Some(error) = status.get("error") else {
+        let StatusView::Error(reason) = status else {
             if let Some(order) = self.orders.get_mut(&parent) {
                 order.cancel_early = false;
             }
             return self.on_place_status(child, status, now, events);
         };
-        let reason = text(error);
         if let Some(placement) = reason.strip_prefix(MODIFY_PLACEMENT_FAILED) {
             if let Some(order) = self.orders.get_mut(&parent) {
                 order.cancel_early = false;

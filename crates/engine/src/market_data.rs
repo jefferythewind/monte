@@ -51,11 +51,14 @@ impl BookSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SourceExchange {
     Binance,
+    Bitget,
     Bybit,
+    Cdc,
     Coinbase,
     Gate,
     Hyperliquid,
     Kraken,
+    Kucoin,
     Kuru,
     /// Kuru's second-generation spot protocol (AccountCore custody, packed
     /// book and trade events). Separate from [`Self::Kuru`]: different
@@ -71,9 +74,18 @@ pub enum SourceExchange {
     /// Uniswap v4 pools, drawn as a book of one-tick levels.
     Univ4,
     Upbit,
-    /// Databento Nasdaq TotalView-ITCH order-by-order (`DB.XNASMBO.*`).
-    DatabentoMbo,
+    /// Databento order-by-order subscriptions (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`,
+    /// `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), carrying the exchange
+    /// venue prefix.
+    DatabentoMbo(String),
     Other(String),
+}
+
+fn is_databento_mbo_instrument(venue: &str, rest: &str) -> bool {
+    matches!(venue, "XNAS" | "ARCX" | "BATS" | "XNYS" | "EDGX")
+        && rest
+            .split_once('.')
+            .is_some_and(|(ns, sym)| ns == "DBMBO" && !sym.is_empty())
 }
 
 impl SourceExchange {
@@ -83,7 +95,7 @@ impl SourceExchange {
     pub fn instrument_is_order_by_order(instrument: &InstrumentId) -> bool {
         match instrument.as_str().split_once('.') {
             Some(("KURU1" | "KURU2" | "PERPL" | "CRYSTAL", _)) => true,
-            Some(("DB", rest)) => rest.starts_with("XNASMBO."),
+            Some((venue, rest)) if is_databento_mbo_instrument(venue, rest) => true,
             _ => false,
         }
     }
@@ -91,11 +103,14 @@ impl SourceExchange {
     pub fn from_instrument(instrument: &InstrumentId) -> Self {
         match instrument.as_str().split_once('.') {
             Some(("BINANCE", _)) => Self::Binance,
+            Some(("BITGET", _)) => Self::Bitget,
             Some(("BYBIT", _)) => Self::Bybit,
+            Some(("CDC", _)) => Self::Cdc,
             Some(("COINBASE", _)) => Self::Coinbase,
             Some(("GATE", _)) => Self::Gate,
             Some(("HYPERLIQUID", _)) => Self::Hyperliquid,
             Some(("KRAKEN", _)) => Self::Kraken,
+            Some(("KUCOIN", _)) => Self::Kucoin,
             Some(("KURU1", _)) => Self::Kuru,
             Some(("KURU2", _)) => Self::Kuru2,
             Some(("LIGHTER", _)) => Self::Lighter,
@@ -106,7 +121,9 @@ impl SourceExchange {
             Some(("UNIV3", _)) => Self::Univ3,
             Some(("UNIV4", _)) => Self::Univ4,
             Some(("UPBIT", _)) => Self::Upbit,
-            Some(("DB", rest)) if rest.starts_with("XNASMBO.") => Self::DatabentoMbo,
+            Some((venue, rest)) if is_databento_mbo_instrument(venue, rest) => {
+                Self::DatabentoMbo(venue.to_owned())
+            }
             Some((other, _)) => Self::Other(other.to_owned()),
             None => Self::Other(String::new()),
         }
@@ -121,16 +138,19 @@ impl SourceExchange {
                 true
             }
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::Coinbase
             | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
+            | Self::Kucoin
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
             | Self::Upbit
-            | Self::DatabentoMbo
+            | Self::DatabentoMbo(_)
             | Self::Other(_) => false,
         }
     }
@@ -145,13 +165,16 @@ impl SourceExchange {
             | Self::Kuru2
             | Self::Perpl
             | Self::Crystal
-            | Self::DatabentoMbo => true,
+            | Self::DatabentoMbo(_) => true,
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::Coinbase
             | Self::Gate
             | Self::Hyperliquid
             | Self::Kraken
+            | Self::Kucoin
             | Self::Lighter
             | Self::Okx
             | Self::HelloTrade
@@ -175,10 +198,13 @@ impl SourceExchange {
     pub fn caps_book_depth(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::Coinbase
             | Self::Gate
             | Self::Kraken
+            | Self::Kucoin
             | Self::Lighter
             | Self::Okx
             | Self::Univ3
@@ -190,7 +216,7 @@ impl SourceExchange {
             | Self::Crystal
             | Self::HelloTrade
             | Self::Upbit
-            | Self::DatabentoMbo
+            | Self::DatabentoMbo(_)
             | Self::Other(_) => false,
         }
     }
@@ -207,29 +233,34 @@ impl SourceExchange {
     ///
     /// This asks what the feed can count on arriving, not who sends it or how
     /// it is tagged: Hyperliquid, HelloTrade, and Upbit send a whole book as
-    /// every book message, Binance's diff-depth recorder, Gate's OBU recorder,
-    /// and the Kraken recorder archive an image of their own book every minute
-    /// and publish it as a venue snapshot (Gate's and Kraken's from their first
-    /// recording), and the order-keyed recorders and the UNIV3 and UNIV4
-    /// recorders publish one a minute as a recorder snapshot
-    /// (`MarketDataUpdate::is_recorder_book_snapshot`). All three wait. See
-    /// `Feed::is_valid` and `docs/architecture/feed-validity.md`.
+    /// every book message, Binance's diff-depth recorder, Bitget's recorder,
+    /// CDC's book recorder, Gate's OBU recorder, KuCoin's OBU recorder, and the
+    /// Kraken recorder archive an image of their own book every minute and
+    /// publish it as a venue snapshot (Bitget's, CDC's, Gate's, KuCoin's, and
+    /// Kraken's from their first recording), and the order-keyed recorders and
+    /// the UNIV3 and UNIV4 recorders publish one a minute as a recorder
+    /// snapshot (`MarketDataUpdate::is_recorder_book_snapshot`). All three
+    /// wait. See `Feed::is_valid` and `docs/architecture/feed-validity.md`.
     ///
-    /// Only Binance, Gate, and Kraken are held back by this. Every other venue answering true
+    /// Only Binance, Bitget, CDC, Gate, KuCoin, and Kraken are held back by this. Every other venue answering true
     /// publishes no level update for the seeding count to reach: the three
     /// above send whole books alone, and an order-keyed venue's updates go
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
     /// Databento subscriptions send a whole book as every message, so `Other`
-    /// leaves them where they already were; Databento MBO (`DB.XNASMBO.*`)
-    /// maps to `DatabentoMbo` and waits for a snapshot like every other
-    /// order-keyed venue.
+    /// leaves them where they already were; Databento MBO (`XNAS.DBMBO.*`,
+    /// `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) maps
+    /// to `DatabentoMbo` and waits for a snapshot like every other order-keyed
+    /// venue.
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Bitget
+            | Self::Cdc
             | Self::Gate
             | Self::Hyperliquid
             | Self::HelloTrade
             | Self::Kraken
+            | Self::Kucoin
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
@@ -237,7 +268,7 @@ impl SourceExchange {
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
-            | Self::DatabentoMbo => true,
+            | Self::DatabentoMbo(_) => true,
             // An unknown venue keeps the seeding it had before it was named.
             Self::Bybit | Self::Coinbase | Self::Lighter | Self::Okx | Self::Other(_) => false,
         }
@@ -252,7 +283,9 @@ impl SourceExchange {
     pub fn trades_lead_the_book(&self) -> bool {
         match self {
             Self::Binance
+            | Self::Bitget
             | Self::Bybit
+            | Self::Cdc
             | Self::HelloTrade
             | Self::Kraken
             | Self::Lighter
@@ -260,6 +293,7 @@ impl SourceExchange {
             Self::Coinbase
             | Self::Gate
             | Self::Hyperliquid
+            | Self::Kucoin
             | Self::Kuru
             | Self::Kuru2
             | Self::Perpl
@@ -267,7 +301,7 @@ impl SourceExchange {
             | Self::Univ3
             | Self::Univ4
             | Self::Upbit
-            | Self::DatabentoMbo
+            | Self::DatabentoMbo(_)
             | Self::Other(_) => false,
         }
     }
@@ -1271,11 +1305,14 @@ mod tests {
     fn instrument_is_order_by_order_matches_every_venue() {
         for venue in [
             "BINANCE",
+            "BITGET",
             "BYBIT",
+            "CDC",
             "COINBASE",
             "GATE",
             "HYPERLIQUID",
             "KRAKEN",
+            "KUCOIN",
             "KURU1",
             "KURU2",
             "LIGHTER",
@@ -1294,7 +1331,21 @@ mod tests {
                 "{venue}"
             );
         }
-        for full in ["DB.EQUSM.SPY", "DB.XNASI.SPY", "DB.XNASMBO.SPY"] {
+        for full in [
+            "DB.EQUSM.SPY",
+            "XNAS.DBCMBP1.SPY",
+            "XNAS.DBMBP10.SPY",
+            "XNAS.DBMBO.SPY",
+            "ARCX.DBMBP10.SPY",
+            "ARCX.DBMBO.SPY",
+            "BATS.DBMBP10.SPY",
+            "BATS.DBMBO.SPY",
+            "XNYS.DBMBP10.SPY",
+            "XNYS.DBMBO.SPY",
+            "IEXG.DBMBP1.SPY",
+            "EDGX.DBMBP10.SPY",
+            "EDGX.DBMBO.SPY",
+        ] {
             let instrument = InstrumentId::from(full);
             assert_eq!(
                 SourceExchange::instrument_is_order_by_order(&instrument),
@@ -1306,18 +1357,46 @@ mod tests {
 
     #[test]
     fn databento_mbo_is_order_by_order_and_waits_for_a_snapshot() {
-        let mbo = exchange("DB.XNASMBO.SPY");
-        assert_eq!(mbo, SourceExchange::DatabentoMbo);
-        assert!(!mbo.is_onchain());
-        assert!(mbo.is_order_by_order());
-        assert!(!mbo.caps_book_depth());
-        assert!(mbo.feed_waits_for_a_snapshot());
-        assert!(!mbo.trades_lead_the_book());
+        for (mbo_instrument, expected_venue) in [
+            ("XNAS.DBMBO.SPY", "XNAS"),
+            ("ARCX.DBMBO.SPY", "ARCX"),
+            ("BATS.DBMBO.SPY", "BATS"),
+            ("XNYS.DBMBO.SPY", "XNYS"),
+            ("EDGX.DBMBO.SPY", "EDGX"),
+        ] {
+            let mbo = exchange(mbo_instrument);
+            assert_eq!(
+                mbo,
+                SourceExchange::DatabentoMbo(expected_venue.to_owned()),
+                "{mbo_instrument}"
+            );
+            assert!(!mbo.is_onchain());
+            assert!(mbo.is_order_by_order());
+            assert!(!mbo.caps_book_depth());
+            assert!(mbo.feed_waits_for_a_snapshot());
+            assert!(!mbo.trades_lead_the_book());
+        }
 
-        let mbp10 = exchange("DB.XNASI.SPY");
-        assert_eq!(mbp10, SourceExchange::Other("DB".to_owned()));
-        assert!(!mbp10.is_order_by_order());
-        assert!(!mbp10.feed_waits_for_a_snapshot());
+        for (level_instrument, expected_venue) in [
+            ("DB.EQUSM.SPY", "DB"),
+            ("XNAS.DBCMBP1.SPY", "XNAS"),
+            ("XNAS.DBMBP10.SPY", "XNAS"),
+            ("XNAS.DBMBO.", "XNAS"),
+            ("ARCX.DBMBP10.SPY", "ARCX"),
+            ("BATS.DBMBP10.SPY", "BATS"),
+            ("XNYS.DBMBP10.SPY", "XNYS"),
+            ("IEXG.DBMBP1.SPY", "IEXG"),
+            ("EDGX.DBMBP10.SPY", "EDGX"),
+        ] {
+            let mbp = exchange(level_instrument);
+            assert_eq!(
+                mbp,
+                SourceExchange::Other(expected_venue.to_owned()),
+                "{level_instrument}"
+            );
+            assert!(!mbp.is_order_by_order());
+            assert!(!mbp.feed_waits_for_a_snapshot());
+        }
     }
 
     fn exchange(instrument: &str) -> SourceExchange {
@@ -1391,6 +1470,45 @@ mod tests {
             assert!(gate.caps_book_depth());
             assert!(gate.feed_waits_for_a_snapshot());
             assert!(!gate.trades_lead_the_book());
+        }
+    }
+
+    #[test]
+    fn bitget_is_capped_waits_for_snapshot_and_cleans_book_on_trades() {
+        for instrument in ["BITGET.BTCUSDT", "BITGET.BTCUSDTP"] {
+            let bitget = exchange(instrument);
+            assert_eq!(bitget, SourceExchange::Bitget);
+            assert!(!bitget.is_onchain());
+            assert!(!bitget.is_order_by_order());
+            assert!(bitget.caps_book_depth());
+            assert!(bitget.feed_waits_for_a_snapshot());
+            assert!(bitget.trades_lead_the_book());
+        }
+    }
+
+    #[test]
+    fn kucoin_is_capped_waits_for_snapshot_and_does_not_clean_book_on_trades() {
+        for instrument in ["KUCOIN.BTCUSDT", "KUCOIN.BTCUSDTP"] {
+            let kucoin = exchange(instrument);
+            assert_eq!(kucoin, SourceExchange::Kucoin);
+            assert!(!kucoin.is_onchain());
+            assert!(!kucoin.is_order_by_order());
+            assert!(kucoin.caps_book_depth());
+            assert!(kucoin.feed_waits_for_a_snapshot());
+            assert!(!kucoin.trades_lead_the_book());
+        }
+    }
+
+    #[test]
+    fn cdc_is_capped_waits_for_snapshot_and_cleans_book_on_trades() {
+        for instrument in ["CDC.BTCUSD", "CDC.BTCUSDP"] {
+            let cdc = exchange(instrument);
+            assert_eq!(cdc, SourceExchange::Cdc);
+            assert!(!cdc.is_onchain());
+            assert!(!cdc.is_order_by_order());
+            assert!(cdc.caps_book_depth());
+            assert!(cdc.feed_waits_for_a_snapshot());
+            assert!(cdc.trades_lead_the_book());
         }
     }
 }

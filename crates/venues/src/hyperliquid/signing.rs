@@ -29,8 +29,8 @@
 
 use super::wire::Wire;
 use crate::evm::abi::{Word, keccak_signature};
-use crate::evm::eip712::{Eip712Domain, struct_hash, typed_data_digest};
-use crate::evm::hex::address_hex;
+use crate::evm::eip712::{Eip712Domain, struct_hash_with_type_hash, typed_data_digest};
+use crate::evm::hex::{address_hex, push_hex_prefixed};
 use crate::evm::signer::EvmLocalSigner;
 use sha3::{Digest, Keccak256};
 use std::collections::{HashMap, VecDeque};
@@ -49,12 +49,23 @@ pub(crate) struct Signature {
 }
 
 impl Signature {
+    #[cfg(test)]
     pub(crate) fn wire(&self) -> Wire {
         Wire::Map(vec![
             ("r", Wire::Str(format!("0x{}", hex::encode(self.r)))),
             ("s", Wire::Str(format!("0x{}", hex::encode(self.s)))),
             ("v", Wire::UInt(u64::from(self.v))),
         ])
+    }
+
+    pub(crate) fn write_json(&self, out: &mut String) {
+        use std::fmt::Write as _;
+
+        out.push_str(r#"{"r":""#);
+        push_hex_prefixed(out, &self.r);
+        out.push_str(r#"","s":""#);
+        push_hex_prefixed(out, &self.s);
+        let _ = write!(out, r#"","v":{}}}"#, self.v);
     }
 }
 
@@ -69,6 +80,7 @@ pub(crate) struct SignedAction {
 
 impl SignedAction {
     /// The payload as the SDK sends it, keys in order.
+    #[cfg(test)]
     pub(crate) fn payload(&self) -> Wire {
         Wire::Map(vec![
             ("action", self.action.clone()),
@@ -78,14 +90,28 @@ impl SignedAction {
             ("expiresAfter", Wire::Nil),
         ])
     }
+
+    /// Write the payload JSON directly into `out`, keys in order, without
+    /// cloning `action` or allocating intermediate `Wire`/`String` objects.
+    pub(crate) fn write_payload_json(&self, out: &mut String) {
+        use std::fmt::Write as _;
+
+        out.push_str(r#"{"action":"#);
+        self.action.write_json(out);
+        let _ = write!(out, r#","nonce":{},"signature":"#, self.nonce);
+        self.signature.write_json(out);
+        out.push_str(r#","vaultAddress":null,"expiresAfter":null}"#);
+    }
 }
 
 /// The key that signs this strategy's actions: the account's own key, or an
 /// API wallet the account approved.
 pub(crate) struct HyperliquidSigner {
     key: EvmLocalSigner,
-    mainnet: bool,
     domain_separator: Word,
+    agent_type_hash: Word,
+    source_hash: Word,
+    msgpack_buf: Vec<u8>,
     nonces: NonceClock,
     guard: SignatureGuard,
 }
@@ -100,10 +126,13 @@ impl HyperliquidSigner {
             chain_id: 1337,
             verifying_contract: [0; 20],
         };
+        let source = if mainnet { "a" } else { "b" };
         Ok(Self {
             key,
-            mainnet,
             domain_separator: domain.separator(),
+            agent_type_hash: keccak_signature(AGENT_TYPE),
+            source_hash: keccak_signature(source),
+            msgpack_buf: Vec::with_capacity(512),
             nonces: NonceClock::default(),
             guard: SignatureGuard::new(GUARDED_SIGNATURES),
         })
@@ -131,9 +160,10 @@ impl HyperliquidSigner {
         nonce: u64,
         expires_after: Option<u64>,
     ) -> Result<Signature, String> {
-        let connection_id = action_hash(action, nonce, expires_after);
-        let source = if self.mainnet { "a" } else { "b" };
-        let agent = struct_hash(AGENT_TYPE, &[keccak_signature(source), connection_id]);
+        let connection_id =
+            action_hash_into(action, nonce, expires_after, &mut self.msgpack_buf);
+        let agent =
+            struct_hash_with_type_hash(&self.agent_type_hash, &[self.source_hash, connection_id]);
         let digest = typed_data_digest(&self.domain_separator, &agent);
         let signed = self.key.sign_digest(&digest).map_err(|e| e.to_string())?;
         let mut signature = Signature {
@@ -151,15 +181,27 @@ impl HyperliquidSigner {
 /// `keccak256(msgpack(action) ‖ nonce ‖ vault flag ‖ [0 ‖ expiresAfter])`,
 /// the `connectionId` the phantom agent signs. We never trade as a vault, so
 /// the vault flag is always 0.
+#[cfg(test)]
 pub(crate) fn action_hash(action: &Wire, nonce: u64, expires_after: Option<u64>) -> Word {
-    let mut data = action.msgpack();
+    let mut data = Vec::with_capacity(256);
+    action_hash_into(action, nonce, expires_after, &mut data)
+}
+
+fn action_hash_into(
+    action: &Wire,
+    nonce: u64,
+    expires_after: Option<u64>,
+    data: &mut Vec<u8>,
+) -> Word {
+    data.clear();
+    action.write_msgpack(data);
     data.extend(nonce.to_be_bytes());
     data.push(0);
     if let Some(expires_after) = expires_after {
         data.push(0);
         data.extend(expires_after.to_be_bytes());
     }
-    Keccak256::digest(&data).into()
+    Keccak256::digest(&*data).into()
 }
 
 /// Action nonces: milliseconds, strictly increasing. Two actions in one
@@ -451,6 +493,9 @@ mod tests {
                 .to_json()
                 .starts_with(r#"{"action":{"type":"updateLeverage","asset":0,"#)
         );
+        let mut direct = String::new();
+        signed.write_payload_json(&mut direct);
+        assert_eq!(direct, serde_json::to_string(&signed.payload()).unwrap());
     }
 
     #[test]

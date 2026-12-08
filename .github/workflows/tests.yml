@@ -21,34 +21,44 @@ jobs:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
       - uses: actions/checkout@v4
-      - name: Install mold linker
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq mold
       - uses: dtolnay/rust-toolchain@1.95.0
-      - uses: taiki-e/install-action@nextest
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest,mold
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/setup-python@v5
+      - id: setup-python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/cache@v4
+      - id: venv-cache
+        uses: actions/cache@v4
         with:
-          path: ~/.cache/pip
-          key: pip-${{ runner.os }}-py3.12-pandas-pytest-xdist
+          path: ~/.venv-ci
+          key: venv-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-pandas-pytest-xdist
       # The suite needs only the standard library; pandas un-skips the one
       # regression test that builds a DataFrame, and pytest-xdist runs the
       # unittest suite across all runner cores.
-      - run: python -m pip install --quiet pandas pytest pytest-xdist
+      - name: Create Python test venv
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv ~/.venv-ci
+          ~/.venv-ci/bin/python -m pip install --quiet pandas pytest pytest-xdist
       - name: Rust tests
         run: |
           cargo nextest run --workspace --locked
           cargo test --workspace --doc --locked
       # Signal replay and simulation tests invoke these binaries; pre-building
-      # them once avoids parallel pytest workers contending on Cargo's lock.
+      # them once and exporting their paths avoids every test spawning `cargo`
+      # and contending on Cargo's build-directory lock across pytest workers.
       - name: Build binaries for Python tests
         run: |
           cargo build --locked \
             -p monte-signal-sampling --bin signal_sampling \
-            -p monte-runtime --bin strategy_simulation
+            -p monte-runtime --bin strategy_simulation \
+            -p monte-market-data-recorder --bin perpl_recorder
       - name: Python tests
-        run: python -m pytest -n auto --dist loadscope tests
+        run: ~/.venv-ci/bin/python -m pytest -n auto --dist worksteal tests
         env:
           PYTHONPATH: src
+          MONTE_SIGNAL_SAMPLING_BINARY: ${{ github.workspace }}/target/debug/signal_sampling
+          MONTE_STRATEGY_SIMULATION_BINARY: ${{ github.workspace }}/target/debug/strategy_simulation

@@ -47,6 +47,21 @@ fn engine() -> StrategyEngine {
     // The probes in `submits_allowed` are withdrawn by a reject, which the
     // submit reject policy would hold against the next identical probe.
     engine.submit_reject_policy = None;
+    // Give the PnL mark a valid two-sided book so order events do not pause
+    // the strategy and cancel the orders under test.
+    engine
+        .on_book_update(
+            "REF.BTCUSD",
+            BookUpdate::new(0, Side::Buy, 99.0, 0.0, 100.0),
+        )
+        .unwrap();
+    engine
+        .on_book_update(
+            "REF.BTCUSD",
+            BookUpdate::new(0, Side::Sell, 101.0, 0.0, 100.0),
+        )
+        .unwrap();
+    engine.take_mode_changes();
     engine
 }
 
