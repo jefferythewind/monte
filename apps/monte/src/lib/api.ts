@@ -4,11 +4,11 @@
 
 import type { ControlPayload, History, LogLine, Snapshot, Strategy } from "./types.ts";
 
-declare const __WHITEROSE__: { controlsEnabled: boolean; backendLabel: string; backendUrl: string };
+declare const __MONTE__: { controlsEnabled: boolean; backendLabel: string; backendUrl: string };
 
-const config = typeof __WHITEROSE__ === "undefined"
+const config = typeof __MONTE__ === "undefined"
   ? { controlsEnabled: false, backendLabel: "", backendUrl: "" }
-  : __WHITEROSE__;
+  : __MONTE__;
 const base = String(config.backendUrl || "").replace(/\/+$/, "");
 
 export const controlsEnabled = config.controlsEnabled === true;

@@ -161,7 +161,7 @@ export function ControlsTab({ strategy }: { strategy: Strategy }) {
         ? <Notice>The backend refuses controls: it was started read-only. Modes and limits can only be changed through a backend that accepts them.</Notice>
         : controlsEnabled
           ? <Notice tone="warning">Changes here go to the live strategy. Each one asks for confirmation first; a reset is confirmed by holding its button.</Notice>
-          : <Notice>This console is read-only. Start it with <code>WHITEROSE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
+          : <Notice>This console is read-only. Start it with <code>MONTE_CONTROLS=1</code>, against a backend that accepts controls, to change modes and limits.</Notice>}
       {controlsEnabled && !refused && reason ? <Notice tone={busy ? "info" : "warning"}>{reason}.</Notice> : null}
       <div ref={sortable.container} className="card-slots">
         {sortable.order.map((id, index) => <div key={id} {...sortable.slot((index === 1 || index === 2) && "card-slots__half")}>{cards[id]}</div>)}

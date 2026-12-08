@@ -161,12 +161,12 @@ export function TopNav({ route, onSearch }: { route: Route; onSearch: () => void
           {state.prefs.workspace.length ? <span className="subtle">{state.prefs.workspace.length}</span> : null}
         </a>
       </nav>
-      <div className="topbar__spacer" />
       <button type="button" className="search-pill search-pill--compact" onClick={onSearch} aria-label="Search or run a command" aria-keyshortcuts="Meta+K Control+K /">
         <Icon name="search" size={16} />
         <span className="search-pill__label">Search or jump to…</span>
         <KeyCombo keys="mod+k" />
       </button>
+      <div className="topbar__spacer" />
       <FleetPulse />
       <ConnectionPill />
       {controlsEnabled ? (

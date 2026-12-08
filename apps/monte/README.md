@@ -188,7 +188,7 @@ instrument's markout mark (the microprice without our own orders, see
 Needs Node 22.18 or newer. Install once:
 
 ```sh
-cd apps/whiterose && npm install
+cd apps/monte && npm install
 ```
 
 Against the synthetic backend, no server access needed:
@@ -202,12 +202,18 @@ npm run dev       # console on http://127.0.0.1:8790
 one strategy stops by itself, restarts, and is set back to Normal, logging
 each mode change as the bot does.
 
-Against production, through the LiveViewer tunnel (stop the mock first):
+Against production, through an SSH tunnel to the LiveViewer host. The host
+is reached through a jump host: ask the team for the `~/.ssh/config`
+entries, then (here the tunnel uses local port 18787, so the mock can keep
+8787):
 
 ```sh
-ssh -N -L 8787:127.0.0.1:8787 prod
-npm run dev
+ssh -N -C -L 18787:127.0.0.1:8787 <liveviewer-host>    # leave it open
+MONTE_BACKEND=http://127.0.0.1:18787 npm run dev
 ```
+
+`curl http://127.0.0.1:18787/healthz` answers `ok` once the tunnel is up.
+Leave controls off against production unless you mean to use them.
 
 The dev server forwards the API paths (`/events`, `/state.json`,
 `/strategy-log`, `/strategy-history`, `/strategy-control`, `/healthz`) to the backend, so
@@ -218,12 +224,12 @@ the console passes and one from any other site is still refused. `npm run build`
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `WHITEROSE_BACKEND` | `http://127.0.0.1:8787` | LiveViewer backend the API paths go to |
-| `WHITEROSE_PORT` | `8790` | Port the console is served on |
-| `WHITEROSE_CONTROLS` | off | `1` shows working strategy controls |
-| `WHITEROSE_BACKEND_URL` | empty | Call the backend directly instead of through the dev server, e.g. from a desktop shell |
+| `MONTE_BACKEND` | `http://127.0.0.1:8787` | LiveViewer backend the API paths go to |
+| `MONTE_PORT` | `8790` | Port the console is served on |
+| `MONTE_CONTROLS` | off | `1` shows working strategy controls |
+| `MONTE_BACKEND_URL` | empty | Call the backend directly instead of through the dev server, e.g. from a desktop shell |
 
-Controls are off unless `WHITEROSE_CONTROLS=1`. With them on, every mode
+Controls are off unless `MONTE_CONTROLS=1`. With them on, every mode
 change and limit change asks for confirmation in a dialog. Stopping from the
 side panel and resetting the high water mark are confirmed by holding the
 button down instead (from the keyboard they open the dialog). A backend

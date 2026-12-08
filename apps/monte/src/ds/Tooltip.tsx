@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { KeyCombo } from "./Status.tsx";
 import "./Tooltip.css";
@@ -112,8 +112,11 @@ export function TooltipLayer() {
     };
   }, []);
 
-  // Clamp to the viewport once the bubble's width is known.
-  useEffect(() => {
+  // Measured at the left edge, where it has all the width it wants, then
+  // centred on its element and clamped to the viewport, before it is painted.
+  // Placed at its element first, near the right edge it would wrap to the
+  // little room left there.
+  useLayoutEffect(() => {
     const el = bubble.current;
     if (!el || !tip) return;
     const width = el.offsetWidth;
@@ -130,7 +133,7 @@ export function TooltipLayer() {
       role="tooltip"
       data-side={tip.below ? "below" : "above"}
       data-instant={tip.instant || undefined}
-      style={{ top: tip.y, left: tip.x }}
+      style={{ top: tip.y, left: 0 }}
     >
       {tip.text}
       {tip.keys ? <KeyCombo keys={tip.keys} className="ds-tooltip__keys" /> : null}

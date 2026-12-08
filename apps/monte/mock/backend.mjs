@@ -3,14 +3,14 @@
 // (crates/live_viewer/src/http.rs) with SYNTHETIC market and strategy data,
 // so the real page can be viewed without building Rust. Node built-ins only.
 //
-//   node apps/whiterose/mock/backend.mjs        # http://127.0.0.1:8787/
-//   PORT=9000 node apps/whiterose/mock/backend.mjs
+//   node apps/monte/mock/backend.mjs        # http://127.0.0.1:8787/
+//   PORT=9000 node apps/monte/mock/backend.mjs
 //
 // The page is assembled from the repo on every request, exactly as
 // `index_html_from_source` does (crates/live_viewer/src/ui.rs `PARTS`), and
 // runs in read-only mode: POST /strategy-control is refused with 403.
 //
-//   MOCK_INCIDENTS=1 node apps/whiterose/mock/backend.mjs
+//   MOCK_INCIDENTS=1 node apps/monte/mock/backend.mjs
 //
 // also replays an incident on demo-quoter-2 every few minutes: it stops by
 // itself, restarts (new session, Stopped), and is set back to Normal by a

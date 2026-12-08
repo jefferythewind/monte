@@ -19,8 +19,21 @@ import { animateCards, animateLayout } from "../ds/motion.ts";
 export type Topic =
   | "status" | "strategies" | "books" | "instruments" | "alerts" | "log" | "history" | "tick" | "prefs";
 
-const PREFS_KEY = "whiterose.prefs.v2";
-const ACKS_KEY = "whiterose.acks.v1";
+const PREFS_KEY = "monte.prefs.v2";
+const ACKS_KEY = "monte.acks.v1";
+
+// The console was first stored under another name: carry what was kept there
+// over once, so nobody loses their layout or acknowledgements.
+try {
+  for (const key of [PREFS_KEY, ACKS_KEY]) {
+    const old = key.replace(/^monte\./, "whiterose.");
+    const value = localStorage.getItem(old);
+    if (value != null && localStorage.getItem(key) == null) localStorage.setItem(key, value);
+    localStorage.removeItem(old);
+  }
+} catch {
+  // Storage can be unavailable; there is then nothing to carry over.
+}
 const LOG_LIMIT = 2000; // as many as the backend keeps per strategy
 const SAMPLE_LIMIT = 300; // one per second: five minutes of trend
 const MID_LIMIT = 1800; // one per second: thirty minutes of price
@@ -91,7 +104,7 @@ const DEFAULT_PREFS: Prefs = {
   levels: 12,
   bookLevels: 8,
   layouts: {},
-  railCollapsed: false,
+  railCollapsed: true,
   railWidth: RAIL_WIDTH.initial,
   strategyView: "online",
   marketView: "ladders",
