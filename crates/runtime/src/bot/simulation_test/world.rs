@@ -13,6 +13,7 @@
 
 use super::feed::{Crashed, SimFeed};
 use super::plan::{Plan, TRADED};
+use super::safety::SafetyMonitor;
 use super::venue::{Key, SimVenue, Venue};
 use super::*;
 use monte_core::clock::SimulatedClock;
@@ -37,6 +38,8 @@ pub(super) struct Run {
     /// Everything that happened, each line stamped with when, in time
     /// order: a form two runs of the same plan must agree on.
     pub(super) record: Vec<String>,
+    /// User-observable venue-boundary safety violations recorded during the run.
+    pub(super) safety_violations: Vec<String>,
 }
 
 /// A bound on restarts, so a plan that never lets a process start ends.
@@ -47,8 +50,13 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
     let ms = |at_ms: u64| plan.run.start_ns + at_ms * 1_000_000;
     let traded = InstrumentId::from(TRADED);
     let market = Rc::new(market::generate(plan));
-    let venue = Rc::new(RefCell::new(Venue::new(plan, Rc::clone(&market))));
-    let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock));
+    let safety = Rc::new(RefCell::new(SafetyMonitor::new(plan)));
+    let venue = Rc::new(RefCell::new(Venue::new(
+        plan,
+        Rc::clone(&market),
+        Rc::clone(&safety),
+    )));
+    let mut feed = SimFeed::new(plan, &market, Rc::clone(&clock), Rc::clone(&safety));
     let mut crashes = plan.crashes_at_ms.iter().map(|at_ms| ms(*at_ms)).peekable();
     let restart_delay_ns = plan.restart.delay_ms * 1_000_000;
     let mut record = Vec::new();
@@ -148,6 +156,23 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         while crashes.next_if(|at_ns| *at_ns < ready_ns).is_some() {}
         feed.crash_ns = crashes.next();
 
+        let initial_mode = match process {
+            0 => StrategyMode::Normal,
+            _ => StrategyMode::Stopped,
+        };
+        {
+            let venue_ref = venue.borrow();
+            safety.borrow_mut().on_process_start(
+                ready_ns,
+                process,
+                position,
+                initial_mode,
+                venue_ref.resting_count(),
+                venue_ref.pending_requests(),
+                venue_ref.position,
+            );
+        }
+
         let engine = build_strategy_engine_starting_at(
             config,
             &SignalRegistry::with_builtins(),
@@ -158,17 +183,18 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         )
         .expect("the plan's strategy builds");
         let sink = RuntimePostTradeSink::disconnected();
-        let runner = StrategyRunner::new(engine, SimVenue::new(Rc::clone(&venue), process), sink);
+        let runner = StrategyRunner::new(
+            engine,
+            SimVenue::new(Rc::clone(&venue), Rc::clone(&safety), process),
+            sink,
+        );
         let mut runtime = LiveRuntime::new(
             runner,
             config,
             Duration::from_millis(plan.run.shutdown_grace_ms),
         )
         .expect("the live runtime builds");
-        runtime.apply_initial_mode(Some(match process {
-            0 => StrategyMode::Normal,
-            _ => StrategyMode::Stopped,
-        }));
+        runtime.apply_initial_mode(Some(initial_mode));
         let settings = ShadowLiveSettings {
             // Without a disconnect, a process ends after the last message.
             max_messages: plan
@@ -249,6 +275,7 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         venue.position,
         count(venue.fills, "fill")
     ));
+    let safety_violations = safety.borrow().violations().to_vec();
     Run {
         strategy_position,
         venue_position: venue.position - venue.unreported_quantity(process),
@@ -257,6 +284,7 @@ pub(super) fn run(plan: &Plan, config: &RuntimeConfig) -> Run {
         fills: venue.fills,
         simulated_ns: clock.now_ns() - plan.run.start_ns,
         record,
+        safety_violations,
     }
 }
 
