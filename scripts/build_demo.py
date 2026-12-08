@@ -1,6 +1,6 @@
-"""Build the static interactive Signal Viewer demo in `demo/`.
+"""Build the static interactive Signal Viewer demo in `demo/signal-viewer/`.
 
-Generates `demo/index.html` and `demo/trace.json` directly from this
+Generates `demo/signal-viewer/index.html` and `demo/signal-viewer/trace.json` directly from this
 repository's Rust `signal_sampling --trace-json` binary and the real
 `strategy_simulation` outputs in `tests/fixtures/simulations/kuru2_monusdc_20261204/`,
 focused on a 2.2-second window with multi-venue order books, a fitted valuation
@@ -8,7 +8,7 @@ signal tree, and 4 simulated fills (2 buys + 2 sells) on `KURU2.MONUSDC`.
 
 Usage:
     python3 scripts/build_demo.py
-    python3 -m http.server 8000 --directory demo
+    python3 -m http.server 8000 --directory demo/signal-viewer
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from monte.signal_sampling.signal_viewer._simulation import _annotate_viewer_tra
 
 MARKET_DATA_ROOT = REPO_ROOT / "tests" / "fixtures" / "market_data"
 SIMULATION_DIR = REPO_ROOT / "tests" / "fixtures" / "simulations" / "kuru2_monusdc_20261204"
-DEFAULT_OUTPUT_DIR = REPO_ROOT / "demo"
+DEFAULT_OUTPUT_DIR = REPO_ROOT / "demo" / "signal-viewer"
 
 # 2.4-second action-packed slice (7 simulated fills on KURU2.MONUSDC)
 # warmed up from the exact simulation start so stateful EMAs match.
@@ -235,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
         "--out",
         type=Path,
         default=DEFAULT_OUTPUT_DIR,
-        help="Output directory for index.html and trace.json (default: demo/).",
+        help="Output directory for index.html and trace.json (default: demo/signal-viewer/).",
     )
     args = parser.parse_args(argv)
     html_path, trace_path = build_demo(args.out)

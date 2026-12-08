@@ -208,7 +208,7 @@ const config = withMermaid({
       {
         text: "Interactive Demos",
         items: [
-          { text: "Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
+          { text: "Signal Viewer Demo ↗", link: "/demo/signal-viewer/", target: "_self" },
           { text: "LiveViewer Demo ↗", link: "/demo/live-viewer/", target: "_self" },
         ],
       },
@@ -225,7 +225,7 @@ const config = withMermaid({
           { text: "System Overview", link: "/architecture/overview" },
           { text: "Glossary", link: "/glossary" },
           { text: "Troubleshooting & FAQ", link: "/troubleshooting" },
-          { text: "Interactive Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
+          { text: "Interactive Signal Viewer Demo ↗", link: "/demo/signal-viewer/", target: "_self" },
           { text: "Interactive LiveViewer Demo ↗", link: "/demo/live-viewer/", target: "_self" },
         ],
       },

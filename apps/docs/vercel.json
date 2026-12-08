@@ -2,5 +2,9 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "installCommand": "npm ci",
-  "cleanUrls": true
+  "cleanUrls": true,
+  "redirects": [
+    { "source": "/demo", "destination": "/demo/signal-viewer/", "permanent": true },
+    { "source": "/demo/", "destination": "/demo/signal-viewer/", "permanent": true }
+  ]
 }
