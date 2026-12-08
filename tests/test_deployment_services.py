@@ -436,6 +436,8 @@ class DeploymentServicesTests(unittest.TestCase):
             ("XNAS.ITCH", "databento-xnasi", "databento-xnasmbo"),
             ("ARCX.PILLAR", "databento-arcxp", "databento-arcxmbo"),
             ("BATS.PITCH", "databento-batsp", "databento-batsmbo"),
+            ("XNYS.PILLAR", "databento-xnysp", "databento-xnysmbo"),
+            ("EDGX.PITCH", "databento-edgxp", "databento-edgxmbo"),
         ):
             with self.subTest(dataset=dataset):
                 config = DeploymentConfig.from_dict(
@@ -497,21 +499,57 @@ class DeploymentServicesTests(unittest.TestCase):
                     dup_errors,
                 )
 
+        # IEXG.TOPS defaults to mbp-1, collides implicit vs explicit mbp1, and rejects mbo/mbp-10.
+        iex_dup_config = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte", "colo": "fal",
+                "recorders": [
+                    {
+                        "name": "databento-iexgt-default",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "IEXG.TOPS"},
+                    },
+                    {
+                        "name": "databento-iexgt-explicit",
+                        "binary": "databento_recorder",
+                        "instruments": [{"raw_symbol": "SPY"}],
+                        "extra_env": {"DATABENTO_DATASET": "IEXG.TOPS", "DATABENTO_SCHEMA": "mbp1"},
+                    },
+                ],
+            }
+        )
+        iex_dup_errors = validate_deployment(iex_dup_config, repo_root=".")
+        self.assertIn(
+            "databento-iexgt-explicit and databento-iexgt-default both record "
+            "databento_recorder IEXG.TOPS:mbp-1",
+            iex_dup_errors,
+        )
+
         # Unsupported DATABENTO_SCHEMA for a dataset is rejected.
-        with self.assertRaisesRegex(ValueError, "not supported for EQUS.MINI"):
-            DeploymentConfig.from_dict(
-                {
-                    "repo_path": "/srv/monte", "colo": "fal",
-                    "recorders": [
+        for dataset, bad_schema in (
+            ("EQUS.MINI", "mbo"),
+            ("IEXG.TOPS", "mbo"),
+            ("IEXG.TOPS", "mbp-10"),
+        ):
+            with self.subTest(dataset=dataset, bad_schema=bad_schema):
+                with self.assertRaisesRegex(ValueError, f"not supported for {dataset}"):
+                    DeploymentConfig.from_dict(
                         {
-                            "name": "databento-bad-schema",
-                            "binary": "databento_recorder",
-                            "instruments": [{"raw_symbol": "SPY"}],
-                            "extra_env": {"DATABENTO_DATASET": "EQUS.MINI", "DATABENTO_SCHEMA": "mbo"},
+                            "repo_path": "/srv/monte", "colo": "fal",
+                            "recorders": [
+                                {
+                                    "name": "databento-bad-schema",
+                                    "binary": "databento_recorder",
+                                    "instruments": [{"raw_symbol": "SPY"}],
+                                    "extra_env": {
+                                        "DATABENTO_DATASET": dataset,
+                                        "DATABENTO_SCHEMA": bad_schema,
+                                    },
+                                }
+                            ],
                         }
-                    ],
-                }
-            )
+                    )
 
     def test_config_requires_each_recorder_to_list_its_instruments(self) -> None:
         recorder = {"name": "coinbase", "binary": "coinbase_recorder"}

@@ -4,8 +4,11 @@
   covers Databento's blended US equities feed (`EQUS.MINI`), venue ID `DB`.
   For single-exchange feeds recorded via Databento, see
   [NASDAQ](nasdaq.md) (`XNAS.BASIC`, `XNAS.ITCH`),
-  [NYSE Arca](arca.md) (`ARCX.PILLAR`), and
-  [Cboe BZX (BATS)](bats.md) (`BATS.PITCH`).
+  [NYSE](nyse.md) (`XNYS.PILLAR`),
+  [NYSE Arca](arca.md) (`ARCX.PILLAR`),
+  [Cboe BZX (BATS)](bats.md) (`BATS.PITCH`),
+  [Cboe EDGX](edgx.md) (`EDGX.PITCH`), and
+  [IEX](iex.md) (`IEXG.TOPS`).
 - **Supported schema.** `EQUS.MINI` records `MBP-1` (top of book) plus
   `Trades`; every book message is a full top-1 image. Other DBN schemas
   (`OHLCV`, `TBBO`, `BBO`, `Imbalance`, `Statistics`, `Status`) are not
@@ -14,7 +17,8 @@
   instruments live under `DB.EQUSM.<symbol>` (for example `DB.EQUSM.SPY`),
   separate from single-exchange subscriptions (`XNAS.DBCMBP1.*`,
   `XNAS.DBMBP10.*`, `XNAS.DBMBO.*`, `ARCX.DBMBP10.*`, `ARCX.DBMBO.*`,
-  `BATS.DBMBP10.*`, `BATS.DBMBO.*`).
+  `BATS.DBMBP10.*`, `BATS.DBMBO.*`, `XNYS.DBMBP10.*`, `XNYS.DBMBO.*`,
+  `IEXG.DBMBP1.*`, `EDGX.DBMBP10.*`, `EDGX.DBMBO.*`).
 - **Engine handling:** `EQUS.MINI` (`MBP-1`) resolves to
   `SourceExchange::Other("DB")`: every book message is a full top-of-book
   image, so the Feed is valid immediately, and it is neither capped by
@@ -166,7 +170,8 @@ MARKET_DATA_ROOT/
 - **Each subscription's recorder locks only its own namespace directory,** so
   `db/equsm` can record side by side with single-exchange subscriptions
   (`xnas/dbcmbp1`, `xnas/dbmbp10`, `xnas/dbmbo`, `arcx/dbmbp10`, `arcx/dbmbo`,
-  `bats/dbmbp10`, `bats/dbmbo`).
+  `bats/dbmbp10`, `bats/dbmbo`, `xnys/dbmbp10`, `xnys/dbmbo`, `iexg/dbmbp1`,
+  `edgx/dbmbp10`, `edgx/dbmbo`).
 - **The live bus source is `DB`,** and the symbol includes the namespace
   (`EQUSM.SPY`).
 

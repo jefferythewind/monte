@@ -752,6 +752,11 @@ DATABENTO_SUBSCRIPTIONS: tuple[tuple[str, str], ...] = (
     ("ARCX.PILLAR", "mbo"),
     ("BATS.PITCH", "mbp-10"),
     ("BATS.PITCH", "mbo"),
+    ("XNYS.PILLAR", "mbp-10"),
+    ("XNYS.PILLAR", "mbo"),
+    ("IEXG.TOPS", "mbp-1"),
+    ("EDGX.PITCH", "mbp-10"),
+    ("EDGX.PITCH", "mbo"),
 )
 DATABENTO_DATASETS = tuple(dict.fromkeys(dataset for dataset, _ in DATABENTO_SUBSCRIPTIONS))
 

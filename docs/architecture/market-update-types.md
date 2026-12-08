@@ -162,7 +162,7 @@ book snapshots and statistics do not change.
 
 ### From orders and trades, on order-by-order venues
 
-On Kuru, KURU2, Perpl, Crystal, and Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`), a trade or
+On Kuru, KURU2, Perpl, Crystal, and Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), a trade or
 a resting order proves no order crossing its price is still on the book, since
 the venue would have matched it. Every consumer's feed removes those orders as
 it applies the update (`Feed::remove_stale_orders`, called from

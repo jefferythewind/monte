@@ -18,10 +18,12 @@ use std::io::Cursor;
 
 /// 20:30 `America/New_York` (`01:30 UTC` in EST, `00:30 UTC` in EDT): inside
 /// the daily 20:00–21:00 ET maintenance pause for 23/5 US equity MBO venues
-/// (`XNAS.ITCH` and `ARCX.PILLAR`, which launched 23/5 trading on 2026-12-06
-/// and begin accepting orders for the Overnight session at 20:59/21:00 ET) and
-/// inside the 20:00–02:30 ET closed window for `BATS.PITCH` (where early order
-/// acceptance starts at 02:30 ET). 20:30 local time is never ambiguous or
+/// (`XNAS.ITCH`, `ARCX.PILLAR`, and `EDGX.PITCH`, which launched 23/5 trading
+/// on 2026-12-06 and begin accepting/queuing orders for the Overnight session
+/// at 20:55–21:00 ET), inside the 20:00–02:30 ET closed window for `BATS.PITCH`
+/// (where early order acceptance starts at 02:30 ET), and inside the
+/// 16:00–06:30 ET closed window for `XNYS.PILLAR` (where pre-opening order
+/// entry starts at 06:30 ET). 20:30 local time is never ambiguous or
 /// nonexistent across US DST transitions.
 pub(super) fn default_mbo_seed_start_ns(write_start_ns: i64) -> i64 {
     let dt_utc = chrono::DateTime::from_timestamp_nanos(write_start_ns);

@@ -72,8 +72,11 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 | **OKX** | [✓](docs/venues/market-data/okx.md) | [✓](docs/venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
 | **Upbit** | [✓](docs/venues/market-data/upbit.md) | | Off-chain | Spot | Levels |
 | **NASDAQ** | [✓](docs/venues/market-data/nasdaq.md) (Databento) | | Off-chain | US equities | Top of book, levels, order by order |
+| **NYSE** | [✓](docs/venues/market-data/nyse.md) (Databento) | | Off-chain | US equities | Levels, order by order |
 | **NYSE Arca** | [✓](docs/venues/market-data/arca.md) (Databento) | | Off-chain | US equities | Levels, order by order |
 | **Cboe BZX (BATS)** | [✓](docs/venues/market-data/bats.md) (Databento) | | Off-chain | US equities | Levels, order by order |
+| **Cboe EDGX** | [✓](docs/venues/market-data/edgx.md) (Databento) | | Off-chain | US equities | Levels, order by order |
+| **IEX** | [✓](docs/venues/market-data/iex.md) (Databento) | | Off-chain | US equities | Top of book |
 | **Databento blended markets** (`EQUS.MINI`) | [✓](docs/venues/market-data/databento.md) | | Off-chain | US equities | Top of book |
 
 ---

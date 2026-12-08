@@ -103,7 +103,7 @@ segments fall back to `legacy-market.json`; see
 | [Gate](../../venues/market-data/gate.md) | `gate_recorder` | `category`, `symbol` |
 | [Coinbase](../../venues/market-data/coinbase.md) | `coinbase_recorder` | `product_id` |
 | [Crystal](../../venues/market-data/crystal.md) | `crystal_recorder` | `market_address` |
-| [Databento](../../venues/market-data/databento.md) / [NASDAQ](../../venues/market-data/nasdaq.md) / [NYSE Arca](../../venues/market-data/arca.md) / [Cboe BZX (BATS)](../../venues/market-data/bats.md) | `databento_recorder` | `raw_symbol` |
+| [Databento](../../venues/market-data/databento.md) / [NASDAQ](../../venues/market-data/nasdaq.md) / [NYSE](../../venues/market-data/nyse.md) / [NYSE Arca](../../venues/market-data/arca.md) / [Cboe BZX (BATS)](../../venues/market-data/bats.md) / [Cboe EDGX](../../venues/market-data/edgx.md) / [IEX](../../venues/market-data/iex.md) | `databento_recorder` | `raw_symbol` |
 | [HelloTrade](../../venues/market-data/hellotrade.md) | `hellotrade_recorder` | `native_id` |
 | [Hyperliquid](../../venues/market-data/hyperliquid.md) | `hyperliquid_recorder` | `coin` |
 | [Kraken](../../venues/market-data/kraken.md) | `kraken_recorder` | `pair` |

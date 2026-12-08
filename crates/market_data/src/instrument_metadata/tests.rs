@@ -64,6 +64,11 @@ fn venues_resolving_base_unit_markets_need_no_entry() {
         "XNAS.DBMBO.SPY",
         "ARCX.DBMBP10.SPY",
         "BATS.DBMBO.SPY",
+        "XNYS.DBMBP10.SPY",
+        "XNYS.DBMBO.SPY",
+        "IEXG.DBMBP1.SPY",
+        "EDGX.DBMBP10.SPY",
+        "EDGX.DBMBO.SPY",
     ] {
         assert_eq!(
             quantity_units(instrument).unwrap(),

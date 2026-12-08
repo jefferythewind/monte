@@ -73,8 +73,11 @@ and process layout.
 | OKX | [✓](venues/market-data/okx.md) | [✓](venues/order-entry/okx.md) | Off-chain | Spot, perpetual | Levels |
 | Upbit | [✓](venues/market-data/upbit.md) |  | Off-chain | Spot | Levels |
 | NASDAQ | [✓](venues/market-data/nasdaq.md) (Databento) |  | Off-chain | US equities | Top of book, levels, order by order |
+| NYSE | [✓](venues/market-data/nyse.md) (Databento) |  | Off-chain | US equities | Levels, order by order |
 | NYSE Arca | [✓](venues/market-data/arca.md) (Databento) |  | Off-chain | US equities | Levels, order by order |
 | Cboe BZX (BATS) | [✓](venues/market-data/bats.md) (Databento) |  | Off-chain | US equities | Levels, order by order |
+| Cboe EDGX | [✓](venues/market-data/edgx.md) (Databento) |  | Off-chain | US equities | Levels, order by order |
+| IEX | [✓](venues/market-data/iex.md) (Databento) |  | Off-chain | US equities | Top of book |
 | Databento blended markets (`EQUS.MINI`) | [✓](venues/market-data/databento.md) |  | Off-chain | US equities | Top of book |
 
 ## Concepts

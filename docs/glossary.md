@@ -144,10 +144,11 @@ commit messages. Use these terms; do not introduce synonyms.
   owner grants `TRADE` and which only signs intents.
 - **Databento**: the market data vendor we record US equities from. It is not
   a venue we trade on. Composite `EQUS.MINI` uses venue `DB` (`DB.EQUSM.ANT`);
-  single-exchange feeds put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`)
-  with a Databento schema namespace (`DBCMBP1`, `DBMBP10`, `DBMBO`), so one
-  share recorded from multiple subscriptions is multiple instruments:
-  `DB.EQUSM.ANT`, `XNAS.DBCMBP1.ANT`, `XNAS.DBMBP10.ANT`, and `XNAS.DBMBO.ANT`.
+  single-exchange feeds put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`,
+  `XNYS`, `IEXG`, `EDGX`) with a Databento schema namespace (`DBMBP1`,
+  `DBCMBP1`, `DBMBP10`, `DBMBO`), so one share recorded from multiple
+  subscriptions is multiple instruments: `DB.EQUSM.ANT`, `XNAS.DBCMBP1.ANT`,
+  `XNAS.DBMBP10.ANT`, and `XNAS.DBMBO.ANT`.
   - Replaces: `DATABENTO` as the venue ID. Unlike `KURU`, the archive was
     rewritten to the new names, so nothing persisted keeps the old one.
 - **UNIV4** and **UNIV3**: Uniswap v4 and v3 pools on Monad, venues `UNIV4`

@@ -243,9 +243,9 @@ PYTHONPATH=src python3 scripts/market_data/backfill.py plan \
 ```
 
 Databento backfill (timestamps only; no block, checkpoint, or RPC options —
-use `--exchange db` for `EQUS.MINI`, or `--exchange xnas` / `arcx` / `bats`
-with matching `DATABENTO_DATASET` and optional `DATABENTO_SCHEMA` for
-single-exchange feeds):
+use `--exchange db` for `EQUS.MINI`, or `--exchange xnas` / `arcx` / `bats` /
+`xnys` / `iexg` / `edgx` with matching `DATABENTO_DATASET` and optional
+`DATABENTO_SCHEMA` for single-exchange feeds):
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/backfill.py run \

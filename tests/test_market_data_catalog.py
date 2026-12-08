@@ -369,6 +369,12 @@ class MarketDataCatalogTests(unittest.TestCase):
             (("arcx", "dbmbo", "snapshots", "SPY"), "ARCX.DBMBO.SPY", "snapshots"),
             (("bats", "dbmbp10", "events", "SPY"), "BATS.DBMBP10.SPY", "events"),
             (("bats", "dbmbo", "snapshots", "SPY"), "BATS.DBMBO.SPY", "snapshots"),
+            (("xnys", "dbmbp10", "events", "SPY"), "XNYS.DBMBP10.SPY", "events"),
+            (("xnys", "dbmbp10", "events", "BRK B"), "XNYS.DBMBP10.BRKB", "events"),
+            (("xnys", "dbmbo", "snapshots", "SPY"), "XNYS.DBMBO.SPY", "snapshots"),
+            (("iexg", "dbmbp1", "events", "SPY"), "IEXG.DBMBP1.SPY", "events"),
+            (("edgx", "dbmbp10", "events", "SPY"), "EDGX.DBMBP10.SPY", "events"),
+            (("edgx", "dbmbo", "snapshots", "SPY"), "EDGX.DBMBO.SPY", "snapshots"),
             (("hellotrade", "events", "DOGE"), "HELLOTRADE.DOGEUSDCP", "events"),
             (("upbit", "events", "KRW-BTC"), "UPBIT.BTCKRW", "events"),
         ]

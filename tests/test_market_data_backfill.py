@@ -157,6 +157,9 @@ class MarketDataBackfillTests(unittest.TestCase):
             ("xnas", "XNAS.ITCH"),
             ("arcx", "ARCX.PILLAR"),
             ("bats", "BATS.PITCH"),
+            ("xnys", "XNYS.PILLAR"),
+            ("iexg", "IEXG.TOPS"),
+            ("edgx", "EDGX.PITCH"),
         )
         for exchange, dataset in cases:
             with self.subTest(exchange=exchange, dataset=dataset):
@@ -206,6 +209,9 @@ class MarketDataBackfillTests(unittest.TestCase):
             ("xnas", "XNAS.ITCH", "dbmbp10"),
             ("arcx", "ARCX.PILLAR", "dbmbp10"),
             ("bats", "BATS.PITCH", "dbmbp10"),
+            ("xnys", "XNYS.PILLAR", "dbmbp10"),
+            ("iexg", "IEXG.TOPS", "dbmbp1"),
+            ("edgx", "EDGX.PITCH", "dbmbp10"),
         )
         for exchange, dataset, namespace_dir in cases:
             with self.subTest(exchange=exchange, dataset=dataset):
@@ -274,6 +280,9 @@ class MarketDataBackfillTests(unittest.TestCase):
             ("xnas", "XNAS.ITCH"),
             ("arcx", "ARCX.PILLAR"),
             ("bats", "BATS.PITCH"),
+            ("xnys", "XNYS.PILLAR"),
+            ("iexg", "IEXG.TOPS"),
+            ("edgx", "EDGX.PITCH"),
         ):
             with self.subTest(exchange=exchange):
                 with TemporaryDirectory() as tmp, patch.dict(
@@ -302,6 +311,9 @@ class MarketDataBackfillTests(unittest.TestCase):
                 ("xnas", {}),
                 ("arcx", {"DATABENTO_DATASET": "BATS.PITCH"}),
                 ("bats", {"DATABENTO_DATASET": "ARCX.PILLAR"}),
+                ("xnys", {"DATABENTO_DATASET": "ARCX.PILLAR"}),
+                ("iexg", {"DATABENTO_DATASET": "EQUS.MINI"}),
+                ("edgx", {"DATABENTO_DATASET": "BATS.PITCH"}),
             ):
                 with self.subTest(exchange=exchange, env=env):
                     cleaned = {

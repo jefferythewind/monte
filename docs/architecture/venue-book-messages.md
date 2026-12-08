@@ -28,7 +28,7 @@ message is one of:
   No before-quantity, so it only means something against a book the listener
   already holds.
 - **Order update.** One resting order placed, changed, or removed. On-chain
-  order-by-order venues and Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`).
+  order-by-order venues and Databento MBO (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`).
 
 Trades are separate messages, except on chain, where a fill arrives combined
 with the order change it causes.
@@ -43,7 +43,7 @@ message" does not mean "whole book"; see
 
 | Venue | Venue channels | Book messages | Book image sent | Book msgs/s | Trades/msg |
 | --- | --- | --- | --- | --- | --- |
-| Databento | `MBP-1` (EQUS.MINI), `CMBP-1` (XNAS.BASIC), `MBP-10` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH) + `Trades`; or `MBO` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH) | A venue snapshot of the top 1 or 10 levels every time (`MBP-1`/`CMBP-1`/`MBP-10`), or order-by-order updates with minute recorder book snapshots (`MBO`) | Every book message (`MBO`: on start and every minute) | Not measured | One |
+| Databento | `MBP-1` (EQUS.MINI, IEXG.TOPS), `CMBP-1` (XNAS.BASIC), `MBP-10` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH, XNYS.PILLAR, EDGX.PITCH) + `Trades`; or `MBO` (XNAS.ITCH, ARCX.PILLAR, BATS.PITCH, XNYS.PILLAR, EDGX.PITCH) | A venue snapshot of the top 1 or 10 levels every time (`MBP-1`/`CMBP-1`/`MBP-10`), or order-by-order updates with minute recorder book snapshots (`MBO`) | Every book message (`MBO`: on start and every minute) | Not measured | One |
 | HelloTrade | `orderbook` and `trades` | A venue snapshot of about 10 levels a side, every time | Every book message | About 0.2 on BTC | One |
 | Hyperliquid | `l2Book`, `bbo`, and `trades` | A venue snapshot of the top 20 levels a side, every time. Each `bbo` corrects its top, and the corrected book goes out as a snapshot | Every book message | About 4 on ETH, 2 on MON | Several |
 | Upbit | `orderbook` and `trade` | A venue snapshot of the top 30 levels a side, every time | Every book message | About 10 | One |
@@ -171,7 +171,7 @@ What the Engine keeps:
   shallower than the venue sends.
 - Non-MBO Databento resolves to `SourceExchange::Other`: not capped, does not
   wait for a book image, applies no trade to its book. Databento MBO
-  (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
+  (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) resolves to `SourceExchange::DatabentoMbo`: order-by-order,
   not capped, waits for a book snapshot, and applies no trade to its book.
 - Shallow full-image level venues (HelloTrade, Hyperliquid, Upbit): not
   capped, wait for a book image (HelloTrade also applies leading trades).

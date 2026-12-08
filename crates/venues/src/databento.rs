@@ -6,13 +6,14 @@
 //! dataset; a symbol recorded from two datasets is two markets.
 //!
 //! The naming rule: `<venue>.<namespace>.<symbol>`. Composite `EQUS.MINI` uses
-//! venue `DB` and namespace `EQUSM` (`DB.EQUSM.SPY`). Single-exchange feeds
-//! put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`) with a Databento
-//! schema namespace (`DBCMBP1`, `DBMBP10`, `DBMBO`), e.g. `XNAS.DBCMBP1.ANT`,
-//! `XNAS.DBMBP10.ANT`, `XNAS.DBMBO.ANT`, `ARCX.DBMBP10.SPY`, `BATS.DBMBO.SPY`. The
-//! symbol is the raw symbol uppercased, keeping only ASCII letters and digits:
-//! `SPY` is `SPY`, `BRK.B` is `BRKB`. A test pins the name of every market
-//! recorded.
+//! venue `DB` and namespace `EQUSM` (`DB.EQUSM.SPY`). Single-exchange datasets
+//! put the exchange ISO MIC first (`XNAS`, `ARCX`, `BATS`, `XNYS`, `IEXG`,
+//! `EDGX`) with a Databento schema namespace (`DBMBP1`, `DBCMBP1`, `DBMBP10`,
+//! `DBMBO`), e.g. `XNAS.DBCMBP1.ANT`, `XNAS.DBMBP10.ANT`, `XNAS.DBMBO.ANT`,
+//! `ARCX.DBMBP10.SPY`, `BATS.DBMBO.SPY`, `XNYS.DBMBO.SPY`, `IEXG.DBMBP1.SPY`,
+//! `EDGX.DBMBO.SPY`. The symbol is the raw symbol uppercased, keeping only
+//! ASCII letters and digits: `SPY` is `SPY`, `BRK.B` is `BRKB`. A test pins
+//! the name of every market recorded.
 //!
 //! Each dataset records into its own tree,
 //! `<venue, lowercase>/<namespace, lowercase>/events/`
@@ -36,7 +37,7 @@ use serde::{Deserialize, Serialize};
 pub const VENUE: &str = "DB";
 /// Every instrument ID venue prefix backed by Databento: composite `DB` plus
 /// the single-exchange ISO MICs.
-pub const VENUES: &[&str] = &["DB", "XNAS", "ARCX", "BATS"];
+pub const VENUES: &[&str] = &["DB", "XNAS", "ARCX", "BATS", "XNYS", "IEXG", "EDGX"];
 /// The dataset recorders subscribe when `DATABENTO_DATASET` is unset.
 pub const DEFAULT_DATASET: &str = "EQUS.MINI";
 /// Bumped when [`MarketDefinition`] changes shape.
@@ -199,6 +200,46 @@ pub const DATASETS: &[Dataset] = &[
     Dataset {
         name: "BATS.PITCH",
         venue: "BATS",
+        namespace: "DBMBO",
+        book_schema: BookSchema::Mbo,
+        trade_publishers: &[],
+    },
+    // NYSE Integrated (`XNYS.PILLAR`) at 10-level depth (`mbp-10` + `trades`).
+    Dataset {
+        name: "XNYS.PILLAR",
+        venue: "XNYS",
+        namespace: "DBMBP10",
+        book_schema: BookSchema::Mbp10,
+        trade_publishers: &[],
+    },
+    // NYSE Integrated (`XNYS.PILLAR`) full order-by-order depth (`mbo`).
+    Dataset {
+        name: "XNYS.PILLAR",
+        venue: "XNYS",
+        namespace: "DBMBO",
+        book_schema: BookSchema::Mbo,
+        trade_publishers: &[],
+    },
+    // IEX TOPS (`IEXG.TOPS`) top-of-book (`mbp-1` + `trades`).
+    Dataset {
+        name: "IEXG.TOPS",
+        venue: "IEXG",
+        namespace: "DBMBP1",
+        book_schema: BookSchema::Mbp1,
+        trade_publishers: &[],
+    },
+    // Cboe EDGX Depth (`EDGX.PITCH`) at 10-level depth (`mbp-10` + `trades`).
+    Dataset {
+        name: "EDGX.PITCH",
+        venue: "EDGX",
+        namespace: "DBMBP10",
+        book_schema: BookSchema::Mbp10,
+        trade_publishers: &[],
+    },
+    // Cboe EDGX Depth (`EDGX.PITCH`) full order-by-order depth (`mbo`).
+    Dataset {
+        name: "EDGX.PITCH",
+        venue: "EDGX",
         namespace: "DBMBO",
         book_schema: BookSchema::Mbo,
         trade_publishers: &[],
@@ -417,6 +458,11 @@ mod tests {
                 ("ARCX.PILLAR", "ARCX", "DBMBO", BookSchema::Mbo),
                 ("BATS.PITCH", "BATS", "DBMBP10", BookSchema::Mbp10),
                 ("BATS.PITCH", "BATS", "DBMBO", BookSchema::Mbo),
+                ("XNYS.PILLAR", "XNYS", "DBMBP10", BookSchema::Mbp10),
+                ("XNYS.PILLAR", "XNYS", "DBMBO", BookSchema::Mbo),
+                ("IEXG.TOPS", "IEXG", "DBMBP1", BookSchema::Mbp1),
+                ("EDGX.PITCH", "EDGX", "DBMBP10", BookSchema::Mbp10),
+                ("EDGX.PITCH", "EDGX", "DBMBO", BookSchema::Mbo),
             ]
         );
     }
@@ -428,6 +474,8 @@ mod tests {
             ("XNAS.ITCH", "XNAS", "DBMBP10", "DBMBO"),
             ("ARCX.PILLAR", "ARCX", "DBMBP10", "DBMBO"),
             ("BATS.PITCH", "BATS", "DBMBP10", "DBMBO"),
+            ("XNYS.PILLAR", "XNYS", "DBMBP10", "DBMBO"),
+            ("EDGX.PITCH", "EDGX", "DBMBP10", "DBMBO"),
         ] {
             assert_eq!(
                 define_with_schema(&raw, dataset_name, None).unwrap()[0].instrument,
@@ -446,6 +494,33 @@ mod tests {
             assert!(define_with_schema(&raw, dataset_name, Some(BookSchema::Cmbp1)).is_err());
         }
         assert!(define_with_schema(&raw, "EQUS.MINI", Some(BookSchema::Mbo)).is_err());
+    }
+
+    #[test]
+    fn iex_tops_supports_mbp1_only() {
+        let raw = vec!["SPY".to_owned()];
+        assert_eq!(
+            define_with_schema(&raw, "IEXG.TOPS", None).unwrap()[0].instrument,
+            "IEXG.DBMBP1.SPY"
+        );
+        assert_eq!(
+            define_with_schema(&raw, "IEXG.TOPS", Some(BookSchema::Mbp1)).unwrap()[0].instrument,
+            "IEXG.DBMBP1.SPY"
+        );
+        for unsupported in [BookSchema::Cmbp1, BookSchema::Mbp10, BookSchema::Mbo] {
+            assert!(define_with_schema(&raw, "IEXG.TOPS", Some(unsupported)).is_err());
+        }
+    }
+
+    #[test]
+    fn nyse_cms_space_separated_symbols_normalize_to_alphanumeric() {
+        let raw = vec!["BRK B".to_owned()];
+        let def = define_with_schema(&raw, "XNYS.PILLAR", Some(BookSchema::Mbo))
+            .unwrap()
+            .remove(0);
+        assert_eq!(def.instrument, "XNYS.DBMBO.BRKB");
+        assert_eq!(def.raw_symbol, "BRK B");
+        assert_eq!(def.dataset, "XNYS.PILLAR");
     }
 
     #[test]
@@ -497,6 +572,11 @@ mod tests {
         assert_eq!(instrument_namespace("XNAS.DBMBP10.ANT"), Some("DBMBP10"));
         assert_eq!(instrument_namespace("ARCX.DBMBO.SPY"), Some("DBMBO"));
         assert_eq!(instrument_namespace("BATS.DBMBP10.SPY"), Some("DBMBP10"));
+        assert_eq!(instrument_namespace("XNYS.DBMBP10.SPY"), Some("DBMBP10"));
+        assert_eq!(instrument_namespace("XNYS.DBMBO.SPY"), Some("DBMBO"));
+        assert_eq!(instrument_namespace("IEXG.DBMBP1.SPY"), Some("DBMBP1"));
+        assert_eq!(instrument_namespace("EDGX.DBMBP10.SPY"), Some("DBMBP10"));
+        assert_eq!(instrument_namespace("EDGX.DBMBO.SPY"), Some("DBMBO"));
         assert_eq!(instrument_namespace("DB.SPY"), None);
         assert_eq!(instrument_namespace("DBX.EQUSM.SPY"), None);
         assert_eq!(instrument_namespace("COINBASE.BTCUSD"), None);
@@ -515,6 +595,19 @@ mod tests {
         assert_eq!(
             dataset_for_instrument("BATS.DBMBO.SPY").map(|d| d.name),
             Some("BATS.PITCH")
+        );
+        assert_eq!(
+            dataset_for_instrument("XNYS.DBMBO.SPY").map(|d| d.name),
+            Some("XNYS.PILLAR")
+        );
+        assert_eq!(
+            dataset_for_instrument("IEXG.DBMBP1.SPY")
+                .map(|d| (d.name, d.archive_dir(), archive_namespace_dir(d))),
+            Some(("IEXG.TOPS", "iexg".to_owned(), "dbmbp1".to_owned()))
+        );
+        assert_eq!(
+            dataset_for_instrument("EDGX.DBMBO.SPY").map(|d| d.name),
+            Some("EDGX.PITCH")
         );
         assert_eq!(dataset_for_instrument("DB.XNASB.ANT"), None);
     }

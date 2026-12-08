@@ -75,13 +75,14 @@ pub enum SourceExchange {
     Univ4,
     Upbit,
     /// Databento order-by-order subscriptions (`XNAS.DBMBO.*`, `ARCX.DBMBO.*`,
-    /// `BATS.DBMBO.*`), carrying the exchange venue prefix.
+    /// `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`), carrying the exchange
+    /// venue prefix.
     DatabentoMbo(String),
     Other(String),
 }
 
 fn is_databento_mbo_instrument(venue: &str, rest: &str) -> bool {
-    matches!(venue, "XNAS" | "ARCX" | "BATS")
+    matches!(venue, "XNAS" | "ARCX" | "BATS" | "XNYS" | "EDGX")
         && rest
             .split_once('.')
             .is_some_and(|(ns, sym)| ns == "DBMBO" && !sym.is_empty())
@@ -247,8 +248,9 @@ impl SourceExchange {
     /// through `Feed::apply_order_book_update`, which never counted. Non-MBO
     /// Databento subscriptions send a whole book as every message, so `Other`
     /// leaves them where they already were; Databento MBO (`XNAS.DBMBO.*`,
-    /// `ARCX.DBMBO.*`, `BATS.DBMBO.*`) maps to `DatabentoMbo` and waits for a
-    /// snapshot like every other order-keyed venue.
+    /// `ARCX.DBMBO.*`, `BATS.DBMBO.*`, `XNYS.DBMBO.*`, `EDGX.DBMBO.*`) maps
+    /// to `DatabentoMbo` and waits for a snapshot like every other order-keyed
+    /// venue.
     pub fn feed_waits_for_a_snapshot(&self) -> bool {
         match self {
             Self::Binance
@@ -1338,6 +1340,11 @@ mod tests {
             "ARCX.DBMBO.SPY",
             "BATS.DBMBP10.SPY",
             "BATS.DBMBO.SPY",
+            "XNYS.DBMBP10.SPY",
+            "XNYS.DBMBO.SPY",
+            "IEXG.DBMBP1.SPY",
+            "EDGX.DBMBP10.SPY",
+            "EDGX.DBMBO.SPY",
         ] {
             let instrument = InstrumentId::from(full);
             assert_eq!(
@@ -1354,6 +1361,8 @@ mod tests {
             ("XNAS.DBMBO.SPY", "XNAS"),
             ("ARCX.DBMBO.SPY", "ARCX"),
             ("BATS.DBMBO.SPY", "BATS"),
+            ("XNYS.DBMBO.SPY", "XNYS"),
+            ("EDGX.DBMBO.SPY", "EDGX"),
         ] {
             let mbo = exchange(mbo_instrument);
             assert_eq!(
@@ -1375,6 +1384,9 @@ mod tests {
             ("XNAS.DBMBO.", "XNAS"),
             ("ARCX.DBMBP10.SPY", "ARCX"),
             ("BATS.DBMBP10.SPY", "BATS"),
+            ("XNYS.DBMBP10.SPY", "XNYS"),
+            ("IEXG.DBMBP1.SPY", "IEXG"),
+            ("EDGX.DBMBP10.SPY", "EDGX"),
         ] {
             let mbp = exchange(level_instrument);
             assert_eq!(

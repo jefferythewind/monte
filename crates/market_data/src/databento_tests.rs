@@ -126,6 +126,24 @@ fn the_recorded_instruments_file_lists_raw_symbols_once() {
             assert_eq!(symbols, ["EQUSM.SPY", "EQUSM.BRKB"]);
         },
     );
+    with_symbols(
+        "databento_nyse_cms_space",
+        &[json!({"raw_symbol": "BRK B"})],
+        &[("DATABENTO_DATASET", Some("XNYS.PILLAR"))],
+        |_| {
+            let config = Config::from_env().unwrap();
+            assert_eq!(config.dataset, "XNYS.PILLAR");
+            assert!(
+                config.data_dir.ends_with("xnys"),
+                "{}",
+                config.data_dir.display()
+            );
+            assert_eq!(config.namespace_dir, "dbmbp10");
+            assert_eq!(config.markets.len(), 1);
+            assert_eq!(config.markets[0].raw_symbol, "BRK B");
+            assert_eq!(config.markets[0].symbol, "DBMBP10.BRKB");
+        },
+    );
 }
 
 /// A DBN body of `records` for `schema`, as the historical API answers.
@@ -901,7 +919,8 @@ fn mbo_clear_revalidates_on_next_add_and_preserves_fifo_queue_sequence() {
 /// `default_mbo_seed_start_ns` picks the most recent `20:30 America/New_York`
 /// (`01:30 UTC` in EST, `00:30 UTC` in EDT) at or before `write_start_ns`,
 /// landing inside the daily 20:00–21:00 ET pause for 23/5 venues (`XNAS.ITCH`,
-/// `ARCX.PILLAR`) and the 20:00–02:30 ET closed window for `BATS.PITCH`.
+/// `ARCX.PILLAR`, `EDGX.PITCH`), the 20:00–02:30 ET closed window for
+/// `BATS.PITCH`, and the 16:00–06:30 ET closed window for `XNYS.PILLAR`.
 #[test]
 fn default_mbo_seed_start_uses_most_recent_2030_eastern() {
     let utc = |y: i32, m: u32, d: u32, hh: u32, mm: u32| -> i64 {

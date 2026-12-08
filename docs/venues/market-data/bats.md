@@ -12,8 +12,8 @@
 - **Other DBN schemas** (`MBP-1`, `OHLCV`, `TBBO`, `BBO`, `Statistics`,
   `Status`) are not recorded. Databento does not offer a separate `BATS.BASIC`
   dataset; `BATS.PITCH` is the single Cboe BZX feed. (Cboe's other US equities
-  exchanges — BYX `BATY.PITCH`, EDGX `EDGX.PITCH`, and EDGA `EDGA.PITCH` — are
-  separate datasets.)
+  exchanges — BYX `BATY.PITCH`, [EDGX](edgx.md) `EDGX.PITCH`, and EDGA
+  `EDGA.PITCH` — are separate datasets.)
 - **Each `(dataset, schema)` subscription is its own namespace,** so one share
   recorded from both subscriptions is two instruments: `BATS.DBMBP10.SPY` and
   `BATS.DBMBO.SPY`.

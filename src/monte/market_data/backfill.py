@@ -81,6 +81,33 @@ EXCHANGES: dict[str, ExchangeBackfillDefinition] = {
         writer_finalizes_segments=True,
         package=BACKFILL_PACKAGE,
     ),
+    "xnys": ExchangeBackfillDefinition(
+        exchange="xnys",
+        binary="databento_backfill",
+        data_subdir="xnys",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "iexg": ExchangeBackfillDefinition(
+        exchange="iexg",
+        binary="databento_backfill",
+        data_subdir="iexg",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
+    "edgx": ExchangeBackfillDefinition(
+        exchange="edgx",
+        binary="databento_backfill",
+        data_subdir="edgx",
+        extra_env={},
+        block_based=False,
+        writer_finalizes_segments=True,
+        package=BACKFILL_PACKAGE,
+    ),
     "kuru": ExchangeBackfillDefinition(
         exchange="kuru",
         binary="kuru_recorder",
@@ -101,6 +128,9 @@ DATABENTO_EXCHANGE_DATASETS: dict[str, tuple[str, ...]] = {
     "xnas": ("XNAS.BASIC", "XNAS.ITCH"),
     "arcx": ("ARCX.PILLAR",),
     "bats": ("BATS.PITCH",),
+    "xnys": ("XNYS.PILLAR",),
+    "iexg": ("IEXG.TOPS",),
+    "edgx": ("EDGX.PITCH",),
 }
 
 

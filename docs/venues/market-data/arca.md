@@ -11,7 +11,10 @@
     1-minute full book snapshots in `snapshots/` for replay seeding.
 - **Other DBN schemas** (`MBP-1`, `OHLCV`, `TBBO`, `BBO`, `Imbalance`,
   `Statistics`, `Status`) are not recorded. Databento does not offer a separate
-  `ARCX.BASIC` dataset; `ARCX.PILLAR` is the single NYSE Arca feed.
+  `ARCX.BASIC` dataset; `ARCX.PILLAR` is the single NYSE Arca feed. (Sibling
+  NYSE Group equities exchanges — [NYSE](nyse.md) `XNYS.PILLAR`, NYSE American
+  `XASE.PILLAR`, NYSE National `XCIS.PILLAR` / `XCIS.TRADESBBO`, and NYSE Texas
+  `XCHI.PILLAR` — are separate datasets.)
 - **Each `(dataset, schema)` subscription is its own namespace,** so one share
   recorded from both subscriptions is two instruments: `ARCX.DBMBP10.SPY` and
   `ARCX.DBMBO.SPY`.
