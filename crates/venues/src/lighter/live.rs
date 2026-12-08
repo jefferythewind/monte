@@ -36,7 +36,7 @@
 mod recovery;
 mod rest;
 
-use super::orders::{CancelAction, LighterOrders, SendReply};
+use super::orders::{CancelAction, LighterOrders, SendReply, SendReplyView};
 use super::signing::LighterSigner;
 use super::tx::{TxContext, auth_token};
 use super::units::MarketUnits;
@@ -54,7 +54,10 @@ use monte_core::InstrumentId;
 use monte_execution::{ExecutionError, OrderEvent, RejectReason};
 use futures_util::{SinkExt, StreamExt};
 pub(crate) use rest::Rest;
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -442,24 +445,25 @@ impl Session {
         else {
             return Ok(());
         };
-        let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
-            error: ExecutionError::new(format!("Lighter sent invalid JSON ({error}): {text}")),
-            connected: true,
-        })?;
+        let message: WsFrame<'_> =
+            serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
+                error: ExecutionError::new(format!("Lighter sent invalid JSON ({error}): {text}")),
+                connected: true,
+            })?;
         // Replies to `jsonapi/sendtx` / `jsonapi/sendtxbatch` carry our request
         // `id`, including refusals (`{"error":{"code":...,"message":...},"id":...}`).
         // Match them before `error_frame` so normal transaction rejections are
         // handled as order/cancel rejections instead of triggering `SessionEnd::Fatal`.
-        if let Some(id) = message["id"].as_str().map(str::to_owned)
-            && self.orders.has_in_flight_id(&id)
+        if let Some(id) = message.id.as_deref()
+            && self.orders.has_in_flight_id(id)
         {
-            if let Some(pos) = sent_at.iter().position(|(sent_id, _)| sent_id == &id) {
+            if let Some(pos) = sent_at.iter().position(|(sent_id, _)| sent_id == id) {
                 sent_at.remove(pos);
             }
-            let reply = ws_send_reply(message);
+            let reply = ws_send_reply_view(&message, &text);
             let events = self
                 .orders
-                .on_send_reply_for(&id, reply, now_timestamp_ns())
+                .on_send_reply_view(id, reply, now_timestamp_ns())
                 .map_err(|error| SessionEnd::Fatal {
                     error,
                     connected: true,
@@ -467,15 +471,28 @@ impl Session {
             self.output.emit_all(events);
             return Ok(());
         }
-        if let Some(error) = error_frame(&message) {
+        if let Some(error) = message.error.filter(|raw| raw.get() != "null") {
             return Err(SessionEnd::Fatal {
                 error: ExecutionError::new(format!("Lighter websocket error: {error}")),
                 connected: true,
             });
         }
+        if message.kind.as_deref() == Some("error") {
+            return Err(SessionEnd::Fatal {
+                error: ExecutionError::new(format!("Lighter websocket error: {text}")),
+                connected: true,
+            });
+        }
         let events = self
             .orders
-            .on_message(&message, now_timestamp_ns())
+            .on_ws_frame(
+                message.kind.as_deref().unwrap_or_default(),
+                message.channel.as_deref().unwrap_or_default(),
+                message.orders,
+                message.trades,
+                message.txs,
+                now_timestamp_ns(),
+            )
             .map_err(|error| SessionEnd::Fatal {
                 error,
                 connected: true,
@@ -580,32 +597,84 @@ fn error_frame(message: &Value) -> Option<&Value> {
         .or_else(|| (message["type"] == "error").then_some(message))
 }
 
+#[derive(Deserialize)]
+struct WsFrame<'a> {
+    #[serde(rename = "type", default)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(default)]
+    channel: Option<Cow<'a, str>>,
+    #[serde(default)]
+    id: Option<Cow<'a, str>>,
+    #[serde(default)]
+    code: Option<i64>,
+    #[serde(default)]
+    message: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    error: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    tx_hash: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    orders: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    trades: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    txs: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsError<'a> {
+    #[serde(default)]
+    code: Option<i64>,
+    #[serde(default)]
+    message: Option<Cow<'a, str>>,
+}
+
 /// Convert a WebSocket `jsonapi/sendtx` / `jsonapi/sendtxbatch` reply frame
-/// (matched by `id`) into a [`SendReply`].
+/// (matched by `id`) into a [`SendReplyView`] without building a `Value` tree.
 ///
 /// Lighter returns `{"error":{"code":...,"message":"..."},"id":"..."}` on
 /// refusal and `{"code":200,"id":"...","tx_hash":...}` on acceptance.
-fn ws_send_reply(message: Value) -> SendReply {
-    if let Some(error) = message.get("error").filter(|value| !value.is_null()) {
-        return SendReply::Refused {
-            code: error.get("code").and_then(Value::as_i64),
-            message: error
-                .get("message")
-                .and_then(Value::as_str)
-                .map_or_else(|| error.to_string(), str::to_owned),
-        };
+fn ws_send_reply_view<'a>(
+    frame: &'a WsFrame<'a>,
+    raw_text: &'a tokio_tungstenite::tungstenite::Utf8Bytes,
+) -> SendReplyView<'a> {
+    if let Some(error_raw) = frame.error.filter(|raw| raw.get() != "null") {
+        let parsed = serde_json::from_str::<WsError<'a>>(error_raw.get()).ok();
+        let code = parsed.as_ref().and_then(|e| e.code);
+        let message = parsed
+            .and_then(|e| e.message)
+            .unwrap_or_else(|| Cow::Borrowed(error_raw.get()));
+        return SendReplyView::Refused { code, message };
     }
-    let code = message.get("code").and_then(Value::as_i64);
-    if code == Some(200) {
-        SendReply::Accepted(message)
-    } else {
-        SendReply::Refused {
-            code,
-            message: message
-                .get("message")
-                .and_then(Value::as_str)
-                .map_or_else(|| message.to_string(), str::to_owned),
+    if frame.code == Some(200) {
+        let hashes = frame
+            .tx_hash
+            .map(parse_raw_hashes)
+            .unwrap_or_default();
+        SendReplyView::Accepted {
+            hashes,
+            raw: raw_text,
         }
+    } else {
+        SendReplyView::Refused {
+            code: frame.code,
+            message: frame
+                .message
+                .as_deref()
+                .map(Cow::Borrowed)
+                .unwrap_or(Cow::Borrowed(raw_text.as_str())),
+        }
+    }
+}
+
+fn parse_raw_hashes<'a>(raw: &'a RawValue) -> Vec<Cow<'a, str>> {
+    let text = raw.get();
+    match text.as_bytes().first() {
+        Some(b'"') => serde_json::from_str::<Cow<'a, str>>(text)
+            .map(|hash| vec![hash])
+            .unwrap_or_default(),
+        Some(b'[') => serde_json::from_str::<Vec<Cow<'a, str>>>(text).unwrap_or_default(),
+        _ => Vec::new(),
     }
 }
 

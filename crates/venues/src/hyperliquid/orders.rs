@@ -62,7 +62,10 @@ use monte_execution::VenueTime;
 use monte_execution::{
     CancelOrderRequest, ExecutionError, FillLiquidity, OrderEvent, RejectReason, SubmitOrderRequest,
 };
+use serde::Deserialize;
 use serde_json::Value;
+use serde_json::value::RawValue;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 /// Posts awaiting a reply, below the venue's limit of 100 per connection.
@@ -578,9 +581,88 @@ impl HyperliquidOrders {
         Ok(out)
     }
 
+    /// Apply one raw JSON websocket text frame without constructing a
+    /// `serde_json::Value` tree. An error is fatal: the venue did something
+    /// this state cannot account for, such as filling an order this strategy
+    /// did not place.
+    pub(crate) fn on_text(
+        &mut self,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
+        let envelope: WsEnvelope<'_> = serde_json::from_str(text).map_err(|error| {
+            fatal(format!("Hyperliquid sent invalid JSON ({error}): {text}"))
+        })?;
+        let mut events = Vec::new();
+        match (envelope.channel.as_deref(), envelope.data) {
+            (Some("post"), Some(data)) => self.on_post_raw(data, now, &mut events)?,
+            (Some("orderUpdates"), Some(data)) => {
+                if let Ok(updates) = serde_json::from_str::<Vec<&RawValue>>(data.get()) {
+                    for raw in updates {
+                        if let Ok(update) = serde_json::from_str::<WsOrderUpdate<'_>>(raw.get()) {
+                            let order = update.order.as_ref();
+                            let view = OrderUpdateView {
+                                coin: order.and_then(|o| o.coin.as_deref()),
+                                cloid: order.and_then(|o| o.cloid.as_deref()),
+                                oid: order.and_then(|o| o.oid),
+                                orig_sz: order.and_then(|o| o.orig_sz.as_deref()),
+                                sz: order.and_then(|o| o.sz.as_deref()),
+                                status: update.status.as_deref().unwrap_or_default(),
+                                status_timestamp: update.status_timestamp,
+                                raw: &raw,
+                            };
+                            self.on_order_update_view(&view, now, &mut events)?;
+                        }
+                    }
+                }
+            }
+            // The snapshot on subscribing repeats fills from before this
+            // session; recovery reads the ones it missed itself.
+            (Some("userFills"), Some(data)) => {
+                if let Ok(user_fills) = serde_json::from_str::<WsUserFills<'_>>(data.get())
+                    && !user_fills.is_snapshot
+                {
+                    for raw in user_fills.fills {
+                        if let Ok(fill) = serde_json::from_str::<WsFill<'_>>(raw.get()) {
+                            let view = FillView {
+                                liquidated_user: fill
+                                    .liquidation
+                                    .as_ref()
+                                    .map(|liq| liq.liquidated_user.as_deref()),
+                                coin: fill.coin.as_deref(),
+                                tid: fill.tid,
+                                oid: fill.oid,
+                                side: fill.side.as_deref(),
+                                sz: fill.sz.as_deref(),
+                                px: fill.px.as_deref(),
+                                fee: fill.fee.as_deref(),
+                                time: fill.time,
+                                crossed: fill.crossed,
+                                raw: &raw,
+                            };
+                            self.apply_fill_view(&view, now, &mut events, || {
+                                serde_json::from_str::<Value>(raw.get()).map_err(|error| {
+                                    fatal(format!("Hyperliquid invalid fill JSON ({error}): {raw}"))
+                                })
+                            })?;
+                        }
+                    }
+                }
+            }
+            (Some("error"), data) => {
+                let detail = data.map_or("null", RawValue::get);
+                return Err(fatal(format!("Hyperliquid websocket error: {detail}")));
+            }
+            _ => {}
+        }
+        self.check_parked_fills()?;
+        Ok(events)
+    }
+
     /// Apply one message from the websocket. An error is fatal: the venue did
     /// something this state cannot account for, such as filling an order this
     /// strategy did not place.
+    #[cfg(test)]
     pub(crate) fn on_message(
         &mut self,
         message: &Value,
@@ -790,29 +872,49 @@ impl HyperliquidOrders {
         events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
         let order = &update["order"];
-        if order["coin"].as_str() != Some(self.units.coin.as_str()) {
+        let view = OrderUpdateView {
+            coin: order["coin"].as_str(),
+            cloid: order["cloid"].as_str(),
+            oid: order["oid"].as_u64(),
+            orig_sz: order["origSz"].as_str(),
+            sz: order["sz"].as_str(),
+            status: update["status"].as_str().unwrap_or_default(),
+            status_timestamp: update["statusTimestamp"].as_u64(),
+            raw: update,
+        };
+        self.on_order_update_view(&view, now, events)
+    }
+
+    fn on_order_update_view(
+        &mut self,
+        update: &OrderUpdateView<'_>,
+        now: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) -> Result<(), ExecutionError> {
+        if update.coin != Some(self.units.coin.as_str()) {
             return Ok(());
         }
-        let Some(cloid) = order["cloid"].as_str().and_then(parse_cloid) else {
+        let Some(cloid) = update.cloid.and_then(parse_cloid) else {
             return Ok(());
         };
         if !self.orders.contains_key(&cloid) {
             // Another run's order, or one of ours that has ended.
             return Ok(());
         }
-        let status = update["status"].as_str().unwrap_or_default();
-        let at = Stamp::from_ms(update["statusTimestamp"].as_u64(), now);
-        let Some(oid) = order["oid"].as_u64() else {
+        let at = Stamp::from_ms(update.status_timestamp, now);
+        let Some(oid) = update.oid else {
             return Err(fatal(format!(
-                "Hyperliquid order update without oid: {update}"
+                "Hyperliquid order update without oid: {}",
+                update.raw
             )));
         };
-        let kind = match status {
+        let kind = match update.status {
             "open" => return self.acknowledge(cloid, oid, at, now, events),
             "filled" => EndKind::Filled,
             "liquidatedCanceled" => {
                 return Err(fatal(format!(
-                    "Hyperliquid cancelled an order in a liquidation: {update}"
+                    "Hyperliquid cancelled an order in a liquidation: {}",
+                    update.raw
                 )));
             }
             // An IOC that found nothing to match expires; it is no reject.
@@ -824,19 +926,24 @@ impl HyperliquidOrders {
             // Trigger orders only.
             _ => return Ok(()),
         };
-        let lots = |field: &str| {
-            order[field]
-                .as_str()
+        let lots = |value: Option<&str>, field: &str| {
+            value
                 .ok_or_else(|| format!("no {field}"))
                 .and_then(|text| self.units.reported_quantity(text))
-                .map_err(|error| fatal(format!("Hyperliquid order update {error}: {update}")))
+                .map_err(|error| {
+                    fatal(format!(
+                        "Hyperliquid order update {error}: {}",
+                        update.raw
+                    ))
+                })
         };
-        let (original, remaining) = (lots("origSz")?, lots("sz")?);
+        let (original, remaining) = (lots(update.orig_sz, "origSz")?, lots(update.sz, "sz")?);
         let quantity = self.orders[&cloid].quantity;
         if original != quantity || remaining > original {
             return Err(fatal(format!(
-                "Hyperliquid order update does not match the order's size {}: {update}",
-                self.units.quantity_text(quantity)
+                "Hyperliquid order update does not match the order's size {}: {}",
+                self.units.quantity_text(quantity),
+                update.raw
             )));
         }
         // Only an `open` update times the accept. One that ends the order
@@ -917,58 +1024,91 @@ impl HyperliquidOrders {
         now: Timestamp,
         events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
+        let view = FillView {
+            liquidated_user: fill
+                .get("liquidation")
+                .filter(|value| !value.is_null())
+                .map(|liq| liq["liquidatedUser"].as_str()),
+            coin: fill["coin"].as_str(),
+            tid: fill["tid"].as_u64(),
+            oid: fill["oid"].as_u64(),
+            side: fill["side"].as_str(),
+            sz: fill["sz"].as_str(),
+            px: fill["px"].as_str(),
+            fee: fill["fee"].as_str(),
+            time: fill["time"].as_u64(),
+            crossed: fill["crossed"].as_bool(),
+            raw: fill,
+        };
+        self.apply_fill_view(&view, now, events, || Ok(fill.clone()))
+    }
+
+    fn apply_fill_view(
+        &mut self,
+        fill: &FillView<'_>,
+        now: Timestamp,
+        events: &mut Vec<VenueEvent>,
+        to_parked: impl FnOnce() -> Result<Value, ExecutionError>,
+    ) -> Result<(), ExecutionError> {
         // A fill against someone else's liquidation, such as one that took a
         // resting quote, names that user and is an ordinary fill.
-        if let Some(liquidation) = fill.get("liquidation").filter(|value| !value.is_null())
-            && liquidation["liquidatedUser"]
-                .as_str()
-                .is_none_or(|user| user.eq_ignore_ascii_case(&self.account))
+        if let Some(liquidated_user) = fill.liquidated_user
+            && liquidated_user.is_none_or(|user| user.eq_ignore_ascii_case(&self.account))
         {
-            return Err(fatal(format!("Hyperliquid liquidated the account: {fill}")));
+            return Err(fatal(format!(
+                "Hyperliquid liquidated the account: {}",
+                fill.raw
+            )));
         }
-        if fill["coin"].as_str() != Some(self.units.coin.as_str()) {
+        if fill.coin != Some(self.units.coin.as_str()) {
             return Ok(());
         }
-        let Some(tid) = fill["tid"].as_u64() else {
-            return Err(fatal(format!("Hyperliquid fill without tid: {fill}")));
+        let Some(tid) = fill.tid else {
+            return Err(fatal(format!("Hyperliquid fill without tid: {}", fill.raw)));
         };
         if self.seen_fills.contains(&tid) {
             return Ok(());
         }
-        let Some(&cloid) = fill["oid"].as_u64().and_then(|oid| self.oids.get(&oid)) else {
+        let Some(&cloid) = fill.oid.and_then(|oid| self.oids.get(&oid)) else {
             if self.orders.values().any(|order| order.oid.is_none()) {
-                self.parked_fills.push(fill.clone());
+                self.parked_fills.push(to_parked()?);
                 return Ok(());
             }
             return Err(fatal(format!(
-                "Hyperliquid filled an order this strategy did not place: {fill}"
+                "Hyperliquid filled an order this strategy did not place: {}",
+                fill.raw
             )));
         };
         let order = self
             .orders
             .get_mut(&cloid)
             .expect("indexed orders are open");
-        let side = match fill["side"].as_str() {
+        let side = match fill.side {
             Some("B") => Side::Buy,
             Some("A") => Side::Sell,
-            _ => return Err(fatal(format!("Hyperliquid fill without a side: {fill}"))),
+            _ => {
+                return Err(fatal(format!(
+                    "Hyperliquid fill without a side: {}",
+                    fill.raw
+                )));
+            }
         };
         if side != order.side {
             return Err(fatal(format!(
-                "Hyperliquid fill side does not match order {}: {fill}",
-                order.internal_order_id
+                "Hyperliquid fill side does not match order {}: {}",
+                order.internal_order_id, fill.raw
             )));
         }
-        let lots = fill["sz"]
-            .as_str()
+        let lots = fill
+            .sz
             .ok_or_else(|| "no sz".to_owned())
             .and_then(|text| self.units.reported_quantity(text))
-            .map_err(|error| fatal(format!("Hyperliquid fill {error}: {fill}")))?;
+            .map_err(|error| fatal(format!("Hyperliquid fill {error}: {}", fill.raw)))?;
         order.filled += lots;
         if order.filled > order.quantity {
             return Err(fatal(format!(
-                "Hyperliquid filled order {} past its size: {fill}",
-                order.internal_order_id
+                "Hyperliquid filled order {} past its size: {}",
+                order.internal_order_id, fill.raw
             )));
         }
         self.seen_fills.insert(tid);
@@ -979,21 +1119,21 @@ impl HyperliquidOrders {
             Side::Buy => i128::from(lots),
             Side::Sell => -i128::from(lots),
         };
-        let at = Stamp::from_ms(fill["time"].as_u64(), now);
+        let at = Stamp::from_ms(fill.time, now);
         events.push(at.event(OrderEvent::Filled {
             timestamp: at.timestamp(),
             internal_order_id,
             fill_id: tid.to_string(),
-            liquidity: match fill["crossed"].as_bool() {
+            liquidity: match fill.crossed {
                 Some(true) => FillLiquidity::Aggressive,
                 Some(false) => FillLiquidity::Passive,
                 None => FillLiquidity::Unknown,
             },
             side,
-            price: decimal(fill, "px")?,
-            quantity: decimal(fill, "sz")?,
+            price: decimal_opt(fill.px, "px", fill.raw)?,
+            quantity: decimal_opt(fill.sz, "sz", fill.raw)?,
             // Negative for a maker rebate.
-            fee_quote: decimal(fill, "fee")?,
+            fee_quote: decimal_opt(fill.fee, "fee", fill.raw)?,
             transaction_hash: None,
             left_book: false,
         }));
@@ -1024,6 +1164,102 @@ impl HyperliquidOrders {
     }
 }
 
+#[derive(Deserialize)]
+struct WsEnvelope<'a> {
+    #[serde(default)]
+    channel: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    data: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsOrderUpdate<'a> {
+    #[serde(borrow, default)]
+    order: Option<WsOrder<'a>>,
+    #[serde(default)]
+    status: Option<Cow<'a, str>>,
+    #[serde(rename = "statusTimestamp", default)]
+    status_timestamp: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct WsOrder<'a> {
+    #[serde(default)]
+    coin: Option<Cow<'a, str>>,
+    #[serde(default)]
+    cloid: Option<Cow<'a, str>>,
+    #[serde(default)]
+    oid: Option<u64>,
+    #[serde(rename = "origSz", default)]
+    orig_sz: Option<Cow<'a, str>>,
+    #[serde(default)]
+    sz: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct WsUserFills<'a> {
+    #[serde(rename = "isSnapshot", default)]
+    is_snapshot: bool,
+    #[serde(borrow, default)]
+    fills: Vec<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsFill<'a> {
+    #[serde(default)]
+    coin: Option<Cow<'a, str>>,
+    #[serde(default)]
+    tid: Option<u64>,
+    #[serde(default)]
+    oid: Option<u64>,
+    #[serde(default)]
+    side: Option<Cow<'a, str>>,
+    #[serde(default)]
+    sz: Option<Cow<'a, str>>,
+    #[serde(default)]
+    px: Option<Cow<'a, str>>,
+    #[serde(default)]
+    fee: Option<Cow<'a, str>>,
+    #[serde(default)]
+    time: Option<u64>,
+    #[serde(default)]
+    crossed: Option<bool>,
+    #[serde(borrow, default)]
+    liquidation: Option<WsLiquidation<'a>>,
+}
+
+#[derive(Deserialize)]
+struct WsLiquidation<'a> {
+    #[serde(rename = "liquidatedUser", default)]
+    liquidated_user: Option<Cow<'a, str>>,
+}
+
+struct OrderUpdateView<'a> {
+    coin: Option<&'a str>,
+    cloid: Option<&'a str>,
+    oid: Option<u64>,
+    orig_sz: Option<&'a str>,
+    sz: Option<&'a str>,
+    status: &'a str,
+    status_timestamp: Option<u64>,
+    raw: &'a dyn std::fmt::Display,
+}
+
+struct FillView<'a> {
+    /// `Some(user)` when a non-null `liquidation` object is present.
+    liquidated_user: Option<Option<&'a str>>,
+    coin: Option<&'a str>,
+    tid: Option<u64>,
+    oid: Option<u64>,
+    side: Option<&'a str>,
+    sz: Option<&'a str>,
+    px: Option<&'a str>,
+    fee: Option<&'a str>,
+    time: Option<u64>,
+    crossed: Option<bool>,
+    raw: &'a dyn std::fmt::Display,
+}
+
 /// A websocket post of a signed action.
 fn post_message(id: u64, signed: &super::signing::SignedAction) -> String {
     use std::fmt::Write as _;
@@ -1050,18 +1286,32 @@ fn parse_cloid(text: &str) -> Option<Cloid> {
 }
 
 /// A venue message's text: the string itself, or the JSON of anything else.
+#[cfg(test)]
 fn text(value: &Value) -> String {
     value
         .as_str()
         .map_or_else(|| value.to_string(), str::to_owned)
 }
 
-fn decimal(fill: &Value, field: &str) -> Result<f64, ExecutionError> {
-    fill[field]
-        .as_str()
-        .and_then(|text| text.parse::<f64>().ok())
+/// Zero-copy equivalent of [`text`] for a raw JSON slice.
+pub(super) fn raw_text(raw: &RawValue) -> Cow<'_, str> {
+    let text = raw.get();
+    if text.as_bytes().first() == Some(&b'"')
+        && let Ok(parsed) = serde_json::from_str::<Cow<'_, str>>(text)
+    {
+        return parsed;
+    }
+    Cow::Borrowed(text)
+}
+
+fn decimal_opt(
+    text: Option<&str>,
+    field: &str,
+    raw: &dyn std::fmt::Display,
+) -> Result<f64, ExecutionError> {
+    text.and_then(|text| text.parse::<f64>().ok())
         .filter(|value| value.is_finite())
-        .ok_or_else(|| fatal(format!("Hyperliquid fill has no valid {field}: {fill}")))
+        .ok_or_else(|| fatal(format!("Hyperliquid fill has no valid {field}: {raw}")))
 }
 
 fn fatal(message: String) -> ExecutionError {

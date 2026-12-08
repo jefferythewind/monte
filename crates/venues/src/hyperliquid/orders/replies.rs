@@ -1,16 +1,230 @@
 //! Reading the replies to the posts the order state sent: each placement's
 //! and cancel's status, or one error for the whole post.
 
+#[cfg(test)]
+use super::text;
 use super::{
     Batch, CancelState, Cloid, EndKind, Ending, HyperliquidOrders, IOC_MISSED, ORDER_GONE, fatal,
-    is_rate_limited, text,
+    is_rate_limited, raw_text,
 };
 use crate::worker::{Stamp, VenueEvent};
 use monte_core::Timestamp;
 use monte_execution::{ExecutionError, OrderEvent, RejectReason};
+use serde::Deserialize;
+#[cfg(test)]
 use serde_json::Value;
+use serde_json::value::RawValue;
+use std::borrow::Cow;
+
+pub(super) enum StatusView<'a> {
+    Error(Cow<'a, str>),
+    Resting {
+        oid: u64,
+    },
+    Filled {
+        oid: u64,
+        total_sz: Option<Cow<'a, str>>,
+    },
+    OtherRaw(&'a RawValue),
+    #[cfg(test)]
+    OtherValue(&'a Value),
+}
+
+#[derive(Deserialize)]
+struct WsPostData<'a> {
+    #[serde(default)]
+    id: Option<u64>,
+    #[serde(borrow, default)]
+    response: Option<WsPostResponse<'a>>,
+}
+
+#[derive(Deserialize)]
+struct WsPostResponse<'a> {
+    #[serde(rename = "type", default)]
+    kind: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    payload: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsActionPayload<'a> {
+    #[serde(default)]
+    status: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    response: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct WsActionResponse<'a> {
+    #[serde(borrow, default)]
+    data: Option<WsActionResponseData<'a>>,
+}
+
+#[derive(Deserialize)]
+struct WsActionResponseData<'a> {
+    #[serde(borrow, default)]
+    statuses: Option<Vec<&'a RawValue>>,
+}
+
+#[derive(Deserialize)]
+struct WsStatusObject<'a> {
+    #[serde(borrow, default)]
+    error: Option<&'a RawValue>,
+    #[serde(default)]
+    resting: Option<WsResting>,
+    #[serde(borrow, default)]
+    filled: Option<WsFilled<'a>>,
+}
+
+#[derive(Deserialize)]
+struct WsResting {
+    #[serde(default)]
+    oid: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct WsFilled<'a> {
+    #[serde(default)]
+    oid: Option<u64>,
+    #[serde(rename = "totalSz", default)]
+    total_sz: Option<Cow<'a, str>>,
+}
+
+fn parse_raw_status<'a>(raw: &'a RawValue) -> StatusView<'a> {
+    let text = raw.get();
+    if text.as_bytes().first() == Some(&b'{')
+        && let Ok(obj) = serde_json::from_str::<WsStatusObject<'a>>(text)
+    {
+        if let Some(error) = obj.error {
+            return StatusView::Error(raw_text(error));
+        }
+        if let Some(resting) = obj.resting
+            && let Some(oid) = resting.oid
+        {
+            return StatusView::Resting { oid };
+        }
+        if let Some(filled) = obj.filled
+            && let Some(oid) = filled.oid
+        {
+            return StatusView::Filled {
+                oid,
+                total_sz: filled.total_sz,
+            };
+        }
+    }
+    StatusView::OtherRaw(raw)
+}
+
+#[cfg(test)]
+fn status_from_value<'a>(status: &'a Value) -> StatusView<'a> {
+    if let Some(error) = status.get("error") {
+        return StatusView::Error(Cow::Owned(text(error)));
+    }
+    if let Some(resting) = status.get("resting")
+        && let Some(oid) = resting["oid"].as_u64()
+    {
+        return StatusView::Resting { oid };
+    }
+    if let Some(filled) = status.get("filled")
+        && let Some(oid) = filled["oid"].as_u64()
+    {
+        return StatusView::Filled {
+            oid,
+            total_sz: filled["totalSz"].as_str().map(Cow::Borrowed),
+        };
+    }
+    StatusView::OtherValue(status)
+}
 
 impl HyperliquidOrders {
+    pub(super) fn on_post_raw(
+        &mut self,
+        data: &RawValue,
+        now: Timestamp,
+        events: &mut Vec<VenueEvent>,
+    ) -> Result<(), ExecutionError> {
+        let Ok(post) = serde_json::from_str::<WsPostData<'_>>(data.get()) else {
+            return Ok(());
+        };
+        let Some(batch) = post.id.and_then(|id| self.in_flight.remove(&id)) else {
+            // A reply to a post this state no longer tracks, such as one
+            // sent before a lost connection.
+            return Ok(());
+        };
+        let Some(response) = post.response else {
+            return Err(fatal(format!(
+                "Hyperliquid post reply not understood: {data}"
+            )));
+        };
+        enum Outcome<'a> {
+            Statuses(Vec<&'a RawValue>),
+            Error(Cow<'a, str>),
+        }
+        let outcome = match response.kind.as_deref() {
+            Some("action") => {
+                let payload = response
+                    .payload
+                    .and_then(|raw| serde_json::from_str::<WsActionPayload<'_>>(raw.get()).ok());
+                match payload {
+                    Some(payload) if payload.status.as_deref() == Some("ok") => {
+                        let statuses = payload
+                            .response
+                            .and_then(|raw| {
+                                serde_json::from_str::<WsActionResponse<'_>>(raw.get()).ok()
+                            })
+                            .and_then(|resp| resp.data)
+                            .and_then(|data| data.statuses)
+                            .ok_or_else(|| {
+                                fatal(format!("Hyperliquid post reply without statuses: {data}"))
+                            })?;
+                        Outcome::Statuses(statuses)
+                    }
+                    Some(payload) => {
+                        let reason = payload
+                            .response
+                            .map(raw_text)
+                            .unwrap_or(Cow::Borrowed("null"));
+                        Outcome::Error(reason)
+                    }
+                    None => Outcome::Error(Cow::Borrowed("null")),
+                }
+            }
+            Some("error") => {
+                let reason = response
+                    .payload
+                    .map(raw_text)
+                    .unwrap_or(Cow::Borrowed("null"));
+                Outcome::Error(reason)
+            }
+            _ => {
+                return Err(fatal(format!(
+                    "Hyperliquid post reply not understood: {data}"
+                )));
+            }
+        };
+        let requests = batch.len();
+        match outcome {
+            Outcome::Statuses(statuses) => {
+                if statuses.len() == 1 && requests > 1 {
+                    let single = statuses[0];
+                    self.apply_batch_statuses(&batch, now, events, |_| parse_raw_status(single))
+                } else if statuses.len() == requests {
+                    self.apply_batch_statuses(&batch, now, events, |i| parse_raw_status(statuses[i]))
+                } else {
+                    Err(fatal(format!(
+                        "Hyperliquid replied with {} statuses for {} requests: {data}",
+                        statuses.len(),
+                        requests
+                    )))
+                }
+            }
+            Outcome::Error(reason) => self.apply_batch_statuses(&batch, now, events, |_| {
+                StatusView::Error(Cow::Borrowed(&reason))
+            }),
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn on_post(
         &mut self,
         data: &Value,
@@ -39,43 +253,54 @@ impl HyperliquidOrders {
             }
         };
         let requests = batch.len();
-        let statuses = match outcome {
+        match outcome {
             Ok(statuses) => {
                 let statuses = statuses.as_array().ok_or_else(|| {
                     fatal(format!("Hyperliquid post reply without statuses: {data}"))
                 })?;
                 // An error found before the batch ran comes once for all.
                 if statuses.len() == 1 && requests > 1 {
-                    vec![statuses[0].clone(); requests]
+                    let single = &statuses[0];
+                    self.apply_batch_statuses(&batch, now, events, |_| status_from_value(single))
                 } else if statuses.len() == requests {
-                    statuses.clone()
+                    self.apply_batch_statuses(&batch, now, events, |i| {
+                        status_from_value(&statuses[i])
+                    })
                 } else {
-                    return Err(fatal(format!(
+                    Err(fatal(format!(
                         "Hyperliquid replied with {} statuses for {} requests: {data}",
                         statuses.len(),
                         requests
-                    )));
+                    )))
                 }
             }
-            Err(reason) => {
-                vec![serde_json::json!({ "error": reason }); requests]
-            }
-        };
-        let timestamp = now;
-        match &batch {
+            Err(reason) => self.apply_batch_statuses(&batch, now, events, |_| {
+                StatusView::Error(Cow::Borrowed(&reason))
+            }),
+        }
+    }
+
+    fn apply_batch_statuses<'a>(
+        &mut self,
+        batch: &Batch,
+        timestamp: Timestamp,
+        events: &mut Vec<VenueEvent>,
+        mut status_at: impl FnMut(usize) -> StatusView<'a>,
+    ) -> Result<(), ExecutionError> {
+        match batch {
             Batch::Place(cloids) => {
-                for (cloid, status) in cloids.iter().zip(&statuses) {
-                    self.on_place_status(*cloid, status, timestamp, events)?;
+                for (i, cloid) in cloids.iter().enumerate() {
+                    self.on_place_status(*cloid, status_at(i), timestamp, events)?;
                 }
             }
             Batch::Cancel(cloids) => {
-                for (cloid, status) in cloids.iter().zip(&statuses) {
-                    self.on_cancel_status(*cloid, status, timestamp, events);
+                for (i, cloid) in cloids.iter().enumerate() {
+                    self.on_cancel_status(*cloid, status_at(i), timestamp, events);
                 }
             }
             Batch::Modify(pairs) => {
-                for ((parent, child), status) in pairs.iter().zip(&statuses) {
-                    self.on_modify_status(*parent, *child, status, timestamp, events)?;
+                for (i, (parent, child)) in pairs.iter().enumerate() {
+                    self.on_modify_status(*parent, *child, status_at(i), timestamp, events)?;
                 }
             }
         }
@@ -85,43 +310,47 @@ impl HyperliquidOrders {
     pub(super) fn on_place_status(
         &mut self,
         cloid: Cloid,
-        status: &Value,
+        status: StatusView<'_>,
         now: Timestamp,
         events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
-        if let Some(error) = status.get("error") {
-            let reason = text(error);
-            // An IOC that found nothing to match filled nothing, and expires.
-            if reason.starts_with(IOC_MISSED)
-                && let Some(order) = self.orders.get_mut(&cloid)
-                && order.tif == "Ioc"
-            {
-                order.ending.get_or_insert(Ending {
-                    kind: EndKind::Cancelled,
-                    venue_filled: 0,
-                    at: Stamp::Local(now),
-                });
-                return self.try_finish(cloid, events);
+        let (oid, filled_total_sz) = match status {
+            StatusView::Error(reason) => {
+                // An IOC that found nothing to match filled nothing, and expires.
+                if reason.starts_with(IOC_MISSED)
+                    && let Some(order) = self.orders.get_mut(&cloid)
+                    && order.tif == "Ioc"
+                {
+                    order.ending.get_or_insert(Ending {
+                        kind: EndKind::Cancelled,
+                        venue_filled: 0,
+                        at: Stamp::Local(now),
+                    });
+                    return self.try_finish(cloid, events);
+                }
+                return self.reject(cloid, &reason, Stamp::Local(now), events);
             }
-            return self.reject(cloid, &reason, Stamp::Local(now), events);
-        }
-        let (oid, filled) = match (status.get("resting"), status.get("filled")) {
-            (Some(resting), _) => (resting["oid"].as_u64(), None),
-            (None, Some(filled)) => (filled["oid"].as_u64(), Some(filled)),
-            (None, None) => (None, None),
-        };
-        let Some(oid) = oid else {
-            return Err(fatal(format!(
-                "Hyperliquid placement status not understood: {status}"
-            )));
+            StatusView::Resting { oid } => (oid, None),
+            StatusView::Filled { oid, total_sz } => (oid, Some(total_sz)),
+            StatusView::OtherRaw(raw) => {
+                return Err(fatal(format!(
+                    "Hyperliquid placement status not understood: {raw}"
+                )));
+            }
+            #[cfg(test)]
+            StatusView::OtherValue(value) => {
+                return Err(fatal(format!(
+                    "Hyperliquid placement status not understood: {value}"
+                )));
+            }
         };
         self.acknowledge(cloid, oid, Stamp::Local(now), now, events)?;
         // An order filled on arrival ends once its fills arrive; an IOC that
         // filled only in part ends there too, its remainder dropped.
-        if let (Some(filled), Some(order)) = (filled, self.orders.get_mut(&cloid)) {
-            let total = filled["totalSz"]
-                .as_str()
-                .ok_or_else(|| fatal(format!("Hyperliquid fill status without totalSz: {status}")))
+        if let (Some(total_sz), Some(order)) = (filled_total_sz, self.orders.get_mut(&cloid)) {
+            let total = total_sz
+                .as_deref()
+                .ok_or_else(|| fatal("Hyperliquid fill status without totalSz".to_owned()))
                 .and_then(|text| self.units.reported_quantity(text).map_err(fatal))?;
             let kind = if total >= order.quantity {
                 EndKind::Filled
@@ -143,19 +372,18 @@ impl HyperliquidOrders {
     fn on_cancel_status(
         &mut self,
         cloid: Cloid,
-        status: &Value,
+        status: StatusView<'_>,
         now: Timestamp,
         events: &mut Vec<VenueEvent>,
     ) {
         let Some(order) = self.orders.get_mut(&cloid) else {
             return;
         };
-        let Some(error) = status.get("error") else {
+        let StatusView::Error(reason) = status else {
             // "success": the order's update ends it.
             order.cancel_early = false;
             return;
         };
-        let reason = text(error);
         if reason.contains(ORDER_GONE) {
             if order.cancel_early && order.ending.is_none() {
                 // Sent before the placement was acknowledged, the cancel may

@@ -724,6 +724,21 @@ impl LighterOrders {
         None
     }
 
+    /// The reply to the in-flight batch identified by `request_id`, parsed
+    /// without constructing a `serde_json::Value` tree. An error is fatal.
+    pub(crate) fn on_send_reply_view(
+        &mut self,
+        request_id: &str,
+        reply: SendReplyView<'_>,
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
+        let Some(pos) = self.in_flight.iter().position(|b| b.id == request_id) else {
+            return Ok(Vec::new());
+        };
+        let batch = self.in_flight.remove(pos).expect("position valid");
+        self.apply_send_reply_view(batch, reply, now)
+    }
+
     /// The reply to the in-flight batch identified by `request_id`. An error is fatal.
     pub(crate) fn on_send_reply_for(
         &mut self,
@@ -757,12 +772,40 @@ impl LighterOrders {
         reply: SendReply,
         now: Timestamp,
     ) -> Result<Vec<VenueEvent>, ExecutionError> {
-        let mut events = Vec::new();
         match reply {
             SendReply::Accepted(body) => {
+                let hashes = reply_hashes(&body)
+                    .into_iter()
+                    .map(std::borrow::Cow::Owned)
+                    .collect();
+                self.apply_send_reply_view(
+                    batch,
+                    SendReplyView::Accepted { hashes, raw: &body },
+                    now,
+                )
+            }
+            SendReply::Refused { code, message } => self.apply_send_reply_view(
+                batch,
+                SendReplyView::Refused {
+                    code,
+                    message: std::borrow::Cow::Borrowed(&message),
+                },
+                now,
+            ),
+        }
+    }
+
+    fn apply_send_reply_view(
+        &mut self,
+        batch: InFlight,
+        reply: SendReplyView<'_>,
+        now: Timestamp,
+    ) -> Result<Vec<VenueEvent>, ExecutionError> {
+        let mut events = Vec::new();
+        match reply {
+            SendReplyView::Accepted { hashes, raw } => {
                 // The venue hashes what it received: a different hash means
                 // it read another transaction than the one we signed.
-                let hashes = reply_hashes(&body);
                 if !hashes.is_empty()
                     && hashes.len() == batch.entries.len()
                     && hashes
@@ -771,7 +814,7 @@ impl LighterOrders {
                         .any(|(theirs, (ours, _))| theirs.trim_start_matches("0x") != ours)
                 {
                     return Err(fatal(format!(
-                        "Lighter hashed our transactions differently: {body}"
+                        "Lighter hashed our transactions differently: {raw}"
                     )));
                 }
                 self.executing.extend(
@@ -781,7 +824,7 @@ impl LighterOrders {
                         .filter_map(|(hash, entry)| entry.map(|entry| (hash, entry))),
                 );
             }
-            SendReply::Refused { code, message } => {
+            SendReplyView::Refused { code, message } => {
                 if code == Some(INVALID_SIGNATURE) {
                     return Err(fatal(format!(
                         "Lighter refused our signature ({message}); signing is broken"
@@ -871,6 +914,18 @@ impl LighterOrders {
         self.indexes.remove(&order.internal_order_id);
         order
     }
+}
+
+/// Borrowed view of a WebSocket or REST send reply.
+pub(crate) enum SendReplyView<'a> {
+    Accepted {
+        hashes: Vec<std::borrow::Cow<'a, str>>,
+        raw: &'a dyn std::fmt::Display,
+    },
+    Refused {
+        code: Option<i64>,
+        message: std::borrow::Cow<'a, str>,
+    },
 }
 
 /// The hashes a `sendTx` or `sendTxBatch` reply lists.

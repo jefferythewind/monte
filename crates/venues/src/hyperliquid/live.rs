@@ -337,13 +337,9 @@ impl Session {
         else {
             return Ok(());
         };
-        let message: Value = serde_json::from_str(&text).map_err(|error| SessionEnd::Fatal {
-            error: ExecutionError::new(format!("Hyperliquid sent invalid JSON ({error}): {text}")),
-            connected: true,
-        })?;
         let events = self
             .orders
-            .on_message(&message, now_timestamp_ns())
+            .on_text(&text, now_timestamp_ns())
             .map_err(|error| SessionEnd::Fatal {
                 error,
                 connected: true,
