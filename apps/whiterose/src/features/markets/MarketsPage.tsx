@@ -19,7 +19,7 @@ import "./markets.css";
 
 const VIEWS: { value: MarketView; label: string; title: string }[] = [
   { value: "ladders", label: "Ladders", title: "Order books; open a card's chart to see it over time" },
-  { value: "price", label: "Price", title: "Every market as a price chart" },
+  { value: "price", label: "Price", title: "Every instrument as a price chart" },
   { value: "both", label: "Both", title: "Every book on its price grid with its chart" },
 ];
 
@@ -89,18 +89,18 @@ function Catalog({ onDone }: { onDone: () => void }) {
   const selected = state.prefs.selected ? state.strategies.get(state.prefs.selected) : null;
   return (
     <div className="catalog">
-      <SearchField value={query} onChange={setQuery} placeholder="Search markets" aria-label="Search markets" autoFocus />
+      <SearchField value={query} onChange={setQuery} placeholder="Search instruments" aria-label="Search instruments" autoFocus />
       {selected ? (
         <button
           type="button"
           className="catalog__preset"
           onClick={() => {
             const count = addPanels(strategyInstruments(selected));
-            toast(count ? `Added ${count} market${count === 1 ? "" : "s"}` : "Those markets are already open", "ok", 2000);
+            toast(count ? `Added ${count} instrument${count === 1 ? "" : "s"}` : "Those instruments are already open", "ok", 2000);
             onDone();
           }}
         >
-          <b>Markets of {f.strategyName(selected.strategy_id)}</b>
+          <b>Instruments of {f.strategyName(selected.strategy_id)}</b>
           <span className="muted">Every market it trades or reads as a reference</span>
         </button>
       ) : null}
@@ -152,14 +152,14 @@ export function MarketsPage() {
   };
   const confirm = useConfirm();
   const addButton = (
-    <Button variant="primary" icon="plus" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}>Add market</Button>
+    <Button variant="primary" icon="plus" aria-expanded={catalogOpen} onClick={() => setCatalogOpen(!catalogOpen)}>Add instrument</Button>
   );
 
   return (
     <div className="page">
       <PageHeader
-        title="Markets"
-        subtitle={`${panels.length} market${panels.length === 1 ? "" : "s"} · drag a card by its header to reorder`}
+        title="Instruments"
+        subtitle={`${panels.length} instrument${panels.length === 1 ? "" : "s"} · drag a card by its header to reorder`}
         actions={
           <>
             <Stepper label="Levels" value={state.prefs.levels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("levels", value)} />
@@ -169,8 +169,8 @@ export function MarketsPage() {
                 onClick={async () => {
                   // The workspace took a while to arrange and there is no undo.
                   const ok = await confirm({
-                    title: `Remove all ${panels.length} market${panels.length === 1 ? "" : "s"}?`,
-                    body: "The workspace is emptied, with its order. Markets can be added again from Add market.",
+                    title: `Remove all ${panels.length} instrument${panels.length === 1 ? "" : "s"}?`,
+                    body: "The workspace is emptied, with its order. Instruments can be added again from Add instrument.",
                     confirmLabel: "Remove all",
                   });
                   if (!ok) return;
@@ -181,7 +181,7 @@ export function MarketsPage() {
                 Clear
               </Button>
             ) : null}
-            <Popover open={catalogOpen} onClose={() => setCatalogOpen(false)} label="Add market" trigger={addButton}>
+            <Popover open={catalogOpen} onClose={() => setCatalogOpen(false)} label="Add instrument" trigger={addButton}>
               <Catalog onDone={() => setCatalogOpen(false)} />
             </Popover>
           </>
@@ -202,8 +202,8 @@ export function MarketsPage() {
             Orders
           </Button>
           <span className="markets-toolbar__group" role="group" aria-label="Sort markets">
-            <Button size="sm" variant="ghost" data-tip="Sort the open markets by name" onClick={() => reorderTo([...panels].sort((a, b) => a.instrument.localeCompare(b.instrument)))}>A–Z</Button>
-            <Button size="sm" variant="ghost" data-tip="Markets a running strategy trades first, keeping their order otherwise" onClick={() => reorderTo(tradedFirst(panels))}>Traded first</Button>
+            <Button size="sm" variant="ghost" data-tip="Sort the open instruments by name" onClick={() => reorderTo([...panels].sort((a, b) => a.instrument.localeCompare(b.instrument)))}>A–Z</Button>
+            <Button size="sm" variant="ghost" data-tip="Instruments a trading strategy uses first, keeping their order otherwise" onClick={() => reorderTo(tradedFirst(panels))}>Traded first</Button>
           </span>
         </ScrollRow>
       ) : null}
@@ -211,8 +211,8 @@ export function MarketsPage() {
         <div className="markets-empty">
           <EmptyState
             icon="markets"
-            title="Build your market view"
-            action={<Button variant="primary" icon="plus" onClick={() => setCatalogOpen(true)}>Add market</Button>}
+            title="Build your instrument view"
+            action={<Button variant="primary" icon="plus" onClick={() => setCatalogOpen(true)}>Add instrument</Button>}
           >
             Add the books you want to watch. Cards can be reordered by dragging their header, and the layout is kept between sessions.
           </EmptyState>

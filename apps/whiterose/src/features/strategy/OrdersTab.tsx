@@ -20,7 +20,7 @@ const STATUS_TONE: Record<string, "neutral" | "accent" | "warning" | "ok"> = {
 
 const openColumns = (strategy: Strategy): Column<Order>[] => [
   { key: "side", header: "Side", render: side },
-  { key: "instrument", header: "Market", render: o => <MarketName instrument={o.instrument} size="sm" /> },
+  { key: "instrument", header: "Instrument", render: o => <MarketName instrument={o.instrument} size="sm" /> },
   { key: "price", header: "Price", align: "right", render: o => f.price(o.price) },
   { key: "remaining", header: "Remaining", align: "right", render: o => <>{f.quantity(o.remaining_quantity)}<span className="subtle"> / {f.quantity(o.quantity)}</span></> },
   { key: "status", header: "Status", render: o => <Tag tone={STATUS_TONE[o.status ?? ""] ?? "neutral"}>{String(o.status ?? "").replace(/_/g, " ")}</Tag> },
@@ -31,7 +31,7 @@ const openColumns = (strategy: Strategy): Column<Order>[] => [
 
 const fillColumns: Column<Order>[] = [
   { key: "side", header: "Side", render: side },
-  { key: "instrument", header: "Market", render: o => <MarketName instrument={o.instrument} size="sm" /> },
+  { key: "instrument", header: "Instrument", render: o => <MarketName instrument={o.instrument} size="sm" /> },
   { key: "price", header: "Price", align: "right", render: o => f.price(o.price) },
   { key: "filled", header: "Filled", align: "right", render: o => f.quantity(o.filled_quantity) },
   { key: "fee", header: "Fee", align: "right", render: o => <span className="muted">{f.fixed(o.fee_quote, 4)}</span> },
@@ -42,7 +42,7 @@ const fillColumns: Column<Order>[] = [
 const actorColumns: Column<Actor>[] = [
   { key: "actor", header: "Actor", render: a => a.actor_id },
   { key: "type", header: "Type", render: a => <span className="muted">{a.actor_type}</span> },
-  { key: "instrument", header: "Market", render: a => (a.instrument ? <MarketName instrument={a.instrument} size="sm" /> : null) },
+  { key: "instrument", header: "Instrument", render: a => (a.instrument ? <MarketName instrument={a.instrument} size="sm" /> : null) },
   { key: "valuation", header: "Valuation", render: a => <span className="muted mono">{a.valuation}</span> },
   { key: "fv", header: "Fair value", align: "right", render: a => (a.fair_value_is_valid ? f.price(a.fair_value_number ?? a.fair_value) : <span className="warning-text">invalid</span>) },
 ];
@@ -69,7 +69,7 @@ export function OrdersTab({ strategy }: { strategy: Strategy }) {
     ),
     actors: (
       <Card flush>
-        <CardHeader title="Actors" subtitle="Where each part of the strategy values its market" reorder={sortable.reorder("actors")} />
+        <CardHeader title="Actors" subtitle="Where each actor values its instrument" reorder={sortable.reorder("actors")} />
         <DataTable label="Actors" dense columns={actorColumns} rows={strategy.actors ?? []} rowKey={a => a.actor_id} empty={<EmptyState title="No actors reported" />} />
       </Card>
     ),

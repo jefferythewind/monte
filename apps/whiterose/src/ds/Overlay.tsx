@@ -192,7 +192,7 @@ export function CommandMenu({ commands, onClose }: { commands: Command[]; onClos
           value={query}
           onChange={event => setQuery(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder="Search strategies, markets, actions…"
+          placeholder="Search strategies, instruments, actions…"
           aria-label="Search commands"
           role="combobox"
           aria-expanded="true"

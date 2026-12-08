@@ -34,22 +34,21 @@
   overflow: hidden;
 }
 .sidebar__brand { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 var(--space-2); }
-/* The mark alone, on a quiet tile that lifts a touch under the pointer. */
+/* The wordmark in the text colour, with no tile; a soft wash under the pointer. */
 .brand {
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
+  min-width: 36px;
   height: 36px;
+  padding: 0 var(--space-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
   color: var(--color-text);
-  transition: background-color var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), transform 160ms var(--ease-press);
+  transition: background-color var(--duration-fast) var(--ease-out), transform 160ms var(--ease-press);
   -webkit-tap-highlight-color: transparent;
 }
 @media (hover: hover) and (pointer: fine) {
-  .brand:hover { background: color-mix(in oklab, var(--color-surface), var(--color-text) 5%); border-color: var(--color-border-strong); }
+  .brand:hover { background: var(--color-surface-hover); }
 }
 .brand:active { transform: scale(var(--press-scale)); }
 .sidebar--collapsed .nav-link__label, .sidebar--collapsed .nav-link__trailing, .sidebar--collapsed .sidebar__section { display: none; }
@@ -222,6 +221,9 @@
 @container topbar (max-width: 520px) {
   .topnav__switcher-label { max-width: 72px; }
   .topbar--nav .brand { margin-right: 0; }
+  /* The "m" alone where the wordmark would crowd the bar. */
+  .brand__word { display: none; }
+  .brand__glyph { display: block; }
 }
 
 .page { padding: var(--space-4) var(--page-gutter) var(--space-12); max-width: 1680px; width: 100%; }
@@ -243,6 +245,7 @@
   :root { --page-gutter: var(--space-4); }
 }
 .brand__mark { flex: none; display: block; }
+.brand__glyph { display: none; }
 
 /* ---- Frozen data: the backend stopped sending, what is shown is old ---- */
 .shell main,

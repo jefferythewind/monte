@@ -175,7 +175,7 @@ async function toggleNotifications(toast: ToastFn) {
 function commands(toast: ToastFn): Command[] {
   const list: Command[] = [
     { id: "go-overview", group: "Go to", label: "Overview", icon: "overview", run: () => navigate({ page: "overview" }) },
-    { id: "go-markets", group: "Go to", label: "Markets", icon: "markets", run: () => navigate({ page: "markets" }) },
+    { id: "go-markets", group: "Go to", label: "Instruments", icon: "markets", run: () => navigate({ page: "markets" }) },
   ];
   for (const s of sortedStrategies(null)) {
     list.push({
@@ -217,7 +217,7 @@ function commands(toast: ToastFn): Command[] {
   for (const instrument of Array.from(state.instruments).sort()) {
     list.push({
       id: `m-${instrument}`,
-      group: "Add to markets",
+      group: "Add to instruments",
       label: instrument,
       icon: "book",
       run: () => {

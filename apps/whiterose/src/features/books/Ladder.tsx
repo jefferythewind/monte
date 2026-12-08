@@ -187,7 +187,7 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
       <Tag tone={bidCount ? "bid" : "neutral"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
       <Tag tone={askCount ? "ask" : "neutral"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
       {held != null && Number.isFinite(held) ? (
-        <Tag tone={held > 0 ? "bid" : held < 0 ? "ask" : "neutral"} outline title={`${f.strategyName(strategyId!)} position on this market: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
+        <Tag tone={held > 0 ? "bid" : held < 0 ? "ask" : "neutral"} outline title={`${f.strategyName(strategyId!)} position on this instrument: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
       ) : null}
       {Array.from(fair, ([label, item]) => {
         const offset = book?.mid ? ((item.value - book.mid) / book.mid) * 1e4 : null;
@@ -320,7 +320,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
   const problems = feed ? feedProblems(feed).filter(problem => problem !== "not seeded") : [];
   const unseeded = valid === false && problems.length === 0;
   const health = problems.length
-    ? { tone: "critical" as const, title: `Feed ${problems.join(", ")}: these prices may not be the market's` }
+    ? { tone: "critical" as const, title: `Feed ${problems.join(", ")}: these prices may not be the venue's` }
     : valid == null ? { tone: "neutral" as const, title: "No book yet" }
       : unseeded ? { tone: "warning" as const, title: "Not seeded: only what arrived since the viewer connected, not the resting book" }
         : { tone: "ok" as const, title: "Book valid" };
@@ -349,7 +349,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
                 icon="chart"
                 className="ladder-card__chart"
                 aria-label="Chart"
-                data-tip={expanded ? "Back to the level list" : "Price grid with the market's chart"}
+                data-tip={expanded ? "Back to the level list" : "Price grid with the instrument's chart"}
                 aria-pressed={!!expanded}
                 onClick={onToggleChart}
                 onPointerDown={stop}
@@ -372,7 +372,7 @@ export function LadderCard({ instrument, levels, role, actions, reorder, strateg
       </header>
       {problems.length ? (
         <div className="ladder-card__note ladder-card__note--critical" role="note">
-          Feed {problems.join(", ")} · these prices may not be the market's now
+          Feed {problems.join(", ")} · these prices may not be the venue's now
         </div>
       ) : unseeded ? <div className="ladder-card__note" role="note">Not seeded · waiting for a snapshot: only what arrived since the viewer connected</div> : null}
       {expanded ? <GridBody instrument={instrument} levels={levels} strategyId={strategyId} /> : <Ladder instrument={instrument} levels={levels} strategyId={strategyId} />}

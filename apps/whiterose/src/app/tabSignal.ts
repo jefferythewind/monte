@@ -9,10 +9,10 @@
 import * as f from "../lib/format.ts";
 import { dataFrozen, notConnected, openAlerts, state } from "../lib/store.ts";
 import type { Alert } from "../lib/types.ts";
-import { MARK_PATH } from "./BrandMark.tsx";
+import { GLYPH_PATH, GLYPH_VIEWBOX } from "./BrandMark.tsx";
 import { navigate } from "./router.ts";
 
-const BASE_TITLE = "Whiterose";
+const BASE_TITLE = "monte";
 
 /** How long the data must stay frozen before a notification says so. */
 const LOST_NOTICE_MS = 10_000;
@@ -21,9 +21,9 @@ const DOT = { critical: "#f25555", warning: "#f7c35f", frozen: "#8b8d98" } as co
 type Dot = keyof typeof DOT | null;
 
 function icon(dot: Dot): string {
-  const mark = `<path fill-rule="evenodd" clip-rule="evenodd" d="${MARK_PATH}"/>`;
-  const badge = dot ? `<circle cx="560" cy="540" r="150" fill="${DOT[dot]}" stroke="#000" stroke-opacity=".35" stroke-width="24"/>` : "";
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 701 686"><style>path{fill:#fff}@media (prefers-color-scheme: light){path{fill:#111318}}</style>${mark}${badge}</svg>`;
+  const mark = `<path fill-rule="evenodd" clip-rule="evenodd" d="${GLYPH_PATH}"/>`;
+  const badge = dot ? `<circle cx="206" cy="222" r="58" fill="${DOT[dot]}" stroke="#000" stroke-opacity=".35" stroke-width="10"/>` : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${GLYPH_VIEWBOX}"><style>path{fill:#fff}@media (prefers-color-scheme: light){path{fill:#000}}</style>${mark}${badge}</svg>`;
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
@@ -101,7 +101,7 @@ function updateNotifications(open: Alert[], frozen: boolean) {
     frozenSince ??= Date.now();
     if (!lostAnnounced && Date.now() - frozenSince >= LOST_NOTICE_MS) {
       lostAnnounced = true;
-      if (away && canNotify()) notify("Whiterose lost the backend", "Strategy data has stopped updating.", "whiterose-connection");
+      if (away && canNotify()) notify("monte lost the backend", "Strategy data has stopped updating.", "monte-connection");
     }
     // Frozen data raises nothing new: whatever it shows is not news.
     return;

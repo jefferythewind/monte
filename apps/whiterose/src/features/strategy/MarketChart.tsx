@@ -46,12 +46,12 @@ export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder
     <Card flush>
       <CardHeader
         reorder={reorder}
-        title="Market"
+        title="Price chart"
         subtitle={`${market.pair} · ${venueName(market.venue)} · ${markers.length} fill${markers.length === 1 ? "" : "s"} shown`}
         actions={
           <>
             {markets.length > 1 ? (
-              <Segmented label="Market" value={instrument} onChange={setChosen} options={markets.map(m => ({ value: m, label: parseMarket(m).pair, title: m }))} />
+              <Segmented label="Instrument" value={instrument} onChange={setChosen} options={markets.map(m => ({ value: m, label: parseMarket(m).pair, title: m }))} />
             ) : null}
             <Segmented label="Window" value={span} onChange={setSpan} options={WINDOWS} />
           </>

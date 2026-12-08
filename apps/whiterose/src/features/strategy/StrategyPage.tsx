@@ -59,7 +59,7 @@ function Books({ strategy, reorder }: { strategy: Strategy; reorder?: Reorderabl
   const stepper = <Stepper label="Levels" value={state.prefs.bookLevels} min={LEVELS.min} max={LEVELS.max} onChange={value => setPref("bookLevels", value)} />;
   const grid = (
     <div ref={sortable.container} className="ladder-grid books">
-      {instruments.length === 0 ? <EmptyState icon="book" title="This strategy reports no markets" /> : null}
+      {instruments.length === 0 ? <EmptyState icon="book" title="This strategy reports no instruments" /> : null}
       {sortable.order.map(instrument => (
         <div key={instrument} {...sortable.slot()}>
           <LadderCard
@@ -122,7 +122,7 @@ function SectionTabs({ strategy, reorder }: { strategy: Strategy; reorder?: Reor
   );
 }
 
-const SECTION_LABEL: Record<string, string> = { market: "Market", books: "Books", tabs: "Performance, orders, log and controls" };
+const SECTION_LABEL: Record<string, string> = { market: "Price chart", books: "Books", tabs: "Performance, orders, log and controls" };
 
 /** The page's sections, in the order they were dragged into. */
 function Sections({ strategy }: { strategy: Strategy }) {

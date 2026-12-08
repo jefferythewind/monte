@@ -244,9 +244,9 @@ export function strategyAlerts(strategy: Strategy, nowMs: number, context: Alert
   const automatic = change != null && !change.manual;
   if (strategy.mode === "Stopped") {
     if (automatic) {
-      alerts.push({ key: `${id}|mode`, strategyId: id, severity: "critical", title: "Stopped by itself", detail: change.reason, notify: true });
+      alerts.push({ key: `${id}|mode`, strategyId: id, severity: "critical", title: "Switched to Stopped by itself", detail: change.reason, notify: true });
     } else {
-      add("mode", "warning", "Stopped", change ? "Not quoting; stopped by a control" : "The strategy is not quoting");
+      add("mode", "warning", "Stopped", change ? "Not quoting; set to Stopped by a control" : "The strategy is not quoting");
     }
   } else if (isReduceMode(strategy.mode)) {
     if (automatic) {

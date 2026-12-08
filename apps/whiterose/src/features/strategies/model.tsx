@@ -54,7 +54,7 @@ const count = (v: number) => v.toLocaleString("en-US");
 export const COLUMNS: Record<string, MetricColumn> = {
   position: {
     label: "Position",
-    title: "Net position in base units: one figure when the markets share a base asset, one per asset otherwise",
+    title: "Net position in base units: one figure when the instruments share a base asset, one per asset otherwise",
     align: "right",
     value: totalPosition,
     render: s => {
@@ -175,7 +175,7 @@ function sortValue(s: Strategy, key: string) {
 
 export const VIEW_LABEL: Record<StrategyView, { label: string; hint: string }> = {
   online: { label: "Online", hint: "Strategies reporting now" },
-  running: { label: "Running", hint: "Reporting and not stopped" },
+  running: { label: "Running", hint: "Online and not in Stopped mode" },
   all: { label: "All", hint: "Every strategy seen, including those that went quiet" },
 };
 

@@ -1,8 +1,12 @@
-# Whiterose
+# monte console
 
-Operator console for live strategies. It reads the same backend as the
+Operator console for live strategies, under the monte name and wordmark. It reads the same backend as the
 LiveViewer (`crates/live_viewer`) and answers one question first: does
 anything need my attention right now?
+
+It carries the monte wordmark (the "m" alone as the tab icon) and sets type
+in the LiveViewer's own embedded faces, Inter and Roboto Mono
+(`crates/live_viewer/src/ui/fonts.css`), so the two UIs read alike.
 
 - **Overview.** Fleet totals (net PnL, strategies needing attention, valid
   feeds, fills, volume), then alerts, then every strategy. PnL and volume
@@ -54,14 +58,14 @@ anything need my attention right now?
   Log and Controls. The log keeps milliseconds, colours order actions by
   side, links transactions to the explorer, and its Problems filter shows
   errors and warnings.
-- **Markets workspace.** Ladders chosen from a catalog, reordered by
+- **Instruments workspace.** Ladders chosen from a catalog, reordered by
   dragging their header (or from the keyboard: focus the grip, `Space`,
   arrows, `Space` to drop, `Esc` to undo; the figures under the title can
   be selected and copied instead), sorted by name or with the
-  markets a running strategy trades first, kept between sessions. Each
-  strategy row of the overview opens its markets here. Three views:
+  instruments a trading strategy uses first, kept between sessions. Each
+  strategy row of the overview opens its instruments here. Three views:
   **Ladders** (level lists; any card can open its chart), **Price** (every
-  market as a chart) and **Both** (every card with its chart). Charts show
+  instrument as a chart) and **Both** (every card with its chart). Charts show
   1, 5, 15 or 30 minutes; **Orders** turns our orders and fills on them on
   or off. 1 to 200 levels a side.
 - **Ladder card.** Mid, spread, venue latency, publisher sequence and
@@ -111,8 +115,8 @@ anything need my attention right now?
 - **Links keep the view.** The URL carries the columns, the view and the
   health and market filters of the overview (`#/overview?columns=risk&show=all&health=critical&market=OKX.BTCUSDTP`),
   the section of a strategy page (`#/strategy/<id>?tab=log`), and the
-  markets, view, chart window, orders, levels and open charts of the
-  Markets page (`#/markets?markets=KURU2.MONUSDC,OKX.BTCUSDTP&view=both&window=15m&levels=12`).
+  instruments, view, chart window, orders, levels and open charts of the
+  Instruments page (`#/markets?markets=KURU2.MONUSDC,OKX.BTCUSDTP&view=both&window=15m&levels=12`).
 
 ### When something goes wrong
 
@@ -156,7 +160,7 @@ anything need my attention right now?
   status shows the change. If it has not after five seconds, the console
   says so instead of assuming it worked.
 - **The tab is in the background**: its title and icon carry the worst open
-  alert ("2 critical · Whiterose"), or the connection when that matters more
+  alert ("2 critical · monte"), or the connection when that matters more
   ("Not connected", "Disconnected", "Backend degraded"). Desktop
   notifications for new critical alerts, a strategy changing mode by itself
   and a lost connection can be turned on from the command menu; they are only
@@ -196,7 +200,9 @@ npm run dev
 
 The dev server forwards the API paths (`/events`, `/state.json`,
 `/strategy-log`, `/strategy-history`, `/strategy-control`, `/healthz`) to the backend, so
-the browser uses one origin. `npm run build` writes a static bundle to
+the browser uses one origin. The Host header goes through unchanged: the
+backend accepts a control whose Origin matches its Host, so one sent from
+the console passes and one from any other site is still refused. `npm run build` writes a static bundle to
 `dist/`; `npm run preview` serves it with the same forwarding.
 
 | Variable | Default | Meaning |
@@ -224,7 +230,7 @@ when the console is built or served.
 | `[` / `]` | Strategy page: previous / next section |
 | `P` | Strategy page: fold or open the side panel |
 | `←` / `→` on the panel edge | Resize the side panel (`Shift` for bigger steps, `Enter` resets) |
-| `G` | Switch between Overview and Markets |
+| `G` | Switch between Overview and Instruments |
 | `Shift`+`D` | Design debug panel, dev server only (also `?debug` in the URL) |
 | `Esc` | Close menus and dialogs; on a strategy page, back to Overview |
 

@@ -160,7 +160,7 @@ test("a strategy that stopped itself is critical and says why; one stopped by a 
   const stopped = strategy({ mode: "Stopped" });
   const auto = strategyAlerts(stopped, NOW, { modeChange: parseModeChange("strategy mode Normal -> Stopped: submit reject policy: 5 rejects") });
   assert.equal(auto[0].severity, "critical");
-  assert.equal(auto[0].title, "Stopped by itself");
+  assert.equal(auto[0].title, "Switched to Stopped by itself");
   assert.match(auto[0].detail, /reject policy/);
   assert.equal(auto[0].notify, true);
   const manual = strategyAlerts(stopped, NOW, { modeChange: parseModeChange("strategy mode Normal -> Stopped: set by control command") });

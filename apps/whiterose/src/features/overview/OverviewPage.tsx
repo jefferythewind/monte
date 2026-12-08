@@ -152,7 +152,7 @@ function LadderButton({ strategy }: { strategy: Strategy }) {
       size="sm"
       variant="ghost"
       className={cx("ladder-button", open && "is-open")}
-      label={open ? `Show the markets of ${name}` : `Open the ${instruments.length} market${instruments.length === 1 ? "" : "s"} of ${name}`}
+      label={open ? `Show the instruments of ${name}` : `Open the ${instruments.length} instrument${instruments.length === 1 ? "" : "s"} of ${name}`}
       onClick={event => {
         event.stopPropagation();
         addPanels(instruments);
@@ -249,7 +249,7 @@ function InstrumentFilter({ shown }: { shown: StrategyView }) {
   ])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const needle = query.trim().toLowerCase();
   const options = all.filter(instrument => !needle || instrument.toLowerCase().includes(needle));
-  const summary = chosen == null ? "All" : chosen.size === 1 ? parseMarket([...chosen][0]).pair : `${chosen.size} markets`;
+  const summary = chosen == null ? "All" : chosen.size === 1 ? parseMarket([...chosen][0]).pair : `${chosen.size} instruments`;
   const toggle = (instrument: string, on: boolean) => {
     const next = new Set(chosen ?? all);
     if (on) next.add(instrument);
@@ -258,17 +258,17 @@ function InstrumentFilter({ shown }: { shown: StrategyView }) {
   };
   const trigger = (
     <span className="instrument-filter__trigger">
-      <FilterPill pressed={chosen != null} onClick={() => setOpen(!open)} title={chosen ? [...chosen].join(", ") : "Every market"}>
+      <FilterPill pressed={chosen != null} onClick={() => setOpen(!open)} title={chosen ? [...chosen].join(", ") : "Every instrument"}>
         Market: {summary}
         <Icon name="chevronDown" size={12} />
       </FilterPill>
-      {chosen ? <IconButton icon="close" size="sm" variant="ghost" label="Every market" onClick={() => setInstrumentFilter(null)} /> : null}
+      {chosen ? <IconButton icon="close" size="sm" variant="ghost" label="Every instrument" onClick={() => setInstrumentFilter(null)} /> : null}
     </span>
   );
   return (
-    <Popover open={open} onClose={() => { setOpen(false); setQuery(""); }} label="Filter by market" trigger={trigger} align="start">
+    <Popover open={open} onClose={() => { setOpen(false); setQuery(""); }} label="Filter by instrument" trigger={trigger} align="start">
       <div className="instrument-filter">
-        <SearchField value={query} onChange={setQuery} placeholder="Search markets" aria-label="Search markets" autoFocus />
+        <SearchField value={query} onChange={setQuery} placeholder="Search instruments" aria-label="Search instruments" autoFocus />
         <div className="instrument-filter__bulk">
           <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(new Set())}>Deselect all</Button>
           <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(null)}>Select all</Button>
@@ -386,8 +386,8 @@ function StrategiesCard() {
               ? <EmptyState icon="pulse" title="Cannot reach the backend">Nothing has arrived from {backendLabel} yet. The console keeps trying; strategies appear as soon as it answers.</EmptyState>
               : <EmptyState icon="pulse" title="No strategies reporting">Strategies appear here as soon as they publish their status.</EmptyState>
             : <EmptyState icon="check" title={`No ${filter ? SEVERITY_LABEL[filter].toLowerCase() : ""} strategies ${shown === "all" ? "" : VIEW_LABEL[shown].label.toLowerCase()}`.replace(/\s+/g, " ").trim()}>
-                {ui.instrumentFilter ? "Other markets are filtered out. " : null}
-                {hidden ? `${hidden} more under All${ui.instrumentFilter ? " markets" : ""}.` : null}
+                {ui.instrumentFilter ? "Other instruments are filtered out. " : null}
+                {hidden ? `${hidden} more under All${ui.instrumentFilter ? " instruments" : ""}.` : null}
               </EmptyState>
         }
       />
@@ -406,7 +406,7 @@ export function OverviewPage() {
           <>
             <span>{state.strategies.size} strategies</span>
             <span className="dot-sep" />
-            <span>{instruments.size} markets</span>
+            <span>{instruments.size} instruments</span>
             <span className="dot-sep" />
             <Tag outline>{backendLabel}</Tag>
           </>

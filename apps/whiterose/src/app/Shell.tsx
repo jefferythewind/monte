@@ -12,7 +12,7 @@ import { sortedStrategies } from "../features/strategies/model.tsx";
 import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
 import { MarketStack } from "../features/assets/MarketIdentity.tsx";
 import { navigate, routeHref, type Route } from "./router.ts";
-import { BrandMark } from "./BrandMark.tsx";
+import { BrandGlyph, BrandMark } from "./BrandMark.tsx";
 import { design } from "./design.ts";
 import { connectionActions } from "./connection.ts";
 import "./shell.css";
@@ -61,8 +61,8 @@ export function Sidebar({ route }: { route: Route }) {
   return (
     <aside className={cx("sidebar", collapsed && "sidebar--collapsed")} aria-label="Navigation">
       <div className="sidebar__brand">
-        <a href="#/overview" className="brand" aria-label="Whiterose overview">
-          <BrandMark size={20} />
+        <a href="#/overview" className="brand" aria-label="monte overview">
+          {collapsed ? <BrandGlyph size={20} /> : <BrandMark />}
         </a>
         <IconButton
           icon="sidebar"
@@ -79,7 +79,7 @@ export function Sidebar({ route }: { route: Route }) {
         <NavLink
           href={routeHref({ page: "markets" })}
           icon="markets"
-          label="Markets"
+          label="Instruments"
           active={route.page === "markets"}
           collapsed={collapsed}
           trailing={state.prefs.workspace.length ? <span className="subtle">{state.prefs.workspace.length}</span> : null}
@@ -119,7 +119,7 @@ export function Topbar({ onSearch }: { onSearch: () => void }) {
     <header className="topbar">
       <button type="button" className="search-pill" onClick={onSearch} aria-label="Search or jump to (⌘K)">
         <Icon name="search" size={16} />
-        <span>Search strategies, markets, actions…</span>
+        <span>Search strategies, instruments, actions…</span>
         <Kbd>/</Kbd>
       </button>
       <div className="topbar__spacer" />
@@ -262,8 +262,9 @@ export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSea
   useTopics("strategies", "alerts", "prefs");
   return (
     <header className="topbar topbar--nav">
-      <a href="#/overview" className="brand" aria-label="Whiterose overview">
-        <BrandMark size={20} />
+      <a href="#/overview" className="brand" aria-label="monte overview">
+        <span className="brand__word"><BrandMark /></span>
+        <span className="brand__glyph"><BrandGlyph size={20} /></span>
       </a>
       <nav className="topnav" aria-label="Pages">
         <a className={cx("topnav__link", route.page === "overview" && "topnav__link--active")} href={routeHref({ page: "overview" })} aria-current={route.page === "overview" ? "page" : undefined}>
@@ -271,7 +272,7 @@ export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSea
         </a>
         <StrategySwitcher route={route} />
         <a className={cx("topnav__link", route.page === "markets" && "topnav__link--active")} href={routeHref({ page: "markets" })} aria-current={route.page === "markets" ? "page" : undefined}>
-          <Icon name="markets" size={16} /><span className="topnav__label">Markets</span>
+          <Icon name="markets" size={16} /><span className="topnav__label">Instruments</span>
           {state.prefs.workspace.length ? <span className="subtle">{state.prefs.workspace.length}</span> : null}
         </a>
       </nav>
