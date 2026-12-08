@@ -86,7 +86,6 @@ def sample_recorded_data(data_root, output_dir, diagnostics=None):
     import csv
     from monte.signal_sampling import BookSampler, TradeSampler, SignalSampling, SignalSamplingSpec
     from monte.signals import BookField, TradeAttrImpulse
-    repo = REPO
     rows = []
     columns = ['timestamp', 'BP', 'BQ', 'AQ', 'AP', 'trade_signed_quantity', 'trade_price', 'book', 'trade']
     for raw, instrument in MARKETS:

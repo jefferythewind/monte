@@ -13,9 +13,6 @@ import tempfile
 from typing import Any, Sequence
 
 from monte.market_data.colo import (
-    DEFAULT_CATALOG_BASE,
-    DEFAULT_MARKET_DATA_BASE,
-    colo_root,
     sibling_catalog_root,
 )
 from monte.signal_sampling import ClockSampler, SignalSamplingSpec

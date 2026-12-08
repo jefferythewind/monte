@@ -47,6 +47,8 @@ jobs:
         run: |
           cargo nextest run --workspace --locked
           cargo test --workspace --doc --locked
+      - name: Rust clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Profiling feature check
         run: cargo check --workspace --all-targets --features profiling --locked
       - name: Live-bot deterministic simulation tests
@@ -67,6 +69,8 @@ jobs:
             -p monte-runtime --bin strategy_simulation \
             -p monte-market-data-recorder --bin perpl_recorder \
             -p monte-market-data-recorder --bin hellotrade_recorder
+      - name: Python lint
+        run: ~/.venv-ci/bin/ruff check src tests scripts
       - name: Python tests
         run: ~/.venv-ci/bin/python -m pytest -n auto --dist worksteal tests
         env:
@@ -82,5 +86,7 @@ jobs:
         run: |
           npm --prefix apps/live-viewer test
           npm --prefix data-dashboard test
-      - name: Docs link check
-        run: python3 scripts/docs/check_links.py
+      - name: Repository invariants & docs link check
+        run: |
+          python3 scripts/check_repo_invariants.py
+          python3 scripts/docs/check_links.py

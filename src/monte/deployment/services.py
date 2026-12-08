@@ -525,7 +525,7 @@ def catalog_upload_unit(config: DeploymentConfig) -> str:
             f"User={config.user}",
             f"Group={config.group}",
             f"EnvironmentFile={config.env_file}",
-            f"ExecStart=/opt/monte/bin/monte-catalog-upload.sh",
+            "ExecStart=/opt/monte/bin/monte-catalog-upload.sh",
             "TimeoutStartSec=6h",
             cpu_weight_line(BACKGROUND_CPU_WEIGHT),
             "",

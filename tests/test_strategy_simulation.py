@@ -745,7 +745,7 @@ class StrategySimulationTests(unittest.TestCase):
             )
             self.assertNotIn("strategy", simulation_json)
             self.assertEqual(strategy_json["actors"][0]["type"], "Quoter")
-            expected_result = self.load_result_fixture(
+            self.load_result_fixture(
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)
@@ -878,7 +878,7 @@ class StrategySimulationTests(unittest.TestCase):
                 simulation_json["simulator"]["modify_latency_to_md_ms"],
                 800,
             )
-            expected_result = self.load_result_fixture(
+            self.load_result_fixture(
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)
@@ -1294,7 +1294,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             result = self._aggressor_simulation(output).run(self.REPO_ROOT, cargo=cargo)
-            expected_result = self.load_result_fixture(
+            self.load_result_fixture(
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)
@@ -1363,7 +1363,7 @@ class StrategySimulationTests(unittest.TestCase):
             output = SimulationOutput(Path(tmp), SIMULATION_CSVS)
 
             result = self._perpl_simulation(output).run(self.REPO_ROOT, cargo=cargo)
-            expected_result = self.load_result_fixture(
+            self.load_result_fixture(
                 expected_dir, json.dumps(result.summary)
             )
             self.assert_summary_pnl_identity(result.summary)

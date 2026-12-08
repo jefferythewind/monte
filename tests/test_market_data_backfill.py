@@ -238,8 +238,9 @@ class MarketDataBackfillTests(unittest.TestCase):
                         _plan=plan,
                         _exchange=exchange,
                         _ns=namespace_dir,
+                        _calls=calls,
                     ) -> subprocess.CompletedProcess[str]:
-                        calls.append(tuple(argv))
+                        _calls.append(tuple(argv))
                         if any(Path(arg).name == "databento_backfill" for arg in argv):
                             path = (
                                 _plan.staging_market_data_root

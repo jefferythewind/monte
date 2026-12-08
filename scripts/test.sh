@@ -23,6 +23,9 @@ else
     cargo test --workspace --locked
 fi
 
+echo "==> Rust clippy"
+cargo clippy --workspace --all-targets --locked -- -D warnings
+
 echo "==> Profiling feature check"
 cargo check --workspace --all-targets --features profiling --locked
 
@@ -41,7 +44,7 @@ cargo build --locked \
     -p monte-market-data-recorder --bin perpl_recorder \
     -p monte-market-data-recorder --bin hellotrade_recorder
 
-echo "==> Python tests"
+echo "==> Python lint & tests"
 export PYTHONPATH=src
 export MONTE_SIGNAL_SAMPLING_BINARY="$REPO_ROOT/target/debug/signal_sampling"
 export MONTE_STRATEGY_SIMULATION_BINARY="$REPO_ROOT/target/debug/strategy_simulation"
@@ -49,6 +52,12 @@ export MONTE_PERPL_RECORDER_BINARY="$REPO_ROOT/target/debug/perpl_recorder"
 export MONTE_HELLOTRADE_RECORDER_BINARY="$REPO_ROOT/target/debug/hellotrade_recorder"
 
 PYTHON="${PYTHON:-python3}"
+if command -v ruff >/dev/null 2>&1; then
+    ruff check src tests scripts
+elif "$PYTHON" -m ruff --version >/dev/null 2>&1; then
+    "$PYTHON" -m ruff check src tests scripts
+fi
+
 if "$PYTHON" -c "import pytest, xdist" >/dev/null 2>&1; then
     "$PYTHON" -m pytest -n auto --dist worksteal tests
 else
@@ -59,5 +68,6 @@ echo "==> JavaScript tests"
 npm --prefix apps/live-viewer test
 npm --prefix data-dashboard test
 
-echo "==> Docs link check"
+echo "==> Repository invariants & docs link check"
+"$PYTHON" scripts/check_repo_invariants.py
 "$PYTHON" scripts/docs/check_links.py

@@ -279,7 +279,7 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 runner=fake_runner,
             )
 
-            self.assertEqual(getattr(result, "segment_rows"), 1)
+            self.assertEqual(result.segment_rows, 1)
             self.assertEqual(calls[0][0][:4], ["psql", "-v", "ON_ERROR_STOP=1", "-f"])
             self.assertEqual(calls[0][1]["PGHOST"], "example.com")
             self.assertEqual(calls[0][1]["PGDATABASE"], "db")

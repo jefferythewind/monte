@@ -8,7 +8,6 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
-import sys
 from typing import Any
 
 from monte.market_data.colo import colo_root, require_colo
