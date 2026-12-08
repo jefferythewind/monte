@@ -490,6 +490,7 @@ mod tests {
             tx_hash: "0xdead".to_owned(),
             timestamp: 1,
             receipt_poll_start_ts: 1,
+            block_number: None,
             block_ts: Some(1),
             success: false,
             logs: Vec::new(),

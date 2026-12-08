@@ -759,13 +759,14 @@ fn run_worker(
 
 impl KuruRpcTransactionClient {
     /// Submit one startup or shutdown intent through Relay and wait for its
-    /// receipt. An intent Relay's wrapper caught is an error, with its reason.
+    /// receipt, returning the block it landed in. An intent Relay's wrapper
+    /// caught is an error, with its reason.
     pub(super) fn relay_startup_call(
         &mut self,
         intent: &WalletIntent,
         client_order_id: [u8; 32],
         label: &str,
-    ) -> Result<(), KuruClientError> {
+    ) -> Result<Option<u64>, KuruClientError> {
         let relay = self
             .kuru2_relays
             .first_mut()
@@ -797,7 +798,7 @@ impl KuruRpcTransactionClient {
                         "{label} {tx_hash} does not show intent nonce {} run",
                         sent.header.nonce
                     ))),
-                    None => Ok(()),
+                    None => Ok(receipt.block_number),
                 };
             }
             if Instant::now() >= deadline {

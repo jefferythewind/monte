@@ -514,6 +514,7 @@ fn receipt(success: bool, logs: Vec<KuruTransactionLog>) -> KuruTransactionRecei
         tx_hash: "0xfeed".to_owned(),
         timestamp: 5,
         receipt_poll_start_ts: 4,
+        block_number: None,
         block_ts: None,
         success,
         logs,
@@ -1719,15 +1720,18 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
         ("/relay", 0, json!(null)),
         broadcast(&format!("0x{}", "b1".repeat(32))),
     ]);
-    let mut rpc = slot_reads(Some((0, 900)));
-    // The sweep's cancel is the intent after the lost one.
+    let mut rpc = vec![finalized_past_deadline()];
+    rpc.extend(slot_reads(Some((0, 900))));
+    // The sweep's cancel is the intent after the lost one, landing after the
+    // finalized anchor block.
     rpc.push((
         "eth_getTransactionReceipt",
-        receipt_with(vec![wallet_log(
-            1,
-            LOST_LAST_NONCE + 2,
-            &["shutdown-cancel"],
-        )]),
+        json!({"result": {
+            "transactionHash": "0xa1",
+            "status": "0x1",
+            "blockNumber": "0x205",
+            "logs": [wallet_log(1, LOST_LAST_NONCE + 2, &["shutdown-cancel"])],
+        }}),
     ));
     rpc.push((
         "eth_getBlockByNumber",
@@ -1775,7 +1779,17 @@ fn the_shutdown_sweep_cancels_an_order_whose_relay_reply_was_lost() {
     assert_eq!(client.sweep_after_shutdown().unwrap(), Some(1));
     // Swept once; a second shutdown path finds nothing to do.
     assert_eq!(client.sweep_after_shutdown().unwrap(), None);
-    rpc_server.join().unwrap();
+    let rpc_params = rpc_server.join().unwrap();
+    let max_slots = usize::from(slots::MAX_SLOTS);
+    assert_eq!(rpc_params[0], json!(["finalized", false]));
+    // Initial slot reads are pinned to the finalized block past the deadline.
+    for call in &rpc_params[1..=max_slots] {
+        assert_eq!(call[1], LOST_ANCHOR);
+    }
+    // Post-cancel read-back is pinned to the cancel's receipt block.
+    for call in &rpc_params[max_slots + 3..] {
+        assert_eq!(call[1], "0x205");
+    }
     let received = relay_server.join().unwrap();
     // The sweep cancels slot 0, which the lost placement took...
     assert_eq!(

@@ -229,17 +229,20 @@ pub fn cancel_kuru2_resting_at_startup(
             "KURU2",
         )?);
     }
-    cancel_kuru2_resting_slots(client, context, "startup")?;
+    cancel_kuru2_resting_slots(client, context, "startup", None)?;
     Ok(())
 }
 
 /// Cancel every order the account rests in the market and confirm none is
 /// left; `moment` (`startup`, `shutdown`) names the pass in logs and errors.
-/// Returns how many cancels were sent.
+/// When `anchor` is given, the first read is pinned to that block rather than
+/// `"latest"`, and each cancel advances the read block to the cancel's receipt
+/// block. Returns how many cancels were sent.
 pub(super) fn cancel_kuru2_resting_slots(
     client: &mut KuruRpcTransactionClient,
     context: &Kuru2Context,
     moment: &'static str,
+    anchor: Option<u64>,
 ) -> Result<usize, KuruClientError> {
     cancel_resting(
         &mut RestingSlots {
@@ -248,6 +251,7 @@ pub(super) fn cancel_kuru2_resting_slots(
             account_id: context.account_id,
             gas: context.gas,
             moment,
+            read_block: anchor,
         },
         "KURU2",
         moment,
@@ -274,15 +278,20 @@ struct RestingSlots<'a> {
     gas: Kuru2Gas,
     /// `startup` or `shutdown`: names the cancel call.
     moment: &'static str,
+    /// Block to pin slot reads to; `None` reads `"latest"`.
+    read_block: Option<u64>,
 }
 
 impl RestingAtStartup for RestingSlots<'_> {
     type Order = OccupiedSlot;
 
     fn resting_orders(&mut self) -> Result<Vec<OccupiedSlot>, ExecutionError> {
+        let block = self
+            .read_block
+            .map_or_else(|| "latest".to_owned(), |number| format!("0x{number:x}"));
         let mut occupied = Vec::new();
         for slot in 0..slots::MAX_SLOTS {
-            let data = self.client.rpc.eth_call(
+            let data = self.client.rpc.eth_call_at(
                 self.market_address,
                 &encode_call(
                     views::GET_ORDER_ID,
@@ -291,6 +300,7 @@ impl RestingAtStartup for RestingSlots<'_> {
                         uint_word(u128::from(slot)),
                     ],
                 ),
+                &block,
             )?;
             let order_id = data
                 .get(..32)
@@ -312,21 +322,29 @@ impl RestingAtStartup for RestingSlots<'_> {
         let id = InternalOrderId::new(format!("{}-cancel", self.moment));
         let client_order_id = client_order_id_word(&[&id]);
         let label = format!("{} cancel", self.moment);
-        if !self.client.kuru2_relays.is_empty() {
-            return self
-                .client
+        let cancel_block = if !self.client.kuru2_relays.is_empty() {
+            self.client
                 .relay_startup_call(&WalletIntent::Replace { ops }, client_order_id, &label)
-                .map_err(|error| ExecutionError::new(error.to_string()));
-        }
-        let data = encode_replace(self.account_id, &ops, &client_order_id);
-        self.client
-            .send_startup_call(
-                self.market_address,
-                data,
-                self.gas.packed(ops.len()),
-                &label,
-            )
-            .map_err(|error| ExecutionError::new(error.to_string()))
+                .map_err(|error| ExecutionError::new(error.to_string()))?
+        } else {
+            let data = encode_replace(self.account_id, &ops, &client_order_id);
+            self.client
+                .send_startup_call(
+                    self.market_address,
+                    data,
+                    self.gas.packed(ops.len()),
+                    &label,
+                )
+                .map_err(|error| ExecutionError::new(error.to_string()))?
+        };
+        // Advance the pinned block to the cancel's receipt block so the
+        // read-back sees the cancel and cannot fall back to an older node.
+        self.read_block = match (self.read_block, cancel_block) {
+            (Some(prev), Some(block)) => Some(prev.max(block)),
+            (None, Some(block)) => Some(block),
+            (_, None) => None,
+        };
+        Ok(())
     }
 }
 
@@ -382,6 +400,7 @@ mod tests {
                 account_id: 7,
                 gas,
                 moment: "startup",
+                read_block: None,
             },
             "KURU2",
         )

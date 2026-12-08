@@ -48,7 +48,7 @@ const LOG_WINDOWS: u64 = 3;
 
 /// How long to wait, once the host clock is past the deadline, for the node's
 /// finalized block to be too. A node further behind than this is fatal.
-const CHAIN_CATCH_UP: Duration = Duration::from_secs(10);
+pub(super) const CHAIN_CATCH_UP: Duration = Duration::from_secs(10);
 /// How often to read the finalized block while waiting for it.
 const CATCH_UP_POLL: Duration = Duration::from_millis(500);
 /// How far past an intent's deadline the finalized block may be when
@@ -186,7 +186,7 @@ struct BlockHead {
 /// The number and timestamp of the node's finalized block once its timestamp is past
 /// `deadline`, reading it again until `catch_up` has passed. Strictly past:
 /// a block stamped at the deadline could still have run the intent.
-fn finalized_block_past(
+pub(super) fn finalized_block_past(
     rpc: &JsonRpc,
     deadline: u64,
     catch_up: Duration,
