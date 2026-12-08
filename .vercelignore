@@ -14,3 +14,7 @@
 !demo/
 !demo/index.html
 !demo/trace.json
+!demo/live-viewer
+!demo/live-viewer/
+!demo/live-viewer/index.html
+!demo/live-viewer/data.json

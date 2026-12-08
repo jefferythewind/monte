@@ -1,6 +1,6 @@
 # monte Docs & Interactive Demo Site
 
-VitePress site built directly from `docs/` and bundling the static Signal Viewer replay from `demo/` at `/demo/`.
+VitePress site built directly from `docs/` and bundling the static Signal Viewer replay (`demo/` at `/demo/`) and LiveViewer replay (`demo/live-viewer/` at `/demo/live-viewer/`).
 
 ## Local Preview
 

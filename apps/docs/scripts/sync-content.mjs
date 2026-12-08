@@ -28,4 +28,18 @@ for (const filename of ["index.html", "trace.json"]) {
   fs.copyFileSync(src, dest);
 }
 
+const liveViewerDemoSrc = path.join(demoSrc, "live-viewer");
+const publicLiveViewerDemoDir = path.join(publicDemoDir, "live-viewer");
+fs.mkdirSync(publicLiveViewerDemoDir, { recursive: true });
+for (const filename of ["index.html", "data.json"]) {
+  const src = path.join(liveViewerDemoSrc, filename);
+  const dest = path.join(publicLiveViewerDemoDir, filename);
+  if (!fs.existsSync(src)) {
+    throw new Error(
+      `Missing LiveViewer demo asset: ${src}. Run \`node scripts/build_live_viewer_demo.mjs\` first.`
+    );
+  }
+  fs.copyFileSync(src, dest);
+}
+
 console.log(`Synced docs/ -> ${contentDir} and demo/ -> ${publicDemoDir}`);

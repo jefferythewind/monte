@@ -124,7 +124,13 @@ const config = withMermaid({
       { text: "Quickstart", link: "/quickstart" },
       { text: "Architecture", link: "/architecture/overview" },
       { text: "Venues", link: "/venues/market-data/" },
-      { text: "Interactive Demo ↗", link: "/demo/", target: "_self" },
+      {
+        text: "Interactive Demos",
+        items: [
+          { text: "Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
+          { text: "LiveViewer Demo ↗", link: "/demo/live-viewer/", target: "_self" },
+        ],
+      },
     ],
     sidebar: [
       {
@@ -139,6 +145,7 @@ const config = withMermaid({
           { text: "Glossary", link: "/glossary" },
           { text: "Troubleshooting & FAQ", link: "/troubleshooting" },
           { text: "Interactive Signal Viewer Demo ↗", link: "/demo/", target: "_self" },
+          { text: "Interactive LiveViewer Demo ↗", link: "/demo/live-viewer/", target: "_self" },
         ],
       },
       {

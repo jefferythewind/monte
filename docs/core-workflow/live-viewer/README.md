@@ -17,6 +17,7 @@
 Changing the viewer or its UI: [LiveViewer Development](development.md). The
 live stream itself (transport, subjects, envelope):
 [Live Deployment Design](../../architecture/live-deployment-design.md#envelope).
+Try it in your browser without a backend: [Interactive LiveViewer Demo](/demo/live-viewer/).
 
 ## Contents
 
