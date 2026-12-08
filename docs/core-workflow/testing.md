@@ -112,19 +112,23 @@ has the equivalent for a new feed.
 ### Regenerating
 
 Every signal sampling test compares its output through
-`assert_matches_fixture` in `tests/signal_sampling_fixture.py`. Each run
-writes the output over the fixture, then fails if that changed it, naming the
-fixture and its first differing line. There is no variable to set:
+`assert_matches_fixture` in `tests/signal_sampling_fixture.py`. Normal runs
+never modify checked-in fixtures: a mismatch fails naming the fixture and its
+first differing line, leaving the working tree clean so a second run cannot
+falsely pass against a rewritten file.
 
-1. Run the tests. Each changed fixture fails its test and is left rewritten.
+1. Run the tests. If a fixture fails because of an intended change, re-run with
+   `REGENERATE_SIGNAL_FIXTURES=1` to rewrite it.
 2. Review `git diff tests/fixtures`. Every changed row, column, and value
    must be explained by the change in hand.
-3. Commit the fixtures with the change, and rerun; the tests pass.
+3. Commit the fixtures with the change, and rerun without
+   `REGENERATE_SIGNAL_FIXTURES`; the tests pass.
 
 In CI the checkout holds the committed fixtures, so an output change that was
 not committed fails the build. A new signal sampling test should compare its
-output with `assert_matches_fixture`, which also writes a fixture that does not
-exist yet.
+output with `assert_matches_fixture` (pass `min_rows=200` to enforce the
+minimum-row requirement), and write its initial fixture with
+`REGENERATE_SIGNAL_FIXTURES=1`.
 
 ## Simulation Tests
 

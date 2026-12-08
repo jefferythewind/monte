@@ -86,8 +86,23 @@ class StrategySimulationTests(unittest.TestCase):
             return
         path.write_text(json.dumps(produced, indent=2, sort_keys=True) + "\n")
 
+    PNL_REGRESSION_FLOOR = -1000.0
+
+    def assert_pnl_above_regression_floor(self, produced: dict, label: str) -> None:
+        pnl = produced.get("pnl")
+        if isinstance(pnl, (int, float)):
+            self.assertGreater(
+                pnl,
+                self.PNL_REGRESSION_FLOOR,
+                f"{label} PnL regressed to {pnl} (<= {self.PNL_REGRESSION_FLOOR}); "
+                "inspect actions/responses/fills/states and call this out explicitly",
+            )
+
     def assert_matches_json(self, produced_stdout: str, expected_path: Path) -> None:
         produced = json.loads(produced_stdout)
+        self.assert_pnl_above_regression_floor(
+            produced, f"{expected_path.parent.name}/{expected_path.name}"
+        )
         if self.regenerating():
             self.write_json_fixture(expected_path, produced)
             return
@@ -98,6 +113,7 @@ class StrategySimulationTests(unittest.TestCase):
     ) -> dict:
         produced = json.loads(produced_stdout)
         path = expected_dir / name
+        self.assert_pnl_above_regression_floor(produced, f"{expected_dir.name}/{name}")
         if self.regenerating():
             self.write_json_fixture(path, produced)
             return produced

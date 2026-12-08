@@ -51,8 +51,9 @@ python -m unittest discover -s tests
 Why both? The Python signal sampling and strategy simulation tests compile and run the Rust `recorder` and `signal_sampling` binaries, so a Rust-only change can break Python fixture tests.
 
 - Keep `MONTE_CARGO_PROFILE` unset (`dev`) when running tests so overflow checks and `debug_assert!`s stay active.
+- Or run `./scripts/test.sh` to execute the full CI-equivalent suite (Rust tests, profiling feature check, deterministic live-bot simulation tests, prebuilt Python tests, JS tests, and docs link check).
 - Changes that touch only Markdown (`*.md`) or non-doctest comments can skip running the suites locally (CI still runs them).
-- CI runs `cargo test --workspace --locked`, the full Python suite, and `cargo deny check advisories` on every pull request (see [.github/workflows/tests.yml](.github/workflows/tests.yml) and [.github/workflows/advisories.yml](.github/workflows/advisories.yml)).
+- CI runs `cargo nextest run --workspace --locked`, doctests, `--features profiling` checks, deterministic live-bot `simulation_test`, the full Python and JS suites, docs link checks, and `cargo deny check advisories bans sources` on every pull request (see [.github/workflows/tests.yml](.github/workflows/tests.yml) and [.github/workflows/advisories.yml](.github/workflows/advisories.yml)).
 
 ---
 
@@ -60,7 +61,7 @@ Why both? The Python signal sampling and strategy simulation tests compile and r
 
 Signal sampling tests (`tests/test_*signal_sampling*.py`) and strategy simulation tests (`tests/test_strategy_simulation.py`) pin exact replay behavior against golden fixtures in `tests/fixtures/`.
 
-- When a signal sampling test detects a diff, it rewrites the fixture file and fails.
+- Normal test runs never rewrite checked-in fixtures. When a signal sampling or strategy simulation test detects a diff, re-run with `REGENERATE_SIGNAL_FIXTURES=1` or `REGENERATE_SIMULATION_FIXTURES=1` only if the change is intentional.
 - Inspect every changed row, column, timestamp, and value with `git diff tests/fixtures` from the perspective of an independent reviewer.
 - Unexplained fixture churn, missing rows, or unexpected extra rows block merging until understood.
 - If you are modifying an existing signal or venue parser that lacks sufficient coverage, add signal sampling tests in a **separate preceding commit** before changing the behavior.
