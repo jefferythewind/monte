@@ -186,23 +186,64 @@ impl OutgoingBatch {
                 out
             }
             txs => {
-                let types: Vec<u8> = txs.iter().map(|tx| tx.tx_type).collect();
-                let infos: Vec<&str> = txs.iter().map(|tx| tx.tx_info.as_str()).collect();
-                let tx_types = serde_json::to_string(&types).expect("numbers");
-                let tx_infos = serde_json::to_string(&infos).expect("strings");
-                let tx_types_json = serde_json::to_string(&tx_types).expect("string");
-                let tx_infos_json = serde_json::to_string(&tx_infos).expect("string");
-                let mut out = String::with_capacity(
-                    80 + self.id.len() + tx_types_json.len() + tx_infos_json.len(),
-                );
+                let infos_len: usize = txs.iter().map(|tx| tx.tx_info.len()).sum();
+                // Double-escaping `tx_info` expands each `"` to `\\\"` (+2 bytes)
+                // plus ~8 bytes per tx for framing and types.
+                let mut out = String::with_capacity(96 + self.id.len() + infos_len * 2 + txs.len() * 12);
                 let _ = write!(
                     out,
-                    r#"{{"type":"jsonapi/sendtxbatch","data":{{"id":"{}","tx_types":{tx_types_json},"tx_infos":{tx_infos_json}}}}}"#,
+                    r#"{{"type":"jsonapi/sendtxbatch","data":{{"id":"{}","tx_types":"["#,
                     self.id
                 );
+                for (i, tx) in txs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    let _ = write!(out, "{}", tx.tx_type);
+                }
+                out.push_str(r#"]","tx_infos":"["#);
+                for (i, tx) in txs.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(r#"\""#);
+                    write_double_escaped_json_str(&mut out, &tx.tx_info);
+                    out.push_str(r#"\""#);
+                }
+                out.push_str(r#"]"}}"#);
                 out
             }
         }
+    }
+}
+
+/// Write `s` as a JSON string nested inside an outer JSON string (equivalent
+/// to `serde_json::to_string(&serde_json::to_string(&[s]))`'s inner element).
+fn write_double_escaped_json_str(out: &mut String, s: &str) {
+    let bytes = s.as_bytes();
+    let mut start = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let replacement = match b {
+            b'"' => r#"\\\""#,
+            b'\\' => r#"\\\\"#,
+            0x00..=0x1f => {
+                if start < i {
+                    out.push_str(&s[start..i]);
+                }
+                let _ = write!(out, r#"\\u{:04x}"#, b);
+                start = i + 1;
+                continue;
+            }
+            _ => continue,
+        };
+        if start < i {
+            out.push_str(&s[start..i]);
+        }
+        out.push_str(replacement);
+        start = i + 1;
+    }
+    if start < s.len() {
+        out.push_str(&s[start..]);
     }
 }
 

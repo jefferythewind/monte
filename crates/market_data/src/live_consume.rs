@@ -91,6 +91,7 @@ impl NatsClient {
         stream
             .set_nodelay(true)
             .context("failed to set TCP_NODELAY")?;
+        disable_loopback_busy_poll(&stream);
         let writer = stream
             .try_clone()
             .context("failed to clone NATS TCP stream")?;
@@ -1013,6 +1014,39 @@ fn unix_time_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// On Linux hosts with global `net.core.busy_poll` / `net.core.busy_read`,
+/// every new TCP socket inherits that busy-poll budget. Loopback sockets have
+/// no NIC RX NAPI queue, so `poll()` just spins in kernel `do_poll` doing
+/// nothing and starves co-pinned worker threads (such as order-entry workers).
+/// Explicitly clearing `SO_BUSY_POLL` to `0` on loopback sockets avoids that
+/// wasted spin while leaving non-loopback sockets untouched.
+#[cfg(target_os = "linux")]
+pub(crate) fn disable_loopback_busy_poll(stream: &TcpStream) {
+    use std::os::fd::AsRawFd;
+
+    if !stream
+        .peer_addr()
+        .is_ok_and(|addr| addr.ip().is_loopback())
+    {
+        return;
+    }
+    let zero: libc::c_int = 0;
+    // SAFETY: `setsockopt` with a valid `c_int` value on the socket owned by
+    // `stream`. Failures are non-fatal and leave kernel defaults in place.
+    unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_BUSY_POLL,
+            (&zero as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn disable_loopback_busy_poll(_stream: &TcpStream) {}
+
 #[cfg(test)]
 mod answer_server_tests {
     use super::*;
@@ -1092,6 +1126,30 @@ mod answer_server_tests {
         settle();
         let error = answer_server(&mut reader, &mut writer).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::UnexpectedEof);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn disable_loopback_busy_poll_clears_socket_option() {
+        use std::os::fd::AsRawFd;
+
+        let (_reader, writer, _server) = connected();
+        disable_loopback_busy_poll(&writer);
+        let mut val: libc::c_int = -1;
+        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: `getsockopt` writes a single `c_int` into `val`.
+        let rc = unsafe {
+            libc::getsockopt(
+                writer.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_BUSY_POLL,
+                (&mut val as *mut libc::c_int).cast(),
+                &mut len,
+            )
+        };
+        if rc == 0 {
+            assert_eq!(val, 0);
+        }
     }
 }
 

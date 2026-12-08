@@ -435,6 +435,7 @@ fn connect_nats(
         last_error.unwrap_or_else(|| std::io::Error::other(format!("{host} resolves to nothing")))
     })?;
     stream.set_nodelay(true)?;
+    crate::live_consume::disable_loopback_busy_poll(&stream);
     stream.set_read_timeout(Some(CONNECT_TIMEOUT))?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);

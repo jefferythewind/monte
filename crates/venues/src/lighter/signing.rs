@@ -212,6 +212,46 @@ fn mul_generator(scalar_le: &[u8; ELEMENT_BYTES]) -> Point {
     acc
 }
 
+/// Little-endian 64-bit limbs of the ECgFp5 group order `n` (`ScalarField::N`).
+const ORDER_LIMBS: [u64; 5] = [
+    0xE80F_D996_948B_FFE1,
+    0xE888_5C39_D724_A09C,
+    0x7FFF_FFE6_CFB8_0639,
+    0x7FFF_FFF1_0000_0016,
+    0x7FFF_FFFD_8000_0007,
+];
+
+/// Reduce a 5-limb canonical `Fp5Element` modulo the group order `n` into a
+/// `ScalarField` without heap allocations or `BigUint` division.
+///
+/// Matches `ScalarField::from_fp5_element` bit-for-bit: each canonical
+/// Goldilocks limb is `< 2^64`, so the 320-bit value is `< 2^320 < 3 * n`,
+/// meaning at most two 5-limb subtractions of `ORDER_LIMBS` reduce it into
+/// `[0, n)`.
+fn fp5_to_scalar(e_fp5: &Fp5Element) -> ScalarField {
+    let mut limbs = [
+        e_fp5.0[0].to_canonical_u64(),
+        e_fp5.0[1].to_canonical_u64(),
+        e_fp5.0[2].to_canonical_u64(),
+        e_fp5.0[3].to_canonical_u64(),
+        e_fp5.0[4].to_canonical_u64(),
+    ];
+    for _ in 0..2 {
+        let mut diff = [0u64; 5];
+        let mut borrow = 0u64;
+        for i in 0..5 {
+            let (d1, b1) = limbs[i].overflowing_sub(ORDER_LIMBS[i]);
+            let (d2, b2) = d1.overflowing_sub(borrow);
+            diff[i] = d2;
+            borrow = u64::from(b1) + u64::from(b2);
+        }
+        if borrow == 0 {
+            limbs = diff;
+        }
+    }
+    ScalarField(limbs)
+}
+
 /// Complete a Schnorr signature given a pre-encoded commitment `r_encoded =
 /// encode(nonce · G)` and the corresponding canonical `nonce`.
 fn sign_with_commitment(
@@ -231,7 +271,7 @@ fn sign_with_commitment(
     pre_image[..5].copy_from_slice(&r_encoded.0);
     pre_image[5..].copy_from_slice(&message_fp5.0);
     let e_fp5 = hash_to_quintic_extension(&pre_image);
-    let e_scalar = ScalarField::from_fp5_element(&e_fp5);
+    let e_scalar = fp5_to_scalar(&e_fp5);
 
     let mut e_times_private = e_scalar.mul(&private_scalar);
     let s = nonce_scalar.sub(e_times_private);
@@ -711,5 +751,49 @@ pub(crate) mod tests {
         }
         assert!(signer.needs_precompute());
         assert_eq!(signer.nonces.len(), PRECOMPUTE_POOL_SIZE + 4);
+    }
+
+    #[test]
+    fn fp5_to_scalar_matches_reference() {
+        const GOLDILOCKS_MAX: u64 = 0xFFFF_FFFF_0000_0000;
+        let boundary_cases = [
+            [0u64; 5],
+            [1, 0, 0, 0, 0],
+            ORDER_LIMBS,
+            [
+                ORDER_LIMBS[0] - 1,
+                ORDER_LIMBS[1],
+                ORDER_LIMBS[2],
+                ORDER_LIMBS[3],
+                ORDER_LIMBS[4],
+            ],
+            [GOLDILOCKS_MAX; 5],
+            [0, 0, 0, 0, 0xFFFF_FFFB_0000_000E],
+            [0, 0, 0, 0, 0xFFFF_FFFB_0000_000F],
+        ];
+        for (i, limbs) in boundary_cases.into_iter().enumerate() {
+            let fp5 = Fp5Element(limbs.map(Goldilocks::from_noncanonical_u64));
+            assert_eq!(
+                fp5_to_scalar(&fp5).to_bytes_le(),
+                ScalarField::from_fp5_element(&fp5).to_bytes_le(),
+                "boundary case {i}"
+            );
+        }
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for i in 0..1000 {
+            let limbs = [next(), next(), next(), next(), next()];
+            let fp5 = Fp5Element(limbs.map(Goldilocks::from_noncanonical_u64));
+            assert_eq!(
+                fp5_to_scalar(&fp5).to_bytes_le(),
+                ScalarField::from_fp5_element(&fp5).to_bytes_le(),
+                "random case {i}"
+            );
+        }
     }
 }

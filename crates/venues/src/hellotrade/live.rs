@@ -254,15 +254,20 @@ impl Session {
                 orders.cancel_waits(internal_order_id)
             });
             tokio::select! {
+                biased;
+                command = self.commands.recv() => match command {
+                    Some(command) => {
+                        if let Err(end) = self.on_command(command).await {
+                            return end;
+                        }
+                    }
+                    None => return SessionEnd::Shutdown,
+                },
                 frame = self.socket.next() => {
                     if let Err(end) = self.on_frame(frame).await {
                         return end;
                     }
                 }
-                command = self.commands.recv() => match command {
-                    Some(command) => self.on_command(command),
-                    None => return SessionEnd::Shutdown,
-                },
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
                         return disconnected(format!(
@@ -278,9 +283,30 @@ impl Session {
         }
     }
 
-    fn on_command(&mut self, command: WorkerCommand) {
+    async fn on_command(&mut self, command: WorkerCommand) -> Result<(), SessionEnd> {
         self.untimed.take(&command);
-        self.apply(command);
+        match command {
+            WorkerCommand::Replace(request) => {
+                // Flush the signed cancel onto the socket before spending
+                // ~25 us signing the replacement submit, so cancels hit the
+                // exchange immediately.
+                self.apply(WorkerCommand::Cancel(request.cancel));
+                if let Err(end) = self.flush().await {
+                    let now = now_timestamp_ns();
+                    let submit = WorkerCommand::Submit(request.submit);
+                    self.output.emit_all(submit.rejected(
+                        now,
+                        monte_execution::RejectReason::NotSent(
+                            "HelloTrade connection lost".to_owned(),
+                        ),
+                    ));
+                    return Err(end);
+                }
+                self.apply(WorkerCommand::Submit(request.submit));
+            }
+            other => self.apply(other),
+        }
+        Ok(())
     }
 
     fn apply(&mut self, command: WorkerCommand) {
