@@ -1217,6 +1217,11 @@ impl MockSocket {
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
+    fn release_next_send(&self) {
+        let reply = self.held_replies.lock().unwrap().remove(0);
+        self.send(reply);
+    }
+
     fn release_sends(&self) {
         self.hold_sends
             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1336,11 +1341,15 @@ async fn serve(
                     if let Some(obj) = reply.as_object_mut() {
                         obj.insert("id".to_owned(), Value::String(id));
                     }
-                    let _ = received.send(request);
                     if hold_sends.load(std::sync::atomic::Ordering::SeqCst) {
                         held_replies.lock().unwrap().push(reply);
+                        let _ = received.send(request);
                     } else {
-                        socket.send(Message::Text(reply.to_string().into())).await.unwrap();
+                        let _ = received.send(request);
+                        socket
+                            .send(Message::Text(reply.to_string().into()))
+                            .await
+                            .unwrap();
                     }
                     continue;
                 }
@@ -1770,7 +1779,7 @@ fn the_live_venue_starts_and_trades() {
 /// Submits sent while an earlier WebSocket send is unanswered pipeline
 /// immediately without waiting for the first reply, with strictly increasing
 /// nonces; once `MAX_IN_FLIGHT_TXS` are in flight, further submits wait until
-/// replies arrive and go out together in one `jsonapi/sendtxbatch`.
+/// replies arrive.
 #[test]
 fn a_burst_of_submits_goes_out_in_one_batch() {
     let socket = MockSocket::start();
@@ -1796,14 +1805,89 @@ fn a_burst_of_submits_goes_out_in_one_batch() {
         seen_nonces,
         (40..40 + super::orders::MAX_IN_FLIGHT_TXS as i64).collect::<Vec<_>>()
     );
-    // Window is full: three more submits queue until replies arrive, then go
-    // out together as one `jsonapi/sendtxbatch`.
+    // Window is full: three more submits queue until replies arrive.
     for n in 1..=3 {
         venue
             .submit(submit(&format!("queued-{n}"), Side::Buy, 0.0097, 2500.0))
             .unwrap();
     }
-    thread::sleep(Duration::from_millis(100));
+    // Barrier: a locally-refused cancel confirms the worker has processed the
+    // three queued submits above before we release the held replies.
+    venue.cancel(cancel("barrier")).unwrap();
+    wait_for(&mut venue, |events| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                OrderEvent::CancelRejected { internal_order_id, .. }
+                    if internal_order_id.as_str() == "barrier"
+            )
+        })
+    });
+    socket.release_sends();
+    // Releasing held replies frees slots as each in-flight frame's reply
+    // arrives, so the three queued txs may span 1..=3 frames depending on how
+    // the first window was partitioned.
+    let mut nonces = Vec::new();
+    while nonces.len() < 3 {
+        let sent = socket.expect_send();
+        for (_, info) in sent.txs() {
+            nonces.push(info["Nonce"].as_i64().unwrap());
+        }
+    }
+    assert_eq!(nonces, vec![56, 57, 58]);
+}
+
+/// Multiple submits queued when the worker flushes against an empty in-flight
+/// window go out together in a single `jsonapi/sendtxbatch` frame with
+/// consecutive nonces.
+#[test]
+fn queued_submits_go_out_in_one_sendtxbatch() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let mut venue = spawn(live_config(&socket, &api), Duration::from_secs(1)).unwrap();
+    socket.expect_subscription("account_tx");
+    socket.hold_sends();
+    socket.send_replies(vec![
+        json!({"code": 21104, "message": "invalid nonce"}),
+        json!("accept"),
+    ]);
+
+    // Pipeline two submits, then refuse the first so the worker pauses for a
+    // nonce refresh until the second's reply empties the in-flight window.
+    venue.submit(submit("o1", Side::Buy, 0.0098, 2500.0)).unwrap();
+    let _ = socket.expect_send();
+    venue.submit(submit("o2", Side::Buy, 0.0098, 2500.0)).unwrap();
+    let _ = socket.expect_send();
+
+    socket.release_next_send();
+    wait_for(&mut venue, |events| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                OrderEvent::Rejected { internal_order_id, .. }
+                    if internal_order_id.as_str() == "o1"
+            )
+        })
+    });
+
+    for n in 1..=3 {
+        venue
+            .submit(submit(&format!("batch-{n}"), Side::Buy, 0.0097, 2500.0))
+            .unwrap();
+    }
+    // Barrier: confirm all three submits are queued before releasing `o2`.
+    venue.cancel(cancel("barrier")).unwrap();
+    wait_for(&mut venue, |events| {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                OrderEvent::CancelRejected { internal_order_id, .. }
+                    if internal_order_id.as_str() == "barrier"
+            )
+        })
+    });
+
+    api.reply("nextNonce", json!({"code": 200, "nonce": 50}));
     socket.release_sends();
     let batch = socket.expect_send();
     assert_eq!(batch.kind, "jsonapi/sendtxbatch");
@@ -1812,7 +1896,7 @@ fn a_burst_of_submits_goes_out_in_one_batch() {
         .iter()
         .map(|(_, info)| info["Nonce"].as_i64().unwrap())
         .collect();
-    assert_eq!(nonces, vec![56, 57, 58]);
+    assert_eq!(nonces, vec![50, 51, 52]);
 }
 
 #[test]
