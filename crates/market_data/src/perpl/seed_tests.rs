@@ -312,16 +312,10 @@ fn the_chain_walk_is_on_unless_a_run_turns_it_off() {
         (Some("maybe"), None),
     ];
     for (value, expected) in cases {
-        // SAFETY: the suite is single-threaded over this variable.
-        unsafe {
-            match value {
-                Some(value) => env::set_var(WALK_ENV, value),
-                None => env::remove_var(WALK_ENV),
-            }
-        }
-        assert_eq!(walk_enabled().ok(), expected, "{value:?}");
+        crate::test_env::with_env(&[(WALK_ENV, value)], || {
+            assert_eq!(walk_enabled().ok(), expected, "{value:?}");
+        });
     }
-    unsafe { env::remove_var(WALK_ENV) };
 }
 
 /// Everything names its block by number, which only holds up while the block

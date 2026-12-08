@@ -101,6 +101,10 @@ Without `END_BLOCK`, the recorder also walks:
   snapshot names. Only the archive knows which blocks are already recorded;
   walking at the head would skip everything between there and where
   recording stopped.
+- **On a fresh start with an empty archive:** at the block before
+  `START_BLOCK`, or before the finalized head when `START_BLOCK` is omitted,
+  so the first live snapshot is complete. If that walk fails, the recorder
+  refuses to start empty unless `ALLOW_EMPTY_BOOK_START=true`.
 - **The book comes from the chain**, so a restart heals a wrong book instead
   of carrying it forward. Re-seeding from the snapshot's own orders is how the
   makers a failed settlement removed survived every restart from May 2026
