@@ -58,18 +58,17 @@ fn hellotrade_fees(
             ))
         })
     };
-    Ok(FeeBps {
-        maker: side(
-            venue.maker_fee_bps,
-            default.map(|fees| fees.maker),
-            "maker_fee_bps",
-        )?,
-        taker: side(
-            venue.taker_fee_bps,
-            default.map(|fees| fees.taker),
-            "taker_fee_bps",
-        )?,
-    })
+    let maker = side(
+        venue.maker_fee_bps,
+        default.map(FeeBps::maker_bps),
+        "maker_fee_bps",
+    )?;
+    let taker = side(
+        venue.taker_fee_bps,
+        default.map(FeeBps::taker_bps),
+        "taker_fee_bps",
+    )?;
+    FeeBps::new(maker, taker).map_err(venue_error)
 }
 
 pub fn build_hellotrade_live_venue(

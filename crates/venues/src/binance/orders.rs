@@ -803,8 +803,12 @@ impl BinanceOrders {
             Some(other) => {
                 let fallback = crate::fees::default_fee_bps(self.instrument.as_str())
                     .map(|fees| {
-                        let bps = if is_maker { fees.maker } else { fees.taker };
-                        price * qty * bps / 10_000.0
+                        let liquidity = if is_maker {
+                            FillLiquidity::Passive
+                        } else {
+                            FillLiquidity::Aggressive
+                        };
+                        fees.fee_quote(liquidity, price * qty)
                     })
                     .unwrap_or(0.0);
                 if !self.warned_foreign_fee_asset {

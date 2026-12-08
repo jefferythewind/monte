@@ -164,8 +164,8 @@ impl OrderBookExchangeSimulatorConfig {
             });
         }
         for (field, bps) in [
-            ("maker fee", self.fees.maker),
-            ("taker fee", self.fees.taker),
+            ("maker fee", self.fees.maker_bps()),
+            ("taker fee", self.fees.taker_bps()),
         ] {
             if !valid_fee_bps(bps) {
                 return Err(OrderBookExchangeSimulatorConfigError {

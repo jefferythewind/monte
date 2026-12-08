@@ -17,7 +17,7 @@ use crate::{
 use monte_execution::FeeBps;
 
 const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
-    Some(FeeBps { maker, taker })
+    Some(FeeBps::from_const_bps(maker, taker))
 }
 
 /// `instrument`'s default fees, or `None` where there is no fee to default
@@ -97,7 +97,7 @@ mod tests {
     use super::*;
 
     fn fees(instrument: &str) -> Option<(f64, f64)> {
-        default_fee_bps(instrument).map(|fees| (fees.maker, fees.taker))
+        default_fee_bps(instrument).map(|fees| (fees.maker_bps(), fees.taker_bps()))
     }
 
     /// Spot and perps on one venue pay different fees, told apart by

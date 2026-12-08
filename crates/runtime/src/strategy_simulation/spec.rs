@@ -334,10 +334,9 @@ fn resolve_fees(
                 }
                 Ok(bps)
             };
-            let fees = FeeBps {
-                maker: side(given.maker, default.map(|fees| fees.maker), "maker")?,
-                taker: side(given.taker, default.map(|fees| fees.taker), "taker")?,
-            };
+            let maker = side(given.maker, default.map(FeeBps::maker_bps), "maker")?;
+            let taker = side(given.taker, default.map(FeeBps::taker_bps), "taker")?;
+            let fees = FeeBps::new(maker, taker).map_err(anyhow::Error::msg)?;
             Ok((instrument.clone(), fees))
         })
         .collect()
@@ -1059,10 +1058,7 @@ mod tests {
         let fees = resolve_fees(&simulated, &overrides).unwrap();
         assert_eq!(
             fees[&InstrumentId::from("HELLOTRADE.BTCUSDCP")],
-            FeeBps {
-                maker: default.maker,
-                taker: 1.25
-            }
+            FeeBps::new(default.maker_bps(), 1.25).unwrap()
         );
     }
 
@@ -1107,10 +1103,7 @@ mod tests {
         let fees = resolve_fees(&simulated, &overrides).unwrap();
         assert_eq!(
             fees[&InstrumentId::from("NOWHERE.BTCUSD")],
-            FeeBps {
-                maker: 1.0,
-                taker: 3.0
-            }
+            FeeBps::new(1.0, 3.0).unwrap()
         );
     }
 

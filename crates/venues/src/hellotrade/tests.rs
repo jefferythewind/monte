@@ -20,10 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// HelloTrade's tier 0: free to make, 2 bps to take.
-const HELLOTRADE_TIER_0: FeeBps = FeeBps {
-    maker: 0.0,
-    taker: 2.0,
-};
+const HELLOTRADE_TIER_0: FeeBps = FeeBps::from_const_bps(0.0, 2.0);
 
 /// Reference signatures for this key come from eth_account, an independent
 /// EIP-712 and EIP-191 implementation.
@@ -701,10 +698,7 @@ fn settling_reports_the_missed_fills_at_their_average_price() {
 
 #[test]
 fn settling_charges_fees_in_basis_points() {
-    let fees = FeeBps {
-        maker: -0.5,
-        taker: 2.0,
-    };
+    let fees = FeeBps::new(-0.5, 2.0).unwrap();
     let mut orders = HelloTradeOrders::new(instrument(), btc_units(), signer(), fees, NOW);
 
     // Non-post-only order settled with missed fill pays taker bps (not raw taker rate).
