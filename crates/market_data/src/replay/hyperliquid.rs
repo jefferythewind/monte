@@ -3,7 +3,7 @@ use super::segments::Segments;
 use crate::avro_files::{discover_avro_files, ensure_partition_covers_end};
 use monte_core::{InstrumentId, Side, Timestamp};
 use monte_engine::{BookSnapshot, MarketDataPacket, MarketDataUpdate};
-use monte_feed::{FeedBookLevel, TradeUpdate};
+use monte_feed::{BookUpdate, FeedBookLevel, MultiLevelBookUpdate, TradeUpdate};
 use anyhow::{Context, Result, anyhow};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -171,7 +171,6 @@ struct SavedBbo {
 struct BboDelta {
     side: Side,
     price: f64,
-    qty_before: f64,
     qty_after: f64,
 }
 
@@ -230,13 +229,13 @@ impl HyperliquidBookState {
         ask: Option<HyperliquidLevel>,
         instrument: &str,
     ) -> Vec<LiveMarketDataUpdate> {
-        let mut deltas = Vec::with_capacity(4);
+        let mut deltas = Vec::new();
         if !self.apply_bbo_state_with_deltas(
             venue_timestamp_ns,
             bid,
             ask,
             instrument,
-            Some(&mut deltas),
+            self.seeded.then_some(&mut deltas),
         ) {
             return Vec::new();
         }
@@ -248,7 +247,7 @@ impl HyperliquidBookState {
             .map(|delta| LiveMarketDataUpdate::BookDelta {
                 side: LiveSide::from(delta.side),
                 price: delta.price,
-                qty_before: Some(delta.qty_before),
+                qty_before: None,
                 qty_after: delta.qty_after,
                 level: None,
             })
@@ -289,16 +288,6 @@ impl HyperliquidBookState {
             self.last_book_venue_ts =
                 Some(self.last_book_venue_ts.map_or(ts, |last| last.max(ts)));
         }
-    }
-
-    fn apply_bbo_state(
-        &mut self,
-        venue_timestamp_ns: Option<i64>,
-        bid: Option<HyperliquidLevel>,
-        ask: Option<HyperliquidLevel>,
-        instrument: &str,
-    ) -> bool {
-        self.apply_bbo_state_with_deltas(venue_timestamp_ns, bid, ask, instrument, None)
     }
 
     fn apply_bbo_state_with_deltas(
@@ -373,6 +362,7 @@ impl HyperliquidBookState {
                 // an older venue timestamp across the two subscriptions.
                 self.bids = bids;
                 self.asks = asks;
+                self.seeded = true;
                 self.finish_l2_book(venue_timestamp_ns, instrument.as_str());
                 Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                     timestamp,
@@ -382,16 +372,34 @@ impl HyperliquidBookState {
                 ))])
             }
             HyperliquidRawEventKind::Bbo { bid, ask } => {
-                if self.apply_bbo_state(venue_timestamp_ns, bid, ask, instrument.as_str()) {
-                    Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
+                let mut deltas = Vec::new();
+                if !self.apply_bbo_state_with_deltas(
+                    venue_timestamp_ns,
+                    bid,
+                    ask,
+                    instrument.as_str(),
+                    self.seeded.then_some(&mut deltas),
+                ) {
+                    return Ok(Vec::new());
+                }
+                if !self.seeded {
+                    return Ok(vec![MarketDataUpdate::book_snapshot(BookSnapshot::new(
                         timestamp,
                         instrument,
                         self.feed_levels(Side::Buy),
                         self.feed_levels(Side::Sell),
-                    ))])
-                } else {
-                    Ok(Vec::new())
+                    ))]);
                 }
+                let updates = deltas
+                    .into_iter()
+                    .map(|delta| {
+                        BookUpdate::new(timestamp, delta.side, delta.price, 0.0, delta.qty_after)
+                    })
+                    .collect();
+                Ok(vec![MarketDataUpdate::multi_level_book_update(
+                    instrument,
+                    MultiLevelBookUpdate::new(timestamp, updates),
+                )])
             }
             HyperliquidRawEventKind::Trade { side, price, size } => {
                 Ok(vec![MarketDataUpdate::trade_update(
@@ -426,11 +434,10 @@ impl HyperliquidBookState {
             deltas.push(BboDelta {
                 side,
                 price: level.price,
-                qty_before: before,
                 qty_after,
             });
         }
-        removed || before != level.size
+        removed || before != qty_after
     }
 
     fn clear_side_with_deltas(
@@ -448,7 +455,6 @@ impl HyperliquidBookState {
                 deltas.push(BboDelta {
                     side,
                     price: level.price,
-                    qty_before: level.size,
                     qty_after: 0.0,
                 });
             }
@@ -474,7 +480,6 @@ impl HyperliquidBookState {
                     deltas.push(BboDelta {
                         side,
                         price: level.price,
-                        qty_before: level.size,
                         qty_after: 0.0,
                     });
                 }
@@ -631,8 +636,9 @@ mod tests {
         assert_eq!(prices(&book.asks), vec![102.0, 103.0, 104.0]);
     }
 
-    /// Every level carries the order count Hyperliquid reported for it, and a
-    /// BBO that resizes a resting level replaces its count too.
+    /// Every `l2Book` snapshot carries the order count Hyperliquid reported for
+    /// each level, and a newer `bbo` top preserved across an older `l2Book`
+    /// keeps its reported count too.
     #[test]
     fn snapshots_carry_the_reported_order_counts() {
         let counted = |price, size, num_orders| HyperliquidLevel {
@@ -640,42 +646,61 @@ mod tests {
             size,
             num_orders,
         };
-        let instrument = InstrumentId::from("HYPERLIQUID.BTCUSDCP");
-        let mut book = HyperliquidBookState::default();
-        book.apply_to_updates(
-            HyperliquidRawEvent {
-                timestamp_ns: 1,
-                venue_timestamp_ns: None,
-                kind: HyperliquidRawEventKind::L2Book {
-                    bids: vec![counted(101.0, 2.0, 3), counted(100.0, 1.0, 1)],
-                    asks: vec![counted(102.0, 4.0, 5)],
-                },
-            },
-            instrument.clone(),
-        )
-        .unwrap();
-
-        let updates = book
-            .apply_to_updates(
-                HyperliquidRawEvent {
-                    timestamp_ns: 2,
-                    venue_timestamp_ns: None,
-                    kind: HyperliquidRawEventKind::Bbo {
-                        bid: Some(counted(101.0, 6.0, 4)),
-                        ask: Some(counted(102.0, 4.0, 5)),
-                    },
-                },
-                instrument,
-            )
-            .unwrap();
-
-        let snapshot = updates[0].as_book_snapshot().unwrap();
         let counts = |levels: &[FeedBookLevel]| {
             levels
                 .iter()
                 .map(|level| level.order_count)
                 .collect::<Vec<_>>()
         };
+        let instrument = InstrumentId::from("HYPERLIQUID.BTCUSDCP");
+        let mut book = HyperliquidBookState::default();
+        let initial = book
+            .apply_to_updates(
+                HyperliquidRawEvent {
+                    timestamp_ns: 1,
+                    venue_timestamp_ns: Some(1_000),
+                    kind: HyperliquidRawEventKind::L2Book {
+                        bids: vec![counted(101.0, 2.0, 3), counted(100.0, 1.0, 1)],
+                        asks: vec![counted(102.0, 4.0, 5)],
+                    },
+                },
+                instrument.clone(),
+            )
+            .unwrap();
+        let snapshot = initial[0].as_book_snapshot().unwrap();
+        assert_eq!(counts(&snapshot.bids), [Some(3), Some(1)]);
+        assert_eq!(counts(&snapshot.asks), [Some(5)]);
+
+        let bbo_updates = book
+            .apply_to_updates(
+                HyperliquidRawEvent {
+                    timestamp_ns: 2,
+                    venue_timestamp_ns: Some(2_000),
+                    kind: HyperliquidRawEventKind::Bbo {
+                        bid: Some(counted(101.0, 6.0, 4)),
+                        ask: Some(counted(102.0, 4.0, 5)),
+                    },
+                },
+                instrument.clone(),
+            )
+            .unwrap();
+        assert!(bbo_updates[0].as_multi_level_book_update().is_some());
+
+        // An older l2Book preserves the fresher BBO top and its order count.
+        let preserved = book
+            .apply_to_updates(
+                HyperliquidRawEvent {
+                    timestamp_ns: 3,
+                    venue_timestamp_ns: Some(1_500),
+                    kind: HyperliquidRawEventKind::L2Book {
+                        bids: vec![counted(101.0, 2.0, 3), counted(100.0, 1.0, 1)],
+                        asks: vec![counted(102.0, 4.0, 5)],
+                    },
+                },
+                instrument,
+            )
+            .unwrap();
+        let snapshot = preserved[0].as_book_snapshot().unwrap();
         assert_eq!(counts(&snapshot.bids), [Some(4), Some(1)]);
         assert_eq!(counts(&snapshot.asks), [Some(5)]);
     }
@@ -1072,5 +1097,177 @@ mod tests {
             .unwrap();
         assert_eq!(coin, "xyz:TSLA");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bbo_before_first_l2_book_emits_snapshot_then_deltas_after_seeding() {
+        let mut replay_book = HyperliquidBookState::default();
+        let mut live_book = HyperliquidBookState::default();
+        let inst = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+
+        // Before the first l2Book, a BBO emits a compact BookSnapshot in both
+        // replay and live.
+        let replay_pre = replay_book
+            .updates(
+                100,
+                Some(1_000),
+                HyperliquidRawEventKind::Bbo {
+                    bid: Some(level(100.0, 5.0)),
+                    ask: Some(level(101.0, 6.0)),
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        assert_eq!(replay_pre.len(), 1);
+        assert!(replay_pre[0].as_book_snapshot().is_some());
+
+        let live_pre = live_book.apply_bbo_live(
+            Some(1_000),
+            Some(level(100.0, 5.0)),
+            Some(level(101.0, 6.0)),
+            inst.as_str(),
+        );
+        assert_eq!(live_pre.len(), 1);
+        assert!(matches!(live_pre[0], LiveMarketDataUpdate::BookSnapshot { .. }));
+
+        // l2Book seeds the state.
+        let replay_l2 = replay_book
+            .updates(
+                200,
+                Some(2_000),
+                HyperliquidRawEventKind::L2Book {
+                    bids: vec![level(100.0, 5.0), level(99.0, 10.0)],
+                    asks: vec![level(101.0, 6.0), level(102.0, 12.0)],
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        assert!(replay_l2[0].as_book_snapshot().is_some());
+        let live_l2 = live_book.apply_l2_book_live(
+            Some(2_000),
+            &[level(100.0, 5.0), level(99.0, 10.0)],
+            &[level(101.0, 6.0), level(102.0, 12.0)],
+            inst.as_str(),
+        );
+        assert!(matches!(live_l2, LiveMarketDataUpdate::BookSnapshot { .. }));
+
+        // Subsequent BBO emits BookDeltas in both replay and live.
+        let replay_post = replay_book
+            .updates(
+                300,
+                Some(3_000),
+                HyperliquidRawEventKind::Bbo {
+                    bid: Some(level(100.0, 8.0)),
+                    ask: Some(level(101.0, 6.0)),
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        let multi = replay_post[0]
+            .as_multi_level_book_update()
+            .expect("multi-level delta after seeding");
+        assert_eq!(multi.updates.len(), 1);
+        assert_eq!(
+            (
+                multi.updates[0].side,
+                multi.updates[0].price,
+                multi.updates[0].qty_before,
+                multi.updates[0].qty_after
+            ),
+            (Side::Buy, 100.0, 0.0, 8.0)
+        );
+
+        let live_post = live_book.apply_bbo_live(
+            Some(3_000),
+            Some(level(100.0, 8.0)),
+            Some(level(101.0, 6.0)),
+            inst.as_str(),
+        );
+        assert_eq!(live_post.len(), 1);
+        assert!(matches!(
+            live_post[0],
+            LiveMarketDataUpdate::BookDelta {
+                side: LiveSide::Buy,
+                price,
+                qty_before: None,
+                qty_after: 8.0,
+                level: None,
+            } if price == 100.0
+        ));
+    }
+
+    #[test]
+    fn bbo_deltas_cover_side_clear_zero_size_and_negative_size() {
+        let mut book = HyperliquidBookState::default();
+        let inst = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+        book.updates(
+            100,
+            Some(1_000),
+            HyperliquidRawEventKind::L2Book {
+                bids: vec![level(100.0, 5.0), level(99.0, 10.0)],
+                asks: vec![level(101.0, 6.0)],
+            },
+            inst.clone(),
+        )
+        .unwrap();
+
+        // Clearing the bid side emits zeroing deltas for every resting bid.
+        let cleared = book
+            .updates(
+                200,
+                Some(2_000),
+                HyperliquidRawEventKind::Bbo {
+                    bid: None,
+                    ask: Some(level(101.0, 6.0)),
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        let multi = cleared[0].as_multi_level_book_update().unwrap();
+        assert_eq!(
+            multi
+                .updates
+                .iter()
+                .map(|u| (u.side, u.price, u.qty_after))
+                .collect::<Vec<_>>(),
+            vec![(Side::Buy, 100.0, 0.0), (Side::Buy, 99.0, 0.0)]
+        );
+
+        // Zeroing an existing ask level emits a single qty_after=0.0 delta.
+        let zeroed = book
+            .updates(
+                300,
+                Some(3_000),
+                HyperliquidRawEventKind::Bbo {
+                    bid: None,
+                    ask: Some(level(101.0, 0.0)),
+                },
+                inst.clone(),
+            )
+            .unwrap();
+        let multi = zeroed[0].as_multi_level_book_update().unwrap();
+        assert_eq!(
+            multi
+                .updates
+                .iter()
+                .map(|u| (u.side, u.price, u.qty_after))
+                .collect::<Vec<_>>(),
+            vec![(Side::Sell, 101.0, 0.0)]
+        );
+
+        // A negative size on an absent level is treated as 0.0 -> no change,
+        // no empty MultiLevelBookUpdate emitted.
+        let negative_noop = book
+            .updates(
+                400,
+                Some(4_000),
+                HyperliquidRawEventKind::Bbo {
+                    bid: None,
+                    ask: Some(level(101.0, -1.0)),
+                },
+                inst,
+            )
+            .unwrap();
+        assert!(negative_noop.is_empty());
     }
 }
