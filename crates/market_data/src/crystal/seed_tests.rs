@@ -128,7 +128,16 @@ async fn recording_then_replay_matches_chain() {
     let source = replay::CrystalHistoricalSource;
     let instrument = InstrumentId::from("CRYSTAL.MONUSDC");
     let packets = source
-        .load_packets(&root, &instrument, start_ts, end_ts + 1, false, None)
+        .load_packets(
+            &root,
+            &instrument,
+            start_ts,
+            end_ts + 1,
+            false,
+            None,
+            #[cfg(feature = "profiling")]
+            None,
+        )
         .unwrap();
 
     let mut feed = Feed::new("CRYSTAL.MONUSDC");

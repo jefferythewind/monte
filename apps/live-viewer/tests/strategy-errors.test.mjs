@@ -13,6 +13,7 @@ function page() {
     loadLogHistory: async () => {}, logLineVisible: () => false,
   });
   for (const [start, end] of [
+    ["const FILL_RACE_KINDS =", "const strategyControlDrafts ="],
     ["async function selectLogStrategy(", "async function loadLogHistory("],
     ["function applyStrategyLog(", "function renderLog("],
   ]) {

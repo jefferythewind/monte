@@ -64,7 +64,7 @@ main() {
         exit 1
     fi
     # shellcheck disable=SC2086 # PACKAGES is a list of arguments.
-    "$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins
+    "$HOME/.cargo/bin/cargo" build --release --locked $PACKAGES --bins
     if [ -n "$extension_manifest" ]; then
         build_extension_binaries "$extension_manifest"
     fi
@@ -108,7 +108,7 @@ stage_binaries() {
     rm -rf "$stage_dir"
     mkdir -p "$stage_dir/bin"
     # shellcheck disable=SC2086
-    "$HOME/.cargo/bin/cargo" build --release $PACKAGES --bins \
+    "$HOME/.cargo/bin/cargo" build --release --locked $PACKAGES --bins \
         --message-format=json-render-diagnostics \
         | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 >"$stage_dir/executables"
     if [ ! -s "$stage_dir/executables" ]; then

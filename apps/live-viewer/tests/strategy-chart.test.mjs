@@ -7,7 +7,7 @@ const chartSource = readFileSync(new URL("../../../crates/live_viewer/src/ui/str
 const viewerSource = readFileSync(new URL("../../../crates/live_viewer/src/ui/viewer.js", import.meta.url), "utf8");
 
 function charts() {
-  const context = vm.createContext({});
+  const context = vm.createContext({ window: {} });
   vm.runInContext(chartSource, context);
   return context;
 }
@@ -15,12 +15,14 @@ function charts() {
 /// The page's chart sampling, with the history already loaded.
 function page(history) {
   const context = vm.createContext({
+    window: {},
     chartHistory: history, chartLatest: null, scheduled: 0, loads: 0,
     scheduleChartRender() { this.scheduled += 1; },
     finiteOrNull: value => (value == null || !Number.isFinite(Number(value)) ? null : Number(value)),
   });
   vm.runInContext(chartSource, context);
   for (const [start, end] of [
+    ["function markoutNetOfFees(", "function renderMarkoutCell("],
     ["function chartPointFromStatus(", "/// Statuses arrive several times a second"],
   ]) {
     vm.runInContext(viewerSource.slice(viewerSource.indexOf(start), viewerSource.indexOf(end)), context);

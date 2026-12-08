@@ -16,7 +16,24 @@ REPO = Path(__file__).resolve().parents[1]
 FIXTURE = REPO / 'tests/fixtures/perpl_book'
 
 
+def perpl_recorder_binary() -> Path:
+    configured = os.environ.get('MONTE_PERPL_RECORDER_BINARY')
+    return Path(configured) if configured else REPO / 'target/debug/perpl_recorder'
+
+
+def signal_sampling_binary() -> Path:
+    configured = os.environ.get('MONTE_SIGNAL_SAMPLING_BINARY')
+    return Path(configured) if configured else REPO / 'target/debug/signal_sampling'
+
+
 def build_binaries():
+    if (
+        os.environ.get('MONTE_PERPL_RECORDER_BINARY')
+        and os.environ.get('MONTE_SIGNAL_SAMPLING_BINARY')
+        and perpl_recorder_binary().is_file()
+        and signal_sampling_binary().is_file()
+    ):
+        return
     subprocess.run(['cargo', 'build', '-q', '-p', 'monte-market-data-recorder',
                     '--bin', 'perpl_recorder', '-p', 'monte-signal-sampling', '--bin', 'signal_sampling'],
                    cwd=REPO, check=True)
@@ -47,7 +64,7 @@ def write_fixture(root, span=241, end_offset=LAST_OFFSET):
                    # genuinely begins with an empty book at FIRST_BLOCK.
                    ALLOW_EMPTY_BOOK_START='true',
                    PERPL_SEED_FROM_CHAIN='false')
-        subprocess.run([str(REPO/'target/debug/perpl_recorder')], cwd=root, env=env,
+        subprocess.run([str(perpl_recorder_binary())], cwd=root, env=env,
                        check=True, capture_output=True, text=True)
 
 
@@ -62,7 +79,7 @@ def sample_table(root):
                            samplers=[ClockSampler(500), TradeSampler(instrument, intra_packet=True)],
                            start_ts=(START+1)*10**9, end_ts=(START+240)*10**9,
                            output_path=str(out), output_format='csv')
-    SignalSampling.run(spec, binary_path=REPO/'target/debug/signal_sampling',
+    SignalSampling.run(spec, binary_path=signal_sampling_binary(),
                           env={'MARKET_DATA_ROOT':str(root/'market_data')})
     return out.read_text()
 
