@@ -78,7 +78,12 @@ impl Session {
         match self.rest.open_orders(self.orders.units(), false).await {
             Ok(resting) => {
                 for order in resting {
-                    let _ = self.rest.cancel_order_by_txid(&order.order_id).await;
+                    if let Err(error) = self.rest.cancel_order_by_txid(&order.order_id).await {
+                        eprintln!(
+                            "Kraken recovery OpenOrders cancel {} failed: {error}",
+                            order.order_id
+                        );
+                    }
                 }
             }
             Err(error) => eprintln!("Kraken recovery OpenOrders sweep failed: {error}"),

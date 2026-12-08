@@ -388,7 +388,9 @@ impl Session {
     /// returning to `run()`, so an in-flight placement cannot race
     /// `cancel_everything`'s nonce and queued shutdown cancels are not dropped.
     async fn drain_on_shutdown(&mut self, sent_at: &mut VecDeque<(String, Instant)>) {
-        let _ = self.flush(sent_at).await;
+        if let Err(error) = self.flush(sent_at).await {
+            eprintln!("Lighter shutdown flush failed: {error:?}");
+        }
         let deadline = Instant::now() + SHUTDOWN_SEND_GRACE;
         while self.orders.has_in_flight() {
             match tokio::time::timeout_at(deadline, self.socket.next()).await {
@@ -396,7 +398,9 @@ impl Session {
                     if self.on_frame(frame, sent_at).await.is_err() {
                         break;
                     }
-                    let _ = self.flush(sent_at).await;
+                    if let Err(error) = self.flush(sent_at).await {
+                        eprintln!("Lighter shutdown flush failed: {error:?}");
+                    }
                 }
                 Err(_) => break,
             }

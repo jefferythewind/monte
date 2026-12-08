@@ -215,7 +215,9 @@ impl Session {
                 // Graceful shutdown sent a `cancelAll`; this catches any order
                 // still open when its grace ran out.
                 if self.orders.has_open_orders() {
-                    let _ = self.cancel_all_on_socket().await;
+                    if let Err(error) = self.cancel_all_on_socket().await {
+                        eprintln!("HelloTrade shutdown cancelAll failed: {error}");
+                    }
                 }
                 let _ = self.socket.close(None).await;
             }

@@ -529,9 +529,15 @@ fn maybe_handle_cancel_reject_policy<V: LiveVenue>(
         runtime
             .strategy_log
             .error(now_timestamp_ns(), format!("stopping: {reason}"));
+        let sweep = runtime.runner.venue.sweep_after_shutdown();
+        if let Err(error) = &sweep {
+            runtime
+                .strategy_log
+                .error(now_timestamp_ns(), format!("shutdown sweep: {error}"));
+        }
         runtime.log_mode_changes(now_timestamp_ns());
         runtime.strategy_log.flush();
-        return Err(CliError::Live(reason));
+        return shutdown_outcome(Err(CliError::Live(reason)), sweep).map(Some);
     }
     if let Some(reason) = runtime.take_cancel_reject_shutdown_reason() {
         runtime

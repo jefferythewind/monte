@@ -923,7 +923,13 @@ impl KuruAsyncExecutionClient {
 
 impl Drop for KuruAsyncExecutionClient {
     fn drop(&mut self) {
-        let _ = self.command_tx.try_send(KuruAsyncSendCommand::Shutdown);
+        if let Err(mpsc::TrySendError::Full(_)) =
+            self.command_tx.try_send(KuruAsyncSendCommand::Shutdown)
+        {
+            eprintln!(
+                "Kuru async execution command queue full during Drop; shutdown signal not queued"
+            );
+        }
     }
 }
 

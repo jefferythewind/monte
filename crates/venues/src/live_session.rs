@@ -97,6 +97,7 @@ where
 }
 
 /// Why a trading session ended.
+#[derive(Debug)]
 pub(crate) enum SessionEnd {
     /// The strategy dropped the venue.
     Shutdown,

@@ -333,13 +333,17 @@ impl Session {
         match end {
             SessionEnd::Shutdown => {
                 if self.orders.has_open_orders() {
-                    let _ = self.rest.cancel_all_open_orders().await;
+                    if let Err(error) = self.rest.cancel_all_open_orders().await {
+                        eprintln!("Binance shutdown cancel_all_open_orders failed: {error}");
+                    }
                 }
                 self.untimed.drain(&self.output);
             }
             SessionEnd::Fatal { error, .. } => {
                 self.output.stop(error);
-                let _ = self.rest.cancel_all_open_orders().await;
+                if let Err(cancel_error) = self.rest.cancel_all_open_orders().await {
+                    eprintln!("Binance fatal cancel_all_open_orders failed: {cancel_error}");
+                }
                 self.untimed.drain(&self.output);
                 self.drain_after_fatal().await;
             }
@@ -482,7 +486,9 @@ impl Session {
     /// applied once, by trade ID and the terminal-order guards. Returns the
     /// session's end if one of those events ends it.
     async fn rotate_sockets(&mut self) -> Result<Option<SessionEnd>, String> {
-        let _ = self.rest.sync_server_time().await;
+        if let Err(error) = self.rest.sync_server_time().await {
+            eprintln!("Binance rotate_sockets sync_server_time failed: {error}");
+        }
         let (ws_api, user_stream) = open_sockets(
             self.category,
             &self.ws_api_url,
