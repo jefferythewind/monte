@@ -84,7 +84,7 @@ zstd = "0.13"
 # build was ~12 GB, mostly debuginfo, and unoptimized dependencies (Avro, zstd,
 # serde, crypto) slowed down dev-mode tests. Large crates (venues, market_data,
 # runtime) stay at opt-level = 0 for fast incremental compiles, while the small
-# hot-loop replay/simulation crates optimize at opt-level = 2 with overflow
+# hot-loop replay/simulation crates optimize at opt-level = 1 with overflow
 # checks and debug_assert! still enabled; backtraces keep file:line while
 # debuggers lose locals.
 [profile.dev]
@@ -95,18 +95,18 @@ debug = false
 opt-level = 2
 
 [profile.dev.package.monte-core]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-feed]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-engine]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-signals]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-actors]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-simulator]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-strategy]
-opt-level = 2
+opt-level = 1
 [profile.dev.package.monte-signal-sampling]
-opt-level = 2
+opt-level = 1
