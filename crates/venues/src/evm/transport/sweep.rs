@@ -131,8 +131,15 @@ impl RpcTransport {
                 continue;
             }
             match self.settle_one(tx, outside_sender) {
-                Ok(SettledAs::Replaced) => {}
-                Ok(SettledAs::OriginalMined) => any_original_mined = true,
+                Ok(outcome) => {
+                    if let Some(next) = tx.nonce.checked_add(1) {
+                        self.sweep_next_nonce =
+                            Some(self.sweep_next_nonce.map_or(next, |cur| cur.max(next)));
+                    }
+                    if matches!(outcome, SettledAs::OriginalMined) {
+                        any_original_mined = true;
+                    }
+                }
                 Err(err) => {
                     let reason = err.message().to_owned();
                     still_unresolved.push(format!("nonce {} ({}): {reason}", tx.nonce, tx.hash));
@@ -365,8 +372,10 @@ mod tests {
         let swept = AtomicUsize::new(0);
         let cancels = client
             .sweep_after_fatal(|t| {
-                // Unconfirmed tx was settled and removed before the sweep runs.
+                // Unconfirmed tx was settled and removed before the sweep runs,
+                // and sweep_next_nonce advanced past it for subsequent cancels.
                 assert!(t.pending.is_empty());
+                assert_eq!(t.sweep_next_nonce, Some(6));
                 swept.fetch_add(1, Ordering::SeqCst);
                 Ok(0)
             })
