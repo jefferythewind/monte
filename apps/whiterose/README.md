@@ -11,9 +11,10 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
 - **Overview.** Fleet totals (net PnL, strategies needing attention, valid
   feeds, fills, volume), then alerts, then every strategy. PnL and volume
   are added up per quote currency, never across them. The table shows the
-  strategies reporting now (**Online**, the default), those also not
-  stopped (**Running**), or every one seen (**All**), as in the LiveViewer;
-  health filters narrow it further.
+  strategies reporting now (**Online**, the default), those also not in
+  `Stopped` mode (**Running**), or every one seen (**All**), as in the
+  LiveViewer. One **Filter** control narrows it by health and by instrument;
+  it counts the filters that are on and its cross clears them.
 - **Alerts.** Every firing condition, worst and oldest first: telemetry lost
   or delayed, an invalid feed (crossed, gapped, stale), drawdown near the
   reduce or shutdown limit, Reduce or Stopped mode, an invalid PnL mark, and
@@ -166,11 +167,13 @@ in the LiveViewer's own embedded faces, Inter and Roboto Mono
   and a lost connection can be turned on from the command menu; they are only
   sent while the tab is not in front.
 - **A strategy with an alert is never hidden**: the Online and Running views
-  only trim strategies with nothing open.
+  only trim strategies with nothing open. This is the one way they differ
+  from the LiveViewer's views of the same name, which drop a strategy as
+  soon as its telemetry is not Online; their tooltips say so.
 
-Markouts here are marked to each strategy's PnL mark, as the strategy reports
-them. They are for watching a run, not for comparing strategies: those
-comparisons use the microprice markout mark (see `docs/glossary.md`).
+Markouts are shown as the strategy reports them: each fill marked to its
+instrument's markout mark (the microprice without our own orders, see
+`docs/glossary.md`) at each horizon, net of fees.
 
 ## Run
 

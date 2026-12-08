@@ -11,7 +11,7 @@ import type { Strategy, Wallet } from "../../lib/types.ts";
 import { MarketName } from "../assets/MarketIdentity.tsx";
 import "./funds.css";
 
-const EXPLORER = "https://monadvision.com/address/";
+const EXPLORER = "https://monadscan.com/address/";
 
 function stateNote(wallet: Wallet, ws: WalletState): string {
   const at = Number(wallet.updated_unix_ms);

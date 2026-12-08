@@ -63,7 +63,7 @@ export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder
           height={200}
           format={v => f.price(v, decimals)}
           series={[
-            { key: "mid", label: "Mid", color: "var(--color-text-muted)", points: samples.map(s => ({ t: s.t, v: s.mid })) },
+            { key: "mid", label: "Mid", color: "var(--chart-neutral)", points: samples.map(s => ({ t: s.t, v: s.mid })) },
             ...(hasFv ? [{ key: "fv", label: "Fair value", color: "var(--chart-1)", dashed: true, points: samples.map(s => ({ t: s.t, v: s.fv ?? NaN })) }] : []),
           ]}
           markers={markers}
@@ -71,7 +71,7 @@ export function MarketChart({ strategy, reorder }: { strategy: Strategy; reorder
         />
         <Legend
           items={[
-            { label: "Mid", color: "var(--color-text-muted)" },
+            { label: "Mid", color: "var(--chart-neutral)" },
             ...(hasFv ? [{ label: "Fair value", color: "var(--chart-1)", kind: "dashed" as const }] : []),
             { label: "Our buys ▲", color: "var(--color-bid)", kind: "box" as const },
             { label: "Our sells ▼", color: "var(--color-ask)", kind: "box" as const },

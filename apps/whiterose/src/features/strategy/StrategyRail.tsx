@@ -6,7 +6,7 @@ import { Badge, Button, FeedList, HoldButton, Icon, IconButton, Meter, ResizeHan
 import * as f from "../../lib/format.ts";
 import { drawdownLevel } from "../../lib/health.ts";
 import { controlsEnabled } from "../../lib/api.ts";
-import { RAIL_WIDTH, botAgeMs, gasRate, setPref, state, totalPosition } from "../../lib/store.ts";
+import { RAIL_WIDTH, botAgeMs, gasRate, onlyPosition, setPref, state } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { design } from "../../app/design.ts";
 import { openSection } from "./openSection.ts";
@@ -61,7 +61,7 @@ function Risk({ strategy }: { strategy: Strategy }) {
 function Positions({ strategy }: { strategy: Strategy }) {
   const positions = strategy.positions ?? [];
   return (
-    <Section id="rail-position" title="Position" aside={<span className="muted">{f.compact(totalPosition(strategy))}</span>}>
+    <Section id="rail-position" title="Position" aside={onlyPosition(strategy) != null ? <span className="muted">{f.compact(onlyPosition(strategy))}</span> : undefined}>
       {positions.length === 0 ? <p className="rail__none">No positions</p> : null}
       <ul className="rail__list">
         {positions.map(p => {
@@ -262,7 +262,7 @@ function RailStrip({ strategy, onOpen }: { strategy: Strategy; onOpen: (section:
     { id: "rail-alerts", title: "Alerts", icon: "bell", label: `${alerts.length} alert${alerts.length === 1 ? "" : "s"}`, mark: alerts.length ? <Badge className="rail-strip__badge" tone={worst ?? "neutral"}>{alerts.length}</Badge> : null },
     { id: "rail-risk", title: "Risk", icon: "shield", label: "Drawdown", mark: level !== "ok" ? <span className="rail-strip__dot"><StatusDot tone={level} /></span> : null },
     { id: "rail-mode", title: "Mode", icon: "sliders", label: "Mode", mark: strategy.mode !== "Normal" ? <span className="rail-strip__dot"><StatusDot tone={strategy.mode === "Stopped" ? "critical" : "warning"} /></span> : null },
-    { id: "rail-position", title: "Position", icon: "layers", label: `Position ${f.compact(totalPosition(strategy))}` },
+    { id: "rail-position", title: "Position", icon: "layers", label: onlyPosition(strategy) != null ? `Position ${f.compact(onlyPosition(strategy))}` : "Positions" },
     { id: "rail-fills", title: "Our fills", icon: "orders", label: "Our fills" },
   ];
   if (wallets(strategy).length) {

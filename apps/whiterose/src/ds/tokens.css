@@ -193,6 +193,7 @@
   --chart-6: var(--amber-400);
   --chart-grid: rgba(255, 255, 255, 0.05);
   --chart-axis: var(--gray-500);
+  --chart-neutral: var(--gray-400);
   /* Markout horizons: one hue, ordinal; the longest horizon reads strongest. */
   --horizon-1: #444993;
   --horizon-2: #5a60bb;
@@ -217,9 +218,12 @@
   --color-surface-hover: rgba(0, 0, 0, 0.03);
   --color-surface-active: rgba(0, 0, 0, 0.06);
   --color-overlay: rgba(20, 20, 24, 0.35);
-  --color-border: rgba(0, 0, 0, 0.07);
-  --color-border-strong: rgba(0, 0, 0, 0.14);
+  /* Cards are white on a near-white sheet: the edge needs a touch more ink
+     than a divider, plus a hairline shadow, to read as a surface. */
+  --color-border: rgba(0, 0, 0, 0.09);
+  --color-border-strong: rgba(0, 0, 0, 0.15);
   --color-divider: rgba(0, 0, 0, 0.07);
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04);
 
   --color-text: var(--gray-900);
   --color-text-muted: var(--gray-600);
@@ -250,10 +254,12 @@
   --color-ok-soft: rgba(31, 154, 95, 0.1);
   --color-info-soft: rgba(95, 101, 213, 0.1);
 
-  --color-bid: #2c62c0;
-  --color-bid-soft: rgba(59, 116, 216, 0.1);
-  --color-ask: #a8531a;
-  --color-ask-soft: rgba(224, 113, 44, 0.1);
+  /* A clear blue and a clear red-orange of equal weight (both 5.2:1 on
+     white), so ask tints read as orange rather than brown. */
+  --color-bid: #2563eb;
+  --color-bid-soft: rgba(37, 99, 235, 0.09);
+  --color-ask: #c2410c;
+  --color-ask-soft: rgba(194, 65, 12, 0.09);
 
   --chart-1: var(--brand-600);
   --chart-2: var(--orange-600);
@@ -263,6 +269,8 @@
   --chart-6: var(--amber-600);
   --chart-grid: rgba(0, 0, 0, 0.05);
   --chart-axis: var(--gray-400);
+  /* A reference line (the mid price): visible at 3:1, quieter than text. */
+  --chart-neutral: var(--gray-400);
   --horizon-1: #afb9f8;
   --horizon-2: #8b95ee;
   --horizon-3: #6e76e1;

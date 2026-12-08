@@ -101,11 +101,11 @@ function Catalog({ onDone }: { onDone: () => void }) {
           }}
         >
           <b>Instruments of {f.strategyName(selected.strategy_id)}</b>
-          <span className="muted">Every market it trades or reads as a reference</span>
+          <span className="muted">Every instrument it trades or reads as a reference</span>
         </button>
       ) : null}
       <div className="catalog__list">
-        {groups.size === 0 ? <p className="catalog__none">No markets match</p> : null}
+        {groups.size === 0 ? <p className="catalog__none">No instruments match</p> : null}
         {Array.from(groups).map(([venue, instruments]) => (
           <div key={venue} role="group" aria-label={venue}>
             <div className="ds-menu__label catalog__venue"><VenueLogo venue={venue} size={14} />{venueName(venue)}</div>
@@ -156,7 +156,7 @@ export function MarketsPage() {
   );
 
   return (
-    <div className="page">
+    <div className="page page--fluid">
       <PageHeader
         title="Instruments"
         subtitle={`${panels.length} instrument${panels.length === 1 ? "" : "s"} · drag a card by its header to reorder`}
@@ -201,7 +201,7 @@ export function MarketsPage() {
           >
             Orders
           </Button>
-          <span className="markets-toolbar__group" role="group" aria-label="Sort markets">
+          <span className="markets-toolbar__group" role="group" aria-label="Sort instruments">
             <Button size="sm" variant="ghost" data-tip="Sort the open instruments by name" onClick={() => reorderTo([...panels].sort((a, b) => a.instrument.localeCompare(b.instrument)))}>A–Z</Button>
             <Button size="sm" variant="ghost" data-tip="Instruments a trading strategy uses first, keeping their order otherwise" onClick={() => reorderTo(tradedFirst(panels))}>Traded first</Button>
           </span>

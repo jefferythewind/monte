@@ -10,6 +10,9 @@
 .ds-page-header__titles { flex: 1 1 280px; }
 .ds-page-header__title { min-width: 0; overflow-wrap: anywhere; }
 @container main (max-width: 640px) {
+  .ds-page-header { gap: var(--space-3); margin-bottom: var(--space-4); }
+  .ds-page-header__titles { flex-basis: 100%; }
   .ds-page-header__title { font-size: var(--text-2xl); }
+  .ds-page-header__subtitle { font-size: var(--text-md); gap: var(--space-1) var(--space-3); }
   .ds-page-header__actions { margin-left: 0; }
 }

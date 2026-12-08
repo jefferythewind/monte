@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import { Meter, Sparkline } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { netMarkouts, telemetry, SEVERITY_RANK, DRAWDOWN_WARN_SHARE } from "../../lib/health.ts";
-import { dataNow, midOffsets, severityOf, state, totalPosition, tradedInstruments, ui, type StrategyView, type TableView } from "../../lib/store.ts";
+import { dataNow, midOffsets, severityOf, state, onlyPosition, tradedInstruments, ui, type StrategyView, type TableView } from "../../lib/store.ts";
 import type { Strategy } from "../../lib/types.ts";
 import { parseMarket, quoteOf } from "../../lib/market.ts";
 
@@ -54,20 +54,19 @@ const count = (v: number) => v.toLocaleString("en-US");
 export const COLUMNS: Record<string, MetricColumn> = {
   position: {
     label: "Position",
-    title: "Net position in base units: one figure when the instruments share a base asset, one per asset otherwise",
+    title: "Position in base units, one per instrument: positions are never added across instruments",
     align: "right",
-    value: totalPosition,
+    value: onlyPosition,
     render: s => {
-      const total = totalPosition(s);
-      if (total != null) return <>{f.compact(total)}</>;
-      // Different base assets do not add up: show each one.
-      const byBase = new Map<string, number>();
-      for (const p of s.positions ?? []) {
-        const base = parseMarket(p.instrument).base;
-        byBase.set(base, (byBase.get(base) ?? 0) + (Number(p.position) || 0));
-      }
-      if (byBase.size === 0) return <span className="subtle">—</span>;
-      return <span className="position-list">{Array.from(byBase, ([base, amount]) => `${f.compact(amount)} ${base}`).join(" · ")}</span>;
+      const positions = s.positions ?? [];
+      if (positions.length === 0) return <span className="subtle">—</span>;
+      if (positions.length === 1) return <>{f.compact(Number(positions[0].position))}</>;
+      // One line per instrument, as the LiveViewer shows them.
+      return (
+        <span className="position-list">
+          {positions.map(p => <span key={p.instrument}>{f.compact(Number(p.position))} <span className="subtle">{parseMarket(p.instrument).pair}</span></span>)}
+        </span>
+      );
     },
   },
   drawdown: {
@@ -174,8 +173,8 @@ function sortValue(s: Strategy, key: string) {
 }
 
 export const VIEW_LABEL: Record<StrategyView, { label: string; hint: string }> = {
-  online: { label: "Online", hint: "Strategies reporting now" },
-  running: { label: "Running", hint: "Online and not in Stopped mode" },
+  online: { label: "Online", hint: "Strategies reporting now, and any with an open alert" },
+  running: { label: "Running", hint: "Online and not in Stopped mode, and any with an open alert" },
   all: { label: "All", hint: "Every strategy seen, including those that went quiet" },
 };
 

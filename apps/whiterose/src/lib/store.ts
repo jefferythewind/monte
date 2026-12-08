@@ -13,7 +13,6 @@ import {
 } from "./health.ts";
 import * as f from "./format.ts";
 import type { Alert, Book, ControlPayload, Feed, History, HistoryPoint, LogLine, Order, Severity, Snapshot, Strategy } from "./types.ts";
-import { parseMarket } from "./market.ts";
 import { MarketHistory } from "./marketHistory.ts";
 
 export type Topic =
@@ -687,7 +686,7 @@ export function sample() {
       t,
       pnl: Number(strategy.pnl),
       drawdown: Number(strategy.drawdown),
-      position: totalPosition(strategy) ?? 0,
+      position: onlyPosition(strategy) ?? 0,
       fills: Number(strategy.fills) || 0,
       volume: Number(strategy.fill_volume_quote) || 0,
       rejects: Number(strategy.rejects) || 0,
@@ -878,12 +877,16 @@ export function severityOf(strategyId: string): Severity {
  * Net position across the strategy's markets, when they share a base asset.
  * Positions in different assets do not add up, so then there is none.
  */
-export function totalPosition(strategy: Strategy): number | null {
+/**
+ * The strategy's position when it holds one instrument; null with none or
+ * several. Positions are per instrument and never summed across them (see
+ * `docs/glossary.md`): two instruments on one base asset are still two.
+ */
+export function onlyPosition(strategy: Strategy): number | null {
   const positions = strategy.positions ?? [];
-  if (positions.length === 0) return null;
-  const bases = new Set(positions.map(p => parseMarket(p.instrument).base));
-  if (bases.size > 1) return null;
-  return positions.reduce((sum, p) => sum + (Number(p.position) || 0), 0);
+  if (positions.length !== 1) return null;
+  const value = Number(positions[0].position);
+  return Number.isFinite(value) ? value : null;
 }
 
 /** Markets the strategy trades on. */

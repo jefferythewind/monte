@@ -222,17 +222,17 @@
   .pulse__item--zero { display: none; }
 }
 @container topbar (max-width: 520px) {
-  .topnav__switcher-label { max-width: 72px; }
+  /* Two letters of a name say nothing: the dot keeps the state, the menu the name. */
+  .topnav__switcher-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .topbar--nav .brand { margin-right: 0; }
-
 }
 
-/* Workspaces (a strategy, the instruments) use the whole sheet: more width
-   is more books side by side, and the side panel stays next to them. A
-   summary page (the overview) keeps lines short enough to read across and
-   sits centred instead of leaving an empty band on one side. */
-.page { padding: var(--space-4) var(--page-gutter) var(--space-12); width: 100%; }
-.page--summary { max-width: 1600px; margin-inline: auto; }
+/* Pages keep a readable measure and sit centred in the sheet, so a very wide
+   window adds even margins instead of stretching figures, charts and rows
+   apart. The instruments page is the exception: a grid of equal tiles that
+   simply gains columns. */
+.page { padding: var(--space-4) var(--page-gutter) var(--space-12); width: 100%; max-width: 1680px; margin-inline: auto; }
+.page--fluid { max-width: none; }
 .dot-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--color-text-subtle); }
 
 @media (max-width: 1100px) {
@@ -243,6 +243,12 @@
 }
 @media (max-width: 520px) {
   :root { --page-gutter: var(--space-3); --frame-inset: var(--space-1); }
+  /* A phone has no width to spare for the folded strip. The header's Controls
+     button opens the panel, which then covers the whole sheet; folded, its
+     alerts and figures already sit inline on the page. */
+  .shell--rail-folded .frame, .shell--rail-open .frame { grid-template-columns: minmax(0, 1fr); }
+  .shell--rail-folded .right-panel { display: none; }
+  .shell--rail-open .right-panel { width: 100%; box-shadow: none; }
 }
 @media (max-width: 760px) {
   .shell--side, .shell--side.shell--collapsed { --left: var(--sidebar-width-collapsed); }

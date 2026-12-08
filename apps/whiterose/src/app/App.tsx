@@ -74,17 +74,9 @@ function useBackend(route: Route) {
   useTopics("prefs");
   const workspaceKey = state.prefs.workspace.map(panel => panel.instrument).join("|");
   useEffect(() => {
-    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
-  }, []);
-
-  useEffect(() => {
     stream.sync();
     if (focused) load(focused);
   }, [stream, focused, workspaceKey]);
-
-  useEffect(() => {
-    void api.backendRefusesControls().then(refused => { if (refused) store.setControlsRefused(true); });
-  }, []);
 
   useEffect(() => {
     stream.sync();

@@ -25,6 +25,12 @@
 .books-flat__head { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height-sm); padding-inline: var(--card-pad, var(--space-5)); }
 .books-flat__head h2 { font-size: var(--text-base); font-weight: var(--weight-semibold); }
 .books-flat__head .books-flat__actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
+/* Narrow: the subtitle and the stepper wrap under the title instead of overflowing. */
+@container main (max-width: 520px) {
+  .books-flat__head { flex-wrap: wrap; row-gap: var(--space-2); padding-inline: 0; }
+  .books-flat__head .muted { flex: 1 1 auto; min-width: 0; }
+  .books-flat__head .books-flat__actions { flex: 1 0 100%; margin-left: 0; }
+}
 
 /* ---- Slim alerts ---- */
 .dz-slim-alerts .alert-slot { height: 40px; }

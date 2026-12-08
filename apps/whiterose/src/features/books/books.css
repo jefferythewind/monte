@@ -1,8 +1,6 @@
 .ladder-grid {
   display: grid;
-  /* Books grow to a readable width and no further: on a wide sheet the
-     spare room stays at the end rather than stretching every level row. */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 560px));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: var(--space-4);
   align-items: start;
 }

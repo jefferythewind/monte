@@ -1,10 +1,11 @@
 // A strategy's key figures in three layouts: a compact strip for the page
 // header, a card of stats with trends, and a list for the side panel.
 
+import type { CSSProperties } from "react";
 import { Card, Meter, Sparkline, Stat, StatGroup, cx } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
 import { drawdownLevel, netMarkouts } from "../../lib/health.ts";
-import { state, totalPosition, tradedInstruments } from "../../lib/store.ts";
+import { onlyPosition, state, tradedInstruments } from "../../lib/store.ts";
 import { quoteOf } from "../../lib/market.ts";
 import type { Strategy } from "../../lib/types.ts";
 import "./stats.css";
@@ -55,7 +56,7 @@ function figures(strategy: Strategy) {
     },
     {
       key: "position", label: "Position", info: (strategy.positions ?? []).map(p => `${p.instrument}: ${p.position}`).join("\n") || "No positions",
-      value: f.compact(totalPosition(strategy)), tone: "" as const, sub: `Started at ${f.compact(starting)}`,
+      value: onlyPosition(strategy) != null ? f.compact(onlyPosition(strategy)) : `${(strategy.positions ?? []).length || "No"} instrument${(strategy.positions ?? []).length === 1 ? "" : "s"}`, tone: "" as const, sub: `Started at ${f.compact(starting)}`,
       trend: <Sparkline values={samples.map(s => s.position)} width={120} height={22} tone="accent" />,
     },
     {
@@ -95,7 +96,7 @@ export function StatsCard({ strategy }: { strategy: Strategy }) {
 export function StatsStrip({ strategy, omit = [] }: { strategy: Strategy; omit?: string[] }) {
   const items = figures(strategy).filter(item => !omit.includes(item.key));
   return (
-    <dl className="stats-strip" aria-label="Key figures" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+    <dl className="stats-strip" aria-label="Key figures" style={{ "--stats-cols": items.length } as CSSProperties}>
       {items.map(item => (
         // Focusable when it has more to say than shows: the keyboard reaches its tip too.
         <div key={item.key} className="stats-strip__item" data-tip={[item.info, item.sub].filter(Boolean).join("\n")} tabIndex={item.info ? 0 : undefined}>

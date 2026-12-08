@@ -3,7 +3,7 @@
 
 import { useState, type ReactNode } from "react";
 import { useArrivals,
-  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, ScrollRow, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx,
+  Button, Card, CardHeader, DataTable, EmptyState, FilterPill, Icon, IconButton, PageHeader, Popover, SearchField, Segmented, Select, Stat, StatGroup, StatusDot, Tag, cx,
   type Column,
 } from "../../ds/index.ts";
 import * as f from "../../lib/format.ts";
@@ -197,7 +197,7 @@ function AlertsCard() {
   // No data is not the same as nothing wrong: say which it is.
   const noData = state.connection.lastEventMs == null;
   const frozen = dataFrozen();
-  // Always on screen and always the same height: the table below never moves.
+  // Always on screen, at least three rows tall: a few alerts never move the table below.
   const critical = open.filter(a => a.severity === "critical").length;
   const summary: ReactNode[] = [];
   if (open.length) summary.push(`${open.length} alert${open.length === 1 ? "" : "s"}${critical ? `, ${critical} critical` : ""}`);
@@ -235,13 +235,16 @@ function AlertsCard() {
 }
 
 /**
- * Narrows the table to strategies trading chosen markets. Each market shows
- * how many strategies in the current view trade it.
+ * One "Filter" control for the table: health and instruments. The button
+ * counts the filters that are on and a cross clears them all; inside, health
+ * is one choice and instruments are a checklist, each instrument counting the
+ * strategies in the current view that trade it.
  */
-function InstrumentFilter({ shown }: { shown: StrategyView }) {
+function StrategyFilter({ shown, counts, total }: { shown: StrategyView; counts: Record<Severity, number>; total: number }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const chosen = ui.instrumentFilter;
+  const health = ui.healthFilter;
   const strategies = Array.from(state.strategies.values()).filter(s => inView(s, shown));
   const all = Array.from(new Set([
     ...Array.from(state.strategies.values()).flatMap(s => tradedInstruments(s)),
@@ -249,46 +252,73 @@ function InstrumentFilter({ shown }: { shown: StrategyView }) {
   ])).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const needle = query.trim().toLowerCase();
   const options = all.filter(instrument => !needle || instrument.toLowerCase().includes(needle));
-  const summary = chosen == null ? "All" : chosen.size === 1 ? parseMarket([...chosen][0]).pair : `${chosen.size} instruments`;
+  const active = (health ? 1 : 0) + (chosen ? 1 : 0);
+  const summary = [
+    health ? SEVERITY_LABEL[health] : null,
+    chosen == null ? null : chosen.size === 1 ? parseMarket([...chosen][0]).pair : `${chosen.size} instruments`,
+  ].filter(Boolean).join(" · ");
   const toggle = (instrument: string, on: boolean) => {
     const next = new Set(chosen ?? all);
     if (on) next.add(instrument);
     else next.delete(instrument);
     setInstrumentFilter(next.size === all.length && all.every(i => next.has(i)) ? null : next);
   };
+  const clear = () => { setHealthFilter(null); setInstrumentFilter(null); };
   const trigger = (
-    <span className="instrument-filter__trigger">
-      <FilterPill pressed={chosen != null} onClick={() => setOpen(!open)} title={chosen ? [...chosen].join(", ") : "Every instrument"}>
-        Market: {summary}
-        <Icon name="chevronDown" size={12} />
+    <span className="strategy-filter__trigger">
+      <FilterPill pressed={active > 0} onClick={() => setOpen(!open)} title={summary || "Filter by health or instrument"} count={active || undefined}>
+        <Icon name="sliders" size={14} />
+        {summary || "Filter"}
       </FilterPill>
-      {chosen ? <IconButton icon="close" size="sm" variant="ghost" label="Every instrument" onClick={() => setInstrumentFilter(null)} /> : null}
+      {active ? <IconButton icon="close" size="sm" variant="ghost" label="Clear filters" onClick={clear} /> : null}
     </span>
   );
+  const healths: (Severity | null)[] = [null, "critical", "warning", "ok"];
   return (
-    <Popover open={open} onClose={() => { setOpen(false); setQuery(""); }} label="Filter by instrument" trigger={trigger} align="start">
-      <div className="instrument-filter">
-        <SearchField value={query} onChange={setQuery} placeholder="Search instruments" aria-label="Search instruments" autoFocus />
-        <div className="instrument-filter__bulk">
-          <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(new Set())}>Deselect all</Button>
-          <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(null)}>Select all</Button>
+    <Popover open={open} onClose={() => { setOpen(false); setQuery(""); }} label="Filter strategies" trigger={trigger} align="end">
+      <div className="instrument-filter strategy-filter">
+        <div className="strategy-filter__section" role="group" aria-label="Health">
+          <span className="ds-section-label">Health</span>
+          <div className="strategy-filter__health">
+            {healths.map(key => (
+              <button
+                key={key ?? "all"}
+                type="button"
+                className="strategy-filter__choice"
+                aria-pressed={health === key}
+                onClick={() => setHealthFilter(key)}
+              >
+                {key ? <StatusDot tone={key} /> : null}
+                <span className="strategy-filter__label">{key ? SEVERITY_LABEL[key] : "Any"}</span>
+                <span className="instrument-filter__count">{key ? counts[key] : total}</span>
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="instrument-filter__list">
-          {options.length === 0 ? <p className="instrument-filter__none">No markets match</p> : null}
-          {options.map(instrument => {
-            const count = strategies.filter(s => tradedInstruments(s).includes(instrument)).length;
-            return (
-              <div key={instrument} className="instrument-filter__option">
-                <label>
-                  <input type="checkbox" checked={chosen == null || chosen.has(instrument)} onChange={event => toggle(instrument, event.target.checked)} />
-                  <MarketName instrument={instrument} size="sm" />
-                  <span className="instrument-filter__venue">{venueName(parseMarket(instrument).venue)}</span>
-                  <span className="instrument-filter__count">{count}</span>
-                </label>
-                <Button size="sm" variant="ghost" className="instrument-filter__only" aria-label={`Only ${instrument}`} onClick={() => setInstrumentFilter(new Set([instrument]))}>Only</Button>
-              </div>
-            );
-          })}
+        <div className="strategy-filter__section" role="group" aria-label="Instruments">
+          <span className="ds-section-label">Instruments</span>
+          <SearchField value={query} onChange={setQuery} placeholder="Search instruments" aria-label="Search instruments" />
+          <div className="instrument-filter__bulk">
+            <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(new Set())}>Deselect all</Button>
+            <Button size="sm" variant="ghost" onClick={() => setInstrumentFilter(null)}>Select all</Button>
+          </div>
+          <div className="instrument-filter__list">
+            {options.length === 0 ? <p className="instrument-filter__none">No instruments match</p> : null}
+            {options.map(instrument => {
+              const count = strategies.filter(s => tradedInstruments(s).includes(instrument)).length;
+              return (
+                <div key={instrument} className="instrument-filter__option">
+                  <label>
+                    <input type="checkbox" checked={chosen == null || chosen.has(instrument)} onChange={event => toggle(instrument, event.target.checked)} />
+                    <MarketName instrument={instrument} size="sm" />
+                    <span className="instrument-filter__venue">{venueName(parseMarket(instrument).venue)}</span>
+                    <span className="instrument-filter__count">{count}</span>
+                  </label>
+                  <Button size="sm" variant="ghost" className="instrument-filter__only" aria-label={`Only ${instrument}`} onClick={() => setInstrumentFilter(new Set([instrument]))}>Only</Button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </Popover>
@@ -333,7 +363,6 @@ function StrategiesCard() {
     setPref("sort", { key, dir: sort.key === key ? (sort.dir === 1 ? -1 : 1) : firstDirection(key) });
   };
 
-  const filters: (Severity | null)[] = [null, "critical", "warning", "ok"];
   return (
     <Card flush aria-labelledby="strategies-title">
       <CardHeader
@@ -347,20 +376,7 @@ function StrategiesCard() {
               onChange={value => setPref("strategyView", value)}
               options={STRATEGY_VIEWS.map(v => ({ value: v, label: <>{VIEW_LABEL[v].label} <span className="subtle">{viewCounts[v]}</span></>, title: VIEW_LABEL[v].hint }))}
             />
-            <InstrumentFilter shown={shown} />
-            <ScrollRow className="filter-row" role="group" aria-label="Filter by health">
-              {filters.map(key => (
-                <FilterPill
-                  key={key ?? "all"}
-                  pressed={filter === key}
-                  onClick={() => setHealthFilter(filter === key ? null : key)}
-                  count={key ? counts[key] : listed.length}
-                >
-                  {key ? <StatusDot tone={key} /> : null}
-                  {key ? SEVERITY_LABEL[key] : "All"}
-                </FilterPill>
-              ))}
-            </ScrollRow>
+            <StrategyFilter shown={shown} counts={counts} total={listed.length} />
             <Select<TableView>
               label="Columns"
               value={prefs.tableView}
@@ -399,7 +415,7 @@ export function OverviewPage() {
   useTopics("strategies", "alerts", "tick", "prefs");
   const instruments = new Set(Array.from(state.strategies.values()).flatMap(s => strategyInstruments(s)));
   return (
-    <div className="page page--summary">
+    <div className="page">
       <PageHeader
         title="Overview"
         subtitle={
