@@ -2108,7 +2108,13 @@ fn every_request_is_timed_sent_or_not() {
     thread::sleep(Duration::from_millis(100));
     socket.release_sends();
     // Only cancel(w1) and place(o3) go out; o2 never touches the wire.
-    assert_eq!(socket.expect_send().txs().len(), 2);
+    // Releasing held replies frees slots as each batch reply arrives, so the
+    // two transactions may go out in one 2-tx batch or two 1-tx frames.
+    let mut after_window = 0;
+    while after_window < 2 {
+        after_window += socket.expect_send().txs().len();
+    }
+    assert_eq!(after_window, 2);
 
     let sent = crate::worker::wait_for_timings(&mut venue, 7);
     assert_eq!(
