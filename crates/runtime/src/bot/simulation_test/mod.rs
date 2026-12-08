@@ -43,6 +43,7 @@
 
 use super::*;
 
+mod book_truth;
 mod feed;
 mod market;
 mod plan;
@@ -211,6 +212,19 @@ fn check(plan: &Plan, determinism: bool) -> Result<(), String> {
     }
     if run.resting > 0 {
         problems.push(format!("{} orders rest after shutdown", run.resting));
+    }
+    if !run.book_truth_violations.is_empty() {
+        let preview = run
+            .book_truth_violations
+            .iter()
+            .take(5)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        problems.push(format!(
+            "{} book-truth violation(s): {preview}",
+            run.book_truth_violations.len()
+        ));
     }
     if determinism {
         let again = world::run(plan, &config);
