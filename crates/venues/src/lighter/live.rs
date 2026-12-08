@@ -222,6 +222,7 @@ fn start(
         )
         .await
     })?;
+    while orders.signer().precompute_one()? {}
     Ok(Session {
         websocket_url: config.websocket_url,
         rest,
@@ -320,20 +321,9 @@ impl Session {
             self.untimed
                 .settle(&self.output, |internal_order_id| orders.is_queued(internal_order_id));
             let next_deadline = sent_at.front().map(|(_, at)| *at + SEND_REPLY_TIMEOUT);
+            let needs_precompute = self.orders.signer().needs_precompute();
             tokio::select! {
-                _ = async {
-                    match next_deadline {
-                        Some(deadline) => tokio::time::sleep_until(deadline).await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    return disconnected("Lighter send reply timed out".to_owned());
-                }
-                frame = self.socket.next() => {
-                    if let Err(end) = self.on_frame(frame, &mut sent_at).await {
-                        return end;
-                    }
-                }
+                biased;
                 command = self.commands.recv() => match command {
                     Some(command) => {
                         self.on_command(command);
@@ -348,6 +338,19 @@ impl Session {
                         return SessionEnd::Shutdown;
                     }
                 },
+                frame = self.socket.next() => {
+                    if let Err(end) = self.on_frame(frame, &mut sent_at).await {
+                        return end;
+                    }
+                }
+                _ = async {
+                    match next_deadline {
+                        Some(deadline) => tokio::time::sleep_until(deadline).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    return disconnected("Lighter send reply timed out".to_owned());
+                }
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
                         return disconnected(format!(
@@ -363,6 +366,14 @@ impl Session {
                         && let Err(end) = self.renew_connection().await
                     {
                         return end;
+                    }
+                }
+                _ = tokio::task::yield_now(), if needs_precompute => {
+                    if let Err(error) = self.orders.signer().precompute_one() {
+                        return SessionEnd::Fatal {
+                            error: ExecutionError::new(error),
+                            connected: true,
+                        };
                     }
                 }
             }
