@@ -60,7 +60,7 @@ export const DEFAULT_DESIGN: Design = {
   density: "comfortable",
   quietBooks: true,
   compactHeader: true,
-  flatBooks: false,
+  flatBooks: true,
   quietControls: true,
   priceChart: true,
   pulseLabels: false,

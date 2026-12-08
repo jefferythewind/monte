@@ -5,8 +5,8 @@
  */
 
 /* ---- 1. Quiet books: faint per-level bars, neutral prices ---- */
-.dz-quiet-books .ladder__row--ask .ladder__bar { background: color-mix(in oklab, var(--color-ask) 10%, transparent); }
-.dz-quiet-books .ladder__row--bid .ladder__bar { background: color-mix(in oklab, var(--color-bid) 10%, transparent); }
+.dz-quiet-books .ladder__row--ask .ladder__bar { background: color-mix(in oklab, var(--color-ask) 7%, transparent); }
+.dz-quiet-books .ladder__row--bid .ladder__bar { background: color-mix(in oklab, var(--color-bid) 8%, transparent); }
 .dz-quiet-books .ladder__row:not(.ladder__row--mine) .ladder__price { color: var(--color-text); }
 .dz-quiet-books .ladder__row:not(.ladder__row--mine) .ladder__size { color: var(--color-text-muted); }
 
@@ -20,7 +20,9 @@
 
 /* ---- 4. Books without the outer card ---- */
 .books-flat { display: flex; flex-direction: column; gap: var(--space-3); }
-.books-flat__head { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height-sm); }
+.books-flat .books { padding: 0; }
+/* Inset like a card's header, so the section title lines up with the titles inside cards. */
+.books-flat__head { display: flex; align-items: center; gap: var(--space-3); min-height: var(--control-height-sm); padding-inline: var(--card-pad, var(--space-5)); }
 .books-flat__head h2 { font-size: var(--text-base); font-weight: var(--weight-semibold); }
 .books-flat__head .books-flat__actions { margin-left: auto; display: flex; align-items: center; gap: var(--space-3); }
 

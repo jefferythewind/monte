@@ -21,7 +21,7 @@
 .shell--rail-open .right-panel { transition: width var(--duration-move) var(--ease-drawer); }
 :root[data-resizing] .frame { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .frame, .shell--rail-open .right-panel { transition: none; }
+  .frame, .shell--rail-open .right-panel, .brand__word, .brand__rest { transition: none; }
 }
 
 /* ---- Sidebar ---- */
@@ -54,7 +54,7 @@
 .sidebar--collapsed .nav-link__label, .sidebar--collapsed .nav-link__trailing, .sidebar--collapsed .sidebar__section { display: none; }
 .sidebar--collapsed .sidebar__brand { flex-direction: column; height: auto; gap: var(--space-2); }
 .sidebar__nav { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; overflow: auto; margin: 0 calc(-1 * var(--space-1)); padding: 0 var(--space-1); }
-.sidebar__section { padding: var(--space-5) var(--space-3) var(--space-2); color: var(--color-text-subtle); font-size: var(--text-2xs); font-weight: var(--weight-medium); text-transform: uppercase; letter-spacing: var(--tracking-caps); }
+.sidebar__section { padding: var(--space-5) var(--space-3) var(--space-2); color: var(--color-text-subtle); font-size: var(--text-2xs); font-weight: var(--weight-medium); letter-spacing: var(--tracking-caps); }
 .sidebar--collapsed .sidebar__nav { padding-top: var(--space-4); }
 .sidebar__strategies { display: flex; flex-direction: column; gap: 2px; }
 .sidebar__none { padding: var(--space-2) var(--space-3); color: var(--color-text-subtle); font-size: var(--text-md); }
@@ -215,18 +215,24 @@
   .status-pill--armed { width: 32px; padding: 0; justify-content: center; }
 }
 @container topbar (max-width: 760px) {
+  /* Narrow: the wordmark folds to its "m". */
+  .topbar--nav .brand__word { width: calc(var(--brand-height) * 262 / 242); }
+  .topbar--nav .brand__rest { opacity: 0; }
   .topnav__switcher-label { max-width: 120px; }
   .pulse__item--zero { display: none; }
 }
 @container topbar (max-width: 520px) {
   .topnav__switcher-label { max-width: 72px; }
   .topbar--nav .brand { margin-right: 0; }
-  /* The "m" alone where the wordmark would crowd the bar. */
-  .brand__word { display: none; }
-  .brand__glyph { display: block; }
+
 }
 
-.page { padding: var(--space-4) var(--page-gutter) var(--space-12); max-width: 1680px; width: 100%; }
+/* Workspaces (a strategy, the instruments) use the whole sheet: more width
+   is more books side by side, and the side panel stays next to them. A
+   summary page (the overview) keeps lines short enough to read across and
+   sits centred instead of leaving an empty band on one side. */
+.page { padding: var(--space-4) var(--page-gutter) var(--space-12); width: 100%; }
+.page--summary { max-width: 1600px; margin-inline: auto; }
 .dot-sep { width: 3px; height: 3px; border-radius: 50%; background: var(--color-text-subtle); }
 
 @media (max-width: 1100px) {
@@ -245,7 +251,17 @@
   :root { --page-gutter: var(--space-4); }
 }
 .brand__mark { flex: none; display: block; }
-.brand__glyph { display: none; }
+/* The wordmark's box: full width, or just the "m" (256 of 1024 units). */
+.brand__word {
+  --brand-full: calc(var(--brand-height) * 1024 / 242);
+  display: block;
+  width: var(--brand-full);
+  overflow: hidden;
+  transition: width var(--duration-move) var(--ease-drawer);
+}
+.brand__rest { transition: opacity var(--duration-base) var(--ease-out); }
+.sidebar--collapsed .brand__word { width: calc(var(--brand-height) * 262 / 242); }
+.sidebar--collapsed .brand__rest { opacity: 0; }
 
 /* ---- Frozen data: the backend stopped sending, what is shown is old ---- */
 .shell main,

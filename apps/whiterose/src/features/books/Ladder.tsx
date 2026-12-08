@@ -63,7 +63,7 @@ function Spread({ book, decimals }: { book: Book; decimals: number }) {
   const move = book.previousMid != null && book.mid != null ? Math.sign(book.mid - book.previousMid) : 0;
   return (
     <div className="ladder__spread">
-      <span className="ladder__spread-label">Spread <b>{f.bps(book.spread_bps, 2)}</b></span>
+      <span className="ladder__spread-label">Spread <b>{f.bps(book.spread_bps, 1)}</b></span>
       <span className={cx("ladder__mid", move > 0 && "pos", move < 0 && "neg")}>
         {move ? <Icon name={move > 0 ? "arrowUp" : "arrowDown"} size={12} /> : null}
         {midText(book.mid, decimals)}
@@ -184,15 +184,15 @@ function OursLine({ instrument, book, strategyId }: { instrument: string; book?:
   const tip = "Open orders: count and remaining quantity, including those sent and not yet acknowledged and pending cancels";
   return (
     <ScrollRow className="ladder-card__ours" data-selectable>
-      <Tag tone={bidCount ? "bid" : "neutral"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
-      <Tag tone={askCount ? "ask" : "neutral"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
+      <Tag dot={bidCount ? "bid" : "muted"} title={`${tip} (bids)`}>{bidCount} bid · {f.compact(bidQty)}</Tag>
+      <Tag dot={askCount ? "ask" : "muted"} title={`${tip} (asks)`}>{askCount} ask · {f.compact(askQty)}</Tag>
       {held != null && Number.isFinite(held) ? (
-        <Tag tone={held > 0 ? "bid" : held < 0 ? "ask" : "neutral"} outline title={`${f.strategyName(strategyId!)} position on this instrument: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
+        <Tag outline title={`${f.strategyName(strategyId!)} position on this instrument: ${f.quantity(held)}`}>Pos {held > 0 ? "+" : ""}{f.compact(held)}</Tag>
       ) : null}
       {Array.from(fair, ([label, item]) => {
         const offset = book?.mid ? ((item.value - book.mid) / book.mid) * 1e4 : null;
         return (
-          <Tag key={label} tone="accent" title={`${item.who.join(", ")} fair value`}>
+          <Tag key={label} dot="accent" title={`${item.who.join(", ")} fair value`}>
             FV {label}
             {offset != null ? <em className="fv-offset">{f.signed(offset, 1)}</em> : null}
           </Tag>

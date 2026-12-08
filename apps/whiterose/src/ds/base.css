@@ -50,10 +50,11 @@ svg { display: block; }
 
 * { scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
 
-/* Small uppercase labels share one voice: mono, tight, quiet. */
+/* Small labels share one voice: sans, sentence case, quiet. */
 .ds-section-label, .ds-table th, .ladder__head, .ds-menu__label, .ds-command__group, .sidebar__section, .stats-strip dt, .ds-tag--caps {
   font-family: var(--font-label);
   font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
   letter-spacing: var(--tracking-caps);
 }
 

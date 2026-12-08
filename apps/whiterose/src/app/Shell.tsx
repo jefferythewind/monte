@@ -12,7 +12,7 @@ import { sortedStrategies } from "../features/strategies/model.tsx";
 import { SEVERITY_LABEL } from "../features/strategies/bits.tsx";
 import { MarketStack } from "../features/assets/MarketIdentity.tsx";
 import { navigate, routeHref, type Route } from "./router.ts";
-import { BrandGlyph, BrandMark } from "./BrandMark.tsx";
+import { BrandMark } from "./BrandMark.tsx";
 import { design } from "./design.ts";
 import { connectionActions } from "./connection.ts";
 import "./shell.css";
@@ -62,7 +62,7 @@ export function Sidebar({ route }: { route: Route }) {
     <aside className={cx("sidebar", collapsed && "sidebar--collapsed")} aria-label="Navigation">
       <div className="sidebar__brand">
         <a href="#/overview" className="brand" aria-label="monte overview">
-          {collapsed ? <BrandGlyph size={20} /> : <BrandMark />}
+          <BrandMark />
         </a>
         <IconButton
           icon="sidebar"
@@ -263,8 +263,7 @@ export function TopNav({ route, onSearch, railAvailable }: { route: Route; onSea
   return (
     <header className="topbar topbar--nav">
       <a href="#/overview" className="brand" aria-label="monte overview">
-        <span className="brand__word"><BrandMark /></span>
-        <span className="brand__glyph"><BrandGlyph size={20} /></span>
+        <BrandMark />
       </a>
       <nav className="topnav" aria-label="Pages">
         <a className={cx("topnav__link", route.page === "overview" && "topnav__link--active")} href={routeHref({ page: "overview" })} aria-current={route.page === "overview" ? "page" : undefined}>

@@ -60,7 +60,7 @@ function figures(strategy: Strategy) {
     },
     {
       key: "fills", label: "Fills", value: fills.toLocaleString("en-US"), tone: "" as const,
-      sub: `${f.money(strategy.fill_volume_quote, quoteOf(tradedInstruments(strategy)))} · ${submits ? f.percent(fills / submits, 1) : "—"} of submits`,
+      sub: `${f.money(strategy.fill_volume_quote, quoteOf(tradedInstruments(strategy)))} · ${submits ? f.percent(fills / submits, 1) : "—"} filled`,
       trend: <Sparkline values={deltas(samples.map(s => s.fills))} width={120} height={22} tone="accent" />,
     },
     {

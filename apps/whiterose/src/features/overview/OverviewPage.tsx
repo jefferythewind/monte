@@ -399,7 +399,7 @@ export function OverviewPage() {
   useTopics("strategies", "alerts", "tick", "prefs");
   const instruments = new Set(Array.from(state.strategies.values()).flatMap(s => strategyInstruments(s)));
   return (
-    <div className="page">
+    <div className="page page--summary">
       <PageHeader
         title="Overview"
         subtitle={

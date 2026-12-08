@@ -94,7 +94,7 @@
   animation: rail-peek-in var(--duration-fast) var(--ease-out);
 }
 @keyframes rail-peek-in { from { opacity: 0; translate: 4px 0; } }
-.rail-peek__title { font-family: var(--font-label); font-size: var(--text-2xs); letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--color-text-subtle); margin-bottom: var(--space-1); }
+.rail-peek__title { font-family: var(--font-label); font-size: var(--text-2xs); letter-spacing: var(--tracking-caps); color: var(--color-text-subtle); margin-bottom: var(--space-1); }
 .rail-peek__body { display: flex; flex-direction: column; gap: var(--space-2); animation: rail-peek-swap var(--duration-fast) var(--ease-out); }
 @keyframes rail-peek-swap { from { opacity: 0; } }
 .rail-peek__value { font-size: var(--text-base); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }

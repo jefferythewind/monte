@@ -11,7 +11,7 @@
   color: var(--color-text-subtle);
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
-  text-transform: uppercase;
+ 
   letter-spacing: var(--tracking-caps);
   text-align: left;
   white-space: nowrap;

@@ -1,6 +1,8 @@
 .ladder-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  /* Books grow to a readable width and no further: on a wide sheet the
+     spare room stays at the end rather than stretching every level row. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 560px));
   gap: var(--space-4);
   align-items: start;
 }
@@ -55,7 +57,7 @@
   color: var(--color-text-subtle);
   font-size: var(--text-2xs);
   font-weight: var(--weight-medium);
-  text-transform: uppercase;
+ 
   letter-spacing: var(--tracking-caps);
   border-top: 1px solid var(--color-divider);
 }
@@ -104,7 +106,8 @@
   border-bottom: 1px solid var(--color-border-strong);
   font-size: var(--text-sm);
 }
-.ladder__spread-label { color: var(--color-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* May run into the price column, which the mid leaves empty on its left: never cut. */
+.ladder__spread-label { color: var(--color-text-muted); white-space: nowrap; overflow: visible; }
 .ladder__spread-label b { color: var(--color-text); font-weight: var(--weight-medium); margin-left: 4px; }
 .ladder__mid {
   grid-column: 2 / span 2;

@@ -25,6 +25,14 @@
   --gray-900: oklch(0.175 0.006 258);
   --gray-950: oklch(0.145 0.005 258);
 
+  /* The monte brand colour (#a4affd, 400) and its ramp, same hue in OKLCH. */
+  --brand-200: #d4dbff;
+  --brand-300: #bbc6ff;
+  --brand-400: #a4affd;
+  --brand-500: #838df3;
+  --brand-600: #5f65d5;
+  --brand-700: #4648ae;
+  --brand-800: #30327a;
   --lavender-300: #cbc8ff;
   --lavender-400: #b2aeff;
   --lavender-500: #9893ff;
@@ -68,9 +76,9 @@
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Roboto Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
   /* Small labels: section names, table and ladder headers, counts. */
-  --font-label: var(--font-mono);
+  --font-label: var(--font-sans);
 
-  --text-2xs: 10px;
+  --text-2xs: 11px;
   --text-xs: 11px;
   --text-sm: 12px;
   --text-md: 13px;
@@ -86,7 +94,7 @@
 
   --leading-tight: 1.2;
   --leading-normal: 1.45;
-  --tracking-caps: 0.04em;
+  --tracking-caps: 0;
 
   /*
    * Motion. Fast and restrained: a strong ease-out for nearly everything,
@@ -148,15 +156,17 @@
   --color-text-subtle: oklch(0.62 0.01 258);
   --color-text-inverse: var(--gray-950);
 
-  --color-accent: var(--lavender-500);
-  --color-accent-strong: var(--lavender-400);
-  --color-accent-soft: rgba(152, 147, 255, 0.14);
+  /* The brand colour leads: active states, focus, the primary action, links. */
+  --color-accent: var(--brand-400);
+  --color-accent-strong: var(--brand-300);
+  --color-accent-soft: rgba(164, 175, 253, 0.14);
   --color-accent-2: var(--orange-500);
-  --color-focus: var(--lavender-400);
+  --color-focus: var(--brand-400);
 
-  --color-primary-bg: var(--gray-50);
+  /* Dark text on the brand colour: 9.2:1. */
+  --color-primary-bg: var(--brand-400);
   --color-primary-text: var(--gray-950);
-  --color-primary-hover: var(--gray-0);
+  --color-primary-hover: var(--brand-300);
 
   --color-pos: var(--green-400);
   --color-neg: var(--red-400);
@@ -168,14 +178,14 @@
   --color-warning-soft: rgba(247, 195, 95, 0.12);
   --color-ok: var(--green-400);
   --color-ok-soft: rgba(95, 214, 155, 0.12);
-  --color-info-soft: rgba(152, 147, 255, 0.12);
+  --color-info-soft: rgba(164, 175, 253, 0.12);
 
   --color-bid: var(--blue-400);
   --color-bid-soft: rgba(121, 170, 255, 0.13);
   --color-ask: var(--orange-400);
   --color-ask-soft: rgba(255, 168, 107, 0.13);
 
-  --chart-1: var(--lavender-500);
+  --chart-1: var(--brand-400);
   --chart-2: var(--orange-500);
   --chart-3: var(--teal-400);
   --chart-4: var(--blue-400);
@@ -184,12 +194,12 @@
   --chart-grid: rgba(255, 255, 255, 0.05);
   --chart-axis: var(--gray-500);
   /* Markout horizons: one hue, ordinal; the longest horizon reads strongest. */
-  --horizon-1: #52539f;
-  --horizon-2: #6668c4;
-  --horizon-3: #7c7fe5;
-  --horizon-4: #9499fa;
-  --horizon-5: #b0b6ff;
-  --horizon-6: #ccd2ff;
+  --horizon-1: #444993;
+  --horizon-2: #5a60bb;
+  --horizon-3: #717adf;
+  --horizon-4: #8d97f7;
+  --horizon-5: #adb8fe;
+  --horizon-6: #d0d8ff;
 
   --shadow-popover: 0 16px 48px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
   --shadow-modal: 0 32px 96px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(255, 255, 255, 0.08);
@@ -216,15 +226,17 @@
   --color-text-subtle: oklch(0.52 0.012 258);
   --color-text-inverse: var(--gray-0);
 
-  --color-accent: var(--lavender-600);
-  --color-accent-strong: var(--lavender-600);
-  --color-accent-soft: rgba(122, 116, 240, 0.12);
+  /* On light surfaces the brand hue goes a step darker to stay legible:
+     600 clears 4.5:1 on white, as text and behind white text. */
+  --color-accent: var(--brand-600);
+  --color-accent-strong: var(--brand-700);
+  --color-accent-soft: rgba(95, 101, 213, 0.1);
   --color-accent-2: var(--orange-600);
-  --color-focus: var(--lavender-600);
+  --color-focus: var(--brand-600);
 
-  --color-primary-bg: var(--gray-900);
+  --color-primary-bg: var(--brand-600);
   --color-primary-text: var(--gray-0);
-  --color-primary-hover: var(--gray-700);
+  --color-primary-hover: var(--brand-700);
 
   /* Status colours are also text: these clear 4.5:1 on every light surface. */
   --color-pos: #147a4a;
@@ -236,14 +248,14 @@
   --color-warning-soft: rgba(194, 132, 27, 0.12);
   --color-ok: #147a4a;
   --color-ok-soft: rgba(31, 154, 95, 0.1);
-  --color-info-soft: rgba(122, 116, 240, 0.1);
+  --color-info-soft: rgba(95, 101, 213, 0.1);
 
   --color-bid: #2c62c0;
   --color-bid-soft: rgba(59, 116, 216, 0.1);
   --color-ask: #a8531a;
   --color-ask-soft: rgba(224, 113, 44, 0.1);
 
-  --chart-1: var(--lavender-600);
+  --chart-1: var(--brand-600);
   --chart-2: var(--orange-600);
   --chart-3: #1f9e9b;
   --chart-4: var(--blue-600);
@@ -251,12 +263,12 @@
   --chart-6: var(--amber-600);
   --chart-grid: rgba(0, 0, 0, 0.05);
   --chart-axis: var(--gray-400);
-  --horizon-1: #a3a9f6;
-  --horizon-2: #888dec;
-  --horizon-3: #7071dd;
-  --horizon-4: #5a56c7;
-  --horizon-5: #4640a7;
-  --horizon-6: #332d83;
+  --horizon-1: #afb9f8;
+  --horizon-2: #8b95ee;
+  --horizon-3: #6e76e1;
+  --horizon-4: #5558c8;
+  --horizon-5: #4244a3;
+  --horizon-6: #30327a;
 
   --shadow-popover: 0 12px 40px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
   --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.06);

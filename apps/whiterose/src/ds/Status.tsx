@@ -12,11 +12,18 @@ export interface TagProps extends HTMLAttributes<HTMLSpanElement> {
   tone?: "neutral" | "accent" | "ok" | "warning" | "critical" | "bid" | "ask";
   outline?: boolean;
   caps?: boolean;
+  /** A neutral tag led by a small dot in this colour: the hue marks the side without filling the tag. */
+  dot?: "bid" | "ask" | "accent" | "muted";
   children: ReactNode;
 }
 
-export function Tag({ tone = "neutral", outline, caps, className, title, ...rest }: TagProps) {
-  return <span className={cx("ds-tag", `ds-tag--${tone}`, outline && "ds-tag--outline", caps && "ds-tag--caps", className)} data-tip={title} {...rest} />;
+export function Tag({ tone = "neutral", outline, caps, dot, className, title, children, ...rest }: TagProps) {
+  return (
+    <span className={cx("ds-tag", `ds-tag--${tone}`, outline && "ds-tag--outline", caps && "ds-tag--caps", className)} data-tip={title} {...rest}>
+      {dot ? <span className={cx("ds-tag__dot", `ds-tag__dot--${dot}`)} aria-hidden="true" /> : null}
+      {children}
+    </span>
+  );
 }
 
 /** A count. Critical by default; `tone` for a warning or a neutral one (`muted` is the same as neutral). */
