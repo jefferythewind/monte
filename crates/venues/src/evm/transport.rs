@@ -223,6 +223,9 @@ pub struct RpcTransport {
     /// Makes polling's reads off the caller's thread, once
     /// [`ChainTransport::read_off_thread`] starts it.
     reader: Option<Reader>,
+    /// Next nonce after the last receipt confirmed by a fatal sweep, so a
+    /// subsequent sweep round cannot regress behind a lagging node.
+    sweep_next_nonce: Option<u64>,
 }
 
 impl RpcTransport {
@@ -348,6 +351,7 @@ impl RpcTransport {
             fault: None,
             last_outside_sender_check: None,
             reader: None,
+            sweep_next_nonce: None,
         })
     }
 
@@ -403,6 +407,66 @@ impl RpcTransport {
                 )));
             }
             std::thread::sleep(STARTUP_RECEIPT_POLL);
+        }
+        Ok(())
+    }
+
+    /// Send each `(data, gas_limit)` call and block until it has a receipt,
+    /// for a fatal sweep after the transport has stopped. Bypasses any latched
+    /// fault, avoids `poll()` (which fails on faults, reorgs, or timed-out
+    /// pending transactions and may have an off-thread reader attached), uses
+    /// a fresh [`SyncSender`] so a saturated in-flight count cannot block
+    /// cleanup, and re-seeds the nonce from the chain so an outside sender or
+    /// prior nonce gap does not prevent cancels from landing.
+    pub(crate) fn send_sweep_and_await_receipts(
+        &mut self,
+        calls: Vec<(Vec<u8>, u64)>,
+    ) -> Result<()> {
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let Some(signer) = &self.signer else {
+            return Err(error(format!(
+                "{} transport only watches {}; it sends nothing",
+                self.venue, self.address
+            )));
+        };
+        let to = parse_contract_address(&self.contract)?;
+        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
+        let sender = SyncSender::new(self.venue, self.rpc.url(), NonceSequence::default())?;
+        let pending_nonce = self.rpc.hex_u64(
+            "eth_getTransactionCount",
+            json!([self.address(), "pending"]),
+        )?;
+        let mut nonce = self
+            .sweep_next_nonce
+            .map_or(pending_nonce, |next| pending_nonce.max(next));
+        for (data, gas_limit) in calls {
+            let transaction = Eip1559Transaction {
+                chain_id: self.chain_id,
+                nonce,
+                max_priority_fee_per_gas,
+                max_fee_per_gas,
+                gas_limit,
+                to,
+                value: 0,
+                data,
+            };
+            let raw = signer
+                .sign_eip1559(&transaction)
+                .map_err(|_| error(format!("{} transaction signing failed", self.venue)))?;
+            let signed = SignedTransaction::new(raw, nonce, gas_limit);
+            let receipt = sender.send_and_await_receipt(
+                signed,
+                &format!("fatal sweep nonce {nonce}"),
+                self.config.pending_timeout,
+            )?;
+            self.gas_spent
+                .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
+            nonce = nonce
+                .checked_add(1)
+                .ok_or_else(|| error("nonce overflow"))?;
+            self.sweep_next_nonce = Some(nonce);
         }
         Ok(())
     }

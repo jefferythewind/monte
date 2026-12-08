@@ -64,6 +64,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                 perp_id: params.perp_id,
                 account_id,
                 leverage_hdths,
+                sweep: false,
             },
             "Perpl",
         )?;
@@ -83,6 +84,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                             perp_id,
                             account_id,
                             leverage_hdths,
+                            sweep: true,
                         },
                         "Perpl",
                         "fatal error",

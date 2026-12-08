@@ -158,6 +158,7 @@ pub(super) struct RestingCloids<'a> {
     pub(super) transport: &'a mut RpcTransport,
     pub(super) market: &'a str,
     pub(super) deposited_balances: bool,
+    pub(super) sweep: bool,
 }
 
 impl RestingAtStartup for RestingCloids<'_> {
@@ -201,7 +202,11 @@ impl RestingAtStartup for RestingCloids<'_> {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        self.transport.send_and_await_receipts(calls)
+        if self.sweep {
+            self.transport.send_sweep_and_await_receipts(calls)
+        } else {
+            self.transport.send_and_await_receipts(calls)
+        }
     }
 }
 

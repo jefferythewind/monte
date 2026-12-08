@@ -171,6 +171,11 @@ impl SyncSender {
         self.nonces().issued_end()
     }
 
+    #[cfg(test)]
+    pub(crate) fn saturate_in_flight(&self) {
+        self.in_flight.store(MAX_IN_FLIGHT_SENDS, Ordering::SeqCst);
+    }
+
     fn nonces(&self) -> MutexGuard<'_, NonceSequence> {
         self.nonces.lock().unwrap_or_else(|e| e.into_inner())
     }

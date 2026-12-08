@@ -52,6 +52,7 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
                 transport: &mut transport,
                 market: &params.market_address,
                 deposited_balances,
+                sweep: false,
             },
             "Crystal",
         )?;
@@ -70,6 +71,7 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
                             transport: venue.transport_mut(),
                             market: &market,
                             deposited_balances,
+                            sweep: true,
                         },
                         "Crystal",
                         "fatal error",

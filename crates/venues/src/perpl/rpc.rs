@@ -308,6 +308,7 @@ pub(super) struct RestingPerplOrders<'a> {
     pub(super) perp_id: u64,
     pub(super) account_id: u64,
     pub(super) leverage_hdths: u128,
+    pub(super) sweep: bool,
 }
 
 impl RestingAtStartup for RestingPerplOrders<'_> {
@@ -350,7 +351,11 @@ impl RestingAtStartup for RestingPerplOrders<'_> {
                 )
             })
             .collect();
-        self.transport.send_and_await_receipts(calls)
+        if self.sweep {
+            self.transport.send_sweep_and_await_receipts(calls)
+        } else {
+            self.transport.send_and_await_receipts(calls)
+        }
     }
 }
 
