@@ -357,9 +357,80 @@ impl HelloTradeOrders {
         Ok(json!({"type": "authenticate", "signature": signature.to_json()}))
     }
 
+    /// Apply one raw JSON text frame from the trading websocket without
+    /// building an intermediate `serde_json::Value` tree.
+    pub(crate) fn on_text(
+        &mut self,
+        text: &str,
+        now: Timestamp,
+    ) -> Result<Reaction, ExecutionError> {
+        let incoming: WsIncoming<'_> = match serde_json::from_str(text) {
+            Ok(incoming) => incoming,
+            Err(error) => {
+                if let Ok(kind) = serde_json::from_str::<WsType<'_>>(text)
+                    && !matches!(
+                        kind.kind.as_deref(),
+                        Some("orderPlaced" | "error" | "executionReport" | "massCanceled")
+                    )
+                {
+                    return Ok(Reaction::default());
+                }
+                return Err(fatal(format!(
+                    "HelloTrade sent invalid JSON ({error}): {text}"
+                )));
+            }
+        };
+        let mut reaction = Reaction::default();
+        match incoming.kind.as_deref() {
+            Some("orderPlaced") => {
+                let Some(trader_order_id) = incoming.trader_order_id else {
+                    return Err(fatal(format!("orderPlaced without traderOrderId: {text}")));
+                };
+                if self.orders.contains_key(&trader_order_id) {
+                    self.placement_done(trader_order_id, now, &mut reaction);
+                }
+            }
+            Some("error") => self.on_error_fields(
+                incoming.code.unwrap_or_default(),
+                incoming.message.as_deref().unwrap_or_default(),
+                incoming.trader_order_id,
+                now,
+                &mut reaction,
+            )?,
+            Some("executionReport") => {
+                let view = ReportView {
+                    message_type: incoming.message_type.as_deref().unwrap_or_default(),
+                    instrument: incoming.instrument.as_deref(),
+                    trader_order_id: incoming.trader_order_id,
+                    event_timestamp: incoming.event_timestamp,
+                    order_id: incoming.order_id,
+                    cancel_reason: incoming.cancel_reason.as_deref(),
+                    match_id: incoming.match_id,
+                    message: incoming.message.as_deref(),
+                    side: incoming.side.as_deref(),
+                    last_filled_price: incoming.last_filled_price.as_deref(),
+                    last_filled_quantity: incoming.last_filled_quantity.as_deref(),
+                    remaining_open_quantity: incoming.remaining_open_quantity.as_deref(),
+                    maker_taker: incoming.maker_taker.as_deref(),
+                    raw: &text,
+                };
+                self.on_report_view(&view, now, &mut reaction)?;
+            }
+            Some("massCanceled") => eprintln!(
+                "HelloTrade cancelled {} resting orders",
+                incoming
+                    .number_of_orders
+                    .map_or_else(|| "null".to_owned(), |n| n.to_string())
+            ),
+            _ => {}
+        }
+        Ok(reaction)
+    }
+
     /// Apply one message from the trading websocket. An error is fatal: the
     /// venue did something this state cannot account for, such as filling an
     /// order this strategy did not place or busting a fill.
+    #[cfg(test)]
     pub(crate) fn on_message(
         &mut self,
         message: &Value,
@@ -368,8 +439,32 @@ impl HelloTradeOrders {
         let mut reaction = Reaction::default();
         match message["type"].as_str() {
             Some("orderPlaced") => self.on_placed(message, now, &mut reaction)?,
-            Some("error") => self.on_error(message, now, &mut reaction)?,
-            Some("executionReport") => self.on_report(message, now, &mut reaction)?,
+            Some("error") => self.on_error_fields(
+                message["code"].as_i64().unwrap_or_default(),
+                message["message"].as_str().unwrap_or_default(),
+                message["traderOrderId"].as_u64(),
+                now,
+                &mut reaction,
+            )?,
+            Some("executionReport") => {
+                let view = ReportView {
+                    message_type: message["messageType"].as_str().unwrap_or_default(),
+                    instrument: message["instrument"].as_str(),
+                    trader_order_id: message["traderOrderId"].as_u64(),
+                    event_timestamp: message["eventTimestamp"].as_u64(),
+                    order_id: message["orderId"].as_u64(),
+                    cancel_reason: message["cancelReason"].as_str(),
+                    match_id: message["matchId"].as_u64(),
+                    message: message["message"].as_str(),
+                    side: message["side"].as_str(),
+                    last_filled_price: message["lastFilledPrice"].as_str(),
+                    last_filled_quantity: message["lastFilledQuantity"].as_str(),
+                    remaining_open_quantity: message["remainingOpenQuantity"].as_str(),
+                    maker_taker: message["makerTaker"].as_str(),
+                    raw: message,
+                };
+                self.on_report_view(&view, now, &mut reaction)?;
+            }
             // A `cancelAll`'s reply; each order it cancelled has its own report.
             Some("massCanceled") => eprintln!(
                 "HelloTrade cancelled {} resting orders",
@@ -382,6 +477,7 @@ impl HelloTradeOrders {
         Ok(reaction)
     }
 
+    #[cfg(test)]
     fn on_placed(
         &mut self,
         message: &Value,
@@ -442,18 +538,16 @@ impl HelloTradeOrders {
         }
     }
 
-    fn on_error(
+    fn on_error_fields(
         &mut self,
-        message: &Value,
+        code: i64,
+        message: &str,
+        trader_order_id: Option<u64>,
         now: Timestamp,
         reaction: &mut Reaction,
     ) -> Result<(), ExecutionError> {
-        let code = message["code"].as_i64().unwrap_or_default();
-        let reason = format!(
-            "HelloTrade error {code}: {}",
-            message["message"].as_str().unwrap_or_default()
-        );
-        let Some(trader_order_id) = message["traderOrderId"].as_u64() else {
+        let reason = format!("HelloTrade error {code}: {message}");
+        let Some(trader_order_id) = trader_order_id else {
             // Only a request this state did not send, or could not be parsed,
             // fails without naming its order.
             return Err(fatal(reason));
@@ -498,26 +592,28 @@ impl HelloTradeOrders {
         Ok(())
     }
 
-    fn on_report(
+    fn on_report_view(
         &mut self,
-        report: &Value,
+        report: &ReportView<'_>,
         now: Timestamp,
         reaction: &mut Reaction,
     ) -> Result<(), ExecutionError> {
-        let kind = report["messageType"].as_str().unwrap_or_default();
-        let ours = report["instrument"].as_str() == Some(self.units.native_id.as_str());
+        let kind = report.message_type;
+        let ours = report.instrument == Some(self.units.native_id.as_str());
         match kind {
             "Add" | "Modified" | "Suspended" | "OrderStatus" | "Executed" | "Cancelled" => {}
             "TradeCancel" if ours => {
                 return Err(fatal(format!(
                     "HelloTrade busted a fill (match {}); the position no longer matches the venue",
-                    report["matchId"]
+                    report
+                        .match_id
+                        .map_or_else(|| "null".to_owned(), |id| id.to_string())
                 )));
             }
             "Liquidation" | "ManualLiquidation" => {
                 return Err(fatal(format!(
                     "HelloTrade liquidated the account: {}",
-                    report["message"]
+                    report.message.unwrap_or("null")
                 )));
             }
             _ => return Ok(()),
@@ -525,7 +621,7 @@ impl HelloTradeOrders {
         if !ours {
             return Ok(());
         }
-        let trader_order_id = report["traderOrderId"].as_u64();
+        let trader_order_id = report.trader_order_id;
         let Some(trader_order_id) = trader_order_id.filter(|id| self.orders.contains_key(id))
         else {
             let issued_here = trader_order_id.is_some_and(|id| {
@@ -533,26 +629,24 @@ impl HelloTradeOrders {
             });
             if kind == "Executed" && !issued_here {
                 return Err(fatal(format!(
-                    "HelloTrade filled an order this strategy did not place: {report}"
+                    "HelloTrade filled an order this strategy did not place: {}",
+                    report.raw
                 )));
             }
             return Ok(());
         };
         // The venue's time, in nanoseconds; a report without it is stamped
         // on our clock and carries no venue time.
-        let (timestamp, at) = match report["eventTimestamp"].as_u64().filter(|&ts| ts > 0) {
+        let (timestamp, at) = match report.event_timestamp.filter(|&ts| ts > 0) {
             Some(timestamp) => (timestamp, VenueEvent::venue as fn(OrderEvent) -> VenueEvent),
             None => (now, VenueEvent::local as fn(OrderEvent) -> VenueEvent),
         };
-        let venue_order_id = report["orderId"].as_u64();
+        let venue_order_id = report.order_id;
         let order = self
             .orders
             .get_mut(&trader_order_id)
             .expect("order is open");
-        if kind == "Cancelled"
-            && !order.accepted
-            && report["cancelReason"].as_str() == Some("PostOnly")
-        {
+        if kind == "Cancelled" && !order.accepted && report.cancel_reason == Some("PostOnly") {
             let order = self.remove(trader_order_id);
             reaction.events.push(at(OrderEvent::Rejected {
                 timestamp,
@@ -567,7 +661,8 @@ impl HelloTradeOrders {
         if !order.accepted {
             let Some(venue_order_id) = venue_order_id else {
                 return Err(fatal(format!(
-                    "HelloTrade report without orderId: {report}"
+                    "HelloTrade report without orderId: {}",
+                    report.raw
                 )));
             };
             order.accepted = true;
@@ -590,15 +685,22 @@ impl HelloTradeOrders {
                 else {
                     unreachable!("fill_event makes fills");
                 };
-                let lots = report["lastFilledQuantity"]
-                    .as_str()
-                    .ok_or_else(|| fatal(format!("HelloTrade fill without quantity: {report}")))
+                let lots = report
+                    .last_filled_quantity
+                    .ok_or_else(|| {
+                        fatal(format!("HelloTrade fill without quantity: {}", report.raw))
+                    })
                     .and_then(|text| self.units.reported_quantity(text).map_err(fatal))?;
                 order.filled += lots;
                 order.filled_notional += price * quantity;
                 self.position += signed(*side, lots);
                 reaction.events.push(at(fill));
-                if decimal(report, "remainingOpenQuantity")? <= 0.0 {
+                if decimal_opt(
+                    report.remaining_open_quantity,
+                    "remainingOpenQuantity",
+                    report.raw,
+                )? <= 0.0
+                {
                     self.remove(trader_order_id);
                 }
             }
@@ -667,29 +769,101 @@ impl HelloTradeOrders {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct WsType<'a> {
+    #[serde(rename = "type", default, borrow)]
+    kind: Option<std::borrow::Cow<'a, str>>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WsIncoming<'a> {
+    #[serde(rename = "type", default, borrow)]
+    kind: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default)]
+    trader_order_id: Option<u64>,
+    #[serde(default)]
+    code: Option<i64>,
+    #[serde(default, borrow)]
+    message: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default)]
+    number_of_orders: Option<u64>,
+    #[serde(default, borrow)]
+    message_type: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    instrument: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default)]
+    event_timestamp: Option<u64>,
+    #[serde(default)]
+    order_id: Option<u64>,
+    #[serde(default, borrow)]
+    cancel_reason: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default)]
+    match_id: Option<u64>,
+    #[serde(default, borrow)]
+    side: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    last_filled_price: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    last_filled_quantity: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    remaining_open_quantity: Option<std::borrow::Cow<'a, str>>,
+    #[serde(default, borrow)]
+    maker_taker: Option<std::borrow::Cow<'a, str>>,
+}
+
+struct ReportView<'a> {
+    message_type: &'a str,
+    instrument: Option<&'a str>,
+    trader_order_id: Option<u64>,
+    event_timestamp: Option<u64>,
+    order_id: Option<u64>,
+    cancel_reason: Option<&'a str>,
+    match_id: Option<u64>,
+    message: Option<&'a str>,
+    side: Option<&'a str>,
+    last_filled_price: Option<&'a str>,
+    last_filled_quantity: Option<&'a str>,
+    remaining_open_quantity: Option<&'a str>,
+    maker_taker: Option<&'a str>,
+    raw: &'a dyn std::fmt::Display,
+}
+
 fn fill_event(
     fees: FeeBps,
     order: &Order,
-    report: &Value,
+    report: &ReportView<'_>,
     timestamp: Timestamp,
 ) -> Result<OrderEvent, ExecutionError> {
-    let side = match report["side"].as_str() {
+    let side = match report.side {
         Some("Buy") => Side::Buy,
         Some("Sell") => Side::Sell,
-        _ => return Err(fatal(format!("HelloTrade fill without a side: {report}"))),
+        _ => {
+            return Err(fatal(format!(
+                "HelloTrade fill without a side: {}",
+                report.raw
+            )));
+        }
     };
     if side != order.side {
         return Err(fatal(format!(
-            "HelloTrade fill side does not match order {}: {report}",
-            order.internal_order_id
+            "HelloTrade fill side does not match order {}: {}",
+            order.internal_order_id, report.raw
         )));
     }
-    let Some(match_id) = report["matchId"].as_u64() else {
-        return Err(fatal(format!("HelloTrade fill without matchId: {report}")));
+    let Some(match_id) = report.match_id else {
+        return Err(fatal(format!(
+            "HelloTrade fill without matchId: {}",
+            report.raw
+        )));
     };
-    let price = decimal(report, "lastFilledPrice")?;
-    let quantity = decimal(report, "lastFilledQuantity")?;
-    let liquidity = match report["makerTaker"].as_str() {
+    let price = decimal_opt(report.last_filled_price, "lastFilledPrice", report.raw)?;
+    let quantity = decimal_opt(
+        report.last_filled_quantity,
+        "lastFilledQuantity",
+        report.raw,
+    )?;
+    let liquidity = match report.maker_taker {
         Some("Maker") => FillLiquidity::Passive,
         Some("Taker") => FillLiquidity::Aggressive,
         _ => FillLiquidity::Unknown,
@@ -727,12 +901,18 @@ fn side_text(side: Side) -> &'static str {
     }
 }
 
-fn decimal(report: &Value, field: &str) -> Result<f64, ExecutionError> {
-    report[field]
-        .as_str()
-        .and_then(|text| text.parse::<f64>().ok())
+fn decimal(value: &Value, field: &str) -> Result<f64, ExecutionError> {
+    decimal_opt(value[field].as_str(), field, value)
+}
+
+fn decimal_opt(
+    text: Option<&str>,
+    field: &str,
+    raw: &dyn std::fmt::Display,
+) -> Result<f64, ExecutionError> {
+    text.and_then(|text| text.parse::<f64>().ok())
         .filter(|value| value.is_finite())
-        .ok_or_else(|| fatal(format!("HelloTrade report has no valid {field}: {report}")))
+        .ok_or_else(|| fatal(format!("HelloTrade report has no valid {field}: {raw}")))
 }
 
 fn fatal(message: String) -> ExecutionError {
