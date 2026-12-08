@@ -307,25 +307,30 @@ impl App {
 
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
         // Fast path: Hyperliquid frames lead with `{"channel":"<name>","data":...}`.
-        // Routing by prefix avoids scanning the entire JSON payload twice.
+        // Routing by prefix avoids scanning the entire JSON payload twice; if a
+        // frame has trailing envelope fields or whitespace, the JSON decode
+        // fails and falls through to the general `WsEnvelope` path below.
         if let Some(rest) = text.strip_prefix(r#"{"channel":""#) {
             if let Some(data) = rest
                 .strip_prefix(r#"l2Book","data":"#)
                 .and_then(|body| body.strip_suffix('}'))
+                && let Ok(parsed) = serde_json::from_str::<WsL2Book<'_>>(data)
             {
-                return self.handle_l2_book(data, received_timestamp_ns);
+                return self.apply_l2_book(parsed, received_timestamp_ns);
             }
             if let Some(data) = rest
                 .strip_prefix(r#"bbo","data":"#)
                 .and_then(|body| body.strip_suffix('}'))
+                && let Ok(parsed) = serde_json::from_str::<WsBbo<'_>>(data)
             {
-                return self.handle_bbo(data, received_timestamp_ns);
+                return self.apply_bbo(parsed, received_timestamp_ns);
             }
             if let Some(data) = rest
                 .strip_prefix(r#"trades","data":"#)
                 .and_then(|body| body.strip_suffix('}'))
+                && let Ok(parsed) = serde_json::from_str::<Vec<WsTrade<'_>>>(data)
             {
-                return self.handle_trades(data, received_timestamp_ns);
+                return self.apply_trades(parsed, received_timestamp_ns);
             }
         }
         let envelope: WsEnvelope<'_> = serde_json::from_str(text)
@@ -342,6 +347,10 @@ impl App {
     fn handle_l2_book(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let data: WsL2Book<'_> =
             serde_json::from_str(data).context("failed to decode Hyperliquid l2Book")?;
+        self.apply_l2_book(data, received_timestamp_ns)
+    }
+
+    fn apply_l2_book(&mut self, data: WsL2Book<'_>, received_timestamp_ns: i64) -> Result<()> {
         let Some(market) = self.markets.get_mut(&*data.coin) else {
             return Ok(());
         };
@@ -372,6 +381,10 @@ impl App {
     fn handle_bbo(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let data: WsBbo<'_> =
             serde_json::from_str(data).context("failed to decode Hyperliquid bbo")?;
+        self.apply_bbo(data, received_timestamp_ns)
+    }
+
+    fn apply_bbo(&mut self, data: WsBbo<'_>, received_timestamp_ns: i64) -> Result<()> {
         let Some(market) = self.markets.get_mut(&*data.coin) else {
             return Ok(());
         };
@@ -396,6 +409,10 @@ impl App {
     fn handle_trades(&mut self, data: &str, received_timestamp_ns: i64) -> Result<()> {
         let trades: Vec<WsTrade<'_>> =
             serde_json::from_str(data).context("failed to decode Hyperliquid trades")?;
+        self.apply_trades(trades, received_timestamp_ns)
+    }
+
+    fn apply_trades(&mut self, trades: Vec<WsTrade<'_>>, received_timestamp_ns: i64) -> Result<()> {
         let mut any_appended = false;
         for trade in trades {
             let Some(market) = self.markets.get_mut(&*trade.coin) else {
