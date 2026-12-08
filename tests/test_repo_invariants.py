@@ -1,11 +1,16 @@
 """Unit tests for scripts/check_repo_invariants.py."""
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-import scripts.check_repo_invariants as inv
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_repo_invariants.py"
+_SPEC = importlib.util.spec_from_file_location("check_repo_invariants", _SCRIPT)
+assert _SPEC is not None and _SPEC.loader is not None
+inv = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(inv)
 
 
 class RepoInvariantsTests(unittest.TestCase):

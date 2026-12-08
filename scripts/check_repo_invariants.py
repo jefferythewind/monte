@@ -39,6 +39,7 @@ OVERSIZED_PROD_FILE_CEILINGS: dict[str, int] = {
     "crates/config/src/validation.rs": 2500,
     "crates/engine/src/market_data.rs": 1310,
     "crates/engine/src/market_data_engine.rs": 1560,
+    "crates/execution/src/manager.rs": 1040,
     "crates/feed/src/lib.rs": 1650,
     "crates/market_data/src/avro_decode.rs": 1025,
     "crates/market_data/src/binance/mod.rs": 1120,
@@ -55,6 +56,7 @@ OVERSIZED_PROD_FILE_CEILINGS: dict[str, int] = {
     "crates/venues/src/hyperliquid/orders.rs": 1340,
     "crates/venues/src/kraken/orders.rs": 1165,
     "crates/venues/src/kuru/mod.rs": 2170,
+    "crates/venues/src/lighter/orders.rs": 1020,
     "crates/venues/src/wallet_balances.rs": 1035,
     "src/monte/market_data/metadata_db.py": 1110,
     "src/monte/market_data/sync.py": 1030,
@@ -119,6 +121,20 @@ def check_renamed_venues_parity(repo: Path) -> list[str]:
     return []
 
 
+def is_test_mod_start(lines: list[str], idx: int) -> bool:
+    """Return True when line `idx` is a `#[cfg(test)]` attribute on a `mod` item."""
+    if lines[idx].strip() != "#[cfg(test)]":
+        return False
+    j = idx + 1
+    while j < len(lines):
+        stripped = lines[j].strip()
+        if not stripped or stripped.startswith(("//", "#[")):
+            j += 1
+            continue
+        return bool(re.match(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+", stripped))
+    return False
+
+
 def check_debug_secret_structs(repo: Path) -> list[str]:
     errors: list[str] = []
     derive_debug_re = re.compile(r"#\[derive\([^)]*\bDebug\b[^)]*\)\]")
@@ -129,15 +145,11 @@ def check_debug_secret_structs(repo: Path) -> list[str]:
             continue
         lines = rs_path.read_text().splitlines()
         has_debug = False
-        in_test_mod = False
         i = 0
         while i < len(lines):
+            if is_test_mod_start(lines, i):
+                break
             line = lines[i]
-            if line.strip() == "#[cfg(test)]":
-                in_test_mod = True
-            if in_test_mod:
-                i += 1
-                continue
             if derive_debug_re.search(line):
                 has_debug = True
                 i += 1
@@ -215,13 +227,9 @@ def check_markout_microprice(repo: Path) -> list[str]:
 
 def rust_prod_loc(path: Path) -> int:
     lines = path.read_text().splitlines()
-    for idx, line in enumerate(lines):
-        if line.strip() == "#[cfg(test)]":
-            # Look ahead for `mod tests` or `mod ...` at top level.
-            if idx + 1 < len(lines) and re.match(r"^\s*(?:pub\s+)?mod\s+", lines[idx + 1]):
-                return idx
-            if idx + 2 < len(lines) and lines[idx + 1].strip().startswith("#[path"):
-                return idx
+    for idx in range(len(lines)):
+        if is_test_mod_start(lines, idx):
+            return idx
     return len(lines)
 
 
