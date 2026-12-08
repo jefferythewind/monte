@@ -15,5 +15,8 @@ monte-core.workspace = true
 libc.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true
