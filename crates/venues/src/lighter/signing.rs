@@ -212,21 +212,12 @@ fn mul_generator(scalar_le: &[u8; ELEMENT_BYTES]) -> Point {
     acc
 }
 
-/// Little-endian 64-bit limbs of the ECgFp5 group order `n` (`ScalarField::N`).
-const ORDER_LIMBS: [u64; 5] = [
-    0xE80F_D996_948B_FFE1,
-    0xE888_5C39_D724_A09C,
-    0x7FFF_FFE6_CFB8_0639,
-    0x7FFF_FFF1_0000_0016,
-    0x7FFF_FFFD_8000_0007,
-];
-
 /// Reduce a 5-limb canonical `Fp5Element` modulo the group order `n` into a
 /// `ScalarField` without heap allocations or `BigUint` division.
 ///
 /// Matches `ScalarField::from_fp5_element` bit-for-bit: each canonical
 /// Goldilocks limb is `< 2^64`, so the 320-bit value is `< 2^320 < 3 * n`,
-/// meaning at most two 5-limb subtractions of `ORDER_LIMBS` reduce it into
+/// meaning at most two 5-limb subtractions of `ScalarField::N` reduce it into
 /// `[0, n)`.
 fn fp5_to_scalar(e_fp5: &Fp5Element) -> ScalarField {
     let mut limbs = [
@@ -240,7 +231,7 @@ fn fp5_to_scalar(e_fp5: &Fp5Element) -> ScalarField {
         let mut diff = [0u64; 5];
         let mut borrow = 0u64;
         for i in 0..5 {
-            let (d1, b1) = limbs[i].overflowing_sub(ORDER_LIMBS[i]);
+            let (d1, b1) = limbs[i].overflowing_sub(ScalarField::N.0[i]);
             let (d2, b2) = d1.overflowing_sub(borrow);
             diff[i] = d2;
             borrow = u64::from(b1) + u64::from(b2);
@@ -756,17 +747,12 @@ pub(crate) mod tests {
     #[test]
     fn fp5_to_scalar_matches_reference() {
         const GOLDILOCKS_MAX: u64 = 0xFFFF_FFFF_0000_0000;
+        let order = ScalarField::N.0;
         let boundary_cases = [
             [0u64; 5],
             [1, 0, 0, 0, 0],
-            ORDER_LIMBS,
-            [
-                ORDER_LIMBS[0] - 1,
-                ORDER_LIMBS[1],
-                ORDER_LIMBS[2],
-                ORDER_LIMBS[3],
-                ORDER_LIMBS[4],
-            ],
+            order,
+            [order[0] - 1, order[1], order[2], order[3], order[4]],
             [GOLDILOCKS_MAX; 5],
             [0, 0, 0, 0, 0xFFFF_FFFB_0000_000E],
             [0, 0, 0, 0, 0xFFFF_FFFB_0000_000F],

@@ -300,6 +300,9 @@ impl Session {
                             "HelloTrade connection lost".to_owned(),
                         ),
                     ));
+                    let orders = &self.orders;
+                    self.untimed
+                        .settle(&self.output, |internal_order_id| orders.cancel_waits(internal_order_id));
                     return Err(end);
                 }
                 self.apply(WorkerCommand::Submit(request.submit));

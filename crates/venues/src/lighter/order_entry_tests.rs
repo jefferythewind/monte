@@ -2626,3 +2626,37 @@ fn live_venue_reports_each_order_a_cancel_all_removes() {
     assert_eq!(cancelled, ["cancel-all-1", "cancel-all-2"], "{events:?}");
     assert!(venue.check_health().is_ok());
 }
+
+#[test]
+fn ws_message_batch_matches_serde_json_reference() {
+    let batch = OutgoingBatch {
+        id: "tx-42".to_owned(),
+        txs: vec![
+            super::tx::SignedTx {
+                tx_type: 15,
+                tx_info: r#"{"AccountIndex":1,"Sig":"abc/def+123=","Extra":"a\\b"}"#.to_owned(),
+                hash: "h1".to_owned(),
+                nonce: 1,
+            },
+            super::tx::SignedTx {
+                tx_type: 14,
+                tx_info: r#"{"AccountIndex":1,"Price":12345,"Sig":"xyz==","L2TxAttributes":null}"#
+                    .to_owned(),
+                hash: "h2".to_owned(),
+                nonce: 2,
+            },
+        ],
+        requests: Vec::new(),
+    };
+    let types: Vec<u8> = batch.txs.iter().map(|tx| tx.tx_type).collect();
+    let infos: Vec<&str> = batch.txs.iter().map(|tx| tx.tx_info.as_str()).collect();
+    let tx_types = serde_json::to_string(&types).unwrap();
+    let tx_infos = serde_json::to_string(&infos).unwrap();
+    let tx_types_json = serde_json::to_string(&tx_types).unwrap();
+    let tx_infos_json = serde_json::to_string(&tx_infos).unwrap();
+    let expected = format!(
+        r#"{{"type":"jsonapi/sendtxbatch","data":{{"id":"{}","tx_types":{tx_types_json},"tx_infos":{tx_infos_json}}}}}"#,
+        batch.id
+    );
+    assert_eq!(batch.ws_message(), expected);
+}
