@@ -471,3 +471,392 @@ fn a_waiting_accept_record_goes_before_its_orders_next_response() {
     ));
     assert!(runner.pending_venue_time_responses.is_empty());
 }
+
+#[test]
+fn failed_send_batch_reverts_unsent_orders_so_shutdown_cancels_them() {
+    use monte_actors::OrderIntent;
+    use monte_execution::OrderStatus;
+
+    let mut runner = StrategyRunner::new(
+        engine(),
+        PartialVenue::default(),
+        InMemoryPostTradeSink::new(),
+    );
+    let actor = monte_core::ActorId::from("Quoter:runner");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
+
+    // Seed resting buy and sell orders.
+    let seeded = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 99.0,
+                    quantity: 10.0,
+                    post_only: true,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 101.0,
+                    quantity: 10.0,
+                    post_only: true,
+                },
+            ],
+            1,
+        )
+        .unwrap();
+    let buy_old = seeded[0].internal_order_id().clone();
+    let sell_old = seeded[1].internal_order_id().clone();
+    for (id, venue_id) in [(&buy_old, "v-buy"), (&sell_old, "v-sell")] {
+        runner
+            .engine
+            .order_manager
+            .apply_order_event(OrderEvent::Accepted {
+                timestamp: 2,
+                internal_order_id: id.clone(),
+                venue_order_id: venue_id.into(),
+                transaction_hash: None,
+            })
+            .unwrap();
+    }
+
+    // Cancel and re-submit both sides; PartialVenue queues buy and fails sell.
+    let requests = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [
+                OrderIntent::Cancel {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 99.5,
+                    quantity: 10.0,
+                    post_only: true,
+                },
+                OrderIntent::Cancel {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 100.5,
+                    quantity: 10.0,
+                    post_only: true,
+                },
+            ],
+            3,
+        )
+        .unwrap();
+    let buy_new = requests[1].internal_order_id().clone();
+    let sell_new = requests[3].internal_order_id().clone();
+    let records: Vec<_> = requests.iter().map(action_record).collect();
+
+    runner.engine.resting_orders_dirty = false;
+    let err = runner
+        .send_requests_and_write_action_records(&requests, &records)
+        .unwrap_err();
+    assert!(matches!(err, StrategyRunnerError::Venue(_)));
+
+    // Sent buy leg stays in flight; unsent sell leg is rolled back.
+    assert_eq!(
+        runner.engine.order_manager.live_order(&buy_old).unwrap().status,
+        OrderStatus::PendingCancel
+    );
+    assert_eq!(
+        runner.engine.order_manager.live_order(&buy_new).unwrap().status,
+        OrderStatus::PendingSubmit
+    );
+    assert_eq!(
+        runner
+            .engine
+            .order_manager
+            .live_order(&sell_old)
+            .unwrap()
+            .status,
+        OrderStatus::Resting
+    );
+    assert!(runner.engine.order_manager.live_order(&sell_new).is_none());
+    assert!(runner.engine.resting_orders_dirty);
+
+    // Graceful shutdown must now include the reverted sell order (and buy_new,
+    // which is PendingSubmit and cancelable by internal order ID).
+    runner.venue.accepts = true;
+    let shutdown_cycle = runner.request_shutdown_cancels(4).unwrap();
+    let canceled_ids: Vec<_> = shutdown_cycle
+        .order_requests
+        .iter()
+        .map(|r| r.internal_order_id().clone())
+        .collect();
+    assert!(canceled_ids.contains(&sell_old));
+    assert!(!canceled_ids.contains(&sell_new));
+    assert!(!canceled_ids.contains(&buy_old));
+}
+
+#[test]
+fn failed_shutdown_cancels_reverts_unsent_cancels_for_retry() {
+    use monte_actors::OrderIntent;
+    use monte_execution::OrderStatus;
+
+    let mut runner = StrategyRunner::new(
+        engine(),
+        PartialVenue::default(),
+        InMemoryPostTradeSink::new(),
+    );
+    let actor = monte_core::ActorId::from("Quoter:runner");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
+
+    let seeded = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Sell,
+                price: 101.0,
+                quantity: 10.0,
+                post_only: true,
+            }],
+            1,
+        )
+        .unwrap();
+    let sell_id = seeded[0].internal_order_id().clone();
+    runner
+        .engine
+        .order_manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            internal_order_id: sell_id.clone(),
+            venue_order_id: "v-sell".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // First shutdown cancel fails (PartialVenue rejects sell); order must revert to Resting.
+    assert!(runner.request_shutdown_cancels(3).is_err());
+    assert_eq!(
+        runner.engine.order_manager.live_order(&sell_id).unwrap().status,
+        OrderStatus::Resting
+    );
+
+    // Retry succeeds and cancels the sell order.
+    runner.venue.accepts = true;
+    let retry_cycle = runner.request_shutdown_cancels(4).unwrap();
+    assert_eq!(retry_cycle.order_requests.len(), 1);
+    assert_eq!(retry_cycle.order_requests[0].internal_order_id(), &sell_id);
+    assert_eq!(
+        runner.engine.order_manager.live_order(&sell_id).unwrap().status,
+        OrderStatus::PendingCancel
+    );
+}
+
+/// A venue that splits a `Replace` and reports the parent cancel as sent while
+/// failing the child submit (as Kuru can).
+struct SplitReplaceCancelSentVenue;
+
+impl ExecutionVenue for SplitReplaceCancelSentVenue {
+    fn submit(&mut self, _: SubmitOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!()
+    }
+    fn cancel(&mut self, _: CancelOrderRequest) -> Result<(), ExecutionError> {
+        unreachable!()
+    }
+    fn poll(&mut self) -> Vec<OrderEvent> {
+        Vec::new()
+    }
+    fn send_batch(&mut self, requests: &[OrderRequest]) -> Result<(), BatchSendError> {
+        let sent_internal_order_ids = requests
+            .iter()
+            .filter_map(|request| match request {
+                OrderRequest::Replace(replace) => Some(replace.cancel.internal_order_id.clone()),
+                _ => None,
+            })
+            .collect();
+        Err(BatchSendError {
+            error: ExecutionError::new("submit leg failed"),
+            sent_internal_order_ids,
+        })
+    }
+}
+
+#[test]
+fn partial_split_replace_keeps_sent_parent_cancel_and_reverts_only_child() {
+    use monte_actors::OrderIntent;
+    use monte_execution::OrderStatus;
+
+    let mut runner = StrategyRunner::new(
+        engine(),
+        SplitReplaceCancelSentVenue,
+        InMemoryPostTradeSink::new(),
+    );
+    let actor = monte_core::ActorId::from("Quoter:runner");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
+
+    let seeded = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 10.0,
+                post_only: true,
+            }],
+            1,
+        )
+        .unwrap();
+    let parent_id = seeded[0].internal_order_id().clone();
+    runner
+        .engine
+        .order_manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            internal_order_id: parent_id.clone(),
+            venue_order_id: "v-1".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    let requests = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [OrderIntent::ModifyLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 99.5,
+                quantity: 10.0,
+            }],
+            3,
+        )
+        .unwrap();
+    let child_id = requests[0].internal_order_id().clone();
+    let records: Vec<_> = requests.iter().map(action_record).collect();
+
+    assert!(
+        runner
+            .send_requests_and_write_action_records(&requests, &records)
+            .is_err()
+    );
+    // Child submit is removed and parent.replaced_by is cleared, while parent
+    // stays PendingCancel because its cancel leg was already sent.
+    assert!(runner.engine.order_manager.live_order(&child_id).is_none());
+    let parent = runner.engine.order_manager.live_order(&parent_id).unwrap();
+    assert_eq!(parent.status, OrderStatus::PendingCancel);
+    assert_eq!(parent.replaced_by, None);
+}
+
+struct FailingPostTradeSink;
+
+impl PostTradeSink for FailingPostTradeSink {
+    type Error = &'static str;
+
+    fn write_record(&mut self, _: PostTradeRecord) -> Result<(), Self::Error> {
+        Err("disk full")
+    }
+
+    fn write_order_response_with_timing(
+        &mut self,
+        _: &OrderEvent,
+        _: Option<&monte_post_trade::FillRecord>,
+        _: u64,
+        _: Option<BboRecord>,
+        _: ResponseLifecycleTimestamps,
+    ) -> Result<(), Self::Error> {
+        Err("disk full")
+    }
+}
+
+#[test]
+fn post_trade_write_failure_before_send_reverts_unsent_order_requests() {
+    use monte_actors::OrderIntent;
+    use monte_execution::OrderStatus;
+
+    let mut runner = StrategyRunner::new(
+        engine(),
+        PartialVenue {
+            accepts: true,
+            ..PartialVenue::default()
+        },
+        FailingPostTradeSink,
+    );
+    let actor = monte_core::ActorId::from("Quoter:runner");
+    let instrument = InstrumentId::from("KURU1.MONUSDC");
+
+    let seeded = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 10.0,
+                post_only: true,
+            }],
+            1,
+        )
+        .unwrap();
+    let order_id = seeded[0].internal_order_id().clone();
+    runner
+        .engine
+        .order_manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 2,
+            internal_order_id: order_id.clone(),
+            venue_order_id: "v-1".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let cancel_requests = runner
+        .engine
+        .order_manager
+        .apply_intents(
+            [OrderIntent::Cancel {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+            }],
+            3,
+        )
+        .unwrap();
+    let mut cycle = response_cycle(accepted("other"));
+    cycle.order_requests = cancel_requests;
+
+    let err = runner
+        .handle_order_event_cycle_outputs_with_timing(
+            &cycle,
+            ResponseLifecycleTimestamps::default(),
+            false,
+        )
+        .unwrap_err();
+    assert!(matches!(err, StrategyRunnerError::PostTrade("disk full")));
+    assert_eq!(
+        runner
+            .engine
+            .order_manager
+            .live_order(&order_id)
+            .unwrap()
+            .status,
+        OrderStatus::Resting
+    );
+}

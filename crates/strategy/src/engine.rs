@@ -324,7 +324,10 @@ impl StrategyEngine {
             false,
             ActionTriggerType::MarketData,
         )?;
-        self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
+        if let Err(error) = self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle) {
+            self.revert_unsent_requests(&strategy_cycle.order_requests);
+            return Err(error);
+        }
         Ok(strategy_cycle)
     }
 
@@ -365,7 +368,10 @@ impl StrategyEngine {
             force_actor_evaluation,
             ActionTriggerType::TimeClock,
         )?;
-        self.collect_time_clock_tail(timestamp, &mut strategy_cycle)?;
+        if let Err(error) = self.collect_time_clock_tail(timestamp, &mut strategy_cycle) {
+            self.revert_unsent_requests(&strategy_cycle.order_requests);
+            return Err(error);
+        }
         Ok(strategy_cycle)
     }
 
@@ -435,7 +441,10 @@ impl StrategyEngine {
                 force_actor_evaluation,
                 ActionTriggerType::MarketData,
             )?;
-            self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle)?;
+            if let Err(error) = self.collect_end_of_packet_cycle(timestamp, &mut strategy_cycle) {
+                self.revert_unsent_requests(&strategy_cycle.order_requests);
+                return Err(error);
+            }
             Ok(strategy_cycle)
         }
     }
@@ -1140,7 +1149,13 @@ impl StrategyEngine {
         record_profile_counter(&mut self.profile.actor_intents, actor_start);
         #[cfg(feature = "profiling")]
         let order_manager_start = profile_start(self.profile.enabled());
-        let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+        let order_requests = match self.apply_order_intents(order_intents.clone(), timestamp) {
+            Ok(requests) => requests,
+            Err(error) => {
+                self.revert_unsent_requests(&crossed_cancels.order_requests);
+                return Err(error);
+            }
+        };
         #[cfg(feature = "profiling")]
         record_profile_counter(
             &mut self.profile.order_manager_apply_intents,
@@ -1529,6 +1544,17 @@ impl StrategyEngine {
             }
         }
         notifications
+    }
+
+    /// Roll back local order state for requests that were never sent to the
+    /// venue (for example after a failed batch send) and mark resting orders
+    /// dirty so actors and own-order signals refresh on the next cycle.
+    pub fn revert_unsent_requests(&mut self, requests: &[OrderRequest]) {
+        if requests.is_empty() {
+            return;
+        }
+        self.order_manager.revert_unsent_requests(requests);
+        self.mark_resting_orders_dirty();
     }
 
     fn mark_resting_orders_dirty(&mut self) {

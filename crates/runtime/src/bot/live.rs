@@ -515,9 +515,13 @@ fn shutdown_cancel_round<V: LiveVenue>(
     runtime: &mut LiveRuntime<V>,
     stats: &mut ShadowLiveStats,
 ) -> Result<(), CliError> {
-    let cycle = runtime.request_shutdown_cancels(now_timestamp_ns())?;
-    stats.record_market_cycles(std::slice::from_ref(&cycle));
-    drain_venue(runtime, stats)?;
+    let cancel_result = runtime.request_shutdown_cancels(now_timestamp_ns());
+    if let Ok(cycle) = &cancel_result {
+        stats.record_market_cycles(std::slice::from_ref(cycle));
+    }
+    let drain_result = drain_venue(runtime, stats);
+    cancel_result?;
+    drain_result?;
     Ok(())
 }
 

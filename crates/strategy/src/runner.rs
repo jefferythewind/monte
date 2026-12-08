@@ -387,9 +387,20 @@ where
                 }
                 None => self.engine.on_order_events(events)?,
             };
-            for (cycle, (timing, venue_ts_follows)) in group_cycles.iter().zip(timings) {
+            for (index, (cycle, (timing, venue_ts_follows))) in
+                group_cycles.iter().zip(timings).enumerate()
+            {
                 let timing = self.complete_response_timing(timing);
-                self.handle_order_event_cycle_outputs_with_timing(cycle, timing, venue_ts_follows)?;
+                if let Err(error) = self.handle_order_event_cycle_outputs_with_timing(
+                    cycle,
+                    timing,
+                    venue_ts_follows,
+                ) {
+                    for remaining in group_cycles[index + 1..].iter().rev() {
+                        self.engine.revert_unsent_requests(&remaining.order_requests);
+                    }
+                    return Err(error);
+                }
             }
             cycles.extend(group_cycles);
         }
@@ -479,6 +490,25 @@ where
         response_timing: ResponseLifecycleTimestamps,
         venue_ts_follows: bool,
     ) -> Result<(), StrategyRunnerError<S::Error>> {
+        let pre_send_result = self.write_order_event_cycle_post_trade_records(
+            cycle,
+            response_timing,
+            venue_ts_follows,
+        );
+        if let Err(error) = pre_send_result {
+            self.engine.revert_unsent_requests(&cycle.order_requests);
+            return Err(error);
+        }
+        self.send_requests_and_write_action_records(&cycle.order_requests, &cycle.action_records)?;
+        Ok(())
+    }
+
+    fn write_order_event_cycle_post_trade_records(
+        &mut self,
+        cycle: &StrategyEngineOrderEventCycle,
+        response_timing: ResponseLifecycleTimestamps,
+        venue_ts_follows: bool,
+    ) -> Result<(), StrategyRunnerError<S::Error>> {
         // An order's records stay in order: one waiting for its venue time
         // is written before any later response of the same order, with the
         // time if it has come and without it if not.
@@ -529,7 +559,6 @@ where
                 )
                 .map_err(StrategyRunnerError::PostTrade)?;
         }
-        self.send_requests_and_write_action_records(&cycle.order_requests, &cycle.action_records)?;
         Ok(())
     }
 
@@ -580,25 +609,40 @@ where
             Send::Shutdown => self.venue.send_shutdown_cancels(requests),
         };
         if let Err(error) = sent {
+            let mut sent_counts: BTreeMap<&InternalOrderId, usize> = BTreeMap::new();
+            for id in &error.sent_internal_order_ids {
+                *sent_counts.entry(id).or_default() += 1;
+            }
+            let mut unsent_requests = Vec::new();
             for request in requests {
-                if !error
-                    .sent_internal_order_ids
-                    .contains(request.internal_order_id())
-                {
+                let id = request.internal_order_id();
+                let was_sent = consume_sent_id(&mut sent_counts, id);
+                if !was_sent {
+                    match request {
+                        OrderRequest::Replace(replace)
+                            if consume_sent_id(
+                                &mut sent_counts,
+                                &replace.cancel.internal_order_id,
+                            ) =>
+                        {
+                            // A venue that split the replace sent the cancel
+                            // leg before failing on the submit leg: keep the
+                            // parent PendingCancel and revert only the child.
+                            unsent_requests.push(OrderRequest::Submit(replace.submit.clone()));
+                        }
+                        _ => unsent_requests.push(request.clone()),
+                    }
                     // Only this request's record: an earlier one for the
                     // same order may still wait for its timing.
-                    if let Some(queue) = self
-                        .pending_action_records
-                        .get_mut(request.internal_order_id())
-                    {
+                    if let Some(queue) = self.pending_action_records.get_mut(id) {
                         queue.pop_back();
                         if queue.is_empty() {
-                            self.pending_action_records
-                                .remove(request.internal_order_id());
+                            self.pending_action_records.remove(id);
                         }
                     }
                 }
             }
+            self.engine.revert_unsent_requests(&unsent_requests);
             return Err(error.error.into());
         }
         if defer_action_records {
@@ -698,6 +742,19 @@ where
                 .map_err(StrategyRunnerError::PostTrade)?;
         }
         Ok(())
+    }
+}
+
+fn consume_sent_id(
+    sent_counts: &mut BTreeMap<&InternalOrderId, usize>,
+    id: &InternalOrderId,
+) -> bool {
+    match sent_counts.get_mut(id) {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            true
+        }
+        _ => false,
     }
 }
 

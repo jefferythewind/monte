@@ -2201,3 +2201,464 @@ fn shutdown_cancels_use_the_venue_cancel_all_where_it_has_one() {
         .unwrap();
     assert_eq!(venue.requests().len(), 2);
 }
+
+#[test]
+fn apply_intents_rolls_back_earlier_mutations_when_later_intent_fails() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let instrument = InstrumentId::from("PERPL.MONUSDCP");
+    let actor = ActorId::from("Quoter:q1");
+
+    // Seed one Resting buy and one PendingSubmit sell.
+    let initial = manager
+        .apply_intents(
+            [
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 100.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 101.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+            ],
+            100,
+        )
+        .unwrap();
+    let buy_id = initial[0].internal_order_id().clone();
+    let sell_id = initial[1].internal_order_id().clone();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 105,
+            internal_order_id: buy_id.clone(),
+            venue_order_id: "v-buy".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // A batch that cancels both, submits a valid GTC + IOC, and then fails
+    // validation on a zero-price SubmitLimit must leave no partial state.
+    let err = manager
+        .apply_intents(
+            [
+                OrderIntent::Cancel {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                },
+                OrderIntent::Cancel {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 102.0,
+                    quantity: 3.0,
+                    post_only: true,
+                },
+                OrderIntent::SubmitIoc {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    limit_price: 101.5,
+                    quantity: 2.0,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 0.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+            ],
+            200,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        OrderManagerError::InvalidOrder { field: "price", .. }
+    ));
+
+    assert_eq!(manager.orders().len(), 2);
+    let buy = manager.live_order(&buy_id).unwrap();
+    assert_eq!(buy.status, OrderStatus::Resting);
+    assert_eq!(buy.updated_timestamp, 105);
+    assert!(buy.is_cancelable());
+
+    let sell = manager.live_order(&sell_id).unwrap();
+    assert_eq!(sell.status, OrderStatus::PendingSubmit);
+    assert_eq!(sell.updated_timestamp, 100);
+    assert!(sell.is_cancelable());
+
+    assert_eq!(manager.resting_orders_for(&actor, &instrument).len(), 2);
+    assert_eq!(manager.in_flight_ioc_for(&actor, &instrument).buy, 0.0);
+}
+
+#[test]
+fn apply_intents_rolls_back_replace_when_later_intent_fails() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let instrument = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+    let actor = ActorId::from("Quoter:q1");
+
+    let initial = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 100.0,
+                quantity: 5.0,
+                post_only: true,
+            }],
+            100,
+        )
+        .unwrap();
+    let parent_id = initial[0].internal_order_id().clone();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 105,
+            internal_order_id: parent_id.clone(),
+            venue_order_id: "v-1".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    let err = manager
+        .apply_intents(
+            [
+                OrderIntent::ModifyLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 99.5,
+                    quantity: 5.0,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 0.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+            ],
+            200,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        OrderManagerError::InvalidOrder { field: "price", .. }
+    ));
+
+    assert_eq!(manager.orders().len(), 1);
+    let parent = manager.live_order(&parent_id).unwrap();
+    assert_eq!(parent.status, OrderStatus::Resting);
+    assert_eq!(parent.updated_timestamp, 105);
+    assert_eq!(parent.replaced_by, None);
+    assert_eq!(manager.resting_orders_for(&actor, &instrument).len(), 1);
+}
+
+#[test]
+fn revert_unsent_requests_unwinds_submit_cancel_and_replace() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let instrument = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+    let actor = ActorId::from("Quoter:q1");
+
+    // Seed a resting buy and a pending-submit sell.
+    let seeded = manager
+        .apply_intents(
+            [
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 100.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 101.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+            ],
+            100,
+        )
+        .unwrap();
+    let buy_id = seeded[0].internal_order_id().clone();
+    let sell_id = seeded[1].internal_order_id().clone();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 105,
+            internal_order_id: buy_id.clone(),
+            venue_order_id: "v-buy".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // Apply a replace on buy, cancel on sell, plus a new IOC order.
+    let requests = manager
+        .apply_intents(
+            [
+                OrderIntent::ModifyLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 99.5,
+                    quantity: 6.0,
+                },
+                OrderIntent::Cancel {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                },
+                OrderIntent::SubmitIoc {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    limit_price: 101.0,
+                    quantity: 2.0,
+                },
+            ],
+            200,
+        )
+        .unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(
+        manager.live_order(&buy_id).unwrap().status,
+        OrderStatus::PendingCancel
+    );
+    assert!(manager.live_order(&buy_id).unwrap().replaced_by.is_some());
+    assert_eq!(
+        manager.live_order(&sell_id).unwrap().status,
+        OrderStatus::PendingSubmitAndCancel
+    );
+    assert_eq!(manager.in_flight_ioc_for(&actor, &instrument).buy, 2.0);
+
+    // Reverting all three requests restores every order and index.
+    manager.revert_unsent_requests(&requests);
+
+    assert_eq!(manager.orders().len(), 2);
+    let buy = manager.live_order(&buy_id).unwrap();
+    assert_eq!(buy.status, OrderStatus::Resting);
+    assert_eq!(buy.replaced_by, None);
+    let sell = manager.live_order(&sell_id).unwrap();
+    assert_eq!(sell.status, OrderStatus::PendingSubmit);
+    assert_eq!(manager.resting_orders_for(&actor, &instrument).len(), 2);
+    assert_eq!(manager.in_flight_ioc_for(&actor, &instrument).buy, 0.0);
+
+    // Reverting a same-batch Submit + Cancel on a fresh order removes it cleanly,
+    // and reverting a standalone Cancel of a Resting order restores it to Resting.
+    let fresh_requests = manager
+        .apply_intents(
+            [
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 98.0,
+                    quantity: 1.0,
+                    post_only: true,
+                },
+                OrderIntent::CancelOrder {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    internal_order_id: buy_id.clone(),
+                },
+            ],
+            300,
+        )
+        .unwrap();
+    let fresh_id = fresh_requests[0].internal_order_id().clone();
+    let cancel_fresh = manager
+        .apply_intents(
+            [OrderIntent::CancelOrder {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                internal_order_id: fresh_id.clone(),
+            }],
+            301,
+        )
+        .unwrap();
+    let combined = vec![
+        fresh_requests[0].clone(),
+        fresh_requests[1].clone(),
+        cancel_fresh[0].clone(),
+    ];
+    manager.revert_unsent_requests(&combined);
+    assert!(manager.live_order(&fresh_id).is_none());
+    assert_eq!(
+        manager.live_order(&buy_id).unwrap().status,
+        OrderStatus::Resting
+    );
+    assert_eq!(manager.resting_orders_for(&actor, &instrument).len(), 2);
+    assert!(manager.has_open_orders());
+    assert_eq!(manager.orders_on_venue_book(&instrument).count(), 1);
+}
+
+#[test]
+fn rolled_back_and_reverted_orders_are_not_treated_as_pruned() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let instrument = InstrumentId::from("PERPL.MONUSDCP");
+    let actor = ActorId::from("Quoter:q1");
+
+    // Aborted apply_intents restores next_nonce so the rolled-back ID is not pruned.
+    let err = manager
+        .apply_intents(
+            [
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Buy,
+                    price: 100.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+                OrderIntent::SubmitLimit {
+                    actor_id: actor.clone(),
+                    instrument: instrument.clone(),
+                    side: Side::Sell,
+                    price: 0.0,
+                    quantity: 5.0,
+                    post_only: true,
+                },
+            ],
+            100,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        OrderManagerError::InvalidOrder { field: "price", .. }
+    ));
+    assert!(!manager.has_open_orders());
+
+    let rolled_back_id = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    let event_err = manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 101,
+            internal_order_id: rolled_back_id.clone(),
+            fill_id: "f-1".into(),
+            side: Side::Buy,
+            price: 100.0,
+            quantity: 5.0,
+            fee_quote: 0.0,
+            liquidity: FillLiquidity::Passive,
+            left_book: false,
+            transaction_hash: None,
+        })
+        .unwrap_err();
+    assert!(matches!(event_err, OrderManagerError::UnknownOrder(_)));
+
+    // A reverted unsent Submit must also fail with UnknownOrder (never silently
+    // dropped as pruned) if an unexpected venue event arrives for it.
+    let sent = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 100.0,
+                quantity: 5.0,
+                post_only: true,
+            }],
+            102,
+        )
+        .unwrap();
+    let reverted_id = sent[0].internal_order_id().clone();
+    assert_eq!(reverted_id, rolled_back_id);
+    manager.revert_unsent_requests(&sent);
+    assert!(!manager.has_open_orders());
+
+    let late_fill = manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 103,
+            internal_order_id: reverted_id,
+            fill_id: "f-2".into(),
+            side: Side::Buy,
+            price: 100.0,
+            quantity: 5.0,
+            fee_quote: 0.0,
+            liquidity: FillLiquidity::Passive,
+            left_book: false,
+            transaction_hash: None,
+        })
+        .unwrap_err();
+    assert!(matches!(late_fill, OrderManagerError::UnknownOrder(_)));
+}
+
+#[test]
+fn revert_unsent_replace_does_not_revert_parent_if_child_already_advanced() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let instrument = InstrumentId::from("HYPERLIQUID.MONUSDCP");
+    let actor = ActorId::from("Quoter:q1");
+
+    let initial = manager
+        .apply_intents(
+            [OrderIntent::SubmitLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 100.0,
+                quantity: 5.0,
+                post_only: true,
+            }],
+            100,
+        )
+        .unwrap();
+    let parent_id = initial[0].internal_order_id().clone();
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 105,
+            internal_order_id: parent_id.clone(),
+            venue_order_id: "v-1".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    let replace = manager
+        .apply_intents(
+            [OrderIntent::ModifyLimit {
+                actor_id: actor.clone(),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 99.5,
+                quantity: 5.0,
+            }],
+            110,
+        )
+        .unwrap();
+    let child_id = replace[0].internal_order_id().clone();
+    // Child was already accepted by the venue.
+    manager
+        .apply_order_event(OrderEvent::Accepted {
+            timestamp: 115,
+            internal_order_id: child_id.clone(),
+            venue_order_id: "v-2".into(),
+            transaction_hash: None,
+        })
+        .unwrap();
+
+    // Reverting the Replace now must be a no-op for both child and parent.
+    manager.revert_unsent_requests(&replace);
+    assert_eq!(
+        manager.live_order(&child_id).unwrap().status,
+        OrderStatus::Resting
+    );
+    let parent = manager.live_order(&parent_id).unwrap();
+    assert_eq!(parent.status, OrderStatus::PendingCancel);
+    assert_eq!(parent.replaced_by.as_ref(), Some(&child_id));
+}

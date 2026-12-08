@@ -32,6 +32,11 @@ pub struct OrderManager {
     /// Orders in the order they ended without filling completely, with
     /// when, for pruning.
     ended_unfilled: VecDeque<(Timestamp, InternalOrderId)>,
+    /// Orders removed by [`Self::revert_unsent_requests`] after their nonce
+    /// was already issued. Excluded from [`Self::was_pruned`] so an unexpected
+    /// venue event (such as a fill for a request the transport failed to mark
+    /// as sent) fails with `UnknownOrder` instead of being silently dropped.
+    reverted_order_ids: BTreeSet<InternalOrderId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -62,6 +67,7 @@ impl OrderManager {
             resting_order_ids_by_actor_instrument: BTreeMap::new(),
             open_ioc_ids_by_actor_instrument: BTreeMap::new(),
             ended_unfilled: VecDeque::new(),
+            reverted_order_ids: BTreeSet::new(),
         }
     }
 
@@ -188,100 +194,220 @@ impl OrderManager {
         timestamp: Timestamp,
     ) -> Result<Vec<OrderRequest>, OrderManagerError> {
         self.prune_ended_unfilled(timestamp);
+        let saved_next_nonce = self.next_nonce;
         let mut requests = Vec::new();
-        for intent in intents {
-            match intent {
-                OrderIntent::SubmitLimit {
-                    actor_id,
-                    instrument,
-                    side,
-                    price,
-                    quantity,
-                    post_only,
-                } => {
-                    requests.push(self.submit_order(
-                        OrderDraft {
-                            actor_id,
-                            instrument,
+        let mut undo_log = Vec::new();
+        let result = (|| {
+            for intent in intents {
+                match intent {
+                    OrderIntent::SubmitLimit {
+                        actor_id,
+                        instrument,
+                        side,
+                        price,
+                        quantity,
+                        post_only,
+                    } => {
+                        requests.push(self.submit_order(
+                            OrderDraft {
+                                actor_id,
+                                instrument,
+                                side,
+                                order_type: OrderType::Limit,
+                                time_in_force: TimeInForce::Gtc,
+                                price,
+                                quantity,
+                                post_only,
+                            },
+                            timestamp,
+                            &mut undo_log,
+                        )?);
+                    }
+                    OrderIntent::SubmitIoc {
+                        actor_id,
+                        instrument,
+                        side,
+                        limit_price,
+                        quantity,
+                    } => {
+                        requests.push(self.submit_order(
+                            OrderDraft {
+                                actor_id,
+                                instrument,
+                                side,
+                                order_type: OrderType::Ioc,
+                                time_in_force: TimeInForce::Ioc,
+                                price: limit_price,
+                                quantity,
+                                post_only: false,
+                            },
+                            timestamp,
+                            &mut undo_log,
+                        )?);
+                    }
+                    OrderIntent::ModifyLimit {
+                        actor_id,
+                        instrument,
+                        side,
+                        price,
+                        quantity,
+                    } => {
+                        if let Some(request) = self.replace_one(
+                            &actor_id,
+                            &instrument,
                             side,
-                            order_type: OrderType::Limit,
-                            time_in_force: TimeInForce::Gtc,
                             price,
                             quantity,
-                            post_only,
-                        },
-                        timestamp,
-                    )?);
-                }
-                OrderIntent::SubmitIoc {
-                    actor_id,
-                    instrument,
-                    side,
-                    limit_price,
-                    quantity,
-                } => {
-                    requests.push(self.submit_order(
-                        OrderDraft {
-                            actor_id,
-                            instrument,
-                            side,
-                            order_type: OrderType::Ioc,
-                            time_in_force: TimeInForce::Ioc,
-                            price: limit_price,
-                            quantity,
-                            post_only: false,
-                        },
-                        timestamp,
-                    )?);
-                }
-                OrderIntent::ModifyLimit {
-                    actor_id,
-                    instrument,
-                    side,
-                    price,
-                    quantity,
-                } => {
-                    if let Some(request) =
-                        self.replace_one(&actor_id, &instrument, side, price, quantity, timestamp)?
-                    {
-                        requests.push(request);
+                            timestamp,
+                            &mut undo_log,
+                        )? {
+                            requests.push(request);
+                        }
+                    }
+                    OrderIntent::Cancel {
+                        actor_id,
+                        instrument,
+                        side,
+                    } => {
+                        if let Some(request) =
+                            self.cancel_one(&actor_id, &instrument, side, timestamp, &mut undo_log)?
+                        {
+                            requests.push(request);
+                        }
+                    }
+                    OrderIntent::CancelOrder {
+                        actor_id,
+                        instrument,
+                        internal_order_id,
+                    } => {
+                        if let Some(request) = self.cancel_order(
+                            &actor_id,
+                            &instrument,
+                            &internal_order_id,
+                            timestamp,
+                            &mut undo_log,
+                        )? {
+                            requests.push(request);
+                        }
+                    }
+                    OrderIntent::CancelAllForActor {
+                        actor_id,
+                        instrument,
+                    } => {
+                        requests.extend(self.cancel_all_for_actor(
+                            &actor_id,
+                            &instrument,
+                            timestamp,
+                            &mut undo_log,
+                        )?);
                     }
                 }
-                OrderIntent::Cancel {
-                    actor_id,
-                    instrument,
-                    side,
-                } => {
-                    if let Some(request) =
-                        self.cancel_one(&actor_id, &instrument, side, timestamp)?
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.rollback_undo_log(undo_log);
+            self.next_nonce = saved_next_nonce;
+            return Err(error);
+        }
+        Ok(requests)
+    }
+
+    /// Roll back local order state for requests that were never sent to the
+    /// venue. Iterates in reverse so a submit and a later cancel or pipelined
+    /// replace in the same batch unwind cleanly.
+    pub fn revert_unsent_requests(&mut self, requests: &[OrderRequest]) {
+        for request in requests.iter().rev() {
+            self.revert_unsent_request(request);
+        }
+    }
+
+    fn revert_unsent_request(&mut self, request: &OrderRequest) {
+        match request {
+            OrderRequest::Submit(submit) => {
+                if let Some(removed) = self.remove_pending_submit(&submit.internal_order_id) {
+                    self.reverted_order_ids
+                        .insert(submit.internal_order_id.clone());
+                    if let Some(parent_id) = removed.parent_internal_order_id
+                        && let Some(parent) = self.orders.get_mut(&parent_id)
+                        && parent.replaced_by.as_ref() == Some(&submit.internal_order_id)
                     {
-                        requests.push(request);
+                        parent.replaced_by = None;
                     }
                 }
-                OrderIntent::CancelOrder {
-                    actor_id,
-                    instrument,
-                    internal_order_id,
-                } => {
-                    if let Some(request) =
-                        self.cancel_order(&actor_id, &instrument, &internal_order_id, timestamp)?
-                    {
-                        requests.push(request);
-                    }
+            }
+            OrderRequest::Cancel(cancel) => {
+                if let Some(order) = self.orders.get_mut(&cancel.internal_order_id)
+                    && order.replaced_by.is_none()
+                {
+                    revert_pending_cancel_status(order);
                 }
-                OrderIntent::CancelAllForActor {
-                    actor_id,
-                    instrument,
-                } => {
-                    requests.extend(self.cancel_all_for_actor(
-                        &actor_id,
-                        &instrument,
-                        timestamp,
-                    )?);
+            }
+            OrderRequest::Replace(replace) => {
+                if self
+                    .remove_pending_submit(&replace.submit.internal_order_id)
+                    .is_some()
+                {
+                    self.reverted_order_ids
+                        .insert(replace.submit.internal_order_id.clone());
+                    if let Some(parent) = self.orders.get_mut(&replace.cancel.internal_order_id)
+                        && parent.replaced_by.as_ref() == Some(&replace.submit.internal_order_id)
+                    {
+                        parent.replaced_by = None;
+                        revert_pending_cancel_status(parent);
+                    }
                 }
             }
         }
-        Ok(requests)
+    }
+
+    fn remove_pending_submit(&mut self, internal_order_id: &InternalOrderId) -> Option<LiveOrder> {
+        if self
+            .orders
+            .get(internal_order_id)
+            .is_some_and(|order| order.status == OrderStatus::PendingSubmit)
+        {
+            self.remove_order_and_indices(internal_order_id)
+        } else {
+            None
+        }
+    }
+
+    fn rollback_undo_log(&mut self, undo_log: Vec<OrderUndo>) {
+        for undo in undo_log.into_iter().rev() {
+            match undo {
+                OrderUndo::RemoveOrder(internal_order_id) => {
+                    self.remove_order_and_indices(&internal_order_id);
+                }
+                OrderUndo::RestoreOrder {
+                    internal_order_id,
+                    status,
+                    updated_timestamp,
+                    replaced_by,
+                } => {
+                    if let Some(order) = self.orders.get_mut(&internal_order_id) {
+                        order.status = status;
+                        order.updated_timestamp = updated_timestamp;
+                        order.replaced_by = replaced_by;
+                    }
+                }
+            }
+        }
+    }
+
+    fn remove_order_and_indices(
+        &mut self,
+        internal_order_id: &InternalOrderId,
+    ) -> Option<LiveOrder> {
+        let order = self.orders.remove(internal_order_id)?;
+        let key = RestingOrderIndexKey::from_order(&order);
+        if order.is_resting() {
+            self.remove_resting_order_id(&key, internal_order_id);
+        }
+        if order.is_open_ioc() {
+            self.remove_open_ioc_order_id(&key, internal_order_id);
+        }
+        Some(order)
     }
 
     pub fn apply_order_event(
@@ -380,8 +506,12 @@ impl OrderManager {
 
     /// Whether `internal_order_id` names an order this manager created that
     /// is no longer kept: its id has this strategy's prefix and a nonce
-    /// already issued. A late event for one is ignored rather than failing.
+    /// already issued, and it was not reverted as unsent. A late event for a
+    /// pruned order is ignored rather than failing.
     fn was_pruned(&self, internal_order_id: &InternalOrderId) -> bool {
+        if self.reverted_order_ids.contains(internal_order_id) {
+            return false;
+        }
         let Some(rest) = internal_order_id
             .as_str()
             .strip_prefix(self.strategy_id.as_str())
@@ -399,12 +529,13 @@ impl OrderManager {
         &mut self,
         draft: OrderDraft,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<OrderRequest, OrderManagerError> {
         validate_positive_finite("price", draft.price)?;
         validate_positive_finite("quantity", draft.quantity)?;
 
         Ok(OrderRequest::Submit(
-            self.insert_pending_submit(draft, None, timestamp),
+            self.insert_pending_submit(draft, None, timestamp, undo_log),
         ))
     }
 
@@ -414,6 +545,7 @@ impl OrderManager {
         draft: OrderDraft,
         parent_internal_order_id: Option<InternalOrderId>,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> SubmitOrderRequest {
         let internal_order_id = self.next_internal_order_id(&draft.actor_id, draft.side);
         let order = LiveOrder {
@@ -446,6 +578,7 @@ impl OrderManager {
                 .insert(order.internal_order_id.clone());
         }
         self.orders.insert(internal_order_id.clone(), order);
+        undo_log.push(OrderUndo::RemoveOrder(internal_order_id.clone()));
 
         SubmitOrderRequest {
             timestamp,
@@ -467,6 +600,7 @@ impl OrderManager {
         instrument: &InstrumentId,
         side: Side,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<Option<OrderRequest>, OrderManagerError> {
         let Some(internal_order_id) = self
             .resting_order_ids(actor_id, instrument)
@@ -480,7 +614,8 @@ impl OrderManager {
             return Ok(None);
         };
 
-        self.cancel_by_id(&internal_order_id, timestamp).map(Some)
+        self.cancel_by_id(&internal_order_id, timestamp, undo_log)
+            .map(Some)
     }
 
     fn cancel_order(
@@ -489,6 +624,7 @@ impl OrderManager {
         instrument: &InstrumentId,
         internal_order_id: &InternalOrderId,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<Option<OrderRequest>, OrderManagerError> {
         let Some(order) = self.orders.get(internal_order_id) else {
             return Ok(None);
@@ -500,9 +636,11 @@ impl OrderManager {
             return Ok(None);
         }
 
-        self.cancel_by_id(internal_order_id, timestamp).map(Some)
+        self.cancel_by_id(internal_order_id, timestamp, undo_log)
+            .map(Some)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn replace_one(
         &mut self,
         actor_id: &ActorId,
@@ -511,6 +649,7 @@ impl OrderManager {
         price: f64,
         quantity: f64,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<Option<OrderRequest>, OrderManagerError> {
         validate_positive_finite("price", price)?;
         validate_positive_finite("quantity", quantity)?;
@@ -527,7 +666,7 @@ impl OrderManager {
             return Ok(None);
         };
 
-        self.replace_by_id(&internal_order_id, price, quantity, timestamp)
+        self.replace_by_id(&internal_order_id, price, quantity, timestamp, undo_log)
             .map(Some)
     }
 
@@ -536,6 +675,7 @@ impl OrderManager {
         actor_id: &ActorId,
         instrument: &InstrumentId,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<Vec<OrderRequest>, OrderManagerError> {
         let internal_order_ids = self
             .resting_order_ids(actor_id, instrument)
@@ -549,7 +689,7 @@ impl OrderManager {
 
         internal_order_ids
             .iter()
-            .map(|internal_order_id| self.cancel_by_id(internal_order_id, timestamp))
+            .map(|internal_order_id| self.cancel_by_id(internal_order_id, timestamp, undo_log))
             .collect()
     }
 
@@ -557,6 +697,7 @@ impl OrderManager {
         &mut self,
         internal_order_id: &InternalOrderId,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<OrderRequest, OrderManagerError> {
         let cancel_identifier = self
             .orders
@@ -577,6 +718,12 @@ impl OrderManager {
             });
         }
 
+        undo_log.push(OrderUndo::RestoreOrder {
+            internal_order_id: order.internal_order_id.clone(),
+            status: order.status,
+            updated_timestamp: order.updated_timestamp,
+            replaced_by: order.replaced_by.clone(),
+        });
         order.status = if order.status == OrderStatus::PendingSubmit {
             OrderStatus::PendingSubmitAndCancel
         } else {
@@ -595,6 +742,7 @@ impl OrderManager {
         price: f64,
         quantity: f64,
         timestamp: Timestamp,
+        undo_log: &mut Vec<OrderUndo>,
     ) -> Result<OrderRequest, OrderManagerError> {
         let replaceable = self
             .orders
@@ -611,6 +759,12 @@ impl OrderManager {
             });
         }
 
+        undo_log.push(OrderUndo::RestoreOrder {
+            internal_order_id: parent.internal_order_id.clone(),
+            status: parent.status,
+            updated_timestamp: parent.updated_timestamp,
+            replaced_by: parent.replaced_by.clone(),
+        });
         // A pipelined modify replaces an order whose own modify is unanswered:
         // it is cancelled before its ack, as a cancel of a pending submit is.
         parent.status = if parent.status == OrderStatus::PendingSubmit {
@@ -630,7 +784,12 @@ impl OrderManager {
             quantity,
             post_only: parent.post_only,
         };
-        let submit = self.insert_pending_submit(draft, Some(internal_order_id.clone()), timestamp);
+        let submit = self.insert_pending_submit(
+            draft,
+            Some(internal_order_id.clone()),
+            timestamp,
+            undo_log,
+        );
         self.orders.get_mut(internal_order_id).unwrap().replaced_by =
             Some(submit.internal_order_id.clone());
         Ok(OrderRequest::Replace(ReplaceOrderRequest {
@@ -755,20 +914,50 @@ impl OrderManager {
         }
     }
 
+    fn remove_open_ioc_order_id(
+        &mut self,
+        key: &RestingOrderIndexKey,
+        internal_order_id: &InternalOrderId,
+    ) {
+        if let Some(ids) = self.open_ioc_ids_by_actor_instrument.get_mut(key) {
+            ids.remove(internal_order_id);
+            if ids.is_empty() {
+                self.open_ioc_ids_by_actor_instrument.remove(key);
+            }
+        }
+    }
+
     fn apply_resting_index_update(&mut self, update: RestingIndexUpdate) {
         if update.was_open_ioc && !update.is_open_ioc {
-            if let Some(ids) = self.open_ioc_ids_by_actor_instrument.get_mut(&update.key) {
-                ids.remove(&update.internal_order_id);
-                if ids.is_empty() {
-                    self.open_ioc_ids_by_actor_instrument.remove(&update.key);
-                }
-            }
+            self.remove_open_ioc_order_id(&update.key, &update.internal_order_id);
         }
         match (update.was_resting, update.is_resting) {
             (false, true) => self.add_resting_order_id(update.key, update.internal_order_id),
             (true, false) => self.remove_resting_order_id(&update.key, &update.internal_order_id),
             _ => {}
         }
+    }
+}
+
+enum OrderUndo {
+    RemoveOrder(InternalOrderId),
+    RestoreOrder {
+        internal_order_id: InternalOrderId,
+        status: OrderStatus,
+        updated_timestamp: Timestamp,
+        replaced_by: Option<InternalOrderId>,
+    },
+}
+
+fn revert_pending_cancel_status(order: &mut LiveOrder) {
+    match order.status {
+        OrderStatus::PendingSubmitAndCancel => {
+            order.status = OrderStatus::PendingSubmit;
+        }
+        OrderStatus::PendingCancel => {
+            order.status = OrderStatus::Resting;
+        }
+        _ => {}
     }
 }
 
