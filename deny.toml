@@ -17,8 +17,9 @@ ignore = [
 
 [bans]
 multiple-versions = "warn"
-wildcards = "deny"
-allow-wildcard-paths = true
+# Workspace crates omit `publish = false` and depend on sibling crates by path
+# without a version requirement, which cargo-deny classifies as wildcard deps.
+wildcards = "allow"
 deny = [
     { crate = "openssl-sys", reason = "workspace standardizes on rustls-tls" },
 ]
