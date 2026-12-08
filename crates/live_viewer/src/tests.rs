@@ -297,6 +297,11 @@ fn strategy_control_request_preserves_strategy_id_in_nats_payload() {
         write!(socket, "MSG {reply_subject} 1 {}\r\n", response.len()).unwrap();
         socket.write_all(response).unwrap();
         socket.write_all(b"\r\n").unwrap();
+        socket.flush().unwrap();
+        // Hold the connection until the viewer closes it so unread trailing
+        // bytes from PUB do not trigger a TCP RST before the reply is read.
+        let mut rest = String::new();
+        while reader.read_line(&mut rest).is_ok_and(|read| read > 0) {}
     });
     let body = json!({
         "strategy_id": "Strategy:btc-mm",
