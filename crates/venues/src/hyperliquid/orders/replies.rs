@@ -24,6 +24,7 @@ pub(super) enum StatusView<'a> {
     Filled {
         oid: u64,
         total_sz: Option<Cow<'a, str>>,
+        raw: &'a str,
     },
     OtherRaw(&'a RawValue),
     #[cfg(test)]
@@ -109,6 +110,7 @@ fn parse_raw_status<'a>(raw: &'a RawValue) -> StatusView<'a> {
             return StatusView::Filled {
                 oid,
                 total_sz: filled.total_sz,
+                raw: text,
             };
         }
     }
@@ -131,6 +133,7 @@ fn status_from_value<'a>(status: &'a Value) -> StatusView<'a> {
         return StatusView::Filled {
             oid,
             total_sz: filled["totalSz"].as_str().map(Cow::Borrowed),
+            raw: "",
         };
     }
     StatusView::OtherValue(status)
@@ -143,9 +146,11 @@ impl HyperliquidOrders {
         now: Timestamp,
         events: &mut Vec<VenueEvent>,
     ) -> Result<(), ExecutionError> {
-        let Ok(post) = serde_json::from_str::<WsPostData<'_>>(data.get()) else {
-            return Ok(());
-        };
+        let post: WsPostData<'_> = serde_json::from_str(data.get()).map_err(|error| {
+            fatal(format!(
+                "Hyperliquid post reply not understood ({error}): {data}"
+            ))
+        })?;
         let Some(batch) = post.id.and_then(|id| self.in_flight.remove(&id)) else {
             // A reply to a post this state no longer tracks, such as one
             // sent before a lost connection.
@@ -331,7 +336,7 @@ impl HyperliquidOrders {
                 return self.reject(cloid, &reason, Stamp::Local(now), events);
             }
             StatusView::Resting { oid } => (oid, None),
-            StatusView::Filled { oid, total_sz } => (oid, Some(total_sz)),
+            StatusView::Filled { oid, total_sz, raw } => (oid, Some((total_sz, raw))),
             StatusView::OtherRaw(raw) => {
                 return Err(fatal(format!(
                     "Hyperliquid placement status not understood: {raw}"
@@ -347,10 +352,11 @@ impl HyperliquidOrders {
         self.acknowledge(cloid, oid, Stamp::Local(now), now, events)?;
         // An order filled on arrival ends once its fills arrive; an IOC that
         // filled only in part ends there too, its remainder dropped.
-        if let (Some(total_sz), Some(order)) = (filled_total_sz, self.orders.get_mut(&cloid)) {
+        if let (Some((total_sz, raw)), Some(order)) = (filled_total_sz, self.orders.get_mut(&cloid))
+        {
             let total = total_sz
                 .as_deref()
-                .ok_or_else(|| fatal("Hyperliquid fill status without totalSz".to_owned()))
+                .ok_or_else(|| fatal(format!("Hyperliquid fill status without totalSz: {raw}")))
                 .and_then(|text| self.units.reported_quantity(text).map_err(fatal))?;
             let kind = if total >= order.quantity {
                 EndKind::Filled

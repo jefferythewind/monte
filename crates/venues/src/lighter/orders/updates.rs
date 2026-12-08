@@ -31,23 +31,29 @@ impl LighterOrders {
         if channel.starts_with("account_orders") {
             if let Some(raw_orders) = orders
                 && let Ok(by_market) =
-                    serde_json::from_str::<HashMap<Cow<'_, str>, Vec<&RawValue>>>(raw_orders.get())
+                    serde_json::from_str::<HashMap<Cow<'_, str>, &RawValue>>(raw_orders.get())
             {
                 let market = self.units.market_index.to_string();
-                if let Some(list) = by_market.get(market.as_str()) {
+                if let Some(market_raw) = by_market.get(market.as_str())
+                    && let Ok(list) = serde_json::from_str::<Vec<&RawValue>>(market_raw.get())
+                {
                     for raw in list {
-                        if let Ok(order) = serde_json::from_str::<WsOrder<'_>>(raw.get()) {
-                            let view = OrderView {
-                                client_order_index: order.client_order_index,
-                                status: order.status.as_deref().unwrap_or_default(),
-                                transaction_time: order.transaction_time,
-                                order_index: order.order_index,
-                                filled_base_amount: order.filled_base_amount.as_deref(),
-                                initial_base_amount: order.initial_base_amount.as_deref(),
-                                raw,
-                            };
-                            self.on_order_view(&view, now, &mut events)?;
-                        }
+                        let order: WsOrder<'_> =
+                            serde_json::from_str(raw.get()).map_err(|error| {
+                                fatal(format!(
+                                    "Lighter order update invalid JSON ({error}): {raw}"
+                                ))
+                            })?;
+                        let view = OrderView {
+                            client_order_index: order.client_order_index,
+                            status: order.status.as_deref().unwrap_or_default(),
+                            transaction_time: order.transaction_time,
+                            order_index: order.order_index,
+                            filled_base_amount: order.filled_base_amount.as_deref(),
+                            initial_base_amount: order.initial_base_amount.as_deref(),
+                            raw: &raw,
+                        };
+                        self.on_order_view(&view, now, &mut events)?;
                     }
                 }
             }
@@ -57,32 +63,36 @@ impl LighterOrders {
             if kind.starts_with("update/")
                 && let Some(raw_trades) = trades
                 && let Ok(by_market) =
-                    serde_json::from_str::<HashMap<Cow<'_, str>, Vec<&RawValue>>>(raw_trades.get())
+                    serde_json::from_str::<HashMap<Cow<'_, str>, &RawValue>>(raw_trades.get())
             {
                 let market = self.units.market_index.to_string();
-                if let Some(list) = by_market.get(market.as_str()) {
+                if let Some(market_raw) = by_market.get(market.as_str())
+                    && let Ok(list) = serde_json::from_str::<Vec<&RawValue>>(market_raw.get())
+                {
                     for raw in list {
-                        if let Ok(trade) = serde_json::from_str::<WsTrade<'_>>(raw.get()) {
-                            let view = TradeView {
-                                market_id: trade.market_id,
-                                bid_account_id: trade.bid_account_id,
-                                ask_account_id: trade.ask_account_id,
-                                is_maker_ask: trade.is_maker_ask,
-                                kind: trade.kind.as_deref().unwrap_or("trade"),
-                                trade_id: trade.trade_id,
-                                bid_client_id: trade.bid_client_id,
-                                ask_client_id: trade.ask_client_id,
-                                bid_id: trade.bid_id,
-                                ask_id: trade.ask_id,
-                                timestamp: trade.timestamp,
-                                size: trade.size.as_deref().unwrap_or_default(),
-                                price: trade.price.as_deref(),
-                                maker_fee: trade.maker_fee,
-                                taker_fee: trade.taker_fee,
-                                raw,
-                            };
-                            self.apply_trade_view(&view, now, &mut events)?;
-                        }
+                        let trade: WsTrade<'_> =
+                            serde_json::from_str(raw.get()).map_err(|error| {
+                                fatal(format!("Lighter trade invalid JSON ({error}): {raw}"))
+                            })?;
+                        let view = TradeView {
+                            market_id: trade.market_id,
+                            bid_account_id: trade.bid_account_id,
+                            ask_account_id: trade.ask_account_id,
+                            is_maker_ask: trade.is_maker_ask,
+                            kind: trade.kind.as_deref().unwrap_or("trade"),
+                            trade_id: trade.trade_id,
+                            bid_client_id: trade.bid_client_id,
+                            ask_client_id: trade.ask_client_id,
+                            bid_id: trade.bid_id,
+                            ask_id: trade.ask_id,
+                            timestamp: trade.timestamp,
+                            size: trade.size.as_deref().unwrap_or_default(),
+                            price: trade.price.as_deref(),
+                            maker_fee: trade.maker_fee,
+                            taker_fee: trade.taker_fee,
+                            raw: &raw,
+                        };
+                        self.apply_trade_view(&view, now, &mut events)?;
                     }
                 }
             }
@@ -91,15 +101,16 @@ impl LighterOrders {
             && let Ok(list) = serde_json::from_str::<Vec<&RawValue>>(raw_txs.get())
         {
             for raw in list {
-                if let Ok(tx) = serde_json::from_str::<WsTx<'_>>(raw.get()) {
-                    let view = TxView {
-                        hash: tx.hash.as_deref(),
-                        status: tx.status,
-                        event_info: tx.event_info.as_deref(),
-                        raw: &raw,
-                    };
-                    self.on_tx_view(&view, now, &mut events);
-                }
+                let tx: WsTx<'_> = serde_json::from_str(raw.get()).map_err(|error| {
+                    fatal(format!("Lighter account_tx invalid JSON ({error}): {raw}"))
+                })?;
+                let view = TxView {
+                    hash: tx.hash.as_deref(),
+                    status: tx.status,
+                    event_info: tx.event_info.as_deref(),
+                    raw: &raw,
+                };
+                self.on_tx_view(&view, now, &mut events);
             }
         }
         Ok(events)

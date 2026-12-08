@@ -364,9 +364,22 @@ impl HelloTradeOrders {
         text: &str,
         now: Timestamp,
     ) -> Result<Reaction, ExecutionError> {
-        let incoming: WsIncoming<'_> = serde_json::from_str(text).map_err(|error| {
-            fatal(format!("HelloTrade sent invalid JSON ({error}): {text}"))
-        })?;
+        let incoming: WsIncoming<'_> = match serde_json::from_str(text) {
+            Ok(incoming) => incoming,
+            Err(error) => {
+                if let Ok(kind) = serde_json::from_str::<WsType<'_>>(text)
+                    && !matches!(
+                        kind.kind.as_deref(),
+                        Some("orderPlaced" | "error" | "executionReport" | "massCanceled")
+                    )
+                {
+                    return Ok(Reaction::default());
+                }
+                return Err(fatal(format!(
+                    "HelloTrade sent invalid JSON ({error}): {text}"
+                )));
+            }
+        };
         let mut reaction = Reaction::default();
         match incoming.kind.as_deref() {
             Some("orderPlaced") => {
@@ -754,6 +767,12 @@ impl HelloTradeOrders {
         self.trader_order_ids.remove(&order.internal_order_id);
         order
     }
+}
+
+#[derive(serde::Deserialize)]
+struct WsType<'a> {
+    #[serde(rename = "type", default, borrow)]
+    kind: Option<std::borrow::Cow<'a, str>>,
 }
 
 #[derive(serde::Deserialize)]
