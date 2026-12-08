@@ -1,9 +1,33 @@
+import fs from "node:fs";
+import path from "node:path";
 import { withMermaid } from "vitepress-plugin-mermaid";
+import {
+  DEFAULT_SITE_DESCRIPTION,
+  OG_HEIGHT,
+  OG_WIDTH,
+  extractPageDescription,
+  generateOgImages,
+  getCategoryLabel,
+  getOgImageRelPath,
+  getRoutePath,
+  resolveSiteUrl,
+} from "./og.mjs";
+
+const siteUrl = resolveSiteUrl();
+const ogPages = new Map<
+  string,
+  {
+    title: string;
+    description: string;
+    category: string;
+    routePath: string;
+    ogImageRelPath: string;
+  }
+>();
 
 const config = withMermaid({
   title: "monte",
-  description:
-    "Open-source Rust & Python market-making framework across CEXs and on-chain order books.",
+  description: DEFAULT_SITE_DESCRIPTION,
   srcDir: "./content",
   outDir: "./dist",
   cleanUrls: true,
@@ -14,6 +38,77 @@ const config = withMermaid({
   rewrites: {
     "README.md": "index.md",
     "(.*)/README.md": "(.*)/index.md",
+  },
+  transformPageData(pageData, ctx) {
+    if (pageData.frontmatter?.description) {
+      return;
+    }
+    const sourcePath = path.join(ctx.siteConfig.srcDir, pageData.filePath);
+    if (fs.existsSync(sourcePath)) {
+      const markdown = fs.readFileSync(sourcePath, "utf8");
+      pageData.description = extractPageDescription(
+        markdown,
+        DEFAULT_SITE_DESCRIPTION
+      );
+    }
+  },
+  transformHead({ pageData }) {
+    if (!pageData.relativePath || pageData.isNotFound) {
+      return [];
+    }
+
+    const routePath = getRoutePath(pageData.relativePath);
+    const ogImageRelPath = getOgImageRelPath(pageData.relativePath);
+    const ogImageUrl = `${siteUrl}/${ogImageRelPath}`;
+    const pageUrl = `${siteUrl}${routePath}`;
+    const rawTitle = pageData.title || "monte";
+    const ogTitle =
+      routePath === "/"
+        ? "monte — Rust & Python Market-Making Framework"
+        : `${rawTitle} | monte`;
+    const cardTitle =
+      routePath === "/" ? "Rust & Python Market-Making Framework" : rawTitle;
+    const description = pageData.description || DEFAULT_SITE_DESCRIPTION;
+    const category = getCategoryLabel(pageData.relativePath);
+
+    ogPages.set(pageData.relativePath, {
+      title: cardTitle,
+      description,
+      category,
+      routePath,
+      ogImageRelPath,
+    });
+
+    return [
+      [
+        "meta",
+        {
+          property: "og:type",
+          content: routePath === "/" ? "website" : "article",
+        },
+      ],
+      ["meta", { property: "og:site_name", content: "monte" }],
+      ["meta", { property: "og:title", content: ogTitle }],
+      ["meta", { property: "og:description", content: description }],
+      ["meta", { property: "og:url", content: pageUrl }],
+      ["meta", { property: "og:image", content: ogImageUrl }],
+      ["meta", { property: "og:image:width", content: String(OG_WIDTH) }],
+      ["meta", { property: "og:image:height", content: String(OG_HEIGHT) }],
+      ["meta", { property: "og:image:type", content: "image/png" }],
+      ["meta", { property: "og:image:alt", content: ogTitle }],
+      ["meta", { name: "twitter:card", content: "summary_large_image" }],
+      ["meta", { name: "twitter:title", content: ogTitle }],
+      ["meta", { name: "twitter:description", content: description }],
+      ["meta", { name: "twitter:image", content: ogImageUrl }],
+    ];
+  },
+  async buildEnd(siteConfig) {
+    const startMs = Date.now();
+    const count = await generateOgImages(ogPages, siteConfig.outDir, siteUrl);
+    ogPages.clear();
+    console.log(
+      `Generated ${count} OpenGraph images in ${((Date.now() - startMs) / 1000).toFixed(2)}s`
+    );
   },
   themeConfig: {
     logo: "/monte-logo.svg",
