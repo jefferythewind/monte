@@ -47,10 +47,10 @@ const STRATEGY_SPECS = [
     instrument: "BINANCE.BTCUSDTP",
     exchange: "BINANCE",
     mode: "Normal",
-    initial_pnl: 18420.5,
-    high_water_mark: 18610.0,
-    drawdown_reduce: 2500,
-    drawdown_shutdown: 5000,
+    initial_pnl: 3684.1,
+    high_water_mark: 3722.0,
+    drawdown_reduce: 500,
+    drawdown_shutdown: 1000,
     initial_pos: 0.185,
     quote_size: 0.045,
     fill_size: 0.018,
@@ -66,7 +66,7 @@ const STRATEGY_SPECS = [
     alpha_bps: 0.65,
     fill_interval_ticks: 12,
     fill_offset_ticks: 5,
-    markout_base: [185.4, 240.2, 312.8, 398.5, 462.1, 520.9],
+    markout_base: [37.08, 48.04, 62.56, 79.7, 92.42, 104.18],
   },
   {
     strategy_id: "Strategy:eth_spot_mm",
@@ -74,10 +74,10 @@ const STRATEGY_SPECS = [
     instrument: "BINANCE.ETHUSDT",
     exchange: "BINANCE",
     mode: "Normal",
-    initial_pnl: 11250.25,
-    high_water_mark: 11420.0,
-    drawdown_reduce: 2000,
-    drawdown_shutdown: 4000,
+    initial_pnl: 2250.05,
+    high_water_mark: 2284.0,
+    drawdown_reduce: 400,
+    drawdown_shutdown: 800,
     initial_pos: -4.8,
     quote_size: 1.4,
     fill_size: 0.55,
@@ -93,7 +93,7 @@ const STRATEGY_SPECS = [
     alpha_bps: 0.85,
     fill_interval_ticks: 14,
     fill_offset_ticks: 9,
-    markout_base: [94.1, 132.6, 178.4, 219.0, 268.5, 310.2],
+    markout_base: [18.82, 26.52, 35.68, 43.8, 53.7, 62.04],
   },
   {
     strategy_id: "Strategy:sol_spot_mm",
@@ -101,10 +101,10 @@ const STRATEGY_SPECS = [
     instrument: "COINBASE.SOLUSD",
     exchange: "COINBASE",
     mode: "ReducePosition",
-    initial_pnl: -640.35,
-    high_water_mark: 410.0,
-    drawdown_reduce: 1500,
-    drawdown_shutdown: 3000,
+    initial_pnl: -128.07,
+    high_water_mark: 82.0,
+    drawdown_reduce: 300,
+    drawdown_shutdown: 600,
     initial_pos: 145.0,
     quote_size: 28.0,
     fill_size: 12.5,
@@ -120,7 +120,7 @@ const STRATEGY_SPECS = [
     alpha_bps: 1.1,
     fill_interval_ticks: 17,
     fill_offset_ticks: 12,
-    markout_base: [-14.2, -22.8, -31.5, -45.0, -58.4, -71.2],
+    markout_base: [-2.84, -4.56, -6.3, -9.0, -11.68, -14.24],
   },
   {
     strategy_id: "Strategy:hype_perp_mm",
@@ -128,10 +128,10 @@ const STRATEGY_SPECS = [
     instrument: "HYPERLIQUID.HYPEUSDCP",
     exchange: "HYPERLIQUID",
     mode: "Normal",
-    initial_pnl: 2190.4,
-    high_water_mark: 2340.0,
-    drawdown_reduce: 1200,
-    drawdown_shutdown: 2500,
+    initial_pnl: 438.08,
+    high_water_mark: 468.0,
+    drawdown_reduce: 250,
+    drawdown_shutdown: 500,
     initial_pos: -310.0,
     quote_size: 42.0,
     fill_size: 18.0,
@@ -147,7 +147,7 @@ const STRATEGY_SPECS = [
     alpha_bps: 1.35,
     fill_interval_ticks: 15,
     fill_offset_ticks: 4,
-    markout_base: [19.5, 31.2, 48.9, 64.2, 81.0, 94.5],
+    markout_base: [3.9, 6.24, 9.78, 12.84, 16.2, 18.9],
   },
   {
     strategy_id: "Strategy:mon_perp_mm",
@@ -155,10 +155,10 @@ const STRATEGY_SPECS = [
     instrument: "LIGHTER.MONUSDCP",
     exchange: "LIGHTER",
     mode: "Normal",
-    initial_pnl: 12840.65,
-    high_water_mark: 12990.0,
-    drawdown_reduce: 1500,
-    drawdown_shutdown: 3000,
+    initial_pnl: 2568.13,
+    high_water_mark: 2598.0,
+    drawdown_reduce: 300,
+    drawdown_shutdown: 600,
     initial_pos: 185000.0,
     quote_size: 45000.0,
     fill_size: 22000.0,
@@ -174,7 +174,7 @@ const STRATEGY_SPECS = [
     alpha_bps: 1.8,
     fill_interval_ticks: 14,
     fill_offset_ticks: 8,
-    markout_base: [112.4, 158.6, 204.2, 264.8, 318.5, 372.0],
+    markout_base: [22.48, 31.72, 40.84, 52.96, 63.7, 74.4],
   },
   {
     strategy_id: "Strategy:zec_perp_mm",
@@ -182,10 +182,10 @@ const STRATEGY_SPECS = [
     instrument: "OKX.ZECUSDTP",
     exchange: "OKX",
     mode: "Normal",
-    initial_pnl: 7910.6,
-    high_water_mark: 8120.0,
-    drawdown_reduce: 1800,
-    drawdown_shutdown: 3500,
+    initial_pnl: 1582.12,
+    high_water_mark: 1624.0,
+    drawdown_reduce: 350,
+    drawdown_shutdown: 700,
     initial_pos: 16.5,
     quote_size: 3.2,
     fill_size: 1.4,
@@ -201,7 +201,7 @@ const STRATEGY_SPECS = [
     alpha_bps: 0.95,
     fill_interval_ticks: 13,
     fill_offset_ticks: 6,
-    markout_base: [64.8, 92.4, 128.1, 165.0, 204.3, 241.7],
+    markout_base: [12.96, 18.48, 25.62, 33.0, 40.86, 48.34],
   },
 ];
 
@@ -982,8 +982,20 @@ const DEMO_SHIM_JS = `
 
     if (s.mode === "ReducePosition") {
       if (Math.abs(s.pos) < flatEps) {
-        wantBid = false;
-        wantAsk = false;
+        s.pos = 0;
+        s.mode = "Stopped";
+        if (s.bidOrder) {
+          if (countActions) s.cancels += 1;
+          s.bidOrder = null;
+        }
+        if (s.askOrder) {
+          if (countActions) s.cancels += 1;
+          s.askOrder = null;
+        }
+        if (countActions) {
+          pushLog(s, nowMs, "info", "ReducePosition reached flat -> Stopped", true);
+        }
+        return;
       } else if (s.pos > 0) {
         wantBid = false;
         askQty = roundQty(Math.min(s.cfg.quote_size, s.pos));

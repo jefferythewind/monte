@@ -2031,8 +2031,20 @@ input:disabled, select:disabled { background: var(--nav-bg); color: var(--tertia
 
     if (s.mode === "ReducePosition") {
       if (Math.abs(s.pos) < flatEps) {
-        wantBid = false;
-        wantAsk = false;
+        s.pos = 0;
+        s.mode = "Stopped";
+        if (s.bidOrder) {
+          if (countActions) s.cancels += 1;
+          s.bidOrder = null;
+        }
+        if (s.askOrder) {
+          if (countActions) s.cancels += 1;
+          s.askOrder = null;
+        }
+        if (countActions) {
+          pushLog(s, nowMs, "info", "ReducePosition reached flat -> Stopped", true);
+        }
+        return;
       } else if (s.pos > 0) {
         wantBid = false;
         askQty = roundQty(Math.min(s.cfg.quote_size, s.pos));
