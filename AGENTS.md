@@ -28,16 +28,22 @@
 
 ## Running Tests
 
-- Before opening a PR, run the full Rust and Python suites, whatever the
-  change touches:
-  `cargo test --workspace` and
+- Before opening a PR, run the full Rust and Python suites sequentially (never
+  in parallel), whatever the change touches:
+  `cargo test --workspace` first, then
   `PYTHONPATH=src python3 -m unittest discover -s tests`.
   The Python signal replay tests build and run the recorder and
-  `signal_sampling` binaries, so a Rust-only change can break them.
+  `signal_sampling` binaries, so a Rust-only change can break them, and
+  running both suites concurrently contends on Cargo's `target/` lock (and on
+  `rustup` toolchain auto-install on fresh environments).
 - A change that touches only Markdown (`*.md`) and code comments can skip
   both: nothing builds or reads them, and CI still runs them. This does not
   cover a Rust doc comment's code block, which `cargo test` runs as a
   doctest, or a string such as a Python docstring that code reads.
+- A change that touches only the docs site and static demos (`apps/docs/`,
+  `docs/`, `demo/`, `.vercelignore`, and their JS build scripts) can also skip
+  both locally; verify it with `npm --prefix apps/docs run build` instead (CI
+  still runs the Rust and Python suites on every PR).
 - The Python suite needs Python 3.10 or newer. Where `python3` is older, use a
   newer interpreter such as `python3.12`.
 - CI runs both suites on every PR (`.github/workflows/tests.yml`).
