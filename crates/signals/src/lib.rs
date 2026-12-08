@@ -498,11 +498,27 @@ impl SignalGraph {
     }
 
     pub fn on_before_end_of_packet(&mut self) -> Vec<SignalNotification> {
+        if self.before_end_of_packet_subscribers.is_empty() {
+            return Vec::new();
+        }
         let (mut value_pending, mut validity_pending) = self.take_pending();
         let mut notifications = Vec::new();
+        let mut propagation_started = false;
 
         for subscriber_index in 0..self.before_end_of_packet_subscribers.len() {
             let index = self.before_end_of_packet_subscribers[subscriber_index];
+            // Flush pending dependency updates up through this subscriber's
+            // topological index so it sees settled inputs from earlier EOP
+            // callbacks and their non-EOP dependents, without eagerly running
+            // downstream nodes whose other EOP parents have not fired yet.
+            self.process_signal_dependency_changes_up_to(
+                index,
+                &mut propagation_started,
+                &mut value_pending,
+                &mut validity_pending,
+                &mut notifications,
+                None,
+            );
             let id = self.order[index].clone();
             let update = {
                 let signal = self.signals[index].as_mut();
@@ -518,7 +534,9 @@ impl SignalGraph {
             );
         }
 
-        self.process_signal_dependency_changes(
+        self.process_signal_dependency_changes_up_to(
+            usize::MAX,
+            &mut propagation_started,
             &mut value_pending,
             &mut validity_pending,
             &mut notifications,
@@ -775,26 +793,49 @@ impl SignalGraph {
         value_pending: &mut PendingSignals,
         validity_pending: &mut PendingSignals,
         notifications: &mut Vec<SignalNotification>,
+        event_kind: Option<SignalEventKind>,
+    ) {
+        let mut propagation_started = false;
+        self.process_signal_dependency_changes_up_to(
+            usize::MAX,
+            &mut propagation_started,
+            value_pending,
+            validity_pending,
+            notifications,
+            event_kind,
+        );
+    }
+
+    fn process_signal_dependency_changes_up_to(
+        &mut self,
+        max_index: usize,
+        propagation_started: &mut bool,
+        value_pending: &mut PendingSignals,
+        validity_pending: &mut PendingSignals,
+        notifications: &mut Vec<SignalNotification>,
         _event_kind: Option<SignalEventKind>,
     ) {
-        if !value_pending.is_empty() || !validity_pending.is_empty() {
-            self.context.advance_propagation_id();
-        }
         // Signal dependency phase. For each node, value callbacks run before
         // validity callbacks, and any mutation marks that node dirty immediately
         // for downstream nodes later in this same topological propagation.
-        while !value_pending.is_empty() || !validity_pending.is_empty() {
+        loop {
             #[cfg(feature = "profiling")]
             let phase_start = self.profile.enabled().then(Instant::now);
-            let (index, dependency_value_dirty, dependency_validity_changed) =
-                Self::pop_next_dependency(value_pending, validity_pending)
-                    .expect("pending dependency exists");
+            let Some((index, dependency_value_dirty, dependency_validity_changed)) =
+                Self::pop_next_dependency_up_to(value_pending, validity_pending, max_index)
+            else {
+                break;
+            };
             #[cfg(feature = "profiling")]
             if let (Some(event_kind), Some(phase_start)) = (_event_kind, phase_start) {
                 self.profile
                     .event_profile_mut(event_kind)
                     .dependency_dirty_check
                     .record(phase_start.elapsed());
+            }
+            if !*propagation_started {
+                self.context.advance_propagation_id();
+                *propagation_started = true;
             }
 
             let id = self.order[index].clone();
@@ -1051,9 +1092,10 @@ impl SignalGraph {
         }
     }
 
-    fn pop_next_dependency(
+    fn pop_next_dependency_up_to(
         value_pending: &mut PendingSignals,
         validity_pending: &mut PendingSignals,
+        max_index: usize,
     ) -> Option<(usize, bool, bool)> {
         let next = match (value_pending.first(), validity_pending.first()) {
             (Some(value), Some(validity)) => Some(value.min(validity)),
@@ -1061,6 +1103,9 @@ impl SignalGraph {
             (None, Some(validity)) => Some(validity),
             (None, None) => None,
         }?;
+        if next > max_index {
+            return None;
+        }
         let value_dirty = value_pending.remove(next);
         let validity_changed = validity_pending.remove(next);
         Some((next, value_dirty, validity_changed))
