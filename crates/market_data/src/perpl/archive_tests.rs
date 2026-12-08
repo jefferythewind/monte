@@ -267,24 +267,26 @@ async fn recorded_archive(root: &Path) -> PerplVenue {
 /// A recorder with no RPC cannot walk, so a resume still reads the archived
 /// book. Without this the walk would be load-bearing for restarts, and a
 /// recorder that has always run without an RPC would stop resuming.
-#[tokio::test]
-async fn a_resume_without_an_rpc_reads_the_archived_book() {
+#[test]
+fn a_resume_without_an_rpc_reads_the_archived_book() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
     let root = std::env::temp_dir().join(format!("perpl-resume-norpc-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
-    let venue = recorded_archive(&root).await;
+    let venue = runtime.block_on(recorded_archive(&root));
 
-    let seed = venue
-        .seed(&root, None)
-        .await
-        .expect("seed")
-        .expect("the archive holds a book");
-    // The frontier the archive names is the block the walk would have used.
-    assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
-    let resting: usize = seed.state.markets.iter().map(|m| m.orders.len()).sum();
-    assert!(
-        resting > 0,
-        "the recorded archive should hold resting orders"
-    );
+    crate::test_env::with_env(&[("PERPL_SEED_FROM_CHAIN", None)], || {
+        let seed = runtime
+            .block_on(venue.seed(&root, None))
+            .expect("seed")
+            .expect("the archive holds a book");
+        // The frontier the archive names is the block the walk would have used.
+        assert!(matches!(seed.at, SeedBlock::At(_)), "{:?}", seed.at);
+        let resting: usize = seed.state.markets.iter().map(|m| m.orders.len()).sum();
+        assert!(
+            resting > 0,
+            "the recorded archive should hold resting orders"
+        );
+    });
     let _ = fs::remove_dir_all(&root);
 }
 

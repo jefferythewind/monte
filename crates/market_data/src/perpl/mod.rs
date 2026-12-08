@@ -163,7 +163,10 @@ pub async fn explain_seed_from_env() -> Result<()> {
              a START_BLOCK above {} starts from an empty book",
             block + 1
         ),
-        None => println!("resume point: none, recording would start from an empty book"),
+        None => println!(
+            "resume point: none in archive; live recording would walk the chain \
+             (or start empty if PERPL_SEED_FROM_CHAIN=false)"
+        ),
     }
     Ok(())
 }
