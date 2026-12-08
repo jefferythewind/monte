@@ -1,7 +1,7 @@
 //! Stateful property tests for `OrderManager` transitions and index coherence:
 //! - `0.0 <= filled_quantity <= quantity + fill_slack(quantity)` and `remaining_quantity >= 0.0`
 //! - Terminal orders (`Filled`, `Canceled`, `Rejected`, `Expired`) always have `remaining_quantity == 0.0`
-//! - Secondary indices (`resting_orders_for`, `open_ioc_orders_for`) exactly match `orders()`
+//! - Secondary indices (`resting_orders_for`, `has_open_orders`) exactly match `orders()`
 //! - Re-delivering any `fill_id` is always idempotent (`Ok(None)`)
 
 use monte_actors::OrderIntent;
@@ -90,6 +90,16 @@ fn assert_manager_invariants(
         .map(|o| o.internal_order_id)
         .collect();
     prop_assert_eq!(actual_resting, expected_resting, "resting index drift");
+
+    let expected_has_open = manager
+        .orders()
+        .values()
+        .any(|o| o.is_resting() || o.is_open_ioc());
+    prop_assert_eq!(
+        manager.has_open_orders(),
+        expected_has_open,
+        "has_open_orders index drift"
+    );
     Ok(())
 }
 

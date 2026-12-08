@@ -343,6 +343,63 @@ fn consecutive_malformed_envelopes_trigger_shutdown_and_sweep() {
     assert_eq!(venue.state().sweeps, 1);
 }
 
+/// A valid heartbeat resets the consecutive malformed-envelope counter so
+/// isolated corrupt messages below the threshold do not trip the breaker.
+#[test]
+fn heartbeat_resets_consecutive_malformed_envelope_counter() {
+    struct InterruptedMalformedFeed {
+        sent: usize,
+    }
+    impl LiveFeed for InterruptedMalformedFeed {
+        fn has_pending_data(&mut self) -> anyhow::Result<bool> {
+            Ok(true)
+        }
+        fn next_message(
+            &mut self,
+            _timeout: Duration,
+            _busy_poll: bool,
+        ) -> anyhow::Result<LiveRead> {
+            self.sent += 1;
+            let payload = if self.sent == 50 {
+                br#"{"packet_type":"heartbeat"}"#.to_vec()
+            } else {
+                b"not-a-valid-envelope".to_vec()
+            };
+            Ok(LiveRead::Message(monte_market_data::live_consume::NatsMessage {
+                subject: "md.test.book".to_owned(),
+                subscription_id: 1,
+                reply: None,
+                payload,
+            }))
+        }
+    }
+
+    let venue = ThreadedVenue::default();
+    let mut runtime = quoting_runtime(&venue);
+    let comms = strategy_control::StrategyComms::offline("Strategy:test");
+    let mut stats = ShadowLiveStats::default();
+    acknowledge_submits(&venue, &mut runtime, &comms, &mut stats);
+
+    let settings = ShadowLiveSettings {
+        nats_label: "test".to_owned(),
+        nats_addr: "127.0.0.1:4222".to_owned(),
+        subjects: Vec::new(),
+        status_every_messages: 0,
+        max_messages: Some(99),
+        strategy_status_subject: None,
+        strategy_control_subject: None,
+        initial_strategy_mode: None,
+        busy_poll: false,
+        pin_cpu: None,
+    };
+    let mut feed = InterruptedMalformedFeed { sent: 0 };
+    let summary = live_loop(&mut runtime, &mut feed, &comms, &mut stats, &settings)
+        .expect("heartbeat between two 49-message bursts should not trip breaker");
+    assert!(summary.contains("max_messages"), "{summary}");
+    assert_eq!(stats.bad_envelopes, 98);
+    assert_eq!(stats.heartbeats, 1);
+}
+
 /// A run that ends without a panic passes its result through untouched.
 #[test]
 fn a_run_without_a_panic_keeps_its_result() {
