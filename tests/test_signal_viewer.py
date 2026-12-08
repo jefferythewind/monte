@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 from pathlib import Path
@@ -1796,6 +1797,145 @@ class SignalViewerTests(unittest.TestCase):
                         / "coinbase/events/MON-USD/2026/06/29/1782694800000000000_1782694860000000000.avro"
                     ).exists()
                 )
+            finally:
+                server.shutdown()
+
+    def test_signal_viewer_validates_host_origin_and_sets_security_headers(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as root:
+            trace_path = Path(root) / "trace.json"
+            trace_path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "viewer_instrument": "KURU1.MONUSDC",
+                        "viewer_instruments": ["KURU1.MONUSDC"],
+                        "start_ns": 1782694800000000000,
+                        "end_ns": 1782694860000000000,
+                        "start": "2026-06-29T01:00:00Z",
+                        "end": "2026-06-29T01:01:00Z",
+                        "book_depth": 2,
+                        "book_depths": {"KURU1.MONUSDC": 2},
+                        "signals": [],
+                        "frames": [
+                            {
+                                "index": 0,
+                                "kind": "end_of_packet",
+                                "packet_index": 0,
+                                "packet_update_count": 0,
+                                "timestamp_ns": 1782694800000000000,
+                                "timestamp": "2026-06-29T01:00:00Z",
+                                "books": [],
+                                "signals": {},
+                                "notifications": [],
+                            }
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            server = serve_signal_viewer_trace(
+                trace_path,
+                title="Security test",
+                open_browser=False,
+                block=False,
+            )
+            try:
+                assert server._httpd is not None
+                host, port = server._httpd.server_address[:2]
+
+                def request(
+                    path: str,
+                    *,
+                    host_header: str | None = f"{host}:{port}",
+                    origin_header: str | None = None,
+                ) -> tuple[int, dict[str, str], bytes]:
+                    conn = http.client.HTTPConnection(host, port, timeout=2)
+                    try:
+                        conn.putrequest("GET", path, skip_host=True)
+                        if host_header is not None:
+                            conn.putheader("Host", host_header)
+                        if origin_header is not None:
+                            conn.putheader("Origin", origin_header)
+                        conn.endheaders()
+                        resp = conn.getresponse()
+                        body = resp.read()
+                        headers = {k.lower(): v for k, v in resp.getheaders()}
+                        return resp.status, headers, body
+                    finally:
+                        conn.close()
+
+                # Valid loopback requests succeed and include anti-framing / no-store headers.
+                for path in ("/", "/trace.json", "/trace-manifest.json", "/packets/0.json"):
+                    status, headers, _ = request(path)
+                    self.assertEqual(status, 200, path)
+                    self.assertEqual(headers.get("x-frame-options"), "DENY")
+                    self.assertEqual(
+                        headers.get("content-security-policy"),
+                        "frame-ancestors 'none'",
+                    )
+                    self.assertEqual(headers.get("x-content-type-options"), "nosniff")
+                    self.assertEqual(headers.get("cache-control"), "no-store")
+
+                # Loopback aliases and forwarded loopback ports are accepted.
+                for valid_host in (
+                    f"localhost:{port}",
+                    f"LOCALHOST:{port}",
+                    f"[::1]:{port}",
+                    "localhost:9999",
+                    "127.0.0.1",
+                ):
+                    status, _, _ = request("/trace-manifest.json", host_header=valid_host)
+                    self.assertEqual(status, 200, valid_host)
+
+                # DNS-rebinding / foreign / missing / malformed Host headers are rejected.
+                for bad_host in (
+                    None,
+                    "",
+                    f"attacker.example:{port}",
+                    "attacker.example",
+                    f"127.0.0.1.attacker.example:{port}",
+                    f"localhost.attacker.example:{port}",
+                    f"127.0.0.1@attacker.example:{port}",
+                    "127.0.0.1:notaport",
+                    "127.0.0.1:70000",
+                ):
+                    for path in ("/", "/trace.json", "/trace-manifest.json", "/packets/0.json"):
+                        status, headers, _ = request(path, host_header=bad_host)
+                        self.assertEqual(status, 421, (bad_host, path))
+                        self.assertEqual(headers.get("x-frame-options"), "DENY")
+
+                # Same-origin Origin headers are accepted (including over forwarded port).
+                status, _, _ = request(
+                    "/trace-manifest.json",
+                    host_header=f"{host}:{port}",
+                    origin_header=f"http://{host}:{port}",
+                )
+                self.assertEqual(status, 200)
+                status, _, _ = request(
+                    "/trace-manifest.json",
+                    host_header="localhost:9999",
+                    origin_header="http://localhost:9999",
+                )
+                self.assertEqual(status, 200)
+
+                # Cross-origin, null, and mismatched-port Origin headers are rejected.
+                other_port = port + 1 if port < 65535 else port - 1
+                for bad_origin in (
+                    "null",
+                    "https://attacker.example",
+                    f"http://attacker.example:{port}",
+                    f"http://localhost:{port}",
+                    f"http://{host}:{other_port}",
+                    f"http://{host}:{port}/extra",
+                ):
+                    status, _, _ = request(
+                        "/trace-manifest.json",
+                        host_header=f"{host}:{port}",
+                        origin_header=bad_origin,
+                    )
+                    self.assertEqual(status, 403, bad_origin)
             finally:
                 server.shutdown()
 

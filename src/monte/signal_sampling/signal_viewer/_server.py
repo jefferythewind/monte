@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 import threading
 from typing import BinaryIO
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 import webbrowser
 
 from ._html import _viewer_html
@@ -176,6 +176,78 @@ def _viewer_timestamp(value: int | str | datetime) -> int | str:
     return parsed.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_WILDCARD_HOSTS = frozenset({"", "0.0.0.0", "::"})
+
+
+def _parse_host_header(raw_host: str) -> tuple[str, int | None] | None:
+    host = raw_host.strip()
+    if not host:
+        return None
+    if any(ch.isspace() or ch in "/?#@\\" for ch in host):
+        return None
+    if host.startswith("["):
+        end_bracket = host.find("]")
+        if end_bracket <= 1:
+            return None
+        hostname = host[1:end_bracket].lower()
+        rest = host[end_bracket + 1 :]
+        if not rest:
+            return hostname, None
+        if not rest.startswith(":"):
+            return None
+        port_str = rest[1:]
+    elif ":" in host:
+        if host.count(":") > 1:
+            return None
+        hostname, port_str = host.split(":", 1)
+        hostname = hostname.lower()
+    else:
+        return host.lower(), None
+
+    if not hostname or not port_str.isascii() or not port_str.isdigit():
+        return None
+    port = int(port_str)
+    if port < 1 or port > 65535:
+        return None
+    return hostname, port
+
+
+def _allowed_hosts(bound_host: str) -> frozenset[str]:
+    normalized = bound_host.strip().lower()
+    if normalized.startswith("[") and normalized.endswith("]"):
+        normalized = normalized[1:-1]
+    if normalized in _WILDCARD_HOSTS:
+        return _LOOPBACK_HOSTS
+    return _LOOPBACK_HOSTS | {normalized}
+
+
+def _origin_matches_host(
+    raw_origin: str,
+    request_host: tuple[str, int | None],
+) -> bool:
+    origin = raw_origin.strip()
+    if not origin:
+        return False
+    parsed = urlsplit(origin)
+    if parsed.scheme not in {"http", "https"}:
+        return False
+    if parsed.path or parsed.query or parsed.fragment:
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    parsed_origin_host = _parse_host_header(parsed.netloc)
+    if parsed_origin_host is None:
+        return False
+    default_port = 443 if parsed.scheme == "https" else 80
+    origin_hostname, origin_port = parsed_origin_host
+    req_hostname, req_port = request_host
+    return (
+        origin_hostname == req_hostname
+        and (origin_port or default_port) == (req_port or 80)
+    )
+
+
 def _viewer_handler(
     trace_path: Path,
     title: str,
@@ -185,6 +257,23 @@ def _viewer_handler(
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:  # noqa: N802
+            bound_host = str(self.server.server_address[0])
+            host_headers = self.headers.get_all("Host") or []
+            parsed_host = (
+                _parse_host_header(host_headers[0]) if len(host_headers) == 1 else None
+            )
+            if parsed_host is None or parsed_host[0] not in _allowed_hosts(bound_host):
+                self._send(421, "text/plain; charset=utf-8", b"misdirected request\n")
+                return
+
+            origin_headers = self.headers.get_all("Origin") or []
+            if len(origin_headers) > 1 or (
+                len(origin_headers) == 1
+                and not _origin_matches_host(origin_headers[0], parsed_host)
+            ):
+                self._send(403, "text/plain; charset=utf-8", b"forbidden origin\n")
+                return
+
             route = urlparse(self.path).path
             if route in {"", "/"}:
                 self._send(200, "text/html; charset=utf-8", page.encode("utf-8"))
@@ -234,6 +323,10 @@ def _viewer_handler(
         def _send(self, status: int, content_type: str, body: bytes) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
