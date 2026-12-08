@@ -23,6 +23,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 mod reader;
+mod sweep;
 use reader::Reader;
 
 type Result<T> = std::result::Result<T, ExecutionError>;
@@ -161,6 +162,9 @@ struct Pending {
     /// The newest block seen when it was signed. It lands in a later block,
     /// so polling may load up to this one without missing it.
     after_block: u64,
+    nonce: u64,
+    max_fee_per_gas: u128,
+    max_priority_fee_per_gas: u128,
     gas_limit: u64,
     state: SendState,
 }
@@ -367,13 +371,6 @@ impl RpcTransport {
     /// A read-only call to the venue's contract.
     pub(crate) fn eth_call(&self, data: &[u8]) -> Result<Vec<u8>> {
         Ok(self.rpc.eth_call(&self.contract, data)?)
-    }
-
-    /// Block until every send this transport started has returned, so a
-    /// read of the account that follows sees what they placed. Bounded by
-    /// the longest a send can run.
-    pub(crate) fn await_sends(&self) {
-        self.sender.await_quiesced();
     }
 
     /// Send each `(data, gas_limit)` call and poll until every one has a
@@ -862,6 +859,9 @@ impl ChainTransport for RpcTransport {
             Pending {
                 submitted: Instant::now(),
                 after_block: self.head,
+                nonce,
+                max_fee_per_gas,
+                max_priority_fee_per_gas,
                 gas_limit,
                 state: SendState::InFlight,
             },

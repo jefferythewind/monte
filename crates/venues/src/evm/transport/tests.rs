@@ -74,6 +74,9 @@ fn pending(after_block: u64, state: SendState) -> Pending {
     Pending {
         submitted: Instant::now(),
         after_block,
+        nonce: 0,
+        max_fee_per_gas: 10,
+        max_priority_fee_per_gas: 1,
         gas_limit: 300_000,
         state,
     }
@@ -743,6 +746,9 @@ fn sweep_sends_bypass_latched_fault_and_reseed_nonce() {
         Pending {
             submitted: Instant::now() - Duration::from_secs(120),
             after_block: 9,
+            nonce: 0,
+            max_fee_per_gas: 10,
+            max_priority_fee_per_gas: 1,
             gas_limit: 250_000,
             state: SendState::Unconfirmed,
         },
