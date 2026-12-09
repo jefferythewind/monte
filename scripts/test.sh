@@ -30,19 +30,25 @@ echo "==> Profiling feature check"
 cargo check --workspace --all-targets --features profiling --locked
 
 echo "==> Live-bot deterministic simulation tests"
+run_sim_test() {
+    if command -v cargo-nextest >/dev/null 2>&1; then
+        cargo nextest run --workspace --locked --run-ignored ignored-only \
+            -E 'package(monte-runtime) and test(simulation_test)'
+    else
+        cargo test --workspace --locked --lib simulation_test -- --ignored
+    fi
+}
 for plan in crates/runtime/src/bot/simulation_test/scenarios/*.json; do
-    PLAN="$REPO_ROOT/$plan" CHECK_DETERMINISM=1 \
-        cargo test --locked -p monte-runtime --lib simulation_test -- --ignored
+    PLAN="$REPO_ROOT/$plan" CHECK_DETERMINISM=1 run_sim_test
 done
-SEEDS=1..21 CHECK_DETERMINISM=1 \
-    cargo test --locked -p monte-runtime --lib simulation_test -- --ignored
+SEEDS=1..21 CHECK_DETERMINISM=1 run_sim_test
 
 echo "==> Building binaries for Python tests"
-cargo build --locked \
-    -p monte-signal-sampling --bin signal_sampling \
-    -p monte-runtime --bin strategy_simulation \
-    -p monte-market-data-recorder --bin perpl_recorder \
-    -p monte-market-data-recorder --bin hellotrade_recorder
+cargo build --workspace --locked \
+    --bin signal_sampling \
+    --bin strategy_simulation \
+    --bin perpl_recorder \
+    --bin hellotrade_recorder
 
 echo "==> Python lint & tests"
 export PYTHONPATH=src

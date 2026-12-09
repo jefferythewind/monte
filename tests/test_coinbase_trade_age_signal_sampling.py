@@ -61,7 +61,7 @@ class CoinbaseTradeAgeSignalSamplingTests(unittest.TestCase):
             output = Path(tmp) / "samples.csv"
             SignalSampling.run(
                 sampling_spec(output),
-                binary_path=os.environ.get("KURU2_TEST_SIGNAL_SAMPLING_BINARY"),
+                binary_path=os.environ.get("MONTE_SIGNAL_SAMPLING_BINARY"),
                 env={"MARKET_DATA_ROOT": FIXTURES / "market_data"},
             )
             expected = FIXTURES / f"{STEM}.csv"

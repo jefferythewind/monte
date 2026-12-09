@@ -220,6 +220,7 @@ fn numbers_read_by_hand_are_serdes_to_the_bit() {
     .iter()
     .map(|number| number.to_string())
     .collect();
+    let literal_count = numbers.len();
     for _ in 0..2_500 {
         let integer_digits = rng.random_range(1..=20);
         let mut number = digits(&mut rng, integer_digits);
@@ -252,11 +253,26 @@ fn numbers_read_by_hand_are_serdes_to_the_bit() {
         numbers.push(serde_json::to_string(&tiny).unwrap());
     }
     let mut taken = 0;
-    for number in &numbers {
-        let update = format!(
-            r#"{{"asks":[{{"price":{number},"quantity":{number}}}],"bids":[],"type":"BookSnapshot"}},{{"price":{number},"qty_after":{number},"side":"buy","type":"BookDelta"}}"#
-        );
-        taken += usize::from(hand_read_matches_serde(&envelope(&update)));
+    for (idx, number) in numbers.iter().enumerate() {
+        let hand = canonical::parse_number(number.as_bytes());
+        if let Some(hand_value) = hand {
+            let serde_value: f64 = serde_json::from_str(number)
+                .unwrap_or_else(|err| panic!("serde rejected {number:?} accepted by hand: {err}"));
+            assert_eq!(hand_value.to_bits(), serde_value.to_bits(), "{number}");
+            taken += 1;
+        }
+        // Also verify full envelope framing on all edge-case literals and a
+        // representative stride of random numbers.
+        if idx < literal_count || idx % 250 == 0 {
+            let update = format!(
+                r#"{{"asks":[{{"price":{number},"quantity":{number}}}],"bids":[],"type":"BookSnapshot"}},{{"price":{number},"qty_after":{number},"side":"buy","type":"BookDelta"}}"#
+            );
+            assert_eq!(
+                hand_read_matches_serde(&envelope(&update)),
+                hand.is_some(),
+                "{number}"
+            );
+        }
     }
     // Nearly every number a recorder writes, and most of the rest.
     assert!(

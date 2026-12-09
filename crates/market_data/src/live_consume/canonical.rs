@@ -51,6 +51,16 @@ pub(super) fn parse_envelope(payload: &[u8]) -> Option<WireEnvelope<Vec<WireUpda
     reader.envelope()
 }
 
+#[cfg(test)]
+pub(super) fn parse_number(input: &[u8]) -> Option<f64> {
+    let mut reader = Reader {
+        bytes: input,
+        at: 0,
+    };
+    let value = reader.number()?;
+    (reader.at == input.len()).then_some(value)
+}
+
 /// Says so on stderr when serde parsed an envelope whose updates are all flat
 /// recorder shapes, which [`parse_envelope`] should have taken. A recorder
 /// that changes what it writes, even by one optional field, otherwise puts

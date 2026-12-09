@@ -13,10 +13,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    name: Rust and Python tests
+  lint-and-js:
+    name: Python lint, JS tests & repo invariants
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - id: setup-python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - id: venv-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.venv-ci
+          key: venv-${{ runner.os }}-py${{ steps.setup-python.outputs.python-version }}-${{ hashFiles('requirements-ci.txt') }}
+      - name: Create Python test venv
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv ~/.venv-ci
+          ~/.venv-ci/bin/python -m pip install --quiet -r requirements-ci.txt
+      - name: Python lint
+        run: ~/.venv-ci/bin/ruff check src tests scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: JavaScript tests
+        run: |
+          npm --prefix apps/live-viewer test
+          npm --prefix data-dashboard test
+      - name: Repository invariants & docs link check
+        run: |
+          python3 scripts/check_repo_invariants.py
+          python3 scripts/docs/check_links.py
+
+  rust-checks:
+    name: Rust clippy, profiling & doctests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     env:
       RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
     steps:
@@ -26,7 +60,64 @@ jobs:
           components: clippy
       - uses: taiki-e/install-action@v2
         with:
-          tool: nextest,mold
+          tool: mold,sccache
+      - name: Configure shared sccache
+        if: ${{ env.HAS_SCCACHE_CREDS == 'true' }}
+        env:
+          HAS_SCCACHE_CREDS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+        run: |
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "CARGO_INCREMENTAL=0"
+            echo "SCCACHE_BUCKET=monte-artifacts"
+            echo "SCCACHE_ENDPOINT=https://nbg1.your-objectstorage.com"
+            echo "SCCACHE_REGION=nbg1"
+            echo "SCCACHE_S3_KEY_PREFIX=monte-x86_64-linux"
+          } >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-checks
+      - name: Rust clippy
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Profiling feature check
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: cargo check --workspace --all-targets --features profiling --locked
+      - name: Rust doctests
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: cargo test --workspace --doc --locked
+
+  test:
+    name: Rust and Python tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: "-C link-arg=-fuse-ld=mold"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest,mold,sccache
+      - name: Configure shared sccache
+        if: ${{ env.HAS_SCCACHE_CREDS == 'true' }}
+        env:
+          HAS_SCCACHE_CREDS: ${{ secrets.AWS_ACCESS_KEY_ID != '' && secrets.AWS_SECRET_ACCESS_KEY != '' }}
+        run: |
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            echo "CARGO_INCREMENTAL=0"
+            echo "SCCACHE_BUCKET=monte-artifacts"
+            echo "SCCACHE_ENDPOINT=https://nbg1.your-objectstorage.com"
+            echo "SCCACHE_REGION=nbg1"
+            echo "SCCACHE_S3_KEY_PREFIX=monte-x86_64-linux"
+          } >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
       - id: setup-python
         uses: actions/setup-python@v5
@@ -46,33 +137,39 @@ jobs:
           python -m venv ~/.venv-ci
           ~/.venv-ci/bin/python -m pip install --quiet -r requirements-ci.txt
       - name: Rust tests
-        run: |
-          cargo nextest run --workspace --locked
-          cargo test --workspace --doc --locked
-      - name: Rust clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Profiling feature check
-        run: cargo check --workspace --all-targets --features profiling --locked
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+        run: cargo nextest run --workspace --locked
+      # Run with --workspace via nextest so Cargo reuses the workspace-unified
+      # test build from the step above instead of recompiling monte-venues,
+      # monte-market-data, and monte-runtime under a different feature set.
       - name: Live-bot deterministic simulation tests
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
           for plan in crates/runtime/src/bot/simulation_test/scenarios/*.json; do
             PLAN="$PWD/$plan" CHECK_DETERMINISM=1 \
-              cargo test --locked -p monte-runtime --lib simulation_test -- --ignored
+              cargo nextest run --workspace --locked --run-ignored ignored-only \
+                -E 'package(monte-runtime) and test(simulation_test)'
           done
           SEEDS=1..21 CHECK_DETERMINISM=1 \
-            cargo test --locked -p monte-runtime --lib simulation_test -- --ignored
+            cargo nextest run --workspace --locked --run-ignored ignored-only \
+              -E 'package(monte-runtime) and test(simulation_test)'
       # Signal replay and simulation tests invoke these binaries; pre-building
       # them once and exporting their paths avoids every test spawning `cargo`
       # and contending on Cargo's build-directory lock across pytest workers.
       - name: Build binaries for Python tests
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
         run: |
-          cargo build --locked \
-            -p monte-signal-sampling --bin signal_sampling \
-            -p monte-runtime --bin strategy_simulation \
-            -p monte-market-data-recorder --bin perpl_recorder \
-            -p monte-market-data-recorder --bin hellotrade_recorder
-      - name: Python lint
-        run: ~/.venv-ci/bin/ruff check src tests scripts
+          cargo build --workspace --locked \
+            --bin signal_sampling \
+            --bin strategy_simulation \
+            --bin perpl_recorder \
+            --bin hellotrade_recorder
       - name: Python tests
         run: ~/.venv-ci/bin/python -m pytest -n auto --dist worksteal tests
         env:
@@ -81,14 +178,3 @@ jobs:
           MONTE_STRATEGY_SIMULATION_BINARY: ${{ github.workspace }}/target/debug/strategy_simulation
           MONTE_PERPL_RECORDER_BINARY: ${{ github.workspace }}/target/debug/perpl_recorder
           MONTE_HELLOTRADE_RECORDER_BINARY: ${{ github.workspace }}/target/debug/hellotrade_recorder
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: JavaScript tests
-        run: |
-          npm --prefix apps/live-viewer test
-          npm --prefix data-dashboard test
-      - name: Repository invariants & docs link check
-        run: |
-          python3 scripts/check_repo_invariants.py
-          python3 scripts/docs/check_links.py

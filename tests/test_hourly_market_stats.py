@@ -398,7 +398,7 @@ class HourlyMarketStatsReplayTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        binary = os.environ.get("KURU2_TEST_SIGNAL_SAMPLING_BINARY")
+        binary = os.environ.get("MONTE_SIGNAL_SAMPLING_BINARY")
         if binary is None:
             subprocess.run(
                 ["cargo", "build", "-q", "-p", "monte-signal-sampling", "--bin", "signal_sampling"],
