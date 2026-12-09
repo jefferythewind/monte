@@ -2446,6 +2446,118 @@ class StrategySimulationTests(unittest.TestCase):
         ]
         self.assertEqual((fill["side"], fill["quantity"]), ("buy", "0.001"))
 
+    def run_clmm_venue_quoter(self, fixture_dir: str, instrument: str) -> tuple[dict, list[dict]]:
+        """Run a CLMM venue's post-only `modify` Quoter fixture on recorded
+        Monad pool data and verify common fill, reject, and rebate invariants.
+        """
+        cargo = shutil.which("cargo")
+        if cargo is None:
+            self.skipTest("cargo is required to run the Rust simulation backend")
+
+        expected_dir = self.FIXTURES / "simulations" / fixture_dir
+        expected_config = json.loads((expected_dir / "simulation.json").read_text())
+        expected_strategy_path = expected_dir / "strategy.json"
+        expected_strategy = json.loads(expected_strategy_path.read_text())
+        self.assertEqual(expected_config["simulator"]["instrument"], instrument)
+        self.assertEqual(expected_config["instruments"], [instrument])
+        self.assertLess(expected_config["init_ns"], expected_config["start_ns"])
+        (quoter,) = expected_strategy["actors"]
+        self.assertEqual(quoter["instrument"], instrument)
+        self.assertEqual(quoter["price_change_mode"], "modify")
+        self.assertTrue(quoter["post_only"])
+        quantity = float(quoter["quantity"])
+
+        with TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            config = dict(expected_config)
+            config["market_data_root"] = str(self.FIXTURES / "market_data")
+            config["output"] = {
+                "actions_csv": str(tmp_path / "actions.csv"),
+                "responses_csv": str(tmp_path / "responses.csv"),
+                "states_csv": str(tmp_path / "states.csv"),
+                "fills_csv": str(tmp_path / "fills.csv"),
+            }
+            config_path = tmp_path / "simulation.json"
+            config_path.write_text(
+                json.dumps(config, indent=2, sort_keys=True) + "\n",
+                encoding="utf-8",
+            )
+            shutil.copyfile(expected_strategy_path, tmp_path / "strategy.json")
+
+            completed = run_strategy_simulation_binary(
+                config_path, self.REPO_ROOT, cargo=cargo
+            )
+            self.assertEqual(
+                completed.returncode,
+                0,
+                "strategy simulation failed\n"
+                f"stdout:\n{completed.stdout}\n"
+                f"stderr:\n{completed.stderr}",
+            )
+
+            expected_result = self.load_result_fixture(expected_dir, completed.stdout)
+            self.assert_summary_pnl_identity(expected_result)
+            self.assert_matches_fixture(tmp_path, expected_dir, "actions.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "responses.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "fills.csv")
+            self.assert_matches_fixture(tmp_path, expected_dir, "states.csv")
+            responses = self.read_responses_and_fills(tmp_path)
+
+        stats = expected_result["instr_stats"][instrument]
+        self.assertEqual(stats["aggr_volume"], 0.0)
+        accepted = {
+            row["internal_order_id"]: row for row in responses if row["response_type"] == "accepted"
+        }
+        fills = [row for row in responses if row["response_type"] == "fill"]
+        self.assertEqual(len(fills), stats["num_fills"])
+        self.assertEqual({fill["side"] for fill in fills}, {"buy", "sell"})
+        filled = Counter()
+        for fill in fills:
+            order = accepted[fill["internal_order_id"]]
+            self.assertEqual(fill["side"], order["side"])
+            self.assertEqual(fill["price"], order["price"])
+            self.assertLess(float(fill["fee_quote"]), 0.0)
+            filled[fill["internal_order_id"]] += float(fill["quantity"])
+        self.assertLessEqual(max(filled.values()), quantity + 1e-12)
+        for reject in (row for row in responses if row["response_type"] == "rejected"):
+            self.assertIn(
+                reject["response_detail"],
+                {
+                    "post_only_would_cross_resting_liquidity",
+                    "post_only_would_cross_simulated_liquidity",
+                    "replaced order already left the book",
+                },
+            )
+        return stats, responses
+
+    def test_univ3_monusdc_3000_simulation_matches_fixtures(self) -> None:
+        """UNIV3.143.MONUSDC_3000 (0.3% fee tier), post-only modify Quoter
+        over 08:15:10-08:45:00 UTC on 2026-11-29 with 400 ms block latency.
+        Resting range orders fill without FIFO queue ahead and earn the 30 bp
+        pool fee rebate.
+        """
+        stats, _ = self.run_clmm_venue_quoter(
+            "univ3_monusdc_3000_2026-11-29_081510_084500",
+            "UNIV3.143.MONUSDC_3000",
+        )
+        self.assertEqual(stats["num_fills"], 49)
+        self.assertAlmostEqual(stats["pass_volume"], 4900.0)
+        self.assertEqual(stats["num_submit_rejects"], 1)
+
+    def test_univ4_monusdc_500_simulation_matches_fixtures(self) -> None:
+        """UNIV4.143.MONUSDC_500 (0.05% fee tier), post-only modify Quoter
+        over 07:45:10-08:00:00 UTC on 2026-11-29 with 400 ms block latency.
+        Resting range orders fill (including partial fills on smaller swaps)
+        and earn the 5 bp pool fee rebate.
+        """
+        stats, _ = self.run_clmm_venue_quoter(
+            "univ4_monusdc_500_2026-11-29_074510_080000",
+            "UNIV4.143.MONUSDC_500",
+        )
+        self.assertEqual(stats["num_fills"], 81)
+        self.assertAlmostEqual(stats["pass_volume"], 6820.112856794034)
+        self.assertEqual(stats["num_submit_rejects"], 8)
+
     def test_kuru2_monusdc_20261204_simulation_rejects_cutoff_tail(self) -> None:
         cargo = shutil.which("cargo")
         if cargo is None:

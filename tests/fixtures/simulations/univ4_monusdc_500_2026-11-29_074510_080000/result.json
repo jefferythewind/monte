@@ -1,0 +1,22 @@
+{
+  "closed_usd": 3.6091075424169725,
+  "instr_stats": {
+    "UNIV4.143.MONUSDC_500": {
+      "aggr_volume": 0.0,
+      "ending_mark_price": 0.009351546035793544,
+      "ending_position": -384.2455414115186,
+      "max_position": 497.8208008972235,
+      "min_position": -484.2499863974084,
+      "num_cancel_attempts": 114,
+      "num_cancel_rejects": 0,
+      "num_cancel_successes": 106,
+      "num_fills": 81,
+      "num_submit_attempts": 183,
+      "num_submit_rejects": 8,
+      "num_submit_successes": 175,
+      "pass_volume": 6820.112856794034,
+      "volume": 6820.112856794034
+    }
+  },
+  "pnl": 0.01581767285874136
+}
