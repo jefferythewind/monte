@@ -1,18 +1,51 @@
 //! What the simulator does with a level venue's book messages and trades.
 //! See `docs/concepts/simulator-fill-model/level-venues.md`.
 
-use super::{LevelKey, LevelQueuePosition, OrderBookExchangeSimulator};
+use super::{LevelKey, LevelQueuePosition, OrderBookExchangeSimulator, QueueModel};
 use crate::util::QTY_EPSILON;
 use monte_core::{InternalOrderId, Side, Timestamp};
 use monte_engine::BookSnapshot;
 use monte_execution::FillLiquidity;
 use monte_feed::BookUpdate;
 
+/// Convert a fee-inclusive CLMM book or swap price to its pre-fee pool price.
+///
+/// Recorded `UNIV3`/`UNIV4` books and trades are net of the pool fee:
+/// `bid_book = pool_price * (1 - fee)` and `ask_book = pool_price / (1 - fee)`.
+/// De-grossing them into pre-fee pool prices lets `QueueModel::Clmm` match
+/// resting limits (which live `ClmmExecutionVenue` places at pre-fee pool
+/// ticks) and pay the `-fee` maker rebate exactly once without double-counting.
+pub(super) fn clmm_degross_price(book_side: Side, price: f64, fee: f64) -> f64 {
+    if fee <= 0.0 {
+        return price;
+    }
+    match book_side {
+        Side::Buy => price / (1.0 - fee),
+        Side::Sell => price * (1.0 - fee),
+    }
+}
+
 impl OrderBookExchangeSimulator {
+    pub(super) fn clmm_fee_rate(&self) -> f64 {
+        (self.config.fees.taker_bps() / 10_000.0).clamp(0.0, 0.9999)
+    }
+
     /// A level venue's book image: each order of ours updates its place in
     /// its own level's queue. Levels without one are not looked at.
     pub(super) fn apply_level_image(&mut self, snapshot: &BookSnapshot) {
-        self.level_book.apply_image(snapshot);
+        if matches!(self.queue_model, QueueModel::Clmm) {
+            let fee = self.clmm_fee_rate();
+            let mut degrossed = snapshot.clone();
+            for level in &mut degrossed.bids {
+                level.price = clmm_degross_price(Side::Buy, level.price, fee);
+            }
+            for level in &mut degrossed.asks {
+                level.price = clmm_degross_price(Side::Sell, level.price, fee);
+            }
+            self.level_book.apply_image(&degrossed);
+        } else {
+            self.level_book.apply_image(snapshot);
+        }
         self.update_level_queues(snapshot.timestamp);
         self.fill_level_crosses(snapshot.timestamp);
     }
@@ -20,7 +53,20 @@ impl OrderBookExchangeSimulator {
     /// A message from a level venue that sends changes to the levels that
     /// moved rather than images.
     pub(super) fn apply_level_changes(&mut self, timestamp: Timestamp, changes: &[BookUpdate]) {
-        self.level_book.apply_changes(timestamp, changes);
+        if matches!(self.queue_model, QueueModel::Clmm) {
+            let fee = self.clmm_fee_rate();
+            let degrossed: Vec<BookUpdate> = changes
+                .iter()
+                .map(|c| {
+                    let mut u = c.clone();
+                    u.price = clmm_degross_price(u.side, u.price, fee);
+                    u
+                })
+                .collect();
+            self.level_book.apply_changes(timestamp, &degrossed);
+        } else {
+            self.level_book.apply_changes(timestamp, changes);
+        }
         self.update_level_queues(timestamp);
         self.fill_level_crosses(timestamp);
     }
@@ -191,26 +237,28 @@ impl OrderBookExchangeSimulator {
             .apply_trade(timestamp, resting_side, price, quantity - shown);
     }
 
-    /// Walk the drawn CLMM tick levels for an IOC swap, de-grossing each
-    /// level's fee-inclusive price so `fill_simulated_order` does not
-    /// double-charge `taker_bps`.
+    /// Walk the pre-fee CLMM tick levels for an IOC swap. The Aggressor's
+    /// `limit_price` is fee-inclusive (matching live `ClmmExecutionVenue::submit_swap`),
+    /// so convert it to a pre-fee pool limit before matching against the
+    /// de-grossed `level_book`.
     pub(super) fn aggress_clmm_level(
         &mut self,
         side: Side,
         limit_price: f64,
         remaining_size: f64,
     ) -> Option<(f64, f64)> {
-        let fee = (self.config.fees.taker_bps() / 10_000.0).clamp(0.0, 0.9999);
+        let fee = self.clmm_fee_rate();
+        let resting_side = match side {
+            Side::Buy => Side::Sell,
+            Side::Sell => Side::Buy,
+        };
+        let pre_fee_limit = clmm_degross_price(resting_side, limit_price, fee);
         self.level_book
-            .next_crossed_level(side, limit_price)
+            .next_crossed_level(side, pre_fee_limit)
             .map(|(key, available)| {
                 let quantity = available.min(remaining_size);
                 self.level_book.aggress(key, quantity);
-                let pre_fee_price = match side {
-                    Side::Buy => key.price() * (1.0 - fee),
-                    Side::Sell => key.price() / (1.0 - fee),
-                };
-                (quantity, pre_fee_price)
+                (quantity, key.price())
             })
     }
 }

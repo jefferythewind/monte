@@ -2801,36 +2801,76 @@ fn clmm_ioc_degrosses_fee_and_resting_limit_fills_without_queue_ahead() {
     assert!((qty - 10.0).abs() < 1e-9);
     assert!((fee - 0.5).abs() < 1e-6, "5 bps on $1000 = $0.50, got {fee}");
 
-    // Resting post-only buy at bid_price joins with zero FIFO queue ahead and
-    // fills immediately on the first sell trade at bid_price, earning -5 bps rebate.
-    let lim = InternalOrderId::from("clmm-lim-1");
+    // A post-only buy at pre-fee 100.0 (the de-grossed ask) must be rejected
+    // even though 100.0 < fee-inclusive ask_price.
+    let crossed = InternalOrderId::from("clmm-lim-crossed");
     simulator
         .submit(SubmitOrderRequest {
             timestamp: 3,
+            internal_order_id: crossed.clone(),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from(instrument),
+            side: Side::Buy,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: 100.0,
+            quantity: 5.0,
+            post_only: true,
+        })
+        .unwrap();
+    simulator.advance_to(3);
+    let crossed_events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            crossed_events.as_slice(),
+            [OrderEvent::Rejected {
+                internal_order_id,
+                reason: monte_execution::RejectReason::PostOnlyWouldCross(_),
+                ..
+            }] if *internal_order_id == crossed
+        ),
+        "{crossed_events:?}"
+    );
+
+    // Resting post-only buy at pre-fee 99.0 joins with zero FIFO queue ahead
+    // and fills on a sell swap at fee-inclusive bid_price (99.0 * (1 - 0.0005)),
+    // booking price=99.0 and fee_quote=-5 bps (no double-counting).
+    let lim = InternalOrderId::from("clmm-lim-1");
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 4,
             internal_order_id: lim.clone(),
             actor_id: ActorId::from("Quoter:q1"),
             instrument: InstrumentId::from(instrument),
             side: Side::Buy,
             order_type: OrderType::Limit,
             time_in_force: TimeInForce::Gtc,
-            price: bid_price,
+            price: 99.0,
             quantity: 5.0,
             post_only: true,
         })
         .unwrap();
-    simulator.advance_to(3);
+    simulator.advance_to(4);
     let _ = simulator.poll_order_events();
 
     simulator.on_trade_update(
         &InstrumentId::from(instrument),
-        &TradeUpdate::new(4, Side::Sell, bid_price, 5.0),
+        &TradeUpdate::new(5, Side::Sell, bid_price, 5.0),
     );
     let lim_events = simulator.poll_order_events();
     assert!(
         matches!(
             lim_events.as_slice(),
-            [OrderEvent::Filled { internal_order_id, quantity, fee_quote, .. }]
-                if *internal_order_id == lim && (*quantity - 5.0).abs() < 1e-9 && *fee_quote < 0.0
+            [OrderEvent::Filled {
+                internal_order_id,
+                price,
+                quantity,
+                fee_quote,
+                ..
+            }] if *internal_order_id == lim
+                && (*price - 99.0).abs() < 1e-9
+                && (*quantity - 5.0).abs() < 1e-9
+                && (*fee_quote - (-99.0 * 5.0 * 0.0005)).abs() < 1e-6
         ),
         "{lim_events:?}"
     );

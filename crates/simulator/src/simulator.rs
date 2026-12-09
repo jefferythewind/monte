@@ -598,7 +598,12 @@ impl OrderBookExchangeSimulator {
         self.advance_to(update.timestamp);
         let resting_side = opposite_side(update.side);
         if matches!(self.queue_model, QueueModel::Levels(_) | QueueModel::Clmm) {
-            self.fill_level_trade(update.timestamp, resting_side, update.price, update.size);
+            let price = if matches!(self.queue_model, QueueModel::Clmm) {
+                level_venue::clmm_degross_price(resting_side, update.price, self.clmm_fee_rate())
+            } else {
+                update.price
+            };
+            self.fill_level_trade(update.timestamp, resting_side, price, update.size);
             return;
         }
         let remaining = self.fill_trade_through_orders(

@@ -8,7 +8,7 @@
       "quantity": 100.0,
       "iterations_widen": 5,
       "iterations_max": 5,
-      "baseline_edge_bps": 6.0,
+      "baseline_edge_bps": 1.0,
       "prop_skew_entry": 0,
       "prop_skew_exit": 0,
       "prop_maintain": 0.5,

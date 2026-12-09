@@ -2532,31 +2532,31 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_univ3_monusdc_3000_simulation_matches_fixtures(self) -> None:
         """UNIV3.143.MONUSDC_3000 (0.3% fee tier), post-only modify Quoter
-        over 08:15:10-08:45:00 UTC on 2026-11-29 with 400 ms block latency.
-        Resting range orders fill without FIFO queue ahead and earn the 30 bp
-        pool fee rebate.
+        quoting 1 bp outside pool spot over 08:15:10-08:45:00 UTC on
+        2026-11-29 with 400 ms block latency. Resting range orders match
+        against de-grossed pre-fee pool prices and earn the 30 bp rebate once.
         """
         stats, _ = self.run_clmm_venue_quoter(
             "univ3_monusdc_3000_2026-11-29_081510_084500",
             "UNIV3.143.MONUSDC_3000",
         )
-        self.assertEqual(stats["num_fills"], 49)
-        self.assertAlmostEqual(stats["pass_volume"], 4900.0)
-        self.assertEqual(stats["num_submit_rejects"], 1)
+        self.assertEqual(stats["num_fills"], 21)
+        self.assertAlmostEqual(stats["pass_volume"], 2100.0)
+        self.assertEqual(stats["num_submit_rejects"], 28)
 
     def test_univ4_monusdc_500_simulation_matches_fixtures(self) -> None:
         """UNIV4.143.MONUSDC_500 (0.05% fee tier), post-only modify Quoter
-        over 07:45:10-08:00:00 UTC on 2026-11-29 with 400 ms block latency.
-        Resting range orders fill (including partial fills on smaller swaps)
-        and earn the 5 bp pool fee rebate.
+        quoting 1 bp outside pool spot over 07:45:10-08:00:00 UTC on
+        2026-11-29 with 400 ms block latency. Resting range orders match
+        against de-grossed pre-fee pool prices and earn the 5 bp rebate once.
         """
         stats, _ = self.run_clmm_venue_quoter(
             "univ4_monusdc_500_2026-11-29_074510_080000",
             "UNIV4.143.MONUSDC_500",
         )
-        self.assertEqual(stats["num_fills"], 81)
-        self.assertAlmostEqual(stats["pass_volume"], 6820.112856794034)
-        self.assertEqual(stats["num_submit_rejects"], 8)
+        self.assertEqual(stats["num_fills"], 58)
+        self.assertAlmostEqual(stats["pass_volume"], 5500.020376986257)
+        self.assertEqual(stats["num_submit_rejects"], 42)
 
     def test_kuru2_monusdc_20261204_simulation_rejects_cutoff_tail(self) -> None:
         cargo = shutil.which("cargo")

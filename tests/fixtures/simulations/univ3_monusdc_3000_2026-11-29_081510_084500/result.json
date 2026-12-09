@@ -1,22 +1,22 @@
 {
-  "closed_usd": 4.930827099999999,
+  "closed_usd": 4.7352988,
   "instr_stats": {
     "UNIV3.143.MONUSDC_3000": {
       "aggr_volume": 0.0,
       "ending_mark_price": 0.009416334083711491,
       "ending_position": -500.0,
-      "max_position": 300.0,
+      "max_position": 0.0,
       "min_position": -500.0,
-      "num_cancel_attempts": 69,
+      "num_cancel_attempts": 73,
       "num_cancel_rejects": 0,
-      "num_cancel_successes": 68,
-      "num_fills": 49,
-      "num_submit_attempts": 119,
-      "num_submit_rejects": 1,
-      "num_submit_successes": 118,
-      "pass_volume": 4900.0,
-      "volume": 4900.0
+      "num_cancel_successes": 73,
+      "num_fills": 21,
+      "num_submit_attempts": 123,
+      "num_submit_rejects": 28,
+      "num_submit_successes": 95,
+      "pass_volume": 2100.0,
+      "volume": 2100.0
     }
   },
-  "pnl": 0.22266005814425416
+  "pnl": 0.027131758144254725
 }
