@@ -102,6 +102,12 @@ Trades:
 - **Any trade without a positive price and size** is dropped by the
   normalizer, as on every level venue; see
   [Trades](../../architecture/venue-book-messages.md#trades).
+- **Liquidations are not marked.** First-line (market) liquidations match on
+  the book and print on `trades` as ordinary trades; backstop liquidations
+  (taken over off-book by the HLP liquidator vault) and ADL never print on
+  `trades` at all. The `liquidation` marker only exists on per-account
+  `userFills`, so trade signals cannot tell liquidations apart from ordinary
+  trades (an all-zero `hash` marks a TWAP slice, not a liquidation).
 
 How trades relate to the book:
 
