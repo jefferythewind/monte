@@ -2446,9 +2446,12 @@ class StrategySimulationTests(unittest.TestCase):
         ]
         self.assertEqual((fill["side"], fill["quantity"]), ("buy", "0.001"))
 
-    def run_clmm_venue_quoter(self, fixture_dir: str, instrument: str) -> tuple[dict, list[dict]]:
-        """Run a CLMM venue's post-only `modify` Quoter fixture on recorded
-        Monad pool data and verify common fill, reject, and rebate invariants.
+    def run_clmm_venue_simulation(
+        self, fixture_dir: str, instrument: str
+    ) -> tuple[dict, list[dict]]:
+        """Run a CLMM venue's combined post-only `modify` Quoter + IOC Aggressor
+        fixture on recorded Monad pool data and verify passive rebate and
+        aggressive taker-fee invariants.
         """
         cargo = shutil.which("cargo")
         if cargo is None:
@@ -2461,10 +2464,13 @@ class StrategySimulationTests(unittest.TestCase):
         self.assertEqual(expected_config["simulator"]["instrument"], instrument)
         self.assertEqual(expected_config["instruments"], [instrument])
         self.assertLess(expected_config["init_ns"], expected_config["start_ns"])
-        (quoter,) = expected_strategy["actors"]
+        quoter, aggressor = expected_strategy["actors"]
+        self.assertEqual(quoter["type"], "Quoter")
         self.assertEqual(quoter["instrument"], instrument)
         self.assertEqual(quoter["price_change_mode"], "modify")
         self.assertTrue(quoter["post_only"])
+        self.assertEqual(aggressor["type"], "Aggressor")
+        self.assertEqual(aggressor["instrument"], instrument)
         quantity = float(quoter["quantity"])
 
         with TemporaryDirectory() as tmp:
@@ -2504,19 +2510,23 @@ class StrategySimulationTests(unittest.TestCase):
             responses = self.read_responses_and_fills(tmp_path)
 
         stats = expected_result["instr_stats"][instrument]
-        self.assertEqual(stats["aggr_volume"], 0.0)
+        self.assertGreater(stats["pass_volume"], 0.0)
+        self.assertGreater(stats["aggr_volume"], 0.0)
         accepted = {
             row["internal_order_id"]: row for row in responses if row["response_type"] == "accepted"
         }
         fills = [row for row in responses if row["response_type"] == "fill"]
         self.assertEqual(len(fills), stats["num_fills"])
-        self.assertEqual({fill["side"] for fill in fills}, {"buy", "sell"})
+        self.assertEqual({fill["actor_type"] for fill in fills}, {"Quoter", "Aggressor"})
         filled = Counter()
         for fill in fills:
             order = accepted[fill["internal_order_id"]]
             self.assertEqual(fill["side"], order["side"])
-            self.assertEqual(fill["price"], order["price"])
-            self.assertLess(float(fill["fee_quote"]), 0.0)
+            if fill["actor_type"] == "Quoter":
+                self.assertEqual(fill["price"], order["price"])
+                self.assertLess(float(fill["fee_quote"]), 0.0)
+            else:
+                self.assertGreater(float(fill["fee_quote"]), 0.0)
             filled[fill["internal_order_id"]] += float(fill["quantity"])
         self.assertLessEqual(max(filled.values()), quantity + 1e-12)
         for reject in (row for row in responses if row["response_type"] == "rejected"):
@@ -2532,31 +2542,31 @@ class StrategySimulationTests(unittest.TestCase):
 
     def test_univ3_monusdc_3000_simulation_matches_fixtures(self) -> None:
         """UNIV3.143.MONUSDC_3000 (0.3% fee tier), post-only modify Quoter
-        quoting 1 bp outside pool spot over 08:15:10-08:45:00 UTC on
-        2026-11-29 with 400 ms block latency. Resting range orders match
-        against de-grossed pre-fee pool prices and earn the 30 bp rebate once.
+        plus inventory-flattening IOC Aggressor over 08:15:10-08:45:00 UTC on
+        2026-11-29 with 400 ms block latency.
         """
-        stats, _ = self.run_clmm_venue_quoter(
+        stats, _ = self.run_clmm_venue_simulation(
             "univ3_monusdc_3000_2026-11-29_081510_084500",
             "UNIV3.143.MONUSDC_3000",
         )
-        self.assertEqual(stats["num_fills"], 21)
-        self.assertAlmostEqual(stats["pass_volume"], 2100.0)
-        self.assertEqual(stats["num_submit_rejects"], 28)
+        self.assertEqual(stats["num_fills"], 33)
+        self.assertAlmostEqual(stats["pass_volume"], 2600.0)
+        self.assertAlmostEqual(stats["aggr_volume"], 700.0)
+        self.assertEqual(stats["num_submit_rejects"], 42)
 
     def test_univ4_monusdc_500_simulation_matches_fixtures(self) -> None:
         """UNIV4.143.MONUSDC_500 (0.05% fee tier), post-only modify Quoter
-        quoting 1 bp outside pool spot over 07:45:10-08:00:00 UTC on
-        2026-11-29 with 400 ms block latency. Resting range orders match
-        against de-grossed pre-fee pool prices and earn the 5 bp rebate once.
+        plus inventory-flattening IOC Aggressor over 07:45:10-08:00:00 UTC on
+        2026-11-29 with 400 ms block latency.
         """
-        stats, _ = self.run_clmm_venue_quoter(
+        stats, _ = self.run_clmm_venue_simulation(
             "univ4_monusdc_500_2026-11-29_074510_080000",
             "UNIV4.143.MONUSDC_500",
         )
-        self.assertEqual(stats["num_fills"], 58)
-        self.assertAlmostEqual(stats["pass_volume"], 5500.020376986257)
-        self.assertEqual(stats["num_submit_rejects"], 42)
+        self.assertEqual(stats["num_fills"], 66)
+        self.assertAlmostEqual(stats["pass_volume"], 5200.020376986257)
+        self.assertAlmostEqual(stats["aggr_volume"], 1100.0)
+        self.assertEqual(stats["num_submit_rejects"], 46)
 
     def test_kuru2_monusdc_20261204_simulation_rejects_cutoff_tail(self) -> None:
         cargo = shutil.which("cargo")

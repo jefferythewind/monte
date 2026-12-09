@@ -14,6 +14,17 @@
       "prop_maintain": 0.5,
       "price_change_mode": "modify",
       "post_only": true
+    },
+    {
+      "id": "Aggressor:univ4",
+      "type": "Aggressor",
+      "valuation": "Midpoint:univ4",
+      "instrument": "UNIV4.143.MONUSDC_500",
+      "quantity": 100.0,
+      "iterations_max": 5,
+      "baseline_edge_bps": 5.0,
+      "prop_skew_entry": 0,
+      "prop_skew_exit": 3.0
     }
   ],
   "signals": [
