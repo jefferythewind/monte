@@ -685,29 +685,16 @@ impl PassiveOfiImpulseSignal {
             if !needs_depth && pq == nq {
                 continue;
             }
-            let dw = match decay_bps {
-                None => 1.0,
-                Some(decay) if use_cache => {
-                    let cached = &self.cached_bid_dw;
-                    while k < cached.len() && cached[k].0 > price {
-                        k += 1;
-                    }
-                    let w = if k < cached.len() && cached[k].0 == price {
-                        let w = cached[k].1;
-                        k += 1;
-                        w
-                    } else {
-                        let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
-                        libm::exp(-dist_bps / decay)
-                    };
-                    self.dw_scratch.push((price, w));
-                    w
-                }
-                Some(decay) => {
-                    let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
-                    libm::exp(-dist_bps / decay)
-                }
-            };
+            let dw = band_distance_weight(
+                price,
+                prev_mid,
+                decay_bps,
+                use_cache,
+                true,
+                &self.cached_bid_dw,
+                &mut k,
+                &mut self.dw_scratch,
+            );
             if needs_depth {
                 d.prev_depth_notional += price * pq * dw;
                 d.new_depth_notional += price * nq * dw;
@@ -776,29 +763,16 @@ impl PassiveOfiImpulseSignal {
             if !needs_depth && pq == nq {
                 continue;
             }
-            let dw = match decay_bps {
-                None => 1.0,
-                Some(decay) if use_cache => {
-                    let cached = &self.cached_ask_dw;
-                    while k < cached.len() && cached[k].0 < price {
-                        k += 1;
-                    }
-                    let w = if k < cached.len() && cached[k].0 == price {
-                        let w = cached[k].1;
-                        k += 1;
-                        w
-                    } else {
-                        let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
-                        libm::exp(-dist_bps / decay)
-                    };
-                    self.dw_scratch.push((price, w));
-                    w
-                }
-                Some(decay) => {
-                    let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
-                    libm::exp(-dist_bps / decay)
-                }
-            };
+            let dw = band_distance_weight(
+                price,
+                prev_mid,
+                decay_bps,
+                use_cache,
+                false,
+                &self.cached_ask_dw,
+                &mut k,
+                &mut self.dw_scratch,
+            );
             if needs_depth {
                 d.prev_depth_notional += price * pq * dw;
                 d.new_depth_notional += price * nq * dw;
@@ -857,6 +831,43 @@ impl MutableSignalState for PassiveOfiImpulseSignal {
     fn valid_mut(&mut self) -> &mut bool {
         &mut self.is_valid
     }
+}
+
+#[inline]
+fn band_distance_weight(
+    price: f64,
+    prev_mid: f64,
+    decay_bps: Option<f64>,
+    use_cache: bool,
+    descending: bool,
+    cached: &[(f64, f64)],
+    cursor: &mut usize,
+    scratch: &mut Vec<(f64, f64)>,
+) -> f64 {
+    let Some(decay) = decay_bps else {
+        return 1.0;
+    };
+    if !use_cache {
+        return libm::exp(-(((price - prev_mid).abs() / prev_mid) * 10_000.0) / decay);
+    }
+    while *cursor < cached.len()
+        && if descending {
+            cached[*cursor].0 > price
+        } else {
+            cached[*cursor].0 < price
+        }
+    {
+        *cursor += 1;
+    }
+    let w = if *cursor < cached.len() && cached[*cursor].0 == price {
+        let w = cached[*cursor].1;
+        *cursor += 1;
+        w
+    } else {
+        libm::exp(-(((price - prev_mid).abs() / prev_mid) * 10_000.0) / decay)
+    };
+    scratch.push((price, w));
+    w
 }
 
 fn valid_book_bbo(feed: &Feed) -> Option<(f64, BboState)> {
