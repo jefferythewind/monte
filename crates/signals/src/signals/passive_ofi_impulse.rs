@@ -193,6 +193,12 @@ struct PassiveOfiImpulseSignal {
     prev_bbo: Option<BboState>,
     prev_bids: Vec<(f64, f64)>,
     prev_asks: Vec<(f64, f64)>,
+    /// Cached `distance_weight(price)` per side for `cached_dw_mid`, used by
+    /// `compute_band_delta` when `unit == Normalized` and `decay_bps` is set.
+    cached_dw_mid: f64,
+    cached_bid_dw: Vec<(f64, f64)>,
+    cached_ask_dw: Vec<(f64, f64)>,
+    dw_scratch: Vec<(f64, f64)>,
     packet_ofi: f64,
     value: SignalValue,
     is_valid: bool,
@@ -256,7 +262,11 @@ impl Signal for PassiveOfiImpulseSignal {
         // trade-induced removal already applied to the feed.
         let synthetic_delta = self.compute_delta(event.feed, bbo);
         let in_scope = self.trade_in_scope(event.update.side, event.update.price);
-        let dist_weight = self.distance_weight(event.update.price);
+        let dist_weight = if in_scope && !self.component.is_add_only() {
+            self.distance_weight(event.update.price)
+        } else {
+            0.0
+        };
         self.seed_from_feed(event.feed, mid, bbo);
 
         if !in_scope || self.component.is_add_only() {
@@ -324,6 +334,9 @@ impl PassiveOfiImpulseSignal {
         self.prev_bbo = None;
         self.prev_bids.clear();
         self.prev_asks.clear();
+        self.cached_dw_mid = 0.0;
+        self.cached_bid_dw.clear();
+        self.cached_ask_dw.clear();
         self.packet_ofi = 0.0;
         self.set_number_and_validity(None)
     }
@@ -431,7 +444,7 @@ impl PassiveOfiImpulseSignal {
         }
     }
 
-    fn compute_delta(&self, feed: &Feed, new_bbo: BboState) -> OfiDelta {
+    fn compute_delta(&mut self, feed: &Feed, new_bbo: BboState) -> OfiDelta {
         if let Some(n) = self.levels {
             self.compute_top_n_delta(feed, n)
         } else if self.band_bps == 0.0 {
@@ -610,9 +623,18 @@ impl PassiveOfiImpulseSignal {
         d
     }
 
-    fn compute_band_delta(&self, feed: &Feed) -> OfiDelta {
-        let low = self.prev_mid * (1.0 - self.band_bps / 10_000.0);
-        let high = self.prev_mid * (1.0 + self.band_bps / 10_000.0);
+    fn compute_band_delta(&mut self, feed: &Feed) -> OfiDelta {
+        let prev_mid = self.prev_mid;
+        let low = prev_mid * (1.0 - self.band_bps / 10_000.0);
+        let high = prev_mid * (1.0 + self.band_bps / 10_000.0);
+        let needs_depth = matches!(self.unit, OfiUnit::Normalized);
+        let decay_bps = self.decay_bps.filter(|_| prev_mid > 0.0);
+        let use_cache = needs_depth && decay_bps.is_some();
+        if use_cache && self.cached_dw_mid != prev_mid {
+            self.cached_bid_dw.clear();
+            self.cached_ask_dw.clear();
+            self.cached_dw_mid = prev_mid;
+        }
         let mut d = OfiDelta::default();
 
         // Bid side: sorted descending by price.
@@ -620,11 +642,15 @@ impl PassiveOfiImpulseSignal {
         let new_bids = feed.buy_book().levels();
         let mut i = 0;
         let mut j = 0;
+        let mut k = 0;
         while i < prev_bids.len() && prev_bids[i].0 > high {
             i += 1;
         }
         while j < new_bids.len() && new_bids[j].price > high {
             j += 1;
+        }
+        if use_cache {
+            self.dw_scratch.clear();
         }
         loop {
             let prev_item = prev_bids.get(i).copied().filter(|(p, _)| *p >= low);
@@ -656,9 +682,39 @@ impl PassiveOfiImpulseSignal {
                 }
                 (None, None) => break,
             };
-            let dw = self.distance_weight(price);
-            d.prev_depth_notional += price * pq * dw;
-            d.new_depth_notional += price * nq * dw;
+            if !needs_depth && pq == nq {
+                continue;
+            }
+            let dw = match decay_bps {
+                None => 1.0,
+                Some(decay) if use_cache => {
+                    let cached = &self.cached_bid_dw;
+                    while k < cached.len() && cached[k].0 > price {
+                        k += 1;
+                    }
+                    let w = if k < cached.len() && cached[k].0 == price {
+                        let w = cached[k].1;
+                        k += 1;
+                        w
+                    } else {
+                        let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
+                        libm::exp(-dist_bps / decay)
+                    };
+                    self.dw_scratch.push((price, w));
+                    w
+                }
+                Some(decay) => {
+                    let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
+                    libm::exp(-dist_bps / decay)
+                }
+            };
+            if needs_depth {
+                d.prev_depth_notional += price * pq * dw;
+                d.new_depth_notional += price * nq * dw;
+            }
+            if pq == nq {
+                continue;
+            }
             let weighted = (nq - pq) * self.unit.price_weight(price) * dw;
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add += weighted;
@@ -670,12 +726,17 @@ impl PassiveOfiImpulseSignal {
                 d.queue_cancel += weighted;
             }
         }
+        if use_cache {
+            std::mem::swap(&mut self.cached_bid_dw, &mut self.dw_scratch);
+            self.dw_scratch.clear();
+        }
 
         // Ask side: sorted ascending by price.
         let prev_asks = &self.prev_asks;
         let new_asks = feed.sell_book().levels();
         let mut i = 0;
         let mut j = 0;
+        let mut k = 0;
         while i < prev_asks.len() && prev_asks[i].0 < low {
             i += 1;
         }
@@ -712,9 +773,39 @@ impl PassiveOfiImpulseSignal {
                 }
                 (None, None) => break,
             };
-            let dw = self.distance_weight(price);
-            d.prev_depth_notional += price * pq * dw;
-            d.new_depth_notional += price * nq * dw;
+            if !needs_depth && pq == nq {
+                continue;
+            }
+            let dw = match decay_bps {
+                None => 1.0,
+                Some(decay) if use_cache => {
+                    let cached = &self.cached_ask_dw;
+                    while k < cached.len() && cached[k].0 < price {
+                        k += 1;
+                    }
+                    let w = if k < cached.len() && cached[k].0 == price {
+                        let w = cached[k].1;
+                        k += 1;
+                        w
+                    } else {
+                        let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
+                        libm::exp(-dist_bps / decay)
+                    };
+                    self.dw_scratch.push((price, w));
+                    w
+                }
+                Some(decay) => {
+                    let dist_bps = ((price - prev_mid).abs() / prev_mid) * 10_000.0;
+                    libm::exp(-dist_bps / decay)
+                }
+            };
+            if needs_depth {
+                d.prev_depth_notional += price * pq * dw;
+                d.new_depth_notional += price * nq * dw;
+            }
+            if pq == nq {
+                continue;
+            }
             let weighted = (nq - pq) * self.unit.price_weight(price) * dw;
             if pq == 0.0 && nq > 0.0 {
                 d.reprice_add -= weighted;
@@ -725,6 +816,10 @@ impl PassiveOfiImpulseSignal {
             } else if weighted < 0.0 {
                 d.queue_cancel -= weighted;
             }
+        }
+        if use_cache {
+            std::mem::swap(&mut self.cached_ask_dw, &mut self.dw_scratch);
+            self.dw_scratch.clear();
         }
 
         d
@@ -863,6 +958,10 @@ pub(crate) fn build_passive_ofi_impulse_signal(
         prev_bbo: None,
         prev_bids: Vec::new(),
         prev_asks: Vec::new(),
+        cached_dw_mid: 0.0,
+        cached_bid_dw: Vec::new(),
+        cached_ask_dw: Vec::new(),
+        dw_scratch: Vec::new(),
         packet_ofi: 0.0,
         value: SignalValue::default(),
         is_valid: false,
