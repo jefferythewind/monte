@@ -85,6 +85,12 @@ pub trait PolledVenue: ExecutionVenue {
     fn sweep_after_fatal(&mut self) -> Result<Option<usize>, ExecutionError> {
         Ok(None)
     }
+    /// Whether this venue implements a native single-transaction `cancel_all`
+    /// (such as `MonteClmmExecutor.v3CancelAll` / `v4CancelAll`). When `false`,
+    /// the worker splits `WorkerCommand::CancelAll` into individual cancels.
+    fn supports_native_cancel_all(&self) -> bool {
+        false
+    }
 }
 
 /// Start `venue` on a worker thread named `thread_name`; `name` labels its
@@ -207,10 +213,33 @@ impl<V: PolledVenue> Worker<V> {
     }
 
     fn handle(&mut self, command: WorkerCommand) {
-        // These venues have no cancel-all: cancel each order.
         if let WorkerCommand::CancelAll(cancels) = command {
-            for cancel in cancels {
-                self.handle(WorkerCommand::Cancel(cancel));
+            if !self.venue.supports_native_cancel_all() {
+                for cancel in cancels {
+                    self.handle(WorkerCommand::Cancel(cancel));
+                }
+                return;
+            }
+            if self.output.is_stopped() {
+                for cancel in &cancels {
+                    self.answered_locally(&WorkerCommand::Cancel(cancel.clone()));
+                }
+                return;
+            }
+            if let Err(err) = self.venue.cancel_all(cancels.clone()) {
+                if let Err(fatal) = self.venue.check_health() {
+                    self.stop(fatal);
+                } else {
+                    for cancel in &cancels {
+                        self.output.emit_all(
+                            WorkerCommand::Cancel(cancel.clone())
+                                .rejected(now_timestamp_ns(), err.error.reject_reason()),
+                        );
+                    }
+                }
+                for cancel in &cancels {
+                    self.answered_locally(&WorkerCommand::Cancel(cancel.clone()));
+                }
             }
             return;
         }

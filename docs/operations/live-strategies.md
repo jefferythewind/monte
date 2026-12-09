@@ -192,9 +192,9 @@ are uniform across venues:
 | `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Binance | Yes, or `api_*_env` | |
 | `BYBIT_API_KEY`, `BYBIT_API_SECRET` | Bybit | Yes, or `api_*_env` | |
 | `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
-| `RPC_URL` | Kuru2, Crystal, Perpl | Yes | |
-| `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
-| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl | No | Network gas price |
+| `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes | |
+| `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | Network gas price |
+| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | Network gas price |
 
 - On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL` (or for Perpl
   `forwarded`, `PERPL_API_KEY`, `PERPL_API_SECRET`, and `RPC_URL`);

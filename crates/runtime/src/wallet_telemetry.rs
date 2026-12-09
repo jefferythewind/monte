@@ -108,6 +108,8 @@ impl WalletMonitor {
             VenueConfig::Binance(v) => v.instrument.clone(),
             VenueConfig::Bybit(v) => v.instrument.clone(),
             VenueConfig::Coinbase(v) => v.instrument.clone(),
+            VenueConfig::Univ3(v) => v.instrument.clone(),
+            VenueConfig::Univ4(v) => v.instrument.clone(),
         };
         let config = config.clone();
         std::thread::Builder::new()
@@ -196,6 +198,34 @@ pub(crate) fn balance_reader(
                 .unwrap_or_else(|| monte_venues::crystal::DEFAULT_ROUTER.into()),
             deposited: v.deposited_balances.ok_or("Missing balance source")?,
         },
+        VenueConfig::Univ3(v) => {
+            BalanceSource::Clmm(monte_venues::clmm::balances::ClmmBalanceSource::Univ3 {
+                pool: v
+                    .pool_address
+                    .clone()
+                    .ok_or_else(|| "Missing pool address".to_owned())?,
+                executor: v
+                    .executor_address
+                    .clone()
+                    .ok_or_else(|| "Missing executor address".to_owned())?,
+            })
+        }
+        VenueConfig::Univ4(v) => {
+            BalanceSource::Clmm(monte_venues::clmm::balances::ClmmBalanceSource::Univ4 {
+                currency0: v
+                    .currency0
+                    .clone()
+                    .ok_or_else(|| "Missing currency0".to_owned())?,
+                currency1: v
+                    .currency1
+                    .clone()
+                    .ok_or_else(|| "Missing currency1".to_owned())?,
+                executor: v
+                    .executor_address
+                    .clone()
+                    .ok_or_else(|| "Missing executor address".to_owned())?,
+            })
+        }
         VenueConfig::Perpl(v) => {
             let instrument = v
                 .instrument

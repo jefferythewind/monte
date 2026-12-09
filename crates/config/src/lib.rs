@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 mod actor_config;
+mod clmm_validation;
 mod iteration_validation;
 mod trading_hours;
 mod validation;
@@ -230,6 +231,8 @@ pub enum VenueConfig {
     Perpl(PerplVenueConfig),
     Binance(BinanceVenueConfig),
     Bybit(BybitVenueConfig),
+    Univ3(Univ3VenueConfig),
+    Univ4(Univ4VenueConfig),
 }
 
 impl<'de> Deserialize<'de> for VenueConfig {
@@ -304,6 +307,16 @@ impl<'de> Deserialize<'de> for VenueConfig {
                     .map_err(de::Error::custom)?;
                 Ok(Self::Bybit(config))
             }
+            "Univ3" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Univ3(config))
+            }
+            "Univ4" => {
+                let config = serde_json::from_value(Value::Object(object.clone()))
+                    .map_err(de::Error::custom)?;
+                Ok(Self::Univ4(config))
+            }
             other => Err(de::Error::custom(format!("unknown venue type {other}"))),
         }
     }
@@ -355,6 +368,8 @@ impl VenueConfig {
             Self::Perpl(_) => "Perpl",
             Self::Binance(_) => "Binance",
             Self::Bybit(_) => "Bybit",
+            Self::Univ3(_) => "Univ3",
+            Self::Univ4(_) => "Univ4",
         }
     }
 
@@ -371,6 +386,8 @@ impl VenueConfig {
             Self::Perpl(config) => config.instrument.as_ref(),
             Self::Binance(config) => config.instrument.as_ref(),
             Self::Bybit(config) => config.instrument.as_ref(),
+            Self::Univ3(config) => config.instrument.as_ref(),
+            Self::Univ4(config) => config.instrument.as_ref(),
         }
     }
 
@@ -388,6 +405,8 @@ impl VenueConfig {
                 venue.target_base_quantity
             }
             Self::Coinbase(venue) => venue.target_base_quantity,
+            Self::Univ3(venue) => venue.target_base_quantity,
+            Self::Univ4(venue) => venue.target_base_quantity,
             Self::Bybit(_)
             | Self::HelloTrade(_)
             | Self::Hyperliquid(_)
@@ -420,7 +439,9 @@ impl VenueConfig {
                 Some("direct") => KeyUse::AccountNonce,
                 _ => KeyUse::RelayIntents,
             },
-            Self::Crystal(_) | Self::Perpl(_) => KeyUse::AccountNonce,
+            Self::Crystal(_) | Self::Perpl(_) | Self::Univ3(_) | Self::Univ4(_) => {
+                KeyUse::AccountNonce
+            }
             Self::HelloTrade(_)
             | Self::Hyperliquid(_)
             | Self::Kraken(_)
@@ -444,6 +465,8 @@ impl VenueConfig {
             Self::Okx(_) | Self::Binance(_) | Self::Bybit(_) => None,
             Self::Coinbase(config) => config.private_key_env.as_deref(),
             Self::Perpl(config) => config.private_key_env.as_deref(),
+            Self::Univ3(config) => config.private_key_env.as_deref(),
+            Self::Univ4(config) => config.private_key_env.as_deref(),
         }
     }
 
@@ -460,184 +483,173 @@ impl VenueConfig {
             Self::Perpl(config) => config.tick_size,
             Self::Binance(config) => config.tick_size,
             Self::Bybit(config) => config.tick_size,
+            Self::Univ3(config) => config.tick_size,
+            Self::Univ4(config) => config.tick_size,
         }
     }
 
     pub fn as_kuru2(&self) -> Option<&KuruVenueConfig> {
         match self {
             Self::Kuru2(config) => Some(config),
-            Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_crystal(&self) -> Option<&CrystalVenueConfig> {
         match self {
             Self::Crystal(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_perpl(&self) -> Option<&PerplVenueConfig> {
         match self {
             Self::Perpl(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_hellotrade(&self) -> Option<&HelloTradeVenueConfig> {
         match self {
             Self::HelloTrade(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_lighter(&self) -> Option<&LighterVenueConfig> {
         match self {
             Self::Lighter(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_okx(&self) -> Option<&OkxVenueConfig> {
         match self {
             Self::Okx(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_coinbase(&self) -> Option<&CoinbaseVenueConfig> {
         match self {
             Self::Coinbase(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_hyperliquid(&self) -> Option<&HyperliquidVenueConfig> {
         match self {
             Self::Hyperliquid(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_kraken(&self) -> Option<&KrakenVenueConfig> {
         match self {
             Self::Kraken(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_binance(&self) -> Option<&BinanceVenueConfig> {
         match self {
             Self::Binance(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Bybit(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
 
     pub fn as_bybit(&self) -> Option<&BybitVenueConfig> {
         match self {
             Self::Bybit(config) => Some(config),
-            Self::Kuru2(_)
-            | Self::Crystal(_)
-            | Self::HelloTrade(_)
-            | Self::Hyperliquid(_)
-            | Self::Kraken(_)
-            | Self::Lighter(_)
-            | Self::Okx(_)
-            | Self::Binance(_)
-            | Self::Coinbase(_)
-            | Self::Perpl(_) => None,
+            _ => None,
         }
     }
+
+    pub fn as_univ3(&self) -> Option<&Univ3VenueConfig> {
+        match self {
+            Self::Univ3(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn as_univ4(&self) -> Option<&Univ4VenueConfig> {
+        match self {
+            Self::Univ4(config) => Some(config),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Univ3VenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    #[serde(default)]
+    pub pool_address: Option<String>,
+    /// Deployed owner-only `MonteClmmExecutor` contract holding trading funds.
+    #[serde(default)]
+    pub executor_address: Option<String>,
+    /// Width of each GTC limit range order in multiples of the pool's
+    /// `tick_spacing` (defaults to `1`).
+    #[serde(default)]
+    pub range_tick_spacings: Option<u32>,
+    #[serde(default)]
+    pub pending_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    #[serde(default)]
+    pub private_key_env: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Univ4VenueConfig {
+    #[serde(default)]
+    pub instrument: Option<InstrumentId>,
+    #[serde(default)]
+    pub tick_size: Option<f64>,
+    /// Defaults to Monad's Uniswap v4 `PoolManager`.
+    #[serde(default)]
+    pub pool_manager_address: Option<String>,
+    #[serde(default)]
+    pub currency0: Option<String>,
+    #[serde(default)]
+    pub currency1: Option<String>,
+    #[serde(default)]
+    pub fee: Option<u32>,
+    #[serde(default)]
+    pub tick_spacing: Option<i32>,
+    /// Defaults to the zero address (pools with hooks are refused).
+    #[serde(default)]
+    pub hooks: Option<String>,
+    /// Deployed owner-only `MonteClmmExecutor` contract holding trading funds.
+    #[serde(default)]
+    pub executor_address: Option<String>,
+    /// Width of each GTC limit range order in multiples of the pool's
+    /// `tick_spacing` (defaults to `1`).
+    #[serde(default)]
+    pub range_tick_spacings: Option<u32>,
+    #[serde(default)]
+    pub pending_timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub shutdown_grace_secs: Option<u64>,
+    #[serde(default)]
+    pub max_order_quantity: Option<f64>,
+    #[serde(default)]
+    pub max_order_quote_notional: Option<f64>,
+    #[serde(default)]
+    pub target_base_quantity: Option<f64>,
+    #[serde(default)]
+    pub private_key_env: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

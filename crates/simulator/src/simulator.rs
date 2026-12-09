@@ -206,7 +206,7 @@ impl OrderBookExchangeSimulator {
             queue_model,
             level_book: LevelBook::new(match queue_model {
                 QueueModel::Levels(feed) => feed,
-                QueueModel::OrderByOrder => LevelFeed::default(),
+                QueueModel::OrderByOrder | QueueModel::Clmm => LevelFeed::default(),
             }),
             instrument,
             config,
@@ -533,7 +533,7 @@ impl OrderBookExchangeSimulator {
             self.on_book_snapshot(snapshot);
             return;
         }
-        if matches!(self.queue_model, QueueModel::Levels(_)) {
+        if matches!(self.queue_model, QueueModel::Levels(_) | QueueModel::Clmm) {
             match &update.payload {
                 MarketDataUpdatePayload::Level(LevelUpdate::BookUpdate(change)) => {
                     self.apply_level_changes(change.timestamp, std::slice::from_ref(change));
@@ -570,7 +570,7 @@ impl OrderBookExchangeSimulator {
             return;
         }
         self.advance_to(snapshot.timestamp);
-        if matches!(self.queue_model, QueueModel::Levels(_)) {
+        if matches!(self.queue_model, QueueModel::Levels(_) | QueueModel::Clmm) {
             self.apply_level_image(snapshot);
             return;
         }
@@ -597,7 +597,7 @@ impl OrderBookExchangeSimulator {
         }
         self.advance_to(update.timestamp);
         let resting_side = opposite_side(update.side);
-        if matches!(self.queue_model, QueueModel::Levels(_)) {
+        if matches!(self.queue_model, QueueModel::Levels(_) | QueueModel::Clmm) {
             self.fill_level_trade(update.timestamp, resting_side, update.price, update.size);
             return;
         }
@@ -1312,6 +1312,7 @@ impl OrderBookExchangeSimulator {
                             (quantity, key.price())
                         })
                 }
+                QueueModel::Clmm => self.aggress_clmm_level(side, limit_price, remaining_size),
             };
             let Some((fill_quantity, resting_price)) = fill else {
                 break;
@@ -1418,12 +1419,16 @@ impl OrderBookExchangeSimulator {
     ) -> Option<CrossedRealLiquidity> {
         match self.queue_model {
             QueueModel::OrderByOrder => self.crossed_real_liquidity(taker_side, limit_price),
-            QueueModel::Levels(_) => self.level_book.crossed_liquidity(taker_side, limit_price),
+            QueueModel::Levels(_) | QueueModel::Clmm => {
+                self.level_book.crossed_liquidity(taker_side, limit_price)
+            }
         }
     }
 
     /// Where a new order at `key` joins: behind the last real order there on
-    /// an order-by-order venue, behind the level's quantity on a level venue.
+    /// an order-by-order venue, behind the level's quantity on a level venue,
+    /// or with no FIFO queue ahead on a CLMM (liquidity fills pro-rata / on
+    /// crossing rather than waiting behind earlier orders).
     fn queue_back(&self, key: LevelKey) -> (Option<OrderId>, Option<LevelQueuePosition>) {
         match self.queue_model {
             QueueModel::OrderByOrder => (
@@ -1438,6 +1443,7 @@ impl OrderBookExchangeSimulator {
                     self.level_book.visible_quantity(key),
                 )),
             ),
+            QueueModel::Clmm => (None, Some(LevelQueuePosition::cleared())),
         }
     }
 

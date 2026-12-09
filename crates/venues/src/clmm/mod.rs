@@ -1,20 +1,19 @@
-//! What the concentrated-liquidity venues (Uniswap v3 and v4) share in naming
-//! a pool: `<VENUE>.<chain ID>.<BASE><QUOTE>_<fee>`, with `currency0`
+//! Shared concentrated-liquidity (Uniswap v3 and v4) naming, math, ABI, and
+//! on-chain order entry on Monad.
+//!
+//! Naming rule: `<VENUE>.<chain ID>.<BASE><QUOTE>_<fee>`, with `currency0`
 //! (`token0`) the base and `currency1` the quote.
-//!
-//! The chain ID is the namespace: Uniswap runs on many chains, and the same
-//! pair and fee on two of them are two pools. It is the chain's EIP-155 ID,
-//! as `eth_chainId` gives it: Monad mainnet is `143`, so the MON/USDC pool
-//! charging 0.05% on Uniswap v4 is `UNIV4.143.MONUSDC_500`.
-//!
-//! Each currency is named by its token's `symbol()`, uppercased with only
-//! letters and digits kept; the native token and its wrapped form, WMON, are
-//! both `MON`. The fee is the pool's fee in pips (millionths): a pair has one
-//! pool per fee, and a fee in basis points can be fractional.
-//!
-//! A pool whose `currency0` is a quote currency and `currency1` is not
-//! (USDC/WETH) is refused rather than named: it would need its prices
-//! inverted to name the pair the usual way round.
+
+pub mod abi;
+pub mod balances;
+pub mod live;
+pub mod math;
+mod reconcile;
+pub mod venue;
+
+#[cfg(test)]
+mod tests;
+
 use crate::evm::market_definition::{NATIVE_SYMBOL, Token, symbol_part};
 
 /// Monad mainnet's chain ID.

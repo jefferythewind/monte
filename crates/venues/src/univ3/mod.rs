@@ -6,6 +6,7 @@
 //! liquidity, and two mappings hold each tick's liquidity and the bitmap of
 //! ticks some position starts or ends at (`UniswapV3Pool`'s layout).
 pub mod definition;
+pub mod oe;
 
 use crate::evm::abi::{Word, int_word, uint_word};
 use sha3::{Digest, Keccak256};

@@ -40,6 +40,7 @@ pub enum BalanceSource {
         market_id: u64,
         instrument: String,
     },
+    Clmm(crate::clmm::balances::ClmmBalanceSource),
     HelloTrade {
         api_url: String,
         native_id: String,
@@ -367,6 +368,13 @@ impl BalanceReader {
                     )?);
                 }
                 Ok(balances)
+            }
+            BalanceSource::Clmm(clmm) => {
+                let rpc = self
+                    .rpc
+                    .as_ref()
+                    .ok_or_else(|| EvmError::new("CLMM balance reader requires RPC URL"))?;
+                crate::clmm::balances::read_clmm_executor_balances(rpc, clmm)
             }
             BalanceSource::Perpl {
                 exchange,

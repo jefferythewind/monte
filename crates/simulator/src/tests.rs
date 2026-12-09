@@ -2748,3 +2748,91 @@ fn replaced_order_uses_unified_order_sequence_for_same_price_queue_priority() {
     assert!(simulator.live_order(&replaced).is_none());
     assert_eq!(simulator.live_order(&later).unwrap().remaining_size, 10.0);
 }
+
+#[test]
+fn clmm_ioc_degrosses_fee_and_resting_limit_fills_without_queue_ahead() {
+    let instrument = "UNIV4.143.MONUSDC_500";
+    let mut simulator = OrderBookExchangeSimulator::new(
+        instrument,
+        OrderBookExchangeSimulatorConfig::new(0, 0)
+            .with_fees(monte_execution::FeeBps::new(-5.0, 5.0).unwrap()),
+    );
+    // Book levels on UNIV4 are drawn net of the 5 bps fee:
+    // Ask at 100.0 / (1 - 0.0005), Bid at 99.0 * (1 - 0.0005)
+    let ask_price = 100.0 / (1.0 - 0.0005);
+    let bid_price = 99.0 * (1.0 - 0.0005);
+    simulator.on_book_snapshot(&BookSnapshot {
+        instrument: InstrumentId::from(instrument),
+        timestamp: 1,
+        bids: vec![monte_core::BookLevel::new(bid_price, 50.0).into()],
+        asks: vec![monte_core::BookLevel::new(ask_price, 50.0).into()],
+        curves: None,
+    });
+
+    // IOC buy should de-gross ask_price back to 100.0 and charge +5 bps fee_quote.
+    let ioc = InternalOrderId::from("clmm-ioc-1");
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 2,
+            internal_order_id: ioc.clone(),
+            actor_id: ActorId::from("Aggressor:a1"),
+            instrument: InstrumentId::from(instrument),
+            side: Side::Buy,
+            order_type: OrderType::Ioc,
+            time_in_force: TimeInForce::Ioc,
+            price: ask_price,
+            quantity: 10.0,
+            post_only: false,
+        })
+        .unwrap();
+    simulator.advance_to(2);
+    let events = simulator.poll_order_events();
+    let fill = events.iter().find_map(|e| match e {
+        OrderEvent::Filled {
+            price,
+            quantity,
+            fee_quote,
+            ..
+        } => Some((*price, *quantity, *fee_quote)),
+        _ => None,
+    });
+    let (price, qty, fee) = fill.expect("expected IOC fill");
+    assert!((price - 100.0).abs() < 1e-9, "pre-fee price={price}");
+    assert!((qty - 10.0).abs() < 1e-9);
+    assert!((fee - 0.5).abs() < 1e-6, "5 bps on $1000 = $0.50, got {fee}");
+
+    // Resting post-only buy at bid_price joins with zero FIFO queue ahead and
+    // fills immediately on the first sell trade at bid_price, earning -5 bps rebate.
+    let lim = InternalOrderId::from("clmm-lim-1");
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 3,
+            internal_order_id: lim.clone(),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from(instrument),
+            side: Side::Buy,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: bid_price,
+            quantity: 5.0,
+            post_only: true,
+        })
+        .unwrap();
+    simulator.advance_to(3);
+    let _ = simulator.poll_order_events();
+
+    simulator.on_trade_update(
+        &InstrumentId::from(instrument),
+        &TradeUpdate::new(4, Side::Sell, bid_price, 5.0),
+    );
+    let lim_events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            lim_events.as_slice(),
+            [OrderEvent::Filled { internal_order_id, quantity, fee_quote, .. }]
+                if *internal_order_id == lim && (*quantity - 5.0).abs() < 1e-9 && *fee_quote < 0.0
+        ),
+        "{lim_events:?}"
+    );
+}
+

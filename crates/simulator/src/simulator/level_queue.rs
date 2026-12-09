@@ -20,6 +20,11 @@ pub(super) enum QueueModel {
     /// Behind the level's quantity, which shrinks by trades and by a share of
     /// each cancel.
     Levels(LevelFeed),
+    /// Concentrated-liquidity AMM pool (Uniswap v3 / v4): IOC swaps walk the
+    /// drawn tick levels (de-grossing the level's fee so `fee_quote` is not
+    /// double-charged), and resting range orders fill pro-rata / on crossing
+    /// with no FIFO queue ahead of them.
+    Clmm,
 }
 
 impl QueueModel {
@@ -58,13 +63,10 @@ impl QueueModel {
                 book_lead_ns: 0,
                 crossing_spares_canceling: true,
             })),
-            // A pool fills an order against its curve, not behind a queue,
-            // and it is recorded for its prices only. CDC, KuCoin, and Upbit are
-            // market-data-only until their multi-hour level-queue measurements
-            // are established.
+            SourceExchange::Univ3 | SourceExchange::Univ4 => Some(Self::Clmm),
+            // CDC, KuCoin, and Upbit are market-data-only until their
+            // multi-hour level-queue measurements are established.
             SourceExchange::Cdc
-            | SourceExchange::Univ3
-            | SourceExchange::Univ4
             | SourceExchange::Kucoin
             | SourceExchange::Upbit
             | SourceExchange::DatabentoMbo(_)

@@ -45,7 +45,9 @@ pub fn venue_starting_positions(
         | VenueConfig::Okx(_)
         | VenueConfig::Binance(_)
         | VenueConfig::Bybit(_)
-        | VenueConfig::Coinbase(_) => {
+        | VenueConfig::Coinbase(_)
+        | VenueConfig::Univ3(_)
+        | VenueConfig::Univ4(_) => {
             AccountRead::BaseBalance(config.target_base_quantity().ok_or(
                 "venue.target_base_quantity is required to trade spot live: set it to the base \
                  balance the account holds when flat",

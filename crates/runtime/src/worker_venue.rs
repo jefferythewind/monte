@@ -4,7 +4,7 @@
 
 use crate::{
     RuntimeBuildError, binance, bybit, coinbase, crystal, hellotrade, hyperliquid, kraken, lighter,
-    okx, perpl,
+    okx, perpl, univ3, univ4,
 };
 use monte_config::VenueConfig;
 use monte_execution::{ExecutionLimits, GuardedExecutionVenue};
@@ -25,6 +25,16 @@ pub fn build_worker_live_venue(
         VenueConfig::Crystal(venue) => Ok((
             crystal::build_crystal_live_venue(config)?,
             crystal::crystal_shutdown_grace(venue),
+            OrderSizeRules::default(),
+        )),
+        VenueConfig::Univ3(venue) => Ok((
+            univ3::build_univ3_live_venue(config)?,
+            univ3::univ3_shutdown_grace(venue),
+            OrderSizeRules::default(),
+        )),
+        VenueConfig::Univ4(venue) => Ok((
+            univ4::build_univ4_live_venue(config)?,
+            univ4::univ4_shutdown_grace(venue),
             OrderSizeRules::default(),
         )),
         VenueConfig::Perpl(venue) => {

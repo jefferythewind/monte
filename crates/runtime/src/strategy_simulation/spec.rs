@@ -941,6 +941,8 @@ mod tests {
             "LIGHTER.BTCUSDCP",
             "OKX.BTCUSDT",
             "OKX.BTCUSDTP",
+            "UNIV3.143.MONUSDC_3000",
+            "UNIV4.143.MONUSDC_500",
         ] {
             assert!(simulation_spec(instrument).is_ok(), "{instrument}");
         }

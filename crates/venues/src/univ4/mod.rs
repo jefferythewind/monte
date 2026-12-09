@@ -7,6 +7,7 @@
 //! without a lens contract. [`state_slot`] and its neighbours give the slots,
 //! following v4's `StateLibrary`.
 pub mod definition;
+pub mod oe;
 
 use crate::evm::abi::{Word, address_word, int_word, uint_word};
 use crate::evm::hex::{address_hex, hash_hex, parse_hash32};

@@ -212,8 +212,11 @@ pub struct RpcTransport {
     sent_tx: mpsc::Sender<Sent>,
     sent_rx: mpsc::Receiver<Sent>,
     waker: Option<SendWaker>,
-    /// The contract every send calls and every polled log comes from.
+    /// The contract every send calls.
     contract: String,
+    /// The contract polled with `eth_getLogs` (defaults to `contract`; set to
+    /// the pool / pool manager when sending through a separate executor).
+    log_address: String,
     topics: LogTopics,
     next_block: u64,
     anchor: Option<(u64, String)>,
@@ -350,6 +353,7 @@ impl RpcTransport {
             sent_tx,
             sent_rx,
             waker: None,
+            log_address: contract.clone(),
             contract,
             topics,
             next_block: 0,
@@ -365,6 +369,15 @@ impl RpcTransport {
             reader: None,
             sweep_next_nonce: None,
         })
+    }
+
+    /// Poll `eth_getLogs` from `address` instead of `contract` (used when
+    /// transactions go through an executor contract while market `Swap` logs
+    /// are emitted by a pool / pool manager).
+    pub(crate) fn with_log_address(mut self, address: String) -> Result<Self> {
+        parse_contract_address(&address).map_err(|e| error(format!("{}: {e}", self.venue)))?;
+        self.log_address = address;
+        Ok(self)
     }
 
     pub fn address(&self) -> String {
@@ -585,7 +598,7 @@ impl RpcTransport {
     fn matches_filter(&self, log: &Value) -> bool {
         log["address"]
             .as_str()
-            .is_some_and(|address| address.eq_ignore_ascii_case(&self.contract))
+            .is_some_and(|address| address.eq_ignore_ascii_case(&self.log_address))
             && self.topics.matches(&log["topics"])
     }
 
@@ -703,7 +716,7 @@ impl RpcTransport {
                 .ok_or_else(|| error("timestamp overflow"))?;
             let logs = self.read(
                 "eth_getLogs",
-                json!([{"address": self.contract, "blockHash": hash, "topics": self.log_filter()}]),
+                json!([{"address": self.log_address, "blockHash": hash, "topics": self.log_filter()}]),
             )?;
             let logs = logs
                 .as_array()
@@ -717,7 +730,7 @@ impl RpcTransport {
                     .is_some_and(|logs| logs.iter().any(|log| self.matches_filter(log)))
             });
             if logs.is_empty() && (block >= head || ours_logged) {
-                retry = ours_logged;
+                retry = ours_logged || !receipts.is_empty();
                 break;
             }
             let mut transactions: BTreeMap<u64, ChainReceipt> = BTreeMap::new();

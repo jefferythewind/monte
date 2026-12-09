@@ -190,4 +190,27 @@ impl OrderBookExchangeSimulator {
         self.level_book
             .apply_trade(timestamp, resting_side, price, quantity - shown);
     }
+
+    /// Walk the drawn CLMM tick levels for an IOC swap, de-grossing each
+    /// level's fee-inclusive price so `fill_simulated_order` does not
+    /// double-charge `taker_bps`.
+    pub(super) fn aggress_clmm_level(
+        &mut self,
+        side: Side,
+        limit_price: f64,
+        remaining_size: f64,
+    ) -> Option<(f64, f64)> {
+        let fee = (self.config.fees.taker_bps() / 10_000.0).clamp(0.0, 0.9999);
+        self.level_book
+            .next_crossed_level(side, limit_price)
+            .map(|(key, available)| {
+                let quantity = available.min(remaining_size);
+                self.level_book.aggress(key, quantity);
+                let pre_fee_price = match side {
+                    Side::Buy => key.price() * (1.0 - fee),
+                    Side::Sell => key.price() / (1.0 - fee),
+                };
+                (quantity, pre_fee_price)
+            })
+    }
 }

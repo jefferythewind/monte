@@ -11,8 +11,7 @@
 
 use crate::{
     binance, bitget, bybit, cdc, coinbase, crystal, gate, hellotrade, hyperliquid, kraken, kucoin,
-    kuru,
-    kuru2, lighter, okx, perpl,
+    kuru, kuru2, lighter, okx, perpl, univ3, univ4,
 };
 use monte_execution::FeeBps;
 
@@ -75,8 +74,23 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // Tier 0, charged on every fill at execution; higher tiers are
         // rebated the next day.
         hellotrade::market::VENUE => bps(0.0, 2.0),
+        // Uniswap v3 and v4 pools encode their LP fee in pips as the symbol
+        // suffix (`<chain>.<BASE><QUOTE>_<pips>`). Swappers pay the fee; LPs
+        // earn it as a negative maker fee (rebate), before any protocol cut.
+        univ3::definition::VENUE | univ4::definition::VENUE => clmm_pool_fees(symbol),
         _ => None,
     }
+}
+
+/// Parse the `_<pips>` suffix from a UNIV3/UNIV4 symbol (`143.MONUSDC_500`).
+fn clmm_pool_fees(symbol: &str) -> Option<FeeBps> {
+    let (_, pips_str) = symbol.rsplit_once('_')?;
+    let pips: u32 = pips_str.parse().ok()?;
+    if pips >= univ4::PIPS_DENOMINATOR {
+        return None;
+    }
+    let fee_bps = f64::from(pips) / 100.0;
+    FeeBps::new(-fee_bps, fee_bps).ok()
 }
 
 /// Tier 0 (hyperliquid.gitbook.io/hyperliquid-docs/trading/fees), 2026-11.
@@ -131,6 +145,8 @@ mod tests {
             ("CRYSTAL.MONUSDC", (-0.5, 3.5)),
             ("PERPL.MONAUSDP", (0.45, 3.45)),
             ("HELLOTRADE.BTCUSDCP", (0.0, 2.0)),
+            ("UNIV3.143.MONUSDC_3000", (-30.0, 30.0)),
+            ("UNIV4.143.MONUSDC_500", (-5.0, 5.0)),
         ] {
             assert_eq!(fees(instrument), Some(expected), "{instrument}");
         }
@@ -145,7 +161,12 @@ mod tests {
 
     #[test]
     fn non_trading_and_unknown_venues_have_no_default() {
-        for instrument in ["DB.EQUSM.AAPL", "NOWHERE.BTCUSD", "BTCUSD"] {
+        for instrument in [
+            "DB.EQUSM.AAPL",
+            "NOWHERE.BTCUSD",
+            "BTCUSD",
+            "UNIV3.143.MONUSDC_10000",
+        ] {
             assert_eq!(fees(instrument), None, "{instrument}");
         }
     }

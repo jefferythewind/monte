@@ -1,0 +1,509 @@
+//! Receipt reconciliation, fill settlement, and auto-burn handling for
+//! [`ClmmExecutionVenue`].
+
+use super::abi::{
+    ExecutorEvent, REJECT_ORDER_NOT_LIVE, REJECT_POST_ONLY_WOULD_CROSS, decode_log,
+    encode_cancel_limit,
+};
+use super::math::raw_to_human;
+use super::venue::{CANCEL_LIMIT_GAS_LIMIT, ClmmExecutionVenue, PendingAction, QTY_EPSILON};
+use crate::evm::transport::{ChainReceipt, ChainTransport};
+use monte_core::{InternalOrderId, Side, VenueOrderId};
+use monte_execution::{ExecutionError, FillLiquidity, OrderEvent, RejectReason};
+use std::collections::HashSet;
+
+impl<T: ChainTransport> ClmmExecutionVenue<T> {
+    pub(super) fn apply_receipt(
+        &mut self,
+        receipt: ChainReceipt,
+        out: &mut Vec<OrderEvent>,
+    ) -> Result<(), ExecutionError> {
+        let tx_hash = receipt.transaction_hash.clone();
+        let ts = receipt.timestamp;
+
+        let mut decoded = Vec::new();
+        for log in &receipt.logs {
+            if let Some(ev) = decode_log(log, &self.params.executor, &self.params.target) {
+                decoded.push(ev);
+            }
+        }
+
+        if let Some(action) = self.pending.remove(&tx_hash) {
+            if !receipt.success {
+                self.handle_reverted_action(action, ts, tx_hash, out);
+                return Ok(());
+            }
+            self.handle_confirmed_action(action, &decoded, ts, tx_hash, out)?;
+        }
+
+        for ev in decoded {
+            let tick = match ev {
+                ExecutorEvent::PoolSwapTick { tick } | ExecutorEvent::SwapExecuted { tick, .. } => {
+                    tick
+                }
+                _ => continue,
+            };
+            self.trigger_auto_burns(tick);
+        }
+        Ok(())
+    }
+
+    fn trigger_auto_burns(&mut self, pool_tick: i32) {
+        let crossed: Vec<(InternalOrderId, u64)> = self
+            .orders
+            .iter()
+            .filter(|(id, o)| {
+                o.live
+                    && !o.ioc
+                    && !o.auto_burning
+                    && !self.has_pending_action(id)
+                    && match o.side {
+                        Side::Buy => pool_tick < o.tick_lower,
+                        Side::Sell => pool_tick >= o.tick_upper,
+                    }
+            })
+            .map(|(id, o)| (id.clone(), o.cloid))
+            .collect();
+
+        for (id, cloid) in crossed {
+            let calldata = encode_cancel_limit(&self.params.target, cloid);
+            if let Ok(tx_hash) = self.transport.send(calldata, CANCEL_LIMIT_GAS_LIMIT) {
+                if let Some(o) = self.orders.get_mut(&id) {
+                    o.auto_burning = true;
+                }
+                self.pending.insert(
+                    tx_hash,
+                    PendingAction::CancelLimit {
+                        id,
+                        auto_burn: true,
+                    },
+                );
+            }
+        }
+    }
+
+    fn handle_reverted_action(
+        &mut self,
+        action: PendingAction,
+        ts: monte_core::Timestamp,
+        tx_hash: String,
+        out: &mut Vec<OrderEvent>,
+    ) {
+        let reverted = || RejectReason::Reverted("transaction reverted".to_owned());
+        match action {
+            PendingAction::Swap(id) | PendingAction::PlaceLimit(id) => {
+                if let Some(o) = self.orders.get_mut(&id) {
+                    o.live = false;
+                }
+                out.push(OrderEvent::Rejected {
+                    timestamp: ts,
+                    internal_order_id: id,
+                    reason: reverted(),
+                    transaction_hash: Some(tx_hash),
+                });
+            }
+            PendingAction::CancelLimit { id, auto_burn } => {
+                if auto_burn {
+                    if let Some(o) = self.orders.get_mut(&id) {
+                        o.auto_burning = false;
+                    }
+                } else {
+                    out.push(OrderEvent::CancelRejected {
+                        timestamp: ts,
+                        internal_order_id: id,
+                        reason: reverted(),
+                        transaction_hash: Some(tx_hash),
+                    });
+                }
+            }
+            PendingAction::ReplaceLimit { parent, child } => {
+                if let Some(o) = self.orders.get_mut(&child) {
+                    o.live = false;
+                }
+                let parent_live = self.orders.get(&parent).is_some_and(|o| o.live);
+                if !parent_live {
+                    out.push(OrderEvent::Rejected {
+                        timestamp: ts,
+                        internal_order_id: child,
+                        reason: RejectReason::ReplacedOrderGone,
+                        transaction_hash: Some(tx_hash),
+                    });
+                } else {
+                    out.push(OrderEvent::CancelRejected {
+                        timestamp: ts,
+                        internal_order_id: parent,
+                        reason: RejectReason::BatchRolledBack,
+                        transaction_hash: Some(tx_hash.clone()),
+                    });
+                    out.push(OrderEvent::Rejected {
+                        timestamp: ts,
+                        internal_order_id: child,
+                        reason: reverted(),
+                        transaction_hash: Some(tx_hash),
+                    });
+                }
+            }
+            PendingAction::CancelAll(ids) => {
+                for id in ids {
+                    out.push(OrderEvent::CancelRejected {
+                        timestamp: ts,
+                        internal_order_id: id,
+                        reason: reverted(),
+                        transaction_hash: Some(tx_hash.clone()),
+                    });
+                }
+            }
+        }
+    }
+
+    fn handle_confirmed_action(
+        &mut self,
+        action: PendingAction,
+        decoded: &[ExecutorEvent],
+        ts: monte_core::Timestamp,
+        tx_hash: String,
+        out: &mut Vec<OrderEvent>,
+    ) -> Result<(), ExecutionError> {
+        match action {
+            PendingAction::Swap(id) => {
+                let Some(order) = self.orders.get_mut(&id) else {
+                    return Ok(());
+                };
+                let cloid = order.cloid;
+                let side = order.side;
+                let order_qty = order.quantity;
+                order.live = false;
+                let Some((a0, a1)) = decoded.iter().find_map(|e| match e {
+                    ExecutorEvent::SwapExecuted {
+                        cloid: c,
+                        amount0,
+                        amount1,
+                        ..
+                    } if *c == cloid => Some((*amount0, *amount1)),
+                    _ => None,
+                }) else {
+                    return Err(ExecutionError::new(format!(
+                        "confirmed swap receipt {tx_hash} missing SwapExecuted for cloid {cloid}"
+                    )));
+                };
+                let venue_order_id = VenueOrderId::from(cloid.to_string());
+                out.push(OrderEvent::Accepted {
+                    timestamp: ts,
+                    internal_order_id: id.clone(),
+                    venue_order_id,
+                    transaction_hash: Some(tx_hash.clone()),
+                });
+                let base = raw_to_human(a0.unsigned_abs(), self.params.base_decimals);
+                let quote = raw_to_human(a1.unsigned_abs(), self.params.quote_decimals);
+                if base > QTY_EPSILON && quote > QTY_EPSILON {
+                    let reported_base = base.min(order_qty);
+                    let fee_rate = f64::from(self.params.fee_pips)
+                        / f64::from(crate::univ4::PIPS_DENOMINATOR);
+                    let gross_price = quote / reported_base;
+                    let pre_fee_price = match side {
+                        Side::Buy => gross_price * (1.0 - fee_rate),
+                        Side::Sell => gross_price / (1.0 - fee_rate),
+                    };
+                    let fee_quote = (quote - pre_fee_price * reported_base).abs();
+                    let fill_id = self.next_fill_id(&tx_hash);
+                    out.push(OrderEvent::Filled {
+                        timestamp: ts,
+                        internal_order_id: id,
+                        fill_id,
+                        liquidity: FillLiquidity::Aggressive,
+                        side,
+                        price: pre_fee_price,
+                        quantity: reported_base,
+                        fee_quote,
+                        transaction_hash: Some(tx_hash),
+                        left_book: true,
+                    });
+                } else {
+                    out.push(OrderEvent::Expired {
+                        timestamp: ts,
+                        internal_order_id: id,
+                        transaction_hash: Some(tx_hash),
+                    });
+                }
+            }
+            PendingAction::PlaceLimit(id) => {
+                let Some(order) = self.orders.get_mut(&id) else {
+                    return Ok(());
+                };
+                let cloid = order.cloid;
+                if let Some(reason_code) = find_limit_rejected(decoded, cloid) {
+                    order.live = false;
+                    out.push(OrderEvent::Rejected {
+                        timestamp: ts,
+                        internal_order_id: id,
+                        reason: reject_code_to_reason(reason_code),
+                        transaction_hash: Some(tx_hash),
+                    });
+                    return Ok(());
+                }
+                let Some((a0, a1)) = decoded.iter().find_map(|e| match e {
+                    ExecutorEvent::LimitPlaced {
+                        cloid: c,
+                        amount0,
+                        amount1,
+                        ..
+                    } if *c == cloid => Some((*amount0, *amount1)),
+                    _ => None,
+                }) else {
+                    return Err(ExecutionError::new(format!(
+                        "confirmed place receipt {tx_hash} missing LimitPlaced for cloid {cloid}"
+                    )));
+                };
+                order.deposited0 = a0;
+                order.deposited1 = a1;
+                order.live = true;
+                order.placed = true;
+                out.push(OrderEvent::Accepted {
+                    timestamp: ts,
+                    internal_order_id: id,
+                    venue_order_id: VenueOrderId::from(cloid.to_string()),
+                    transaction_hash: Some(tx_hash),
+                });
+            }
+            PendingAction::CancelLimit { id, auto_burn } => {
+                let Some(cloid) = self.orders.get(&id).map(|o| o.cloid) else {
+                    return Ok(());
+                };
+                if let Some(reason_code) = find_limit_rejected(decoded, cloid) {
+                    if auto_burn {
+                        if let Some(o) = self.orders.get_mut(&id) {
+                            o.auto_burning = false;
+                        }
+                    } else {
+                        out.push(OrderEvent::CancelRejected {
+                            timestamp: ts,
+                            internal_order_id: id,
+                            reason: reject_code_to_reason(reason_code),
+                            transaction_hash: Some(tx_hash),
+                        });
+                    }
+                    return Ok(());
+                }
+                let Some(burn_ev) = decoded.iter().find_map(|e| match e {
+                    ExecutorEvent::LimitCanceled {
+                        cloid: c,
+                        amount0,
+                        amount1,
+                        fee0,
+                        fee1,
+                    } if *c == cloid => Some((*amount0, *amount1, *fee0, *fee1)),
+                    _ => None,
+                }) else {
+                    return Err(ExecutionError::new(format!(
+                        "confirmed cancel receipt {tx_hash} missing LimitCanceled for cloid {cloid}"
+                    )));
+                };
+                self.emit_burn_settlement(&id, burn_ev, auto_burn, ts, &tx_hash, out);
+            }
+            PendingAction::ReplaceLimit { parent, child } => {
+                let Some(parent_cloid) = self.orders.get(&parent).map(|o| o.cloid) else {
+                    return Ok(());
+                };
+                let Some(child_cloid) = self.orders.get(&child).map(|o| o.cloid) else {
+                    return Ok(());
+                };
+                if let Some(reason_code) = find_limit_rejected(decoded, child_cloid) {
+                    if let Some(o) = self.orders.get_mut(&child) {
+                        o.live = false;
+                    }
+                    if reason_code == REJECT_ORDER_NOT_LIVE {
+                        out.push(OrderEvent::Rejected {
+                            timestamp: ts,
+                            internal_order_id: child,
+                            reason: RejectReason::ReplacedOrderGone,
+                            transaction_hash: Some(tx_hash),
+                        });
+                    } else {
+                        out.push(OrderEvent::CancelRejected {
+                            timestamp: ts,
+                            internal_order_id: parent,
+                            reason: RejectReason::BatchRolledBack,
+                            transaction_hash: Some(tx_hash.clone()),
+                        });
+                        out.push(OrderEvent::Rejected {
+                            timestamp: ts,
+                            internal_order_id: child,
+                            reason: reject_code_to_reason(reason_code),
+                            transaction_hash: Some(tx_hash),
+                        });
+                    }
+                    return Ok(());
+                }
+                let Some((old_burn, new_dep)) = decoded.iter().find_map(|e| match e {
+                    ExecutorEvent::LimitReplaced {
+                        old_cloid,
+                        new_cloid,
+                        old_amount0,
+                        old_amount1,
+                        old_fee0,
+                        old_fee1,
+                        new_amount0,
+                        new_amount1,
+                        ..
+                    } if *old_cloid == parent_cloid && *new_cloid == child_cloid => Some((
+                        (*old_amount0, *old_amount1, *old_fee0, *old_fee1),
+                        (*new_amount0, *new_amount1),
+                    )),
+                    _ => None,
+                }) else {
+                    return Err(ExecutionError::new(format!(
+                        "confirmed replace receipt {tx_hash} missing LimitReplaced for cloids {parent_cloid}->{child_cloid}"
+                    )));
+                };
+                self.emit_burn_settlement(&parent, old_burn, false, ts, &tx_hash, out);
+                if let Some(child_order) = self.orders.get_mut(&child) {
+                    child_order.deposited0 = new_dep.0;
+                    child_order.deposited1 = new_dep.1;
+                    child_order.live = true;
+                    child_order.placed = true;
+                }
+                out.push(OrderEvent::Accepted {
+                    timestamp: ts,
+                    internal_order_id: child,
+                    venue_order_id: VenueOrderId::from(child_cloid.to_string()),
+                    transaction_hash: Some(tx_hash),
+                });
+            }
+            PendingAction::CancelAll(ids) => {
+                let mut settled = HashSet::new();
+                for ev in decoded {
+                    if let ExecutorEvent::LimitCanceled {
+                        cloid,
+                        amount0,
+                        amount1,
+                        fee0,
+                        fee1,
+                    } = ev
+                    {
+                        let id = self.cloid_to_id.get(cloid).cloned().ok_or_else(|| {
+                            ExecutionError::new(format!(
+                                "cancelAll receipt {tx_hash} burned unknown cloid {cloid}"
+                            ))
+                        })?;
+                        self.emit_burn_settlement(
+                            &id,
+                            (*amount0, *amount1, *fee0, *fee1),
+                            false,
+                            ts,
+                            &tx_hash,
+                            out,
+                        );
+                        settled.insert(id);
+                    }
+                }
+                for id in ids {
+                    if settled.contains(&id) {
+                        continue;
+                    }
+                    if self.orders.get(&id).is_some_and(|o| o.live) {
+                        return Err(ExecutionError::new(format!(
+                            "cancelAll receipt {tx_hash} left live order {id} unburned"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_burn_settlement(
+        &mut self,
+        id: &InternalOrderId,
+        burn: (u128, u128, u128, u128),
+        auto_burn: bool,
+        ts: monte_core::Timestamp,
+        tx_hash: &str,
+        out: &mut Vec<OrderEvent>,
+    ) {
+        let Some(order) = self.orders.get_mut(id) else {
+            return;
+        };
+        order.live = false;
+        order.auto_burning = false;
+        let side = order.side;
+        let fallback_price = order.price;
+        let order_qty = order.quantity;
+        let dep0 = order.deposited0;
+        let dep1 = order.deposited1;
+
+        let (a0, a1, f0, f1) = burn;
+        let (raw_filled_base, quote_delta) = match side {
+            Side::Buy => (
+                raw_to_human(a0, self.params.base_decimals),
+                raw_to_human(dep1.saturating_sub(a1), self.params.quote_decimals),
+            ),
+            Side::Sell => (
+                raw_to_human(dep0.saturating_sub(a0), self.params.base_decimals),
+                raw_to_human(a1, self.params.quote_decimals),
+            ),
+        };
+
+        // Clamp minor rounding overfill from f64 liquidity conversion / Uniswap
+        // mint ceil-rounding so OrderManager never rejects `filled > order_qty`.
+        let reported_qty = raw_filled_base.min(order_qty);
+        let fill_price = if reported_qty > QTY_EPSILON && quote_delta > QTY_EPSILON {
+            quote_delta / reported_qty
+        } else {
+            fallback_price
+        };
+        let rebate = raw_to_human(f1, self.params.quote_decimals)
+            + raw_to_human(f0, self.params.base_decimals) * fill_price;
+        let fee_quote = -rebate;
+
+        let fully_filled = reported_qty >= order_qty - QTY_EPSILON;
+        if reported_qty > QTY_EPSILON {
+            let fill_id = self.next_fill_id(tx_hash);
+            out.push(OrderEvent::Filled {
+                timestamp: ts,
+                internal_order_id: id.clone(),
+                fill_id,
+                liquidity: FillLiquidity::Passive,
+                side,
+                price: fill_price,
+                quantity: reported_qty,
+                fee_quote,
+                transaction_hash: Some(tx_hash.to_owned()),
+                left_book: auto_burn || fully_filled,
+            });
+            if auto_burn || fully_filled {
+                return;
+            }
+        }
+
+        if auto_burn {
+            out.push(OrderEvent::Expired {
+                timestamp: ts,
+                internal_order_id: id.clone(),
+                transaction_hash: Some(tx_hash.to_owned()),
+            });
+        } else {
+            out.push(OrderEvent::CancelAccepted {
+                timestamp: ts,
+                internal_order_id: id.clone(),
+                transaction_hash: Some(tx_hash.to_owned()),
+            });
+        }
+    }
+}
+
+fn find_limit_rejected(decoded: &[ExecutorEvent], cloid: u64) -> Option<u8> {
+    decoded.iter().find_map(|e| match e {
+        ExecutorEvent::LimitRejected { cloid: c, reason } if *c == cloid => Some(*reason),
+        _ => None,
+    })
+}
+
+fn reject_code_to_reason(code: u8) -> RejectReason {
+    match code {
+        REJECT_POST_ONLY_WOULD_CROSS => {
+            RejectReason::PostOnlyWouldCross("pool tick crossed post-only range".to_owned())
+        }
+        REJECT_ORDER_NOT_LIVE => RejectReason::OrderNotLive("order not live on-chain".to_owned()),
+        other => RejectReason::VenueError(format!("unknown executor reject code {other}")),
+    }
+}
