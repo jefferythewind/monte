@@ -699,7 +699,7 @@ function buildCardElement({
                           letterSpacing: "-0.01em",
                         },
                         children: isHome
-                          ? "github.com/monad-crypto/monte"
+                          ? "github.com/monad-xyz/monte"
                           : "Rust & Python Market-Making Framework",
                       },
                     },

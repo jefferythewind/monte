@@ -20,7 +20,7 @@ Do not run `vitepress dev` directly — `vitepress-plugin-mermaid`'s CommonJS `f
 
 ## Deploying on Vercel
 
-Create a Vercel project linked to `monad-crypto/monte` with:
+Create a Vercel project linked to `monad-xyz/monte` with:
 
 - **Root Directory:** `apps/docs`
 - **Build Command:** `npm run build`

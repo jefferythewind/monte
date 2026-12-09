@@ -65,7 +65,7 @@ other MON markets.
 ## 1. Check out the repo
 
 ```sh
-git clone https://github.com/monad-crypto/monte.git
+git clone https://github.com/monad-xyz/monte.git
 cd monte
 ```
 

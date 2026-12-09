@@ -19,7 +19,7 @@ Python packages required**.
 ## 1. Clone and run
 
 ```sh
-git clone https://github.com/monad-crypto/monte.git
+git clone https://github.com/monad-xyz/monte.git
 cd monte
 
 python3 examples/local_quickstart.py

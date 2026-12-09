@@ -23,7 +23,7 @@ By submitting a pull request, you agree that your contributions are licensed und
 ### Local Installation
 
 ```sh
-git clone https://github.com/monad-crypto/monte.git
+git clone https://github.com/monad-xyz/monte.git
 cd monte
 
 python3 -m venv .venv

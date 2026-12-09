@@ -95,7 +95,7 @@ See [System Overview](docs/architecture/overview.md) for the full packet lifecyc
 ### 1. Run the 5-Minute Local Quickstart (No Server, DB, or API Keys)
 
 ```sh
-git clone https://github.com/monad-crypto/monte.git
+git clone https://github.com/monad-xyz/monte.git
 cd monte
 
 python3 examples/local_quickstart.py

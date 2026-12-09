@@ -44,7 +44,7 @@ const config = withMermaid({
   markdown: {
     html: false,
     config(md) {
-      const repoGithubUrl = "https://github.com/monad-crypto/monte";
+      const repoGithubUrl = "https://github.com/monad-xyz/monte";
       const configDir = path.dirname(fileURLToPath(import.meta.url));
       const repoRoot = path.resolve(configDir, "../../..");
       const docsRoot = path.join(repoRoot, "docs");
@@ -399,7 +399,7 @@ const config = withMermaid({
       },
     ],
     socialLinks: [
-      { icon: "github", link: "https://github.com/monad-crypto/monte" },
+      { icon: "github", link: "https://github.com/monad-xyz/monte" },
     ],
   },
 });
