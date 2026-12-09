@@ -8,10 +8,10 @@ An open-source Rust and Python framework for recording market data, researching 
 
 **One code path from tick replay to live trading:** signal sampling, strategy simulation, shadow live, and live execution all run the same Rust packet loop, `MarketDataEngine`, `SignalGraph`, and `StrategyEngine`. Python builds deterministic JSON configurations, runs research and model fitting, and analyzes post-trade results.
 
-**[Documentation](https://monte-docs.vercel.app)** · **[Trading Primer (New to Quant?)](docs/trading-primer.md)** · **[Interactive Signal Viewer Demo](https://monte-docs.vercel.app/demo/signal-viewer/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
+**[Documentation](https://monte.trade)** · **[Trading Primer (New to Quant?)](docs/trading-primer.md)** · **[Interactive Signal Viewer Demo](https://monte.trade/demo/signal-viewer/)** · **[5-Minute Local Quickstart](#1-run-the-5-minute-local-quickstart-no-server-db-or-api-keys)**
 
 ![LiveViewer showing ladder-aligned live price charts, resting order lifetimes, fill arrows, and multi-venue order-book ladders across Hyperliquid, Lighter, KURU2, Binance, Bybit, Coinbase, and OKX](docs/assets/live-viewer.jpg)
-*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://monte-docs.vercel.app/demo/signal-viewer/)).*
+*LiveViewer monitoring a quoting strategy alongside real-time order-book ladders across on-chain and centralized venues (see also the [interactive Signal Viewer demo](https://monte.trade/demo/signal-viewer/)).*
 
 ---
 
@@ -161,7 +161,7 @@ Follow the [Production Setup Guide](docs/operations/production-setup.md) to depl
 | :--- | :--- |
 | `crates/` | Rust workspace: market data, feeds, signals, engine, actors, strategy, simulator, execution, venues, recorders, `signal_sampling`, `live_viewer`, and `runtime`. See [crates/README.md](crates/README.md). |
 | `src/monte/` | Python package for declarative signal/strategy configs, replay orchestration, model fitting, and deployment helpers. |
-| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([monte-docs.vercel.app](https://monte-docs.vercel.app)). |
+| `apps/docs/` | VitePress documentation and hosted Signal Viewer demo site ([monte.trade](https://monte.trade)). |
 | `apps/live-viewer/` | Real-time browser UI for order-book ladders, strategy status, and operator controls. |
 | `data-dashboard/` | Web dashboard for market-data segment coverage and hourly market statistics. |
 | `docs/` | Comprehensive documentation covering concepts, architecture, venues, workflows, and operations. Start at [docs/README.md](docs/README.md). |

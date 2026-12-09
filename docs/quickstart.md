@@ -236,7 +236,7 @@ fit together:
 
 - **Interactive Signal Viewer Demo (no build required):** step through a real
   `signal_sampling` + `strategy_simulation` trace in your browser at
-  [monte-docs.vercel.app/demo/signal-viewer/](https://monte-docs.vercel.app/demo/signal-viewer/),
+  [monte.trade/demo/signal-viewer/](https://monte.trade/demo/signal-viewer/),
   or locally with `python3 -m http.server 8000 --directory demo/signal-viewer`.
 - **Run the test suites:**
 

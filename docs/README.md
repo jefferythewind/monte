@@ -17,7 +17,7 @@ results.
 | Goal | Start Here |
 | --- | --- |
 | **New to quant trading?** | [Trading & Market-Making Primer](trading-primer.md) — 5-minute plain-English intro to order books, spreads, fair value, edge, skew, and jargon. |
-| **Try it locally in 5 minutes** (no server, DB, or API keys) | [Quickstart (Local)](quickstart.md) — runs signal sampling, linear regression fitting, and out-of-sample simulation on bundled Avro fixtures. Or browse the [Interactive Signal Viewer Demo](https://monte-docs.vercel.app/demo/signal-viewer/) and [Interactive LiveViewer Demo](https://monte-docs.vercel.app/demo/live-viewer/). |
+| **Try it locally in 5 minutes** (no server, DB, or API keys) | [Quickstart (Local)](quickstart.md) — runs signal sampling, linear regression fitting, and out-of-sample simulation on bundled Avro fixtures. Or browse the [Interactive Signal Viewer Demo](https://monte.trade/demo/signal-viewer/) and [Interactive LiveViewer Demo](https://monte.trade/demo/live-viewer/). |
 | **Research signals & build a strategy** | Read the 4 core concepts ([Market Data](concepts/market-data.md), [Signals](concepts/signals.md), [Actors](concepts/actors/README.md), [Strategies](concepts/strategies/README.md)), then follow [Quant Workflow](quant-workflow.md). |
 | **Deploy recorders & trade live** | [Production Setup](operations/production-setup.md) → [Running Live Strategies](operations/live-strategies.md) → [LiveViewer](core-workflow/live-viewer/README.md). |
 | **Add a venue or hack on Rust** | [System Overview](architecture/overview.md) → [Market Data Internals](#market-data-internals) → [AGENTS.md](../AGENTS.md) and [Testing](core-workflow/testing.md). |
