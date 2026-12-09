@@ -460,7 +460,7 @@ pub fn build_strategy_engine_starting_at(
     starting_positions: BTreeMap<InstrumentId, f64>,
     order_rules: BTreeMap<InstrumentId, OrderSizeRules>,
 ) -> Result<StrategyEngine, RuntimeBuildError> {
-    config.validate()?;
+    config.validate_with_registry(&signal_registry.validation_registry())?;
     let mut options = build_runtime_options_with_prod_strategy_id(config, prod_strategy_id)?;
     options.starting_positions = starting_positions;
     for (instrument, rules) in order_rules {
@@ -1184,6 +1184,123 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn build_strategy_engine_validates_with_provided_signal_registry() {
+        use monte_config::SignalConfig;
+        use monte_core::SignalId;
+        use monte_signals::{BuildError, Signal, SignalValue, required_id};
+
+        struct CustomFixedSignal {
+            id: SignalId,
+        }
+
+        impl Signal for CustomFixedSignal {
+            fn id(&self) -> &SignalId {
+                &self.id
+            }
+
+            fn dependencies(&self) -> &[SignalId] {
+                &[]
+            }
+
+            fn value(&self) -> SignalValue {
+                SignalValue::Number(100.0)
+            }
+
+            fn is_valid(&self) -> bool {
+                true
+            }
+        }
+
+        fn build_custom_fixed(config: &SignalConfig) -> Result<Box<dyn Signal>, BuildError> {
+            Ok(Box::new(CustomFixedSignal {
+                id: required_id(config)?,
+            }))
+        }
+
+        let mut custom_registry = SignalRegistry::with_builtins();
+        custom_registry.register("CustomFixed", build_custom_fixed);
+
+        let config = RuntimeConfig::from_json_with_registry(
+            r#"
+            {
+              "strategy_id": "Strategy:custom_signal_test",
+              "venue": {
+                "type": "Kuru2",
+                "instrument": "KURU2.MONUSDC",
+                "tick_size": 0.01,
+                "market_address": "0xmarket",
+                "order_entry": "direct"
+              },
+              "strategy": {
+                "actors": [
+                  {
+                    "id": "Quoter:q1",
+                    "type": "Quoter",
+                    "valuation": "CustomFixed:fair",
+                    "instrument": "KURU2.MONUSDC",
+                    "quantity": 1000,
+                    "iterations_widen": 50,
+                    "iterations_max": 100,
+                    "baseline_edge_bps": 2,
+                    "prop_skew_entry": 0.5,
+                    "prop_skew_exit": 0.25,
+                    "prop_maintain": 0.3
+                  }
+                ],
+                "signals": [
+                  {
+                    "id": "CustomFixed:fair",
+                    "type": "CustomFixed"
+                  }
+                ],
+                "feeds": [
+                  {
+                    "instrument": "KURU2.MONUSDC"
+                  }
+                ],
+                "pnl_mark_signal": "CustomFixed:fair",
+                "pnl_monitor_params": {
+                  "drawdown_reduce": 500,
+                  "drawdown_shutdown": 1500
+                },
+                "max_short_position": 500000
+              }
+            }
+            "#,
+            &custom_registry.validation_registry(),
+        )
+        .unwrap();
+
+        let err = match build_strategy_engine_starting_at(
+            &config,
+            &SignalRegistry::with_builtins(),
+            0,
+            BTreeMap::new(),
+            BTreeMap::new(),
+        ) {
+            Ok(_) => panic!("expected config validation error for unregistered custom signal"),
+            Err(err) => err,
+        };
+        assert!(
+            matches!(err, RuntimeBuildError::Config(_)),
+            "expected config validation error for unregistered custom signal, got {err:?}"
+        );
+        assert!(
+            err.to_string().contains("CustomFixed"),
+            "expected error message to mention CustomFixed, got: {err}"
+        );
+
+        let _engine = build_strategy_engine_starting_at(
+            &config,
+            &custom_registry,
+            0,
+            BTreeMap::new(),
+            BTreeMap::new(),
+        )
+        .unwrap();
     }
 
     fn valid_config() -> RuntimeConfig {
