@@ -1430,6 +1430,7 @@ dependencies = [
 name = "monte-signals"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "monte-config",
  "monte-core",
  "monte-feed",
@@ -1442,6 +1443,7 @@ dependencies = [
 name = "monte-simulator"
 version = "0.1.0"
 dependencies = [
+ "libm",
  "monte-core",
  "monte-engine",
  "monte-execution",

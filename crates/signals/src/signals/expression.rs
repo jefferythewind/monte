@@ -219,20 +219,19 @@ impl Expr {
                     .iter()
                     .map(|arg| arg.eval(ctx, dependencies))
                     .try_fold(f64::NEG_INFINITY, |best, value| Some(best.max(value?))),
-                Function::Exp => Some(args.first()?.eval(ctx, dependencies)?.exp()),
+                Function::Exp => Some(libm::exp(args.first()?.eval(ctx, dependencies)?)),
                 Function::Abs => Some(args.first()?.eval(ctx, dependencies)?.abs()),
                 Function::Clamp => Some(clamp_value(
                     args.first()?.eval(ctx, dependencies)?,
                     args.get(1)?.eval(ctx, dependencies)?,
                     args.get(2)?.eval(ctx, dependencies)?,
                 )),
-                Function::Ln => Some(args.first()?.eval(ctx, dependencies)?.ln()),
+                Function::Ln => Some(libm::log(args.first()?.eval(ctx, dependencies)?)),
                 Function::Sqrt => Some(args.first()?.eval(ctx, dependencies)?.sqrt()),
-                Function::Pow => Some(
-                    args.first()?
-                        .eval(ctx, dependencies)?
-                        .powf(args.get(1)?.eval(ctx, dependencies)?),
-                ),
+                Function::Pow => Some(libm::pow(
+                    args.first()?.eval(ctx, dependencies)?,
+                    args.get(1)?.eval(ctx, dependencies)?,
+                )),
                 Function::Sign => Some(sign_value(args.first()?.eval(ctx, dependencies)?)),
                 Function::If => {
                     let condition = args.first()?.eval(ctx, dependencies)?;

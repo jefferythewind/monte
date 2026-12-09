@@ -177,7 +177,7 @@ pub(crate) fn build_volume_clocked_ema_signal(
 }
 
 fn volume_alpha(weight: f64, half_life: f64) -> f64 {
-    -(-std::f64::consts::LN_2 * weight / half_life).exp_m1()
+    -libm::expm1(-std::f64::consts::LN_2 * weight / half_life)
 }
 
 #[cfg(test)]
@@ -206,7 +206,7 @@ mod tests {
             split.on_after_packet();
         }
 
-        let expected = 20.0 - 10.0 * 2.0_f64.powf(-10.0);
+        let expected = 20.0 - 10.0 * libm::pow(2.0, -10.0);
         assert_signal_number_close(&single, "VolumeClockedEMA:trade_price", expected);
         assert_signal_number_close(&split, "VolumeClockedEMA:trade_price", expected);
     }
@@ -219,7 +219,7 @@ mod tests {
         runtime.on_after_packet();
         apply_trade(&mut runtime, 2, 20.0, 0.5);
 
-        let alpha = 1.0 - 2.0_f64.powf(-0.25);
+        let alpha = 1.0 - libm::pow(2.0, -0.25);
         assert_signal_number_close(
             &runtime,
             "VolumeClockedEMA:trade_price",
@@ -244,8 +244,8 @@ mod tests {
             apply_trade(runtime, 2, -1.0, 10.0);
             runtime.on_after_packet();
         }
-        let first = 1.0 - 2.0_f64.powf(-0.1);
-        let second = 1.0 - 2.0_f64.powf(-1.0);
+        let first = 1.0 - libm::pow(2.0, -0.1);
+        let second = 1.0 - libm::pow(2.0, -1.0);
         // The seeded form gives the first input all the weight the second did
         // not take; the corrected form gives it only its own alpha.
         assert_signal_number_close(
@@ -276,8 +276,8 @@ mod tests {
             split.on_after_packet();
         }
 
-        let first = 1.0 - 2.0_f64.powf(-0.1);
-        let decay = 2.0_f64.powf(-3.0);
+        let first = 1.0 - libm::pow(2.0, -0.1);
+        let decay = libm::pow(2.0, -3.0);
         let expected =
             (20.0 * (1.0 - decay) + 10.0 * first * decay) / ((1.0 - decay) + first * decay);
         assert_signal_number_close(&single, "VolumeClockedEMA:trade_price", expected);

@@ -139,7 +139,7 @@ fn apply_power(x: f64, power: f64) -> f64 {
     } else if (power - 0.5).abs() < 1e-12 {
         x.signum() * x.abs().sqrt()
     } else {
-        x.signum() * x.abs().powf(power)
+        x.signum() * libm::pow(x.abs(), power)
     }
 }
 
@@ -400,7 +400,7 @@ impl PassiveOfiImpulseSignal {
             return 1.0;
         }
         let dist_bps = ((price - self.prev_mid).abs() / self.prev_mid) * 10_000.0;
-        (-dist_bps / decay_bps).exp()
+        libm::exp(-dist_bps / decay_bps)
     }
 
     fn trade_in_scope(&self, side: Side, price: f64) -> bool {
@@ -1241,7 +1241,7 @@ mod tests {
 
         feed.apply_book_update(&book_upd(Side::Buy, 99.9, 20.0, 2));
         send_book_delta(&mut graph, &feed, Side::Buy, 99.9, 20.0, 2);
-        assert_signal_number_close(&graph, "PassiveOFIImpulse:decayed", 10.0 * (-1.0_f64).exp());
+        assert_signal_number_close(&graph, "PassiveOFIImpulse:decayed", 10.0 * libm::exp(-1.0));
     }
 
     #[test]

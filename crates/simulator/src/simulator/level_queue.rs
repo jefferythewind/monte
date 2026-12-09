@@ -118,7 +118,7 @@ pub(super) struct LevelFeed {
 /// exponent`. Above 1 this is below `ahead_share` everywhere, so cancels
 /// come more from the back of the queue, where the newest orders are.
 pub(super) fn cancel_share_ahead(ahead_share: f64, exponent: f64) -> f64 {
-    ahead_share.clamp(0.0, 1.0).powf(exponent)
+    libm::pow(ahead_share.clamp(0.0, 1.0), exponent)
 }
 
 /// Where an order of ours stands in its level's queue.
