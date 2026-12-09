@@ -411,6 +411,11 @@ const config = withMermaid({
     ],
     socialLinks: [
       { icon: "github", link: "https://github.com/monad-xyz/monte" },
+      {
+        icon: "telegram",
+        link: "https://t.me/monte_users",
+        ariaLabel: "Telegram user discussion",
+      },
     ],
   },
 });

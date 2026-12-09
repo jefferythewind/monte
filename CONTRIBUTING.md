@@ -96,4 +96,5 @@ We maintain detailed checklists in [AGENTS.md](AGENTS.md) for the most common ex
 ## Getting Help
 
 - Start with [docs/README.md](docs/README.md) and [docs/glossary.md](docs/glossary.md).
+- Join the [Telegram group](https://t.me/monte_users) for questions and user discussion.
 - Open a GitHub Issue for bugs or feature proposals, and include reproduction steps or a minimal config/fixture when possible.
