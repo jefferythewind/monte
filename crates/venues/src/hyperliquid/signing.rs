@@ -470,6 +470,22 @@ mod tests {
             "0x252dab3049609cb27eb3b1606a0740841adbc189027cc295e1281d05b0f8b42a",
             27,
         );
+        let fast_by_cloid = Wire::Map(vec![
+            ("type", Wire::str("cancelByCloid")),
+            (
+                "cancels",
+                Wire::Array(vec![Wire::Map(vec![
+                    ("asset", Wire::UInt(0)),
+                    ("cloid", cloid("0x00000000000000010000000000000002")),
+                ])]),
+            ),
+            ("f", Wire::Bool(true)),
+        ]);
+        assert_eq!(
+            hex::encode(fast_by_cloid.msgpack()),
+            "83a474797065ad63616e63656c4279436c6f6964a763616e63656c739182a5617373657400a5636c6f6964d92230783030303030303030303030303030303130303030303030303030303030303032a166c3"
+        );
+        assert!(fast_by_cloid.to_json().ends_with(r#","f":true}"#));
     }
 
     #[test]

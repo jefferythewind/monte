@@ -48,7 +48,9 @@ Market data: [Hyperliquid Market Data](../market-data/hyperliquid.md).
 
 - **Cloids**: each order carries a 128-bit client order ID the venue picks
   before sending it (the run's start time, then a counter), and cancels name
-  it (`cancelByCloid`). So a cancel goes out at once, without waiting for
+  it (`cancelByCloid`, with `"f": true` for fast-cancel mempool priority,
+  which is safe because this adapter never places trigger orders). So a cancel
+  goes out at once, without waiting for
   Hyperliquid to acknowledge the order: one round trip instead of two. It
   never goes out before its order's placement: a cancel requested before the
   placement is sent removes the order locally and is accepted at once, with

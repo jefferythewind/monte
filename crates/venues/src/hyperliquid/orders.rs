@@ -544,6 +544,9 @@ impl HyperliquidOrders {
         Wire::Map(vec![
             ("type", Wire::StaticStr("cancelByCloid")),
             ("cancels", Wire::Array(cancels)),
+            // Fast cancels are prioritized in the mempool and only reject
+            // trigger orders, which this adapter never places.
+            ("f", Wire::Bool(true)),
         ])
     }
 

@@ -645,7 +645,7 @@ fn a_cancel_goes_out_by_cloid_before_the_placement_is_acknowledged() {
     let cancels = posts(&mut orders);
     assert_eq!(
         action(&cancels[0]),
-        &json!({"type": "cancelByCloid", "cancels": [{"asset": 0, "cloid": cloid_text(cloid(1))}]})
+        &json!({"type": "cancelByCloid", "cancels": [{"asset": 0, "cloid": cloid_text(cloid(1))}], "f": true})
     );
     // One cancel at a time.
     assert_eq!(
@@ -764,7 +764,7 @@ fn an_early_cancel_refused_as_never_placed_is_sent_again_at_the_acknowledgment()
     let again = posts(&mut orders);
     assert_eq!(
         action(&again[0]),
-        &json!({"type": "cancelByCloid", "cancels": [{"asset": 0, "cloid": cloid_text(cloid(1))}]})
+        &json!({"type": "cancelByCloid", "cancels": [{"asset": 0, "cloid": cloid_text(cloid(1))}], "f": true})
     );
     events(&mut orders, reply(&again[0], json!(["success"])));
     let ended = events(
@@ -2443,20 +2443,34 @@ fn hyperliquid_testnet_recovers_our_signer_from_our_signature() {
         ),
         ("grouping", super::wire::Wire::str("na")),
     ]);
-    let body = orders.exchange_body(order, now).unwrap();
-    let reply: Value = reqwest::blocking::Client::new()
-        .post("https://api.hyperliquid-testnet.xyz/exchange")
-        .header("content-type", "application/json")
-        .body(body)
-        .send()
-        .unwrap()
-        .json()
-        .unwrap();
-    println!("{reply}");
-    assert_eq!(reply["status"], "err", "{reply}");
-    let message = reply["response"].as_str().unwrap().to_ascii_lowercase();
-    assert!(
-        message.contains(&address),
-        "expected {address} in {message}"
-    );
+    let fast_cancel = super::wire::Wire::Map(vec![
+        ("type", super::wire::Wire::str("cancelByCloid")),
+        (
+            "cancels",
+            super::wire::Wire::Array(vec![super::wire::Wire::Map(vec![
+                ("asset", super::wire::Wire::UInt(0)),
+                ("cloid", super::wire::Wire::Str(cloid_text(cloid(1)))),
+            ])]),
+        ),
+        ("f", super::wire::Wire::Bool(true)),
+    ]);
+    let client = reqwest::blocking::Client::new();
+    for action in [order, fast_cancel] {
+        let body = orders.exchange_body(action, now).unwrap();
+        let reply: Value = client
+            .post("https://api.hyperliquid-testnet.xyz/exchange")
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+            .unwrap()
+            .json()
+            .unwrap();
+        println!("{reply}");
+        assert_eq!(reply["status"], "err", "{reply}");
+        let message = reply["response"].as_str().unwrap().to_ascii_lowercase();
+        assert!(
+            message.contains(&address),
+            "expected {address} in {message}"
+        );
+    }
 }
