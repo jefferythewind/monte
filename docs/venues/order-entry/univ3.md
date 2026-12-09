@@ -36,15 +36,24 @@ Market data: [Uniswap v3 Market Data](../market-data/univ3.md).
   `Side::Sell` runs `exactInput` for `quantity` of `token0`. Both cap execution
   at `sqrtPriceLimitX96` converted from `limit_price` net of the pool's fee.
   Zero-output swaps report `Expired`.
-- **Limit orders (add-liquidity)**: every `Quoter` must set `post_only: true`.
+- **Limit orders (add-liquidity)**: native Uniswap v3 `mint` has no `postOnly`
+  flag, so `MonteClmmExecutor` enforces atomic on-chain post-only by reading
+  `slot0().tick` immediately before minting. Every `Quoter` must set
+  `post_only: true`, and quotes are priced on the **pre-fee** pool price grid:
   - `Side::Buy` snaps `tickUpper <= price_tick` on the pool's `tick_spacing`
-    grid (`tickLower = tickUpper - range_tick_spacings * tick_spacing`) and
-    deposits 100% `token1`.
+    grid (`tickLower = tickUpper - range_tick_spacings * tick_spacing`),
+    requires `tickUpper <= currentTick`, and deposits 100% `token1`.
   - `Side::Sell` snaps `tickLower >= price_tick` (`tickUpper = tickLower +
-    range_tick_spacings * tick_spacing`) and deposits 100% `token0`.
-  - If the pool's `currentTick` is inside or on the wrong side of the range
-    when the transaction lands, `MonteClmmExecutor` reverts with
-    `PostOnlyWouldCross()`.
+    range_tick_spacings * tick_spacing`), requires `tickLower > currentTick`,
+    and deposits 100% `token0`.
+  - If `currentTick` has already moved inside or across the range when the
+    transaction executes, `MonteClmmExecutor` skips the mint and emits
+    `LimitRejected(..., REJECT_POST_ONLY_WOULD_CROSS)` on a confirmed receipt
+    (rather than reverting, since EVM receipts omit revert reasons), which the
+    adapter maps to `RejectReason::PostOnlyWouldCross`.
+  - Once resting, if price crosses into and reverses back out of the range
+    before the auto-burn transaction lands, the position's fill partially or
+    fully unwinds (accrued swap fees are still kept).
 - **Client order IDs (`cloid`)**: each order gets a `u64` cloid assigned before
   sending, enabling pre-ack cancels and atomic `v3ReplaceLimit`.
 
@@ -58,6 +67,9 @@ Market data: [Uniswap v3 Market Data](../market-data/univ3.md).
 - **Default simulation fees** (`default_fee_bps` in `crates/venues/src/fees.rs`):
   parsed from the instrument's `_<pips>` suffix (`maker = -pips / 100`,
   `taker = +pips / 100`, e.g. `-30 / +30` bps for `UNIV3.143.MONUSDC_3000`).
+  In simulation (`QueueModel::Clmm`), recorded fee-inclusive book levels and
+  swaps are de-grossed to pre-fee pool prices so resting limit orders match
+  live's pre-fee convention and earn the rebate once.
 
 ## Position and Margin
 
@@ -80,9 +92,9 @@ Market data: [Uniswap v3 Market Data](../market-data/univ3.md).
 - Uses the shared [`evm::transport`](../../../crates/venues/src/evm/transport.rs)
   and [`evm::live`](../../../crates/venues/src/evm/live.rs) worker: off-thread
   RPC reads, retryable block-cursor polling, and outside-sender nonce detection.
-- Custom errors from `MonteClmmExecutor` map to specific `RejectReason`s
-  (`PostOnlyWouldCross`, `OrderNotLive`, `InvalidPrice`, `InvalidSize`,
-  `InvalidOrder`).
+- Expected market-move refusals (`PostOnlyWouldCross`, `OrderNotLive`) are
+  emitted as `LimitRejected` events on confirmed receipts so they never trigger
+  revert escalation; unexpected on-chain reverts map to `RejectReason::Reverted`.
 
 ## Configuration
 
