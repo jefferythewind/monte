@@ -3,7 +3,7 @@
 An open-source Rust and Python framework for recording market data, researching
 microstructure signals, running queue-accurate simulations, and operating live
 algorithmic trading strategies across centralized exchanges and on-chain order
-books.
+books. The source code is available on [GitHub](https://github.com/monad-xyz/monte).
 
 **One code path from tick replay to live trading:** Rust runs market data,
 Signals, simulation, and live execution. Python builds deterministic JSON
