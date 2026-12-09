@@ -80,15 +80,20 @@ pub fn signal_registry() -> SignalRegistry {
 }
 ```
 
-Then wrap the three binaries in `src/bin/`:
+Then wrap the three binaries in `src/bin/`, passing `ExtensionBuildInfo` so
+each binary's startup line records both Monte's commit and your extension
+repo's commit (`<binary> git_commit=<monte> ext=<crate>@<ext> exe=<path>`):
 
 - `src/bin/signal_sampling.rs`: calls
-  `monte_signal_sampling::run_cli(env::args().skip(1), &my_signals::signal_registry())`
+  `monte_signal_sampling::run_cli_with_extension(env::args().skip(1), &my_signals::signal_registry(), my_signals::EXTENSION_BUILD_INFO)`
 - `src/bin/strategy_simulation.rs`: calls
-  `monte_runtime::strategy_simulation::run_cli(env::args().skip(1), &my_signals::signal_registry())`
+  `monte_runtime::strategy_simulation::run_cli_with_extension(env::args().skip(1), &my_signals::signal_registry(), my_signals::EXTENSION_BUILD_INFO)`
 - `src/bin/monte_bot.rs`: calls
-  `monte_runtime::bot::run_cli(env::args().skip(1), &my_signals::signal_registry())`
+  `monte_runtime::bot::run_cli_with_extension(env::args().skip(1), &my_signals::signal_registry(), my_signals::EXTENSION_BUILD_INFO)`
 
+`monte_runtime::MONTE_GIT_COMMIT` and `monte_signal_sampling::MONTE_GIT_COMMIT`
+also expose Monte's stamped commit directly, so your `build.rs` only needs to
+stamp your extension repo's own commit (see `examples/extension-repo/build.rs`).
 `live_viewer` and the market-data recorders do not evaluate configured Signals,
 so they do not need wrappers.
 

@@ -48,6 +48,11 @@ pub type RuntimeFilePostTradeSink =
 pub type RuntimePostTradeSink = AsyncPostTradeSink<RuntimeFilePostTradeSink>;
 pub const DEFAULT_POST_TRADE_QUEUE_CAPACITY: usize = 65_536;
 
+/// Short git commit hash (with `-dirty` suffix if workspace sources differ
+/// from `HEAD`, or `unknown` outside a git checkout) of the `monte` repository
+/// that `monte-runtime` was built from.
+pub const MONTE_GIT_COMMIT: &str = env!("MONTE_GIT_COMMIT");
+
 #[derive(Debug)]
 pub enum RuntimeBuildError {
     Config(ConfigError),

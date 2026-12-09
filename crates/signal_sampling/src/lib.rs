@@ -16,6 +16,7 @@ mod util;
 use anyhow::{Context, Result};
 use cli::{Args, create_output_parent, resolve_output_path};
 use monte_config::SignalSamplingConfig;
+use monte_core::build_info::{ExtensionBuildInfo, startup_line_with_extension};
 use monte_signals::SignalRegistry;
 use run::HistoricalSignalSamplingRun;
 use std::{
@@ -27,15 +28,42 @@ use trace::HistoricalSignalTraceRun;
 
 const CSV_WRITE_BUFFER_BYTES: usize = 1024 * 1024;
 
+/// Short git commit hash (with `-dirty` suffix if workspace sources differ
+/// from `HEAD`, or `unknown` outside a git checkout) of the `monte` repository
+/// that `monte-signal-sampling` was built from.
+pub const MONTE_GIT_COMMIT: &str = env!("MONTE_GIT_COMMIT");
+
 /// Run the `signal_sampling` CLI using the provided [`SignalRegistry`].
 ///
 /// The spec is validated against `registry.validation_registry()`, so any
 /// custom signal types registered on `registry` are accepted alongside the
 /// built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> Result<()> {
+    run_cli_inner(args, registry, None)
+}
+
+/// Run the `signal_sampling` CLI with downstream extension build metadata,
+/// included in the startup version line logged to stderr.
+pub fn run_cli_with_extension(
+    args: impl IntoIterator<Item = String>,
+    registry: &SignalRegistry,
+    extension: ExtensionBuildInfo<'_>,
+) -> Result<()> {
+    run_cli_inner(args, registry, Some(extension))
+}
+
+fn run_cli_inner(
+    args: impl IntoIterator<Item = String>,
+    registry: &SignalRegistry,
+    extension: Option<ExtensionBuildInfo<'_>>,
+) -> Result<()> {
     dotenvy::dotenv().ok();
 
     let args = Args::parse(args.into_iter())?;
+    eprintln!(
+        "{}",
+        startup_line_with_extension("signal_sampling", env!("MONTE_GIT_COMMIT"), extension)
+    );
     let spec_json = args.read_spec()?;
     let validation = registry.validation_registry();
     let config = SignalSamplingConfig::from_json_with_registry(&spec_json, &validation)?;

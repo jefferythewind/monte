@@ -352,11 +352,13 @@ and repo path.
 
 *Run on the **target host** over SSH.*
 
-Recorders, `monte_bot`, and LiveViewer stamp their git commit at build time
-and log `<binary> git_commit=<12-char hash> exe=<path>` at startup (`-dirty` if
+Recorders, `monte_bot`, `signal_sampling`, `strategy_simulation`, and
+LiveViewer stamp their git commit at build time and log
+`<binary> git_commit=<12-char hash> exe=<path>` at startup (`-dirty` if
 `crates/` or workspace manifests had uncommitted changes; `unknown` outside a
-git checkout). `monte_bot` also posts this line to the strategy log shown in
-LiveViewer.
+git checkout). Binaries built from an [extension repo](../core-workflow/extension-repo.md)
+using `run_cli_with_extension` also include `ext=<crate>@<12-char hash>` on the
+same line. `monte_bot` posts this line to the strategy log shown in LiveViewer.
 
 ```sh
 journalctl -u monte-recorder-kuru2 -o cat --no-pager | grep git_commit= | tail -1

@@ -1,4 +1,5 @@
 use monte_config::{RuntimeConfig, VenueConfig};
+use monte_core::build_info::{ExtensionBuildInfo, startup_line_with_extension};
 use monte_core::clock::instant_now;
 use monte_core::{ActionLifecycleTimestamps, InstrumentId, InternalOrderId, VenueOrderId};
 use monte_engine::{
@@ -104,7 +105,21 @@ fn shutdown_requested() -> bool {
 /// `registry.validation_registry()`, so any custom signal types registered on
 /// `registry` are accepted alongside the built-in signals.
 pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry) -> ExitCode {
-    match run_with_registry(args, registry) {
+    print_cli_result(run_with_registry(args, registry, None))
+}
+
+/// Run the `monte_bot` CLI with downstream extension build metadata, included
+/// in the startup line printed to stdout and posted to the strategy log.
+pub fn run_cli_with_extension(
+    args: impl IntoIterator<Item = String>,
+    registry: &SignalRegistry,
+    extension: ExtensionBuildInfo<'_>,
+) -> ExitCode {
+    print_cli_result(run_with_registry(args, registry, Some(extension)))
+}
+
+fn print_cli_result(result: Result<String, CliError>) -> ExitCode {
+    match result {
         Ok(message) => {
             println!("{message}");
             ExitCode::SUCCESS
@@ -118,12 +133,13 @@ pub fn run_cli(args: impl IntoIterator<Item = String>, registry: &SignalRegistry
 
 #[cfg(test)]
 fn run(args: impl IntoIterator<Item = String>) -> Result<String, CliError> {
-    run_with_registry(args, &SignalRegistry::with_builtins())
+    run_with_registry(args, &SignalRegistry::with_builtins(), None)
 }
 
 fn run_with_registry(
     args: impl IntoIterator<Item = String>,
     registry: &SignalRegistry,
+    extension: Option<ExtensionBuildInfo<'_>>,
 ) -> Result<String, CliError> {
     let args = CliArgs::parse(args)?;
     if let Some(path) = &args.secrets_env_path {
@@ -172,6 +188,7 @@ fn run_with_registry(
             settings,
             run_output(&config, args.output_dir.as_deref())?,
             registry,
+            extension,
         ),
         // The config names the venues, so it alone picks order entry and fill
         // handling; the command line only says "trade".
@@ -181,6 +198,7 @@ fn run_with_registry(
             args.prod_strategy_id,
             settings,
             run_output(&config, args.output_dir.as_deref())?,
+            extension,
             |sink| multi_venue::live_runtime(&config, sink, args.prod_strategy_id, registry),
         ),
     }
@@ -544,6 +562,7 @@ fn run_shadow_live(
     settings: ShadowLiveSettings,
     output: RunOutput,
     registry: &SignalRegistry,
+    extension: Option<ExtensionBuildInfo<'_>>,
 ) -> Result<String, CliError> {
     let sink = open_post_trade_sink(config, &output)?;
     let subjects = shadow_subjects(config, &settings.subjects)?;
@@ -560,7 +579,7 @@ fn run_shadow_live(
     }
 
     let startup_line =
-        monte_core::build_info::startup_line("monte_bot", env!("MONTE_GIT_COMMIT"));
+        startup_line_with_extension("monte_bot", env!("MONTE_GIT_COMMIT"), extension);
     println!("{startup_line}");
     println!(
         "shadow-live connecting to {} subscribed to {}",

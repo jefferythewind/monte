@@ -364,13 +364,24 @@ class BuildReleaseStageTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _stage(self) -> subprocess.CompletedProcess[str]:
+    def _stage(self, *extra_args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [str(self.script), "--stage", str(Path(self._tmp.name) / "stage")],
+            [str(self.script), *extra_args, "--stage", str(Path(self._tmp.name) / "stage")],
             capture_output=True,
             text=True,
             env={**os.environ, "HOME": str(self.home)},
         )
+
+    def _init_extension_repo(self) -> Path:
+        ext = Path(self._tmp.name) / "ext"
+        (ext / "src").mkdir(parents=True)
+        (ext / "src" / "lib.rs").write_text("")
+        (ext / "Cargo.toml").write_text("")
+        (ext / "README.md").write_text("")
+        _git(ext, "init", "-q", "-b", "main")
+        _git(ext, "add", ".")
+        _git(ext, "commit", "-qm", "init ext")
+        return ext
 
     def test_refuses_an_untracked_file_binaries_are_built_from(self) -> None:
         (self.repo / "crates" / "scratch.rs").write_text("fn main() {}")
@@ -395,6 +406,33 @@ class BuildReleaseStageTests(unittest.TestCase):
 
         self.assertNotIn("uncommitted changes", result.stderr)
         self.assertIn("cargo reported no binaries to stage", result.stderr)
+
+    def test_refuses_dirty_extension_repo_when_staging(self) -> None:
+        ext = self._init_extension_repo()
+        (ext / "Cargo.toml").write_text("# dirty\n")
+
+        result = self._stage("--extension-manifest", str(ext / "Cargo.toml"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("extension repo with uncommitted changes", result.stderr)
+
+    def test_refuses_untracked_source_file_in_extension_repo_when_staging(self) -> None:
+        ext = self._init_extension_repo()
+        (ext / "src" / "extra.rs").write_text("pub fn f() {}\n")
+
+        result = self._stage("--extension-manifest", str(ext / "Cargo.toml"))
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("extension repo with uncommitted changes", result.stderr)
+
+    def test_allows_untracked_non_source_file_in_extension_repo_when_staging(self) -> None:
+        ext = self._init_extension_repo()
+        (ext / "notes.txt").write_text("research\n")
+
+        result = self._stage("--extension-manifest", str(ext / "Cargo.toml"))
+
+        self.assertNotIn("uncommitted changes", result.stderr)
+        self.assertIn("produced no binaries", result.stderr)
 
 
 if __name__ == "__main__":
