@@ -35,7 +35,6 @@ from monte.deployment.nats_auth import (
     render_unit_dropin,
     render_unit_env_file,
     unit_dropin_path,
-    unit_env_path,
     user_env_path,
     users_for_deployment,
     validate_nats_conf,
