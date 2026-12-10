@@ -51,6 +51,8 @@ pub fn lighter_venue_config(venue: &VenueConfig) -> Result<&LighterVenueConfig, 
     }
 }
 
+/// Cancels execute within the account tier's speed bump: none on Premium,
+/// 300 ms on Standard.
 pub fn lighter_shutdown_grace(venue: &LighterVenueConfig) -> Duration {
     crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }

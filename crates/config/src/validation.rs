@@ -995,15 +995,10 @@ pub(crate) fn validate_venues(
 
 /// `private_key_env` names an environment variable.
 fn validate_private_key_env(venue: &VenueConfig, errors: &mut Vec<ValidationError>) {
-    let Some(name) = venue.configured_private_key_env() else {
-        return;
-    };
-    if !is_env_name(name) {
-        errors.push(ValidationError::new(
-            "venue.private_key_env",
-            "must name an environment variable: letters, digits, and underscores",
-        ));
-    }
+    validate_env_names(
+        &[(venue.configured_private_key_env(), "venue.private_key_env")],
+        errors,
+    );
 }
 
 /// Venues signing with one key must not collide on its nonces (see

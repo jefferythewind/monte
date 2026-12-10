@@ -583,6 +583,14 @@ mod tests {
     use monte_signals::SignalValue;
 
     #[test]
+    fn action_type_submit_and_cancel_counts() {
+        assert_eq!(ActionType::Submit.submit_and_cancel_counts(), (1, 0));
+        assert_eq!(ActionType::IocSubmit.submit_and_cancel_counts(), (1, 0));
+        assert_eq!(ActionType::Cancel.submit_and_cancel_counts(), (0, 1));
+        assert_eq!(ActionType::Modify.submit_and_cancel_counts(), (1, 1));
+    }
+
+    #[test]
     fn action_record_captures_submit_request_context() {
         let request = OrderRequest::Submit(monte_execution::SubmitOrderRequest {
             timestamp: 100,

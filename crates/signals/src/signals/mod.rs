@@ -59,14 +59,14 @@ pub(crate) use weighted_ema::build_weighted_ema_signal;
 /// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
 /// single dependency propagation pass.
 #[derive(Clone, Copy, Debug, Default)]
-pub(super) struct PropagationGate {
+struct PropagationGate {
     last_propagation_id: Option<u64>,
 }
 
 impl PropagationGate {
     /// Returns `true` on the first call for a propagation pass and `false` on
     /// subsequent calls within the same pass.
-    pub(super) fn enter(&mut self, ctx: &crate::SignalContext) -> bool {
+    fn enter(&mut self, ctx: &crate::SignalContext) -> bool {
         let propagation_id = ctx.propagation_id();
         if self.last_propagation_id == Some(propagation_id) {
             return false;
@@ -77,12 +77,31 @@ impl PropagationGate {
 }
 
 /// Returns `true` when `clock` is valid, finite, and nonzero.
-pub(super) fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
+fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
     ctx.valid_finite_number(clock)
         .is_some_and(|value| value != 0.0)
 }
 
 /// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.
-pub(super) fn ema_alpha(length: f64) -> f64 {
+///
+/// Callers must pass a finite `length` (e.g. from `SignalContext::valid_finite_number`).
+fn ema_alpha(length: f64) -> f64 {
+    debug_assert!(length.is_finite());
     2.0 / (length.max(2.0) + 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ema_alpha;
+
+    #[test]
+    fn ema_alpha_clamps_lengths_below_two_and_scales_above() {
+        let clamped = 2.0 / 3.0;
+        assert_eq!(ema_alpha(-5.0), clamped);
+        assert_eq!(ema_alpha(0.0), clamped);
+        assert_eq!(ema_alpha(1.5), clamped);
+        assert_eq!(ema_alpha(2.0), clamped);
+        assert_eq!(ema_alpha(3.0), 0.5);
+        assert_eq!(ema_alpha(9.0), 0.2);
+    }
 }

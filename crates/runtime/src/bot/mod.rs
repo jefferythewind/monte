@@ -18,7 +18,9 @@ use monte_market_data::live_consume::{
 };
 #[cfg(test)]
 use monte_market_data::nats_auth::{parse_nats_url, redact_nats_url};
-use monte_post_trade::{ActionRecord, ActionTriggerType, ActionType};
+use monte_post_trade::{ActionRecord, ActionTriggerType};
+#[cfg(test)]
+use monte_post_trade::ActionType;
 use crate::{
     DEFAULT_OUTPUT_ROOT, RunOutput, RuntimeBuildError, RuntimePostTradeSink,
     build_kuru_execution_limits, build_kuru_market, build_strategy_engine_starting_at,
@@ -792,19 +794,13 @@ fn record_action_diagnostics(
     records: &[ActionRecord],
 ) {
     for record in records {
-        match record.action_type {
-            ActionType::Submit | ActionType::IocSubmit => {
-                diagnostics.submit_actions_sent = diagnostics.submit_actions_sent.saturating_add(1);
-            }
-            ActionType::Cancel => {
-                diagnostics.cancel_actions_sent = diagnostics.cancel_actions_sent.saturating_add(1);
-            }
-            // A modify cancels its parent and submits a new order.
-            ActionType::Modify => {
-                diagnostics.submit_actions_sent = diagnostics.submit_actions_sent.saturating_add(1);
-                diagnostics.cancel_actions_sent = diagnostics.cancel_actions_sent.saturating_add(1);
-            }
-        }
+        let (submits, cancels) = record.action_type.submit_and_cancel_counts();
+        diagnostics.submit_actions_sent = diagnostics
+            .submit_actions_sent
+            .saturating_add(submits as u64);
+        diagnostics.cancel_actions_sent = diagnostics
+            .cancel_actions_sent
+            .saturating_add(cancels as u64);
     }
 }
 
