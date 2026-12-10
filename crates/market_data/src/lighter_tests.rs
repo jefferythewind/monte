@@ -582,11 +582,14 @@ fn sequence_gap_unseeds_resubscribes_and_resumes_on_fresh_snapshot() {
                 })
                 .expect("the recorder ends")
                 .expect_err("the venue closed");
-            runtime.block_on(server_handle).unwrap();
+            let server_result = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), server_handle).await
+            });
             assert!(
                 error.to_string().contains("closed by the venue"),
-                "{error:#}"
+                "recorder error: {error:#}; server result: {server_result:?}"
             );
+            server_result.expect("server timed out").unwrap();
 
             let files = segment_files(&root.join("market_data/lighter/spot/events/WEETHUSDC"));
             assert_eq!(files.len(), 1, "{files:?}");
@@ -710,11 +713,14 @@ fn three_consecutive_sequence_gaps_exit_the_recorder() {
                 })
                 .expect("the recorder ends")
                 .expect_err("circuit breaker exits");
-            runtime.block_on(server_handle).unwrap();
+            let server_result = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), server_handle).await
+            });
             assert!(
                 error.to_string().contains("3 consecutive sequence gaps"),
-                "{error:#}"
+                "recorder error: {error:#}; server result: {server_result:?}"
             );
+            server_result.expect("server timed out").unwrap();
 
             let files = segment_files(&root.join("market_data/lighter/spot/events/WEETHUSDC"));
             assert_eq!(files.len(), 1, "{files:?}");
@@ -816,11 +822,14 @@ fn contiguous_update_resets_consecutive_gap_counter() {
                 })
                 .expect("the recorder ends")
                 .expect_err("the venue closed");
-            runtime.block_on(server_handle).unwrap();
+            let server_result = runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), server_handle).await
+            });
             assert!(
                 error.to_string().contains("closed by the venue"),
-                "{error:#}"
+                "recorder error: {error:#}; server result: {server_result:?}"
             );
+            server_result.expect("server timed out").unwrap();
         },
     );
 }

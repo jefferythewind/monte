@@ -373,22 +373,24 @@ impl App {
     }
 
     fn handle_text(&mut self, text: &str, received_timestamp_ns: i64) -> Result<()> {
-        // Route on the channel read without building the message, then
+        // Route on the channel and type read without building the message, then
         // decode the message straight from its text.
         let route: WsRoute =
             serde_json::from_str(text).with_context(|| format!("bad Lighter message {text}"))?;
-        if route
-            .message_type
-            .and_then(raw_str)
-            .is_some_and(|message_type| message_type.starts_with("unsubscribed/"))
-        {
+        let message_type = route.message_type.and_then(raw_str);
+        let message_type = message_type.as_deref();
+        if message_type.is_some_and(|kind| kind.starts_with("unsubscribed/")) {
             return Ok(());
         }
         let Some(channel) = route.channel.and_then(raw_str) else {
             return Ok(());
         };
         if channel.starts_with("order_book:") {
-            self.handle_order_book(text, received_timestamp_ns)
+            if is_order_book_snapshot(message_type) || message_type == Some("update/order_book") {
+                self.handle_order_book(text, received_timestamp_ns)
+            } else {
+                Ok(())
+            }
         } else if channel.starts_with("trade:") {
             self.handle_trades(text, received_timestamp_ns)
         } else {

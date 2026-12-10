@@ -107,8 +107,9 @@ Clock:
   (ignoring stale or duplicate updates with `nonce <= previous nonce`). On a
   mismatch it logs a warning, emits an empty-snapshot unseed marker, drops
   further updates until a fresh venue snapshot arrives, and unsubscribes and
-  resubscribes `order_book/{market_index}`. Three consecutive gaps without a
-  contiguous update exit the recorder with an error so the service restarts.
+  resubscribes `order_book/{market_index}`. Three consecutive gaps on one
+  market without a contiguous update exit the recorder with an error so the
+  service restarts.
 - **The recorder exits with an error** when the websocket closes, errors, or
   the venue sends a Close frame, so the service restarts it. The restart
   resubscribes, which brings a new venue snapshot.
