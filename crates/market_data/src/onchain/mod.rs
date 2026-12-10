@@ -43,6 +43,21 @@ pub(crate) fn unreceived_field() -> (String, AvroValue) {
     )
 }
 
+/// Only blocks this recent are verified against chain state: a backfill's
+/// blocks are older than the state most RPC providers keep.
+const VERIFY_MAX_AGE_NS: i64 = 10 * 60 * 1_000_000_000;
+
+/// Whether `block` is recent enough for a window-boundary [`OnchainVenue::verify`].
+pub(crate) fn block_is_recent_for_verify(block: &BlockRef) -> bool {
+    let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+        return false;
+    };
+    let Ok(now_ns) = i64::try_from(elapsed.as_nanos()) else {
+        return false;
+    };
+    now_ns.saturating_sub(block.timestamp_ns) <= VERIFY_MAX_AGE_NS
+}
+
 /// A block's number, hash, and timestamp.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct BlockRef {
@@ -260,6 +275,11 @@ pub(crate) trait OnchainVenue {
     /// Called once per window, but not while any market is held (see
     /// [`HeldMarkets`]), whose book is ahead of `at`; the default does
     /// nothing.
+    ///
+    /// The engine bounds each call with a 10 s timeout and logs any timeout or
+    /// returned `Err` without stopping recording. Implementations must remain
+    /// cancel-safe: do not leave `state` partially mutated across `.await`
+    /// points.
     async fn verify(&self, _state: &mut Self::State, _at: &BlockRef) -> Result<()> {
         Ok(())
     }
@@ -285,5 +305,34 @@ pub(crate) trait OnchainVenue {
     /// changes the list.
     async fn poll_markets(&mut self, _state: &mut Self::State, _at: &BlockRef) -> Result<bool> {
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod verify_recency_tests {
+    use super::*;
+
+    fn block_at(timestamp_ns: i64) -> BlockRef {
+        BlockRef {
+            number: 1,
+            hash: format!("0x{:064x}", 1),
+            timestamp_ns,
+        }
+    }
+
+    #[test]
+    fn block_is_recent_for_verify_handles_recent_old_and_negative_timestamps() {
+        let now_ns = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        )
+        .unwrap();
+        assert!(block_is_recent_for_verify(&block_at(now_ns)));
+        assert!(!block_is_recent_for_verify(&block_at(
+            now_ns - VERIFY_MAX_AGE_NS - 1_000_000_000
+        )));
+        assert!(!block_is_recent_for_verify(&block_at(i64::MIN)));
     }
 }

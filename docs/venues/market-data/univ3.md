@@ -75,11 +75,14 @@ pool the touch is about 61 bp wide, the fee either side plus a tick.
 - **Nothing is lost to a restart or disconnect.** The recorder re-reads each
   pool from the chain and resumes into the same segment.
 - **Seeding and checking read the pool's storage** with batched
-  `eth_getStorageAt`, at the block before `START_BLOCK` for a backfill, at
-  each pool's newest archived snapshot block on resume, or at the finalized
-  head with nothing archived; and again at every window boundary, where a
-  difference is logged and the chain's state wins. Over six hours of
-  MON/USDC on 2026-11-29, no boundary found one.
+  `eth_getStorageAt`: seeding reads the full pool state at the block before
+  `START_BLOCK` for a backfill, at each pool's newest archived snapshot block
+  on resume, or at the finalized head with nothing archived. At each window
+  boundary (for recent blocks, under a 10 s engine deadline), verification
+  checks the pool's header and `tick ± 500` (`DEPTH_TICKS`) window; only on a
+  mismatch does it fetch the full state to repair the book. Old blocks are
+  skipped, and RPC errors or timeouts are logged without stopping recording.
+  Over six hours of MON/USDC on 2026-11-29, no boundary found one.
 - **A quiet pool sends nothing between swaps**: the recorder publishes only
   blocks that touch the pool, plus a book snapshot every minute.
 
@@ -96,9 +99,10 @@ Shared on-chain recorder settings:
   (`protocol.rs`). Recording, replay, and the drawn book are shared with
   UNIV4 in `crates/market_data/src/clmm/`; the definition is in
   `crates/venues/src/univ3/`.
-- **RPC**: needs state at past blocks and JSON-RPC batches. A pool's state is
-  its `slot0` and `liquidity` slots, every word of its tick bitmap (about 116
-  for a 60-spacing pool), and the info of every tick the bitmap marks, read
+- **RPC**: needs state at past blocks and JSON-RPC batches. Seeding reads
+  `slot0`, `liquidity`, the pool's tick bitmap (about 116 words for a
+  60-spacing pool), and every initialized tick; window-boundary verification
+  reads only the bitmap words and ticks covering `tick ± 500` (`DEPTH_TICKS`),
   100 slots to a batch; Monad's RPC refuses a batch of 1,000.
 - **Batching:** log requests are chunked to `BATCH_BLOCKS` blocks because the
   RPC caps the `eth_getLogs` range at 100.

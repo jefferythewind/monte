@@ -11,6 +11,7 @@ use crate::evm_rpc::EvmRpcClient;
 use monte_venues::evm::abi::Word;
 use monte_venues::evm::hex::{decode_hex_data, hex_data};
 use monte_venues::univ3::{LIQUIDITY_SLOT, SLOT0_SLOT, Slot0, slot, tick_bitmap_slot, tick_slot};
+use monte_venues::univ4::{MAX_TICK, MIN_TICK};
 use anyhow::{Context, Result, ensure};
 use num_bigint::BigUint;
 use serde_json::{Value as JsonValue, json};
@@ -48,11 +49,14 @@ async fn storage(
     Ok(words)
 }
 
-/// `market`'s whole state after `block`.
+/// `market`'s state after `block`: every initialized tick when `half_width` is
+/// `None` (for seeding and drift repair), or only ticks within
+/// `slot0.tick ± half_width` when `Some` (for bounded verification).
 pub(crate) async fn read_pool(
     rpc: &EvmRpcClient,
     market: &Univ3Market,
     block: &JsonValue,
+    half_width: Option<i32>,
 ) -> Result<PoolState> {
     let pool = market.pool_address.as_str();
     let head = storage(rpc, pool, &[slot(SLOT0_SLOT), slot(LIQUIDITY_SLOT)], block).await?;
@@ -63,8 +67,16 @@ pub(crate) async fn read_pool(
     );
     let liquidity = u128::from_be_bytes(head[1][16..].try_into().expect("16 bytes"));
 
+    let tick_range = match half_width {
+        Some(width) => (
+            slot0.tick.saturating_sub(width),
+            slot0.tick.saturating_add(width),
+        ),
+        None => (MIN_TICK, MAX_TICK),
+    };
     let net = initialized_ticks(
         market.tick_spacing,
+        tick_range,
         tick_bitmap_slot,
         tick_slot,
         |slots| async move { storage(rpc, pool, &slots, block).await },

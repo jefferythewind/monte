@@ -19,7 +19,13 @@ use crate::evm_rpc::{RpcLog, parse_hex_u64};
 use crate::replay::recorded_markets::MARKET_DEFINITION_KEY;
 use anyhow::{Result, bail, ensure};
 use apache_avro::{Codec, types::Value as AvroValue};
-use std::{collections::BTreeMap, path::Path};
+use std::{collections::BTreeMap, path::Path, time::Duration};
+
+/// How long a window-boundary [`OnchainVenue::verify`] may take before the
+/// engine gives up on this window's check and continues recording. Kept well
+/// below the 30 s consumer stale-feed threshold so an unresponsive RPC or a
+/// heavy chain state cannot stall live feeds.
+const VERIFY_DEADLINE: Duration = Duration::from_secs(10);
 
 /// Settings shared by every venue.
 pub(crate) struct EngineSettings<'a> {
@@ -89,6 +95,8 @@ pub(crate) struct Engine<V: OnchainVenue> {
     last_received_ns: i64,
     /// Writes closed windows when `write_in_background` is set.
     writer: Option<WindowWriter>,
+    /// Maximum duration a single `venue.verify` call may run.
+    verify_deadline: Duration,
 }
 
 impl MarketWindow {
@@ -231,7 +239,13 @@ impl<V: OnchainVenue> Engine<V> {
             live: false,
             last_received_ns: 0,
             writer: None,
+            verify_deadline: VERIFY_DEADLINE,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_verify_deadline(&mut self, deadline: Duration) {
+        self.verify_deadline = deadline;
     }
 
     /// An empty window holding a buffer for every market configured now.
@@ -502,7 +516,25 @@ impl<V: OnchainVenue> Engine<V> {
                     let applied = self.last_block.number;
                     self.ahead.retain(|(_, through)| *through > applied);
                     if self.ahead.is_empty() {
-                        self.venue.verify(&mut self.state, &self.last_block).await?;
+                        match tokio::time::timeout(
+                            self.verify_deadline,
+                            self.venue.verify(&mut self.state, &self.last_block),
+                        )
+                        .await
+                        {
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => eprintln!(
+                                "{}: verify after block {} failed: {error:#}",
+                                self.venue.exchange(),
+                                self.last_block.number
+                            ),
+                            Err(_) => eprintln!(
+                                "{}: verify after block {} timed out after {:?}; skipping",
+                                self.venue.exchange(),
+                                self.last_block.number,
+                                self.verify_deadline
+                            ),
+                        }
                     }
                     self.publish_window(settings, self.next_boundary_ns)?;
                     let start = self.next_boundary_ns;

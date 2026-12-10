@@ -134,13 +134,21 @@ impl PoolBook {
     /// Replace the pool's state wholesale, as a check against the chain does.
     /// Nothing is published for the change, as with Crystal's repair: a live
     /// feed corrects each level the next time an update sets it, and the
-    /// whole book at its next re-seed.
+    /// whole book at its next re-seed. Leaves the book untouched if drawing
+    /// the replacement fails.
     pub(crate) fn reset(&mut self, pool: PoolState) -> Result<()> {
-        self.pool = pool;
-        let (bids, asks) = self.draw()?;
-        self.bids = bids;
-        self.asks = asks;
-        Ok(())
+        let previous = std::mem::replace(&mut self.pool, pool);
+        match self.draw() {
+            Ok((bids, asks)) => {
+                self.bids = bids;
+                self.asks = asks;
+                Ok(())
+            }
+            Err(error) => {
+                self.pool = previous;
+                Err(error)
+            }
+        }
     }
 
     /// The whole book, best levels first, with the curve range each level

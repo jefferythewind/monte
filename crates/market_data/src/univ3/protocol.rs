@@ -171,8 +171,9 @@ impl ClmmProtocol for Univ3 {
         rpc: &EvmRpcClient,
         pool: &Univ3Market,
         block: &JsonValue,
+        half_width: Option<i32>,
     ) -> Result<PoolState> {
-        read_pool_state(rpc, pool, block).await
+        read_pool_state(rpc, pool, block, half_width).await
     }
 
     fn to_snapshot(

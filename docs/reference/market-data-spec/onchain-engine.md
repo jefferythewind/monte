@@ -111,6 +111,12 @@ of blocks after it.
   the current block to `apply_block` as held, so its events leave its book
   alone until recording passes its own block. `verify` is skipped while any
   market is held.
+- **Window-boundary verification is bounded.** At each window boundary, the
+  engine wraps `venue.verify` in a 10 s deadline and logs timeouts or returned
+  errors without stopping recording. Venues skip blocks older than 10 minutes
+  (so backfills do not hit pruned RPC state), run per-market checks
+  concurrently, and keep checks cancel-safe by avoiding partial state mutations
+  across `.await` points.
 - **A held block must lie in a window that market already published** in both
   datasets, since its rows there are never built. An archive where that fails,
   which only hand-editing produces, is refused at startup.

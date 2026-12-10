@@ -245,10 +245,13 @@ and end; levels are always one tick wide.
 - **Where:** for a bounded backfill, at the block before `START_BLOCK`. On a
   live resume, each pool at the block of its own newest archived snapshot.
   With nothing archived, at the finalized head.
-- **At each window boundary** each pool's state is compared with a fresh read.
-  A difference is logged and the chain's state replaces the recorder's before
-  the window is published. Over a six-hour backfill of MON/USDC, no boundary
-  found one.
+- **At each window boundary** (for recent blocks, under a 10 s engine
+  deadline) verification reads only the bitmap words and ticks covering
+  `tick ± 500` (`DEPTH_TICKS`) and compares them with the recorder's book. Only
+  on a mismatch does it fetch the full state to repair the book before the
+  window is published. Old blocks are skipped, and RPC errors or timeouts are
+  logged without stopping recording. Over a six-hour backfill of MON/USDC, no
+  boundary found one.
 - **Replay** seeds from the latest snapshot at or before the requested start,
   then applies events after that snapshot's block. A pool replayed with no
   snapshot before its events is refused rather than drawn from nothing.

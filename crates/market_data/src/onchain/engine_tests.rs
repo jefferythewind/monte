@@ -91,6 +91,10 @@ struct FakeVenue {
     /// Count `verify` replaces the book with, standing in for a chain walk
     /// that found drift.
     repair: Option<i64>,
+    /// Delay before `verify` completes, to test the engine's verify deadline.
+    verify_delay: Option<std::time::Duration>,
+    /// If true, `verify` returns an error.
+    verify_error: bool,
     /// Block number of each `verify` call, shared across restarts.
     verified: Rc<RefCell<Vec<u64>>>,
     /// Market dirs a test wants configured, standing in for a config watcher.
@@ -107,6 +111,8 @@ fn venue() -> FakeVenue {
         markets: vec![market_key("m")],
         force_seed: None,
         repair: None,
+        verify_delay: None,
+        verify_error: false,
         verified: Rc::new(RefCell::new(Vec::new())),
         desired: Rc::new(RefCell::new(Vec::new())),
         scheduled: Rc::new(RefCell::new(Vec::new())),
@@ -254,6 +260,12 @@ impl OnchainVenue for FakeVenue {
     }
     async fn verify(&self, state: &mut Self::State, at: &BlockRef) -> Result<()> {
         self.verified.borrow_mut().push(at.number);
+        if let Some(delay) = self.verify_delay {
+            tokio::time::sleep(delay).await;
+        }
+        if self.verify_error {
+            anyhow::bail!("simulated verify failure");
+        }
         if let Some(repair) = self.repair {
             for market in &self.markets {
                 state.insert(market.dir.clone(), repair);
@@ -986,6 +998,75 @@ async fn verify_repairs_reach_the_checkpoint_that_carries_them() {
         _ => panic!("not a record"),
     };
     assert_eq!(events, AvroValue::Long(repaired));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn verify_timeout_skips_check_without_stopping_recording() {
+    let root = temp_root("verify-timeout");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, true);
+    let mut sink = RecordingSink::default();
+    let v = FakeVenue {
+        repair: Some(9_999),
+        verify_delay: Some(std::time::Duration::from_secs(1)),
+        ..venue()
+    };
+    let verified = Rc::clone(&v.verified);
+
+    let mut engine = Engine::open(v, &source, &settings, 1_000).await.unwrap();
+    engine.set_verify_deadline(std::time::Duration::from_millis(20));
+    engine
+        .record_to(&source, &settings, &mut sink, 1_000 + 2 * WINDOW_BLOCKS - 1)
+        .await
+        .unwrap();
+
+    assert_eq!(verified.borrow().len(), 1);
+    assert_ne!(
+        engine.state().get("m"),
+        Some(&9_999),
+        "timed-out verify must not mutate book state"
+    );
+    assert!(
+        files(&root, "snapshot")
+            .iter()
+            .any(|(name, _)| *name == window_name(0)),
+        "window 0 was published despite verify timeout"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn verify_error_is_logged_without_stopping_recording() {
+    let root = temp_root("verify-error");
+    let source = FakeSource { quiet: 0..0 };
+    let settings = settings(&root, true);
+    let mut sink = RecordingSink::default();
+    let v = FakeVenue {
+        repair: Some(9_999),
+        verify_error: true,
+        ..venue()
+    };
+    let verified = Rc::clone(&v.verified);
+
+    let mut engine = Engine::open(v, &source, &settings, 1_000).await.unwrap();
+    engine
+        .record_to(&source, &settings, &mut sink, 1_000 + 2 * WINDOW_BLOCKS - 1)
+        .await
+        .unwrap();
+
+    assert_eq!(verified.borrow().len(), 1);
+    assert_ne!(
+        engine.state().get("m"),
+        Some(&9_999),
+        "failed verify must not mutate book state"
+    );
+    assert!(
+        files(&root, "snapshot")
+            .iter()
+            .any(|(name, _)| *name == window_name(0)),
+        "window 0 was published despite verify error"
+    );
     let _ = fs::remove_dir_all(&root);
 }
 

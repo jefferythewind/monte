@@ -122,11 +122,15 @@ Other rules:
   every level.
 - **Every call is pinned to the block hash** and retried with backoff (1 s to
   16 s) when a node answers `Block requested not found`.
-- **At each window boundary** the book is compared with a fresh walk. A
-  difference is logged, and the walk replaces the book before the window is
-  published, so the next window's first snapshot carries the repair.
-- **The walk reads only so far**: 100 ticks from the best price and 100
-  levels per side by default (`CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`).
+- **At each window boundary** (for recent blocks) the walked range of the book
+  is compared with a fresh walk, under a 10 s engine deadline. A difference is
+  logged, and the walk replaces the book before the window is published, so the
+  next window's first snapshot carries the repair. Old blocks are skipped, and
+  RPC errors or timeouts are logged without stopping recording.
+- **The walk is bounded**: 100 ticks from the best price and 100 levels per
+  side by default (`CRYSTAL_DISTANCE`, `CRYSTAL_MAX_LEVELS`), plus a 1,000-order
+  cap during window-boundary verification (and a 100,000-order cycle guard
+  during initial seeding).
 - **Replay** seeds from the latest snapshot at or before the requested start
   (for signal sampling, `init_ts`), then applies events after that snapshot's
   block, reading each `(block_number, log_index)` log from only the first file

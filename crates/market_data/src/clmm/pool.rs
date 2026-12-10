@@ -109,6 +109,21 @@ impl PoolState {
         Ok(by_tick)
     }
 
+    /// Whether `self` and `other` agree on the pool header and on every
+    /// initialized tick within `other.tick ± half_width`.
+    pub(crate) fn matches_window(&self, other: &Self, half_width: i32) -> bool {
+        if self.sqrt_price_x96 != other.sqrt_price_x96
+            || self.tick != other.tick
+            || self.liquidity != other.liquidity
+            || self.protocol_fee != other.protocol_fee
+        {
+            return false;
+        }
+        let lo = other.tick.saturating_sub(half_width);
+        let hi = other.tick.saturating_add(half_width);
+        self.net.range(lo..=hi).eq(other.net.range(lo..=hi))
+    }
+
     fn checked(&self, liquidity: Option<u128>, tick: i32) -> Result<u128> {
         match liquidity {
             Some(liquidity) => Ok(liquidity),
@@ -232,5 +247,42 @@ mod tests {
             state.liquidity_by_tick(MAX_TICK - 1, MAX_TICK).unwrap(),
             vec![100]
         );
+    }
+
+    #[test]
+    fn matches_window_checks_headers_and_exact_tick_boundaries() {
+        let mut local = pool(0, 0);
+        local.modify(-500, 500, 50).unwrap();
+        local.modify(-501, 501, 25).unwrap();
+
+        let mut chain = pool(0, 25);
+        chain.modify(-500, 500, 50).unwrap();
+        assert!(local.matches_window(&chain, 500));
+
+        // Exact boundary ticks (±half_width) ARE compared.
+        let mut diff_boundary = chain.clone();
+        diff_boundary.net.insert(500, -49);
+        assert!(!local.matches_window(&diff_boundary, 500));
+
+        let mut diff_neg_boundary = chain.clone();
+        diff_neg_boundary.net.insert(-500, 51);
+        assert!(!local.matches_window(&diff_neg_boundary, 500));
+
+        // Header mismatches are detected.
+        let mut diff_price = chain.clone();
+        diff_price.sqrt_price_x96 += 1u8;
+        assert!(!local.matches_window(&diff_price, 500));
+
+        let mut diff_tick = chain.clone();
+        diff_tick.tick = 1;
+        assert!(!local.matches_window(&diff_tick, 500));
+
+        let mut diff_liq = chain.clone();
+        diff_liq.liquidity += 1;
+        assert!(!local.matches_window(&diff_liq, 500));
+
+        let mut diff_fee = chain.clone();
+        diff_fee.protocol_fee = 1;
+        assert!(!local.matches_window(&diff_fee, 500));
     }
 }
