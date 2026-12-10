@@ -124,12 +124,19 @@ Startup, before any order:
    spot, reads the starting base balance.
 6. Opens the private WebSocket, sends `login`, and subscribes to the `orders`
    channel for the instrument.
+7. Arms OKX's `POST /api/v5/trade/cancel-all-after` dead-man switch
+   (`timeOut: "30"`).
 
 Shutdown:
 
 - **No cancel-all for spot or swap:** OKX's `mass-cancel` is options-only and
-  `cancel-all-after` is a dead man's switch, so shutdown cancels order by order
+  `cancel-all-after` is a dead-man switch, so shutdown cancels order by order
   in batches of 20 (`batch-cancel-orders`).
+- **Dead-man switch:** armed at startup (`timeOut: "30"`) and refreshed every
+  15 s (5 s per-request timeout) on the heartbeat loop. Disarmed
+  (`timeOut: "0"`) only after a clean shutdown or fatal sweep; if the REST
+  sweep fails, the switch stays armed so OKX cancels any remaining resting
+  orders.
 - **`shutdown_grace_secs`** (default 10) bounds the wait.
 - **Dropping the venue with orders still open** cancels them over the socket
   and sweeps `GET /api/v5/trade/orders-pending` over REST.
@@ -140,16 +147,22 @@ Shutdown:
   queued commands as `NotSent`, reconnects with backoff, logs in and
   resubscribes to `orders`, cancels open orders via REST `cancel-batch-orders`,
   settles each open order from `GET /api/v5/trade/order` and
-  `GET /api/v5/trade/fills`, and confirms the account's position (perps) or base
-  balance (spot) matches the counted fills.
+  `GET /api/v5/trade/fills`, confirms the account's position (perps) or base
+  balance (spot) matches the counted fills, and re-arms `cancel-all-after`
+  before resuming trading.
+- **A failed dead-man switch refresh** is treated as a health failure: it
+  triggers reconnect recovery (cancelling open orders and reconciling) and
+  stops the venue fatally if `cancel-all-after` cannot be re-armed.
 - **Fatal:** a liquidation, ADL, or delivery event (`full_liquidation`,
   `partial_liquidation`, `adl`, `delivery`), an order or fill on another
   instrument or a `clOrdId` the strategy did not place, an acknowledged order
-  that vanishes during recovery, a recovery timeout, or a position/balance
-  mismatch after reconnect. Ambiguous request timeouts (`50004`, `51149`)
-  trigger reconnect recovery to reconcile order state over REST.
-- **On a fatal**, the worker cancels open orders over the socket (if connected)
-  and sweeps remaining resting orders on the instrument over REST.
+  that vanishes during recovery, a recovery timeout, a failed dead-man switch
+  re-arm after recovery, or a position/balance mismatch after reconnect.
+  Ambiguous request timeouts (`50004`, `51149`) trigger reconnect recovery to
+  reconcile order state over REST.
+- **On a fatal**, the worker cancels open orders over the socket (if connected),
+  sweeps remaining resting orders on the instrument over REST, and disarms
+  `cancel-all-after` only if the REST sweep succeeded.
 - **Rate limits:** `50011`, `50013`, and `51513` map to `RateLimited` for the
   strategy's rate-limit backoff.
 

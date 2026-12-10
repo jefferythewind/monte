@@ -24,7 +24,9 @@
 //! a stale price, and its cancels are recorded as requested: the cancel-all
 //! already covers them.
 
-use super::{HANDSHAKE_TIMEOUT, Session, VENUE, expect_post_reply, open_session};
+use super::{
+    DEAD_MAN_SWITCH_TIMEOUT, HANDSHAKE_TIMEOUT, Session, VENUE, expect_post_reply, open_session,
+};
 use crate::hyperliquid::orders::{CancelAction, cloid_text};
 use crate::live_session::{
     Interrupt, SessionEnd, Socket, fatal, position_confirmed, read_frame, retry_until, send_text,
@@ -71,6 +73,20 @@ impl Session {
         while let Ok(command) = self.commands.try_recv() {
             self.output.answered_locally(&command);
             self.on_recovery_command(command);
+        }
+        self.drain_dead_man_refresh().await;
+        if self.dms_enabled
+            && let Err(error) = self
+                .rest
+                .schedule_cancel(&mut self.orders, Some(DEAD_MAN_SWITCH_TIMEOUT))
+                .await
+        {
+            return Err(SessionEnd::Fatal {
+                error: ExecutionError::new(format!(
+                    "Hyperliquid could not re-arm dead-man switch after recovery: {error}"
+                )),
+                connected: true,
+            });
         }
         self.last_frame = Instant::now();
         eprintln!(

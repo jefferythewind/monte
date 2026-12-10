@@ -21,7 +21,9 @@
 //! recovery that fails. On a fatal, and when the strategy drops the venue
 //! with orders open, the worker cancels them over the socket and then sweeps
 //! the coin over REST, so nothing is left resting while the strategy shuts
-//! down.
+//! down. Startup also arms Hyperliquid's `scheduleCancel` dead-man switch
+//! (when the account meets Hyperliquid's volume threshold), refreshes it on
+//! the heartbeat loop, and disarms it only after a clean sweep.
 
 mod recovery;
 
@@ -43,9 +45,11 @@ use monte_core::InstrumentId;
 use monte_execution::{ExecutionError, OrderEvent};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 use tokio::sync::mpsc;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, MissedTickBehavior, sleep};
 use tokio_tungstenite::tungstenite::Message;
 
 const VENUE: &str = "Hyperliquid";
@@ -54,14 +58,30 @@ const VENUE: &str = "Hyperliquid";
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 /// How long startup may take in all before the venue gives up.
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
-/// The venue closes a connection it has heard nothing on for 60 s; ping well
-/// inside that.
-const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(20);
+/// The venue closes a connection it has heard nothing on for 60 s, and the
+/// dead-man switch fires after `DEAD_MAN_SWITCH_TIMEOUT`; ping and refresh
+/// well inside both.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(15);
+/// Venue-side `scheduleCancel` dead-man switch horizon (Hyperliquid requires
+/// at least 5 s). Refreshed every `HEARTBEAT_INTERVAL`.
+pub(super) const DEAD_MAN_SWITCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bounds each periodic dead-man switch refresh so a hung HTTP call surfaces
+/// well before `DEAD_MAN_SWITCH_TIMEOUT` fires on the exchange.
+const DEAD_MAN_REFRESH_TIMEOUT: Duration = Duration::from_secs(5);
 /// No frame at all for this long, pongs included, means the connection is
 /// dead.
 const SILENCE_LIMIT: Duration = Duration::from_secs(50);
 /// How long a closing cancel-all waits for its reply.
 const CANCEL_ALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+type DeadManRefreshFuture = Pin<Box<dyn Future<Output = Result<(), String>> + Send>>;
+
+/// Hyperliquid rejects `scheduleCancel` on accounts below $1M cumulative
+/// volume. When this specific error occurs at startup, disable the dead-man
+/// switch with a warning rather than blocking low-volume/testnet accounts.
+fn is_volume_gate_error(error: &str) -> bool {
+    error.to_ascii_lowercase().contains("enough volume traded")
+}
 
 /// Everything the venue needs to trade one Hyperliquid perp.
 #[derive(Clone)]
@@ -91,7 +111,12 @@ pub fn connect_hyperliquid_live_venue(
 ) -> Result<(WorkerVenue, u32), ExecutionError> {
     let signer = HyperliquidSigner::new(&config.private_key_hex, config.mainnet)
         .map_err(ExecutionError::new)?;
-    spawn_live_venue_with_sz_decimals(config, signer, RecoveryLimits::default())
+    spawn_live_venue_with_sz_decimals(
+        config,
+        signer,
+        RecoveryLimits::default(),
+        HEARTBEAT_INTERVAL,
+    )
 }
 
 /// Start the worker and wait for its session to open, returning the venue and
@@ -100,6 +125,7 @@ fn spawn_live_venue_with_sz_decimals(
     config: HyperliquidLiveConfig,
     signer: HyperliquidSigner,
     limits: RecoveryLimits,
+    heartbeat_interval: Duration,
 ) -> Result<(WorkerVenue, u32), ExecutionError> {
     let (commands, command_rx) = mpsc::channel(COMMAND_CAPACITY);
     spawn_session_with(
@@ -108,7 +134,16 @@ fn spawn_live_venue_with_sz_decimals(
         commands,
         STARTUP_TIMEOUT,
         move |runtime, output| {
-            start(runtime, config, signer, limits, command_rx, output).map(|session| {
+            start(
+                runtime,
+                config,
+                signer,
+                limits,
+                heartbeat_interval,
+                command_rx,
+                output,
+            )
+            .map(|session| {
                 let sz_decimals = session.orders.units().sz_decimals();
                 (sz_decimals, session.run())
             })
@@ -123,7 +158,20 @@ pub(crate) fn spawn_live_venue_with(
     signer: HyperliquidSigner,
     limits: RecoveryLimits,
 ) -> Result<WorkerVenue, ExecutionError> {
-    spawn_live_venue_with_sz_decimals(config, signer, limits).map(|(venue, _)| venue)
+    spawn_live_venue_with_sz_decimals(config, signer, limits, HEARTBEAT_INTERVAL)
+        .map(|(venue, _)| venue)
+}
+
+/// Start the worker with a custom heartbeat interval for dead-man switch tests.
+#[cfg(test)]
+pub(crate) fn spawn_live_venue_with_heartbeat(
+    config: HyperliquidLiveConfig,
+    signer: HyperliquidSigner,
+    limits: RecoveryLimits,
+    heartbeat_interval: Duration,
+) -> Result<WorkerVenue, ExecutionError> {
+    spawn_live_venue_with_sz_decimals(config, signer, limits, heartbeat_interval)
+        .map(|(venue, _)| venue)
 }
 
 /// Everything before the session trades. See the module docs.
@@ -132,6 +180,7 @@ fn start(
     config: HyperliquidLiveConfig,
     signer: HyperliquidSigner,
     limits: RecoveryLimits,
+    heartbeat_interval: Duration,
     commands: mpsc::Receiver<WorkerCommand>,
     output: WorkerOutput,
 ) -> Result<Session, String> {
@@ -159,18 +208,39 @@ fn start(
         "Hyperliquid",
     )
     .map_err(|error| error.message().to_owned())?;
-    let socket = runtime.block_on(async {
+    let (socket, dms_enabled) = runtime.block_on(async {
         rest.set_leverage(&mut orders, config.leverage).await?;
         // Nothing rests yet, so nothing can move the position before the
         // session opens.
         orders.set_position(rest.position(&orders).await?);
         rest.log_request_budget().await;
-        open_session(&config.websocket_url, &rest.account).await
+        let socket = open_session(&config.websocket_url, &rest.account).await?;
+        let dms_enabled = match rest
+            .schedule_cancel(&mut orders, Some(DEAD_MAN_SWITCH_TIMEOUT))
+            .await
+        {
+            Ok(()) => true,
+            Err(error) if is_volume_gate_error(&error) => {
+                eprintln!(
+                    "WARNING: Hyperliquid dead-man switch disabled because account is below \
+                     Hyperliquid's cumulative volume threshold ({error}); relying on process \
+                     liveness and alerting"
+                );
+                false
+            }
+            Err(error) => {
+                return Err(format!("cannot arm Hyperliquid dead-man switch: {error}"));
+            }
+        };
+        Ok::<(Socket, bool), String>((socket, dms_enabled))
     })?;
     Ok(Session {
         websocket_url: config.websocket_url,
         rest,
         limits,
+        heartbeat_interval,
+        dms_enabled,
+        dms_refresh: None,
         orders,
         socket,
         commands,
@@ -184,6 +254,9 @@ struct Session {
     websocket_url: String,
     rest: Rest,
     limits: RecoveryLimits,
+    heartbeat_interval: Duration,
+    dms_enabled: bool,
+    dms_refresh: Option<DeadManRefreshFuture>,
     orders: HyperliquidOrders,
     socket: Socket,
     commands: mpsc::Receiver<WorkerCommand>,
@@ -211,8 +284,13 @@ impl Session {
             SessionEnd::Disconnected(_) => unreachable!("recovered above"),
             SessionEnd::Shutdown => {
                 // Graceful shutdown cancels each order; this catches any left.
-                if self.orders.has_open_orders() {
-                    self.cancel_everything(true).await;
+                let clean = if self.orders.has_open_orders() {
+                    self.cancel_everything(true).await
+                } else {
+                    true
+                };
+                if clean {
+                    self.disarm_dead_man_switch().await;
                 }
                 let _ = self.socket.close(None).await;
             }
@@ -220,7 +298,10 @@ impl Session {
                 eprintln!("Hyperliquid venue stopping: {error}");
                 self.output.stop(error);
                 self.untimed.drain(&self.output);
-                self.cancel_everything(connected).await;
+                let clean = self.cancel_everything(connected).await;
+                if clean {
+                    self.disarm_dead_man_switch().await;
+                }
                 // Requests already queued are dropped; the venue refuses more.
                 crate::live_session::drain_commands_after_fatal(&mut self.commands, &self.output)
                     .await;
@@ -229,7 +310,11 @@ impl Session {
     }
 
     async fn trade(&mut self) -> SessionEnd {
-        let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
+        let mut heartbeat = tokio::time::interval_at(
+            Instant::now() + self.heartbeat_interval,
+            self.heartbeat_interval,
+        );
+        heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             if let Err(end) = self.flush().await {
                 return end;
@@ -268,6 +353,14 @@ impl Session {
                     }
                     None => return SessionEnd::Shutdown,
                 },
+                result = async { self.dms_refresh.as_mut().unwrap().await }, if self.dms_refresh.is_some() => {
+                    self.dms_refresh = None;
+                    if let Err(error) = result {
+                        return disconnected(format!(
+                            "Hyperliquid dead-man switch refresh failed: {error}"
+                        ));
+                    }
+                }
                 _ = heartbeat.tick() => {
                     if self.last_frame.elapsed() > SILENCE_LIMIT {
                         return disconnected(format!(
@@ -277,6 +370,23 @@ impl Session {
                     }
                     if let Err(error) = send_text(&mut self.socket, r#"{"method":"ping"}"#).await {
                         return disconnected(format!("Hyperliquid ping failed: {error}"));
+                    }
+                    if self.dms_enabled {
+                        if self.dms_refresh.is_some() {
+                            return disconnected(
+                                "Hyperliquid dead-man switch refresh did not finish before next heartbeat"
+                                    .to_owned(),
+                            );
+                        }
+                        match self.start_dead_man_refresh() {
+                            Ok(future) => self.dms_refresh = Some(future),
+                            Err(error) => {
+                                return SessionEnd::Fatal {
+                                    error,
+                                    connected: true,
+                                };
+                            }
+                        }
                     }
                 }
             }
@@ -390,18 +500,64 @@ impl Session {
     /// rests over REST. The sweep catches an order the state does not know
     /// of, and a placement still in flight that landed after the cancel-all,
     /// which, unlike the strategy's own cancels, cannot wait for it.
-    async fn cancel_everything(&mut self, connected: bool) {
+    ///
+    /// Returns `true` when the REST sweep confirmed no orders remain resting.
+    async fn cancel_everything(&mut self, connected: bool) -> bool {
         let on_socket = if connected {
             self.cancel_all_on_socket().await
         } else {
             Err("connection lost".to_owned())
         };
-        if let Err(error) = self.rest.cancel_resting(&mut self.orders).await {
-            let socket = on_socket.err().unwrap_or_else(|| "cancelled".to_owned());
-            eprintln!(
-                "Hyperliquid could not sweep resting orders ({error}; over the socket: \
-                 {socket}); check the account by hand"
-            );
+        match self.rest.cancel_resting(&mut self.orders).await {
+            Ok(()) => true,
+            Err(error) => {
+                let socket = on_socket.err().unwrap_or_else(|| "cancelled".to_owned());
+                eprintln!(
+                    "Hyperliquid could not sweep resting orders ({error}; over the socket: \
+                     {socket}); check the account by hand"
+                );
+                false
+            }
+        }
+    }
+
+    /// Sign a `scheduleCancel` refresh synchronously and return a non-blocking
+    /// future bounded by `DEAD_MAN_REFRESH_TIMEOUT` that posts it over REST
+    /// without stalling the trading loop.
+    fn start_dead_man_refresh(&mut self) -> Result<DeadManRefreshFuture, ExecutionError> {
+        let now = now_timestamp_ns();
+        let trigger_ms = (now / 1_000_000).saturating_add(DEAD_MAN_SWITCH_TIMEOUT.as_millis() as u64);
+        let body = self
+            .orders
+            .exchange_body(schedule_cancel_action(Some(trigger_ms)), now)
+            .map_err(ExecutionError::new)?;
+        let rest = self.rest.clone();
+        Ok(Box::pin(async move {
+            within(
+                DEAD_MAN_REFRESH_TIMEOUT,
+                "Hyperliquid dead-man switch refresh",
+                async move { rest.send_exchange_body(body).await.map(|_| ()) },
+            )
+            .await
+        }))
+    }
+
+    /// Drain any in-flight refresh future (bounded by `DEAD_MAN_REFRESH_TIMEOUT`)
+    /// so it cannot race with a subsequent disarm or re-arm.
+    pub(super) async fn drain_dead_man_refresh(&mut self) {
+        if let Some(refresh) = self.dms_refresh.take() {
+            let _ = refresh.await;
+        }
+    }
+
+    /// Disarm the `scheduleCancel` dead-man switch after a clean sweep.
+    async fn disarm_dead_man_switch(&mut self) {
+        self.drain_dead_man_refresh().await;
+        if !self.dms_enabled {
+            return;
+        }
+        if let Err(error) = self.rest.schedule_cancel(&mut self.orders, None).await {
+            eprintln!("Hyperliquid could not disarm dead-man switch: {error}");
         }
     }
 
@@ -416,6 +572,19 @@ impl Session {
             return Err(format!("Hyperliquid cancel-all failed: {reply}"));
         }
         Ok(())
+    }
+}
+
+/// Build a Hyperliquid `scheduleCancel` L1 action. Passing `Some(trigger_ms)`
+/// arms/refreshes the dead-man switch at that Unix millisecond timestamp;
+/// `None` omits `time` to disarm it.
+pub(crate) fn schedule_cancel_action(trigger_ms: Option<u64>) -> Wire {
+    match trigger_ms {
+        Some(time) => Wire::Map(vec![
+            ("type", Wire::StaticStr("scheduleCancel")),
+            ("time", Wire::UInt(time)),
+        ]),
+        None => Wire::Map(vec![("type", Wire::StaticStr("scheduleCancel"))]),
     }
 }
 
@@ -465,6 +634,7 @@ async fn expect_post_reply(socket: &mut Socket, id: u64, limit: Duration) -> Res
 }
 
 /// Hyperliquid's REST API for one account: info reads, and signed actions.
+#[derive(Clone)]
 pub(crate) struct Rest {
     client: reqwest::Client,
     api_url: String,
@@ -498,14 +668,8 @@ impl Rest {
         self.post("info", request.to_string()).await
     }
 
-    /// Sign `action` and send it to `/exchange`; the reply's `response` on
-    /// success.
-    async fn exchange(
-        &self,
-        orders: &mut HyperliquidOrders,
-        action: Wire,
-    ) -> Result<Value, String> {
-        let body = orders.exchange_body(action, now_timestamp_ns())?;
+    /// Post an already-signed `/exchange` body and check `"status": "ok"`.
+    async fn send_exchange_body(&self, body: String) -> Result<Value, String> {
         let reply = self.post("exchange", body).await?;
         if reply["status"] != "ok" {
             return Err(format!(
@@ -514,6 +678,31 @@ impl Rest {
             ));
         }
         Ok(reply["response"].clone())
+    }
+
+    /// Sign `action` and send it to `/exchange`; the reply's `response` on
+    /// success.
+    async fn exchange(
+        &self,
+        orders: &mut HyperliquidOrders,
+        action: Wire,
+    ) -> Result<Value, String> {
+        let body = orders.exchange_body(action, now_timestamp_ns())?;
+        self.send_exchange_body(body).await
+    }
+
+    /// Arm (`Some(timeout)`) or disarm (`None`) Hyperliquid's `scheduleCancel`
+    /// dead-man switch.
+    pub(super) async fn schedule_cancel(
+        &self,
+        orders: &mut HyperliquidOrders,
+        timeout: Option<Duration>,
+    ) -> Result<(), String> {
+        let trigger_ms =
+            timeout.map(|d| (now_timestamp_ns() / 1_000_000).saturating_add(d.as_millis() as u64));
+        self.exchange(orders, schedule_cancel_action(trigger_ms))
+            .await
+            .map(|_| ())
     }
 
     /// The perp's units and mid price, after checking that `config` names a
@@ -644,7 +833,18 @@ impl Rest {
             ("type", Wire::str("cancel")),
             ("cancels", Wire::Array(cancels)),
         ]);
-        self.exchange(orders, action).await.map(|_| ())
+        let response = self.exchange(orders, action).await?;
+        if let Some(statuses) = response["data"]["statuses"].as_array() {
+            for status in statuses {
+                if let Some(error) = status["error"].as_str()
+                    && !error.contains("already canceled")
+                    && !error.contains("never placed")
+                {
+                    return Err(format!("Hyperliquid cancel failed: {error}"));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Cancel everything the account rests on the coin.

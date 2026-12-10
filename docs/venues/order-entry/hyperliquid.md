@@ -145,12 +145,21 @@ Startup, before any order:
    and logs the request budget used.
 5. Opens the websocket and subscribes to the account's `orderUpdates` and
    `userFills`.
+6. Arms Hyperliquid's `scheduleCancel` dead-man switch (30 s horizon). If the
+   account is below Hyperliquid's 1,000,000 USDC cumulative volume threshold,
+   Hyperliquid refuses `scheduleCancel`; startup logs a warning and continues
+   with the switch disabled (relying on process liveness and alerting).
 
 Shutdown:
 
 - **No cancel-all.** Hyperliquid's `cancel` and `cancelByCloid` name each
-  order, and `scheduleCancel` is a dead man's switch, not an immediate
+  order, and `scheduleCancel` is a dead-man switch, not an immediate
   cancel, so a shutdown cancels order by order, by cloid.
+- **Dead-man switch:** armed at startup with a 30 s `scheduleCancel` horizon
+  and refreshed every 15 s (5 s per-request timeout) on the heartbeat loop.
+  Disarmed (omitting `time`) only after a clean shutdown or fatal sweep; if
+  the REST sweep fails, the switch stays armed so Hyperliquid cancels any
+  remaining resting orders.
 - **`shutdown_grace_secs`** (default 10) bounds the wait.
 - **Dropping the venue with orders still open** cancels them as a fatal does
   (below).
@@ -159,18 +168,23 @@ Shutdown:
 
 - **A lost or silent connection is recovered.** The venue reconnects,
   cancels every open order by cloid, settles each from `orderStatus` and the
-  fill history, and checks the account's position against the fills it
-  counted. Submits meanwhile are rejected. Hyperliquid drops connections
-  without notice, so this is routine.
+  fill history, checks the account's position against the fills it counted,
+  and re-arms `scheduleCancel` before resuming trading. Submits meanwhile are
+  rejected. Hyperliquid drops connections without notice, so this is routine.
+- **A failed dead-man switch refresh** is treated as a health failure: it
+  triggers reconnect recovery (cancelling open orders and reconciling) and
+  stops the venue fatally if `scheduleCancel` cannot be re-armed.
 - **Fatal**, since the position may no longer match the venue: a fill the
   strategy did not place, a liquidation of the account (a fill against
   another user's liquidation is an ordinary fill), an order update or fill
   the order state cannot explain, a recovery that cannot settle an
-  acknowledged order, or a position the fills do not add up to.
+  acknowledged order, a failed dead-man switch re-arm after recovery, or a
+  position the fills do not add up to.
 - **On a fatal**, the venue cancels its orders by cloid over the socket, if
   it still has one, then cancels whatever still rests on the coin over REST,
-  and refuses further requests. The REST sweep catches an order whose
-  placement landed after the cancel.
+  disarms `scheduleCancel` only if the REST sweep succeeded, and refuses
+  further requests. The REST sweep catches an order whose placement landed
+  after the cancel.
 - **Dropping the venue with orders still open** cancels them the same way.
 - **Rate limits**: no local pacing; a request over the address budget or
   the congestion limit is a `rate_limited` rejection that backs the strategy

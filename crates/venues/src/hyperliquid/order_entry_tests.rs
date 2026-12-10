@@ -1,4 +1,7 @@
-use super::live::{HyperliquidLiveConfig, RecoveryLimits, spawn_live_venue_with};
+use super::live::{
+    HyperliquidLiveConfig, RecoveryLimits, schedule_cancel_action, spawn_live_venue_with,
+    spawn_live_venue_with_heartbeat,
+};
 use super::orders::{
     ACCEPT_WAIT_NS, CancelAction, Cloid, HyperliquidOrders, MAX_POSTS_IN_FLIGHT, cloid_text,
 };
@@ -1590,6 +1593,7 @@ async fn serve(
 struct MockApi {
     url: String,
     replies: Arc<Mutex<HashMap<String, VecDeque<Value>>>>,
+    route_counts: Arc<Mutex<HashMap<String, usize>>>,
     actions: std_mpsc::Receiver<Value>,
 }
 
@@ -1600,6 +1604,8 @@ impl MockApi {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let replies = Arc::new(Mutex::new(HashMap::new()));
         let shared = replies.clone();
+        let route_counts = Arc::new(Mutex::new(HashMap::new()));
+        let shared_counts = route_counts.clone();
         let (actions_tx, actions) = std_mpsc::channel();
         thread::spawn(move || {
             for stream in listener.incoming() {
@@ -1631,6 +1637,7 @@ impl MockApi {
                 } else {
                     body["type"].as_str().unwrap_or_default().to_owned()
                 };
+                *shared_counts.lock().unwrap().entry(route.clone()).or_insert(0) += 1;
                 let reply = {
                     let mut replies = shared.lock().unwrap();
                     replies
@@ -1657,6 +1664,7 @@ impl MockApi {
         let api = Self {
             url,
             replies,
+            route_counts,
             actions,
         };
         api.reply(
@@ -1687,6 +1695,10 @@ impl MockApi {
             "exchange:updateLeverage",
             json!({"status": "ok", "response": {"type": "default"}}),
         );
+        api.reply(
+            "exchange:scheduleCancel",
+            json!({"status": "ok", "response": {"type": "default"}}),
+        );
         api.reply("exchange:cancel", json!({"status": "ok", "response": {"type": "cancel", "data": {"statuses": ["success"]}}}));
         api
     }
@@ -1701,6 +1713,15 @@ impl MockApi {
             .lock()
             .unwrap()
             .insert(route.to_owned(), bodies.into());
+    }
+
+    fn route_count(&self, route: &str) -> usize {
+        self.route_counts
+            .lock()
+            .unwrap()
+            .get(route)
+            .copied()
+            .unwrap_or(0)
     }
 
     /// The next action sent to `/exchange` of type `kind`, skipping others.
@@ -2474,3 +2495,409 @@ fn hyperliquid_testnet_recovers_our_signer_from_our_signature() {
         );
     }
 }
+
+#[test]
+fn schedule_cancel_action_wire_format_and_signing() {
+    let arm = schedule_cancel_action(Some(1_700_000_030_000));
+    assert_eq!(
+        arm.to_json(),
+        r#"{"type":"scheduleCancel","time":1700000030000}"#
+    );
+    let disarm = schedule_cancel_action(None);
+    assert_eq!(disarm.to_json(), r#"{"type":"scheduleCancel"}"#);
+
+    let mut signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let signed_arm = signer.sign(arm, 1_700_000_000_000).unwrap();
+    let signed_disarm = signer.sign(disarm, 1_700_000_000_001).unwrap();
+    assert_ne!(signed_arm.signature, signed_disarm.signature);
+}
+
+#[test]
+fn dead_man_switch_arms_at_startup_refreshes_on_heartbeat_and_disarms_on_clean_shutdown() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let venue = spawn_live_venue_with_heartbeat(
+        live_config(&socket, &api),
+        signer,
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+        Duration::from_millis(80),
+    )
+    .unwrap();
+
+    // 1. Startup must arm scheduleCancel with a future timestamp (>= now + 5s).
+    let armed = api.expect_action("scheduleCancel");
+    let armed_time = armed["action"]["time"]
+        .as_u64()
+        .expect("startup scheduleCancel must include time");
+    let now_ms = crate::worker::now_timestamp_ns() / 1_000_000;
+    assert!(
+        armed_time >= now_ms + 5_000,
+        "armed_time {armed_time} should be at least 5s in the future relative to {now_ms}"
+    );
+
+    // 2. Heartbeat must refresh scheduleCancel with a newer timestamp.
+    let refreshed = api.expect_action("scheduleCancel");
+    let refreshed_time = refreshed["action"]["time"]
+        .as_u64()
+        .expect("refresh scheduleCancel must include time");
+    assert!(
+        refreshed_time >= armed_time,
+        "refreshed time {refreshed_time} should advance from {armed_time}"
+    );
+
+    // 3. Clean shutdown (no open orders) must disarm by omitting `time`.
+    drop(venue);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut disarmed = false;
+    while Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if let Ok(body) = api.actions.recv_timeout(left)
+            && body["action"]["type"] == "scheduleCancel"
+            && body["action"].get("time").is_none()
+        {
+            disarmed = true;
+            break;
+        }
+    }
+    assert!(disarmed, "clean shutdown must disarm scheduleCancel");
+}
+
+#[test]
+fn dead_man_switch_startup_arm_failure_aborts_startup() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    api.reply(
+        "exchange:scheduleCancel",
+        json!({"status": "err", "response": "scheduleCancel rejected"}),
+    );
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let err = spawn_live_venue_with(live_config(&socket, &api), signer, RecoveryLimits::default())
+        .err()
+        .expect("startup must fail when arming scheduleCancel fails");
+    assert!(
+        err.message().contains("dead-man switch"),
+        "unexpected error: {}",
+        err.message()
+    );
+}
+
+#[test]
+fn dead_man_switch_volume_gate_disables_switch_without_aborting_startup() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    api.reply(
+        "exchange:scheduleCancel",
+        json!({
+            "status": "err",
+            "response": "Cannot set scheduled cancel time until enough volume traded. Required: $1000000."
+        }),
+    );
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let mut venue = spawn_live_venue_with_heartbeat(
+        live_config(&socket, &api),
+        signer,
+        RecoveryLimits::default(),
+        Duration::from_millis(60),
+    )
+    .unwrap();
+
+    // Consume the single startup attempt.
+    let _attempt = api.expect_action("scheduleCancel");
+    // Wait across a couple of heartbeat intervals; no refresh should be sent.
+    thread::sleep(Duration::from_millis(160));
+    assert!(venue.check_health().is_ok());
+    drop(venue);
+
+    assert_eq!(
+        api.route_count("exchange:scheduleCancel"),
+        1,
+        "volume-gated account must not send periodic refreshes or shutdown disarm"
+    );
+}
+
+#[test]
+fn dead_man_switch_refresh_failure_triggers_recovery_and_rearms() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    // 1st call (startup arm): ok; 2nd call (heartbeat refresh): err; 3rd call (recovery re-arm): ok.
+    api.replies(
+        "exchange:scheduleCancel",
+        vec![
+            json!({"status": "ok", "response": {"type": "default"}}),
+            json!({"status": "err", "response": "transient scheduleCancel failure"}),
+            json!({"status": "ok", "response": {"type": "default"}}),
+        ],
+    );
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let mut venue = spawn_live_venue_with_heartbeat(
+        live_config(&socket, &api),
+        signer,
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+        Duration::from_millis(80),
+    )
+    .unwrap();
+
+    // Startup arm, then failed refresh, then recovery re-arm on a new socket.
+    let _startup = api.expect_action("scheduleCancel");
+    let _failed_refresh = api.expect_action("scheduleCancel");
+    let rearmed = api.expect_action("scheduleCancel");
+    assert!(
+        rearmed["action"]["time"].as_u64().is_some(),
+        "recovery must re-arm scheduleCancel with a future time"
+    );
+    assert!(
+        socket.connections.lock().unwrap().len() >= 2,
+        "failed refresh must trigger reconnect recovery on a new socket"
+    );
+    // Venue should still be healthy after recovery.
+    assert!(venue.check_health().is_ok());
+    drop(venue);
+}
+
+#[test]
+fn dead_man_switch_refresh_failure_and_rearm_failure_is_fatal() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    // Startup arm succeeds; every subsequent scheduleCancel fails.
+    api.replies(
+        "exchange:scheduleCancel",
+        vec![
+            json!({"status": "ok", "response": {"type": "default"}}),
+            json!({"status": "err", "response": "daily trigger limit reached"}),
+        ],
+    );
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let mut venue = spawn_live_venue_with_heartbeat(
+        live_config(&socket, &api),
+        signer,
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+        Duration::from_millis(80),
+    )
+    .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut fatal_err = None;
+    while Instant::now() < deadline {
+        match venue.check_health() {
+            Ok(()) => thread::sleep(Duration::from_millis(20)),
+            Err(err) => {
+                fatal_err = Some(err);
+                break;
+            }
+        }
+    }
+    let err = fatal_err.expect("venue must stop fatally when recovery cannot re-arm scheduleCancel");
+    assert!(
+        err.message().contains("dead-man switch"),
+        "unexpected fatal error: {}",
+        err.message()
+    );
+}
+
+#[test]
+fn dead_man_switch_not_disarmed_when_shutdown_sweep_fails() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let mut venue = spawn_live_venue_with(
+        live_config(&socket, &api),
+        signer,
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+    )
+    .unwrap();
+
+    // Consume startup arm and record openOrders count before shutdown.
+    let _armed = api.expect_action("scheduleCancel");
+    let open_orders_before = api.route_count("openOrders");
+
+    // Submit an order and accept it so `has_open_orders()` is true on drop.
+    venue
+        .submit(submit("open1", Side::Buy, 60_000.0, 0.001))
+        .unwrap();
+    let post = socket.expect("order");
+    let post_id = post["id"].as_u64().unwrap();
+    socket.send(json!({
+        "channel": "post",
+        "data": {
+            "id": post_id,
+            "response": {
+                "type": "action",
+                "payload": {
+                    "status": "ok",
+                    "response": {
+                        "type": "order",
+                        "data": {"statuses": [{"resting": {"oid": 7001}}]}
+                    }
+                }
+            }
+        }
+    }));
+    wait_for(&mut venue, |events| {
+        events.iter().any(|e| {
+            matches!(e, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "open1")
+        })
+    });
+
+    // Make the REST sweep fail (openOrders returns a non-array error payload).
+    api.reply("openOrders", json!({"error": "rest unavailable"}));
+
+    // WorkerVenue::drop synchronously joins the worker thread.
+    drop(venue);
+    assert!(
+        api.route_count("openOrders") > open_orders_before,
+        "shutdown sweep must have queried openOrders"
+    );
+    while let Ok(body) = api.actions.try_recv() {
+        if body["action"]["type"] == "scheduleCancel" {
+            assert!(
+                body["action"].get("time").is_some(),
+                "must not disarm scheduleCancel after a failed shutdown sweep: {body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dead_man_switch_not_disarmed_when_cancel_oids_returns_per_order_error() {
+    let socket = MockSocket::start();
+    let api = MockApi::start();
+    let signer = HyperliquidSigner::new(KEY, true).unwrap();
+    let mut venue = spawn_live_venue_with(
+        live_config(&socket, &api),
+        signer,
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+    )
+    .unwrap();
+
+    let _armed = api.expect_action("scheduleCancel");
+    venue
+        .submit(submit("open1", Side::Buy, 60_000.0, 0.001))
+        .unwrap();
+    let post = socket.expect("order");
+    let post_id = post["id"].as_u64().unwrap();
+    socket.send(json!({
+        "channel": "post",
+        "data": {
+            "id": post_id,
+            "response": {
+                "type": "action",
+                "payload": {
+                    "status": "ok",
+                    "response": {
+                        "type": "order",
+                        "data": {"statuses": [{"resting": {"oid": 7002}}]}
+                    }
+                }
+            }
+        }
+    }));
+    wait_for(&mut venue, |events| {
+        events.iter().any(|e| {
+            matches!(e, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "open1")
+        })
+    });
+
+    // REST openOrders still sees the order, and /exchange cancel returns top-level
+    // status "ok" with a per-order error entry.
+    api.reply("openOrders", json!([{"coin": "BTC", "oid": 7002}]));
+    api.reply(
+        "exchange:cancel",
+        json!({"status": "ok", "response": {"type": "cancel", "data": {"statuses": [{"error": "rate limit exceeded"}]}}}),
+    );
+
+    drop(venue);
+    assert!(
+        api.route_count("exchange:cancel") >= 1,
+        "shutdown REST sweep must have attempted cancel_oids"
+    );
+    while let Ok(body) = api.actions.try_recv() {
+        if body["action"]["type"] == "scheduleCancel" {
+            assert!(
+                body["action"].get("time").is_some(),
+                "must not disarm scheduleCancel when cancel_oids reports per-order error: {body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dead_man_switch_fatal_disarms_only_after_clean_sweep() {
+    // 1. Fatal error with clean REST sweep disarms scheduleCancel.
+    {
+        let socket = MockSocket::start();
+        let api = MockApi::start();
+        let signer = HyperliquidSigner::new(KEY, true).unwrap();
+        let mut venue =
+            spawn_live_venue_with(live_config(&socket, &api), signer, RecoveryLimits::default())
+                .unwrap();
+        let _armed = api.expect_action("scheduleCancel");
+
+        // Trigger a fatal parse error (invalid JSON) on the socket.
+        socket.send(json!("not-an-object"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && venue.check_health().is_ok() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(venue.check_health().is_err());
+        drop(venue);
+
+        let mut disarmed = false;
+        while let Ok(body) = api.actions.try_recv() {
+            if body["action"]["type"] == "scheduleCancel" && body["action"].get("time").is_none() {
+                disarmed = true;
+            }
+        }
+        assert!(disarmed, "fatal with clean REST sweep must disarm scheduleCancel");
+    }
+
+    // 2. Fatal error with failing REST sweep keeps scheduleCancel armed.
+    {
+        let socket = MockSocket::start();
+        let api = MockApi::start();
+        let signer = HyperliquidSigner::new(KEY, true).unwrap();
+        let mut venue =
+            spawn_live_venue_with(live_config(&socket, &api), signer, RecoveryLimits::default())
+                .unwrap();
+        let _armed = api.expect_action("scheduleCancel");
+        api.reply("openOrders", json!({"error": "rest down"}));
+
+        socket.send(json!("not-an-object"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && venue.check_health().is_ok() {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(venue.check_health().is_err());
+        drop(venue);
+
+        while let Ok(body) = api.actions.try_recv() {
+            if body["action"]["type"] == "scheduleCancel" {
+                assert!(
+                    body["action"].get("time").is_some(),
+                    "fatal with failed REST sweep must not disarm scheduleCancel: {body}"
+                );
+            }
+        }
+    }
+}
+

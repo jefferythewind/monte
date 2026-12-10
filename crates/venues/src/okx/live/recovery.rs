@@ -9,8 +9,9 @@
 //!    open order until all are settled.
 //! 5. Confirm the account's position (perps) or base balance (spot) matches
 //!    what the counted fills add up to; any mismatch is fatal.
+//! 6. Re-arm OKX's `cancel-all-after` dead-man switch before resuming trading.
 
-use super::{Session, VENUE, open_session};
+use super::{DEAD_MAN_SWITCH_TIMEOUT_SECS, Session, VENUE, open_session};
 use crate::live_session::{
     SessionEnd, disconnected, drain_commands_during_recovery, fatal as session_fatal,
     position_confirmed, read_frame, reject_command_during_recovery, retry_until,
@@ -63,6 +64,20 @@ impl Session {
         let settle_deadline = Instant::now() + self.limits.settle;
         self.settle_open_orders(&inst_id, settle_deadline).await?;
         self.confirm_account_state(settle_deadline).await?;
+
+        self.drain_dead_man_refresh().await;
+        if let Err(error) = self
+            .rest
+            .cancel_all_after(DEAD_MAN_SWITCH_TIMEOUT_SECS)
+            .await
+        {
+            return Err(SessionEnd::Fatal {
+                error: ExecutionError::new(format!(
+                    "OKX could not re-arm dead-man switch after recovery: {error}"
+                )),
+                connected: true,
+            });
+        }
 
         eprintln!("{VENUE} recovered");
         Ok(())

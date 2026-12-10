@@ -1,7 +1,9 @@
 //! Tests for OKX order entry (spot and perpetual swaps): pure order-state
 //! machine tests and end-to-end tests against a local fake OKX HTTP + WS server.
 
-use super::live::{OkxLiveConfig, RecoveryLimits, spawn_live_venue_with};
+use super::live::{
+    OkxLiveConfig, RecoveryLimits, spawn_live_venue_with, spawn_live_venue_with_heartbeat,
+};
 use super::orders::{CancelAction, OkxOrders};
 use super::signing::OkxCredentials;
 use super::units::OrderUnits;
@@ -13,7 +15,7 @@ use monte_execution::{
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -582,6 +584,14 @@ struct FakeOkxState {
     drop_after_first_order: bool,
     ws_connections: usize,
     ws_cancels_received: Vec<String>,
+    /// Recorded `timeOut` values sent to `POST /api/v5/trade/cancel-all-after`.
+    cancel_all_after_calls: Vec<String>,
+    /// Scripted replies for `POST /api/v5/trade/cancel-all-after` (the last repeats).
+    cancel_all_after_replies: VecDeque<Value>,
+    /// If true, `GET /api/v5/trade/orders-pending` returns an error response.
+    fail_pending_orders: bool,
+    /// Number of `GET /api/v5/trade/orders-pending` requests handled.
+    pending_orders_calls: usize,
 }
 
 struct FakeOkxServer {
@@ -699,7 +709,24 @@ fn handle_fake_http(method: &str, path: &str, body: &str, state: &Arc<Mutex<Fake
         ));
         return json!({"code": "0", "msg": "", "data": [{}]});
     }
+    if path.starts_with("/api/v5/trade/cancel-all-after") && method == "POST" {
+        let v: Value = serde_json::from_str(body).unwrap_or_default();
+        let timeout = v["timeOut"].as_str().unwrap_or("").to_owned();
+        s.cancel_all_after_calls.push(timeout);
+        if let Some(reply) = if s.cancel_all_after_replies.len() > 1 {
+            s.cancel_all_after_replies.pop_front()
+        } else {
+            s.cancel_all_after_replies.front().cloned()
+        } {
+            return reply;
+        }
+        return json!({"code": "0", "msg": "", "data": [{"triggerTime": "1700000030000", "ts": "1700000000000"}]});
+    }
     if path.starts_with("/api/v5/trade/orders-pending") {
+        s.pending_orders_calls += 1;
+        if s.fail_pending_orders {
+            return json!({"code": "50001", "msg": "service temporarily unavailable", "data": []});
+        }
         let data: Vec<Value> = s
             .resting_orders
             .iter()
@@ -1677,5 +1704,330 @@ fn rejection_replies_preserve_exchange_venue_ts() {
     assert_eq!(evs2.len(), 1);
     assert_eq!(evs2[0].venue_ts, Some(1_700_000_000_456_789_000));
 }
+
+fn wait_for_caa_calls(
+    state: &Arc<Mutex<FakeOkxState>>,
+    timeout: Duration,
+    predicate: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let calls = state.lock().unwrap().cancel_all_after_calls.clone();
+        if predicate(&calls) || std::time::Instant::now() >= deadline {
+            return calls;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[test]
+fn dead_man_switch_arms_at_startup_refreshes_on_heartbeat_and_disarms_on_clean_shutdown() {
+    let server = FakeOkxServer::start(FakeOkxState::default());
+    let (venue, _) = spawn_live_venue_with_heartbeat(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".to_owned(),
+            tick_size: 0.1,
+            rest_url: server.rest_url.clone(),
+            websocket_url: server.ws_url.clone(),
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+        Duration::from_millis(80),
+    )
+    .unwrap();
+
+    // 1. Startup arms with "30", heartbeat refreshes with "30".
+    let calls = wait_for_caa_calls(&server.state, Duration::from_secs(3), |c| c.len() >= 2);
+    assert!(calls.len() >= 2, "expected startup + refresh calls: {calls:?}");
+    assert_eq!(calls[0], "30");
+    assert_eq!(calls[1], "30");
+
+    // 2. Clean shutdown (no open orders) disarms with "0".
+    drop(venue);
+    let calls = wait_for_caa_calls(&server.state, Duration::from_secs(3), |c| {
+        c.last().map(String::as_str) == Some("0")
+    });
+    assert_eq!(
+        calls.last().map(String::as_str),
+        Some("0"),
+        "clean shutdown must disarm cancel-all-after with timeOut=0: {calls:?}"
+    );
+}
+
+#[test]
+fn dead_man_switch_startup_arm_failure_aborts_startup() {
+    let mut initial = FakeOkxState::default();
+    initial.cancel_all_after_replies.push_back(json!({
+        "code": "50001", "msg": "cancel-all-after refused", "data": []
+    }));
+    let server = FakeOkxServer::start(initial);
+    let err = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".to_owned(),
+            tick_size: 0.1,
+            rest_url: server.rest_url.clone(),
+            websocket_url: server.ws_url.clone(),
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits::default(),
+    )
+    .err()
+    .expect("startup must fail when arming cancel-all-after fails");
+    assert!(
+        err.message().contains("dead-man switch"),
+        "unexpected error: {}",
+        err.message()
+    );
+}
+
+#[test]
+fn dead_man_switch_refresh_failure_triggers_recovery_and_rearms() {
+    let mut initial = FakeOkxState::default();
+    initial.cancel_all_after_replies.extend([
+        // 1. Startup arm succeeds.
+        json!({"code": "0", "msg": "", "data": [{"triggerTime": "1700000030000", "ts": "1700000000000"}]}),
+        // 2. Heartbeat refresh fails -> triggers disconnect recovery.
+        json!({"code": "50001", "msg": "transient caa error", "data": []}),
+        // 3. Recovery re-arm (and subsequent calls) succeed.
+        json!({"code": "0", "msg": "", "data": [{"triggerTime": "1700000060000", "ts": "1700000030000"}]}),
+    ]);
+    let server = FakeOkxServer::start(initial);
+    let (mut venue, _) = spawn_live_venue_with_heartbeat(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".to_owned(),
+            tick_size: 0.1,
+            rest_url: server.rest_url.clone(),
+            websocket_url: server.ws_url.clone(),
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+        Duration::from_millis(80),
+    )
+    .unwrap();
+
+    // Wait for startup arm, failed refresh, and recovery reconnect + re-arm.
+    let calls = wait_for_caa_calls(&server.state, Duration::from_secs(3), |c| c.len() >= 3);
+    assert!(calls.len() >= 3, "expected startup, failed refresh, re-arm: {calls:?}");
+    assert_eq!(calls[0], "30");
+    assert_eq!(calls[1], "30");
+    assert_eq!(calls[2], "30");
+    assert!(
+        server.state.lock().unwrap().ws_connections >= 2,
+        "failed refresh must trigger reconnect recovery"
+    );
+    assert!(venue.check_health().is_ok());
+    drop(venue);
+}
+
+#[test]
+fn dead_man_switch_refresh_failure_and_rearm_failure_is_fatal() {
+    let mut initial = FakeOkxState::default();
+    initial.cancel_all_after_replies.extend([
+        // 1. Startup arm succeeds.
+        json!({"code": "0", "msg": "", "data": [{"triggerTime": "1700000030000", "ts": "1700000000000"}]}),
+        // 2. Heartbeat refresh and recovery re-arm both fail.
+        json!({"code": "50001", "msg": "caa permanently refused", "data": []}),
+    ]);
+    let server = FakeOkxServer::start(initial);
+    let (mut venue, _) = spawn_live_venue_with_heartbeat(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".to_owned(),
+            tick_size: 0.1,
+            rest_url: server.rest_url.clone(),
+            websocket_url: server.ws_url.clone(),
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits {
+            reconnect: Duration::from_secs(2),
+            settle: Duration::from_secs(2),
+            poll: Duration::from_millis(50),
+        },
+        Duration::from_millis(80),
+    )
+    .unwrap();
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut fatal_err = None;
+    while std::time::Instant::now() < deadline {
+        match venue.check_health() {
+            Ok(()) => std::thread::sleep(Duration::from_millis(20)),
+            Err(err) => {
+                fatal_err = Some(err);
+                break;
+            }
+        }
+    }
+    let err = fatal_err.expect("venue must stop fatally when recovery cannot re-arm cancel-all-after");
+    assert!(
+        err.message().contains("dead-man switch"),
+        "unexpected fatal error: {}",
+        err.message()
+    );
+}
+
+#[test]
+fn dead_man_switch_not_disarmed_when_shutdown_sweep_fails() {
+    let server = FakeOkxServer::start(FakeOkxState::default());
+    let (mut venue, _) = spawn_live_venue_with(
+        OkxLiveConfig {
+            instrument: InstrumentId::from("OKX.BTCUSDTP"),
+            inst_id: "BTC-USDT-SWAP".to_owned(),
+            tick_size: 0.1,
+            rest_url: server.rest_url.clone(),
+            websocket_url: server.ws_url.clone(),
+            credentials: test_credentials(),
+            leverage: Some(5),
+        },
+        RecoveryLimits::default(),
+    )
+    .unwrap();
+
+    // Place and accept an order so `has_open_orders()` is true on drop.
+    venue
+        .submit(submit_req(
+            "OKX.BTCUSDTP",
+            "open1",
+            Side::Buy,
+            95_000.0,
+            0.001,
+            true,
+            TimeInForce::Gtc,
+        ))
+        .unwrap();
+    let accepted = poll_until(&mut venue, Duration::from_secs(3), |e| {
+        matches!(e, OrderEvent::Accepted { internal_order_id, .. } if internal_order_id.as_str() == "open1")
+    });
+    assert!(!accepted.is_empty());
+
+    // Fail the REST pending-orders sweep on shutdown.
+    let pending_before = server.state.lock().unwrap().pending_orders_calls;
+    server.state.lock().unwrap().fail_pending_orders = true;
+    // WorkerVenue::drop synchronously joins the worker thread.
+    drop(venue);
+
+    let state = server.state.lock().unwrap();
+    assert!(
+        state.pending_orders_calls > pending_before,
+        "shutdown sweep must have queried orders-pending"
+    );
+    assert_eq!(
+        state.cancel_all_after_calls,
+        vec!["30".to_owned()],
+        "must not disarm cancel-all-after when shutdown REST sweep fails"
+    );
+}
+
+#[test]
+fn dead_man_switch_fatal_disarms_only_after_clean_sweep() {
+    // 1. Fatal error (failed recovery re-arm) with clean REST sweep disarms ("0").
+    {
+        let mut initial = FakeOkxState::default();
+        initial.cancel_all_after_replies.extend([
+            // Startup arm succeeds.
+            json!({"code": "0", "msg": "", "data": [{"triggerTime": "1700000030000", "ts": "1700000000000"}]}),
+            // Heartbeat refresh fails -> recovery.
+            json!({"code": "50001", "msg": "refresh failed", "data": []}),
+            // Recovery re-arm fails -> Fatal.
+            json!({"code": "50001", "msg": "rearm failed", "data": []}),
+            // Fatal clean-sweep disarm ("0") succeeds.
+            json!({"code": "0", "msg": "", "data": [{"triggerTime": "0", "ts": "1700000000000"}]}),
+        ]);
+        let server = FakeOkxServer::start(initial);
+        let (mut venue, _) = spawn_live_venue_with_heartbeat(
+            OkxLiveConfig {
+                instrument: InstrumentId::from("OKX.BTCUSDTP"),
+                inst_id: "BTC-USDT-SWAP".to_owned(),
+                tick_size: 0.1,
+                rest_url: server.rest_url.clone(),
+                websocket_url: server.ws_url.clone(),
+                credentials: test_credentials(),
+                leverage: Some(5),
+            },
+            RecoveryLimits {
+                reconnect: Duration::from_secs(2),
+                settle: Duration::from_secs(2),
+                poll: Duration::from_millis(50),
+            },
+            Duration::from_millis(80),
+        )
+        .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline && venue.check_health().is_ok() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(venue.check_health().is_err());
+        drop(venue);
+
+        let calls = server.state.lock().unwrap().cancel_all_after_calls.clone();
+        assert_eq!(
+            calls.last().map(String::as_str),
+            Some("0"),
+            "fatal with clean REST sweep must disarm cancel-all-after: {calls:?}"
+        );
+    }
+
+    // 2. Fatal error with failing REST sweep does NOT disarm.
+    {
+        let mut initial = FakeOkxState::default();
+        initial.cancel_all_after_replies.extend([
+            json!({"code": "0", "msg": "", "data": [{"triggerTime": "1700000030000", "ts": "1700000000000"}]}),
+            json!({"code": "50001", "msg": "refresh failed", "data": []}),
+            json!({"code": "50001", "msg": "rearm failed", "data": []}),
+            json!({"code": "0", "msg": "", "data": [{"triggerTime": "0", "ts": "1700000000000"}]}),
+        ]);
+        let server = FakeOkxServer::start(initial);
+        let (mut venue, _) = spawn_live_venue_with_heartbeat(
+            OkxLiveConfig {
+                instrument: InstrumentId::from("OKX.BTCUSDTP"),
+                inst_id: "BTC-USDT-SWAP".to_owned(),
+                tick_size: 0.1,
+                rest_url: server.rest_url.clone(),
+                websocket_url: server.ws_url.clone(),
+                credentials: test_credentials(),
+                leverage: Some(5),
+            },
+            RecoveryLimits {
+                reconnect: Duration::from_secs(2),
+                settle: Duration::from_secs(2),
+                poll: Duration::from_millis(50),
+            },
+            Duration::from_millis(80),
+        )
+        .unwrap();
+
+        // Fail REST pending-orders sweep after startup has completed.
+        server.state.lock().unwrap().fail_pending_orders = true;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < deadline && venue.check_health().is_ok() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(venue.check_health().is_err());
+        drop(venue);
+
+        let calls = server.state.lock().unwrap().cancel_all_after_calls.clone();
+        assert!(
+            !calls.iter().any(|t| t == "0"),
+            "fatal with failed REST sweep must not disarm cancel-all-after: {calls:?}"
+        );
+    }
+}
+
 
 
