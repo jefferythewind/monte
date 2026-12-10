@@ -750,6 +750,7 @@ fn submit(id: &str, instrument: &str, side: Side, price: f64, qty: f64, post_onl
         price,
         quantity: qty,
         post_only,
+        reference_price: None,
     }
 }
 

@@ -102,6 +102,7 @@ fn submit_req(
         quantity,
         time_in_force: tif,
         post_only,
+        reference_price: None,
     }
 }
 

@@ -254,13 +254,13 @@ fn runtime_global_gating_blocks_risk_increasing_intents_in_reduce_only() {
     let mut runtime = StrategyRuntime::new(state);
     runtime.set_position_for_instrument("KURU1.MONUSDC", 500.0);
 
-    assert_eq!(runtime.gate_intent(submit_ioc(Side::Buy)), None,);
+    assert_eq!(runtime.gate_intent(submit_ioc(Side::Buy), None), None);
     assert_eq!(
-        runtime.gate_intent(submit_ioc(Side::Sell)),
+        runtime.gate_intent(submit_ioc(Side::Sell), None),
         Some(submit_ioc(Side::Sell)),
     );
     assert_eq!(
-        runtime.gate_intent(cancel(Side::Buy)),
+        runtime.gate_intent(cancel(Side::Buy), None),
         Some(cancel(Side::Buy)),
     );
 }
@@ -276,12 +276,462 @@ fn runtime_allows_only_cancels_when_stopped_or_paused() {
         state.mode = mode;
         let runtime = StrategyRuntime::new(state.clone());
 
-        assert_eq!(runtime.gate_intent(submit_ioc(Side::Sell)), None);
+        assert_eq!(runtime.gate_intent(submit_ioc(Side::Sell), None), None);
         assert_eq!(
-            runtime.gate_intent(cancel(Side::Sell)),
+            runtime.gate_intent(cancel(Side::Sell), None),
             Some(cancel(Side::Sell))
         );
     }
+}
+
+#[test]
+fn runtime_price_collar_blocks_out_of_band_orders_and_cancels_modifies() {
+    let instrument = InstrumentId::from("KURU2.MONUSDC");
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    let runtime = StrategyRuntime::new(state)
+        .with_max_order_price_deviation_bps(instrument.clone(), 500.0);
+    // Symmetric book: microprice = 100.0; 500 bps band is [95.0, 105.0].
+    let book = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(99.0, 10.0)],
+        vec![BookLevel::new(101.0, 10.0)],
+    );
+
+    let submit_limit = |side, price| OrderIntent::SubmitLimit {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: instrument.clone(),
+        side,
+        price,
+        quantity: 10.0,
+        post_only: false,
+    };
+    let submit_ioc_at = |side, limit_price| OrderIntent::SubmitIoc {
+        actor_id: ActorId::from("Aggressor:a1"),
+        instrument: instrument.clone(),
+        side,
+        limit_price,
+        quantity: 10.0,
+    };
+    let modify_limit = |side, price| OrderIntent::ModifyLimit {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: instrument.clone(),
+        side,
+        price,
+        quantity: 10.0,
+    };
+
+    // Within 500 bps passes for limit, IOC, and modify.
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Buy, 105.0), Some(&book)),
+        Some(submit_limit(Side::Buy, 105.0))
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_ioc_at(Side::Sell, 95.0), Some(&book)),
+        Some(submit_ioc_at(Side::Sell, 95.0))
+    );
+    assert_eq!(
+        runtime.gate_intent(modify_limit(Side::Sell, 96.0), Some(&book)),
+        Some(modify_limit(Side::Sell, 96.0))
+    );
+
+    // Inflated buy and low-priced sell are blocked for SubmitLimit and SubmitIoc.
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Buy, 105.01), Some(&book)),
+        None
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Sell, 94.99), Some(&book)),
+        None
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_ioc_at(Side::Buy, 120.0), Some(&book)),
+        None
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_ioc_at(Side::Sell, 1.0), Some(&book)),
+        None
+    );
+
+    // Out-of-band ModifyLimit converts to Cancel so the stale resting order is pulled.
+    assert_eq!(
+        runtime.gate_intent(modify_limit(Side::Sell, 50.0), Some(&book)),
+        Some(OrderIntent::Cancel {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: instrument.clone(),
+            side: Side::Sell,
+        })
+    );
+
+    // Fails closed on empty or crossed book when collar is configured.
+    let empty_book = BookEvent::new(instrument.clone(), Vec::new(), Vec::new());
+    let crossed_book = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(102.0, 10.0)],
+        vec![BookLevel::new(101.0, 10.0)],
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Buy, 100.0), Some(&empty_book)),
+        None
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Buy, 100.0), Some(&crossed_book)),
+        None
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Buy, 100.0), None),
+        None
+    );
+
+    // One-sided book falls back to the available side's best price.
+    let bid_only_book = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(100.0, 10.0)],
+        Vec::new(),
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Sell, 102.0), Some(&bid_only_book)),
+        Some(submit_limit(Side::Sell, 102.0))
+    );
+    assert_eq!(
+        runtime.gate_intent(submit_limit(Side::Sell, 10.0), Some(&bid_only_book)),
+        None
+    );
+
+    // Cancels always pass even with no book.
+    let cancel_intent = OrderIntent::Cancel {
+        actor_id: ActorId::from("Quoter:q1"),
+        instrument: instrument.clone(),
+        side: Side::Sell,
+    };
+    assert_eq!(
+        runtime.gate_intent(cancel_intent.clone(), None),
+        Some(cancel_intent)
+    );
+
+    // ReducePosition still applies the price collar to reducing orders.
+    let mut reduce_state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    reduce_state.mode = StrategyMode::ReducePosition;
+    let mut reduce_runtime = StrategyRuntime::new(reduce_state)
+        .with_max_order_price_deviation_bps(instrument.clone(), 500.0);
+    reduce_runtime.set_position_for_instrument(instrument.clone(), 100.0);
+    assert_eq!(
+        reduce_runtime.gate_intent(submit_limit(Side::Sell, 96.0), Some(&book)),
+        Some(submit_limit(Side::Sell, 96.0))
+    );
+    assert_eq!(
+        reduce_runtime.gate_intent(submit_limit(Side::Sell, 50.0), Some(&book)),
+        None
+    );
+    assert_eq!(
+        reduce_runtime.gate_intent(modify_limit(Side::Sell, 50.0), Some(&book)),
+        Some(OrderIntent::Cancel {
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: instrument.clone(),
+            side: Side::Sell,
+        })
+    );
+    // Risk-increasing Buy is blocked by ReducePosition before the collar.
+    assert_eq!(
+        reduce_runtime.gate_intent(submit_limit(Side::Buy, 100.0), Some(&book)),
+        None
+    );
+}
+
+#[test]
+fn runtime_price_collar_excludes_own_resting_orders_from_book_reference() {
+    let instrument = InstrumentId::from("KURU2.MONUSDC");
+    let state = flat_state(DrawdownParams::new(500.0, 1500.0));
+    let mut runtime = StrategyRuntime::new(state)
+        .with_max_order_price_deviation_bps(instrument.clone(), 500.0)
+        .with_feeds_show_own_orders(true);
+    let quoter = Quoter::new(
+        ActorParams::new(
+            "Quoter:q1",
+            instrument.clone(),
+            10.0,
+            monte_actors::IterationLimits::quoter(1.0, 1.0, 0.0),
+            2.0,
+            0.0,
+            0.0,
+        ),
+        0.5,
+    );
+    // Our own resting ask sits at 50.0 (10 qty) and a PendingCancel bid at 99.0 (5 qty),
+    // while external depth is 99.0 (15 total -> 10 external) / 101.0 (10 external).
+    let slot = ActorSlot::new(Box::new(quoter), "Midpoint:fair", instrument.clone(), 0.01)
+        .with_resting_orders(vec![
+            RestingOrder {
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q1|sell|1"),
+                side: Side::Sell,
+                price: 50.0,
+                quantity: 10.0,
+                status: ActorOrderStatus::Resting,
+                parent_internal_order_id: None,
+            },
+            RestingOrder {
+                internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q1|buy|1"),
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 5.0,
+                status: ActorOrderStatus::PendingCancel,
+                parent_internal_order_id: None,
+            },
+        ]);
+    runtime.add_actor(slot);
+
+    let book = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(99.0, 15.0)],
+        vec![BookLevel::new(50.0, 10.0), BookLevel::new(101.0, 10.0)],
+    );
+
+    // Excluding our own ask at 50.0 and partial PendingCancel bid at 99.0 leaves
+    // external BBO 99 (qty 10) / 101 (qty 10) -> microprice 100.0.
+    assert_close(
+        runtime.reference_price_for_book(&instrument, &book).unwrap(),
+        100.0,
+    );
+    // A sell at 52.0 is blocked against the external 100.0 reference (4800 bps > 500 bps).
+    assert_eq!(
+        runtime.gate_intent(
+            OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Sell,
+                price: 52.0,
+                quantity: 10.0,
+                post_only: false,
+            },
+            Some(&book),
+        ),
+        None
+    );
+
+    // When all ask levels are ours, falls back to external bid (99.0).
+    let ask_all_ours = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(99.0, 15.0)],
+        vec![BookLevel::new(50.0, 10.0)],
+    );
+    assert_close(
+        runtime
+            .reference_price_for_book(&instrument, &ask_all_ours)
+            .unwrap(),
+        99.0,
+    );
+
+    // When all levels on both sides are ours, returns None and fails closed.
+    let all_ours = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(99.0, 5.0)],
+        vec![BookLevel::new(50.0, 10.0)],
+    );
+    assert_eq!(runtime.reference_price_for_book(&instrument, &all_ours), None);
+    assert_eq!(
+        runtime.gate_intent(
+            OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 10.0,
+                post_only: false,
+            },
+            Some(&all_ours),
+        ),
+        None
+    );
+
+    // Syncing from OrderManager excludes only orders_on_venue_book, so a
+    // PendingSubmitAndCancel order (never acked onto book) is NOT subtracted.
+    let mut order_manager = OrderManager::new("Strategy:s");
+    let submit_reqs = order_manager
+        .apply_intents(
+            vec![OrderIntent::SubmitLimit {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                price: 99.0,
+                quantity: 10.0,
+                post_only: false,
+            }],
+            1,
+        )
+        .unwrap();
+    let order_id = submit_reqs[0].internal_order_id().clone();
+    // Cancel while still PendingSubmit -> PendingSubmitAndCancel (not on venue book).
+    order_manager
+        .apply_intents(
+            vec![OrderIntent::CancelOrder {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                internal_order_id: order_id,
+            }],
+            2,
+        )
+        .unwrap();
+    runtime.sync_resting_orders(&order_manager);
+    let external_bid_only = BookEvent::new(
+        instrument.clone(),
+        vec![BookLevel::new(99.0, 10.0)],
+        Vec::new(),
+    );
+    assert_close(
+        runtime
+            .reference_price_for_book(&instrument, &external_bid_only)
+            .unwrap(),
+        99.0,
+    );
+}
+
+#[test]
+fn strategy_engine_annotates_submit_and_replace_and_cancels_out_of_collar_modify() {
+    let config = StrategyConfig::from_json(
+        r#"{
+            "actors": [
+                {
+                    "type": "Quoter",
+                    "id": "Quoter:q1",
+                    "instrument": "KURU2.MONUSDC",
+                    "valuation": "Midpoint:ref",
+                    "quantity": 10,
+                    "baseline_edge_bps": 100,
+                    "prop_skew_entry": 0,
+                    "prop_skew_exit": 0,
+                    "iterations_widen": 1,
+                    "iterations_max": 2,
+                    "prop_maintain": 0.5,
+                    "price_change_mode": "modify",
+                    "post_only": true
+                }
+            ],
+            "signals": [
+                {
+                    "type": "Midpoint",
+                    "id": "Midpoint:ref",
+                    "instrument": "COINBASE.MONUSD"
+                }
+            ],
+            "feeds": [
+                {
+                    "type": "KuruBook",
+                    "instrument": "KURU2.MONUSDC"
+                },
+                {
+                    "type": "CoinbaseBook",
+                    "instrument": "COINBASE.MONUSD"
+                }
+            ],
+            "max_order_price_deviation_bps": {
+                "KURU2.MONUSDC": 500
+            },
+            "pnl_monitor_params": {
+                "drawdown_reduce": 500,
+                "drawdown_shutdown": 1500,
+                "pnl_mark_resume_delay_seconds": 0
+            }
+        }"#,
+    )
+    .unwrap();
+    let mut engine = StrategyEngine::from_config(
+        &config,
+        &RuntimeBuildOptions::new(0.01),
+        &SignalRegistry::with_builtins(),
+    )
+    .unwrap();
+    // Seed traded book: Microprice = (99*10 + 101*30) / (30 + 10) = 100.5.
+    engine
+        .on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+            100,
+            "KURU2.MONUSDC",
+            vec![FeedBookLevel::aggregate(99.0, 30.0)],
+            vec![FeedBookLevel::aggregate(101.0, 10.0)],
+        )))
+        .unwrap();
+    // Seed reference feed at 100.0 -> Quoter submits bid & ask within collar.
+    let submit_cycle = engine
+        .on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+            101,
+            "COINBASE.MONUSD",
+            vec![FeedBookLevel::aggregate(99.5, 10.0)],
+            vec![FeedBookLevel::aggregate(100.5, 10.0)],
+        )))
+        .unwrap();
+    assert_eq!(submit_cycle.order_requests.len(), 2);
+    let mut accept_events = Vec::new();
+    for (idx, request) in submit_cycle.order_requests.iter().enumerate() {
+        match request {
+            OrderRequest::Submit(submit) => {
+                assert_close(submit.reference_price.unwrap(), 100.5);
+                accept_events.push(OrderEvent::Accepted {
+                    timestamp: 102,
+                    internal_order_id: submit.internal_order_id.clone(),
+                    venue_order_id: VenueOrderId::from(format!("v{idx}")),
+                    transaction_hash: None,
+                });
+            }
+            other => panic!("expected Submit, got {other:?}"),
+        }
+    }
+    engine.on_order_events(accept_events).unwrap();
+
+    // Move reference slightly (+100 bps, still inside 500 bps collar) -> Replace with reference_price.
+    let replace_cycle = engine
+        .on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+            110,
+            "COINBASE.MONUSD",
+            vec![FeedBookLevel::aggregate(100.5, 10.0)],
+            vec![FeedBookLevel::aggregate(101.5, 10.0)],
+        )))
+        .unwrap();
+    let replaces: Vec<_> = replace_cycle
+        .order_requests
+        .iter()
+        .filter_map(|req| match req {
+            OrderRequest::Replace(replace) => Some(replace),
+            _ => None,
+        })
+        .collect();
+    assert!(!replaces.is_empty(), "expected Replace requests");
+    for replace in &replaces {
+        assert_close(replace.submit.reference_price.unwrap(), 100.5);
+    }
+
+    // Accept the replacement orders so they are resting again.
+    let mut replace_acks = Vec::new();
+    for (idx, replace) in replaces.iter().enumerate() {
+        replace_acks.push(OrderEvent::CancelAccepted {
+            timestamp: 111,
+            internal_order_id: replace.cancel.internal_order_id.clone(),
+            transaction_hash: None,
+        });
+        replace_acks.push(OrderEvent::Accepted {
+            timestamp: 111,
+            internal_order_id: replace.submit.internal_order_id.clone(),
+            venue_order_id: VenueOrderId::from(format!("v_rep_{idx}")),
+            transaction_hash: None,
+        });
+    }
+    engine.on_order_events(replace_acks).unwrap();
+
+    // Spike reference feed to 200.0 (far outside 500 bps collar) -> ModifyLimit converts to Cancel.
+    let collar_cycle = engine
+        .on_market_data_packet(MarketDataPacket::book_snapshot(BookSnapshot::new(
+            120,
+            "COINBASE.MONUSD",
+            vec![FeedBookLevel::aggregate(199.5, 10.0)],
+            vec![FeedBookLevel::aggregate(200.5, 10.0)],
+        )))
+        .unwrap();
+    assert!(!collar_cycle.order_requests.is_empty());
+    assert!(
+        collar_cycle
+            .order_requests
+            .iter()
+            .all(|req| matches!(req, OrderRequest::Cancel(_))),
+        "out-of-collar modify must emit only Cancel requests, got {:?}",
+        collar_cycle.order_requests
+    );
 }
 
 #[test]

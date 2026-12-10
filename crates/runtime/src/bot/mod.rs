@@ -3712,6 +3712,7 @@ mod tests {
                 price: 1.0,
                 quantity: 2.0,
                 post_only: false,
+                reference_price: None,
             })
             .unwrap();
 

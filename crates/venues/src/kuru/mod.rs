@@ -78,6 +78,8 @@ pub struct KuruLimitOrderRequest {
     pub price: f64,
     pub size: f64,
     pub post_only: bool,
+    #[serde(default)]
+    pub reference_price: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -90,6 +92,8 @@ pub struct KuruIocOrderRequest {
     pub is_buy: bool,
     pub limit_price: f64,
     pub base_quantity: f64,
+    #[serde(default)]
+    pub reference_price: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -481,9 +485,17 @@ impl<C> GuardedKuruExecutionClient<C> {
         internal_order_id: &InternalOrderId,
         price: f64,
         base_quantity: f64,
+        reference_price: Option<f64>,
     ) -> Result<(), KuruClientError> {
         self.limits
-            .check("Kuru", action, internal_order_id, price, base_quantity)
+            .check(
+                "Kuru",
+                action,
+                internal_order_id,
+                price,
+                base_quantity,
+                reference_price,
+            )
             .map_err(KuruClientError::new)
     }
 }
@@ -495,6 +507,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
             &request.internal_order_id,
             request.price,
             request.size,
+            request.reference_price,
         )?;
         self.inner.submit_limit(request)
     }
@@ -505,6 +518,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
             &request.internal_order_id,
             request.limit_price,
             request.base_quantity,
+            request.reference_price,
         )?;
         self.inner.submit_ioc(request)
     }
@@ -524,6 +538,7 @@ impl<C: KuruExecutionClient> KuruExecutionClient for GuardedKuruExecutionClient<
                 &submit.internal_order_id,
                 submit.price,
                 submit.size,
+                submit.reference_price,
             )?;
         }
         self.inner.batch_update(cancels, submits)
@@ -2068,6 +2083,7 @@ pub fn to_kuru_limit_order(
         price: request.price,
         size: request.quantity,
         post_only: request.post_only,
+        reference_price: request.reference_price,
     })
 }
 
@@ -2095,6 +2111,7 @@ pub fn to_kuru_ioc_order(
         is_buy: side_to_is_buy(request.side),
         limit_price: request.price,
         base_quantity: request.quantity,
+        reference_price: request.reference_price,
     })
 }
 
@@ -2460,6 +2477,7 @@ mod tests {
                     price: 99.5,
                     size: 10.0,
                     post_only,
+                    reference_price: None,
                 })]
             );
         }
@@ -2480,6 +2498,7 @@ mod tests {
                 price: 100.0,
                 quantity: 2.5,
                 post_only: false,
+                reference_price: None,
             };
 
             let kuru = to_kuru_ioc_order(&request, &market).unwrap();
@@ -2816,6 +2835,7 @@ mod tests {
             price: 500.0,
             quantity: 3.0,
             post_only: false,
+            reference_price: None,
         };
         let request = to_kuru_ioc_order(&request, &market).unwrap();
         let mut client = GuardedKuruExecutionClient::new(
@@ -2829,6 +2849,54 @@ mod tests {
         let error = client.submit_ioc(request).unwrap_err();
 
         assert!(error.message().contains("exceeds max_quote_notional"));
+        assert!(client.inner().calls.is_empty());
+    }
+
+    #[test]
+    fn guarded_client_rejects_low_priced_sell_using_reference_price() {
+        let market = market();
+        let ioc_request = SubmitOrderRequest {
+            timestamp: 100,
+            internal_order_id: InternalOrderId::from("Strategy:s|Aggressor:a|sell|1"),
+            actor_id: monte_core::ActorId::from("Aggressor:a"),
+            instrument: InstrumentId::from("KURU2.MONUSDC"),
+            side: Side::Sell,
+            order_type: OrderType::Ioc,
+            time_in_force: TimeInForce::Ioc,
+            price: 0.01,
+            quantity: 20.0,
+            post_only: false,
+            reference_price: Some(100.0),
+        };
+        let ioc_request = to_kuru_ioc_order(&ioc_request, &market).unwrap();
+        let limit_request = SubmitOrderRequest {
+            timestamp: 101,
+            internal_order_id: InternalOrderId::from("Strategy:s|Quoter:q|sell|1"),
+            actor_id: monte_core::ActorId::from("Quoter:q"),
+            instrument: InstrumentId::from("KURU2.MONUSDC"),
+            side: Side::Sell,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: 0.01,
+            quantity: 20.0,
+            post_only: false,
+            reference_price: Some(100.0),
+        };
+        let limit_request = to_kuru_limit_order(&limit_request, &market).unwrap();
+        let mut client = GuardedKuruExecutionClient::new(
+            FakeKuruClient::default(),
+            KuruExecutionLimits {
+                max_base_quantity: None,
+                max_quote_notional: Some(1_000.0),
+            },
+        );
+
+        let err = client.submit_ioc(ioc_request).unwrap_err();
+        assert!(err.message().contains("exceeds max_quote_notional"));
+        let err = client.submit_limit(limit_request.clone()).unwrap_err();
+        assert!(err.message().contains("exceeds max_quote_notional"));
+        let err = client.batch_update(Vec::new(), vec![limit_request]).unwrap_err();
+        assert!(err.error.message().contains("exceeds max_quote_notional"));
         assert!(client.inner().calls.is_empty());
     }
 
@@ -2886,6 +2954,7 @@ mod tests {
             price: 99.5,
             quantity: 10.0,
             post_only: false,
+            reference_price: None,
         }
     }
 

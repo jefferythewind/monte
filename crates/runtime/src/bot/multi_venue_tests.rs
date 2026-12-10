@@ -111,6 +111,7 @@ fn submit(instrument: &str, id: &str) -> OrderRequest {
         order_type: monte_core::OrderType::Limit,
         time_in_force: monte_core::TimeInForce::Gtc,
         post_only: true,
+        reference_price: None,
     })
 }
 

@@ -33,6 +33,7 @@ The generated Strategy JSON fully specifies the Strategy. Top-level keys:
 | `feeds` | Generated feed subscriptions. |
 | `feed_settings` | Optional instrument-to-settings map; see [Feed settings](#feed-settings). |
 | `max_short_position` | Optional absolute maximum short exposure in base units, per instrument; see [Position Model](README.md#position-model). |
+| `max_order_price_deviation_bps` | Optional per-instrument price collar in basis points against the instrument's own book (excluding own resting orders). |
 | `global_position_projectors` | Optional position conversion definitions. |
 | `pnl_mark_signal` | Optional Signal ID, or instrument-to-Signal-ID map. Without it, the runtime uses the first Actor valuation for each instrument. |
 | `pnl_monitor_params` | [PnL monitor](README.md#pnl-monitor) parameters. |
@@ -46,7 +47,7 @@ An Actor takes only its `type`'s keys, so `post_only` on an Aggressor fails
 too.
 
 In Python, `Strategy` takes Actors, `pnl_monitor_params`, and optionally
-`pnl_mark_signal`, position settings, `feed_settings`, and `trading_hours`. It takes no
+`pnl_mark_signal`, position settings, `feed_settings`, `max_order_price_deviation_bps`, and `trading_hours`. It takes no
 `signals` parameter: it derives `signals` and `feeds` from the Actors and the
 PnL mark. See
 [Build A Strategy](../../core-workflow/build-a-strategy.md#configure-actors-and-strategy)

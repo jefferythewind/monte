@@ -83,6 +83,10 @@ class Strategy:
     feed_settings: Mapping[str, Mapping[str, Any]] | None = None
     pnl_mark_signal: PnlMarkSignal | None = None
     global_position_projectors: Sequence[GlobalPositionProjector] | None = None
+    #: Optional per-instrument price collar in basis points, e.g.
+    #: ``{"KURU2.MONUSDC": 500}``. Orders priced further than this from the
+    #: instrument's own book (excluding own resting orders) are blocked.
+    max_order_price_deviation_bps: Mapping[str, int | float] | None = None
     #: When the Strategy may place orders; outside them it only cancels.
     #: ``None`` trades at any time.
     trading_hours: TradingHours | None = None
@@ -111,6 +115,10 @@ class Strategy:
             ]
         if self.max_short_position is not None:
             payload["max_short_position"] = self.max_short_position
+        if self.max_order_price_deviation_bps:
+            payload["max_order_price_deviation_bps"] = dict(
+                self.max_order_price_deviation_bps
+            )
         if self.pnl_mark_signal is not None:
             payload["pnl_mark_signal"] = _pnl_mark_signal_to_json(self.pnl_mark_signal)
         if self.trading_hours is not None:

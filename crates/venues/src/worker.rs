@@ -596,6 +596,7 @@ mod tests {
             price: 1.0,
             quantity: 1.0,
             post_only: true,
+            reference_price: None,
         }
     }
 

@@ -77,6 +77,7 @@ fn submit_limit_creates_pending_order_and_venue_request() {
             price: 99.5,
             quantity: 10.0,
             post_only: true,
+            reference_price: None,
         })]
     );
 
@@ -185,6 +186,7 @@ fn modify_cancels_the_parent_and_submits_a_new_order() {
                 price: 99.25,
                 quantity: 6.0,
                 post_only: false,
+                reference_price: None,
             },
         })]
     );

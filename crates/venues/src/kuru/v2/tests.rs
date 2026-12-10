@@ -32,6 +32,7 @@ fn limit(id: &str, side: Side, price: f64, size: f64) -> KuruLimitOrderRequest {
         price,
         size,
         post_only: true,
+        reference_price: None,
     }
 }
 
@@ -57,6 +58,7 @@ fn ioc(id: &str, side: Side, price: f64, quantity: f64) -> KuruIocOrderRequest {
         is_buy: side == Side::Buy,
         limit_price: price,
         base_quantity: quantity,
+        reference_price: None,
     }
 }
 

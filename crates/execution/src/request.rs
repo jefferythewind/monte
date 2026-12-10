@@ -66,6 +66,11 @@ pub struct SubmitOrderRequest {
     pub price: f64,
     pub quantity: f64,
     pub post_only: bool,
+    /// Optional market reference price (the instrument's own book Microprice
+    /// excluding own resting orders, or best bid/ask when one-sided) used by
+    /// [`crate::ExecutionLimits`] to compute notional at `max(price, reference)`
+    /// so low-priced sells cannot bypass `max_quote_notional`.
+    pub reference_price: Option<f64>,
 }
 
 /// A modify: cancel the parent order and submit a new one in its place. A

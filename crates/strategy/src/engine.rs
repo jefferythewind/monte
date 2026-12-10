@@ -852,7 +852,7 @@ impl StrategyEngine {
             record_profile_counter(&mut self.profile.actor_intents, actor_start);
             #[cfg(feature = "profiling")]
             let order_manager_start = profile_start(self.profile.enabled());
-            let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+            let order_requests = self.apply_intents_with_books(order_intents.clone(), timestamp, books)?;
             #[cfg(feature = "profiling")]
             record_profile_counter(
                 &mut self.profile.order_manager_apply_intents,
@@ -1149,7 +1149,7 @@ impl StrategyEngine {
         record_profile_counter(&mut self.profile.actor_intents, actor_start);
         #[cfg(feature = "profiling")]
         let order_manager_start = profile_start(self.profile.enabled());
-        let order_requests = match self.apply_order_intents(order_intents.clone(), timestamp) {
+        let order_requests = match self.apply_intents_with_books(order_intents.clone(), timestamp, books) {
             Ok(requests) => requests,
             Err(error) => {
                 self.revert_unsent_requests(&crossed_cancels.order_requests);
@@ -1318,7 +1318,7 @@ impl StrategyEngine {
         record_profile_counter(&mut self.profile.actor_intents, actor_start);
         #[cfg(feature = "profiling")]
         let order_manager_start = profile_start(self.profile.enabled());
-        let order_requests = self.apply_order_intents(order_intents.clone(), timestamp)?;
+        let order_requests = self.apply_intents_with_books(order_intents.clone(), timestamp, books)?;
         #[cfg(feature = "profiling")]
         record_profile_counter(
             &mut self.profile.order_manager_apply_intents,
@@ -1574,7 +1574,7 @@ impl StrategyEngine {
         record_profile_counter(&mut self.profile.sync_resting_orders, start);
     }
 
-    fn apply_order_intents(
+    pub(crate) fn apply_order_intents(
         &mut self,
         order_intents: Vec<OrderIntent>,
         timestamp: Timestamp,

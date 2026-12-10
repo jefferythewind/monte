@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 mod actor_config;
 mod clmm_validation;
 mod iteration_validation;
+mod price_collar;
 mod trading_hours;
 mod validation;
 
@@ -15,6 +16,7 @@ pub use actor_config::{
 };
 pub use trading_hours::{TradingHours, TradingHoursError, TradingHoursStatus};
 
+use price_collar::validate_max_order_price_deviation_bps;
 pub use validation::{ConfigError, ValidationError, ValidationRegistry};
 use validation::{
     finish_validation, validate_actors, validate_feed_settings, validate_feeds,
@@ -1356,6 +1358,13 @@ pub struct StrategyConfig {
     removed_starting_positions: BTreeMap<InstrumentId, f64>,
     #[serde(default)]
     pub max_short_position: Option<f64>,
+    /// Optional per-instrument price collar in basis points. When set for an
+    /// instrument, `SubmitLimit`, `SubmitIoc`, and `ModifyLimit` intents whose
+    /// price deviates further than this from the instrument's own book
+    /// (excluding own resting orders) are blocked (`ModifyLimit` becomes a
+    /// `Cancel`).
+    #[serde(default)]
+    pub max_order_price_deviation_bps: BTreeMap<InstrumentId, f64>,
     #[serde(default)]
     pub feed_settings: BTreeMap<InstrumentId, FeedSettings>,
     /// Written `pnl_valuation` before the glossary rename; strategy files on
@@ -1483,6 +1492,12 @@ impl StrategyConfig {
         validate_optional_non_negative_number(
             self.max_short_position,
             "max_short_position",
+            &mut errors,
+        );
+        validate_max_order_price_deviation_bps(
+            &self.max_order_price_deviation_bps,
+            &self.actors,
+            &self.feeds,
             &mut errors,
         );
         validate_pnl_mark_signal(

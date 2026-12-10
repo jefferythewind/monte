@@ -190,6 +190,9 @@ pub struct StrategyRuntime {
     positions_by_instrument: BTreeMap<InstrumentId, f64>,
     starting_positions_by_instrument: BTreeMap<InstrumentId, f64>,
     global_position_projectors: BTreeMap<String, GlobalPositionProjector>,
+    pub(crate) max_order_price_deviation_bps: BTreeMap<InstrumentId, f64>,
+    pub(crate) feeds_show_own_orders: bool,
+    pub(crate) own_venue_book_orders: Option<BTreeMap<InstrumentId, monte_signals::OwnRestingOrders>>,
     /// Venues whose submits the rate-limit backoff mutes, which the engine
     /// sets before each cycle's Actors run.
     pub(crate) submit_muted_venues: BTreeSet<String>,
@@ -333,6 +336,9 @@ impl StrategyRuntime {
             positions_by_instrument: BTreeMap::new(),
             starting_positions_by_instrument: BTreeMap::new(),
             global_position_projectors: BTreeMap::new(),
+            max_order_price_deviation_bps: BTreeMap::new(),
+            feeds_show_own_orders: false,
+            own_venue_book_orders: None,
             submit_muted_venues: BTreeSet::new(),
             submit_muted_sides: BTreeMap::new(),
         }
@@ -362,6 +368,8 @@ impl StrategyRuntime {
             build_global_position_projectors(&config.global_position_projectors)?;
         let mut runtime = Self::new(state);
         runtime.global_position_projectors = global_position_projectors;
+        runtime.max_order_price_deviation_bps = config.max_order_price_deviation_bps.clone();
+        runtime.feeds_show_own_orders = options.feeds_show_own_orders;
         for actor in &config.actors {
             runtime.add_actor(build_actor_slot(
                 actor,
@@ -466,6 +474,7 @@ impl StrategyRuntime {
                 order_manager.resting_orders_for(slot.actor.id(), &slot.instrument);
             slot.in_flight_ioc = order_manager.in_flight_ioc_for(slot.actor.id(), &slot.instrument);
         }
+        self.sync_own_venue_book_orders(order_manager);
     }
 
     #[cfg(test)]
@@ -732,7 +741,7 @@ impl StrategyRuntime {
             };
 
             for intent in actor_intents(slot, &ctx) {
-                let Some(intent) = self.gate_intent(intent) else {
+                let Some(intent) = self.gate_intent(intent, Some(&ctx.book)) else {
                     continue;
                 };
                 if let Some(intent) =
@@ -761,9 +770,13 @@ impl StrategyRuntime {
         quantities
     }
 
-    pub fn gate_intent(&self, intent: OrderIntent) -> Option<OrderIntent> {
-        match self.state.mode {
-            StrategyMode::Normal => Some(intent),
+    pub fn gate_intent(
+        &self,
+        intent: OrderIntent,
+        book: Option<&BookEvent>,
+    ) -> Option<OrderIntent> {
+        let intent = match self.state.mode {
+            StrategyMode::Normal => intent,
             StrategyMode::NormalPaused
             | StrategyMode::ReducePositionPaused
             | StrategyMode::NormalOutsideTradingHours
@@ -771,10 +784,10 @@ impl StrategyRuntime {
             | StrategyMode::Stopped => match intent {
                 OrderIntent::Cancel { .. }
                 | OrderIntent::CancelOrder { .. }
-                | OrderIntent::CancelAllForActor { .. } => Some(intent),
+                | OrderIntent::CancelAllForActor { .. } => return Some(intent),
                 OrderIntent::SubmitLimit { .. }
                 | OrderIntent::SubmitIoc { .. }
-                | OrderIntent::ModifyLimit { .. } => None,
+                | OrderIntent::ModifyLimit { .. } => return None,
             },
             StrategyMode::ReducePosition => match intent {
                 OrderIntent::SubmitLimit {
@@ -793,16 +806,17 @@ impl StrategyRuntime {
                     ..
                 } => {
                     if side_reduces_position(side, self.position_for_instrument(instrument)) {
-                        Some(intent)
+                        intent
                     } else {
-                        None
+                        return None;
                     }
                 }
                 OrderIntent::Cancel { .. }
                 | OrderIntent::CancelOrder { .. }
-                | OrderIntent::CancelAllForActor { .. } => Some(intent),
+                | OrderIntent::CancelAllForActor { .. } => return Some(intent),
             },
-        }
+        };
+        crate::price_collar::gate_price_collar(self, intent, book)
     }
 
     fn gate_short_capacity(

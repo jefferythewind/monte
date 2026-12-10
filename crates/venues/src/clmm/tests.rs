@@ -114,6 +114,7 @@ fn submit_req(
         price,
         quantity,
         post_only,
+        reference_price: None,
     }
 }
 

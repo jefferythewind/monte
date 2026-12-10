@@ -592,6 +592,7 @@ impl OrderManager {
             price: draft.price,
             quantity: draft.quantity,
             post_only: draft.post_only,
+            reference_price: None,
         }
     }
 

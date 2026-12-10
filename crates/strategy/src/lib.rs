@@ -5,6 +5,7 @@ pub mod engine;
 mod feed_indices;
 mod flat;
 mod order_minimum;
+mod price_collar;
 #[cfg(feature = "profiling")]
 mod profile;
 mod rate_limit_backoff;

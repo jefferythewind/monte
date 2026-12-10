@@ -746,6 +746,60 @@ fn strategy_with(field: &str) -> String {
 }
 
 #[test]
+fn parses_and_validates_max_order_price_deviation_bps() {
+    let config = StrategyConfig::from_json(&strategy_with(
+        r#""max_order_price_deviation_bps": {"KURU2.MONUSDC": 500}"#,
+    ))
+    .unwrap();
+    assert_eq!(
+        config
+            .max_order_price_deviation_bps
+            .get(&InstrumentId::from("KURU2.MONUSDC")),
+        Some(&500.0)
+    );
+
+    let err = StrategyConfig::from_json(&strategy_with(
+        r#""max_order_price_deviation_bps": {"KURU2.MONUSDC": 0}"#,
+    ))
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("max_order_price_deviation_bps.KURU2.MONUSDC: must be a positive number of basis points"),
+        "unexpected error: {err}"
+    );
+
+    let err = StrategyConfig::from_json(&strategy_with(
+        r#""max_order_price_deviation_bps": {"KURU2.MONUSDC": -10}"#,
+    ))
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("max_order_price_deviation_bps.KURU2.MONUSDC: must be a positive number of basis points"),
+        "unexpected error: {err}"
+    );
+
+    let err = StrategyConfig::from_json(&strategy_with(
+        r#""max_order_price_deviation_bps": {"UNKNOWN.PAIR": 250}"#,
+    ))
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("max_order_price_deviation_bps.UNKNOWN.PAIR: names an instrument with no feed"),
+        "unexpected error: {err}"
+    );
+
+    let err = StrategyConfig::from_json(&strategy_with(
+        r#""max_order_price_deviation_bps": {"COINBASE.MONUSD": 250}"#,
+    ))
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("max_order_price_deviation_bps.COINBASE.MONUSD: names an instrument no actor trades"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
 fn a_removed_starting_position_of_zero_still_loads() {
     for field in [
         r#""starting_position": 0"#,

@@ -64,6 +64,7 @@ fn submit(id: &str, side: Side, price: f64, quantity: f64) -> SubmitOrderRequest
         price,
         quantity,
         post_only: true,
+        reference_price: None,
     }
 }
 

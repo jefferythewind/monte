@@ -233,6 +233,34 @@ class StrategyDefinitionTests(unittest.TestCase):
             [{"instrument": "COINBASE.MONUSD"}, {"instrument": "KURU1.MONUSDC"}],
         )
 
+    def test_max_order_price_deviation_bps_serializes_only_when_set(self) -> None:
+        valuation = Midpoint("COINBASE.MONUSD")
+        quoter = Quoter(
+            valuation=valuation,
+            instrument="KURU.MONUSDC",
+            quantity=1000,
+            iterations_widen=100,
+            iterations_max=100,
+            baseline_edge_bps=2,
+            prop_skew_entry=0.5,
+            prop_skew_exit=0.25,
+            prop_maintain=0.3,
+        )
+
+        plain = Strategy(actors=[quoter], pnl_monitor_params={}).to_dict()
+        self.assertNotIn("max_order_price_deviation_bps", plain)
+
+        configured = Strategy(
+            actors=[quoter],
+            pnl_monitor_params={},
+            max_order_price_deviation_bps={"KURU.MONUSDC": 500},
+        ).to_dict()
+
+        self.assertEqual(
+            configured["max_order_price_deviation_bps"],
+            {"KURU1.MONUSDC": 500},
+        )
+
     def test_trading_hours_serialize_only_when_set(self) -> None:
         quoter = Quoter(
             valuation=Midpoint("COINBASE.MONUSD"),

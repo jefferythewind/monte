@@ -54,6 +54,7 @@ pub(super) fn submit(side: Side) -> SubmitOrderRequest {
         price: 0.015,
         quantity: 1000.0,
         post_only: true,
+        reference_price: None,
     }
 }
 
