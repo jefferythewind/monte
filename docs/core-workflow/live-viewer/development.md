@@ -91,8 +91,13 @@ MARKET_DATA_WITH_CREDENTIALS=true
 Hetzner viewer service:
 
 ```sh
-LIVE_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com
+LIVE_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com,https://md-api.example.com
 ```
+
+List the backend's public origin (`https://md-api.example.com`) as well when
+Cloudflare Tunnel forwards `Host: md-api.example.com`, or configure the tunnel
+to rewrite `Host` to `127.0.0.1:8787`; otherwise the `Host` allowlist rejects
+requests with `421`.
 
 Protect both hostnames with Cloudflare Access. CORS is only a browser
 boundary; Access is what blocks direct unauthenticated requests to the

@@ -42,7 +42,7 @@ simulation, deployment, and live trading.
 | Strategy cancels all orders and pauses quoting | A configured feed became invalid (unseeded, stale >30 s / 90 s on-chain, crossed, or NATS sequence gapped) or PnL mark went invalid. | Check feed status in LiveViewer and recorder logs; quoting resumes automatically once all feeds and PnL marks are valid again ([When A Feed Is Invalid](concepts/market-data.md#when-a-feed-is-invalid)). |
 | Spot strategy refuses to start live ("missing `target_base_quantity`") | Spot venues compute position as `base_balance - target_base_quantity`. | Set `target_base_quantity` in `runtime.json` to the base balance that represents flat ([Position At Startup](operations/live-strategies.md#position-at-startup)). |
 | Live strategies stopped after restarting `nats-server` | Restarting NATS drops all connections; strategies run graceful shutdown and stay down (`Restart=no`). | Always set strategies to `Stopped`, stop strategy units, restart NATS, verify recorders reconnected, then restart strategies ([Restarting NATS](operations/nats-server.md#restarting)). |
-| LiveViewer returns `403` on strategy control buttons | Requests behind a reverse proxy carry an `Origin` header that doesn't match `Host`. | Forward the original `Host` header or add the proxy origin to `viewer_service.allowed_origins` ([LiveViewer](operations/deployment.md#liveviewer)). |
+| LiveViewer returns `421` or `403` behind a reverse proxy | The request carries a non-loopback `Host` or an `Origin` that isn't allowlisted. | Add the proxy origin to `viewer_service.allowed_origins` ([LiveViewer](operations/deployment.md#liveviewer)). |
 
 ## Docs & Local UIs
 

@@ -509,9 +509,9 @@ Set `viewer_service.enabled: true` in `production-services.json` to generate
 - **Not read-only:** anyone reaching its HTTP port can send strategy controls
   (mode, drawdown limits, high-water mark reset). Keep it bound to loopback or
   behind an authenticating proxy.
-- **Behind a proxy:** forward the browser's original `Host` header or list the
-  proxy origin in `viewer_service.allowed_origins`; otherwise requests carrying
-  an `Origin` header receive `403`.
+- **Behind a proxy:** list the proxy origin in `viewer_service.allowed_origins`
+  (otherwise requests with a non-loopback `Host` receive `421` and requests
+  carrying a proxy `Origin` receive `403`).
 - **Independent restarts:** restarting LiveViewer does not affect recorders or
   strategies:
 

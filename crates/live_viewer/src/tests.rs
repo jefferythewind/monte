@@ -2,7 +2,8 @@ use crate::apply::apply_envelope;
 use crate::config::ViewerConfig;
 use crate::control::apply_control_response_status;
 use crate::http::{
-    StreamEncoding, cors_headers, handle_http_client, ladder_instruments, query_param,
+    StreamEncoding, allowed_hosts, cors_headers, handle_http_client,
+    handle_http_client_with_bound_ip, ladder_instruments, parse_host_header, query_param,
 };
 use crate::state::{LOG_EVENT_BACKLOG, SharedState, ViewerStrategy, ViewerStrategyMarkout};
 use crate::strategy_history::{HISTORY_CAPACITY, HISTORY_SAMPLE_INTERVAL_NS};
@@ -1663,4 +1664,386 @@ fn bare_root_redirects_to_default_query_when_configured() {
         "{with_query}"
     );
     assert!(with_query.contains("LiveViewer"), "{with_query}");
+}
+
+#[test]
+fn parse_host_header_handles_loopback_ipv6_and_malformed_values() {
+    assert_eq!(
+        parse_host_header("127.0.0.1:8787"),
+        Some(("127.0.0.1".to_owned(), Some(8787)))
+    );
+    assert_eq!(
+        parse_host_header("LOCALHOST"),
+        Some(("localhost".to_owned(), None))
+    );
+    assert_eq!(
+        parse_host_header("[::1]:8787"),
+        Some(("::1".to_owned(), Some(8787)))
+    );
+    assert_eq!(parse_host_header("[::1]"), Some(("::1".to_owned(), None)));
+    assert_eq!(
+        parse_host_header("[0:0:0:0:0:0:0:1]:8787"),
+        Some(("::1".to_owned(), Some(8787)))
+    );
+    assert_eq!(
+        parse_host_header("[2001:0db8::1]:8787"),
+        Some(("2001:db8::1".to_owned(), Some(8787)))
+    );
+
+    for malformed in [
+        "",
+        "   ",
+        ":8787",
+        "127.0.0.1:",
+        "127.0.0.1:0",
+        "127.0.0.1:70000",
+        "127.0.0.1:notaport",
+        "127.0.0.1:+80",
+        "127.0.0.1:80:80",
+        "::1",
+        "[]",
+        "[127.0.0.1]:8787",
+        "[localhost]",
+        "[::1]extra",
+        "[::1]:",
+        "127.0.0.1/path",
+        "127.0.0.1?query",
+        "127.0.0.1#frag",
+        "127.0.0.1@attacker.example:8787",
+        "127.0.0.1\\evil",
+        "127.0.0.1 8787",
+    ] {
+        assert_eq!(parse_host_header(malformed), None, "{malformed}");
+    }
+}
+
+#[test]
+fn allowed_hosts_includes_loopback_explicit_bind_and_allowed_origin_hosts() {
+    let mut config = test_config();
+    let default_hosts = allowed_hosts(&config);
+    assert!(default_hosts.contains("127.0.0.1"));
+    assert!(default_hosts.contains("localhost"));
+    assert!(default_hosts.contains("::1"));
+    assert_eq!(default_hosts.len(), 3);
+
+    for wildcard in ["0.0.0.0:8787", "[::]:8787", ""] {
+        config.bind_addr = wildcard.to_owned();
+        let hosts = allowed_hosts(&config);
+        assert_eq!(hosts, default_hosts, "{wildcard}");
+    }
+
+    config.bind_addr = "10.0.0.5:8787".to_owned();
+    assert!(allowed_hosts(&config).contains("10.0.0.5"));
+
+    config.bind_addr = "[fe80::1]:8787".to_owned();
+    assert!(allowed_hosts(&config).contains("fe80::1"));
+
+    config.bind_addr = "mybox.lan:8787".to_owned();
+    assert!(allowed_hosts(&config).contains("mybox.lan"));
+
+    config.bind_addr = "127.0.0.1:8787".to_owned();
+    config
+        .allowed_origins
+        .push("https://viewer.example.com".to_owned());
+    config
+        .allowed_origins
+        .push("https://api.example.com:8443".to_owned());
+    let hosts = allowed_hosts(&config);
+    assert!(hosts.contains("viewer.example.com"));
+    assert!(hosts.contains("api.example.com"));
+}
+
+#[test]
+fn http_host_allowlist_rejects_dns_rebinding_missing_duplicate_and_malformed_hosts() {
+    let config = test_config();
+
+    for valid_host in [
+        "127.0.0.1:8787",
+        "localhost:8787",
+        "LOCALHOST:8787",
+        "[::1]:8787",
+        "[0:0:0:0:0:0:0:1]:8787",
+        "localhost:9999",
+        "127.0.0.1",
+    ] {
+        let response = http_exchange(
+            config.clone(),
+            &format!("GET /state.json HTTP/1.1\r\nHost: {valid_host}\r\n\r\n"),
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 200 OK\r\n"),
+            "{valid_host}: {response}"
+        );
+    }
+
+    for path in ["/", "/state.json", "/healthz"] {
+        let missing = http_exchange(config.clone(), &format!("GET {path} HTTP/1.1\r\n\r\n"));
+        assert!(
+            missing.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+            "missing Host on {path}: {missing}"
+        );
+
+        let duplicate = http_exchange(
+            config.clone(),
+            &format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nHost: localhost:8787\r\n\r\n"),
+        );
+        assert!(
+            duplicate.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+            "duplicate Host on {path}: {duplicate}"
+        );
+
+        for bad_host in [
+            "",
+            "attacker.example:8787",
+            "attacker.example",
+            "127.0.0.1.attacker.example:8787",
+            "localhost.attacker.example:8787",
+            "127.0.0.1@attacker.example:8787",
+            "[127.0.0.1]:8787",
+            "127.0.0.1:notaport",
+            "127.0.0.1:0",
+            "127.0.0.1:70000",
+        ] {
+            let response = http_exchange(
+                config.clone(),
+                &format!("GET {path} HTTP/1.1\r\nHost: {bad_host}\r\n\r\n"),
+            );
+            assert!(
+                response.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+                "{bad_host} on {path}: {response}"
+            );
+        }
+    }
+
+    // DNS rebinding with a matching Origin header is still blocked at the Host check.
+    let rebind = http_exchange(
+        config.clone(),
+        "POST /strategy-control HTTP/1.1\r\nHost: attacker.example:8787\r\nOrigin: http://attacker.example:8787\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert!(
+        rebind.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+        "{rebind}"
+    );
+
+    // Explicit non-loopback bind_addr allows that host; wildcard bind_addr does not.
+    let mut explicit_bind = config.clone();
+    explicit_bind.bind_addr = "10.0.0.5:8787".to_owned();
+    let explicit_ok = http_exchange(
+        explicit_bind,
+        "GET /state.json HTTP/1.1\r\nHost: 10.0.0.5:8787\r\nOrigin: http://10.0.0.5:8787\r\n\r\n",
+    );
+    assert!(
+        explicit_ok.starts_with("HTTP/1.1 200 OK\r\n"),
+        "{explicit_ok}"
+    );
+
+    let mut wildcard_bind = config;
+    wildcard_bind.bind_addr = "0.0.0.0:8787".to_owned();
+    let wildcard_rejected = http_exchange(
+        wildcard_bind,
+        "GET /state.json HTTP/1.1\r\nHost: 10.0.0.5:8787\r\n\r\n",
+    );
+    assert!(
+        wildcard_rejected.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+        "{wildcard_rejected}"
+    );
+}
+
+#[test]
+fn http_strict_origin_check_rejects_malformed_cross_origin_and_duplicate_origins() {
+    let config = test_config();
+
+    for (host, origin) in [
+        ("127.0.0.1:8787", "http://127.0.0.1:8787"),
+        ("localhost:9999", "http://localhost:9999"),
+        ("127.0.0.1", "http://127.0.0.1:80"),
+        ("[::1]:8787", "http://[::1]:8787"),
+    ] {
+        let response = http_exchange(
+            config.clone(),
+            &format!("GET /state.json HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\n\r\n"),
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 200 OK\r\n"),
+            "{host} / {origin}: {response}"
+        );
+    }
+
+    for bad_origin in [
+        "",
+        "null",
+        "https://attacker.example",
+        "http://attacker.example:8787",
+        "http://localhost:8787",
+        "http://127.0.0.1:8788",
+        "http://127.0.0.1:8787/",
+        "http://127.0.0.1:8787/extra",
+        "http://127.0.0.1:8787?foo=1",
+        "http://127.0.0.1:8787#frag",
+        "http://user@127.0.0.1:8787",
+        "http://[127.0.0.1]:8787",
+        "javascript://127.0.0.1:8787",
+        "ftp://127.0.0.1:8787",
+        "http:// 127.0.0.1:8787",
+    ] {
+        let response = http_exchange(
+            config.clone(),
+            &format!(
+                "GET /state.json HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nOrigin: {bad_origin}\r\n\r\n"
+            ),
+        );
+        assert!(
+            response.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+            "{bad_origin}: {response}"
+        );
+    }
+
+    // Cross-origin POST /strategy-control with a valid loopback Host is blocked with 403.
+    let cross_origin_post = http_exchange(
+        config.clone(),
+        "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nOrigin: https://attacker.example\r\nContent-Length: 2\r\n\r\n{}",
+    );
+    assert!(
+        cross_origin_post.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{cross_origin_post}"
+    );
+    assert!(
+        cross_origin_post.ends_with("\r\n\r\nforbidden\n"),
+        "{cross_origin_post}"
+    );
+
+    // OPTIONS preflight enforces both Host and Origin gates.
+    let preflight_ok = http_exchange(
+        config.clone(),
+        "OPTIONS /strategy-control HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nOrigin: http://127.0.0.1:8787\r\n\r\n",
+    );
+    assert!(
+        preflight_ok.starts_with("HTTP/1.1 204 No Content\r\n"),
+        "{preflight_ok}"
+    );
+    assert!(
+        preflight_ok.contains("Access-Control-Allow-Origin: http://127.0.0.1:8787\r\n"),
+        "{preflight_ok}"
+    );
+    assert!(
+        preflight_ok.contains("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"),
+        "{preflight_ok}"
+    );
+    let preflight_bad_origin = http_exchange(
+        config.clone(),
+        "OPTIONS /strategy-control HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nOrigin: https://attacker.example\r\n\r\n",
+    );
+    assert!(
+        preflight_bad_origin.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{preflight_bad_origin}"
+    );
+    let preflight_bad_host = http_exchange(
+        config.clone(),
+        "OPTIONS /strategy-control HTTP/1.1\r\nHost: attacker.example:8787\r\nOrigin: http://attacker.example:8787\r\n\r\n",
+    );
+    assert!(
+        preflight_bad_host.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+        "{preflight_bad_host}"
+    );
+
+    // Default port mismatch: https defaults to 443, bare Host defaults to 80.
+    let scheme_port_mismatch = http_exchange(
+        config.clone(),
+        "GET /state.json HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://127.0.0.1\r\n\r\n",
+    );
+    assert!(
+        scheme_port_mismatch.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{scheme_port_mismatch}"
+    );
+
+    // Duplicate Origin headers are rejected even when both would individually match.
+    let duplicate_origin = http_exchange(
+        config.clone(),
+        "GET /state.json HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nOrigin: http://127.0.0.1:8787\r\nOrigin: http://127.0.0.1:8787\r\n\r\n",
+    );
+    assert!(
+        duplicate_origin.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{duplicate_origin}"
+    );
+
+    // cors_headers also rejects a matching Origin paired with a non-allowlisted Host.
+    assert!(
+        cors_headers(
+            &config,
+            Some("http://attacker.example:8787"),
+            Some("attacker.example:8787")
+        )
+        .is_err()
+    );
+
+    // Explicit allowed_origins normalizes case/default port and permits the proxy's forwarded
+    // Host and Origin without allowing a scheme downgrade on that host.
+    let mut proxy_config = test_config();
+    proxy_config
+        .allowed_origins
+        .push("https://Viewer.Example.com:443".to_owned());
+    let proxied = http_exchange(
+        proxy_config.clone(),
+        "GET /state.json HTTP/1.1\r\nHost: viewer.example.com\r\nOrigin: https://viewer.example.com\r\n\r\n",
+    );
+    assert!(proxied.starts_with("HTTP/1.1 200 OK\r\n"), "{proxied}");
+    assert!(
+        proxied.contains("Access-Control-Allow-Origin: https://viewer.example.com\r\n"),
+        "{proxied}"
+    );
+    let downgraded = http_exchange(
+        proxy_config,
+        "GET /state.json HTTP/1.1\r\nHost: viewer.example.com\r\nOrigin: http://viewer.example.com\r\n\r\n",
+    );
+    assert!(
+        downgraded.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{downgraded}"
+    );
+}
+
+#[test]
+fn http_handler_allows_resolved_non_unspecified_bound_ip() {
+    let exchange_with_bound_ip =
+        |config: ViewerConfig, bound_ip: std::net::IpAddr, request: &str| -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            client.write_all(request.as_bytes()).unwrap();
+            let handler = std::thread::spawn(move || {
+                handle_http_client_with_bound_ip(
+                    server,
+                    SharedState::new(config.clone()),
+                    config,
+                    Some(bound_ip),
+                )
+                .unwrap();
+            });
+            let mut response = String::new();
+            client.read_to_string(&mut response).unwrap();
+            handler.join().unwrap();
+            response
+        };
+
+    // Hostname bind that resolves to 10.0.0.5 accepts requests targeting the printed IP.
+    let mut hostname_bind = test_config();
+    hostname_bind.bind_addr = "mybox.lan:8787".to_owned();
+    let ok = exchange_with_bound_ip(
+        hostname_bind,
+        "10.0.0.5".parse().unwrap(),
+        "GET /state.json HTTP/1.1\r\nHost: 10.0.0.5:8787\r\nOrigin: http://10.0.0.5:8787\r\n\r\n",
+    );
+    assert!(ok.starts_with("HTTP/1.1 200 OK\r\n"), "{ok}");
+
+    // Unspecified bound IP (0.0.0.0) does not allow non-loopback hosts.
+    let mut wildcard_bind = test_config();
+    wildcard_bind.bind_addr = "0.0.0.0:8787".to_owned();
+    let rejected = exchange_with_bound_ip(
+        wildcard_bind,
+        "0.0.0.0".parse().unwrap(),
+        "GET /state.json HTTP/1.1\r\nHost: 0.0.0.0:8787\r\n\r\n",
+    );
+    assert!(
+        rejected.starts_with("HTTP/1.1 421 Misdirected Request\r\n"),
+        "{rejected}"
+    );
 }

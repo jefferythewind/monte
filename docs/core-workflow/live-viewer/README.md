@@ -82,7 +82,8 @@ Then open `http://127.0.0.1:8787/`.
   ```
 
   Put an authenticating reverse proxy in front of the HTTP port before
-  exposing it outside the host.
+  exposing it outside the host, and pass the proxy's origin with
+  `--allowed-origin` so non-loopback `Host` and `Origin` headers are accepted.
 - Backend changes, such as new strategy status fields or the `instruments`
   `/events` parameter, need the strategy processes and viewer backend rebuilt and
   restarted, then open tabs refreshed. A browser refresh alone is not enough.
@@ -489,7 +490,7 @@ flowchart LR
 | `--book-depth N` | `LIVE_VIEWER_BOOK_DEPTH` | Levels sent to the browser. Default 50. |
 | `--bind HOST:PORT` | `LIVE_VIEWER_BIND` | HTTP/SSE frontend address. Default `127.0.0.1:8787`. |
 | `--strategy-subject SUBJECT`, `--clear-strategy-subjects` | `LIVE_VIEWER_STRATEGY_SUBJECTS`, comma-separated | Strategy subjects. Default `strategy.*.status,strategy.*.log`; keep the log subject if you override it. |
-| `--allowed-origin ORIGIN` (repeatable) | `LIVE_VIEWER_ALLOWED_ORIGINS`, comma-separated | Browser origins allowed to call `/events`, `/state.json`, `/strategy-log`, and `/strategy-control` with credentials. |
+| `--allowed-origin ORIGIN` (repeatable) | `LIVE_VIEWER_ALLOWED_ORIGINS`, comma-separated | Browser origins allowed to call `/events`, `/state.json`, `/strategy-log`, `/strategy-history`, and `/strategy-control` with credentials; also allowlists each origin's hostname for `Host` header validation. |
 | `--ui-from-source` | | Serve the page from the source tree; see [Develop the UI Against Live Data](development.md#develop-the-ui-against-live-data). |
 | `--read-only` | | Refuse strategy control requests. |
 | `--default-query QUERY` | `LIVE_VIEWER_DEFAULT_QUERY` | Redirect bare `/` requests to `/?QUERY`, for example to pre-open ladders and charts in a local sandbox. |
