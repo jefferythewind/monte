@@ -229,17 +229,22 @@ impl From<AggregateBookLevel> for FeedBookLevel {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct BuyBook {
+pub struct SideBook<const IS_BUY: bool> {
     levels: SideLevels,
     /// The curve range of each level drawn from an AMM pool; empty for every
     /// other venue's book.
     curves: CurveTable,
 }
 
-impl BuyBook {
+pub type BuyBook = SideBook<true>;
+pub type SellBook = SideBook<false>;
+
+impl<const IS_BUY: bool> SideBook<IS_BUY> {
+    const SIDE: Side = if IS_BUY { Side::Buy } else { Side::Sell };
+
     pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
         Self {
-            levels: SideLevels::new(sorted_levels(levels.into(), Side::Buy)),
+            levels: SideLevels::new(sorted_levels(levels.into(), Self::SIDE)),
             curves: CurveTable::default(),
         }
     }
@@ -259,7 +264,7 @@ impl BuyBook {
     }
 
     pub fn quantity_at(&self, price: f64) -> f64 {
-        quantity_at(self.levels.levels(), Side::Buy, price)
+        quantity_at(self.levels.levels(), Self::SIDE, price)
     }
 
     /// Set the level at `price` to `quantity`, as an ordinary level: any
@@ -276,7 +281,7 @@ impl BuyBook {
         quantity: f64,
         curve: Option<CurveRange>,
     ) -> (f64, f64) {
-        let before = set_level_quantity(self.levels.levels_mut(), Side::Buy, price, quantity);
+        let before = set_level_quantity(self.levels.levels_mut(), Self::SIDE, price, quantity);
         self.curves.set(price, quantity, curve);
         (before, quantity.max(0.0))
     }
@@ -290,92 +295,7 @@ impl BuyBook {
         let before = self.quantity_at(price);
         set_order_quantity(
             self.levels.levels_mut(),
-            Side::Buy,
-            price,
-            order_id,
-            quantity,
-        );
-        (before, self.quantity_at(price))
-    }
-
-    /// The side as prices and aggregate quantities, shared rather than
-    /// copied: callers only read it, and it is rebuilt when the side changes.
-    pub fn aggregate_levels(&self) -> Arc<Vec<AggregateBookLevel>> {
-        self.levels.aggregate()
-    }
-
-    /// Drop the tail further than `max_bps` from `midpoint`.
-    fn trim_beyond(&mut self, midpoint: f64, max_bps: f64) {
-        let keep = retained_level_count(self.levels.levels(), midpoint, max_bps);
-        if keep < self.levels.levels().len() {
-            self.levels.levels_mut().truncate(keep);
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SellBook {
-    levels: SideLevels,
-    /// The curve range of each level drawn from an AMM pool; empty for every
-    /// other venue's book.
-    curves: CurveTable,
-}
-
-impl SellBook {
-    pub fn new(levels: impl Into<Vec<FeedBookLevel>>) -> Self {
-        Self {
-            levels: SideLevels::new(sorted_levels(levels.into(), Side::Sell)),
-            curves: CurveTable::default(),
-        }
-    }
-
-    /// The curve range of each level drawn from an AMM pool, by level price.
-    pub fn curves(&self) -> &CurveTable {
-        &self.curves
-    }
-
-    /// The side's levels, best first.
-    pub fn levels(&self) -> &VecDeque<FeedBookLevel> {
-        self.levels.levels()
-    }
-
-    pub fn best(&self) -> Option<&FeedBookLevel> {
-        self.levels.levels().front()
-    }
-
-    pub fn quantity_at(&self, price: f64) -> f64 {
-        quantity_at(self.levels.levels(), Side::Sell, price)
-    }
-
-    /// Set the level at `price` to `quantity`, as an ordinary level: any
-    /// curve range it had no longer describes it.
-    pub fn set_level_quantity(&mut self, price: f64, quantity: f64) -> (f64, f64) {
-        self.set_level(price, quantity, None)
-    }
-
-    /// Set the level at `price` to `quantity`, covering `curve` when it is
-    /// drawn from an AMM pool.
-    pub fn set_level(
-        &mut self,
-        price: f64,
-        quantity: f64,
-        curve: Option<CurveRange>,
-    ) -> (f64, f64) {
-        let before = set_level_quantity(self.levels.levels_mut(), Side::Sell, price, quantity);
-        self.curves.set(price, quantity, curve);
-        (before, quantity.max(0.0))
-    }
-
-    pub fn set_order_quantity(
-        &mut self,
-        price: f64,
-        order_id: &OrderId,
-        quantity: f64,
-    ) -> (f64, f64) {
-        let before = self.quantity_at(price);
-        set_order_quantity(
-            self.levels.levels_mut(),
-            Side::Sell,
+            Self::SIDE,
             price,
             order_id,
             quantity,

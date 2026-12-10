@@ -83,9 +83,23 @@ pub(crate) enum SequenceCheck {
     Gap { expected_next: i64, got_first: i64 },
 }
 
+/// Outcome of checking an incremental update `(prev_seq, seq)` where the venue
+/// links each delta explicitly to the previous sequence ID (Bitget `pseq`/`seq`,
+/// Crypto.com `pu`/`u`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PrevSequenceCheck {
+    /// Delta connects cleanly (`prev_seq == Some(last_update_id)` and `seq > last_update_id`).
+    Apply,
+    /// Stale or duplicate delta (`seq <= last_update_id`); ignore without resyncing.
+    Stale,
+    /// Sequence gap (`prev_seq != Some(last_update_id)`); caller must invalidate and resubscribe.
+    Gap { expected_prev: i64, got_prev: Option<i64> },
+}
+
 /// A [`LocalBook`] paired with the latest applied venue sequence ID, shared by
-/// OBU recorders (Gate `U`/`u` and KuCoin `O`/`C`) that verify sequence
-/// continuity and archive minute book images.
+/// OBU recorders (Gate `U`/`u`, KuCoin `O`/`C`, Bitget `pseq`/`seq`, and
+/// Crypto.com `pu`/`u`) that verify sequence continuity and archive minute book
+/// images.
 #[derive(Default)]
 pub(crate) struct SequencedLocalBook {
     inner: LocalBook,
@@ -129,6 +143,26 @@ impl SequencedLocalBook {
             });
         }
         Some(SequenceCheck::Apply)
+    }
+
+    /// Check whether an incremental update `(prev_seq, seq)` connects to the
+    /// current book state (`prev_seq == Some(last_update_id)`).
+    pub(crate) fn check_prev_sequence(
+        &self,
+        prev_seq: Option<i64>,
+        seq: i64,
+    ) -> Option<PrevSequenceCheck> {
+        let last = self.last_update_id?;
+        if seq <= last {
+            return Some(PrevSequenceCheck::Stale);
+        }
+        match prev_seq {
+            Some(p) if p == last => Some(PrevSequenceCheck::Apply),
+            got_prev => Some(PrevSequenceCheck::Gap {
+                expected_prev: last,
+                got_prev,
+            }),
+        }
     }
 
     /// Apply incremental level changes and advance `last_update_id`.
@@ -239,5 +273,35 @@ mod tests {
         book.invalidate();
         assert!(!book.is_synced());
         assert_eq!(book.image(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn sequenced_book_check_prev_sequence_handles_apply_stale_and_gap() {
+        let mut book = SequencedLocalBook::default();
+        assert_eq!(book.check_prev_sequence(Some(10), 12), None);
+
+        book.reset(&[level(100.0, 2.0)], &[level(101.0, 3.0)], 100);
+        assert_eq!(
+            book.check_prev_sequence(Some(99), 100),
+            Some(PrevSequenceCheck::Stale)
+        );
+        assert_eq!(
+            book.check_prev_sequence(Some(100), 105),
+            Some(PrevSequenceCheck::Apply)
+        );
+        assert_eq!(
+            book.check_prev_sequence(Some(102), 105),
+            Some(PrevSequenceCheck::Gap {
+                expected_prev: 100,
+                got_prev: Some(102),
+            })
+        );
+        assert_eq!(
+            book.check_prev_sequence(None, 105),
+            Some(PrevSequenceCheck::Gap {
+                expected_prev: 100,
+                got_prev: None,
+            })
+        );
     }
 }

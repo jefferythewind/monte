@@ -11,9 +11,6 @@ pub(super) struct Config {
     pub(super) ws_rpc_url: String,
     pub(super) clickhouse_url: Option<String>,
     pub(super) instance_address: Address20,
-    /// Only `END_BLOCK`: a bounded run reads its logs from ClickHouse. The
-    /// block range itself belongs to the shared on-chain `RunConfig`.
-    pub(super) end_block: Option<u64>,
     pub(super) write_start_ns: Option<i64>,
     pub(super) write_end_ns: Option<i64>,
     pub(super) rpc_timeout_secs: u64,
@@ -28,10 +25,9 @@ impl Config {
             .unwrap_or_else(|| "https://rpc.monad.xyz".to_string());
         let ws_rpc_url = env_var_any(&["RPC_WEBSOCKET_URL", "WS_RPC_URL", "ws_rpc_url"])
             .unwrap_or_else(|| "wss://rpc.monad.xyz".to_string());
-        let clickhouse_url = env::var("CLICKHOUSE_URL").ok();
+        let clickhouse_url = crate::onchain::run::clickhouse_url_from_env();
         let instance_address = env_var_any(&["PERPL_INSTANCE_ADDRESS", "INSTANCE_ADDRESS"])
             .unwrap_or_else(|| DEFAULT_INSTANCE_ADDRESS.to_string());
-        let end_block = parse_env("END_BLOCK")?;
         let write_start_ns = parse_env("WRITE_START_NS")?;
         let write_end_ns = parse_env("WRITE_END_NS")?;
         let rpc_timeout_secs = parse_env("RPC_TIMEOUT_SECS")?.unwrap_or(30);
@@ -42,7 +38,6 @@ impl Config {
             ws_rpc_url,
             clickhouse_url,
             instance_address: parse_address(&instance_address)?,
-            end_block,
             write_start_ns,
             write_end_ns,
             rpc_timeout_secs,

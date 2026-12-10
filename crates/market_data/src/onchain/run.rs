@@ -116,6 +116,15 @@ impl RunConfig {
     }
 }
 
+/// Read `CLICKHOUSE_URL` from the environment, treating blank values as unset
+/// so operators can opt out of the mirror with `CLICKHOUSE_URL=`.
+pub(crate) fn clickhouse_url_from_env() -> Option<String> {
+    env::var("CLICKHOUSE_URL")
+        .ok()
+        .map(|url| url.trim().to_string())
+        .filter(|url| !url.is_empty())
+}
+
 /// Run `venue` as configured: a bounded backfill, or follow-mode recording that
 /// publishes to the live feed as `publisher`.
 pub(crate) async fn run<V: OnchainVenue>(
@@ -126,6 +135,33 @@ pub(crate) async fn run<V: OnchainVenue>(
 ) -> Result<()> {
     let source = RpcLogSource::new(rpc.clone());
     run_with_source(venue, &source, rpc, config, publisher).await
+}
+
+/// Like [`run`], but reads bounded backfill logs from ClickHouse when
+/// `clickhouse_url` is set and `config.end.is_some()`.
+pub(crate) async fn run_with_optional_clickhouse<V: OnchainVenue>(
+    venue: V,
+    rpc: EvmRpcClient,
+    config: &RunConfig,
+    publisher: &str,
+    clickhouse_url: Option<&str>,
+    timeout_secs: u64,
+) -> Result<()> {
+    let url = clickhouse_url.map(str::trim).filter(|url| !url.is_empty());
+    match (url, config.end) {
+        (Some(url), Some(_)) => {
+            eprintln!(
+                "{}: reading backfill logs from the ClickHouse mirror",
+                venue.exchange()
+            );
+            let source = super::source::ClickHouseLogSource::new(
+                crate::clickhouse::ClickHouseClient::new(url, timeout_secs)?,
+                rpc.clone(),
+            );
+            run_with_source(venue, &source, rpc, config, publisher).await
+        }
+        _ => run(venue, rpc, config, publisher).await,
+    }
 }
 
 /// As [`run`], but reading logs from `source`. Block headers still come from

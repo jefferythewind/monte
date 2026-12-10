@@ -10,7 +10,9 @@ use crate::recorder_common::{
     json_scalar_to_string, market_data_root_env, now_timestamp_ns, parse_decimal_f64,
     parse_segment_duration_env, rest_client, run_seconds_env, timestamp_ms_to_ns,
 };
-use crate::recorder_websocket::{ReadyFrames, connect_websocket};
+use crate::recorder_websocket::{
+    DEFAULT_SILENCE_LIMIT, connect_websocket, drain_ready_frames,
+};
 use crate::replay::hyperliquid::{HyperliquidBookState, HyperliquidLevel};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use monte_core::InstrumentId;
@@ -129,12 +131,19 @@ impl App {
             .map(|duration| Instant::now() + duration);
         let mut rotate_tick = tokio::time::interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_message = Instant::now();
         // Editing the recorded instruments file adds its new coins.
         let mut config_refresh =
             spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
+                    if last_message.elapsed() > DEFAULT_SILENCE_LIMIT {
+                        bail!(
+                            "Hyperliquid websocket silent for {}s",
+                            DEFAULT_SILENCE_LIMIT.as_secs()
+                        );
+                    }
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
                 refresh = recv_refresh(&mut config_refresh) => {
@@ -153,35 +162,15 @@ impl App {
                     }
                 } => break,
                 message = ws.next() => {
-                    // Drain every frame already ready on the socket before releasing
-                    // held Avro rows; each frame flushes its own live envelope.
-                    let mut ready = ReadyFrames::new();
-                    let mut frame = (message, receive_clock.last_read_ns());
-                    loop {
-                        let (message, received_timestamp_ns) = frame;
-                        let Some(message) = message else {
-                            bail!("Hyperliquid websocket closed");
-                        };
-                        match message.context("Hyperliquid websocket error")? {
-                            Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
-                            Message::Binary(bytes) => {
-                                let text = std::str::from_utf8(&bytes)
-                                    .context("Hyperliquid websocket binary message is not UTF-8")?;
-                                self.handle_text(text, received_timestamp_ns)?;
-                            }
-                            Message::Ping(payload) => {
-                                ws.send(Message::Pong(payload)).await.context("failed to send pong")?;
-                            }
-                            Message::Close(frame) => {
-                                bail!("Hyperliquid websocket closed by the venue: {frame:?}")
-                            }
-                            Message::Pong(_) | Message::Frame(_) => {}
-                        }
-                        let Some(next) = ready.next(&mut ws, &receive_clock) else {
-                            break;
-                        };
-                        frame = (next.message, next.received_ns);
-                    }
+                    last_message = Instant::now();
+                    drain_ready_frames(
+                        &mut ws,
+                        &receive_clock,
+                        message,
+                        "Hyperliquid",
+                        |text, received_timestamp_ns| self.handle_text(text, received_timestamp_ns),
+                    )
+                    .await?;
                 }
             }
             // Publish what the frames, timers and snapshots just handled gathered.

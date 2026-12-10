@@ -11,7 +11,9 @@ use crate::recorder_common::{
     parse_segment_duration_env, raw_field, raw_str, rest_client, run_seconds_env,
     timestamp_ms_to_ns, timestamp_us_to_ns,
 };
-use crate::recorder_websocket::{ReadyFrames, connect_websocket};
+use crate::recorder_websocket::{
+    DEFAULT_SILENCE_LIMIT, connect_websocket, drain_ready_frames, skip_interval,
+};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use monte_core::Side;
 use monte_venues::lighter::{self, MarketDefinition, MarketKind};
@@ -153,15 +155,19 @@ impl App {
         }
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
-        let mut heartbeat = interval(Duration::from_secs(30));
+        let mut heartbeat = skip_interval(Duration::from_secs(30));
         let mut rotate_tick = interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut last_message = Instant::now();
         // Editing the recorded instruments file adds its new markets.
         let mut config_refresh =
             spawn_config_watcher(&[RECORDED_INSTRUMENTS_ENV], Config::from_env)?;
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
+                    if last_message.elapsed() > DEFAULT_SILENCE_LIMIT {
+                        bail!("Lighter websocket silent for {}s", DEFAULT_SILENCE_LIMIT.as_secs());
+                    }
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
                 refresh = recv_refresh(&mut config_refresh) => {
@@ -185,35 +191,15 @@ impl App {
                         .context("failed to send Lighter ping")?;
                 }
                 message = ws.next() => {
-                    // Take every frame that is ready before publishing, so the
-                    // frames of one socket read go out as one envelope per market.
-                    let mut ready = ReadyFrames::new();
-                    let mut frame = (message, receive_clock.last_read_ns());
-                    loop {
-                        let (message, received_timestamp_ns) = frame;
-                        let Some(message) = message else {
-                            bail!("Lighter websocket closed");
-                        };
-                        match message.context("Lighter websocket error")? {
-                            Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
-                            Message::Binary(bytes) => {
-                                let text = std::str::from_utf8(&bytes)
-                                    .context("Lighter websocket binary message is not UTF-8")?;
-                                self.handle_text(text, received_timestamp_ns)?;
-                            }
-                            Message::Ping(payload) => {
-                                ws.send(Message::Pong(payload)).await.context("failed to send Lighter pong")?;
-                            }
-                            Message::Close(frame) => {
-                                bail!("Lighter websocket closed by the venue: {frame:?}")
-                            }
-                            Message::Pong(_) | Message::Frame(_) => {}
-                        }
-                        let Some(next) = ready.next(&mut ws, &receive_clock) else {
-                            break;
-                        };
-                        frame = (next.message, next.received_ns);
-                    }
+                    last_message = Instant::now();
+                    drain_ready_frames(
+                        &mut ws,
+                        &receive_clock,
+                        message,
+                        "Lighter",
+                        |text, received_timestamp_ns| self.handle_text(text, received_timestamp_ns),
+                    )
+                    .await?;
                 }
             }
             // Publish what the frames, timers and snapshots just handled gathered

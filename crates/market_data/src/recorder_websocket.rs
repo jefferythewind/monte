@@ -300,6 +300,64 @@ where
     ))
 }
 
+/// Default time a recorder websocket may go without any inbound frame before
+/// failing so the service supervisor restarts it.
+pub(crate) const DEFAULT_SILENCE_LIMIT: std::time::Duration =
+    std::time::Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
+/// Build a [`tokio::time::Interval`] whose first tick fires after `period`
+/// (never immediately at tick 0) and skips missed ticks instead of bursting.
+pub(crate) fn skip_interval(period: std::time::Duration) -> tokio::time::Interval {
+    let mut timer = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    timer
+}
+
+/// Handle `first_message` and drain every additional frame already buffered in
+/// `ws` before returning, answering pings and passing each text/UTF-8-binary
+/// payload to `on_text`.
+pub(crate) async fn drain_ready_frames(
+    ws: &mut RecorderWebSocket,
+    receive_clock: &ReceiveClock,
+    first_message: Option<Result<Message, WsError>>,
+    venue: &str,
+    mut on_text: impl FnMut(&str, i64) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    use anyhow::{Context, bail};
+    use futures_util::SinkExt;
+
+    let mut ready = ReadyFrames::new();
+    let mut frame = (first_message, receive_clock.last_read_ns());
+    loop {
+        let (message, received_timestamp_ns) = frame;
+        let Some(message) = message else {
+            bail!("{venue} websocket closed");
+        };
+        match message.with_context(|| format!("{venue} websocket error"))? {
+            Message::Text(text) => on_text(&text, received_timestamp_ns)?,
+            Message::Binary(bytes) => {
+                let text = std::str::from_utf8(&bytes)
+                    .with_context(|| format!("{venue} websocket binary message is not UTF-8"))?;
+                on_text(text, received_timestamp_ns)?;
+            }
+            Message::Ping(payload) => {
+                ws.send(Message::Pong(payload))
+                    .await
+                    .with_context(|| format!("failed to send {venue} pong"))?;
+            }
+            Message::Close(frame) => {
+                bail!("{venue} websocket closed by the venue: {frame:?}");
+            }
+            Message::Pong(_) | Message::Frame(_) => {}
+        }
+        let Some(next) = ready.next(ws, receive_clock) else {
+            break;
+        };
+        frame = (next.message, next.received_ns);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

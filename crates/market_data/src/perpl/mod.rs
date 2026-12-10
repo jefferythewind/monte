@@ -1,4 +1,3 @@
-use crate::clickhouse::ClickHouseClient;
 use crate::diagnostics::{DiagnosticSummary, SummarizedDiagnostics, spool_diagnostic_summary};
 use crate::evm_abi::{
     abi_words, address_hex, decimal_value_from_bigint, decimal_value_from_biguint, ensure_words,
@@ -41,8 +40,7 @@ use self::{
     avro::*, book::*, checkpoint::*, config::*, decode::*, market::*, normalize_events::*,
     recover::*, state::*, types::*, venue::*,
 };
-use crate::onchain::run::{RunConfig, run, run_with_source};
-use crate::onchain::source::ClickHouseLogSource;
+use crate::onchain::run::RunConfig;
 
 const PERPL_DATA_DIR_NAME: &str = "perpl";
 const DEFAULT_INSTANCE_ADDRESS: &str = "0x34b6552d57a35a1d042ccae1951bd1c370112a6f";
@@ -251,16 +249,15 @@ pub async fn run_from_env() -> Result<()> {
 
     // A bounded backfill can read its logs from the ClickHouse mirror, which
     // is far faster over long ranges than eth_getLogs.
-    match (&config.clickhouse_url, config.end_block) {
-        (Some(url), Some(_)) => {
-            let source = ClickHouseLogSource::new(
-                ClickHouseClient::new(url, config.rpc_timeout_secs)?,
-                rpc.clone(),
-            );
-            run_with_source(venue, &source, rpc, &run_config, publisher).await
-        }
-        _ => run(venue, rpc, &run_config, publisher).await,
-    }
+    crate::onchain::run::run_with_optional_clickhouse(
+        venue,
+        rpc,
+        &run_config,
+        publisher,
+        config.clickhouse_url.as_deref(),
+        config.rpc_timeout_secs,
+    )
+    .await
 }
 
 fn normalized_payload_market(payload: &NormalizedPayload) -> Option<u64> {

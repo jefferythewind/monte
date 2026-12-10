@@ -10,7 +10,6 @@
 //! resubscribes on a gap to trigger a fresh `action: "snapshot"`, and writes a
 //! periodic minute book image so replay can seed close to any start time.
 
-mod book;
 mod config;
 mod parse;
 #[cfg(test)]
@@ -22,6 +21,7 @@ use crate::level_events::ArchivedTradeSide;
 use crate::live_publish::{
     BestEffortNatsPublisher, LiveBatcher, LiveEnvelopeHeader, new_publisher_session_id,
 };
+use crate::local_book::{PrevSequenceCheck, SequencedLocalBook};
 use crate::recorded_instruments::RECORDED_INSTRUMENTS_ENV;
 use crate::recorder_common::{
     IMAGE_TICK, ShutdownSignal, next_image_ns, now_timestamp_ns, optional_long_value,
@@ -31,7 +31,6 @@ use crate::recorder_websocket::{ReadyFrames, connect_websocket};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
 use anyhow::{Context, Result, bail};
 use apache_avro::{Codec, Schema, types::Value};
-use book::{LocalBook, SequenceCheck};
 use config::{Config, MarketConfig};
 use dotenvy::dotenv;
 use futures_util::{Sink, SinkExt, StreamExt, future::try_join_all};
@@ -390,16 +389,17 @@ impl CategoryApp {
         if !market.book.is_synced() {
             return Ok(());
         }
-        match market.book.check_sequence(update.pseq, update.seq) {
-            None | Some(SequenceCheck::Stale) => return Ok(()),
-            Some(SequenceCheck::Gap {
-                expected_pseq,
-                got_pseq,
+        match market.book.check_prev_sequence(update.pseq, update.seq) {
+            None | Some(PrevSequenceCheck::Stale) => return Ok(()),
+            Some(PrevSequenceCheck::Gap {
+                expected_prev,
+                got_prev,
             }) => {
+                let got_pseq = got_prev.unwrap_or(-1);
                 market.consecutive_gaps += 1;
                 if market.consecutive_gaps >= MAX_CONSECUTIVE_GAPS {
                     bail!(
-                        "Bitget {} {} {} hit {} consecutive sequence gaps (expected pseq={expected_pseq}, got pseq={got_pseq}, seq={})",
+                        "Bitget {} {} {} hit {} consecutive sequence gaps (expected pseq={expected_prev}, got pseq={got_pseq}, seq={})",
                         self.category.as_str(),
                         update.venue_symbol,
                         self.book_channel,
@@ -408,7 +408,7 @@ impl CategoryApp {
                     );
                 }
                 eprintln!(
-                    "Bitget {} {} {} sequence gap ({}/{}): expected pseq={expected_pseq}, got pseq={got_pseq} (seq={}); resubscribing",
+                    "Bitget {} {} {} sequence gap ({}/{}): expected pseq={expected_prev}, got pseq={got_pseq} (seq={}); resubscribing",
                     self.category.as_str(),
                     update.venue_symbol,
                     self.book_channel,
@@ -419,12 +419,24 @@ impl CategoryApp {
                 market.book.invalidate();
                 market.next_image_ns = None;
                 market.last_book_received_ns = None;
+                // Emit an empty snapshot marker so live and replay consumers
+                // unseed the book until the resubscribe snapshot arrives.
+                market.append_event(
+                    update.timestamp_ns,
+                    update.event_timestamp_ns,
+                    received_timestamp_ns,
+                    None,
+                    BitgetPayload::Snapshot {
+                        bids: Vec::new(),
+                        asks: Vec::new(),
+                    },
+                )?;
                 if !self.resubscribe.contains(&update.venue_symbol) {
                     self.resubscribe.push(update.venue_symbol);
                 }
                 return Ok(());
             }
-            Some(SequenceCheck::Apply) => {
+            Some(PrevSequenceCheck::Apply) => {
                 market.consecutive_gaps = 0;
                 market.last_book_received_ns = Some(received_timestamp_ns);
             }
@@ -492,7 +504,7 @@ impl CategoryApp {
             market.append_minute_image(
                 now_ns,
                 last_received_ns,
-                market.book.last_seq(),
+                market.book.last_update_id(),
                 BitgetPayload::Snapshot { bids, asks },
             )?;
         }
@@ -524,7 +536,7 @@ impl CategoryApp {
 
 struct MarketRuntime {
     config: MarketConfig,
-    book: LocalBook,
+    book: SequencedLocalBook,
     consecutive_gaps: u32,
     next_image_ns: Option<i64>,
     last_book_received_ns: Option<i64>,
@@ -580,7 +592,7 @@ impl MarketRuntime {
         )?;
         Ok(Self {
             config,
-            book: LocalBook::default(),
+            book: SequencedLocalBook::default(),
             consecutive_gaps: 0,
             next_image_ns: None,
             last_book_received_ns: None,
