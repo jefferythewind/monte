@@ -32,6 +32,7 @@
 use monte_config::SignalConfig;
 use monte_core::SignalId;
 
+use super::PropagationGate;
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
     optional_bool_param, required_id, required_signal_id_param,
@@ -49,7 +50,7 @@ struct VolumeClockedEmaSignal {
     input_sum: f64,
     weight_sum: f64,
     dependencies: Vec<SignalId>,
-    last_propagation_id: Option<u64>,
+    propagation: PropagationGate,
     value: SignalValue,
     is_valid: bool,
 }
@@ -88,11 +89,9 @@ impl Signal for VolumeClockedEmaSignal {
 
 impl VolumeClockedEmaSignal {
     fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
+        if !self.propagation.enter(ctx) {
             return SignalUpdate::none();
         }
-        self.last_propagation_id = Some(propagation_id);
         self.update_if_volume_clocked(ctx)
     }
 
@@ -170,7 +169,7 @@ pub(crate) fn build_volume_clocked_ema_signal(
         input_sum: 0.0,
         weight_sum: 0.0,
         dependencies,
-        last_propagation_id: None,
+        propagation: PropagationGate::default(),
         value: SignalValue::default(),
         is_valid: false,
     }))

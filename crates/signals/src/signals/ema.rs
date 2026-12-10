@@ -18,6 +18,7 @@
 use monte_config::SignalConfig;
 use monte_core::SignalId;
 
+use super::{PropagationGate, clock_active, ema_alpha};
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
     required_id, required_signal_id_param,
@@ -30,7 +31,7 @@ struct EmaSignal {
     clock: Dependency,
     length: Dependency,
     dependencies: Vec<SignalId>,
-    last_propagation_id: Option<u64>,
+    propagation: PropagationGate,
     value: SignalValue,
     is_valid: bool,
 }
@@ -69,16 +70,14 @@ impl Signal for EmaSignal {
 
 impl EmaSignal {
     fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
+        if !self.propagation.enter(ctx) {
             return SignalUpdate::none();
         }
-        self.last_propagation_id = Some(propagation_id);
         self.update_if_clocked(ctx)
     }
 
     fn update_if_clocked(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        if !self.clock_active(ctx) {
+        if !clock_active(ctx, &self.clock) {
             return SignalUpdate::none();
         }
 
@@ -93,8 +92,7 @@ impl EmaSignal {
             let Some(previous) = self.value.as_f64() else {
                 return self.set_number_and_validity(None);
             };
-            let length = length.max(2.0);
-            let alpha = 2.0 / (length + 1.0);
+            let alpha = ema_alpha(length);
             alpha * input + (1.0 - alpha) * previous
         } else {
             input
@@ -103,11 +101,6 @@ impl EmaSignal {
             return self.set_number_and_validity(None);
         }
         self.set_number_and_validity(Some(next))
-    }
-
-    fn clock_active(&self, ctx: &SignalContext) -> bool {
-        ctx.valid_finite_number(&self.clock)
-            .is_some_and(|value| value != 0.0)
     }
 }
 
@@ -133,7 +126,7 @@ pub(crate) fn build_ema_signal(config: &SignalConfig) -> Result<Box<dyn Signal>,
         clock: Dependency::new(clock),
         length: Dependency::new(length),
         dependencies,
-        last_propagation_id: None,
+        propagation: PropagationGate::default(),
         value: SignalValue::default(),
         is_valid: false,
     }))

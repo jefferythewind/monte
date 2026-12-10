@@ -21,9 +21,6 @@ use monte_venues::hyperliquid::{
 use monte_venues::strategy_key;
 use std::time::Duration;
 
-/// Cancels are acknowledged within a round trip, with no chain to wait on.
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 pub fn hyperliquid_venue_config(
     venue: &VenueConfig,
 ) -> Result<&HyperliquidVenueConfig, RuntimeBuildError> {
@@ -36,9 +33,7 @@ pub fn hyperliquid_venue_config(
 }
 
 pub fn hyperliquid_shutdown_grace(venue: &HyperliquidVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
 pub fn hyperliquid_network(venue: &HyperliquidVenueConfig) -> HyperliquidNetwork {

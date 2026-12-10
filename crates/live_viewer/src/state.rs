@@ -531,17 +531,7 @@ fn feeds_valid_default() -> bool {
     true
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct ViewerStrategyFeed {
-    pub(crate) instrument: String,
-    pub(crate) valid: bool,
-    #[serde(default)]
-    pub(crate) stale: bool,
-    #[serde(default)]
-    pub(crate) crossed: bool,
-    #[serde(default)]
-    pub(crate) gapped: bool,
-}
+pub(crate) type ViewerStrategyFeed = monte_core::strategy_telemetry::StrategyFeedSnapshot;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ViewerStrategyMarkout {
@@ -561,12 +551,7 @@ impl ViewerStrategyMarkout {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct ViewerStrategyPosition {
-    pub(crate) instrument: String,
-    pub(crate) position: f64,
-    pub(crate) starting_position: f64,
-}
+pub(crate) type ViewerStrategyPosition = monte_core::strategy_telemetry::StrategyPositionSnapshot;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct ViewerStrategyActor {
@@ -579,24 +564,7 @@ pub(crate) struct ViewerStrategyActor {
     pub(crate) fair_value_is_valid: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub(crate) struct ViewerStrategyOrder {
-    pub(crate) internal_order_id: String,
-    pub(crate) venue_order_id: Option<String>,
-    pub(crate) actor_id: String,
-    pub(crate) instrument: String,
-    pub(crate) side: String,
-    pub(crate) order_type: String,
-    pub(crate) time_in_force: String,
-    pub(crate) price: f64,
-    pub(crate) quantity: f64,
-    pub(crate) remaining_quantity: f64,
-    pub(crate) filled_quantity: f64,
-    pub(crate) fee_quote: f64,
-    pub(crate) status: String,
-    pub(crate) created_timestamp: u64,
-    pub(crate) updated_timestamp: u64,
-}
+pub(crate) type ViewerStrategyOrder = monte_core::strategy_telemetry::StrategyOrderSnapshot;
 
 #[derive(Serialize)]
 pub(crate) struct StrategyLogUpdate {

@@ -19,8 +19,6 @@ use monte_venues::coinbase::{
 use monte_venues::strategy_key;
 use std::time::Duration;
 
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 pub fn coinbase_venue_config(
     venue: &VenueConfig,
 ) -> Result<&CoinbaseVenueConfig, RuntimeBuildError> {
@@ -33,9 +31,7 @@ pub fn coinbase_venue_config(
 }
 
 pub fn coinbase_shutdown_grace(venue: &CoinbaseVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
 pub fn coinbase_api_key_name(venue: &CoinbaseVenueConfig) -> Result<String, String> {

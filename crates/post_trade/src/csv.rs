@@ -455,15 +455,9 @@ impl PostTradeCsvContext {
     }
 
     pub(crate) fn record_action(&mut self, action: &ActionRecord) {
-        // A modify cancels its parent and submits a new order.
-        match action.action_type {
-            ActionType::Submit | ActionType::IocSubmit => self.submits += 1,
-            ActionType::Cancel => self.cancels += 1,
-            ActionType::Modify => {
-                self.submits += 1;
-                self.cancels += 1;
-            }
-        }
+        let (submits, cancels) = action.action_type.submit_and_cancel_counts();
+        self.submits += submits;
+        self.cancels += cancels;
         let Some(internal_order_id) = action.internal_order_id.as_ref() else {
             return;
         };

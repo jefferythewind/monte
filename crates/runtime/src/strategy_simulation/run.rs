@@ -3,7 +3,6 @@ use super::gas::{Gas, add_gas_to_summary, check_gas_marks};
 use super::output::SimulationOutputCounts;
 #[cfg(feature = "profiling")]
 use super::profile::{SimulationProfile, profile_start, record_profile_counter};
-#[cfg(feature = "profiling")]
 use super::records::SimulationStateRecord;
 use super::{
     csv::write_state_csv_log,
@@ -400,32 +399,39 @@ fn run_multi_simulation(
     Ok(summaries)
 }
 
-fn summarize_single_case(
-    handler: &mut SimulationReplayHandler,
-    output: &super::spec::OutputSpec,
+#[allow(clippy::too_many_arguments)]
+fn summarize_case(
+    case_name: &str,
+    runner: &mut StrategyRunner<MultiInstrumentOrderBookExchangeSimulator, SimulationPostTradeSink>,
+    state_records: &[SimulationStateRecord],
+    states_csv: Option<&std::path::Path>,
+    submitted_orders: usize,
+    cancel_requests: usize,
+    filled_orders: usize,
     gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
+    ending_mark_prices: impl FnOnce(&StrategyEngine) -> Result<BTreeMap<InstrumentId, f64>>,
 ) -> Result<SimulationSummary> {
-    let simulator_submitted_orders = handler.runner.venue.submitted_order_count();
-    let simulator_fills = handler.runner.venue.fill_count();
-    let output_counts = handler.runner.post_trade_sink.counts();
+    let simulator_submitted_orders = runner.venue.submitted_order_count();
+    let simulator_fills = runner.venue.fill_count();
+    let output_counts = runner.post_trade_sink.counts();
     #[cfg(feature = "profiling")]
-    record_output_counts(profile, output_counts, &handler.state_records);
+    record_output_counts(profile, output_counts, state_records);
     #[cfg(feature = "profiling")]
     let csv_start = profile_start(profile.enabled());
-    handler.runner.post_trade_sink.flush()?;
-    if let Some(path) = &output.states_csv {
-        write_state_csv_log(&handler.state_records, path)?;
+    runner.post_trade_sink.flush()?;
+    if let Some(path) = states_csv {
+        write_state_csv_log(state_records, path)?;
     }
     #[cfg(feature = "profiling")]
     record_profile_counter(&mut profile.csv_write, csv_start);
     #[cfg(feature = "profiling")]
     let validation_start = profile_start(profile.enabled());
     validate_case_counts(
-        "default",
-        handler.submitted_orders,
-        handler.cancel_requests,
-        handler.filled_orders,
+        case_name,
+        submitted_orders,
+        cancel_requests,
+        filled_orders,
         simulator_submitted_orders,
         simulator_fills,
         output_counts.action_submits,
@@ -438,25 +444,38 @@ fn summarize_single_case(
 
     #[cfg(feature = "profiling")]
     let summary_start = profile_start(profile.enabled());
-    let ending_mark_prices = final_pnl_marks(
-        &handler.runner.engine,
-        handler.last_pnl_marks.as_ref(),
-        handler.last_metrics,
-    )?;
+    let ending_mark_prices = ending_mark_prices(&runner.engine)?;
 
-    let mut summary = handler
-        .runner
+    let mut summary = runner
         .post_trade_sink
-        .summary(&handler.runner.engine, &ending_mark_prices)?;
-    add_gas_to_summary(
-        &mut summary,
-        gas,
-        handler.runner.venue.gas(),
-        &ending_mark_prices,
-    )?;
+        .summary(&runner.engine, &ending_mark_prices)?;
+    add_gas_to_summary(&mut summary, gas, runner.venue.gas(), &ending_mark_prices)?;
     #[cfg(feature = "profiling")]
     record_profile_counter(&mut profile.summary_generation, summary_start);
     Ok(summary)
+}
+
+fn summarize_single_case(
+    handler: &mut SimulationReplayHandler,
+    output: &super::spec::OutputSpec,
+    gas: &BTreeMap<InstrumentId, Gas>,
+    #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
+) -> Result<SimulationSummary> {
+    let last_pnl_marks = handler.last_pnl_marks.as_ref();
+    let last_metrics = handler.last_metrics;
+    summarize_case(
+        "default",
+        &mut handler.runner,
+        &handler.state_records,
+        output.states_csv.as_deref(),
+        handler.submitted_orders,
+        handler.cancel_requests,
+        handler.filled_orders,
+        gas,
+        #[cfg(feature = "profiling")]
+        profile,
+        |engine| final_pnl_marks(engine, last_pnl_marks, last_metrics),
+    )
 }
 
 fn summarize_multi_case(
@@ -466,58 +485,23 @@ fn summarize_multi_case(
     gas: &BTreeMap<InstrumentId, Gas>,
     #[cfg(feature = "profiling")] profile: &mut SimulationProfile,
 ) -> Result<SimulationSummary> {
-    let simulator_submitted_orders = case.runner.venue.submitted_order_count();
-    let simulator_fills = case.runner.venue.fill_count();
-    let output_counts = case.runner.post_trade_sink.counts();
-    #[cfg(feature = "profiling")]
-    record_output_counts(profile, output_counts, &case.state_records);
-    #[cfg(feature = "profiling")]
-    let csv_start = profile_start(profile.enabled());
-    case.runner.post_trade_sink.flush()?;
-    if let Some(path) = &case_spec.output.states_csv {
-        write_state_csv_log(&case.state_records, path)?;
-    }
-    #[cfg(feature = "profiling")]
-    record_profile_counter(&mut profile.csv_write, csv_start);
-    #[cfg(feature = "profiling")]
-    let validation_start = profile_start(profile.enabled());
-    validate_case_counts(
+    let last_pnl_marks = case.last_pnl_marks.as_ref();
+    let last_metrics = case.last_metrics;
+    summarize_case(
         &case.name,
+        &mut case.runner,
+        &case.state_records,
+        case_spec.output.states_csv.as_deref(),
         case.submitted_orders,
         case.cancel_requests,
         case.filled_orders,
-        simulator_submitted_orders,
-        simulator_fills,
-        output_counts.action_submits,
-        output_counts.action_cancels,
-        output_counts.post_trade_fills,
-        output_counts.response_fills,
-    )?;
-    #[cfg(feature = "profiling")]
-    record_profile_counter(&mut profile.summary_validation, validation_start);
-
-    #[cfg(feature = "profiling")]
-    let summary_start = profile_start(profile.enabled());
-    let ending_mark_prices = final_pnl_marks_from_snapshots(
-        &case.runner.engine,
-        final_fair_values,
-        case.last_pnl_marks.as_ref(),
-        case.last_metrics,
-    )?;
-
-    let mut summary = case
-        .runner
-        .post_trade_sink
-        .summary(&case.runner.engine, &ending_mark_prices)?;
-    add_gas_to_summary(
-        &mut summary,
         gas,
-        case.runner.venue.gas(),
-        &ending_mark_prices,
-    )?;
-    #[cfg(feature = "profiling")]
-    record_profile_counter(&mut profile.summary_generation, summary_start);
-    Ok(summary)
+        #[cfg(feature = "profiling")]
+        profile,
+        |engine| {
+            final_pnl_marks_from_snapshots(engine, final_fair_values, last_pnl_marks, last_metrics)
+        },
+    )
 }
 
 #[cfg(feature = "profiling")]

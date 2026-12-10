@@ -33,6 +33,7 @@ use monte_config::SignalConfig;
 use monte_core::SignalId;
 use serde_json::Value;
 
+use super::PropagationGate;
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
     optional_bool_param, optional_f64_param, required_id, required_signal_id_array_param,
@@ -107,7 +108,7 @@ struct TreeEnsembleSignal {
     link: LinkFunction,
     allow_missing: bool,
     feature_buf: Vec<Option<f32>>,
-    last_propagation_id: Option<u64>,
+    propagation: PropagationGate,
     value: SignalValue,
     is_valid: bool,
 }
@@ -152,11 +153,9 @@ impl Signal for TreeEnsembleSignal {
 
 impl TreeEnsembleSignal {
     fn recompute_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
+        if !self.propagation.enter(ctx) {
             return SignalUpdate::none();
         }
-        self.last_propagation_id = Some(propagation_id);
         self.recompute(ctx)
     }
 
@@ -521,7 +520,7 @@ pub(crate) fn build_tree_ensemble_signal(
         link,
         allow_missing,
         feature_buf,
-        last_propagation_id: None,
+        propagation: PropagationGate::default(),
         value: SignalValue::default(),
         is_valid: false,
     };

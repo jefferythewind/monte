@@ -1,6 +1,6 @@
 use monte_core::{InstrumentId, SignalId};
 use monte_execution::FillLiquidity;
-use monte_post_trade::{ActionRecord, ActionType, FillRecord};
+use monte_post_trade::{ActionRecord, FillRecord};
 use monte_signals::SignalSnapshot;
 use monte_strategy::{StrategyEngine, StrategyMetrics, StrategyRuntime};
 use anyhow::{Context, Result, anyhow};
@@ -123,21 +123,14 @@ impl SimulationSummaryBuilder {
             self.instruments_by_internal_order_id
                 .insert(internal_order_id.to_string(), record.instrument.clone());
         }
-        // A modify cancels its parent and submits a new order.
-        if matches!(
-            record.action_type,
-            ActionType::Submit | ActionType::IocSubmit | ActionType::Modify
-        ) {
-            self.stats
+        let (submits, cancels) = record.action_type.submit_and_cancel_counts();
+        if submits > 0 || cancels > 0 {
+            let builder = self
+                .stats
                 .entry(record.instrument.clone())
-                .or_insert_with(|| InstrumentStatsBuilder::new(0.0))
-                .num_submit_attempts += 1;
-        }
-        if matches!(record.action_type, ActionType::Cancel | ActionType::Modify) {
-            self.stats
-                .entry(record.instrument.clone())
-                .or_insert_with(|| InstrumentStatsBuilder::new(0.0))
-                .num_cancel_attempts += 1;
+                .or_insert_with(|| InstrumentStatsBuilder::new(0.0));
+            builder.num_submit_attempts += submits;
+            builder.num_cancel_attempts += cancels;
         }
     }
 

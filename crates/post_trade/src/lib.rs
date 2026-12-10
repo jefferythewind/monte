@@ -71,6 +71,18 @@ pub enum ActionType {
     Modify,
 }
 
+impl ActionType {
+    /// Returns `(submits, cancels)` represented by this action.
+    /// A modify cancels its parent and submits a new order.
+    pub const fn submit_and_cancel_counts(self) -> (usize, usize) {
+        match self {
+            Self::Submit | Self::IocSubmit => (1, 0),
+            Self::Cancel => (0, 1),
+            Self::Modify => (1, 1),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionTriggerType {

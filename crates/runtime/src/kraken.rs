@@ -21,9 +21,6 @@ use monte_venues::kraken::{
 use monte_venues::strategy_key;
 use std::time::Duration;
 
-/// Cancels are acknowledged within a WebSocket round trip.
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 pub fn kraken_venue_config(venue: &VenueConfig) -> Result<&KrakenVenueConfig, RuntimeBuildError> {
     match venue {
         VenueConfig::Kraken(venue) => Ok(venue),
@@ -34,9 +31,7 @@ pub fn kraken_venue_config(venue: &VenueConfig) -> Result<&KrakenVenueConfig, Ru
 }
 
 pub fn kraken_shutdown_grace(venue: &KrakenVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
 /// Read and validate Kraken's API key and base64 API secret from the

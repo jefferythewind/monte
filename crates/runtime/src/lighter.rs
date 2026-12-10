@@ -19,10 +19,6 @@ use monte_venues::lighter::{
 use monte_venues::strategy_key;
 use std::time::Duration;
 
-/// Cancels execute within the account tier's speed bump: none on Premium,
-/// 300 ms on Standard.
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 /// A Lighter deployment: mainnet is production.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LighterNetwork {
@@ -56,9 +52,7 @@ pub fn lighter_venue_config(venue: &VenueConfig) -> Result<&LighterVenueConfig, 
 }
 
 pub fn lighter_shutdown_grace(venue: &LighterVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
 /// The account traded, as the wallet telemetry and locks name it.

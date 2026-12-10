@@ -1,4 +1,7 @@
 use monte_core::Timestamp;
+pub(crate) use monte_core::strategy_telemetry::{
+    StrategyFeedSnapshot, StrategyOrderSnapshot, StrategyPositionSnapshot,
+};
 use monte_execution::{LiveOrder, OrderStatus};
 use monte_signals::{SignalSnapshot, SignalValue};
 use monte_strategy::{StrategyEngine, StrategyMetrics, StrategyMode};
@@ -84,31 +87,6 @@ pub(crate) struct StrategyStatusSnapshot {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct StrategyFeedSnapshot {
-    pub(crate) instrument: String,
-    /// Seeded, not stale, not gapped, and not crossed; whether the strategy
-    /// may price against it.
-    pub(crate) valid: bool,
-    /// Its data is arriving too old. A stale feed is also invalid.
-    #[serde(default)]
-    pub(crate) stale: bool,
-    /// Its best bid is above its best ask. A crossed feed is also invalid.
-    #[serde(default)]
-    pub(crate) crossed: bool,
-    /// It lost messages on the way here and is held for a moment. A gapped
-    /// feed is also invalid.
-    #[serde(default)]
-    pub(crate) gapped: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct StrategyPositionSnapshot {
-    pub(crate) instrument: String,
-    pub(crate) position: f64,
-    pub(crate) starting_position: f64,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct StrategyActorSnapshot {
     pub(crate) actor_id: String,
     pub(crate) actor_type: String,
@@ -117,25 +95,6 @@ pub(crate) struct StrategyActorSnapshot {
     pub(crate) fair_value: Option<JsonValue>,
     pub(crate) fair_value_number: Option<f64>,
     pub(crate) fair_value_is_valid: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct StrategyOrderSnapshot {
-    pub(crate) internal_order_id: String,
-    pub(crate) venue_order_id: Option<String>,
-    pub(crate) actor_id: String,
-    pub(crate) instrument: String,
-    pub(crate) side: String,
-    pub(crate) order_type: String,
-    pub(crate) time_in_force: String,
-    pub(crate) price: f64,
-    pub(crate) quantity: f64,
-    pub(crate) remaining_quantity: f64,
-    pub(crate) filled_quantity: f64,
-    pub(crate) fee_quote: f64,
-    pub(crate) status: String,
-    pub(crate) created_timestamp: Timestamp,
-    pub(crate) updated_timestamp: Timestamp,
 }
 
 pub(crate) fn build_status_snapshot(

@@ -55,3 +55,34 @@ pub(crate) use trade_packet_accumulator_impulse::build_trade_packet_accumulator_
 pub(crate) use tree_ensemble::build_tree_ensemble_signal;
 pub(crate) use volume_clocked_ema::build_volume_clocked_ema_signal;
 pub(crate) use weighted_ema::build_weighted_ema_signal;
+
+/// Deduplicates `on_signal_update` and `on_signal_valid_update` calls within a
+/// single dependency propagation pass.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct PropagationGate {
+    last_propagation_id: Option<u64>,
+}
+
+impl PropagationGate {
+    /// Returns `true` on the first call for a propagation pass and `false` on
+    /// subsequent calls within the same pass.
+    pub(super) fn enter(&mut self, ctx: &crate::SignalContext) -> bool {
+        let propagation_id = ctx.propagation_id();
+        if self.last_propagation_id == Some(propagation_id) {
+            return false;
+        }
+        self.last_propagation_id = Some(propagation_id);
+        true
+    }
+}
+
+/// Returns `true` when `clock` is valid, finite, and nonzero.
+pub(super) fn clock_active(ctx: &crate::SignalContext, clock: &crate::Dependency) -> bool {
+    ctx.valid_finite_number(clock)
+        .is_some_and(|value| value != 0.0)
+}
+
+/// Standard EMA smoothing factor `2 / (max(length, 2) + 1)`.
+pub(super) fn ema_alpha(length: f64) -> f64 {
+    2.0 / (length.max(2.0) + 1.0)
+}

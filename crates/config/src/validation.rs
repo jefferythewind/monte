@@ -317,7 +317,7 @@ pub(crate) fn validate_lookaheads(
 
         match lookahead_type.as_str() {
             "TimeLookahead" => {
-                validate_lookahead_signal_ref(
+                validate_signal_ref_param(
                     &lookahead.params,
                     &path,
                     "signal",
@@ -327,7 +327,7 @@ pub(crate) fn validate_lookaheads(
                 validate_positive_param(&lookahead.params, &path, "seconds", errors);
             }
             "TradeCountLookahead" | "BBOPriceChangeLookahead" | "BBOQuantityChangeLookahead" => {
-                validate_lookahead_signal_ref(
+                validate_signal_ref_param(
                     &lookahead.params,
                     &path,
                     "signal",
@@ -338,7 +338,7 @@ pub(crate) fn validate_lookaheads(
                 validate_positive_integer_param(&lookahead.params, &path, "length", errors);
             }
             "VolumeLookahead" => {
-                validate_lookahead_signal_ref(
+                validate_signal_ref_param(
                     &lookahead.params,
                     &path,
                     "signal",
@@ -350,7 +350,7 @@ pub(crate) fn validate_lookaheads(
             }
             "SignalLookahead" => {
                 for field in ["observation_signal", "clock_signal", "threshold_signal"] {
-                    validate_lookahead_signal_ref(
+                    validate_signal_ref_param(
                         &lookahead.params,
                         &path,
                         field,
@@ -779,14 +779,14 @@ pub(crate) fn validate_samplers(
                 validate_positive_param(&sampler.params, &path, "interval_ms", errors);
             }
             "EOPSignalSampler" => {
-                validate_sampler_signal_ref(
+                validate_signal_ref_param(
                     &sampler.params,
                     &path,
                     "input_signal",
                     signal_ids,
                     errors,
                 );
-                validate_sampler_signal_ref(
+                validate_signal_ref_param(
                     &sampler.params,
                     &path,
                     "threshold",
@@ -809,7 +809,7 @@ pub(crate) fn validate_samplers(
                 }
             }
             "ImpulseSampler" => {
-                validate_sampler_signal_ref(
+                validate_signal_ref_param(
                     &sampler.params,
                     &path,
                     "input_signal",
@@ -822,30 +822,7 @@ pub(crate) fn validate_samplers(
     }
 }
 
-fn validate_sampler_signal_ref(
-    params: &Map<String, Value>,
-    owner: &str,
-    field: &str,
-    signal_ids: &BTreeSet<SignalId>,
-    errors: &mut Vec<ValidationError>,
-) {
-    let path = format!("{owner}.{field}");
-    match params.get(field) {
-        Some(Value::String(value)) => {
-            let id = SignalId::from(value.as_str());
-            if !signal_ids.contains(&id) {
-                errors.push(ValidationError::new(
-                    path,
-                    format!("unknown signal {value}"),
-                ));
-            }
-        }
-        Some(_) => errors.push(ValidationError::new(path, "must be a string")),
-        None => errors.push(ValidationError::new(path, "missing string field")),
-    }
-}
-
-fn validate_lookahead_signal_ref(
+fn validate_signal_ref_param(
     params: &Map<String, Value>,
     owner: &str,
     field: &str,
@@ -1315,14 +1292,7 @@ fn validate_hyperliquid_venue(venue: &HyperliquidVenueConfig, errors: &mut Vec<V
         ));
     }
     // Hyperliquid takes whole leverage; its cap is checked at startup.
-    if let Some(leverage) = validate_positive_option(venue.leverage, "venue.leverage", errors)
-        && (leverage.fract() != 0.0 || leverage > f64::from(u32::MAX))
-    {
-        errors.push(ValidationError::new(
-            "venue.leverage",
-            "must be a whole number, e.g. 5",
-        ));
-    }
+    validate_whole_leverage(venue.leverage, errors);
     if let Some(account) = venue.account_address.as_deref()
         && !is_address(account)
     {
@@ -1359,12 +1329,10 @@ fn validate_kraken_venue(venue: &KrakenVenueConfig, errors: &mut Vec<ValidationE
             ));
         }
     }
-    if venue.api_key_env.as_deref().is_some_and(|name| !is_env_name(name)) {
-        errors.push(ValidationError::new(
-            "venue.api_key_env",
-            "must name an environment variable: letters, digits, and underscores",
-        ));
-    }
+    validate_env_names(
+        &[(venue.api_key_env.as_deref(), "venue.api_key_env")],
+        errors,
+    );
     validate_nonzero_options(
         &[(venue.shutdown_grace_secs, "venue.shutdown_grace_secs")],
         errors,
@@ -1701,17 +1669,13 @@ fn validate_perpl_venue(venue: &PerplVenueConfig, errors: &mut Vec<ValidationErr
                  comes from api_key_env and api_secret_env",
             ));
         }
-        for (name, field) in [
-            (venue.api_key_env.as_deref(), "venue.api_key_env"),
-            (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
-        ] {
-            if name.is_some_and(|name| !is_env_name(name)) {
-                errors.push(ValidationError::new(
-                    field,
-                    "must name an environment variable: letters, digits, and underscores",
-                ));
-            }
-        }
+        validate_env_names(
+            &[
+                (venue.api_key_env.as_deref(), "venue.api_key_env"),
+                (venue.api_secret_env.as_deref(), "venue.api_secret_env"),
+            ],
+            errors,
+        );
     } else {
         for (set, field) in [
             (venue.account_address.is_some(), "venue.account_address"),

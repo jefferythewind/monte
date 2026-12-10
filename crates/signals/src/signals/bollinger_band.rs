@@ -31,6 +31,7 @@
 use monte_config::SignalConfig;
 use monte_core::SignalId;
 
+use super::{PropagationGate, clock_active, ema_alpha};
 use crate::{
     BuildError, Dependency, MutableSignalState, Signal, SignalContext, SignalUpdate, SignalValue,
     required_id, required_signal_id_param, required_string_param,
@@ -60,7 +61,7 @@ struct BollingerBandSignal {
     num_std: Dependency,
     output: BollingerBandOutput,
     dependencies: Vec<SignalId>,
-    last_propagation_id: Option<u64>,
+    propagation: PropagationGate,
     state: Option<BandState>,
     value: SignalValue,
     is_valid: bool,
@@ -107,12 +108,10 @@ impl Signal for BollingerBandSignal {
 
 impl BollingerBandSignal {
     fn update_once_per_propagation(&mut self, ctx: &SignalContext) -> SignalUpdate {
-        let propagation_id = ctx.propagation_id();
-        if self.last_propagation_id == Some(propagation_id) {
+        if !self.propagation.enter(ctx) {
             return SignalUpdate::none();
         }
-        self.last_propagation_id = Some(propagation_id);
-        if self.clock_active(ctx) {
+        if clock_active(ctx, &self.clock) {
             return self.sample(ctx);
         }
         // Only `num_std` can change the output between samples.
@@ -130,7 +129,7 @@ impl BollingerBandSignal {
 
         let next_state = match self.state {
             Some(previous) => {
-                let alpha = 2.0 / (length.max(2.0) + 1.0);
+                let alpha = ema_alpha(length);
                 let diff = input - previous.mean;
                 BandState {
                     mean: alpha * input + (1.0 - alpha) * previous.mean,
@@ -177,11 +176,6 @@ impl BollingerBandSignal {
             }
         };
         Some(value).filter(|value| value.is_finite())
-    }
-
-    fn clock_active(&self, ctx: &SignalContext) -> bool {
-        ctx.valid_finite_number(&self.clock)
-            .is_some_and(|value| value != 0.0)
     }
 }
 
@@ -230,7 +224,7 @@ pub(crate) fn build_bollinger_band_signal(
         num_std: Dependency::new(num_std),
         output,
         dependencies,
-        last_propagation_id: None,
+        propagation: PropagationGate::default(),
         state: None,
         value: SignalValue::default(),
         is_valid: false,

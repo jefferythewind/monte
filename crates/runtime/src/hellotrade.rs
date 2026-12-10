@@ -21,9 +21,6 @@ use monte_venues::hellotrade::{
 use monte_venues::strategy_key;
 use std::time::Duration;
 
-/// Cancels are acknowledged within a round trip, with no chain to wait on.
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 pub fn hellotrade_venue_config(
     venue: &VenueConfig,
 ) -> Result<&HelloTradeVenueConfig, RuntimeBuildError> {
@@ -36,9 +33,7 @@ pub fn hellotrade_venue_config(
 }
 
 pub fn hellotrade_shutdown_grace(venue: &HelloTradeVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
 /// Connect to HelloTrade and start the venue. Startup cancels the orders the

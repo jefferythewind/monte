@@ -6,7 +6,7 @@ use super::{
 use monte_core::{BookEvent, InstrumentId};
 use monte_execution::OrderEvent;
 use monte_post_trade::{
-    ActionRecord, ActionType, BboRecord, FillRecord, PostTradeRecord, PostTradeResponseRecord,
+    ActionRecord, BboRecord, FillRecord, PostTradeRecord, PostTradeResponseRecord,
     PostTradeSink, SimulationCsvWriter,
 };
 use monte_strategy::StrategyEngine;
@@ -91,14 +91,9 @@ impl SimulationPostTradeSink {
 
     fn record_action(&mut self, record: &ActionRecord) {
         self.counts.actions += 1;
-        match record.action_type {
-            ActionType::Submit | ActionType::IocSubmit => self.counts.action_submits += 1,
-            ActionType::Cancel => self.counts.action_cancels += 1,
-            ActionType::Modify => {
-                self.counts.action_submits += 1;
-                self.counts.action_cancels += 1;
-            }
-        }
+        let (submits, cancels) = record.action_type.submit_and_cancel_counts();
+        self.counts.action_submits += submits;
+        self.counts.action_cancels += cancels;
         if let Some(internal_order_id) = record.internal_order_id.as_ref() {
             self.instruments_by_internal_order_id
                 .insert(internal_order_id.to_string(), record.instrument.clone());

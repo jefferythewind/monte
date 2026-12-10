@@ -20,8 +20,6 @@ use monte_venues::okx::{
 use monte_venues::strategy_key;
 use std::time::Duration;
 
-const DEFAULT_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-
 pub fn okx_venue_config(venue: &VenueConfig) -> Result<&OkxVenueConfig, RuntimeBuildError> {
     match venue {
         VenueConfig::Okx(venue) => Ok(venue),
@@ -32,9 +30,7 @@ pub fn okx_venue_config(venue: &VenueConfig) -> Result<&OkxVenueConfig, RuntimeB
 }
 
 pub fn okx_shutdown_grace(venue: &OkxVenueConfig) -> Duration {
-    venue
-        .shutdown_grace_secs
-        .map_or(DEFAULT_SHUTDOWN_GRACE, Duration::from_secs)
+    crate::worker_venue::offchain_shutdown_grace(venue.shutdown_grace_secs)
 }
 
 pub fn okx_network(venue: &OkxVenueConfig) -> OkxNetwork {

@@ -15,6 +15,14 @@ use std::time::Duration;
 /// A worker venue as the live runner drives it: off-thread, behind limits.
 pub type WorkerLiveExecutionVenue = GuardedExecutionVenue<WorkerVenue>;
 
+/// Default graceful-shutdown wait for off-chain worker venues whose cancels
+/// are acknowledged within a round trip over REST / WebSocket.
+pub(crate) const DEFAULT_OFFCHAIN_SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
+pub(crate) fn offchain_shutdown_grace(secs: Option<u64>) -> Duration {
+    secs.map_or(DEFAULT_OFFCHAIN_SHUTDOWN_GRACE, Duration::from_secs)
+}
+
 /// Connect `config`'s venue and start it, with how long graceful shutdown
 /// should wait for its cancels and the size rules the strategy sizes
 /// reducing orders by (none yet for Crystal).
