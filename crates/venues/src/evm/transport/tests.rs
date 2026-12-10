@@ -60,8 +60,21 @@ fn block_hash(block: u64) -> String {
     format!("0x{:064x}", 0xb000 + block)
 }
 
+fn empty_bloom_hex() -> String {
+    format!("0x{}", "00".repeat(256))
+}
+
+fn header_with_bloom(block: u64, logs_bloom: &str) -> Value {
+    json!({"result":{
+        "hash": block_hash(block),
+        "parentHash": block_hash(block - 1),
+        "timestamp": "0x64",
+        "logsBloom": logs_bloom,
+    }})
+}
+
 fn header(block: u64) -> Value {
-    json!({"result":{"hash":block_hash(block),"parentHash":block_hash(block - 1),"timestamp":"0x64"}})
+    header_with_bloom(block, &empty_bloom_hex())
 }
 
 fn executed(hash: &str, block: u64, status: &str) -> Value {
@@ -222,6 +235,7 @@ fn a_block_missing_our_own_logs_is_retried() {
         ("eth_blockNumber", json!({"result":"0xc"})),
         ("eth_getBlockByNumber", header(10)),
         ("eth_getLogs", json!({"result":[]})),
+        ("eth_getBlockReceipts", json!({"result": null})),
     ]);
     let mut client = client(url);
     let filter = client.log_filter();
@@ -460,12 +474,12 @@ fn poll_failure_does_not_advance_the_block_cursor() {
         ("eth_blockNumber", json!({"result":"0xd"})),
         (
             "eth_getBlockByNumber",
-            json!({"result":{"hash":hash_a,"timestamp":"0x64"}}),
+            json!({"result":{"hash":hash_a,"timestamp":"0x64","logsBloom":empty_bloom_hex()}}),
         ),
         ("eth_getLogs", json!({"result":[]})),
         (
             "eth_getBlockByNumber",
-            json!({"result":{"hash":hash_b,"parentHash":hash_a,"timestamp":"0x65"}}),
+            json!({"result":{"hash":hash_b,"parentHash":hash_a,"timestamp":"0x65","logsBloom":empty_bloom_hex()}}),
         ),
         (
             "eth_getLogs",
@@ -859,4 +873,382 @@ fn sweep_sends_work_when_main_sender_is_at_in_flight_ceiling() {
     let params = server.join().unwrap();
     assert_eq!(params[0][1], "pending");
     assert_eq!(params[1][0], signed_hex(2, vec![1], 250_000));
+}
+
+fn bloom_for_log(address: &str, topics: &[&str]) -> String {
+    let mut b = [0u8; 256];
+    bloom::bloom_insert(&mut b, &parse_contract_address(address).unwrap());
+    for topic in topics {
+        bloom::bloom_insert(
+            &mut b,
+            &crate::evm::hex::decode_hex_data(topic).unwrap(),
+        );
+    }
+    format!("0x{}", hex::encode(b))
+}
+
+/// Behind a load balancer, a lagging node can answer `eth_getLogs` with `[]`
+/// even for a block behind the head. When the header's `logsBloom` may match
+/// our filter, polling verifies with `eth_getBlockReceipts` and recovers the
+/// third-party maker fill.
+#[test]
+fn empty_logs_behind_head_with_matching_bloom_recovers_fill_from_block_receipts() {
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    let bloom = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &owner]);
+    let taker_tx = format!("0x{:064x}", 0x999);
+    let fill_log = json!({
+        "address": CONTRACT,
+        "topics": [EVENT_B, MARKET, owner],
+        "data": "0x1234",
+        "blockHash": block_hash(10),
+        "transactionHash": taker_tx,
+        "transactionIndex": "0x2",
+        "logIndex": "0x5",
+    });
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result": "0xc"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        (
+            "eth_getBlockReceipts",
+            json!({"result": [{
+                "blockHash": block_hash(10),
+                "logsBloom": bloom,
+                "logs": [fill_log],
+            }]}),
+        ),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getBlockByNumber", header(12)),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let mut client = client(url);
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].transaction_hash, taker_tx);
+    assert_eq!(receipts[0].logs.len(), 1);
+    assert_eq!(receipts[0].logs[0].data, "0x1234");
+    assert_eq!(client.next_block, 12);
+    server.join().unwrap();
+}
+
+/// When the header's `logsBloom` matches our filter due to unrelated logs
+/// (cross-log collision or bloom false positive) and `eth_getBlockReceipts`
+/// reproduces the bloom with zero matching logs, polling advances cleanly.
+#[test]
+fn empty_logs_behind_head_with_matching_bloom_and_no_matching_logs_advances() {
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    // Receipt 1 has CONTRACT + EVENT_B + MARKET (different owner); receipt 2
+    // has another contract + our owner. Combined bloom matches our filter,
+    // even though neither log matches.
+    let other_owner = format!("0x{:064x}", 0xdead);
+    let other_contract = "0x1111111111111111111111111111111111111111";
+    let bloom1 = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &other_owner]);
+    let bloom2 = bloom_for_log(other_contract, &[&owner]);
+    let mut combined = [0u8; 256];
+    for ((dst, a), b) in combined
+        .iter_mut()
+        .zip(bloom::parse_bloom(&bloom1).unwrap())
+        .zip(bloom::parse_bloom(&bloom2).unwrap())
+    {
+        *dst = a | b;
+    }
+    let header_bloom = format!("0x{}", hex::encode(combined));
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result": "0xc"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &header_bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        (
+            "eth_getBlockReceipts",
+            json!({"result": [
+                {
+                    "blockHash": block_hash(10),
+                    "logsBloom": bloom1,
+                    "logs": [{
+                        "address": CONTRACT,
+                        "topics": [EVENT_B, MARKET, other_owner],
+                        "data": "0x",
+                        "blockHash": block_hash(10),
+                        "transactionHash": format!("0x{:064x}", 1),
+                        "transactionIndex": "0x0",
+                        "logIndex": "0x0",
+                    }],
+                },
+                {
+                    "blockHash": block_hash(10),
+                    "logsBloom": bloom2,
+                    "logs": [{
+                        "address": other_contract,
+                        "topics": [owner],
+                        "data": "0x",
+                        "blockHash": block_hash(10),
+                        "transactionHash": format!("0x{:064x}", 2),
+                        "transactionIndex": "0x1",
+                        "logIndex": "0x1",
+                    }],
+                },
+            ]}),
+        ),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getBlockByNumber", header(12)),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let mut client = client(url);
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 12);
+    server.join().unwrap();
+}
+
+/// When `logsBloom` may match an empty `eth_getLogs` answer and
+/// `eth_getBlockReceipts` returns `null` or partial receipts that do not
+/// reproduce the bloom, polling retries without advancing and fails after
+/// `MAX_INCOMPLETE_BLOCK_RETRIES` attempts.
+#[test]
+fn empty_logs_behind_head_with_matching_bloom_retries_and_fails_after_limit() {
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    let bloom = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &owner]);
+    let mut script = Vec::new();
+    for attempt in 0..MAX_INCOMPLETE_BLOCK_RETRIES {
+        script.push(("eth_blockNumber", json!({"result": "0xc"})));
+        script.push(("eth_getBlockByNumber", header_with_bloom(10, &bloom)));
+        script.push(("eth_getLogs", json!({"result": []})));
+        // Alternate null receipts and partial receipts (empty bloom != header bloom).
+        let receipts_reply = if attempt % 2 == 0 {
+            json!({"result": null})
+        } else {
+            json!({"result": [{
+                "blockHash": block_hash(10),
+                "logsBloom": empty_bloom_hex(),
+                "logs": [],
+            }]})
+        };
+        script.push(("eth_getBlockReceipts", receipts_reply));
+    }
+    let (url, server) = mock_rpc(script);
+    let mut client = client(url);
+    for _ in 1..MAX_INCOMPLETE_BLOCK_RETRIES {
+        assert!(client.poll().unwrap().is_empty());
+        assert_eq!(client.next_block, 10);
+        assert!(client.behind());
+    }
+    let err = client.poll().unwrap_err();
+    assert!(err.to_string().contains("incomplete"), "{err}");
+    assert_eq!(client.next_block, 10);
+    server.join().unwrap();
+}
+
+/// With an off-thread reader, waiting runs for `eth_getBlockReceipts` do not
+/// count as retry attempts, and the recovered fill is returned once the read
+/// arrives.
+#[test]
+fn bloom_receipt_recovery_works_with_off_thread_reader() {
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    let bloom = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &owner]);
+    let taker_tx = format!("0x{:064x}", 0x888);
+    let fill_log = json!({
+        "address": CONTRACT,
+        "topics": [EVENT_B, MARKET, owner],
+        "data": "0xabcd",
+        "blockHash": block_hash(10),
+        "transactionHash": taker_tx,
+        "transactionIndex": "0x1",
+        "logIndex": "0x3",
+    });
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result": "0xb"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        (
+            "eth_getBlockReceipts",
+            json!({"result": [{
+                "blockHash": block_hash(10),
+                "logsBloom": bloom,
+                "logs": [fill_log],
+            }]}),
+        ),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let mut client = client(url);
+    let woke = on_send_done(&mut client);
+    client.read_off_thread().unwrap();
+    let receipts = loop {
+        let out = client.poll().unwrap();
+        if !client.poll_waiting() {
+            break out;
+        }
+        wait(&woke);
+    };
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].transaction_hash, taker_tx);
+    assert_eq!(client.next_block, 11);
+    assert_eq!(client.incomplete_block_retries, None);
+    server.join().unwrap();
+}
+
+/// A non-empty `logsBloom` from an unrelated contract/topic does not match
+/// our filter, so polling trusts `[]` without calling `eth_getBlockReceipts`.
+#[test]
+fn non_empty_non_matching_bloom_skips_block_receipts() {
+    let unrelated_bloom = bloom_for_log(
+        "0x1111111111111111111111111111111111111111",
+        &[&format!("0x{:064x}", 0xbeef)],
+    );
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result": "0xb"})),
+        (
+            "eth_getBlockByNumber",
+            header_with_bloom(10, &unrelated_bloom),
+        ),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let mut client = client(url);
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.next_block, 11);
+    server.join().unwrap();
+}
+
+/// Intervening polls that make no progress (e.g. a lagging LB node answering
+/// `header: null`) must not reset `incomplete_block_retries`, so the retry
+/// cap still triggers.
+#[test]
+fn lagging_node_non_advancing_poll_does_not_reset_incomplete_retries() {
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    let bloom = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &owner]);
+    let (url, server) = mock_rpc(vec![
+        // Poll 1: incomplete block 10 -> count = 1.
+        ("eth_blockNumber", json!({"result": "0xc"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getBlockReceipts", json!({"result": null})),
+        // Poll 2: lagging LB node has not seen block 10 yet (header is null).
+        ("eth_blockNumber", json!({"result": "0xc"})),
+        ("eth_getBlockByNumber", json!({"result": null})),
+        // Poll 3: incomplete block 10 again -> count must be 2, not reset to 1.
+        ("eth_blockNumber", json!({"result": "0xc"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getBlockReceipts", json!({"result": null})),
+    ]);
+    let mut client = client(url);
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.incomplete_block_retries, Some((10, 1)));
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.incomplete_block_retries, Some((10, 1)));
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.incomplete_block_retries, Some((10, 2)));
+    server.join().unwrap();
+}
+
+/// When a block is initially incomplete and later recovers via
+/// `eth_getBlockReceipts`, polling advances and clears the retry counter.
+#[test]
+fn incomplete_block_recovers_and_clears_retry_counter() {
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    let bloom = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &owner]);
+    let taker_tx = format!("0x{:064x}", 0x777);
+    let fill_log = json!({
+        "address": CONTRACT,
+        "topics": [EVENT_B, MARKET, owner],
+        "data": "0x5678",
+        "blockHash": block_hash(10),
+        "transactionHash": taker_tx,
+        "transactionIndex": "0x0",
+        "logIndex": "0x1",
+    });
+    let (url, server) = mock_rpc(vec![
+        // Poll 1: block 10 incomplete.
+        ("eth_blockNumber", json!({"result": "0xb"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getBlockReceipts", json!({"result": null})),
+        // Poll 2: block 10 recovers via eth_getBlockReceipts.
+        ("eth_blockNumber", json!({"result": "0xb"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        (
+            "eth_getBlockReceipts",
+            json!({"result": [{
+                "blockHash": block_hash(10),
+                "logsBloom": bloom,
+                "logs": [fill_log],
+            }]}),
+        ),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let mut client = client(url);
+    assert!(client.poll().unwrap().is_empty());
+    assert_eq!(client.incomplete_block_retries, Some((10, 1)));
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].transaction_hash, taker_tx);
+    assert_eq!(client.next_block, 11);
+    assert_eq!(client.incomplete_block_retries, None);
+    server.join().unwrap();
+}
+
+/// When our own receipt has a matching log behind the head and `eth_getLogs`
+/// returns `[]`, polling recovers via `eth_getBlockReceipts` (including any
+/// third-party fill in the same block).
+#[test]
+fn ours_logged_behind_head_recovers_via_block_receipts() {
+    let our_tx = format!("0x{:064x}", 7);
+    let taker_tx = format!("0x{:064x}", 0xabc);
+    let dummy = client("http://127.0.0.1:1".into());
+    let owner = dummy.topics.0[2][0].clone();
+    let bloom = bloom_for_log(CONTRACT, &[EVENT_B, MARKET, &owner]);
+    let our_log = json!({
+        "address": CONTRACT,
+        "topics": [EVENT_B, MARKET, owner],
+        "data": "0x01",
+        "blockHash": block_hash(10),
+        "transactionHash": our_tx,
+        "transactionIndex": "0x0",
+        "logIndex": "0x0",
+    });
+    let taker_log = json!({
+        "address": CONTRACT,
+        "topics": [EVENT_B, MARKET, owner],
+        "data": "0x02",
+        "blockHash": block_hash(10),
+        "transactionHash": taker_tx,
+        "transactionIndex": "0x1",
+        "logIndex": "0x1",
+    });
+    let (url, server) = mock_rpc(vec![
+        ("eth_blockNumber", json!({"result": "0xb"})),
+        ("eth_getBlockByNumber", header_with_bloom(10, &bloom)),
+        ("eth_getLogs", json!({"result": []})),
+        (
+            "eth_getBlockReceipts",
+            json!({"result": [
+                {"blockHash": block_hash(10), "logsBloom": bloom, "logs": [our_log]},
+                {"blockHash": block_hash(10), "logsBloom": bloom, "logs": [taker_log]},
+            ]}),
+        ),
+        ("eth_getBlockByNumber", header(11)),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let mut client = client(url);
+    let mut receipt = executed(&our_tx, 10, "0x1");
+    receipt["logs"] = json!([our_log]);
+    client
+        .pending
+        .insert(our_tx.clone(), pending(9, SendState::Executed(receipt)));
+    let receipts = client.poll().unwrap();
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(receipts[0].transaction_hash, our_tx);
+    assert_eq!(receipts[1].transaction_hash, taker_tx);
+    assert_eq!(client.next_block, 11);
+    server.join().unwrap();
 }

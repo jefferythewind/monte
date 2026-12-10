@@ -22,8 +22,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
+mod bloom;
 mod reader;
 mod sweep;
+use bloom::{bloom_may_match, extract_verified_logs, parse_bloom};
 use reader::Reader;
 
 type Result<T> = std::result::Result<T, ExecutionError>;
@@ -40,6 +42,10 @@ const OUTSIDE_SENDER_CHECK: Duration = Duration::from_secs(5);
 pub(crate) const OUTSIDE_SENDER: &str = "account nonce used outside this transport";
 /// Blocks one poll loads at most, so catching up never stalls the worker.
 const MAX_BLOCKS_PER_POLL: u64 = 32;
+/// Consecutive polls a block may stay incomplete (bloom match with empty
+/// `eth_getLogs` and unavailable/partial `eth_getBlockReceipts`, or missing
+/// our own receipt's logs) before polling fails.
+pub(crate) const MAX_INCOMPLETE_BLOCK_RETRIES: u32 = 16;
 /// How often startup polls for the receipts of its own cancels.
 const STARTUP_RECEIPT_POLL: Duration = Duration::from_millis(100);
 
@@ -240,6 +246,10 @@ pub struct RpcTransport {
     /// Next nonce after the last receipt confirmed by a fatal sweep, so a
     /// subsequent sweep round cannot regress behind a lagging node.
     sweep_next_nonce: Option<u64>,
+    /// `(block, attempts)` for consecutive polls where a block's logs were
+    /// incomplete (bloom matched empty `eth_getLogs` and `eth_getBlockReceipts`
+    /// could not verify it, or our own receipt's logs were missing).
+    incomplete_block_retries: Option<(u64, u32)>,
 }
 
 impl RpcTransport {
@@ -368,6 +378,7 @@ impl RpcTransport {
             last_outside_sender_check: None,
             reader: None,
             sweep_next_nonce: None,
+            incomplete_block_retries: None,
         })
     }
 
@@ -425,66 +436,6 @@ impl RpcTransport {
                 )));
             }
             std::thread::sleep(STARTUP_RECEIPT_POLL);
-        }
-        Ok(())
-    }
-
-    /// Send each `(data, gas_limit)` call and block until it has a receipt,
-    /// for a fatal sweep after the transport has stopped. Bypasses any latched
-    /// fault, avoids `poll()` (which fails on faults, reorgs, or timed-out
-    /// pending transactions and may have an off-thread reader attached), uses
-    /// a fresh [`SyncSender`] so a saturated in-flight count cannot block
-    /// cleanup, and re-seeds the nonce from the chain so an outside sender or
-    /// prior nonce gap does not prevent cancels from landing.
-    pub(crate) fn send_sweep_and_await_receipts(
-        &mut self,
-        calls: Vec<(Vec<u8>, u64)>,
-    ) -> Result<()> {
-        if calls.is_empty() {
-            return Ok(());
-        }
-        let Some(signer) = &self.signer else {
-            return Err(error(format!(
-                "{} transport only watches {}; it sends nothing",
-                self.venue, self.address
-            )));
-        };
-        let to = parse_contract_address(&self.contract)?;
-        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
-        let sender = SyncSender::new(self.venue, self.rpc.url(), NonceSequence::default())?;
-        let pending_nonce = self.rpc.hex_u64(
-            "eth_getTransactionCount",
-            json!([self.address(), "pending"]),
-        )?;
-        let mut nonce = self
-            .sweep_next_nonce
-            .map_or(pending_nonce, |next| pending_nonce.max(next));
-        for (data, gas_limit) in calls {
-            let transaction = Eip1559Transaction {
-                chain_id: self.chain_id,
-                nonce,
-                max_priority_fee_per_gas,
-                max_fee_per_gas,
-                gas_limit,
-                to,
-                value: 0,
-                data,
-            };
-            let raw = signer
-                .sign_eip1559(&transaction)
-                .map_err(|_| error(format!("{} transaction signing failed", self.venue)))?;
-            let signed = SignedTransaction::new(raw, nonce, gas_limit);
-            let receipt = sender.send_and_await_receipt(
-                signed,
-                &format!("fatal sweep nonce {nonce}"),
-                self.config.pending_timeout,
-            )?;
-            self.gas_spent
-                .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
-            nonce = nonce
-                .checked_add(1)
-                .ok_or_else(|| error("nonce overflow"))?;
-            self.sweep_next_nonce = Some(nonce);
         }
         Ok(())
     }
@@ -678,6 +629,10 @@ impl RpcTransport {
         let mut loaded = None;
         // Set when a block is not ready on the node that answered, to retry soon.
         let mut retry = false;
+        // Set when a block's logs could not be verified (either missing our own
+        // receipt's logs or bloom matched empty `eth_getLogs` and
+        // `eth_getBlockReceipts` was unavailable/incomplete).
+        let mut incomplete_block = None;
         for block in self.next_block..=stop {
             let header = self.read(
                 "eth_getBlockByNumber",
@@ -722,17 +677,48 @@ impl RpcTransport {
                 .as_array()
                 .ok_or_else(|| error(format!("invalid {venue} logs result")))?;
             // A node answers `[]` for a block hash it does not have, so an empty
-            // answer is only trusted once the block is behind the head, and
-            // never when this account's own receipt has a log it should match.
+            // answer is never trusted at the head or when this account's own
+            // receipt has a log it should match.
             let ours_logged = receipts.iter().any(|receipt| {
                 receipt["logs"]
                     .as_array()
                     .is_some_and(|logs| logs.iter().any(|log| self.matches_filter(log)))
             });
-            if logs.is_empty() && (block >= head || ours_logged) {
+            if logs.is_empty() && block >= head {
                 retry = ours_logged || !receipts.is_empty();
                 break;
             }
+            // Even behind the head, a lagging node behind a load balancer may
+            // answer `eth_getLogs` by hash with `[]`. Before trusting `[]`,
+            // check the header's `logsBloom`; if it may match our filter (or
+            // our own receipt in this block has matching logs), verify with
+            // `eth_getBlockReceipts` and require the receipts' blooms to
+            // reproduce the header's.
+            let recovered_logs;
+            let logs: &[Value] = if logs.is_empty() {
+                let header_bloom = parse_bloom(string(&header, "logsBloom")?)?;
+                if ours_logged || bloom_may_match(&header_bloom, &self.log_address, &self.topics) {
+                    let block_receipts = self.read("eth_getBlockReceipts", json!([hash]))?;
+                    let Some(verified) = extract_verified_logs(
+                        venue,
+                        hash,
+                        &header_bloom,
+                        &block_receipts,
+                        |log| self.matches_filter(log),
+                    )?
+                    .filter(|verified| !ours_logged || !verified.is_empty()) else {
+                        incomplete_block = Some(block);
+                        retry = true;
+                        break;
+                    };
+                    recovered_logs = verified;
+                    &recovered_logs
+                } else {
+                    logs
+                }
+            } else {
+                logs
+            };
             let mut transactions: BTreeMap<u64, ChainReceipt> = BTreeMap::new();
             for log in logs {
                 if string(log, "blockHash")? != hash {
@@ -782,6 +768,26 @@ impl RpcTransport {
             }
             anchor = Some((block, hash.to_owned()));
             loaded = Some(block);
+        }
+        // Track consecutive incomplete-block retries only after all reads in
+        // this poll succeeded (never during off-thread waiting runs) and before
+        // advancing cursors so a retry failure loses no blocks. Only clear the
+        // counter once polling actually advances past a block, so alternating
+        // hits to a lagging node (`header.is_null()`, `head < next_block`, etc.)
+        // cannot reset the counter forever.
+        if let Some(stuck_block) = incomplete_block {
+            let attempts = match self.incomplete_block_retries {
+                Some((prev, count)) if prev == stuck_block => count.saturating_add(1),
+                _ => 1,
+            };
+            self.incomplete_block_retries = Some((stuck_block, attempts));
+            if attempts >= MAX_INCOMPLETE_BLOCK_RETRIES {
+                return Err(error(format!(
+                    "{venue} block {stuck_block} logs incomplete after {attempts} attempts"
+                )));
+            }
+        } else if loaded.is_some() {
+            self.incomplete_block_retries = None;
         }
         // Do not advance any cursor or drop pending hashes until the full poll
         // succeeds. This permits retries without losing earlier blocks.

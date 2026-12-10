@@ -725,3 +725,76 @@ fn the_parent_of_a_pending_replace_cannot_be_canceled() {
     v.replace(replace(0.021, 300.0)).unwrap();
     assert!(v.cancel(cancel("test-order")).is_err());
 }
+
+#[test]
+fn successful_cancel_of_live_order_with_no_events_is_fatal() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.cancel(cancel("test-order")).unwrap();
+    v.transport_mut().receipts.push_back(receipt(2, vec![]));
+    assert!(v.poll().is_empty());
+    let err = v.check_health().unwrap_err();
+    assert!(err.to_string().contains("no matching order change"), "{err}");
+}
+
+#[test]
+fn successful_replace_of_live_order_with_no_events_is_fatal() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.transport_mut().receipts.push_back(receipt(2, vec![]));
+    assert!(v.poll().is_empty());
+    let err = v.check_health().unwrap_err();
+    assert!(err.to_string().contains("no matching order change"), "{err}");
+}
+
+#[test]
+fn placement_only_replace_while_parent_is_live_is_fatal() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    // Missing cancel log while parent is still locally live would mask a missed fill.
+    v.transport_mut()
+        .receipts
+        .push_back(receipt(2, vec![order_log(2, CHILD_PRICE, CHILD_QUOTE, 0)]));
+    assert!(v.poll().is_empty());
+    assert!(v.check_health().is_err());
+}
+
+#[test]
+fn cancel_before_ack_after_reverted_replace_with_no_events_is_fatal() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.replace(replace(0.021, 300.0)).unwrap();
+    v.cancel(cancel_before_ack(CHILD)).unwrap();
+    let mut reverted = receipt(2, vec![]);
+    reverted.success = false;
+    // Replace reverts so parent stays live on cloid 1; cancel then succeeds
+    // with no events, proving local state missed parent's removal.
+    v.transport_mut()
+        .receipts
+        .extend([reverted, receipt(3, vec![])]);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [("cancel_rejected", "test-order"), ("rejected", CHILD)]
+    );
+    let err = v.check_health().unwrap_err();
+    assert!(err.to_string().contains("no matching order change"), "{err}");
+}
+
+#[test]
+fn cancel_after_full_fill_with_no_events_accepts_and_stays_healthy() {
+    let mut v = venue();
+    accept(&mut v, Side::Buy);
+    v.cancel(cancel("test-order")).unwrap();
+    v.transport_mut()
+        .receipts
+        .extend([full_fill(), receipt(2, vec![])]);
+    let events = v.poll();
+    assert_eq!(
+        ids(&events),
+        [("filled", "test-order"), ("cancel_accepted", "test-order")]
+    );
+    assert!(v.check_health().is_ok());
+}

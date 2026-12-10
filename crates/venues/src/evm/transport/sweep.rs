@@ -16,9 +16,9 @@
 
 use super::{OUTSIDE_SENDER, Result, RpcTransport, SendState, error};
 use crate::evm::hex::{hex_data, parse_contract_address};
-use crate::evm::nonce::is_nonce_error;
+use crate::evm::nonce::{NonceSequence, is_nonce_error};
 use crate::evm::signer::Eip1559Transaction;
-use crate::evm::sync_send::SYNC_SEND_TIMEOUT_CODE;
+use crate::evm::sync_send::{SYNC_SEND_TIMEOUT_CODE, SignedTransaction, SyncSender};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -66,6 +66,66 @@ enum SettledAs {
 }
 
 impl RpcTransport {
+    /// Send each `(data, gas_limit)` call and block until it has a receipt,
+    /// for a fatal sweep after the transport has stopped. Bypasses any latched
+    /// fault, avoids `poll()` (which fails on faults, reorgs, or timed-out
+    /// pending transactions and may have an off-thread reader attached), uses
+    /// a fresh [`SyncSender`] so a saturated in-flight count cannot block
+    /// cleanup, and re-seeds the nonce from the chain so an outside sender or
+    /// prior nonce gap does not prevent cancels from landing.
+    pub(crate) fn send_sweep_and_await_receipts(
+        &mut self,
+        calls: Vec<(Vec<u8>, u64)>,
+    ) -> Result<()> {
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let Some(signer) = &self.signer else {
+            return Err(error(format!(
+                "{} transport only watches {}; it sends nothing",
+                self.venue, self.address
+            )));
+        };
+        let to = parse_contract_address(&self.contract)?;
+        let (max_fee_per_gas, max_priority_fee_per_gas) = self.fees.current();
+        let sender = SyncSender::new(self.venue, self.rpc.url(), NonceSequence::default())?;
+        let pending_nonce = self.rpc.hex_u64(
+            "eth_getTransactionCount",
+            json!([self.address(), "pending"]),
+        )?;
+        let mut nonce = self
+            .sweep_next_nonce
+            .map_or(pending_nonce, |next| pending_nonce.max(next));
+        for (data, gas_limit) in calls {
+            let transaction = Eip1559Transaction {
+                chain_id: self.chain_id,
+                nonce,
+                max_priority_fee_per_gas,
+                max_fee_per_gas,
+                gas_limit,
+                to,
+                value: 0,
+                data,
+            };
+            let raw = signer
+                .sign_eip1559(&transaction)
+                .map_err(|_| error(format!("{} transaction signing failed", self.venue)))?;
+            let signed = SignedTransaction::new(raw, nonce, gas_limit);
+            let receipt = sender.send_and_await_receipt(
+                signed,
+                &format!("fatal sweep nonce {nonce}"),
+                self.config.pending_timeout,
+            )?;
+            self.gas_spent
+                .charge(gas_limit, receipt["effectiveGasPrice"].as_str());
+            nonce = nonce
+                .checked_add(1)
+                .ok_or_else(|| error("nonce overflow"))?;
+            self.sweep_next_nonce = Some(nonce);
+        }
+        Ok(())
+    }
+
     /// Wait for in-flight send threads, settle every unconfirmed transaction,
     /// then run `sweep` (typically [`crate::resting_at_startup::cancel_resting`]).
     ///

@@ -257,7 +257,7 @@ pub(super) fn apply(
                 replacement_cancelled_old,
                 timestamp,
                 tx,
-            ));
+            )?);
         }
         return Ok(events);
     }
@@ -278,10 +278,11 @@ pub(super) fn apply(
                     "successful Crystal submit has no matching placement event",
                 ));
             }
-            if matches!(action, Action::Cancel) && !order.live {
+            let (cloid, placed) = (order.cloid, order.placed);
+            if matches!(action, Action::Cancel) && cloid_owner(state, cloid, None)?.is_none() {
                 // An order that never rested was already reported rejected,
                 // so a cancel sent before then has nothing to report.
-                if order.placed {
+                if placed {
                     events.push(OrderEvent::CancelAccepted {
                         timestamp,
                         internal_order_id: id,
@@ -289,7 +290,9 @@ pub(super) fn apply(
                     });
                 }
             } else {
-                events.push(rejected(id, &action, timestamp, tx, no_matching_change()));
+                return Err(error(
+                    "successful Crystal cancel of live order made no matching order change",
+                ));
             }
         }
     }
@@ -349,7 +352,7 @@ fn apply_replace_update(
         return Ok(false);
     }
     let valid = if kind <= 3 {
-        price == child.raw_price && size == child.raw_size
+        (!parent.live || *cancelled_old) && price == child.raw_price && size == child.raw_size
     } else {
         parent.live
             && price == parent.raw_price
@@ -373,7 +376,7 @@ fn unmatched_replace(
     cancelled_old: bool,
     timestamp: u64,
     tx: Option<String>,
-) -> Vec<OrderEvent> {
+) -> Result<Vec<OrderEvent>> {
     let parent = state.orders.get_mut(&replacement.parent).unwrap();
     if cancelled_old {
         // Crystal can cancel successfully but fail to rest a replacement
@@ -381,21 +384,21 @@ fn unmatched_replace(
         parent.live = false;
         parent.remaining = 0.0;
         parent.raw_size = 0;
-        return replacement
+        return Ok(replacement
             .canceled_without_child(
                 timestamp,
                 RejectReason::PostOnlyWouldCross("Crystal replacement did not rest".to_owned()),
                 tx,
             )
-            .into();
+            .into());
     }
     if !parent.live {
         // A fill already made the parent terminal before this replace.
-        return vec![replacement.parent_gone(timestamp, tx)];
+        return Ok(vec![replacement.parent_gone(timestamp, tx)]);
     }
-    replacement
-        .rejected(timestamp, no_matching_change(), tx)
-        .into()
+    Err(error(
+        "successful Crystal replace of live order made no matching order change",
+    ))
 }
 
 fn rejected(
@@ -423,9 +426,4 @@ fn rejected(
 
 fn reverted() -> RejectReason {
     RejectReason::Reverted("Crystal transaction reverted".to_owned())
-}
-
-/// The call succeeded but changed none of our orders as it was meant to.
-fn no_matching_change() -> RejectReason {
-    RejectReason::VenueError("Crystal call made no matching order change".to_owned())
 }

@@ -64,8 +64,10 @@ cloid.
   cancel removes the old order instead, which is reported expired.
 - **The old order owns the cloid until then**: a fill before is the old
   order's, after is the new order's.
-- **A replace that reverts or changes nothing** rejects the new order and
-  leaves the old one resting, for the Quoter to keep or reprice.
+- **A replace that reverts** rejects the new order and leaves the old one
+  resting, for the Quoter to keep or reprice. A successful cancel or replace of
+  a locally live order that emits no matching on-chain change stops the venue
+  (triggering a fatal sweep), as it proves local state missed an event.
 
 ## Fills and Fees
 
@@ -81,8 +83,11 @@ which would count each fill twice.
   order request goes out between any two of them instead of waiting for the
   whole poll.
 - **Missing blocks**: a node answers an empty log list for a block it does not
-  have yet. So an empty answer for the newest block waits for the next block,
-  and a block missing this account's own logs is read again.
+  have yet. So an empty answer for the newest block waits for the next block;
+  behind the head, polling checks the header's `logsBloom` (and our own
+  receipts) before trusting `[]`, verifying matching blocks with
+  `eth_getBlockReceipts` and retrying until the receipts' blooms reproduce the
+  header's.
 - **No confirmations**: orders are reported as soon as their block executes.
 - **Default fees** for simulation are a 0.5 bps maker rebate and 3.5 bps
   taker, Crystal's standard pairs; stable pairs pay 0 / 1, given in the
