@@ -72,25 +72,18 @@ Book:
   row for both the live stream and Avro archive. On BTC, levels are whole
   dollars.
 - **`bbo` rows** are top-of-book corrections between `l2` updates.
-- **Cadence and why we use `l2` (not `l2Book` or REST polling).** Measured live
-  against `api.hyperliquid.xyz` on 2026-12-09 (BTC, MON, `@107`, `xyz:NVDA`):
-  - **WS `l2`:** 20 levels/side every **~536–543 ms** across main-dex perps,
-    builder-dex perps, and spot, with ~324 ms median age (`recv - venue_time`)
-    and zero REST weight.
-  - **Legacy WS `l2Book` (`fast: false`):** 20 levels/side every **~5–12 s**
-    (median ~5.4 s in earlier production recordings; used before 2026-12-09).
-  - **Legacy WS `l2Book` (`fast: true`):** every **~536 ms**, but truncated to
-    **5 levels/side**.
-  - **REST `POST /info` `l2Book`:** returns the **exact same ~540 ms**
-    20-level venue snapshots (identical `time` and bit-for-bit identical levels
-    as WS `l2`; polling faster returns duplicates), at weight 2 per request out
-    of Hyperliquid's 1,200 weight/min per-IP limit shared across `/info` and
-    `/exchange`. Polling at 500 ms costs 240 weight/min per coin (5 coins
-    exhaust 100% of the IP budget) and adds polling phase delay, HTTP RTT, and
-    multi-second tail spikes (5.1 s spikes observed on 2 of 40 calls).
-  - **WS `bbo`:** per-block on BBO change (~80–130 ms median on BTC).
-  - Neither `l2` nor REST `l2Book` provides per-block depth (~80 ms) or >20
-    levels; those require a non-validating node or a third-party L2/L4 stream.
+- **Book data options (measured live against `api.hyperliquid.xyz` on 2026-12-09
+  across `BTC`, `MON`, `@107`, and `xyz:NVDA`):**
+
+  | Option | Used? | Levels / side | Cadence | Order counts (`n`) | Rate-limit cost | Notes |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | **WS `l2`** (`{"type":"l2","c":...}`) | **Yes** | 20 | ~536–543 ms | Initial `s` venue snapshot only (`None` on diffs) | 1 WS sub / coin | Initial venue snapshot + diffs (`u` / raw-DEFLATE `c`); ~324 ms median age; works on main-dex, builder-dex, and spot. |
+  | **WS `bbo`** (`{"type":"bbo","coin":...}`) | **Yes** | 1 (top) | Per-block on BBO change (~80–130 ms on BTC) | Yes | 1 WS sub / coin | Applied on top of the latest `L2Book` baseline so top of book moves every block. |
+  | **Legacy WS `l2Book` (`fast: false`)** | No *(used before 2026-12-09)* | 20 | ~5–12 s (~5.4 s median in earlier recordings) | Yes | 1 WS sub / coin | Too stale for depth; replaced by WS `l2`. |
+  | **Legacy WS `l2Book` (`fast: true`)** | No | 5 | ~536 ms | Yes | 1 WS sub / coin | Same cadence as WS `l2` but truncated to 5 levels/side. |
+  | **REST `POST /info` `l2Book`** | No | 20 | ~500–600 ms (identical snapshots to WS `l2`) | Yes | Weight 2 / req out of 1,200/min/IP (shared with `/exchange`) | Polling at 500 ms costs 240 weight/min/coin (5 coins exhaust 100% of IP budget) and adds phase delay, HTTP RTT, and multi-second tail spikes (5.1 s on 2 of 40 calls). |
+  | **Non-validating node / third-party L2/L4 stream** | No | Full / configurable | Per-block (~80 ms) | Yes (L4) | Self-hosted or paid | Required if a strategy needs per-block depth or >20 levels. |
+
 - **Order counts (`numOrders`):** `l2` diffs (`WsL2Diff`) carry only price and
   size, not per-level order count `n`. The initial `s` venue snapshot preserves
   `numOrders`; diff-derived `L2Book` rows write `numOrders = -1`, which replay
