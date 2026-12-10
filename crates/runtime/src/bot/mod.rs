@@ -855,7 +855,8 @@ fn next_live_message(
                 #[cfg(target_os = "linux")]
                 Some(wake) => match client.wait_readable_or(wake.fd(), remaining)? {
                     Readiness::Connection => client.next_message_timeout(MESSAGE_START_WAIT)?,
-                    Readiness::Other | Readiness::Timeout => None,
+                    Readiness::Other => return Ok(LiveRead::VenueWoke),
+                    Readiness::Timeout => None,
                 },
                 // Elsewhere the wake has no fd to sleep on, so venue events wait
                 // for the next message or the timeout, as they always did.
