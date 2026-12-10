@@ -371,3 +371,47 @@ fn curve_ranges_price_a_buy_exactly() {
         + asks[3].quantity / 2.0 * asks[3].price;
     assert!(flat > walked);
 }
+
+#[test]
+fn a_swap_to_min_tick_does_not_panic() {
+    let mut book = book();
+    let event = PoolChange::Swap {
+        amount0: -1,
+        amount1: 1,
+        sqrt_price_x96: sqrt_price_x96_at_tick(MIN_TICK),
+        liquidity: 0,
+        tick: MIN_TICK,
+    };
+    book.apply(&event, &ctx(1, 0)).unwrap();
+    assert!(book.bids().is_empty());
+    assert!(book.asks().is_empty());
+
+    // Also exercise level and curve construction with active liquidity at MIN_TICK.
+    let add = PoolChange::Liquidity {
+        lower: MIN_TICK,
+        upper: MIN_TICK + 10,
+        delta: L as i128,
+    };
+    book.apply(&add, &ctx(2, 0)).unwrap();
+    assert!(book.bids().is_empty());
+    assert_eq!(book.asks().len(), 10);
+    assert_eq!(*book.asks().keys().next().unwrap(), MIN_TICK);
+    assert!(book.asks().values().all(|level| level.price.is_finite()
+        && level.quantity.is_finite()
+        && level.quantity > 0.0));
+}
+
+#[test]
+fn a_swap_to_max_tick_minus_one_does_not_panic() {
+    let mut book = book();
+    let event = PoolChange::Swap {
+        amount0: 1,
+        amount1: -1,
+        sqrt_price_x96: price_in(MAX_TICK - 1),
+        liquidity: 0,
+        tick: MAX_TICK - 1,
+    };
+    book.apply(&event, &ctx(1, 0)).unwrap();
+    assert!(book.bids().is_empty());
+    assert!(book.asks().is_empty());
+}

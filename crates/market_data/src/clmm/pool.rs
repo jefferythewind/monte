@@ -4,6 +4,7 @@
 use anyhow::{Result, bail, ensure};
 use num_bigint::BigUint;
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PoolState {
@@ -93,7 +94,11 @@ impl PoolState {
         }
         // Down: leaving tick `t + 1` downwards takes its net away.
         let mut liquidity = self.liquidity;
-        let mut nets = self.net.range(from + 1..=self.tick).rev().peekable();
+        let mut nets = self
+            .net
+            .range((Bound::Excluded(from), Bound::Included(self.tick)))
+            .rev()
+            .peekable();
         for tick in (from..self.tick).rev() {
             if let Some((_, net)) = nets.next_if(|(at, _)| **at == tick + 1) {
                 let removed = net.checked_neg().unwrap_or(i128::MAX);
@@ -137,6 +142,7 @@ fn apply_delta(liquidity: u128, delta: i128) -> Option<u128> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::math::{MAX_TICK, MIN_TICK};
     use super::*;
 
     fn pool(tick: i32, liquidity: u128) -> PoolState {
@@ -197,5 +203,34 @@ mod tests {
         assert_eq!(state.net.len(), 2);
         let by_tick = state.liquidity_by_tick(0, 13).unwrap();
         assert_eq!((by_tick[0], by_tick[9], by_tick[10]), (100, 100, 0));
+    }
+
+    #[test]
+    fn liquidity_by_tick_at_min_tick_does_not_panic() {
+        let mut state = pool(MIN_TICK, 0);
+        state.modify(MIN_TICK, MIN_TICK + 10, 100).unwrap();
+        let by_tick = state.liquidity_by_tick(MIN_TICK, MIN_TICK + 12).unwrap();
+        assert_eq!(by_tick.len(), 12);
+        assert_eq!(
+            (by_tick[0], by_tick[9], by_tick[10], by_tick[11]),
+            (100, 100, 0, 0)
+        );
+    }
+
+    #[test]
+    fn liquidity_by_tick_at_upper_and_single_tick_bounds() {
+        let mut state = pool(MAX_TICK - 1, 0);
+        state.modify(MAX_TICK - 10, MAX_TICK, 100).unwrap();
+        let by_tick = state.liquidity_by_tick(MAX_TICK - 12, MAX_TICK).unwrap();
+        assert_eq!(by_tick.len(), 12);
+        assert_eq!(
+            (by_tick[0], by_tick[1], by_tick[2], by_tick[11]),
+            (0, 0, 100, 100)
+        );
+        // Single-tick window hits both `from == self.tick` and `self.tick + 1 == to`.
+        assert_eq!(
+            state.liquidity_by_tick(MAX_TICK - 1, MAX_TICK).unwrap(),
+            vec![100]
+        );
     }
 }
