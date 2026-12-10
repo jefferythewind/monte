@@ -49,9 +49,11 @@ Venue docs: [Lighter WebSocket reference](https://apidocs.lighter.xyz/docs/webso
 Book:
 
 - **One venue snapshot, then level deltas.** The order book channel sends an
-  initial full snapshot, then changed aggregate levels: each a level's new
-  absolute quantity, `0` removing it. The recorder treats the first message,
-  and any message not typed `update/order_book`, as a snapshot.
+  initial full venue snapshot (`subscribed/order_book`), then changed
+  aggregate levels (`update/order_book`): each a level's new absolute
+  quantity, `0` removing it. The recorder treats `subscribed/order_book` (and
+  untyped book frames) as a venue snapshot, ignores `unsubscribed/order_book`
+  acks, and drops `update/order_book` updates while unsynced.
 - **Whole book.** The snapshot is not capped by the subscription. Levels
   seen on 2026-10-24 (lower bounds, counting only levels that changed): 385
   or more a side reaching 1,200 bps or more on BTC, 290 or more and 500 bps
@@ -100,6 +102,13 @@ Clock:
 
 - **Live-only.** A stopped recorder leaves a gap; only an independent
   recording can fill it.
+- **Nonce continuity check.** On each `update/order_book`, the recorder
+  verifies that `begin_nonce` equals the previous book message's `nonce`
+  (ignoring stale or duplicate updates with `nonce <= previous nonce`). On a
+  mismatch it logs a warning, emits an empty-snapshot unseed marker, drops
+  further updates until a fresh venue snapshot arrives, and unsubscribes and
+  resubscribes `order_book/{market_index}`. Three consecutive gaps without a
+  contiguous update exit the recorder with an error so the service restarts.
 - **The recorder exits with an error** when the websocket closes, errors, or
   the venue sends a Close frame, so the service restarts it. The restart
   resubscribes, which brings a new venue snapshot.
@@ -144,8 +153,8 @@ Clock:
   `<market_type>` is `perp` or `spot`. `<symbol>` is a perp's base (`MON`)
   or a spot market's instrument symbol (`WEETHUSDC`). Schema:
   [lighter_market_event.avsc](../../../crates/market_data/schemas/lighter_market_event.avsc).
-- **Rows** are `Snapshot` (the subscribe image), `L2Update` (changed
-  levels), and `Trade` (trades and liquidation trades). Book rows keep the
-  book `nonce`, `offset`, and `begin_nonce` where the venue sent them; trade
-  rows keep the trade ID.
+- **Rows** are `Snapshot` (the subscribe image, or an empty unseed marker on
+  a sequence gap), `L2Update` (changed levels), and `Trade` (trades and
+  liquidation trades). Book rows keep the book `nonce`, `offset`, and
+  `begin_nonce` where the venue sent them; trade rows keep the trade ID.
 - **Backfill:** none; Lighter is live-only.

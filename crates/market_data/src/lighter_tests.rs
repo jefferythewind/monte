@@ -165,22 +165,61 @@ fn reloading_config_does_not_reclaim_the_archive() {
     });
 }
 
-/// An order book message replaces the book unless it is an update to a book
-/// already seeded: the first one is a snapshot whatever its label.
+/// Only non-delta order book messages replace the book; `update/order_book`
+/// frames are never promoted to snapshots when the book is unsynced.
 #[test]
-fn an_order_book_message_is_a_snapshot_unless_it_updates_a_seeded_book() {
-    for (book_initialized, message_type, snapshot) in [
-        (false, Some("update/order_book"), true),
-        (true, Some("update/order_book"), false),
-        (true, Some("subscribed/order_book"), true),
-        (true, None, true),
+fn order_book_snapshot_classification_and_nonce_checks() {
+    for (message_type, snapshot) in [
+        (Some("update/order_book"), false),
+        (Some("unsubscribed/order_book"), false),
+        (Some("subscribed/order_book"), true),
+        (None, true),
     ] {
         assert_eq!(
-            should_treat_order_book_as_snapshot(book_initialized, message_type),
+            is_order_book_snapshot(message_type),
             snapshot,
-            "initialized {book_initialized}, type {message_type:?}"
+            "type {message_type:?}"
         );
     }
+
+    // Unsynced book drops updates until a snapshot sets `last_nonce`.
+    assert_eq!(check_order_book_nonce(None, Some(10), Some(11)), None);
+    // Stale or duplicate updates (`nonce <= last_nonce`) are ignored without resyncing.
+    assert_eq!(
+        check_order_book_nonce(Some(10), Some(9), Some(10)),
+        Some(NonceCheck::Stale)
+    );
+    assert_eq!(
+        check_order_book_nonce(Some(10), Some(8), Some(9)),
+        Some(NonceCheck::Stale)
+    );
+    // Contiguous update (`begin_nonce == last_nonce` and `nonce > last_nonce`) applies.
+    assert_eq!(
+        check_order_book_nonce(Some(10), Some(10), Some(11)),
+        Some(NonceCheck::Apply)
+    );
+    // Mismatched or missing `begin_nonce`, or missing `nonce`, is a gap.
+    assert_eq!(
+        check_order_book_nonce(Some(10), Some(12), Some(13)),
+        Some(NonceCheck::Gap {
+            expected_begin_nonce: 10,
+            got_begin_nonce: Some(12),
+        })
+    );
+    assert_eq!(
+        check_order_book_nonce(Some(10), None, Some(11)),
+        Some(NonceCheck::Gap {
+            expected_begin_nonce: 10,
+            got_begin_nonce: None,
+        })
+    );
+    assert_eq!(
+        check_order_book_nonce(Some(10), Some(10), None),
+        Some(NonceCheck::Gap {
+            expected_begin_nonce: 10,
+            got_begin_nonce: Some(10),
+        })
+    );
 }
 
 fn sample_events() -> Vec<LighterEvent> {
@@ -275,8 +314,8 @@ fn recorded_events_match_the_schema() {
 }
 
 /// Book snapshots and updates older than `min_event_timestamp_ns` must not be
-/// dropped: dropping the initial snapshot would leave `book_initialized` false
-/// and promote the next `update/order_book` delta to a full `Snapshot`.
+/// dropped: dropping the initial snapshot would leave `last_nonce` unset and
+/// cause subsequent `update/order_book` deltas to be dropped.
 /// Trades older than the lookback are still filtered.
 #[test]
 fn book_messages_older_than_lookback_are_not_dropped_or_promoted() {
@@ -353,7 +392,469 @@ fn book_messages_older_than_lookback_are_not_dropped_or_promoted() {
             assert_eq!(
                 event_types,
                 vec!["Snapshot".to_string(), "L2Update".to_string()],
-                "initial snapshot and delta must both be kept without promoting the delta, while the stale trade is dropped"
+                "initial snapshot and delta must both be kept, while the stale trade is dropped"
+            );
+        },
+    );
+}
+
+/// Read `(eventType, sourceSequence, bid_count, ask_count)` from a recorded Lighter Avro segment.
+fn read_book_summaries(path: &Path) -> Vec<(String, Option<i64>, usize, usize)> {
+    let reader = apache_avro::Reader::new(std::fs::File::open(path).unwrap()).unwrap();
+    reader
+        .map(|row| match row.unwrap() {
+            apache_avro::types::Value::Record(fields) => {
+                let mut event_type = String::new();
+                let mut source_seq = None;
+                let mut counts = (0usize, 0usize);
+                for (name, value) in fields {
+                    match name.as_str() {
+                        "eventType" => {
+                            if let apache_avro::types::Value::Enum(_, label) = value {
+                                event_type = label;
+                            }
+                        }
+                        "sourceSequence" => {
+                            if let apache_avro::types::Value::Union(_, inner) = value
+                                && let apache_avro::types::Value::Long(v) = *inner
+                            {
+                                source_seq = Some(v);
+                            }
+                        }
+                        "payload" => {
+                            if let apache_avro::types::Value::Union(_, inner) = value
+                                && let apache_avro::types::Value::Record(pfields) = *inner
+                            {
+                                for (pname, pval) in pfields {
+                                    if pname == "bids"
+                                        && let apache_avro::types::Value::Array(items) = pval
+                                    {
+                                        counts.0 = items.len();
+                                    } else if pname == "asks"
+                                        && let apache_avro::types::Value::Array(items) = pval
+                                    {
+                                        counts.1 = items.len();
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                (event_type, source_seq, counts.0, counts.1)
+            }
+            other => panic!("expected record, got {other:?}"),
+        })
+        .collect()
+}
+
+async fn next_json<S>(ws: &mut S) -> JsonValue
+where
+    S: futures_util::Stream<Item = std::result::Result<Message, WsError>> + Unpin,
+{
+    loop {
+        match ws.next().await.unwrap().unwrap() {
+            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
+            Message::Ping(_) | Message::Pong(_) => continue,
+            other => panic!("expected text frame, got {other:?}"),
+        }
+    }
+}
+
+/// A `begin_nonce` mismatch invalidates the book, emits an empty-snapshot
+/// unseed marker, unsubscribes + resubscribes `order_book/{market_index}`,
+/// drops in-flight deltas while unsynced, and resumes on the fresh snapshot.
+/// Pre-snapshot and stale/duplicate updates are ignored without resyncing.
+#[test]
+fn sequence_gap_unseeds_resubscribes_and_resumes_on_fresh_snapshot() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let (ws_url, server_handle) = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+            // Expect initial subscribe for order_book/4510 and trade/4510.
+            let mut initial_subs = Vec::new();
+            for _ in 0..2 {
+                let parsed = next_json(&mut ws).await;
+                assert_eq!(parsed["type"], "subscribe");
+                initial_subs.push(parsed["channel"].as_str().unwrap().to_string());
+            }
+            initial_subs.sort();
+            assert_eq!(initial_subs, vec!["order_book/4510", "trade/4510"]);
+
+            let snap = |nonce: i64| {
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "subscribed/order_book",
+                    "timestamp": now_ms,
+                    "order_book": {
+                        "bids": [{"price": "4012.50", "size": "1.2500"}],
+                        "asks": [{"price": "4013.00", "size": "0.7500"}],
+                        "nonce": nonce,
+                        "begin_nonce": 0
+                    }
+                })
+            };
+            let delta = |begin_nonce: i64, nonce: i64| {
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "update/order_book",
+                    "timestamp": now_ms + 10,
+                    "order_book": {
+                        "bids": [{"price": "4012.50", "size": "2.0000"}],
+                        "asks": [],
+                        "begin_nonce": begin_nonce,
+                        "nonce": nonce
+                    }
+                })
+            };
+
+            // 1. Pre-snapshot delta must be dropped (not promoted to Snapshot).
+            ws.send(Message::Text(delta(8, 9).to_string().into()))
+                .await
+                .unwrap();
+            // 2. Initial snapshot (nonce 10) + contiguous delta (10 -> 11) + stale delta (9 -> 11).
+            ws.send(Message::Text(snap(10).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(10, 11).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(9, 11).to_string().into()))
+                .await
+                .unwrap();
+            // 3. Gap (expected begin_nonce=11, got 15) + in-flight unsynced delta (16 -> 17).
+            ws.send(Message::Text(delta(15, 16).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(16, 17).to_string().into()))
+                .await
+                .unwrap();
+
+            // 4. Recorder must unsubscribe then subscribe order_book/4510.
+            let unsub = next_json(&mut ws).await;
+            assert_eq!(unsub["type"], "unsubscribe");
+            assert_eq!(unsub["channel"], "order_book/4510");
+
+            // Venue unsubscribe ack without `order_book` payload must be ignored.
+            ws.send(Message::Text(
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "unsubscribed/order_book"
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .unwrap();
+
+            let resub = next_json(&mut ws).await;
+            assert_eq!(resub["type"], "subscribe");
+            assert_eq!(resub["channel"], "order_book/4510");
+
+            // 5. Fresh snapshot (nonce 20) + contiguous delta (20 -> 21), then close.
+            ws.send(Message::Text(snap(20).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(20, 21).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Close(None)).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        (format!("ws://{addr}"), handle)
+    });
+
+    with_recorder_env(
+        &runtime,
+        "lighter_seq_gap",
+        &[4510],
+        &[("LIGHTER_WS_URL", Some(ws_url.as_str()))],
+        |root| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            runtime.block_on(server_handle).unwrap();
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+
+            let files = segment_files(&root.join("market_data/lighter/spot/events/WEETHUSDC"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let summaries = read_book_summaries(&files[0]);
+            assert_eq!(
+                summaries,
+                vec![
+                    ("Snapshot".to_string(), Some(10), 1, 1),
+                    ("L2Update".to_string(), Some(11), 0, 0),
+                    ("Snapshot".to_string(), None, 0, 0), // empty unseed marker on gap
+                    ("Snapshot".to_string(), Some(20), 1, 1),
+                    ("L2Update".to_string(), Some(21), 0, 0),
+                ]
+            );
+
+            // Replaying the recorded segment must deliver all 5 book events including
+            // the empty unseed snapshot marker.
+            let packets = replay_recent(&root.join("market_data"), "LIGHTER.WEETHUSDC").unwrap();
+            let replayed_snapshots: Vec<(usize, usize)> = packets
+                .iter()
+                .flat_map(|packet| packet.updates())
+                .filter_map(|update| match &update.payload {
+                    monte_engine::MarketDataUpdatePayload::Snapshot(
+                        monte_engine::SnapshotUpdate::BookSnapshot(snapshot),
+                    ) => Some((snapshot.bids.len(), snapshot.asks.len())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(replayed_snapshots, vec![(1, 1), (0, 0), (1, 1)]);
+        },
+    );
+}
+
+/// Three consecutive sequence gaps without a contiguous update between them
+/// exit the recorder with an error rather than resubscribing forever.
+#[test]
+fn three_consecutive_sequence_gaps_exit_the_recorder() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let (ws_url, server_handle) = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+            for _ in 0..2 {
+                let _ = next_json(&mut ws).await;
+            }
+
+            let snap = |nonce: i64| {
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "subscribed/order_book",
+                    "timestamp": now_ms,
+                    "order_book": {
+                        "bids": [{"price": "4012.50", "size": "1.2500"}],
+                        "asks": [{"price": "4013.00", "size": "0.7500"}],
+                        "nonce": nonce
+                    }
+                })
+            };
+            let delta = |begin_nonce: i64, nonce: i64| {
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "update/order_book",
+                    "timestamp": now_ms + 10,
+                    "order_book": {
+                        "bids": [{"price": "4012.50", "size": "2.0000"}],
+                        "asks": [],
+                        "begin_nonce": begin_nonce,
+                        "nonce": nonce
+                    }
+                })
+            };
+
+            // Gap 1 -> resubscribe
+            ws.send(Message::Text(snap(10).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(12, 13).to_string().into()))
+                .await
+                .unwrap();
+            for _ in 0..2 {
+                let _ = next_json(&mut ws).await;
+            }
+
+            // Gap 2 -> resubscribe
+            ws.send(Message::Text(snap(20).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(22, 23).to_string().into()))
+                .await
+                .unwrap();
+            for _ in 0..2 {
+                let _ = next_json(&mut ws).await;
+            }
+
+            // Gap 3 -> recorder exits with error
+            ws.send(Message::Text(snap(30).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Text(delta(32, 33).to_string().into()))
+                .await
+                .unwrap();
+            while ws.next().await.is_some() {}
+        });
+        (format!("ws://{addr}"), handle)
+    });
+
+    with_recorder_env(
+        &runtime,
+        "lighter_three_gaps",
+        &[4510],
+        &[("LIGHTER_WS_URL", Some(ws_url.as_str()))],
+        |root| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("circuit breaker exits");
+            runtime.block_on(server_handle).unwrap();
+            assert!(
+                error.to_string().contains("3 consecutive sequence gaps"),
+                "{error:#}"
+            );
+
+            let files = segment_files(&root.join("market_data/lighter/spot/events/WEETHUSDC"));
+            assert_eq!(files.len(), 1, "{files:?}");
+            let summaries = read_book_summaries(&files[0]);
+            // snap 10, gap 1 unseed, snap 20, gap 2 unseed, snap 30 (gap 3 bailed)
+            assert_eq!(
+                summaries,
+                vec![
+                    ("Snapshot".to_string(), Some(10), 1, 1),
+                    ("Snapshot".to_string(), None, 0, 0),
+                    ("Snapshot".to_string(), Some(20), 1, 1),
+                    ("Snapshot".to_string(), None, 0, 0),
+                    ("Snapshot".to_string(), Some(30), 1, 1),
+                ]
+            );
+        },
+    );
+}
+
+/// A contiguous `update/order_book` resets `consecutive_gaps`, so three
+/// non-consecutive gaps separated by healthy updates do not exit the recorder.
+#[test]
+fn contiguous_update_resets_consecutive_gap_counter() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let (ws_url, server_handle) = runtime.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+
+            for _ in 0..2 {
+                let _ = next_json(&mut ws).await;
+            }
+
+            let snap = |nonce: i64| {
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "subscribed/order_book",
+                    "timestamp": now_ms,
+                    "order_book": {
+                        "bids": [{"price": "4012.50", "size": "1.2500"}],
+                        "asks": [{"price": "4013.00", "size": "0.7500"}],
+                        "nonce": nonce
+                    }
+                })
+            };
+            let delta = |begin_nonce: i64, nonce: i64| {
+                json!({
+                    "channel": "order_book:4510",
+                    "type": "update/order_book",
+                    "timestamp": now_ms + 10,
+                    "order_book": {
+                        "bids": [{"price": "4012.50", "size": "2.0000"}],
+                        "asks": [],
+                        "begin_nonce": begin_nonce,
+                        "nonce": nonce
+                    }
+                })
+            };
+
+            // Three gaps, each preceded by a healthy contiguous delta that resets the counter.
+            for round in 0..3 {
+                let base = (round + 1) * 10;
+                ws.send(Message::Text(snap(base).to_string().into()))
+                    .await
+                    .unwrap();
+                ws.send(Message::Text(delta(base, base + 1).to_string().into()))
+                    .await
+                    .unwrap();
+                ws.send(Message::Text(delta(base + 5, base + 6).to_string().into()))
+                    .await
+                    .unwrap();
+                for _ in 0..2 {
+                    let _ = next_json(&mut ws).await;
+                }
+            }
+
+            ws.send(Message::Text(snap(40).to_string().into()))
+                .await
+                .unwrap();
+            ws.send(Message::Close(None)).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        (format!("ws://{addr}"), handle)
+    });
+
+    with_recorder_env(
+        &runtime,
+        "lighter_gap_reset",
+        &[4510],
+        &[("LIGHTER_WS_URL", Some(ws_url.as_str()))],
+        |_| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            runtime.block_on(server_handle).unwrap();
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+        },
+    );
+}
+
+/// A venue snapshot missing `nonce` fails fast instead of emitting a snapshot
+/// and silently dropping all subsequent deltas.
+#[test]
+fn snapshot_missing_nonce_exits_with_error() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let snapshot_without_nonce = json!({
+        "channel": "order_book:4510",
+        "type": "subscribed/order_book",
+        "timestamp": chrono::Utc::now().timestamp_millis(),
+        "order_book": {
+            "bids": [{"price": "4012.50", "size": "1.2500"}],
+            "asks": [{"price": "4013.00", "size": "0.7500"}]
+        }
+    });
+    let socket = runtime.block_on(scripted_socket(2, vec![snapshot_without_nonce]));
+    with_recorder_env(
+        &runtime,
+        "lighter_missing_nonce",
+        &[4510],
+        &[("LIGHTER_WS_URL", Some(socket.url.as_str()))],
+        |_| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("snapshot missing nonce");
+            assert!(
+                error.to_string().contains("snapshot missing nonce"),
+                "{error:#}"
             );
         },
     );
