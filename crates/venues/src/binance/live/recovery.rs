@@ -10,11 +10,12 @@
 
 use super::{Session, open_sockets};
 use crate::live_session::{
-    Interrupt, drain_commands_during_recovery, position_confirmed, retry_until,
+    Interrupt, balance_confirmed, drain_commands_during_recovery, position_confirmed,
+    retry_until_or_shutdown, wait_poll_commands,
 };
 use crate::worker::now_timestamp_ns;
 use monte_execution::ExecutionError;
-use tokio::time::{Instant, sleep};
+use tokio::time::Instant;
 
 impl Session {
     pub(super) async fn recover(&mut self, reason: String) -> Result<(), Interrupt> {
@@ -25,18 +26,33 @@ impl Session {
 
         let reconnect_deadline = Instant::now() + self.limits.reconnect;
         let _ = self.rest.sync_server_time().await;
-        let (ws_api, user_stream) = retry_until(reconnect_deadline, "Binance reconnect", || async {
-            open_sockets(
-                self.category,
-                &self.ws_api_url,
-                self.usdm_user_stream_url.as_deref(),
-                &self.rest,
-                &self.orders.signer,
-            )
-            .await
-        })
+        let category = self.category;
+        let ws_api_url = self.ws_api_url.clone();
+        let usdm_user_stream_url = self.usdm_user_stream_url.clone();
+        let rest = &self.rest;
+        let signer = &self.orders.signer;
+        let (ws_api, user_stream) = retry_until_or_shutdown(
+            reconnect_deadline,
+            "Binance reconnect",
+            &mut self.commands,
+            &self.output,
+            "Binance",
+            || async {
+                open_sockets(
+                    category,
+                    &ws_api_url,
+                    usdm_user_stream_url.as_deref(),
+                    rest,
+                    signer,
+                )
+                .await
+            },
+        )
         .await
-        .map_err(|e| Interrupt::Failed(ExecutionError::new(format!("Binance reconnect failed: {e}"))))?;
+        .map_err(|()| Interrupt::Shutdown)?
+        .map_err(|e| {
+            Interrupt::Failed(ExecutionError::new(format!("Binance reconnect failed: {e}")))
+        })?;
 
         self.ws_api = ws_api;
         self.user_stream = user_stream;
@@ -47,10 +63,17 @@ impl Session {
         let settle_deadline = Instant::now() + self.limits.settle;
 
         // Cancel all open orders on the symbol so nothing rests unmanaged.
-        retry_until(settle_deadline, "Binance recovery cancel-all", || async {
-            self.rest.cancel_all_open_orders().await
-        })
+        let rest = &self.rest;
+        retry_until_or_shutdown(
+            settle_deadline,
+            "Binance recovery cancel-all",
+            &mut self.commands,
+            &self.output,
+            "Binance",
+            || async { rest.cancel_all_open_orders().await },
+        )
         .await
+        .map_err(|()| Interrupt::Shutdown)?
         .map_err(|e| {
             Interrupt::Failed(ExecutionError::new(format!(
                 "Binance recovery cancel-all failed: {e}"
@@ -145,26 +168,16 @@ impl Session {
                     crate::binance::Category::Spot => {
                         let expected = self.orders.expected_spot_base_balance();
                         let tolerance = self.orders.units.step_size() * 0.25;
-                        match self.rest.read_spot_base_balance(&self.orders.base).await {
-                            Ok(actual) if (actual - expected).abs() <= tolerance => true,
-                            Ok(actual) if past_deadline => {
-                                return Err(Interrupt::Failed(ExecutionError::new(format!(
-                                    "Binance spot {} balance is {actual}, but fills add up to \
-                                     {expected}",
-                                    self.orders.base
-                                ))));
-                            }
-                            Err(error) if past_deadline => {
-                                return Err(Interrupt::Failed(ExecutionError::new(format!(
-                                    "cannot confirm Binance spot balance: {error}"
-                                ))));
-                            }
-                            Ok(_) => false,
-                            Err(error) => {
-                                eprintln!("Binance spot account read failed: {error}");
-                                false
-                            }
-                        }
+                        let read = self.rest.read_spot_base_balance(&self.orders.base).await;
+                        balance_confirmed(
+                            "Binance spot",
+                            &self.orders.base,
+                            read,
+                            expected,
+                            tolerance,
+                            past_deadline,
+                        )
+                        .map_err(Interrupt::Failed)?
                     }
                 };
                 if confirmed {
@@ -177,7 +190,8 @@ impl Session {
                 )));
             }
 
-            sleep(self.limits.poll).await;
+            wait_poll_commands(self.limits.poll, &mut self.commands, &self.output, "Binance")
+                .await?;
         }
     }
 

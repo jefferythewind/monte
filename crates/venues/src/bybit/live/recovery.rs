@@ -44,9 +44,12 @@ impl Session {
         let signer = self.signer.clone();
         let category = self.category;
 
-        let (private_ws, trade_ws) = retry_until(
+        let (private_ws, trade_ws) = crate::live_session::retry_until_or_shutdown(
             reconnect_deadline,
             "Bybit reconnect",
+            &mut self.commands,
+            &self.output,
+            "Bybit",
             async || {
                 let private = open_private_ws(&private_url, &signer, category).await?;
                 let trade = open_trade_ws(&trade_url, &signer).await?;
@@ -54,6 +57,7 @@ impl Session {
             },
         )
         .await
+        .map_err(|()| SessionEnd::Shutdown)?
         .map_err(|error| {
             fatal(ExecutionError::new(format!(
                 "Bybit reconnect failed: {error}"

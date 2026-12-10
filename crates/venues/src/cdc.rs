@@ -145,10 +145,7 @@ pub struct InstrumentInfo {
     pub contract_size: Option<String>,
 }
 
-fn parse_positive_decimal(raw: &str) -> Option<f64> {
-    let value: f64 = raw.trim().parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
-}
+use crate::market_rest::parse_positive_decimal;
 
 /// Resolve Crypto.com markets from a `GET /public/get-instruments` listing.
 pub fn resolve_instruments(

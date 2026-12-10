@@ -152,31 +152,10 @@ pub struct InstrumentInfo {
     pub contract_type: Option<String>,
 }
 
-/// Format `10^-decimals` as a plain decimal string (e.g. `0` -> `"1"`, `2` -> `"0.01"`).
+use crate::market_rest::{normalize_optional_positive, parse_positive_decimal};
+
 fn decimal_step(decimals: u32) -> Result<String, String> {
-    if decimals == 0 {
-        return Ok("1".to_string());
-    }
-    if decimals > 18 {
-        return Err(format!("Bitget precision {decimals} exceeds 18 decimals"));
-    }
-    let mut s = String::with_capacity(decimals as usize + 2);
-    s.push_str("0.");
-    for _ in 1..decimals {
-        s.push('0');
-    }
-    s.push('1');
-    Ok(s)
-}
-
-fn parse_positive_decimal(raw: &str) -> Option<f64> {
-    let value: f64 = raw.trim().parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
-}
-
-fn normalize_optional_positive(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
-    parse_positive_decimal(trimmed).map(|_| trimmed.to_string())
+    crate::market_rest::decimal_step("Bitget", decimals)
 }
 
 fn resolve_step(

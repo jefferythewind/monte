@@ -8,7 +8,7 @@ use super::rest::Rest;
 use super::{VENUE, open_user_socket, parse_rfc3339_ns};
 use crate::live_session::{
     Interrupt, RecoveryLimits, Socket, drain_commands_during_recovery, read_frame,
-    reject_command_during_recovery, retry_until,
+    reject_command_during_recovery,
 };
 use crate::worker::{Stamp, WorkerCommand, WorkerOutput, now_timestamp_ns};
 use monte_execution::ExecutionError;
@@ -44,12 +44,24 @@ pub(super) async fn recover(
     let product_id = orders.product_id().to_owned();
 
     loop {
-        let (mut socket, mut expected_seq) =
-            retry_until(reconnect_deadline, "Coinbase user reconnect", || async {
-                open_user_socket(websocket_url, &product_id, signer).await
-            })
-            .await
-            .map_err(|e| ExecutionError::new(format!("{VENUE} recovery reconnect failed: {e}")))?;
+        let (mut socket, mut expected_seq) = match crate::live_session::retry_until_or_shutdown(
+            reconnect_deadline,
+            "Coinbase user reconnect",
+            commands,
+            output,
+            VENUE,
+            || async { open_user_socket(websocket_url, &product_id, signer).await },
+        )
+        .await
+        {
+            Ok(Ok(pair)) => pair,
+            Ok(Err(e)) => {
+                return Err(ExecutionError::new(format!(
+                    "{VENUE} recovery reconnect failed: {e}"
+                )));
+            }
+            Err(()) => return Ok(None),
+        };
 
         match settle_and_confirm(
             &mut socket,
@@ -227,26 +239,19 @@ async fn settle_and_confirm(
         }
 
         // 3. Confirm base balance matches initial_base_balance + net_filled_base.
-        match rest.currency_balance(&base_currency).await {
-            Ok(actual) => {
-                let expected = orders.expected_base_balance();
-                if (actual - expected).abs() <= balance_tol {
-                    return Ok(());
-                }
-                if past_deadline {
-                    return Err(Interrupt::Failed(ExecutionError::new(format!(
-                        "{VENUE} {base_currency} balance is {actual}, but fills add up to {expected}"
-                    ))));
-                }
-            }
-            Err(error) => {
-                if past_deadline {
-                    return Err(Interrupt::Failed(ExecutionError::new(format!(
-                        "cannot confirm {VENUE} {base_currency} balance: {error}"
-                    ))));
-                }
-                eprintln!("{VENUE}: balance read during recovery failed: {error}");
-            }
+        let read = rest.currency_balance(&base_currency).await;
+        let expected = orders.expected_base_balance();
+        if crate::live_session::balance_confirmed(
+            VENUE,
+            &base_currency,
+            read,
+            expected,
+            balance_tol,
+            past_deadline,
+        )
+        .map_err(Interrupt::Failed)?
+        {
+            return Ok(());
         }
         idle(socket, expected_seq, commands, output, limits.poll).await?;
     }

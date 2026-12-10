@@ -1,7 +1,7 @@
 //! Executor contract balance reads for Uniswap v3 and v4 spot venues.
 
 use crate::evm::EvmError;
-use crate::evm::abi::{address_word, encode_call, word_to_u64};
+use crate::evm::abi::{address_word, encode_call};
 use crate::evm::hex::{address_hex, parse_address};
 use crate::evm::rpc::JsonRpc;
 use crate::wallet_balances::WalletBalance;
@@ -100,45 +100,9 @@ fn read_decimals(rpc: &JsonRpc, token: &str) -> Result<u32, EvmError> {
 
 fn read_symbol(rpc: &JsonRpc, token: &str) -> Result<String, EvmError> {
     let data = rpc.eth_call(token, &encode_call("symbol()", &[]))?;
-    if data.len() >= 64 {
-        if let Some(offset) = word_to_u64(&data[0..32]).map(|v| v as usize) {
-            if offset >= 32
-                && offset.is_multiple_of(32)
-                && let Some(len_end) = offset.checked_add(32)
-                && len_end <= data.len()
-                && let Some(len) = word_to_u64(&data[offset..len_end]).map(|v| v as usize)
-                && let Some(str_end) = len_end.checked_add(len)
-                && let Some(slice) = data.get(len_end..str_end)
-                && let Ok(s) = std::str::from_utf8(slice)
-            {
-                return Ok(s.trim_end_matches('\0').to_owned());
-            }
-        }
-    }
-    if data.len() == 32 {
-        if let Ok(s) = std::str::from_utf8(&data) {
-            return Ok(s.trim_end_matches('\0').to_owned());
-        }
-    }
-    Err(EvmError::new("unreadable symbol()"))
+    crate::evm::market_definition::decode_string(&data).map_err(EvmError::new)
 }
 
 fn format_decimal(amount: BigUint, decimals: u32) -> String {
-    let s = amount.to_string();
-    let d = decimals as usize;
-    if d == 0 {
-        return s;
-    }
-    let (whole, frac) = if s.len() <= d {
-        ("0".to_owned(), format!("{}{s}", "0".repeat(d - s.len())))
-    } else {
-        let split = s.len() - d;
-        (s[..split].to_owned(), s[split..].to_owned())
-    };
-    let frac = frac.trim_end_matches('0');
-    if frac.is_empty() {
-        whole
-    } else {
-        format!("{whole}.{frac}")
-    }
+    crate::units::format_biguint_decimal(amount, decimals)
 }

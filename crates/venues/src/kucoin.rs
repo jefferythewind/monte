@@ -207,15 +207,7 @@ pub struct FuturesInstrument {
     pub unit_size: String,
 }
 
-fn parse_positive_decimal(raw: &str) -> Option<f64> {
-    let value: f64 = raw.trim().parse().ok()?;
-    (value.is_finite() && value > 0.0).then_some(value)
-}
-
-fn normalize_optional_positive(raw: Option<&str>) -> Option<String> {
-    let trimmed = raw?.trim();
-    parse_positive_decimal(trimmed).map(|_| trimmed.to_string())
-}
+use crate::market_rest::{normalize_optional_positive, parse_positive_decimal};
 
 /// Resolve spot markets from a `GET /api/ua/v1/market/instrument?tradeType=SPOT`
 /// listing.

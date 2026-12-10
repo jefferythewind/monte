@@ -174,6 +174,52 @@ pub(crate) async fn retry_until<T>(
     }
 }
 
+/// Like [`retry_until`], while rejecting incoming strategy commands as
+/// `NotSent` and returning `Err(())` immediately if the strategy drops the
+/// venue (`commands` closes).
+pub(crate) async fn retry_until_or_shutdown<T>(
+    deadline: Instant,
+    what: &str,
+    commands: &mut mpsc::Receiver<WorkerCommand>,
+    output: &WorkerOutput,
+    venue: &str,
+    attempt: impl AsyncFnMut() -> Result<T, String>,
+) -> Result<Result<T, String>, ()> {
+    tokio::select! {
+        result = retry_until(deadline, what, attempt) => Ok(result),
+        () = async {
+            while let Some(command) = commands.recv().await {
+                reject_command_during_recovery(command, output, venue);
+            }
+        } => Err(()),
+    }
+}
+
+/// Sleep for `duration` between recovery polls while rejecting incoming
+/// commands and returning `Err(Interrupt::Shutdown)` if the strategy drops the
+/// venue.
+pub(crate) async fn wait_poll_commands(
+    duration: Duration,
+    commands: &mut mpsc::Receiver<WorkerCommand>,
+    output: &WorkerOutput,
+    venue: &str,
+) -> Result<(), Interrupt> {
+    let wake = sleep(duration);
+    tokio::pin!(wake);
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut wake => return Ok(()),
+            command = commands.recv() => {
+                let Some(command) = command else {
+                    return Err(Interrupt::Shutdown);
+                };
+                reject_command_during_recovery(command, output, venue);
+            }
+        }
+    }
+}
+
 /// One read of the account's position while recovery confirms it: `true`
 /// once it is the `expected` position the fills add up to, `false` to read
 /// again, and an error once `past_deadline` without a match. `text` writes a
@@ -198,6 +244,33 @@ pub(crate) fn position_confirmed(
         Ok(_) => Ok(false),
         Err(error) => {
             eprintln!("{venue} account read failed: {error}");
+            Ok(false)
+        }
+    }
+}
+
+/// Floating-point sibling of [`position_confirmed`] for spot base balances:
+/// returns `Ok(true)` once `|actual - expected| <= tolerance`, `Ok(false)` to
+/// keep polling, and `Err` once `past_deadline` without a match.
+pub(crate) fn balance_confirmed(
+    venue: &str,
+    asset: &str,
+    read: Result<f64, String>,
+    expected: f64,
+    tolerance: f64,
+    past_deadline: bool,
+) -> Result<bool, ExecutionError> {
+    match read {
+        Ok(actual) if (actual - expected).abs() <= tolerance => Ok(true),
+        Ok(actual) if past_deadline => Err(ExecutionError::new(format!(
+            "{venue} {asset} balance is {actual}, but fills add up to {expected}"
+        ))),
+        Err(error) if past_deadline => Err(ExecutionError::new(format!(
+            "cannot confirm {venue} {asset} balance: {error}"
+        ))),
+        Ok(_) => Ok(false),
+        Err(error) => {
+            eprintln!("{venue} balance read failed: {error}");
             Ok(false)
         }
     }

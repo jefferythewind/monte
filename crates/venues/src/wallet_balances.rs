@@ -516,18 +516,7 @@ fn decimal_amount(raw: BigUint, decimals: u32) -> Result<String> {
     if decimals > 36 {
         return Err(EvmError::new("Token decimals out of range"));
     }
-    let digits = raw.to_string();
-    if decimals == 0 {
-        return Ok(digits);
-    }
-    let digits = format!("{digits:0>width$}", width = decimals as usize + 1);
-    let split = digits.len() - decimals as usize;
-    let fraction = digits[split..].trim_end_matches('0');
-    Ok(if fraction.is_empty() {
-        digits[..split].into()
-    } else {
-        format!("{}.{fraction}", &digits[..split])
-    })
+    Ok(crate::units::format_biguint_decimal(raw, decimals))
 }
 fn position_ids(account: &[u8]) -> Result<Vec<u64>> {
     let mut ids = Vec::new();
