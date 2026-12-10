@@ -1303,12 +1303,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "flate2",
+ "getrandom 0.3.4",
+ "hex",
  "monte-core",
  "monte-engine",
  "monte-market-data",
  "monte-signals",
  "serde",
  "serde_json",
+ "subtle",
  "zstd 0.13.6",
 ]
 

@@ -43,6 +43,7 @@ simulation, deployment, and live trading.
 | Spot strategy refuses to start live ("missing `target_base_quantity`") | Spot venues compute position as `base_balance - target_base_quantity`. | Set `target_base_quantity` in `runtime.json` to the base balance that represents flat ([Position At Startup](operations/live-strategies.md#position-at-startup)). |
 | Live strategies stopped after restarting `nats-server` | Restarting NATS drops all connections; strategies run graceful shutdown and stay down (`Restart=no`). | Always set strategies to `Stopped`, stop strategy units, restart NATS, verify recorders reconnected, then restart strategies ([Restarting NATS](operations/nats-server.md#restarting)). |
 | LiveViewer returns `421` or `403` behind a reverse proxy | The request carries a non-loopback `Host` or an `Origin` that isn't allowlisted. | Add the proxy origin to `viewer_service.allowed_origins` ([LiveViewer](operations/deployment.md#liveviewer)). |
+| LiveViewer returns `403` on strategy control buttons | Missing/stale `X-Control-Token` (open tab predates a viewer restart, or `LIVE_VIEWER_CONTROL_TOKEN` is set without proxy header injection) or read-only mode (`--read-only` / `viewer_service.read_only: true`). | Refresh the browser tab after a viewer restart; if using `LIVE_VIEWER_CONTROL_TOKEN`, have the authenticating proxy inject `X-Control-Token`; or disable read-only mode if control is intended ([LiveViewer](operations/deployment.md#liveviewer)). |
 
 ## Docs & Local UIs
 

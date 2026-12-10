@@ -75,17 +75,31 @@ pub(crate) static INDEX_HTML: LazyLock<String> = LazyLock::new(|| {
         .collect()
 });
 
-/// Show the mode from server configuration, independent of browser state.
-pub(crate) fn with_read_only_tag(page: &str, read_only: bool) -> Cow<'_, str> {
+/// Show the mode from server configuration, independent of browser state, and
+/// embed the per-launch control token for same-origin browser use when allowed.
+pub(crate) fn render_index_html<'a>(
+    page: &'a str,
+    read_only: bool,
+    embedded_control_token: Option<&str>,
+) -> Cow<'a, str> {
+    if !read_only && embedded_control_token.is_none() {
+        return Cow::Borrowed(page);
+    }
+    let mut rendered = page.to_owned();
     if read_only {
-        Cow::Owned(page.replacen(
+        rendered = rendered.replacen(
             "class=\"read-only-tag\" hidden",
             "class=\"read-only-tag\"",
             1,
-        ))
-    } else {
-        Cow::Borrowed(page)
+        );
     }
+    if !read_only
+        && let Some(token) = embedded_control_token
+    {
+        let meta = format!("<meta name=\"live-viewer-control-token\" content=\"{token}\">\n</head>");
+        rendered = rendered.replacen("</head>", &meta, 1);
+    }
+    Cow::Owned(rendered)
 }
 
 /// The page as the source tree this binary was built from has it now, so a UI

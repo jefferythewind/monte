@@ -78,7 +78,7 @@ Then open `http://127.0.0.1:8787/`.
   cargo run -p monte-live-viewer --bin live_viewer -- \
     --nats-url nats://127.0.0.1:4222 \
     --subject 'md.*.*.*' \
-    --bind 0.0.0.0:8787
+    --bind 127.0.0.1:8787
   ```
 
   Put an authenticating reverse proxy in front of the HTTP port before
@@ -488,11 +488,12 @@ flowchart LR
 | `--subject SUBJECT` (repeatable) | `LIVE_VIEWER_SUBJECTS`, comma-separated | Core NATS subjects ladders may request. |
 | `--clear-subjects` | | Remove the default `md.*.*.*` before adding explicit subjects. |
 | `--book-depth N` | `LIVE_VIEWER_BOOK_DEPTH` | Levels sent to the browser. Default 50. |
-| `--bind HOST:PORT` | `LIVE_VIEWER_BIND` | HTTP/SSE frontend address. Default `127.0.0.1:8787`. |
+| `--bind HOST:PORT` | `LIVE_VIEWER_BIND` | HTTP/SSE frontend address. Default `127.0.0.1:8787`. Non-loopback binds are refused unless `--read-only` / `LIVE_VIEWER_READ_ONLY` or `--control-token` / `LIVE_VIEWER_CONTROL_TOKEN` is set. |
 | `--strategy-subject SUBJECT`, `--clear-strategy-subjects` | `LIVE_VIEWER_STRATEGY_SUBJECTS`, comma-separated | Strategy subjects. Default `strategy.*.status,strategy.*.log`; keep the log subject if you override it. |
 | `--allowed-origin ORIGIN` (repeatable) | `LIVE_VIEWER_ALLOWED_ORIGINS`, comma-separated | Browser origins allowed to call `/events`, `/state.json`, `/strategy-log`, `/strategy-history`, and `/strategy-control` with credentials; also allowlists each origin's hostname for `Host` header validation. |
 | `--ui-from-source` | | Serve the page from the source tree; see [Develop the UI Against Live Data](development.md#develop-the-ui-against-live-data). |
-| `--read-only` | | Refuse strategy control requests. |
+| `--read-only` | `LIVE_VIEWER_READ_ONLY` | Refuse strategy control requests (`true`/`1`/`yes`). |
+| `--control-token TOKEN` | `LIVE_VIEWER_CONTROL_TOKEN` | Shared secret required in the `X-Control-Token` header on `POST /strategy-control`. Prefer the variable, since a flag shows in `ps`. When unset on a loopback non-read-only launch, the viewer generates a per-launch token and embeds it in the served page for same-origin browser use (only for loopback or `--allowed-origin` `Host` headers). An explicit token is never embedded in the page, so browser controls require an authenticating reverse proxy injecting `X-Control-Token` (or direct HTTP clients passing the header). |
 | `--default-query QUERY` | `LIVE_VIEWER_DEFAULT_QUERY` | Redirect bare `/` requests to `/?QUERY`, for example to pre-open ladders and charts in a local sandbox. |
 
 For example, `--clear-subjects --subject 'md.kuru.*.*'` allows only Kuru

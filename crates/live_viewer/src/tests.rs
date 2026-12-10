@@ -161,6 +161,8 @@ fn cors_headers_require_an_allowed_origin() {
         allowed_origins: Vec::new(),
         ui_from_source: false,
         read_only: false,
+        control_token: None,
+        embed_control_token: false,
         default_query: None,
         show_help: false,
     };
@@ -370,6 +372,273 @@ fn a_read_only_viewer_refuses_strategy_control() {
 
     assert!(response.starts_with("HTTP/1.1 403 Forbidden\r\n"));
     assert!(response.contains(r#""accepted":false"#));
+}
+
+#[test]
+fn parses_read_only_env_var() {
+    for raw in ["1", "true", "TRUE", "yes"] {
+        let config = ViewerConfig::from_lookup_and_args(
+            |name| (name == "LIVE_VIEWER_READ_ONLY").then(|| raw.to_owned()),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(config.read_only, "{raw}");
+        assert!(config.control_token.is_none(), "{raw}");
+    }
+    for raw in ["", "0", "false", "no"] {
+        let config = ViewerConfig::from_lookup_and_args(
+            |name| (name == "LIVE_VIEWER_READ_ONLY").then(|| raw.to_owned()),
+            Vec::<String>::new(),
+        )
+        .unwrap();
+        assert!(!config.read_only, "{raw}");
+        assert!(config.control_token.is_some(), "{raw}");
+        assert!(config.embed_control_token, "{raw}");
+    }
+    let cli_override = ViewerConfig::from_lookup_and_args(
+        |name| (name == "LIVE_VIEWER_READ_ONLY").then(|| "false".to_owned()),
+        ["--read-only".to_owned()],
+    )
+    .unwrap();
+    assert!(cli_override.read_only);
+    assert!(
+        ViewerConfig::from_lookup_and_args(
+            |name| (name == "LIVE_VIEWER_READ_ONLY").then(|| "maybe".to_owned()),
+            Vec::<String>::new(),
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn refuses_non_loopback_bind_without_read_only_or_control_token() {
+    for bind in ["0.0.0.0:8787", "[::]:8787", "10.0.0.5:8787"] {
+        let error = ViewerConfig::from_lookup_and_args(
+            |_| None,
+            ["--bind".to_owned(), bind.to_owned()],
+        )
+        .unwrap_err();
+        let message = format!("{error:#}");
+        assert!(message.contains("refusing to bind"), "{bind}: {message}");
+
+        let read_only = ViewerConfig::from_lookup_and_args(
+            |name| (name == "LIVE_VIEWER_READ_ONLY").then(|| "true".to_owned()),
+            ["--bind".to_owned(), bind.to_owned()],
+        )
+        .unwrap();
+        assert!(read_only.read_only);
+
+        let with_token = ViewerConfig::from_lookup_and_args(
+            |name| (name == "LIVE_VIEWER_CONTROL_TOKEN").then(|| "s3cret-token".to_owned()),
+            ["--bind".to_owned(), bind.to_owned()],
+        )
+        .unwrap();
+        assert_eq!(with_token.control_token.as_deref(), Some("s3cret-token"));
+        assert!(!with_token.embed_control_token);
+        let debug = format!("{with_token:?}");
+        assert!(!debug.contains("s3cret-token"), "{debug}");
+    }
+
+    for bind in ["127.0.0.1:8787", "[::1]:8787"] {
+        let config = ViewerConfig::from_lookup_and_args(
+            |_| None,
+            ["--bind".to_owned(), bind.to_owned()],
+        )
+        .unwrap();
+        let token = config.control_token.as_deref().unwrap();
+        assert_eq!(token.len(), 64);
+        assert!(config.embed_control_token);
+
+        let explicit = ViewerConfig::from_lookup_and_args(
+            |_| None,
+            [
+                "--bind".to_owned(),
+                bind.to_owned(),
+                "--control-token".to_owned(),
+                "cli-token".to_owned(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(explicit.control_token.as_deref(), Some("cli-token"));
+        assert!(!explicit.embed_control_token);
+    }
+
+    for invalid in ["", "   ", "bad\ntoken", "bad\rtoken"] {
+        assert!(
+            ViewerConfig::from_lookup_and_args(
+                |_| None,
+                ["--control-token".to_owned(), invalid.to_owned()],
+            )
+            .is_err(),
+            "{invalid:?}"
+        );
+    }
+}
+
+#[test]
+fn strategy_control_requires_matching_control_token_header() {
+    let body = r#"{"strategy_id":"Strategy:test","command":"set_mode","mode":"Stopped"}"#;
+
+    let missing = http_exchange(
+        test_config(),
+        &format!(
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(missing.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{missing}");
+    assert!(missing.contains(r#""accepted":false"#));
+    assert!(missing.contains("X-Control-Token"));
+
+    let wrong = http_exchange(
+        test_config(),
+        &format!(
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Control-Token: wrong\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(wrong.starts_with("HTTP/1.1 403 Forbidden\r\n"), "{wrong}");
+    assert!(wrong.contains(r#""accepted":false"#));
+
+    let unconfigured = http_exchange(
+        ViewerConfig {
+            control_token: None,
+            ..test_config()
+        },
+        &format!(
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Control-Token: test-control-token\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(
+        unconfigured.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{unconfigured}"
+    );
+
+    let read_only_with_valid_token = http_exchange(
+        ViewerConfig {
+            read_only: true,
+            ..test_config()
+        },
+        &format!(
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Control-Token: test-control-token\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(
+        read_only_with_valid_token.starts_with("HTTP/1.1 403 Forbidden\r\n"),
+        "{read_only_with_valid_token}"
+    );
+    assert!(read_only_with_valid_token.contains("--read-only"));
+
+    let preflight = http_exchange(
+        test_config(),
+        "OPTIONS /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\n\r\n",
+    );
+    assert!(preflight.starts_with("HTTP/1.1 204 No Content\r\n"), "{preflight}");
+    assert!(preflight.contains("X-Control-Token"), "{preflight}");
+}
+
+#[test]
+fn strategy_control_accepts_matching_control_token_header() {
+    use std::io::{BufRead, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut config = test_config();
+    config.nats_addr = listener.local_addr().unwrap().to_string();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket.write_all(b"INFO {}\r\n").unwrap();
+        let mut reader = BufReader::new(socket.try_clone().unwrap());
+        let mut line = String::new();
+        while !line.starts_with("PUB ") {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let reply_subject = parts[2].to_owned();
+        let payload_len: usize = parts[3].parse().unwrap();
+        let mut payload = vec![0u8; payload_len];
+        reader.read_exact(&mut payload).unwrap();
+        let response = br#"{"accepted":true,"message":"mode updated"}"#;
+        write!(socket, "MSG {reply_subject} 1 {}\r\n", response.len()).unwrap();
+        socket.write_all(response).unwrap();
+        socket.write_all(b"\r\n").unwrap();
+        socket.flush().unwrap();
+        let mut rest = String::new();
+        while reader.read_line(&mut rest).is_ok_and(|read| read > 0) {}
+    });
+
+    let body = r#"{"strategy_id":"Strategy:test","command":"set_mode","mode":"Stopped"}"#;
+    let response = http_exchange(
+        config,
+        &format!(
+            "POST /strategy-control HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Control-Token: test-control-token\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        ),
+    );
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(response.contains(r#""accepted":true"#), "{response}");
+    server.join().unwrap();
+}
+
+#[test]
+fn index_html_embeds_only_auto_generated_loopback_control_token() {
+    for host in ["127.0.0.1:8787", "localhost:8787", "[::1]:8787"] {
+        let embedded = http_exchange(
+            test_config(),
+            &format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n"),
+        );
+        assert!(
+            embedded.contains(
+                r#"<meta name="live-viewer-control-token" content="test-control-token">"#
+            ),
+            "{host}: auto-generated loopback token is embedded for same-origin UI"
+        );
+    }
+
+    // DNS rebinding guard: non-loopback Host headers never receive the embedded token.
+    for host in ["attacker.example:8787", "[::ffff:127.0.0.1]:8787"] {
+        let rebind = http_exchange(
+            test_config(),
+            &format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n"),
+        );
+        assert!(!rebind.contains(r#"<meta name="live-viewer-control-token""#), "{host}");
+        assert!(!rebind.contains("test-control-token"), "{host}");
+    }
+
+    // Reverse proxy with allowlisted origin still receives the embedded loopback token.
+    let proxied = http_exchange(
+        ViewerConfig {
+            allowed_origins: vec!["https://viewer.example.com".to_owned()],
+            ..test_config()
+        },
+        "GET / HTTP/1.1\r\nHost: viewer.example.com\r\n\r\n",
+    );
+    assert!(
+        proxied.contains(r#"<meta name="live-viewer-control-token" content="test-control-token">"#)
+    );
+
+    let explicit = http_exchange(
+        ViewerConfig {
+            embed_control_token: false,
+            ..test_config()
+        },
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    );
+    assert!(!explicit.contains(r#"<meta name="live-viewer-control-token""#));
+    assert!(!explicit.contains("test-control-token"));
+
+    let read_only = http_exchange(
+        ViewerConfig {
+            read_only: true,
+            ..test_config()
+        },
+        "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n",
+    );
+    assert!(!read_only.contains(r#"<meta name="live-viewer-control-token""#));
+    assert!(!read_only.contains("test-control-token"));
+    assert!(read_only.contains(r#"class="read-only-tag">"#));
+    assert!(!read_only.contains(r#"class="read-only-tag" hidden"#));
 }
 
 #[test]
@@ -619,6 +888,8 @@ fn test_config() -> ViewerConfig {
         allowed_origins: Vec::new(),
         ui_from_source: false,
         read_only: false,
+        control_token: Some("test-control-token".to_owned()),
+        embed_control_token: true,
         default_query: None,
         show_help: false,
     }

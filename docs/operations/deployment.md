@@ -506,9 +506,10 @@ Defined by `NATIVE_ID_RECORDERS` in
 Set `viewer_service.enabled: true` in `production-services.json` to generate
 `monte-live-viewer.service`.
 
-- **Not read-only:** anyone reaching its HTTP port can send strategy controls
-  (mode, drawdown limits, high-water mark reset). Keep it bound to loopback or
-  behind an authenticating proxy.
+- **Not read-only by default:** anyone reaching its HTTP port can send strategy
+  controls (mode, drawdown limits, high-water mark reset) unless
+  `viewer_service.read_only: true` is set. Keep it bound to loopback or behind
+  an authenticating proxy.
 - **Behind a proxy:** list the proxy origin in `viewer_service.allowed_origins`
   (otherwise requests with a non-loopback `Host` receive `421` and requests
   carrying a proxy `Origin` receive `403`).
@@ -522,11 +523,20 @@ Set `viewer_service.enabled: true` in `production-services.json` to generate
 
 - **Memory cap:** the unit sets `MemoryMax=2G` so a runaway viewer is restarted
   by systemd without starving co-located recorders.
-- **Config mapping:** `subjects`, `bind`, `book_depth`, and `allowed_origins`
-  map to `LIVE_VIEWER_*` env vars, and `nats_url` maps to `NATS_URL`. Leave
-  `strategy_subjects` unset unless overriding defaults (validation rejects a
-  list that omits `strategy.*.log`). The binary refuses to start if legacy
-  `MARKET_DATA_VIEWER_*` variables are set.
+- **Config mapping:** `subjects`, `bind`, `book_depth`, `allowed_origins`, and
+  `read_only` map to `LIVE_VIEWER_*` env vars, and `nats_url` maps to
+  `NATS_URL`. Set `viewer_service.read_only: true` (`LIVE_VIEWER_READ_ONLY=true`
+  and `--read-only`) when the managed viewer should refuse strategy control
+  requests. If binding a non-loopback address without read-only mode, set
+  `LIVE_VIEWER_CONTROL_TOKEN` in `/etc/monte/monte.env` (never in
+  `production-services.json`, since systemd units are `0644`); explicit tokens
+  are never embedded in the served HTML, so browser controls require the
+  authenticating reverse proxy to inject `X-Control-Token` (or direct HTTP
+  clients passing the header). Leave `strategy_subjects` unset unless
+  overriding defaults (validation rejects a list that omits `strategy.*.log`).
+  The binary refuses to start if legacy `MARKET_DATA_VIEWER_*` variables are
+  set, or if bound to a non-loopback address without read-only mode or
+  `LIVE_VIEWER_CONTROL_TOKEN`.
 
 For flags and UI usage, see [LiveViewer](../core-workflow/live-viewer/README.md).
 

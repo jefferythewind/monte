@@ -1,7 +1,7 @@
 use crate::config::ViewerConfig;
 use crate::control::send_strategy_control;
 use crate::state::{SharedState, sse_event};
-use crate::ui::{INDEX_HTML, index_html_from_source, with_read_only_tag};
+use crate::ui::{INDEX_HTML, index_html_from_source, render_index_html};
 use anyhow::{Context, Result, bail};
 use flate2::Compression;
 use flate2::write::GzEncoder;
@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
+use subtle::ConstantTimeEq;
 
 const SSE_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 /// Every snapshot carries the full state, so a client that is sent one per
@@ -37,6 +38,14 @@ pub(crate) fn serve_http(config: ViewerConfig, shared: SharedState) -> Result<()
         .local_addr()
         .context("failed to read listener address")?;
     let bound_ip = address.ip();
+    if !config.read_only
+        && (config.control_token.is_none() || config.embed_control_token)
+        && !bound_ip.is_loopback()
+    {
+        bail!(
+            "refusing to serve non-loopback address {address} without --read-only (LIVE_VIEWER_READ_ONLY) or --control-token (LIVE_VIEWER_CONTROL_TOKEN)"
+        );
+    }
     match config.default_query.as_deref() {
         Some(query) => println!("LiveViewer: http://{address}/?{query}"),
         None => println!("LiveViewer: http://{address}/"),
@@ -118,7 +127,7 @@ pub(crate) fn handle_http_client_with_bound_ip(
     };
     if request.method == "OPTIONS" {
         let preflight_headers = format!(
-            "{cors_headers}Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Accept, Content-Type\r\nAccess-Control-Max-Age: 600\r\n"
+            "{cors_headers}Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Accept, Content-Type, X-Control-Token\r\nAccess-Control-Max-Age: 600\r\n"
         );
         return send_response_with_headers(
             &mut stream,
@@ -130,41 +139,53 @@ pub(crate) fn handle_http_client_with_bound_ip(
     }
     if request.method == "POST" {
         return match request.path.as_str() {
-            "/strategy-control" if config.read_only => {
-                let body = serde_json::to_vec(&serde_json::json!({
-                    "accepted": false,
-                    "message": "strategy control is disabled: the viewer runs with --read-only",
-                }))?;
-                send_response_with_headers(
-                    &mut stream,
-                    "403 Forbidden",
-                    "application/json; charset=utf-8",
-                    &body,
-                    &cors_headers,
-                )
-            }
-            "/strategy-control" => match send_strategy_control(&config, &shared, &request.body) {
-                Ok(body) => send_response_with_headers(
-                    &mut stream,
-                    "200 OK",
-                    "application/json; charset=utf-8",
-                    &body,
-                    &cors_headers,
-                ),
-                Err(error) => {
+            "/strategy-control" => {
+                let forbidden_message = if config.read_only {
+                    Some("strategy control is disabled: the viewer runs with --read-only")
+                } else if !control_token_matches(
+                    config.control_token.as_deref(),
+                    request.control_token.as_deref(),
+                ) {
+                    Some("strategy control requires a valid X-Control-Token header")
+                } else {
+                    None
+                };
+                if let Some(message) = forbidden_message {
                     let body = serde_json::to_vec(&serde_json::json!({
                         "accepted": false,
-                        "message": format!("{error:#}"),
+                        "message": message,
                     }))?;
-                    send_response_with_headers(
+                    return send_response_with_headers(
                         &mut stream,
-                        "502 Bad Gateway",
+                        "403 Forbidden",
                         "application/json; charset=utf-8",
                         &body,
                         &cors_headers,
-                    )
+                    );
                 }
-            },
+                match send_strategy_control(&config, &shared, &request.body) {
+                    Ok(body) => send_response_with_headers(
+                        &mut stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        &body,
+                        &cors_headers,
+                    ),
+                    Err(error) => {
+                        let body = serde_json::to_vec(&serde_json::json!({
+                            "accepted": false,
+                            "message": format!("{error:#}"),
+                        }))?;
+                        send_response_with_headers(
+                            &mut stream,
+                            "502 Bad Gateway",
+                            "application/json; charset=utf-8",
+                            &body,
+                            &cors_headers,
+                        )
+                    }
+                }
+            }
             _ => send_response(
                 &mut stream,
                 "404 Not Found",
@@ -181,6 +202,11 @@ pub(crate) fn handle_http_client_with_bound_ip(
             b"method not allowed\n",
         );
     }
+    let embedded_control_token = if config.embed_control_token {
+        config.control_token.as_deref()
+    } else {
+        None
+    };
     match request.path.as_str() {
         "/" | "/index.html"
             if request.query.is_empty() && config.default_query.is_some() =>
@@ -200,7 +226,7 @@ pub(crate) fn handle_http_client_with_bound_ip(
                 &mut stream,
                 "200 OK",
                 "text/html; charset=utf-8",
-                with_read_only_tag(&page, config.read_only).as_bytes(),
+                render_index_html(&page, config.read_only, embedded_control_token).as_bytes(),
             ),
             Err(error) => send_response(
                 &mut stream,
@@ -213,7 +239,7 @@ pub(crate) fn handle_http_client_with_bound_ip(
             &mut stream,
             "200 OK",
             "text/html; charset=utf-8",
-            with_read_only_tag(&INDEX_HTML, config.read_only).as_bytes(),
+            render_index_html(&INDEX_HTML, config.read_only, embedded_control_token).as_bytes(),
         ),
         "/state.json" => {
             let body = serde_json::to_vec(&shared.snapshot())?;
@@ -263,12 +289,20 @@ pub(crate) fn handle_http_client_with_bound_ip(
     }
 }
 
+fn control_token_matches(expected: Option<&str>, provided: Option<&str>) -> bool {
+    let (Some(expected), Some(provided)) = (expected, provided) else {
+        return false;
+    };
+    bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+}
+
 struct HttpRequest {
     method: String,
     path: String,
     query: String,
     hosts: Vec<String>,
     origins: Vec<String>,
+    control_token: Option<String>,
     stream_encoding: StreamEncoding,
     body: Vec<u8>,
 }
@@ -292,6 +326,7 @@ impl HttpRequest {
         let (path, query) = (path.to_owned(), query.to_owned());
         let mut hosts = Vec::new();
         let mut origins = Vec::new();
+        let mut control_token = None;
         let mut stream_encoding = StreamEncoding::Identity;
         let mut content_length = 0_usize;
         loop {
@@ -307,6 +342,8 @@ impl HttpRequest {
                     hosts.push(value.trim().to_owned());
                 } else if name.eq_ignore_ascii_case("origin") {
                     origins.push(value.trim().to_owned());
+                } else if name.eq_ignore_ascii_case("x-control-token") {
+                    control_token = Some(value.trim().to_owned());
                 } else if name.eq_ignore_ascii_case("accept-encoding") {
                     stream_encoding = StreamEncoding::negotiate(value);
                 } else if name.eq_ignore_ascii_case("content-length") {
@@ -333,6 +370,7 @@ impl HttpRequest {
             query,
             hosts,
             origins,
+            control_token,
             stream_encoding,
             body,
         })

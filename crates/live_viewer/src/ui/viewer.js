@@ -1,6 +1,8 @@
 const URL_PARAM_LEVELS = "levels";
-// The server shows this tag only when --read-only is active.
+// The server shows this tag only when --read-only / LIVE_VIEWER_READ_ONLY is active.
 const viewerReadOnly = document.querySelector(".read-only-tag")?.hidden === false;
+// Present only on loopback launches with an auto-generated per-launch token.
+const viewerControlToken = document.querySelector('meta[name="live-viewer-control-token"]')?.content || "";
 const URL_PARAM_MARKETS = "markets";
 const URL_PARAM_STRATEGIES = "strategies";
 const URL_PARAM_LOG = "log";
@@ -1590,9 +1592,13 @@ async function sendStrategyControl(strategyId, payload) {
   renderStrategyPanel();
   const appliedFields = strategyControlFieldsForPayload(payload);
   try {
+    const headers = { "Content-Type": "application/json" };
+    if (viewerControlToken) {
+      headers["X-Control-Token"] = viewerControlToken;
+    }
     const response = await fetch("/strategy-control", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ strategy_id: strategyId, ...payload }),
     });
     const body = await parseControlResponse(response);

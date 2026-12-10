@@ -1290,6 +1290,7 @@ WantedBy=multi-user.target
                     "strategy_subjects": ["strategy.*.status", "strategy.*.log"],
                     "book_depth": 25,
                     "allowed_origins": ["https://viewer.example.com"],
+                    "read_only": True,
                 },
             }
         )
@@ -1309,10 +1310,41 @@ WantedBy=multi-user.target
             "Environment=LIVE_VIEWER_ALLOWED_ORIGINS=https://viewer.example.com",
             unit,
         )
+        self.assertIn("Environment=LIVE_VIEWER_READ_ONLY=true", unit)
+        self.assertIn("ExecStart=/srv/monte/target/release/live_viewer --read-only", unit)
+
+        writable = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte",
+                "colo": "fal",
+                "viewer_service": {"enabled": True, "read_only": False},
+            }
+        )
+        writable_unit = viewer_unit(writable)
+        self.assertNotIn("LIVE_VIEWER_READ_ONLY", writable_unit)
+        self.assertIn("ExecStart=/srv/monte/target/release/live_viewer\n", writable_unit)
+
+    def test_viewer_service_rejects_non_bool_read_only(self) -> None:
+        for bad in ("true", 1, None):
+            with self.assertRaisesRegex(ValueError, "viewer_service.read_only"):
+                DeploymentConfig.from_dict(
+                    {
+                        "repo_path": "/srv/monte",
+                        "colo": "fal",
+                        "viewer_service": {"enabled": True, "read_only": bad},
+                    }
+                )
 
     def test_viewer_unit_is_only_generated_when_enabled(self) -> None:
         enabled = DeploymentConfig.from_dict(
             {"repo_path": "/srv/monte", "colo": "fal", "viewer_service": {"enabled": True}}
+        )
+        read_only = DeploymentConfig.from_dict(
+            {
+                "repo_path": "/srv/monte",
+                "colo": "fal",
+                "viewer_service": {"enabled": True, "read_only": True},
+            }
         )
         disabled = DeploymentConfig.from_dict({"repo_path": "/srv/monte", "colo": "fal"})
         unit_name = "monte-live-viewer.service"
@@ -1320,7 +1352,16 @@ WantedBy=multi-user.target
         with TemporaryDirectory() as tmp:
             written = generate_deployment(enabled, tmp)
             self.assertIn(Path(tmp) / "systemd" / unit_name, written)
-            self.assertIn(unit_name, (Path(tmp) / "README.md").read_text())
+            readme = (Path(tmp) / "README.md").read_text()
+            self.assertIn(unit_name, readme)
+            self.assertIn("It is not read-only", readme)
+        with TemporaryDirectory() as tmp:
+            written = generate_deployment(read_only, tmp)
+            self.assertIn(Path(tmp) / "systemd" / unit_name, written)
+            readme = (Path(tmp) / "README.md").read_text()
+            self.assertIn(unit_name, readme)
+            self.assertIn("in read-only mode", readme)
+            self.assertNotIn("It is not read-only", readme)
         with TemporaryDirectory() as tmp:
             written = generate_deployment(disabled, tmp)
             self.assertNotIn(Path(tmp) / "systemd" / unit_name, written)
