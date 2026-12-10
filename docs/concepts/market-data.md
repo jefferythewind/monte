@@ -54,8 +54,10 @@ corrections below.
 
 - **A level book arrives two ways:** a full image of the top of the book in
   every message, or one image followed by level updates.
-- **Hyperliquid is a variant.** Its `l2Book` is a per-block image of the top
-  20 levels, not a throttled depth stream.
+- **Hyperliquid is a variant.** Its `l2` stream refreshes 20 levels a side
+  every ~540 ms (initial venue snapshot plus diffs, materialized into `L2Book`
+  rows; legacy `l2Book` before 2026-12-09 refreshed every ~5.4 s), while `bbo`
+  updates the top of book on every block that changes it.
 - **Some venue trades never printed on the book,** such as zero-price
   records. The normalizer drops them, so replay and live agree; see
   [Trades](../architecture/venue-book-messages.md#trades).

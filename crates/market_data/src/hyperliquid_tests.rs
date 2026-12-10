@@ -33,18 +33,20 @@ fn info_response(request: &JsonValue) -> JsonValue {
     }
 }
 
-/// A websocket that reads `subscriptions` messages, sends one `l2Book` for
-/// `coin` timestamped now, and closes.
+/// A websocket that reads `subscriptions` messages, sends one `l2` snapshot
+/// for `coin` timestamped now, and closes.
 async fn one_book_socket(coin: &str, subscriptions: usize) -> String {
     let book = json!({
-        "channel": "l2Book",
+        "channel": "l2",
         "data": {
-            "coin": coin,
-            "time": chrono::Utc::now().timestamp_millis(),
-            "levels": [
-                [{"px": "101.5", "sz": "2.25", "n": 3}],
-                [{"px": "101.75", "sz": "1.5", "n": 1}]
-            ]
+            "s": {
+                "coin": coin,
+                "time": chrono::Utc::now().timestamp_millis(),
+                "levels": [
+                    [{"px": "101.5", "sz": "2.25", "n": 3}],
+                    [{"px": "101.75", "sz": "1.5", "n": 1}]
+                ]
+            }
         }
     });
     scripted_socket(subscriptions, vec![book]).await.url
@@ -231,6 +233,7 @@ fn live_updates_are_what_replay_builds_from_the_recording() {
         ));
         let mut recorder = MarketRuntime {
             instrument: market.instrument(),
+            l2_book: None,
             book: HyperliquidBookState::default(),
             live: LiveBatcher::new(
                 BestEffortNatsPublisher::disabled(),
@@ -523,5 +526,341 @@ fn a_multi_trade_frame_shares_one_envelope_sequence() {
                 .collect();
             assert_eq!(sequences, vec![0, 0]);
         },
+    );
+}
+
+fn deflate_base64(payload: &JsonValue) -> String {
+    use base64::Engine as _;
+    use flate2::{Compression, write::DeflateEncoder};
+    use std::io::Write;
+
+    let bytes = serde_json::to_vec(payload).unwrap();
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&bytes).unwrap();
+    let compressed = encoder.finish().unwrap();
+    base64::engine::general_purpose::STANDARD.encode(compressed)
+}
+
+/// The recorder subscribes to `l2` (`{"type":"l2","c":...}`), `bbo`, and
+/// `trades`, reconstructs both uncompressed (`u`) and raw-DEFLATE compressed
+/// (`c`) diffs independently of interleaved `bbo` updates, and drops level
+/// `order_count` on diff-derived snapshots so counts are never stale.
+#[test]
+fn l2_snapshot_and_diffs_reconstruct_and_replay_across_bbo() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    let snapshot = json!({
+        "channel": "l2",
+        "data": {
+            "s": {
+                "coin": "xyz:ANT",
+                "time": now_ms,
+                "levels": [
+                    [
+                        {"px": "101.5", "sz": "2.0", "n": 3},
+                        {"px": "101.0", "sz": "4.0", "n": 2}
+                    ],
+                    [
+                        {"px": "102.0", "sz": "1.5", "n": 1},
+                        {"px": "102.5", "sz": "3.0", "n": 4}
+                    ]
+                ]
+            }
+        }
+    });
+    // Interleaved BBO shifts the top of HyperliquidBookState, which must not
+    // shift the index-based removals of the next `l2` diff.
+    let bbo = json!({
+        "channel": "bbo",
+        "data": {
+            "coin": "xyz:ANT",
+            "time": now_ms + 100,
+            "bbo": [
+                {"px": "101.75", "sz": "5.0", "n": 1},
+                {"px": "102.25", "sz": "2.5", "n": 2}
+            ]
+        }
+    });
+    // Uncompressed diff: remove bid[1] (101.0) and ask[0] (102.0), update
+    // bid 101.5 -> 6.0 and insert bid 101.75 (5.0) + ask 103.0 (8.0).
+    let uncompressed_diff = json!({
+        "channel": "l2",
+        "data": {
+            "u": {
+                "c": "xyz:ANT",
+                "t": now_ms + 500,
+                "l": [
+                    [{"p": "101.5", "s": "6.0"}, {"p": "101.75", "s": "5.0"}],
+                    [{"p": "103.0", "s": "8.0"}]
+                ],
+                "r": [[1], [0]]
+            }
+        }
+    });
+    // Compressed diff: remove bid[0] (101.75) and ask[1] (103.0), update
+    // ask 102.5 -> 9.0.
+    let compressed_diff = json!({
+        "channel": "l2",
+        "data": {
+            "c": deflate_base64(&json!({
+                "c": "xyz:ANT",
+                "t": now_ms + 1000,
+                "l": [[], [{"p": "102.5", "s": "9.0"}]],
+                "r": [[0], [1]]
+            }))
+        }
+    });
+
+    let socket = runtime.block_on(scripted_socket(
+        3,
+        vec![snapshot, bbo, uncompressed_diff, compressed_diff],
+    ));
+    with_recorder_env(
+        &runtime,
+        "hyperliquid_l2_diffs",
+        &["xyz:ANT"],
+        &[("HYPERLIQUID_WS_URL", Some(socket.url.as_str()))],
+        |root| {
+            let before_ns = now_timestamp_ns().unwrap() - 60_000_000_000;
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("the venue closed");
+            assert!(
+                error.to_string().contains("closed by the venue"),
+                "{error:#}"
+            );
+            let after_ns = now_timestamp_ns().unwrap() + 60_000_000_000;
+
+            let reader =
+                crate::replay::HistoricalMarketDataReader::new(Some(root.join("market_data")))
+                    .unwrap();
+            let updates: Vec<_> = reader
+                .load_packets(
+                    &monte_core::InstrumentId::from("HYPERLIQUID.XYZ.ANTUSDCP"),
+                    before_ns as u64,
+                    after_ns as u64,
+                )
+                .unwrap()
+                .into_iter()
+                .flat_map(|p| p.into_updates())
+                .collect();
+            assert_eq!(updates.len(), 4, "snapshot, bbo, u-diff, c-diff");
+
+            // 1. Initial snapshot preserves venue order counts.
+            let snap0 = updates[0].as_book_snapshot().unwrap();
+            assert_eq!(snap0.bids[0].order_count, Some(3));
+            assert_eq!(snap0.asks[0].order_count, Some(1));
+
+            // 3. Uncompressed diff produces sorted book with unknown order counts.
+            let snap2 = updates[2].as_book_snapshot().unwrap();
+            assert_eq!(
+                snap2
+                    .bids
+                    .iter()
+                    .map(|l| (l.price, l.quantity(), l.order_count))
+                    .collect::<Vec<_>>(),
+                vec![(101.75, 5.0, None), (101.5, 6.0, None)]
+            );
+            assert_eq!(
+                snap2
+                    .asks
+                    .iter()
+                    .map(|l| (l.price, l.quantity(), l.order_count))
+                    .collect::<Vec<_>>(),
+                vec![(102.5, 3.0, None), (103.0, 8.0, None)]
+            );
+
+            // 4. Compressed diff applies on top of the uncompressed diff state.
+            let snap3 = updates[3].as_book_snapshot().unwrap();
+            assert_eq!(
+                snap3
+                    .bids
+                    .iter()
+                    .map(|l| (l.price, l.quantity(), l.order_count))
+                    .collect::<Vec<_>>(),
+                vec![(101.5, 6.0, None)]
+            );
+            assert_eq!(
+                snap3
+                    .asks
+                    .iter()
+                    .map(|l| (l.price, l.quantity(), l.order_count))
+                    .collect::<Vec<_>>(),
+                vec![(102.5, 9.0, None)]
+            );
+        },
+    );
+}
+
+#[test]
+fn subscribe_market_uses_l2_bbo_and_trades() {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct RecordingSink(Vec<JsonValue>);
+    impl Sink<Message> for RecordingSink {
+        type Error = WsError;
+        fn poll_ready(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn start_send(mut self: Pin<&mut Self>, item: Message) -> Result<(), Self::Error> {
+            let Message::Text(text) = item else {
+                panic!("expected text frame");
+            };
+            self.0.push(serde_json::from_str(&text).unwrap());
+            Ok(())
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    with_recorder_env(&runtime, "hyperliquid_sub_shape", &["xyz:ANT"], &[], |_| {
+        let config = runtime.block_on(Config::from_env()).unwrap();
+        let market = config.markets[0].clone();
+        let schema = Box::leak(Box::new(
+            Schema::parse_str(include_str!("../schemas/hyperliquid_market_event.avsc")).unwrap(),
+        ));
+        let app = App::new(config, schema).unwrap();
+        let mut sink = RecordingSink(Vec::new());
+        runtime
+            .block_on(app.subscribe_market(&mut sink, &market))
+            .unwrap();
+        assert_eq!(
+            sink.0,
+            vec![
+                json!({"method": "subscribe", "subscription": {"type": "l2", "c": "xyz:ANT"}}),
+                json!({"method": "subscribe", "subscription": {"type": "bbo", "coin": "xyz:ANT"}}),
+                json!({"method": "subscribe", "subscription": {"type": "trades", "coin": "xyz:ANT"}}),
+            ]
+        );
+    });
+}
+
+/// An `l2` diff before the initial snapshot fails the recorder so the service
+/// restarts and re-seeds cleanly.
+#[test]
+fn l2_diff_before_snapshot_errors() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let diff = json!({
+        "channel": "l2",
+        "data": {
+            "u": {
+                "c": "xyz:ANT",
+                "t": now_ms,
+                "l": [[{"p": "101.5", "s": "1.0"}], []],
+                "r": [[], []]
+            }
+        }
+    });
+    let socket = runtime.block_on(scripted_socket(3, vec![diff]));
+    with_recorder_env(
+        &runtime,
+        "hyperliquid_l2_diff_before_snap",
+        &["xyz:ANT"],
+        &[("HYPERLIQUID_WS_URL", Some(socket.url.as_str()))],
+        |_| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("diff before snapshot must error");
+            assert!(
+                format!("{error:#}").contains("arrived before snapshot"),
+                "{error:#}"
+            );
+        },
+    );
+}
+
+/// An out-of-bounds removal index in an `l2` diff fails the recorder so it
+/// reconnects rather than silently drifting.
+#[test]
+fn l2_diff_out_of_bounds_removal_errors() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let snapshot = json!({
+        "channel": "l2",
+        "data": {
+            "s": {
+                "coin": "xyz:ANT",
+                "time": now_ms,
+                "levels": [
+                    [{"px": "101.5", "sz": "2.0", "n": 1}],
+                    [{"px": "102.0", "sz": "1.5", "n": 1}]
+                ]
+            }
+        }
+    });
+    let bad_diff = json!({
+        "channel": "l2",
+        "data": {
+            "u": {
+                "c": "xyz:ANT",
+                "t": now_ms + 500,
+                "l": [[], []],
+                "r": [[5], []]
+            }
+        }
+    });
+    let socket = runtime.block_on(scripted_socket(3, vec![snapshot, bad_diff]));
+    with_recorder_env(
+        &runtime,
+        "hyperliquid_l2_oob_removal",
+        &["xyz:ANT"],
+        &[("HYPERLIQUID_WS_URL", Some(socket.url.as_str()))],
+        |_| {
+            let error = runtime
+                .block_on(async {
+                    tokio::time::timeout(Duration::from_secs(20), run_from_env()).await
+                })
+                .expect("the recorder ends")
+                .expect_err("out-of-bounds removal must error");
+            assert!(format!("{error:#}").contains("out of bounds"), "{error:#}");
+        },
+    );
+}
+
+#[test]
+fn l2_decompress_rejects_malformed_and_oversized_payloads() {
+    use base64::Engine as _;
+    use flate2::{Compression, write::DeflateEncoder};
+    use std::io::Write;
+
+    let bad_b64 = l2::decompress_diff("not-valid-base64!!!").unwrap_err();
+    assert!(
+        format!("{bad_b64:#}").contains("base64-decode"),
+        "{bad_b64:#}"
+    );
+
+    // Valid base64, invalid raw DEFLATE bytes.
+    let bad_deflate =
+        l2::decompress_diff(&base64::engine::general_purpose::STANDARD.encode(b"\xff\xff\xff"))
+            .unwrap_err();
+    assert!(
+        format!("{bad_deflate:#}").contains("deflate-decompress"),
+        "{bad_deflate:#}"
+    );
+
+    // Valid raw DEFLATE that expands past MAX_DECOMPRESSED_BYTES.
+    let mut encoder = DeflateEncoder::new(Vec::new(), Compression::best());
+    encoder
+        .write_all(&vec![b'a'; l2::MAX_DECOMPRESSED_BYTES + 16])
+        .unwrap();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(encoder.finish().unwrap());
+    let oversized = l2::decompress_diff(&encoded).unwrap_err();
+    assert!(
+        format!("{oversized:#}").contains("exceeds maximum decompressed size"),
+        "{oversized:#}"
     );
 }

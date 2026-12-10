@@ -16,11 +16,13 @@ monte-signals.workspace = true
 monte-venues.workspace = true
 anyhow.workspace = true
 apache-avro.workspace = true
+base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 crc32fast.workspace = true
 databento.workspace = true
 dotenvy.workspace = true
+flate2.workspace = true
 futures-util.workspace = true
 hex.workspace = true
 libc.workspace = true
@@ -35,7 +37,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "ti
 tokio-tungstenite.workspace = true
 
 [dev-dependencies]
-flate2.workspace = true
 monte-config.workspace = true
 monte-execution.workspace = true
 monte-post-trade.workspace = true

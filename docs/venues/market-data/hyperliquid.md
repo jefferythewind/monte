@@ -2,14 +2,15 @@
 
 - **Hyperliquid publishes aggregate price levels, never orders.** We record
   main-dex perpetuals, builder-dex perpetuals, and spot pairs, from three
-  public websocket feeds per coin: `l2Book`, `bbo`, and `trades`.
-- **`l2Book` is a full image of the top 20 levels a side,** with level size
-  and order count. 20 levels reach only about 2 bps on BTC, 8 on ETH, and 15
-  to 19 on MON.
-- **Depth is stale.** `l2Book` arrived about every 5.4 s on a production BTC
-  segment, while `bbo` arrived about every 130 ms. Levels below the best bid
-  and ask can be up to about 5.5 s old: use Hyperliquid for top of book and
-  trades, not depth.
+  public websocket venue streams per coin: `l2`, `bbo`, and `trades`.
+- **`l2` delivers the top 20 levels a side every ~540 ms** as an initial
+  venue snapshot followed by incremental diffs (materialized by the recorder
+  into `L2Book` rows). 20 levels reach only about 2 bps on BTC, 8 on ETH, and
+  15 to 19 on MON.
+- **Depth is ~540 ms, not per-block.** `bbo` moves on every block that changes
+  the top (~80–130 ms on BTC), while deeper levels refresh on the `l2` diff
+  cadence (~540 ms) and omit per-level order counts. Earlier recordings (before
+  switching from legacy `l2Book` on 2026-12-09) had ~5.4 s depth cadence.
 - **The top of book moves on every `bbo`,** live and in replay: both apply
   each one to the latest image, through one normalizer. See
   [Book and Trades](#book-and-trades).
@@ -62,37 +63,64 @@ Venue docs: [Hyperliquid WebSocket subscriptions](https://hyperliquid.gitbook.io
 
 Book:
 
-- **`l2Book` rows** are full aggregate book snapshots for the levels
-  Hyperliquid publishes: the top 20 a side. On BTC they are whole dollars.
-- **`bbo` rows** are top-of-book corrections between `l2Book` snapshots.
-- **Cadence.** `l2Book` arrives on a fixed timer of about 5.4 s, the same
-  for every coin, while `bbo` arrives about every 130 ms (medians from a
-  production BTC segment on 2026-10-28: 168 `l2Book` and 4,328 `bbo` rows in
-  15 minutes). [Venue Book Messages](../../architecture/venue-book-messages.md)
-  counts about 4 book messages a second on ETH and 2 on MON (2026-10-24), and
-  [Market Data](../../concepts/market-data.md#venue-feed-models) describes
-  `l2Book` as a per-block image.
-- **Each `bbo` is applied atomically** to the latest `l2Book` baseline: it
-  sets the reported best levels and removes stale levels better than them,
-  and the whole book goes out as a `BookSnapshot`. Top-of-book signals stay
-  consistent between snapshots.
+- **`l2` stream -> `L2Book` rows.** The recorder subscribes to Hyperliquid's
+  `l2` channel (`{"type": "l2", "c": "<coin>"}`), which sends an initial
+  20-level venue snapshot (`s`) followed by incremental diffs (`u` uncompressed
+  or `c` base64-encoded raw DEFLATE, RFC 1951). The recorder maintains the raw
+  `l2` book separately from `bbo` corrections (so index-based removals in `r`
+  always match the prior `l2` message) and emits each update as a full `L2Book`
+  row for both the live stream and Avro archive. On BTC, levels are whole
+  dollars.
+- **`bbo` rows** are top-of-book corrections between `l2` updates.
+- **Cadence and why we use `l2` (not `l2Book` or REST polling).** Measured live
+  against `api.hyperliquid.xyz` on 2026-12-09 (BTC, MON, `@107`, `xyz:NVDA`):
+  - **WS `l2`:** 20 levels/side every **~536–543 ms** across main-dex perps,
+    builder-dex perps, and spot, with ~324 ms median age (`recv - venue_time`)
+    and zero REST weight.
+  - **Legacy WS `l2Book` (`fast: false`):** 20 levels/side every **~5–12 s**
+    (median ~5.4 s in earlier production recordings; used before 2026-12-09).
+  - **Legacy WS `l2Book` (`fast: true`):** every **~536 ms**, but truncated to
+    **5 levels/side**.
+  - **REST `POST /info` `l2Book`:** returns the **exact same ~540 ms**
+    20-level venue snapshots (identical `time` and bit-for-bit identical levels
+    as WS `l2`; polling faster returns duplicates), at weight 2 per request out
+    of Hyperliquid's 1,200 weight/min per-IP limit shared across `/info` and
+    `/exchange`. Polling at 500 ms costs 240 weight/min per coin (5 coins
+    exhaust 100% of the IP budget) and adds polling phase delay, HTTP RTT, and
+    multi-second tail spikes (5.1 s spikes observed on 2 of 40 calls).
+  - **WS `bbo`:** per-block on BBO change (~80–130 ms median on BTC).
+  - Neither `l2` nor REST `l2Book` provides per-block depth (~80 ms) or >20
+    levels; those require a non-validating node or a third-party L2/L4 stream.
+- **Order counts (`numOrders`):** `l2` diffs (`WsL2Diff`) carry only price and
+  size, not per-level order count `n`. The initial `s` venue snapshot preserves
+  `numOrders`; diff-derived `L2Book` rows write `numOrders = -1`, which replay
+  and live publishing decode as `order_count: None` so stale counts are never
+  reported.
+- **Each `bbo` is applied atomically** to the latest `L2Book` baseline: it
+  sets the reported best levels and removes stale levels better than them. Once
+  seeded by an `L2Book` row, `bbo` emits compact level updates
+  (`MultiLevelBookUpdate` in replay, `BookDelta`s on the live stream); a `bbo`
+  before the first `L2Book` emits a `BookSnapshot`. Top-of-book signals stay
+  consistent between `l2` updates.
 - **Live and replay build the same updates.** The recorder runs each message
   through the replay normalizer, on receive time, and publishes what it
   builds. A `bbo` that repeats the top publishes an envelope with no updates,
   which consumers parse to no packet; it still takes a publisher sequence
   number.
-- **Before 2026-12-01 the live stream skipped `bbo`:** the recorder sent it as
-  a status update with no prices, so a live book moved only on `l2Book`
-  images, about every 5.4 s, while a replayed one moved on every `bbo`.
-  Simulations of a strategy that ran live then see a fresher Hyperliquid
-  book than the strategy did.
-- **No order-by-order depth.** The public feed exposes aggregate level size
-  and order count, not order ids or per-order quantities.
-- **Every book message replays as a `BookSnapshot`,** so a feed is complete
+- **Historical recordings:**
+  - Before 2026-12-09, the recorder subscribed to legacy `l2Book`, so depth
+    below the top of book refreshed only about every 5.4 s.
+  - Before 2026-12-01, the live stream also skipped `bbo` (sending a status
+    update with no prices), so a live book moved only on ~5.4 s `l2Book`
+    images while replay moved on every `bbo`.
+- **No order-by-order depth.** The public venue stream exposes aggregate level
+  sizes (and order count on venue snapshots and `bbo`), not order ids or
+  per-order quantities.
+- **Every `L2Book` row replays as a `BookSnapshot`,** so a feed is complete
   from the first image with no seeding step; see
   [How each venue seeds](../../architecture/market-data-feeds.md#how-each-venue-seeds).
-- **Depth cap:** the Engine keeps levels within `max_book_depth_bps` (200 bps
-  by default) of the midpoint, which 20 levels never reach; see
+- **Depth cap:** not capped by `max_book_depth_bps` — Hyperliquid is a shallow
+  20-level venue; see
   [How far a book reaches](../../architecture/venue-book-messages.md#how-far-a-book-reaches).
 
 Trades:
@@ -124,14 +152,14 @@ Clock:
 
 - **Live-only.** A stopped recorder leaves a gap; only an independent
   recording can fill it.
-- **The recorder exits with an error** when the websocket closes or the
-  venue sends a Close frame, so the service restarts it. A restart splits
-  the window where data is missing.
-- **A restart recovers the book at once,** since every `l2Book` is a full
-  image; until the next one, the book is stale in depth as usual. A live
-  recorder starts from an empty book, so a `bbo` before its first image
-  publishes only the top levels, where replay keeps the deeper levels it had
-  before the gap.
+- **The recorder exits with an error** when the websocket closes, the venue
+  sends a Close frame, an `l2` diff arrives before its initial venue snapshot,
+  or a diff carries an out-of-bounds removal index, so the service restarts and
+  re-seeds cleanly. A restart splits the window where data is missing.
+- **A restart recovers the book at once,** since `l2` starts every subscription
+  with a full 20-level venue snapshot (`s`). A live recorder starts from an
+  empty book, so a `bbo` before that first venue snapshot publishes only the
+  top levels, where replay keeps the deeper levels it had before the gap.
 - **Feed validity:** a feed goes stale after 30 s without data. A `bbo` that
   changes nothing still takes a publisher sequence number and is published
   with no updates; see [Feed Validity](../../architecture/feed-validity.md).
@@ -140,12 +168,13 @@ Clock:
 
 - **Binary:** `hyperliquid_recorder`, run as
   `monte-recorder-hyperliquid.service`. Code:
-  `crates/market_data/src/hyperliquid.rs` (recorder and live publishing,
-  tests in `hyperliquid_tests.rs`) and
+  `crates/market_data/src/hyperliquid.rs` and `hyperliquid/l2.rs` (recorder,
+  `l2` diff reconstruction, and live publishing; tests in
+  `hyperliquid_tests.rs`) and
   `crates/market_data/src/replay/hyperliquid.rs` (the normalizer replay and
-  live publishing share, including the `bbo` application); naming and the market definition in
-  `crates/venues/src/hyperliquid/mod.rs`.
-- **Subscriptions:** `l2Book`, `bbo`, and `trades` for every recorded coin.
+  live publishing share, including the `bbo` application); naming and the
+  market definition in `crates/venues/src/hyperliquid/mod.rs`.
+- **Subscriptions:** `l2`, `bbo`, and `trades` for every recorded coin.
 - **Recorded instruments:** the file lists coins as Hyperliquid spells them,
   and nothing else:
 
