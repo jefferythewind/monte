@@ -112,3 +112,35 @@ def psql_copy_path(path: str | Path) -> str:
 
 def sql_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
+
+
+def sql_in_list(values: tuple[str, ...] | list[str]) -> str:
+    return ", ".join(sql_literal(value) for value in values)
+
+
+def psql_copy_to_csv_script(query: str, csv_path: str | Path) -> str:
+    return f"\\copy ({query}) TO '{psql_copy_path(csv_path)}' WITH (FORMAT csv, HEADER true)\n"
+
+
+def run_psql_copy_to_csv(
+    *,
+    build_script: Callable[[Path], str],
+    parse_csv: Callable[[Path], object],
+    database_url: str,
+    psql_bin: str = "psql",
+    runner: PsqlRunner | None = None,
+    prefix: str = "monte-psql-copy-",
+    script_name: str = "query.sql",
+) -> object:
+    """Run a `\\copy (...) TO '<csv>'` psql script in a temp dir and parse the CSV."""
+    import tempfile
+
+    active_runner = runner or run_psql_checked
+    env = psql_env(database_url)
+    with tempfile.TemporaryDirectory(prefix=prefix) as tmp:
+        tmp_path = Path(tmp)
+        csv_path = tmp_path / "segments.csv"
+        script_path = tmp_path / script_name
+        script_path.write_text(build_script(csv_path), encoding="utf-8")
+        run_psql_file(active_runner, psql_bin=psql_bin, script_path=script_path, env=env)
+        return parse_csv(csv_path)

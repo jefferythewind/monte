@@ -21,7 +21,13 @@ from monte.market_data.colo import (
 from monte.signal_sampling import SignalSamplingSpec, TradeSampler
 from monte.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
 from monte.signals import TradeAttrImpulse
-from monte._subprocess import DEFAULT_SERVICE_USER, as_service_user
+from monte.market_stats._common import (
+    add_remote_args,
+    build_remote_stats_command,
+    number_to_formatted_text,
+    rounded_number,
+    run_remote_command,
+)
 
 JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], object]
@@ -381,123 +387,24 @@ def arg_parser() -> argparse.ArgumentParser:
         default=0,
         help="decimal places for printed base_volume and notional_volume; use -1 for unrounded",
     )
-    parser.add_argument(
-        "--remote-host",
-        help="SSH host on which to run the volume job, e.g. hetzner",
-    )
-    parser.add_argument(
-        "--remote-user",
-        help="optional SSH user. Omit this when --remote-host is an SSH alias.",
-    )
-    parser.add_argument(
-        "--remote-service-user",
-        default=DEFAULT_SERVICE_USER,
-        help="service user to run the remote command as via sudo -u (default: monte)",
-    )
-    parser.add_argument(
-        "--remote-rclone-config",
-        default="/etc/monte/rclone.conf",
-        help="rclone config path on the remote host when --fetch is set",
-    )
-    parser.add_argument(
-        "--remote-repo-path",
-        default="/srv/monte",
-        help="repo path on the remote host",
-    )
-    parser.add_argument(
-        "--remote-python-bin",
-        default="python3",
-        help="Python executable to use on the remote host",
-    )
-    parser.add_argument(
-        "--remote-signal-sampling-binary",
-        default="target/release/signal_sampling",
-        help="signal_sampling command/path to use on the remote host",
-    )
-    parser.add_argument(
-        "--remote-market-data-root",
-        help="remote market data root. Defaults to --market-data-root.",
-    )
-    parser.add_argument(
-        "--remote-catalog-root",
-        help="remote catalog root. Defaults to --catalog-root.",
-    )
-    parser.add_argument(
-        "--ssh-arg",
-        action="append",
-        default=[],
-        help="extra argument passed to ssh; may be repeated",
-    )
+    add_remote_args(parser, job_label="volume")
     return parser
 
 
 def run_remote(args: argparse.Namespace, day: date) -> int:
-    command = remote_hourly_volume_command(args, day)
-    result = subprocess.run(command, text=True, capture_output=True, check=False)
-    if result.returncode != 0:
-        if result.stdout:
-            print(result.stdout, end="")
-        if result.stderr:
-            import sys
-
-            print(result.stderr, end="", file=sys.stderr)
-        return result.returncode
-    if args.output:
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(result.stdout, encoding="utf-8")
-    else:
-        print(result.stdout, end="")
-    return 0
+    return run_remote_command(
+        remote_hourly_volume_command(args, day),
+        output_path=args.output,
+    )
 
 
 def remote_hourly_volume_command(args: argparse.Namespace, day: date) -> list[str]:
-    target = str(args.remote_host)
-    if args.remote_user:
-        target = f"{args.remote_user}@{target}"
-    remote_args = [
-        str(args.remote_python_bin),
-        "scripts/market_data/hourly_volume.py",
-        "--date",
-        day.isoformat(),
-        "--market-data-root",
-        str(args.remote_market_data_root or args.market_data_root),
-        "--catalog-root",
-        str(args.remote_catalog_root or args.catalog_root),
-        "--signal-sampling-binary",
-        str(args.remote_signal_sampling_binary),
-        "--format",
-        str(args.format),
-        "--volume-decimals",
-        str(args.volume_decimals),
-    ]
-    for instrument in args.instrument or []:
-        remote_args.extend(["--instrument", instrument])
-    if args.remote:
-        remote_args.extend(["--remote", args.remote])
-    remote_args.extend(["--colo", args.colo])
-    if args.fetch:
-        remote_args.append("--fetch")
-    if args.refresh_manifest:
-        remote_args.append("--refresh-manifest")
-
-    env_parts = []
-    if args.fetch or args.refresh_manifest:
-        rclone_config = getattr(args, "remote_rclone_config", "/etc/monte/rclone.conf")
-        if rclone_config:
-            env_parts.append(f"RCLONE_CONFIG={shlex.quote(str(rclone_config))}")
-    env_parts.append("PYTHONPATH=src")
-    remote_command = " ".join(
-        [
-            "cd",
-            shlex.quote(str(args.remote_repo_path)),
-            "&&",
-            *env_parts,
-            *[shlex.quote(str(part)) for part in remote_args],
-        ]
+    return build_remote_stats_command(
+        args,
+        day,
+        script="scripts/market_data/hourly_volume.py",
+        extra_args=("--volume-decimals", str(args.volume_decimals)),
     )
-    raw_service_user = getattr(args, "remote_service_user", None)
-    service_user = DEFAULT_SERVICE_USER if raw_service_user is None else raw_service_user
-    return ["ssh", *args.ssh_arg, target, as_service_user(remote_command, user=service_user)]
 
 
 def parse_date_arg(value: str | None) -> date:
@@ -531,21 +438,11 @@ def safe_name(value: str) -> str:
 
 
 def rounded_volume(value: float, volume_decimals: int | None) -> float | int:
-    if volume_decimals is None or volume_decimals < 0:
-        return value
-    rounded = round(value, volume_decimals)
-    if volume_decimals == 0:
-        return int(rounded)
-    return rounded
+    return rounded_number(value, volume_decimals)
 
 
 def float_to_text(value: float, *, volume_decimals: int | None) -> str:
-    rounded = rounded_volume(value, volume_decimals)
-    if isinstance(rounded, int):
-        return str(rounded)
-    if volume_decimals is not None and volume_decimals >= 0:
-        return f"{rounded:.{volume_decimals}f}"
-    return f"{rounded:.12g}"
+    return number_to_formatted_text(value, decimals=volume_decimals)
 
 
 def default_market_data_root(colo: str) -> str:

@@ -8,7 +8,7 @@ import re
 import secrets
 import shlex
 import subprocess
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 
 DEFAULT_SERVICE_USER = "monte"
@@ -37,6 +37,21 @@ def as_service_user(command: str, *, user: str = DEFAULT_SERVICE_USER) -> str:
     return f"sudo -u {shlex.quote(user)} -H sh -c {shlex.quote(command)}"
 
 
+def join_remote_commands(commands: Sequence[str]) -> str:
+    """Join remote shell commands with `&&`, isolating each in a subshell."""
+    return " && ".join(f"({command})" for command in commands)
+
+
+def join_remote_commands_in_dir(directory: str, commands: Sequence[str]) -> str:
+    """Run `commands` sequentially after `cd`-ing into `directory`."""
+    return f"cd {shlex.quote(directory)} && {join_remote_commands(commands)}"
+
+
+def with_cleanup(command: str, cleanup: str) -> str:
+    """Run `cleanup` whether or not `command` succeeds, keeping its status."""
+    return f"({command}); status=$?; {cleanup}; exit $status"
+
+
 def ssh_argv(
     target: str,
     command: str,
@@ -58,10 +73,17 @@ def scp_to_argv(
     *,
     ssh_args: Sequence[str] = (),
     ssh_port: int = 22,
+    compress: bool = True,
+    recursive: bool = False,
 ) -> list[str]:
-    argv = ["scp", "-C", *ssh_args]
+    argv = ["scp"]
+    if compress:
+        argv.append("-C")
+    argv.extend(ssh_args)
     if ssh_port != 22:
         argv.extend(["-P", str(ssh_port)])
+    if recursive:
+        argv.append("-r")
     argv.extend([str(local_path), f"{target}:{remote_path}"])
     return argv
 
@@ -73,10 +95,17 @@ def scp_from_argv(
     *,
     ssh_args: Sequence[str] = (),
     ssh_port: int = 22,
+    compress: bool = True,
+    recursive: bool = False,
 ) -> list[str]:
-    argv = ["scp", "-C", *ssh_args]
+    argv = ["scp"]
+    if compress:
+        argv.append("-C")
+    argv.extend(ssh_args)
     if ssh_port != 22:
         argv.extend(["-P", str(ssh_port)])
+    if recursive:
+        argv.append("-r")
     argv.extend([f"{target}:{remote_path}", str(local_path)])
     return argv
 
@@ -121,9 +150,9 @@ def staged_remote_upload(
         except Exception:
             pass
         raise
-    install = " && ".join(f"({part})" for part in install_parts)
+    install = join_remote_commands(install_parts)
     cleanup = f"rm -rf {shlex.quote(stage_dir)}"
-    runner(raw_ssh_argv(f"({install}); status=$?; {cleanup}; exit $status"))
+    runner(raw_ssh_argv(with_cleanup(install, cleanup)))
 
 
 def run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
@@ -131,10 +160,23 @@ def run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(argv, text=True, capture_output=True, check=True)
 
 
-def run_labelled(argv: list[str], *, label: str) -> subprocess.CompletedProcess[str]:
+def run_labelled(
+    argv: list[str],
+    *,
+    label: str,
+    env: Mapping[str, str] | None = None,
+    cwd: str | Path | None = None,
+) -> subprocess.CompletedProcess[str]:
     """Run `argv` capturing text output; on failure raise a RuntimeError that
     names `label` and includes the command, return code, stdout, and stderr."""
-    result = subprocess.run(argv, text=True, capture_output=True, check=False)
+    result = subprocess.run(
+        argv,
+        text=True,
+        capture_output=True,
+        check=False,
+        env=env,
+        cwd=cwd,
+    )
     if result.returncode != 0:
         raise RuntimeError(
             f"{label} failed\n"

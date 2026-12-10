@@ -22,6 +22,11 @@ import json
 import shlex
 from typing import Sequence
 
+from monte._subprocess import (
+    join_remote_commands_in_dir,
+    scp_from_argv,
+    scp_to_argv,
+)
 from monte.deployment import control_repo
 from monte.deployment.hosts import (
     HostDeployAction,
@@ -29,7 +34,6 @@ from monte.deployment.hosts import (
     HostDeployPlan,
     _as_service_user,
     _build_release_command,
-    _join_remote_commands_in_dir,
     _ssh_action,
     execute_host_deploy_plan,
     host_config_placeholders,
@@ -77,8 +81,8 @@ def build_release_ship_plan(
             + " && "
             + _as_service_user(
                 services_config,
-                _join_remote_commands_in_dir(
-                    shlex.quote(build_repo),
+                join_remote_commands_in_dir(
+                    build_repo,
                     [f"tar -czf {BUNDLE_FILE} -C {STAGE_DIR} COMMIT bin"],
                 ),
             ),
@@ -87,10 +91,13 @@ def build_release_ship_plan(
             kind="download",
             description=f"download release bundle from {build_host.label}",
             argv=tuple(
-                _scp_argv(
-                    build_host,
-                    f"{build_host.ssh_target}:{build_repo}/{BUNDLE_FILE}",
+                scp_from_argv(
+                    build_host.ssh_target,
+                    f"{build_repo}/{BUNDLE_FILE}",
                     local_bundle,
+                    ssh_args=build_host.ssh_args,
+                    ssh_port=build_host.ssh_port,
+                    compress=False,
                 )
             ),
         ),
@@ -119,7 +126,16 @@ def build_release_ship_plan(
             HostDeployAction(
                 kind="upload",
                 description=f"upload release bundle to {host.label}",
-                argv=tuple(_scp_argv(host, local_bundle, f"{host.ssh_target}:{upload}")),
+                argv=tuple(
+                    scp_to_argv(
+                        local_bundle,
+                        host.ssh_target,
+                        upload,
+                        ssh_args=host.ssh_args,
+                        ssh_port=host.ssh_port,
+                        compress=False,
+                    )
+                ),
             )
         )
         actions.append(
@@ -208,13 +224,6 @@ def _install_bundle_command(
 def _repo_path(host: HostDeployConfig, services_config: DeploymentConfig) -> str:
     return host.repo_path or services_config.repo_path
 
-
-def _scp_argv(host: HostDeployConfig, source: str, dest: str) -> list[str]:
-    argv = ["scp", *host.ssh_args]
-    if host.ssh_port != 22:
-        argv.extend(["-P", str(host.ssh_port)])
-    argv.extend([source, dest])
-    return argv
 
 
 def main(argv: list[str] | None = None) -> int:

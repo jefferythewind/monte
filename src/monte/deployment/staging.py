@@ -147,9 +147,7 @@ def check_commit_command(repo_path: str, commit: str) -> str:
     )
 
 
-def with_cleanup(command: str, cleanup: str) -> str:
-    """Run `cleanup` whether or not `command` succeeds, keeping its status."""
-    return f"({command}); status=$?; {cleanup}; exit $status"
+from monte._subprocess import with_cleanup
 
 
 @dataclass(frozen=True)

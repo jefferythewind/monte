@@ -46,6 +46,8 @@ from monte._hashing import canonical_json_digest
 from monte._subprocess import (
     DEFAULT_SERVICE_USER,
     as_service_user,
+    join_remote_commands as _join_remote_commands,
+    join_remote_commands_in_dir as _join_remote_commands_in_dir,
     run_labelled,
     scp_from_argv,
     scp_to_argv,
@@ -1170,13 +1172,6 @@ def _posix_join(*parts: str) -> str:
         *(part.strip("/") for part in cleaned[1:] if part.strip("/")),
     )
 
-
-def _join_remote_commands(commands: Sequence[str]) -> str:
-    return " && ".join(f"({command})" for command in commands)
-
-
-def _join_remote_commands_in_dir(directory: str, commands: Sequence[str]) -> str:
-    return f"cd {shlex.quote(directory)} && {_join_remote_commands(commands)}"
 
 
 def _remote_tar_command(

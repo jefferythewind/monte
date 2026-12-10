@@ -33,7 +33,13 @@ from monte.market_stats.hourly_volume import (
     safe_name,
 )
 from monte.signals import Expression, PriceForSize
-from monte._subprocess import DEFAULT_SERVICE_USER, as_service_user
+from monte.market_stats._common import (
+    add_remote_args,
+    build_remote_stats_command,
+    optional_number_to_text,
+    rounded_optional,
+    run_remote_command,
+)
 
 JsonObject = dict[str, Any]
 DEFAULT_LOT_SIZE = 10_000
@@ -438,127 +444,31 @@ def arg_parser() -> argparse.ArgumentParser:
         default=8,
         help="decimal places for printed average_spread; use -1 for unrounded",
     )
-    parser.add_argument(
-        "--remote-host",
-        help="SSH host on which to run the spread job, e.g. hetzner",
-    )
-    parser.add_argument(
-        "--remote-user",
-        help="optional SSH user. Omit this when --remote-host is an SSH alias.",
-    )
-    parser.add_argument(
-        "--remote-service-user",
-        default=DEFAULT_SERVICE_USER,
-        help="service user to run the remote command as via sudo -u (default: monte)",
-    )
-    parser.add_argument(
-        "--remote-rclone-config",
-        default="/etc/monte/rclone.conf",
-        help="rclone config path on the remote host when --fetch is set",
-    )
-    parser.add_argument(
-        "--remote-repo-path",
-        default="/srv/monte",
-        help="repo path on the remote host",
-    )
-    parser.add_argument(
-        "--remote-python-bin",
-        default="python3",
-        help="Python executable to use on the remote host",
-    )
-    parser.add_argument(
-        "--remote-signal-sampling-binary",
-        default="target/release/signal_sampling",
-        help="signal_sampling command/path to use on the remote host",
-    )
-    parser.add_argument(
-        "--remote-market-data-root",
-        help="remote market data root. Defaults to --market-data-root.",
-    )
-    parser.add_argument(
-        "--remote-catalog-root",
-        help="remote catalog root. Defaults to --catalog-root.",
-    )
-    parser.add_argument(
-        "--ssh-arg",
-        action="append",
-        default=[],
-        help="extra argument passed to ssh; may be repeated",
-    )
+    add_remote_args(parser, job_label="spread")
     return parser
 
 
 def run_remote(args: argparse.Namespace, day: date) -> int:
-    command = remote_hourly_spread_command(args, day)
-    result = subprocess.run(command, text=True, capture_output=True, check=False)
-    if result.returncode != 0:
-        if result.stdout:
-            print(result.stdout, end="")
-        if result.stderr:
-            import sys
-
-            print(result.stderr, end="", file=sys.stderr)
-        return result.returncode
-    if args.output:
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(result.stdout, encoding="utf-8")
-    else:
-        print(result.stdout, end="")
-    return 0
+    return run_remote_command(
+        remote_hourly_spread_command(args, day),
+        output_path=args.output,
+    )
 
 
 def remote_hourly_spread_command(args: argparse.Namespace, day: date) -> list[str]:
-    target = str(args.remote_host)
-    if args.remote_user:
-        target = f"{args.remote_user}@{target}"
-    remote_args = [
-        str(args.remote_python_bin),
-        "scripts/market_data/hourly_spread.py",
-        "--date",
-        day.isoformat(),
-        "--market-data-root",
-        str(args.remote_market_data_root or args.market_data_root),
-        "--catalog-root",
-        str(args.remote_catalog_root or args.catalog_root),
-        "--signal-sampling-binary",
-        str(args.remote_signal_sampling_binary),
-        "--format",
-        str(args.format),
-        "--lot-size",
-        number_to_text(args.lot_size),
-        "--sample-interval-ms",
-        str(args.sample_interval_ms),
-        "--spread-decimals",
-        str(args.spread_decimals),
-    ]
-    for instrument in args.instrument or []:
-        remote_args.extend(["--instrument", instrument])
-    if args.remote:
-        remote_args.extend(["--remote", args.remote])
-    remote_args.extend(["--colo", args.colo])
-    if args.fetch:
-        remote_args.append("--fetch")
-    if args.refresh_manifest:
-        remote_args.append("--refresh-manifest")
-
-    env_parts = []
-    if args.fetch or args.refresh_manifest:
-        rclone_config = getattr(args, "remote_rclone_config", "/etc/monte/rclone.conf")
-        if rclone_config:
-            env_parts.append(f"RCLONE_CONFIG={shlex.quote(str(rclone_config))}")
-    env_parts.append("PYTHONPATH=src")
-    remote_command = " ".join(
-        [
-            "cd",
-            shlex.quote(str(args.remote_repo_path)),
-            "&&",
-            *env_parts,
-            *[shlex.quote(str(part)) for part in remote_args],
-        ]
+    return build_remote_stats_command(
+        args,
+        day,
+        script="scripts/market_data/hourly_spread.py",
+        extra_args=(
+            "--lot-size",
+            number_to_text(args.lot_size),
+            "--sample-interval-ms",
+            str(args.sample_interval_ms),
+            "--spread-decimals",
+            str(args.spread_decimals),
+        ),
     )
-    raw_service_user = getattr(args, "remote_service_user", None)
-    service_user = DEFAULT_SERVICE_USER if raw_service_user is None else raw_service_user
-    return ["ssh", *args.ssh_arg, target, as_service_user(remote_command, user=service_user)]
 
 
 def normalized_lot_size(value: int | float) -> int | float:
@@ -574,14 +484,7 @@ def rounded_spread(
     value: float | None,
     spread_decimals: int | None,
 ) -> float | int | None:
-    if value is None:
-        return None
-    if spread_decimals is None or spread_decimals < 0:
-        return value
-    rounded = round(value, spread_decimals)
-    if spread_decimals == 0:
-        return int(rounded)
-    return rounded
+    return rounded_optional(value, spread_decimals)
 
 
 def optional_float_to_text(
@@ -589,14 +492,7 @@ def optional_float_to_text(
     *,
     spread_decimals: int | None,
 ) -> str:
-    if value is None:
-        return ""
-    rounded = rounded_spread(value, spread_decimals)
-    if isinstance(rounded, int):
-        return str(rounded)
-    if spread_decimals is not None and spread_decimals >= 0:
-        return f"{rounded:.{spread_decimals}f}"
-    return f"{rounded:.12g}"
+    return optional_number_to_text(value, decimals=spread_decimals)
 
 
 def number_to_text(value: int | float) -> str:

@@ -42,7 +42,13 @@ from monte.signals import (
     TimeClock,
     TradePacketAccumulatorImpulse,
 )
-from monte._subprocess import DEFAULT_SERVICE_USER, as_service_user
+from monte.market_stats._common import (
+    add_remote_args,
+    build_remote_stats_command,
+    optional_number_to_text,
+    rounded_optional,
+    run_remote_command,
+)
 
 JsonObject = dict[str, Any]
 DEFAULT_SAMPLE_INTERVAL_MS = 60_000
@@ -670,161 +676,44 @@ def arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--spread-decimals", type=int, default=8)
     parser.add_argument("--bps-decimals", type=int, default=2)
     parser.add_argument("--price-decimals", type=int, default=8)
-    parser.add_argument(
-        "--remote-host",
-        help="SSH host on which to run the stats job, e.g. hetzner",
-    )
-    parser.add_argument(
-        "--remote-user",
-        help="optional SSH user. Omit this when --remote-host is an SSH alias.",
-    )
-    parser.add_argument(
-        "--remote-service-user",
-        default=DEFAULT_SERVICE_USER,
-        help="service user to run the remote command as via sudo -u (default: monte)",
-    )
-    parser.add_argument(
-        "--remote-rclone-config",
-        default="/etc/monte/rclone.conf",
-        help="rclone config path on the remote host when --fetch is set",
-    )
-    parser.add_argument(
-        "--remote-repo-path",
-        default="/srv/monte",
-        help="repo path on the remote host",
-    )
-    parser.add_argument(
-        "--remote-python-bin",
-        default="python3",
-        help="Python executable to use on the remote host",
-    )
-    parser.add_argument(
-        "--remote-signal-sampling-binary",
-        default="target/release/signal_sampling",
-        help="signal_sampling command/path to use on the remote host",
-    )
-    parser.add_argument(
-        "--remote-market-data-root",
-        help="remote market data root. Defaults to --market-data-root.",
-    )
-    parser.add_argument(
-        "--remote-catalog-root",
-        help="remote catalog root. Defaults to --catalog-root.",
-    )
-    parser.add_argument(
-        "--ssh-arg",
-        action="append",
-        default=[],
-        help="extra argument passed to ssh; may be repeated",
-    )
+    add_remote_args(parser, job_label="stats")
     return parser
 
 
 def run_remote(args: argparse.Namespace, day: date) -> int:
-    command = remote_hourly_market_stats_command(args, day)
-    result = subprocess.run(command, text=True, capture_output=True, check=False)
-    # Under --keep-going a nonzero exit still carries the rows that computed.
-    partial = args.keep_going and result.returncode == 1 and bool(result.stdout)
-    if result.returncode != 0 and not partial:
-        if result.stdout:
-            print(result.stdout, end="")
-        if result.stderr:
-            print(result.stderr, end="", file=sys.stderr)
-        return result.returncode
-    if partial and result.stderr:
-        print(result.stderr, end="", file=sys.stderr)
-    if args.output:
-        Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        Path(args.output).write_text(result.stdout, encoding="utf-8")
-    else:
-        print(result.stdout, end="")
-    return result.returncode
+    return run_remote_command(
+        remote_hourly_market_stats_command(args, day),
+        output_path=args.output,
+        allow_partial=args.keep_going,
+    )
 
 
 def remote_hourly_market_stats_command(args: argparse.Namespace, day: date) -> list[str]:
-    target = str(args.remote_host)
-    if args.remote_user:
-        target = f"{args.remote_user}@{target}"
-    remote_args = [
-        str(args.remote_python_bin),
-        "scripts/market_data/hourly_market_stats.py",
-        "--date",
-        day.isoformat(),
-        "--market-data-root",
-        str(args.remote_market_data_root or args.market_data_root),
-        "--catalog-root",
-        str(args.remote_catalog_root or args.catalog_root),
-        "--signal-sampling-binary",
-        str(args.remote_signal_sampling_binary),
-        "--format",
-        str(args.format),
-        "--sample-interval-ms",
-        str(args.sample_interval_ms),
-        "--volume-decimals",
-        str(args.volume_decimals),
-        "--spread-decimals",
-        str(args.spread_decimals),
-        "--bps-decimals",
-        str(args.bps_decimals),
-        "--price-decimals",
-        str(args.price_decimals),
-    ]
-    for instrument in args.instrument or []:
-        remote_args.extend(["--instrument", instrument])
-    if args.remote:
-        remote_args.extend(["--remote", args.remote])
-    remote_args.extend(["--colo", args.colo])
-    if args.fetch:
-        remote_args.append("--fetch")
-    if args.refresh_manifest:
-        remote_args.append("--refresh-manifest")
+    trailing_args: list[str] = []
     if args.keep_going:
-        remote_args.append("--keep-going")
+        trailing_args.append("--keep-going")
     if args.warmup_seconds != DEFAULT_WARMUP_SECONDS:
-        remote_args.extend(["--warmup-seconds", str(args.warmup_seconds)])
+        trailing_args.extend(["--warmup-seconds", str(args.warmup_seconds)])
     if args.jobs != DEFAULT_JOBS:
-        remote_args.extend(["--jobs", str(args.jobs)])
-
-    env_parts = []
-    if args.fetch or args.refresh_manifest:
-        rclone_config = getattr(args, "remote_rclone_config", "/etc/monte/rclone.conf")
-        if rclone_config:
-            env_parts.append(f"RCLONE_CONFIG={shlex.quote(str(rclone_config))}")
-    env_parts.append("PYTHONPATH=src")
-    remote_command = " ".join(
-        [
-            "cd",
-            shlex.quote(str(args.remote_repo_path)),
-            "&&",
-            *env_parts,
-            *[shlex.quote(str(part)) for part in remote_args],
-        ]
+        trailing_args.extend(["--jobs", str(args.jobs)])
+    return build_remote_stats_command(
+        args,
+        day,
+        script="scripts/market_data/hourly_market_stats.py",
+        extra_args=(
+            "--sample-interval-ms",
+            str(args.sample_interval_ms),
+            "--volume-decimals",
+            str(args.volume_decimals),
+            "--spread-decimals",
+            str(args.spread_decimals),
+            "--bps-decimals",
+            str(args.bps_decimals),
+            "--price-decimals",
+            str(args.price_decimals),
+        ),
+        trailing_args=trailing_args,
     )
-    raw_service_user = getattr(args, "remote_service_user", None)
-    service_user = DEFAULT_SERVICE_USER if raw_service_user is None else raw_service_user
-    return ["ssh", *args.ssh_arg, target, as_service_user(remote_command, user=service_user)]
-
-
-def rounded_optional(value: float | None, decimals: int | None) -> float | int | None:
-    if value is None:
-        return None
-    if decimals is None or decimals < 0:
-        return value
-    rounded = round(value, decimals)
-    if decimals == 0:
-        return int(rounded)
-    return rounded
-
-
-def optional_number_to_text(value: float | None, *, decimals: int | None) -> str:
-    if value is None:
-        return ""
-    rounded = rounded_optional(value, decimals)
-    if isinstance(rounded, int):
-        return str(rounded)
-    if decimals is not None and decimals >= 0:
-        return f"{rounded:.{decimals}f}"
-    return f"{rounded:.12g}"
 
 
 if __name__ == "__main__":

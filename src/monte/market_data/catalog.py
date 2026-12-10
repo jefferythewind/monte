@@ -339,20 +339,7 @@ def header_symbol(path: Path | None) -> str | None:
     return None if instrument is None else instrument.split(".", 1)[1]
 
 
-def parse_avro_window(path: Path) -> tuple[int, int | None] | None:
-    if path.suffix != ".avro":
-        return None
-    stem = path.stem
-    if "_" in stem:
-        start_raw, end_raw = stem.split("_", 1)
-        try:
-            return int(start_raw), int(end_raw)
-        except ValueError:
-            return None
-    try:
-        return int(stem), None
-    except ValueError:
-        return None
+from monte.market_data.segment_paths import parse_avro_window
 
 
 def normalize_symbol(value: str) -> str:

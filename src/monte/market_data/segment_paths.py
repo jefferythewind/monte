@@ -121,3 +121,19 @@ def segment_market_dir_relative(relative_path: str) -> str:
             f"segment relative path too shallow for market directory: {relative_path!r}"
         )
     return validate_relative_segment_path(parents[3].as_posix())
+
+
+def parse_avro_window(path: str | Path) -> tuple[int, int | None] | None:
+    """Parse `<start_ns>.avro` or `<start_ns>_<end_ns>.avro` into `(start_ns, end_ns)`."""
+    candidate = Path(path)
+    if candidate.suffix != ".avro":
+        return None
+    stem = candidate.stem
+    if "_" in stem:
+        start_raw, end_raw = stem.split("_", 1)
+        if start_raw.isascii() and start_raw.isdigit() and end_raw.isascii() and end_raw.isdigit():
+            return int(start_raw), int(end_raw)
+        return None
+    if stem.isascii() and stem.isdigit():
+        return int(stem), None
+    return None

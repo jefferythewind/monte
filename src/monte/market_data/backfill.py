@@ -669,11 +669,10 @@ def _default_rpc_client(request: BackfillRequest) -> RpcClient:
 
 
 def _is_closed_segment(path: Path) -> bool:
-    stem = path.stem
-    if "_" not in stem:
-        return False
-    start, end = stem.split("_", 1)
-    return start.isdigit() and end.isdigit()
+    from monte.market_data.segment_paths import parse_avro_window
+
+    window = parse_avro_window(path)
+    return window is not None and window[1] is not None
 
 
 def _arg_parser() -> argparse.ArgumentParser:

@@ -15,12 +15,15 @@ from typing import Iterable
 from monte.market_data.psql import (
     PsqlRunner,
     psql_copy_path,
+    psql_copy_to_csv_script,
     psql_env,
     quote_ident,
     quote_table_name,
     require_database_url,
     run_psql_checked,
+    run_psql_copy_to_csv,
     run_psql_file,
+    sql_in_list,
     sql_literal as _sql_literal,
 )
 from monte.market_data.catalog import (
@@ -747,16 +750,15 @@ def build_manifest_export_query_script(
 ) -> str:
     table = quote_table_name(table_name)
     columns = ", ".join(SEGMENT_COLUMNS)
-    status_values = ", ".join(_sql_literal(status) for status in statuses)
     query = (
         f"SELECT {columns} "
         f"FROM {table} "
         f"WHERE colo = {_sql_literal(colo_layout.require_colo(colo))} "
         f"AND date = {_sql_literal(date)} "
-        f"AND status IN ({status_values}) "
+        f"AND status IN ({sql_in_list(statuses)}) "
         "ORDER BY exchange, instrument_id, stream, segment_start_ns"
     )
-    return f"\\copy ({query}) TO '{psql_copy_path(csv_path)}' WITH (FORMAT csv, HEADER true)\n"
+    return psql_copy_to_csv_script(query, csv_path)
 
 
 def export_manifests_from_database(
@@ -771,29 +773,26 @@ def export_manifests_from_database(
     psql_bin: str = "psql",
     runner: Runner | None = None,
 ) -> ManifestExportSummary:
-    runner = runner or run_psql_checked
-    env = psql_env(database_url)
-    with tempfile.TemporaryDirectory(prefix="monte-manifest-export-") as tmp:
-        tmp_path = Path(tmp)
-        csv_path = tmp_path / "segments.csv"
-        script_path = tmp_path / "export.sql"
-        script_path.write_text(
-            build_manifest_export_query_script(
-                csv_path=csv_path,
-                table_name=table_name,
-                colo=colo,
-                date=date,
-                statuses=statuses,
-            ),
-            encoding="utf-8",
-        )
-        run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
-        return write_manifests_from_segments_csv(
+    return run_psql_copy_to_csv(
+        build_script=lambda csv_path: build_manifest_export_query_script(
+            csv_path=csv_path,
+            table_name=table_name,
+            colo=colo,
+            date=date,
+            statuses=statuses,
+        ),
+        parse_csv=lambda csv_path: write_manifests_from_segments_csv(
             csv_path=csv_path,
             catalog_root=catalog_root,
             market_data_root=market_data_root,
             colo=colo,
-        )
+        ),
+        database_url=database_url,
+        psql_bin=psql_bin,
+        runner=runner,
+        prefix="monte-manifest-export-",
+        script_name="export.sql",
+    )
 
 
 def write_manifests_from_segments_csv(

@@ -36,6 +36,13 @@ from typing import Any, Iterable
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_SRC_DIR = str(PROJECT_ROOT / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+from monte.market_data.backfill import RpcClient, hex_quantity, parse_hex_quantity
+from monte.market_data.psql import sql_literal as sql_string
+
 SECOND_NS = 1_000_000_000
 WINDOW_NS = 3 * 60 * 60 * SECOND_NS
 DEFAULT_RPC_URL = "https://rpc.monad.xyz"
@@ -115,58 +122,16 @@ class ChainHistoryClient:
 class RpcHistoryClient(ChainHistoryClient):
     def __init__(self, url: str, timeout_secs: int) -> None:
         super().__init__()
-        self.url = url
-        self.timeout_secs = timeout_secs
+        self._rpc = RpcClient(url, timeout_secs=timeout_secs)
 
     def call(self, method: str, params: list[Any]) -> Any:
-        payload = json.dumps(
-            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
-        ).encode("utf-8")
-        request = urllib.request.Request(
-            self.url,
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "User-Agent": "curl/8.7.1",
-            },
-            method="POST",
-        )
-
-        try:
-            with urllib.request.urlopen(
-                request, timeout=self.timeout_secs
-            ) as response:
-                body = response.read().decode("utf-8")
-        except urllib.error.HTTPError as error:
-            body = error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(
-                f"rpc {method} failed with HTTP {error.code}: {body}"
-            ) from error
-        except urllib.error.URLError as error:
-            raise RuntimeError(f"rpc {method} failed: {error}") from error
-
-        envelope = json.loads(body)
-        if envelope.get("error") is not None:
-            error = envelope["error"]
-            raise RuntimeError(
-                f"rpc {method} returned error {error.get('code')}: "
-                f"{error.get('message')}"
-            )
-        if "result" not in envelope:
-            raise RuntimeError(f"rpc {method} returned no result")
-        return envelope["result"]
+        return self._rpc.call(method, params)
 
     def block_number(self) -> int:
         return parse_hex_quantity(self.call("eth_blockNumber", []))
 
     def fetch_block_timestamp_ns(self, block_number: int) -> int:
-        block = self.call(
-            "eth_getBlockByNumber", [hex_quantity(block_number), False]
-        )
-        if block is None:
-            raise RuntimeError(f"rpc returned no block for {block_number}")
-        return parse_hex_quantity(block["timestamp"]) * SECOND_NS
+        return self._rpc.block_timestamp_ns(block_number)
 
     def has_kuru_logs(self, address: str, from_block: int, to_block: int) -> bool:
         block = from_block
@@ -689,14 +654,6 @@ def parse_int_env(key: str, default: int) -> int:
         raise SystemExit(f"{key} must be an integer") from error
 
 
-def parse_hex_quantity(value: str) -> int:
-    return int(value.removeprefix("0x"), 16)
-
-
-def hex_quantity(value: int) -> str:
-    return f"0x{value:x}"
-
-
 def normalize_address(value: str) -> str:
     address = value.lower()
     if not address.startswith("0x"):
@@ -708,10 +665,6 @@ def normalize_address(value: str) -> str:
     except ValueError as error:
         raise SystemExit(f"invalid market address: {value}") from error
     return address
-
-
-def sql_string(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
 
 
 def print_usage() -> None:

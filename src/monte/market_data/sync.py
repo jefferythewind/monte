@@ -14,11 +14,14 @@ from typing import Any, Callable
 
 from monte.market_data.psql import (
     psql_copy_path,
+    psql_copy_to_csv_script,
     psql_env,
     quote_table_name,
     require_database_url,
     run_psql_checked as _run_db_checked,
+    run_psql_copy_to_csv,
     run_psql_file,
+    sql_in_list,
     sql_literal as _sql_literal,
 )
 from monte.market_data.fetch_batch import download_segment_batch, segment_batches
@@ -570,24 +573,21 @@ def query_database_upload_rows(
     psql_bin: str = "psql",
     runner: DbRunner | None = None,
 ) -> list[DatabaseSegmentRow]:
-    runner = runner or _run_db_checked
-    env = psql_env(database_url)
-    with tempfile.TemporaryDirectory(prefix="monte-db-upload-") as tmp:
-        tmp_path = Path(tmp)
-        csv_path = tmp_path / "segments.csv"
-        script_path = tmp_path / "select-upload.sql"
-        script_path.write_text(
-            build_upload_candidate_query_script(
-                csv_path=csv_path,
-                table_name=table_name,
-                colo=colo,
-                statuses=statuses,
-                limit=limit,
-            ),
-            encoding="utf-8",
-        )
-        run_psql_file(runner, psql_bin=psql_bin, script_path=script_path, env=env)
-        return read_database_segment_rows(csv_path)
+    return run_psql_copy_to_csv(
+        build_script=lambda csv_path: build_upload_candidate_query_script(
+            csv_path=csv_path,
+            table_name=table_name,
+            colo=colo,
+            statuses=statuses,
+            limit=limit,
+        ),
+        parse_csv=read_database_segment_rows,
+        database_url=database_url,
+        psql_bin=psql_bin,
+        runner=runner or _run_db_checked,
+        prefix="monte-db-upload-",
+        script_name="select-upload.sql",
+    )
 
 
 def build_upload_candidate_query_script(
@@ -601,16 +601,15 @@ def build_upload_candidate_query_script(
     """Select this colo's segments waiting for upload: only its own host has
     their files."""
     table = quote_table_name(table_name)
-    status_values = ", ".join(_sql_literal(status) for status in statuses)
     limit_clause = f" LIMIT {limit}" if limit is not None else ""
     query = (
         f"SELECT {', '.join(SEGMENT_COLUMNS)} "
         f"FROM {table} "
         f"WHERE colo = {_sql_literal(colo_layout.require_colo(colo))} "
-        f"AND status IN ({status_values}) "
+        f"AND status IN ({sql_in_list(statuses)}) "
         f"ORDER BY updated_at, segment_start_ns, object_key{limit_clause}"
     )
-    return f"\\copy ({query}) TO '{psql_copy_path(csv_path)}' WITH (FORMAT csv, HEADER true)\n"
+    return psql_copy_to_csv_script(query, csv_path)
 
 
 def read_database_segment_rows(csv_path: str | Path) -> list[DatabaseSegmentRow]:

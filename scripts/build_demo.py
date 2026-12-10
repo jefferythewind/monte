@@ -27,13 +27,13 @@ if str(SRC_DIR) not in sys.path:
 
 from monte.fitting import load_signal
 from monte.signal_sampling import SignalSamplingSpec
-from monte.signal_sampling.sampling import _sampling_command, _sampling_env
+from monte.signal_sampling.sampling import _sampling_env
 from monte.signal_sampling.signal_viewer._builder import (
     _viewer_book_depths,
     _viewer_output_signals,
+    build_viewer_trace,
 )
 from monte.signal_sampling.signal_viewer._html import _viewer_html
-from monte.signal_sampling.signal_viewer._simulation import _annotate_viewer_trace
 
 MARKET_DATA_ROOT = REPO_ROOT / "tests" / "fixtures" / "market_data"
 SIMULATION_DIR = REPO_ROOT / "tests" / "fixtures" / "simulations" / "kuru2_monusdc_20261204"
@@ -321,48 +321,18 @@ def build_demo(output_dir: Path) -> tuple[Path, Path]:
     html_path = output_dir / "index.html"
     trace_env = _sampling_env({"MARKET_DATA_ROOT": str(MARKET_DATA_ROOT)})
 
-    with tempfile.TemporaryDirectory(prefix="monte-demo-spec-") as tmp:
-        spec_path = Path(tmp) / "spec.json"
-        spec_path.write_text(f"{json.dumps(spec_payload, indent=2)}\n", encoding="utf-8")
-
-        command = [
-            *_sampling_command(None),
-            "--trace-json",
-            "--book-depth",
-            str(default_book_depth),
-            "--spec",
-            str(spec_path),
-            "--output-path",
-            str(trace_path),
-        ]
-        for instrument in VIEWER_INSTRUMENTS:
-            command.extend(["--viewer-instrument", instrument])
-        for instrument, depth in viewer_book_depths.items():
-            command.extend(["--viewer-instrument-depth", f"{instrument}={depth}"])
-
-        completed = subprocess.run(
-            command,
-            text=True,
-            capture_output=True,
-            check=False,
-            cwd=REPO_ROOT,
-            env=trace_env,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                "signal_sampling --trace-json failed\n"
-                f"stdout:\n{completed.stdout}\n"
-                f"stderr:\n{completed.stderr}"
-            )
-
-    _annotate_viewer_trace(
-        trace_path,
-        signals,
+    build_viewer_trace(
+        spec_payload=spec_payload,
+        signals=signals,
+        viewer_instruments=VIEWER_INSTRUMENTS,
+        traded_instruments=TRADED_INSTRUMENTS,
+        default_book_depth=default_book_depth,
+        viewer_book_depths=viewer_book_depths,
+        trace_path=trace_path,
+        trace_env=trace_env,
         actions_csv=SIMULATION_DIR / "actions.csv",
         responses_csv=SIMULATION_DIR / "responses.csv",
         fills_csv=SIMULATION_DIR / "fills.csv",
-        traded_instruments=TRADED_INSTRUMENTS,
-        signal_specs=spec_payload.get("signals", []),
         strategy_source=strategy_path,
     )
 
