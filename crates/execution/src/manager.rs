@@ -446,6 +446,7 @@ impl OrderManager {
                 OrderEvent::Filled {
                     timestamp,
                     fill_id,
+                    liquidity,
                     side,
                     price,
                     quantity,
@@ -454,13 +455,13 @@ impl OrderManager {
                     ..
                 } => {
                     let filled = apply_fill(
-                        order, *timestamp, fill_id, *side, *price, *quantity, *fee_quote,
+                        order, *timestamp, fill_id, *liquidity, *side, *price, *quantity,
+                        *fee_quote,
                     )?;
-                    if *left_book {
-                        apply_left_book(order, *timestamp) || filled
-                    } else {
-                        filled
+                    if filled && *left_book {
+                        apply_left_book(order, *timestamp);
                     }
+                    filled
                 }
                 OrderEvent::Expired { timestamp, .. } => apply_expired(order, *timestamp)?,
             };

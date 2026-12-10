@@ -71,6 +71,48 @@ pub enum RuntimeBuildError {
     Venue(String),
 }
 
+/// Maximum plausible KURU2 maker fee/rebate rate (100 bps of notional) on
+/// untrusted market-data fills, blocking forged `fee_quote` PnL distortion.
+const MAX_KURU2_MAKER_FEE_RATE: f64 = 0.01;
+
+/// Relative tolerance for matching a KURU2 passive fill's price to the order's
+/// resting limit price (covering KURU2's `1e-6` raw-price rounding).
+pub fn kuru2_passive_price_slack(order_price: f64) -> f64 {
+    f64::EPSILON.max(order_price.abs() * 1e-5)
+}
+
+fn validate_kuru2_passive_fill(
+    order: &LiveOrder,
+    fill: &Kuru2PassiveFill,
+) -> Result<(), monte_execution::OrderManagerError> {
+    if !fill.price.is_finite() || fill.price <= 0.0 {
+        return Err(monte_execution::OrderManagerError::InvalidOrder {
+            field: "price",
+            message: format!("KURU2 passive fill price {} must be positive finite", fill.price),
+        });
+    }
+    if (fill.price - order.price).abs() > kuru2_passive_price_slack(order.price) {
+        return Err(monte_execution::OrderManagerError::InvalidOrder {
+            field: "price",
+            message: format!(
+                "KURU2 passive fill price {} does not match order limit price {}",
+                fill.price, order.price
+            ),
+        });
+    }
+    if !fill.has_bounded_fee() {
+        return Err(monte_execution::OrderManagerError::InvalidOrder {
+            field: "fee_quote",
+            message: format!(
+                "KURU2 passive fill fee_quote {} exceeds plausible bound for notional {}",
+                fill.fee_quote,
+                fill.price * fill.quantity
+            ),
+        });
+    }
+    Ok(())
+}
+
 pub fn process_kuru_market_data_order_fills<V, S>(
     runner: &mut StrategyRunner<V, S>,
     packet: &MarketDataPacket,
@@ -85,7 +127,8 @@ where
     let events = kuru_market_data_order_fill_events(
         packet,
         runner.engine.order_manager.orders().values().collect(),
-    );
+    )
+    .map_err(StrategyRunnerError::Strategy)?;
     if events.is_empty() {
         return Ok(Vec::new());
     }
@@ -105,32 +148,36 @@ fn has_kuru_trade_order(packet: &MarketDataPacket) -> bool {
     })
 }
 
-/// Whether `packet` carries a KURU2 maker fill of `account_id`, the only
-/// update [`kuru2_unmatched_own_fills`] can return.
-pub fn has_kuru2_fill_of(packet: &MarketDataPacket, account_id: u64) -> bool {
+/// Whether `packet` carries a KURU2 maker fill of `account_id` on `instrument`,
+/// the only update [`kuru2_unmatched_own_fills`] can return.
+pub fn has_kuru2_fill_of(
+    packet: &MarketDataPacket,
+    instrument: &InstrumentId,
+    account_id: u64,
+) -> bool {
     packet.updates().iter().any(|update| {
-        matches!(
-            &update.payload,
-            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade))
-                if trade.maker_account_id == account_id
-        )
+        update.instrument() == instrument
+            && matches!(
+                &update.payload,
+                MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade))
+                    if trade.maker_account_id == account_id
+            )
     })
 }
 
 fn kuru_market_data_order_fill_events(
     packet: &MarketDataPacket,
     orders: Vec<&LiveOrder>,
-) -> Vec<OrderEvent> {
-    packet
-        .updates()
-        .iter()
-        .filter_map(|update| match &update.payload {
-            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade)) => {
-                kuru2_market_data_order_fill(update, trade, &orders)
-            }
-            _ => None,
-        })
-        .collect()
+) -> Result<Vec<OrderEvent>, monte_execution::OrderManagerError> {
+    let mut events = Vec::new();
+    for update in packet.updates() {
+        if let MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade)) = &update.payload
+            && let Some(event) = kuru2_market_data_order_fill(update, trade, &orders)?
+        {
+            events.push(event);
+        }
+    }
+    Ok(events)
 }
 
 /// The transaction a market data trade happened in, when the stream names it.
@@ -149,10 +196,13 @@ fn kuru2_market_data_order_fill(
     update: &monte_engine::MarketDataUpdate,
     trade: &monte_engine::Kuru2TradeOrderUpdate,
     orders: &[&LiveOrder],
-) -> Option<OrderEvent> {
+) -> Result<Option<OrderEvent>, monte_execution::OrderManagerError> {
     let fill = Kuru2PassiveFill::new(trade);
-    let order = kuru2_fill_order(update, &fill.venue_order_id, orders)?;
-    Some(fill.filled(order.internal_order_id.clone()))
+    let Some(order) = kuru2_fill_order(update, &fill.venue_order_id, orders) else {
+        return Ok(None);
+    };
+    validate_kuru2_passive_fill(order, &fill)?;
+    Ok(Some(fill.filled(order.internal_order_id.clone())))
 }
 
 /// The order a KURU2 maker fill is against, found by the venue order id its
@@ -210,6 +260,16 @@ impl Kuru2PassiveFill {
         }
     }
 
+    /// Whether `fee_quote` is finite and within [`MAX_KURU2_MAKER_FEE_RATE`] of
+    /// the fill's notional (with a small floor for dust quantities).
+    pub fn has_bounded_fee(&self) -> bool {
+        if !self.fee_quote.is_finite() || !self.price.is_finite() || !self.quantity.is_finite() {
+            return false;
+        }
+        let max_fee = (self.price.abs() * self.quantity.abs() * MAX_KURU2_MAKER_FEE_RATE).max(1e-6);
+        self.fee_quote.abs() <= max_fee
+    }
+
     pub fn filled(&self, internal_order_id: InternalOrderId) -> OrderEvent {
         OrderEvent::Filled {
             timestamp: self.timestamp,
@@ -226,7 +286,8 @@ impl Kuru2PassiveFill {
     }
 }
 
-/// KURU2 maker fills of `account_id` in `packet` that match no open order.
+/// KURU2 maker fills of `account_id` on `instrument` in `packet` that match no
+/// open order.
 ///
 /// Market data can carry a fill before the receipt that tells us the order's
 /// id: an order placed and filled in the same block. These are ours, so the
@@ -235,22 +296,28 @@ impl Kuru2PassiveFill {
 /// already know, open, canceled, or expired, is not one of these.
 pub fn kuru2_unmatched_own_fills(
     packet: &MarketDataPacket,
+    instrument: &InstrumentId,
     orders: &[&LiveOrder],
     account_id: u64,
 ) -> Vec<Kuru2PassiveFill> {
     packet
         .updates()
         .iter()
-        .filter_map(|update| match &update.payload {
-            MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade))
-                if trade.maker_account_id == account_id =>
-            {
-                let fill = Kuru2PassiveFill::new(trade);
-                kuru2_fill_order(update, &fill.venue_order_id, orders)
-                    .is_none()
-                    .then_some(fill)
+        .filter_map(|update| {
+            if update.instrument() != instrument {
+                return None;
             }
-            _ => None,
+            match &update.payload {
+                MarketDataUpdatePayload::TradeOrder(TradeOrderUpdate::Kuru2(trade))
+                    if trade.maker_account_id == account_id =>
+                {
+                    let fill = Kuru2PassiveFill::new(trade);
+                    (fill.has_bounded_fee()
+                        && kuru2_fill_order(update, &fill.venue_order_id, orders).is_none())
+                    .then_some(fill)
+                }
+                _ => None,
+            }
         })
         .collect()
 }
@@ -818,6 +885,13 @@ mod tests {
             });
         bot.poll_venue().unwrap();
 
+        let order_price = bot
+            .runner
+            .engine
+            .order_manager
+            .live_order(&buy_internal_order_id)
+            .unwrap()
+            .price;
         let timestamp = 1_711_000_000_100_000_000;
         // A fill of another order at the same price is not ours.
         let fill_leaving = |order_id: u64, trade_id: u64, remaining_size_raw: u128| {
@@ -825,7 +899,7 @@ mod tests {
                 "KURU2.MONUSDC",
                 monte_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
-                        BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998)
+                        BookUpdate::new(timestamp, Side::Buy, order_price, 1000.0, 999.998)
                             .with_blockchain_attrs(
                                 BlockchainAttrs::new(54_467_392, 3, trade_id)
                                     .with_transaction_hash("0xtrade"),
@@ -833,20 +907,20 @@ mod tests {
                         order_id.to_string(),
                         999.998,
                     ),
-                    trade_update: TradeUpdate::new(timestamp, Side::Sell, 99.0, 0.002),
+                    trade_update: TradeUpdate::new(timestamp, Side::Sell, order_price, 0.002),
                     trade_id,
                     order_id,
                     maker_account_id: 4,
                     taker_account_id: 9,
                     maker_side: Side::Buy,
                     taker_side: Side::Sell,
-                    price_raw: 990_000,
-                    price: 99.0,
+                    price_raw: (order_price * 10_000.0).round() as u64,
+                    price: order_price,
                     filled_size_raw: 20_000_000,
                     filled_size: 0.002,
                     remaining_size_raw,
                     remaining_size: remaining_size_raw as f64 / 1e10,
-                    notional: 0.198,
+                    notional: order_price * 0.002,
                     maker_fee_pps: 1_000,
                     maker_fee_quote: 0.000019,
                 },
@@ -866,7 +940,8 @@ mod tests {
         let fills = kuru_market_data_order_fill_events(
             &MarketDataPacket::single(fill(396_558, 8)),
             vec![order],
-        );
+        )
+        .unwrap();
         assert!(matches!(
             &fills[..],
             [OrderEvent::Filled {
@@ -884,7 +959,8 @@ mod tests {
         let fills = kuru_market_data_order_fill_events(
             &MarketDataPacket::single(fill_leaving(396_558, 9, 0)),
             vec![order],
-        );
+        )
+        .unwrap();
         assert!(matches!(
             &fills[..],
             [OrderEvent::Filled {
@@ -895,16 +971,19 @@ mod tests {
 
         // Only a packet with a trade against a resting order is matched to
         // orders; a held fill needs one of this account's.
+        let mon = InstrumentId::from("KURU2.MONUSDC");
+        let other = InstrumentId::from("KURU2.ETHUSDC");
         let trade = MarketDataPacket::single(fill(396_558, 10));
         assert!(has_kuru_trade_order(&trade));
-        assert!(has_kuru2_fill_of(&trade, 4));
-        assert!(!has_kuru2_fill_of(&trade, 9));
+        assert!(has_kuru2_fill_of(&trade, &mon, 4));
+        assert!(!has_kuru2_fill_of(&trade, &other, 4));
+        assert!(!has_kuru2_fill_of(&trade, &mon, 9));
         let book = MarketDataPacket::single(MarketDataUpdate::book_update(
             "KURU.MONUSDC",
             BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, 999.998),
         ));
         assert!(!has_kuru_trade_order(&book));
-        assert!(!has_kuru2_fill_of(&book, 4));
+        assert!(!has_kuru2_fill_of(&book, &mon, 4));
     }
 
     /// A trade a block before our cancel can reach us after the cancel's
@@ -952,37 +1031,45 @@ mod tests {
         );
 
         // The trade was in the block before the cancel: 0.002 filled, 999.998 left.
+        let order_price = bot
+            .runner
+            .engine
+            .order_manager
+            .live_order(&buy)
+            .unwrap()
+            .price;
         let trade = MarketDataUpdate::kuru2_trade_order(
             "KURU2.MONUSDC",
             monte_engine::Kuru2TradeOrderUpdate {
                 order_book_update: OrderBookUpdate::new(
-                    BookUpdate::new(4, Side::Buy, 99.0, 1000.0, 999.998).with_blockchain_attrs(
-                        BlockchainAttrs::new(1_000, 4, 2).with_transaction_hash("0xtrade"),
-                    ),
+                    BookUpdate::new(4, Side::Buy, order_price, 1000.0, 999.998)
+                        .with_blockchain_attrs(
+                            BlockchainAttrs::new(1_000, 4, 2).with_transaction_hash("0xtrade"),
+                        ),
                     "700".to_owned(),
                     999.998,
                 ),
-                trade_update: TradeUpdate::new(4, Side::Sell, 99.0, 0.002),
+                trade_update: TradeUpdate::new(4, Side::Sell, order_price, 0.002),
                 trade_id: 70,
                 order_id: 700,
                 maker_account_id: 42,
                 taker_account_id: 9,
                 maker_side: Side::Buy,
                 taker_side: Side::Sell,
-                price_raw: 990_000,
-                price: 99.0,
+                price_raw: (order_price * 10_000.0).round() as u64,
+                price: order_price,
                 filled_size_raw: 20_000_000,
                 filled_size: 0.002,
                 remaining_size_raw: 9_999_980_000_000,
                 remaining_size: 999.998,
-                notional: 0.198,
+                notional: order_price * 0.002,
                 maker_fee_pps: 1_000,
                 maker_fee_quote: 0.000019,
             },
         );
         let packet = MarketDataPacket::single(trade);
         let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
-        assert!(kuru2_unmatched_own_fills(&packet, &orders, 42).is_empty());
+        assert!(kuru2_unmatched_own_fills(&packet, &instrument, &orders, 42).is_empty());
         bot.on_market_data_packet(packet).unwrap();
 
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
@@ -1031,6 +1118,7 @@ mod tests {
         bot.poll_venue().unwrap();
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
         assert_eq!(order.status, OrderStatus::Expired);
+        let order_price = order.price;
         let instrument = InstrumentId::from("KURU2.MONUSDC");
         assert_eq!(
             bot.runner
@@ -1046,7 +1134,7 @@ mod tests {
                 "KURU2.MONUSDC",
                 monte_engine::Kuru2TradeOrderUpdate {
                     order_book_update: OrderBookUpdate::new(
-                        BookUpdate::new(timestamp, Side::Buy, 99.0, 1000.0, remaining_size)
+                        BookUpdate::new(timestamp, Side::Buy, order_price, 1000.0, remaining_size)
                             .with_blockchain_attrs(
                                 BlockchainAttrs::new(1_000, 4, trade_id)
                                     .with_transaction_hash("0xtrade"),
@@ -1054,20 +1142,20 @@ mod tests {
                         "701".to_owned(),
                         remaining_size,
                     ),
-                    trade_update: TradeUpdate::new(timestamp, Side::Sell, 99.0, filled_size),
+                    trade_update: TradeUpdate::new(timestamp, Side::Sell, order_price, filled_size),
                     trade_id,
                     order_id: 701,
                     maker_account_id: 42,
                     taker_account_id: 9,
                     maker_side: Side::Buy,
                     taker_side: Side::Sell,
-                    price_raw: 990_000,
-                    price: 99.0,
+                    price_raw: (order_price * 10_000.0).round() as u64,
+                    price: order_price,
                     filled_size_raw,
                     filled_size,
                     remaining_size_raw,
                     remaining_size,
-                    notional: 99.0 * filled_size,
+                    notional: order_price * filled_size,
                     maker_fee_pps: 1_000,
                     maker_fee_quote: 0.000019,
                 },
@@ -1083,12 +1171,12 @@ mod tests {
             9_999_980_000_000,
         ));
         let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
-        assert!(kuru2_unmatched_own_fills(&partial, &orders, 42).is_empty());
+        assert!(kuru2_unmatched_own_fills(&partial, &instrument, &orders, 42).is_empty());
         bot.on_market_data_packet(partial).unwrap();
 
         let emptying = MarketDataPacket::single(trade_update(5, 72, 0.003, 30_000_000, 0));
         let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
-        assert!(kuru2_unmatched_own_fills(&emptying, &orders, 42).is_empty());
+        assert!(kuru2_unmatched_own_fills(&emptying, &instrument, &orders, 42).is_empty());
         bot.on_market_data_packet(emptying).unwrap();
 
         let order = bot.runner.engine.order_manager.live_order(&buy).unwrap();
@@ -1163,8 +1251,13 @@ mod tests {
             fill(300, 3, 7, 0),
             fill(400, 4, 54, 5),
         ]);
+        let instrument = InstrumentId::from("KURU2.MONUSDC");
         let orders: Vec<&LiveOrder> = bot.runner.engine.order_manager.orders().values().collect();
-        let unmatched = kuru2_unmatched_own_fills(&packet, &orders, 54);
+        assert!(
+            kuru2_unmatched_own_fills(&packet, &InstrumentId::from("KURU2.ETHUSDC"), &orders, 54)
+                .is_empty()
+        );
+        let unmatched = kuru2_unmatched_own_fills(&packet, &instrument, &orders, 54);
 
         assert_eq!(
             unmatched,
@@ -1192,6 +1285,92 @@ mod tests {
                     left_book: false,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn kuru2_forged_off_limit_fill_and_absurd_fee_are_rejected_without_changing_position() {
+        let mut bot = Bot::quoting();
+        let known = match &bot.runner.venue.client().calls[0] {
+            KuruCall::SubmitLimit(request) => request.internal_order_id.clone(),
+            call => panic!("expected first call to submit a limit order, got {call:?}"),
+        };
+        bot.runner
+            .venue
+            .client_mut()
+            .events
+            .push_back(KuruOrderEvent::Accepted {
+                timestamp: 1,
+                internal_order_id: known.clone(),
+                venue_order_id: VenueOrderId::from("100"),
+                transaction_hash: None,
+            });
+        bot.poll_venue().unwrap();
+        let order_price = bot
+            .runner
+            .engine
+            .order_manager
+            .live_order(&known)
+            .unwrap()
+            .price;
+
+        let make_packet = |trade_id: u64, price: f64, fee_quote: f64| {
+            MarketDataPacket::single(MarketDataUpdate::kuru2_trade_order(
+                "KURU2.MONUSDC",
+                monte_engine::Kuru2TradeOrderUpdate {
+                    order_book_update: OrderBookUpdate::new(
+                        BookUpdate::new(5, Side::Buy, price, 1.0, 0.0),
+                        "100",
+                        0.0,
+                    ),
+                    trade_update: TradeUpdate::new(5, Side::Sell, price, 0.002),
+                    trade_id,
+                    order_id: 100,
+                    maker_account_id: 54,
+                    taker_account_id: 9,
+                    maker_side: Side::Buy,
+                    taker_side: Side::Sell,
+                    price_raw: (price * 10_000.0).round() as u64,
+                    price,
+                    filled_size_raw: 20_000_000,
+                    filled_size: 0.002,
+                    remaining_size_raw: 0,
+                    remaining_size: 0.0,
+                    notional: price * 0.002,
+                    maker_fee_pps: 1_000,
+                    maker_fee_quote: fee_quote,
+                },
+            ))
+        };
+
+        // Above-limit and below-limit passive fills are both rejected on KURU2.
+        for (trade_id, bad_price) in [(999, 500.0), (1000, 1.0)] {
+            let err =
+                process_kuru_market_data_order_fills(&mut bot.runner, &make_packet(trade_id, bad_price, 0.0))
+                    .unwrap_err();
+            assert!(
+                format!("{err:?}").contains("price"),
+                "expected price rejection for {bad_price}, got {err:?}"
+            );
+        }
+
+        // On-limit fill with forged absurd fee_quote is rejected.
+        let err = process_kuru_market_data_order_fills(
+            &mut bot.runner,
+            &make_packet(1001, order_price, -1_000_000.0),
+        )
+        .unwrap_err();
+        assert!(
+            format!("{err:?}").contains("fee_quote"),
+            "expected fee_quote rejection, got {err:?}"
+        );
+
+        assert_eq!(
+            bot.runner
+                .engine
+                .strategy
+                .position_for_instrument(&InstrumentId::from("KURU2.MONUSDC")),
+            0.0
         );
     }
 

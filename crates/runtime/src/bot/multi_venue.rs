@@ -400,6 +400,7 @@ impl LiveVenue for MultiLiveVenue {
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError> {
         let mut kuru2 = false;
+        let wall_now_ns = now_timestamp_ns();
         for venue in &mut runner.venue.venues {
             let LiveVenueSlot::Kuru2(kuru) = &mut venue.slot else {
                 continue;
@@ -407,14 +408,17 @@ impl LiveVenue for MultiLiveVenue {
             kuru2 = true;
             kuru.apply_market_data_packet(packet);
             if let Some(account_id) = kuru.inner.client().kuru2_account_id()
-                && has_kuru2_fill_of(packet, account_id)
+                && has_kuru2_fill_of(packet, &venue.instrument, account_id)
             {
                 // Matching is by instrument and venue order id, and the fills
                 // are this account's, which no other venue of ours trades.
                 let orders: Vec<&LiveOrder> =
                     runner.engine.order_manager.orders().values().collect();
-                let unmatched = kuru2_unmatched_own_fills(packet, &orders, account_id);
-                kuru.hold_fills(unmatched, packet.timestamp());
+                let unmatched =
+                    kuru2_unmatched_own_fills(packet, &venue.instrument, &orders, account_id);
+                kuru.hold_fills(unmatched, wall_now_ns);
+            } else {
+                kuru.prune_expired_held_fills(wall_now_ns);
             }
         }
         if !kuru2 {
@@ -424,12 +428,24 @@ impl LiveVenue for MultiLiveVenue {
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }
 
-    fn sync_positions(&self, engine: &StrategyEngine) {
-        for venue in &self.venues {
-            if let LiveVenueSlot::Kuru2(kuru) = &venue.slot {
-                kuru.update_reconciled_position(
-                    engine.strategy.position_for_instrument(&venue.instrument),
-                );
+    fn sync_positions(&mut self, engine: &StrategyEngine) {
+        let wall_now_ns = now_timestamp_ns();
+        let orders = engine.order_manager.orders();
+        for venue in &mut self.venues {
+            if let LiveVenueSlot::Kuru2(kuru) = &mut venue.slot {
+                kuru.prune_expired_held_fills(wall_now_ns);
+                let position = engine.strategy.position_for_instrument(&venue.instrument);
+                let open_ids: BTreeSet<u64> = orders
+                    .values()
+                    .filter(|order| order.instrument == venue.instrument && order.is_open())
+                    .filter_map(|order| {
+                        order
+                            .venue_order_id
+                            .as_ref()
+                            .and_then(|id| id.as_str().parse::<u64>().ok())
+                    })
+                    .collect();
+                kuru.sync_tracked_state(position, open_ids);
             }
         }
     }

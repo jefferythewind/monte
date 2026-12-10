@@ -29,7 +29,7 @@ use monte_venues::evm::fees;
 use monte_venues::kuru::KuruOrderBookParams;
 use monte_venues::kuru::v2::slots::{MAX_SLOTS, SlotState};
 use monte_venues::kuru::v2::{Kuru2Context, Kuru2ReconcileReader, OccupiedSlot};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
@@ -129,6 +129,7 @@ fn reconcile_interval_from_lookup(
 /// Handle to the background KURU2 reconciliation thread.
 pub(in crate::bot) struct Kuru2Reconciler {
     position_bits: Arc<AtomicU64>,
+    open_venue_order_ids: Arc<Mutex<Option<BTreeSet<u64>>>>,
     stop: Arc<(Mutex<bool>, Condvar)>,
     fatal_rx: mpsc::Receiver<ExecutionError>,
     fatal_error: Option<ExecutionError>,
@@ -183,10 +184,12 @@ impl Kuru2Reconciler {
         timings: ReconcileTimings,
     ) -> Self {
         let position_bits = Arc::new(AtomicU64::new(starting_position.to_bits()));
+        let open_venue_order_ids = Arc::new(Mutex::new(None));
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let (fatal_tx, fatal_rx) = live_wake::channel();
 
         let thread_position = Arc::clone(&position_bits);
+        let thread_open_ids = Arc::clone(&open_venue_order_ids);
         let thread_stop = Arc::clone(&stop);
         let handle = thread::Builder::new()
             .name("kuru2-reconcile".to_owned())
@@ -196,6 +199,7 @@ impl Kuru2Reconciler {
                     context,
                     target_base_quantity,
                     thread_position,
+                    thread_open_ids,
                     thread_stop,
                     fatal_tx,
                     timings,
@@ -205,6 +209,7 @@ impl Kuru2Reconciler {
 
         Self {
             position_bits,
+            open_venue_order_ids,
             stop,
             fatal_rx,
             fatal_error: None,
@@ -213,9 +218,21 @@ impl Kuru2Reconciler {
     }
 
     /// Publish the strategy's current believed position for this instrument.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn update_position(&self, position: f64) {
         self.position_bits
             .store(position.to_bits(), Ordering::Release);
+    }
+
+    /// Publish the strategy's current believed position and `OrderManager`-open
+    /// venue order IDs for this instrument.
+    pub(super) fn update_state(&self, position: f64, open_ids: BTreeSet<u64>) {
+        self.position_bits
+            .store(position.to_bits(), Ordering::Release);
+        *self
+            .open_venue_order_ids
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(open_ids);
     }
 
     /// Check whether reconciliation has detected a fatal divergence,
@@ -260,6 +277,7 @@ impl Kuru2Reconciler {
         let handle = thread::spawn(|| {});
         Self {
             position_bits: Arc::new(AtomicU64::new(0.0f64.to_bits())),
+            open_venue_order_ids: Arc::new(Mutex::new(None)),
             stop,
             fatal_rx,
             fatal_error: None,
@@ -288,11 +306,13 @@ fn wait_or_stop(stop: &(Mutex<bool>, Condvar), duration: Duration) -> bool {
     *guard
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_reconcile_loop(
     source: impl ChainReconcileSource,
     context: Arc<Kuru2Context>,
     target_base_quantity: f64,
     position_bits: Arc<AtomicU64>,
+    open_venue_order_ids: Arc<Mutex<Option<BTreeSet<u64>>>>,
     stop: Arc<(Mutex<bool>, Condvar)>,
     fatal_tx: live_wake::WakingSender<ExecutionError>,
     timings: ReconcileTimings,
@@ -312,6 +332,7 @@ fn run_reconcile_loop(
             &context,
             target_base_quantity,
             &position_bits,
+            &open_venue_order_ids,
             &stop,
             confirm_attempts,
             timings.confirm_delay,
@@ -364,11 +385,13 @@ enum MismatchKey {
     Slot(u8),
 }
 
+#[allow(clippy::too_many_arguments)]
 fn reconcile_pass(
     source: &impl ChainReconcileSource,
     context: &Kuru2Context,
     target_base_quantity: f64,
     position_bits: &AtomicU64,
+    open_venue_order_ids: &Mutex<Option<BTreeSet<u64>>>,
     stop: &(Mutex<bool>, Condvar),
     confirm_attempts: usize,
     confirm_delay: Duration,
@@ -383,6 +406,10 @@ fn reconcile_pass(
         let (chain_occupied, actual_base) = source.read_state()?;
         let slots_after = context.slot_snapshot();
         let pos_after = f64::from_bits(position_bits.load(Ordering::Acquire));
+        let open_ids = open_venue_order_ids
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
 
         let expected_before = target_base_quantity + pos_before;
         let expected_after = target_base_quantity + pos_after;
@@ -393,6 +420,7 @@ fn reconcile_pass(
             &slots_before,
             &slots_after,
             &chain_occupied,
+            open_ids.as_ref(),
         );
         let active = match persisting {
             None => current,
@@ -439,12 +467,19 @@ fn collect_mismatches(
     slots_before: &[SlotState; MAX_SLOTS as usize],
     slots_after: &[SlotState; MAX_SLOTS as usize],
     chain_occupied: &[OccupiedSlot],
+    open_venue_order_ids: Option<&BTreeSet<u64>>,
 ) -> BTreeMap<MismatchKey, String> {
     let mut mismatches = BTreeMap::new();
     if let Some(reason) = check_balance_divergence(actual_base, expected_before, expected_after) {
         mismatches.insert(MismatchKey::Balance, reason);
     }
-    check_slot_divergences(slots_before, slots_after, chain_occupied, &mut mismatches);
+    check_slot_divergences(
+        slots_before,
+        slots_after,
+        chain_occupied,
+        open_venue_order_ids,
+        &mut mismatches,
+    );
     mismatches
 }
 
@@ -484,6 +519,7 @@ fn check_slot_divergences(
     before: &[SlotState; MAX_SLOTS as usize],
     after: &[SlotState; MAX_SLOTS as usize],
     chain_occupied: &[OccupiedSlot],
+    open_venue_order_ids: Option<&BTreeSet<u64>>,
     out: &mut BTreeMap<MismatchKey, String>,
 ) {
     let mut chain = [None; MAX_SLOTS as usize];
@@ -517,6 +553,15 @@ fn check_slot_divergences(
                 format!(
                     "KURU2 slot {slot_idx} mismatch: local {:?}, on-chain {:?}",
                     slot_after.order_id, chain_order_id
+                ),
+            );
+        } else if let (Some(oid), Some(open_ids)) = (*chain_order_id, open_venue_order_ids)
+            && !open_ids.contains(&oid)
+        {
+            out.insert(
+                MismatchKey::Slot(slot_idx as u8),
+                format!(
+                    "KURU2 slot {slot_idx} holds order {oid} on chain after OrderManager closed it"
                 ),
             );
         }
@@ -665,8 +710,14 @@ mod tests {
             },
         ];
         let mut out = BTreeMap::new();
-        check_slot_divergences(&snap_before, &snap_after, &chain_ok, &mut out);
+        check_slot_divergences(&snap_before, &snap_after, &chain_ok, None, &mut out);
         assert!(out.is_empty(), "unexpected mismatches: {out:?}");
+
+        // Settled slot 2 holds order 100 on chain and in SlotBook, but OrderManager closed it.
+        let mut out = BTreeMap::new();
+        let closed = BTreeSet::new();
+        check_slot_divergences(&snap_before, &snap_after, &chain_ok, Some(&closed), &mut out);
+        assert!(out.contains_key(&MismatchKey::Slot(2)));
 
         // Settled slot 2 has wrong order_id on-chain (100 vs 101).
         let mut out = BTreeMap::new();
@@ -677,6 +728,7 @@ mod tests {
                 slot: 2,
                 order_id: 101,
             }],
+            None,
             &mut out,
         );
         assert!(out.contains_key(&MismatchKey::Slot(2)));
@@ -696,6 +748,7 @@ mod tests {
                     order_id: 555,
                 },
             ],
+            None,
             &mut out,
         );
         assert!(out.contains_key(&MismatchKey::Slot(MAX_SLOTS)));

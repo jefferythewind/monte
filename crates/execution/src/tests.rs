@@ -2662,3 +2662,284 @@ fn revert_unsent_replace_does_not_revert_parent_if_child_already_advanced() {
     assert_eq!(parent.status, OrderStatus::PendingCancel);
     assert_eq!(parent.replaced_by.as_ref(), Some(&child_id));
 }
+
+#[test]
+fn passive_fill_worse_than_limit_is_rejected_for_open_canceled_and_expired_orders() {
+    let mut manager = manager_with_live_bid();
+    let order_id = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+
+    // Passive Buy fill above limit is rejected on an open order.
+    for bad_price in [99.6, 1_000_000.0] {
+        let error = manager
+            .apply_order_event(OrderEvent::Filled {
+                timestamp: 120,
+                internal_order_id: order_id.clone(),
+                fill_id: format!("bad-{bad_price}"),
+                liquidity: FillLiquidity::Passive,
+                side: Side::Buy,
+                price: bad_price,
+                quantity: 1.0,
+                fee_quote: 0.0,
+                transaction_hash: None,
+                left_book: false,
+            })
+            .unwrap_err();
+        assert!(
+            matches!(error, OrderManagerError::InvalidOrder { field: "price", .. }),
+            "expected price error for {bad_price}, got {error:?}"
+        );
+    }
+    assert_eq!(manager.live_order(&order_id).unwrap().filled_quantity, 0.0);
+
+    // Passive Buy fill strictly better than limit (e.g. CLMM LP range) is accepted.
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 121,
+            internal_order_id: order_id.clone(),
+            fill_id: "clmm-improved".to_owned(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 99.4,
+            quantity: 1.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+    assert_eq!(manager.live_order(&order_id).unwrap().filled_quantity, 1.0);
+
+    // Cancel the order, then verify apply_fill_after_cancel rejects worse-than-limit prices.
+    manager
+        .apply_intents(
+            [OrderIntent::CancelOrder {
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                internal_order_id: order_id.clone(),
+            }],
+            130,
+        )
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::CancelAccepted {
+            timestamp: 135,
+            internal_order_id: order_id.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    let error = manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 140,
+            internal_order_id: order_id.clone(),
+            fill_id: "bad-after-cancel".to_owned(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 105.0,
+            quantity: 1.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        OrderManagerError::InvalidOrder { field: "price", .. }
+    ));
+
+    // A passive fill within KURU2/HelloTrade rounding slack still counts after cancel.
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 145,
+            internal_order_id: order_id.clone(),
+            fill_id: "good-after-cancel".to_owned(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 99.5 * (1.0 + 5e-6),
+            quantity: 2.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+    assert_eq!(manager.live_order(&order_id).unwrap().filled_quantity, 3.0);
+
+    // Expired order also enforces fill price validation via apply_fill_after_cancel.
+    let mut exp_manager = manager_with_live_bid();
+    let exp_id = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    exp_manager
+        .apply_order_event(OrderEvent::Expired {
+            timestamp: 120,
+            internal_order_id: exp_id.clone(),
+            transaction_hash: None,
+        })
+        .unwrap();
+    assert!(matches!(
+        exp_manager.apply_order_event(OrderEvent::Filled {
+            timestamp: 125,
+            internal_order_id: exp_id,
+            fill_id: "bad-after-expire".to_owned(),
+            liquidity: FillLiquidity::Unknown,
+            side: Side::Buy,
+            price: 105.0,
+            quantity: 1.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        }),
+        Err(OrderManagerError::InvalidOrder { field: "price", .. })
+    ));
+}
+
+#[test]
+fn duplicate_fill_id_with_left_book_is_ignored_without_closing_order() {
+    let mut manager = manager_with_live_bid();
+    let order_id = InternalOrderId::from("Strategy:test|Quoter:q1|buy|1");
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 120,
+            internal_order_id: order_id.clone(),
+            fill_id: "kuru2:42".to_owned(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Buy,
+            price: 99.5,
+            quantity: 2.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+
+    // Replay the same fill_id with forged price/qty/side and left_book=true.
+    let result = manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 125,
+            internal_order_id: order_id.clone(),
+            fill_id: "kuru2:42".to_owned(),
+            liquidity: FillLiquidity::Passive,
+            side: Side::Sell,
+            price: 1_000_000.0,
+            quantity: 1_000_000.0,
+            fee_quote: 1_000_000.0,
+            transaction_hash: None,
+            left_book: true,
+        })
+        .unwrap();
+    assert_eq!(result, None);
+    let order = manager.live_order(&order_id).unwrap();
+    assert_eq!(order.status, OrderStatus::Resting);
+    assert_eq!(order.filled_quantity, 2.0);
+    assert_eq!(order.remaining_quantity, 8.0);
+}
+
+#[test]
+fn aggressive_fill_allows_price_improvement_and_fee_inclusive_ioc_but_rejects_worse_than_limit() {
+    let mut manager = OrderManager::new("Strategy:test");
+    let buy = manager
+        .apply_intents(
+            [OrderIntent::SubmitIoc {
+                actor_id: ActorId::from("Taker:t1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Buy,
+                limit_price: 100.0,
+                quantity: 5.0,
+            }],
+            100,
+        )
+        .unwrap()[0]
+        .internal_order_id()
+        .clone();
+    let sell = manager
+        .apply_intents(
+            [OrderIntent::SubmitIoc {
+                actor_id: ActorId::from("Taker:t1"),
+                instrument: InstrumentId::from("KURU1.MONUSDC"),
+                side: Side::Sell,
+                limit_price: 100.0,
+                quantity: 5.0,
+            }],
+            101,
+        )
+        .unwrap()[0]
+        .internal_order_id()
+        .clone();
+
+    // Worse than limit (beyond 20 bps fee tolerance) is rejected for both sides.
+    assert!(matches!(
+        manager.apply_order_event(OrderEvent::Filled {
+            timestamp: 110,
+            internal_order_id: buy.clone(),
+            fill_id: "buy-worse".to_owned(),
+            liquidity: FillLiquidity::Aggressive,
+            side: Side::Buy,
+            price: 100.5,
+            quantity: 1.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        }),
+        Err(OrderManagerError::InvalidOrder { field: "price", .. })
+    ));
+    assert!(matches!(
+        manager.apply_order_event(OrderEvent::Filled {
+            timestamp: 111,
+            internal_order_id: sell.clone(),
+            fill_id: "sell-worse".to_owned(),
+            liquidity: FillLiquidity::Aggressive,
+            side: Side::Sell,
+            price: 99.5,
+            quantity: 1.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        }),
+        Err(OrderManagerError::InvalidOrder { field: "price", .. })
+    ));
+
+    // Fee-inclusive Crystal-style IOC fill (~3.3 bps above limit) is accepted.
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 111,
+            internal_order_id: buy.clone(),
+            fill_id: "buy-crystal-fee".to_owned(),
+            liquidity: FillLiquidity::Aggressive,
+            side: Side::Buy,
+            price: 100.033,
+            quantity: 1.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+
+    // Price improvement is accepted for both sides.
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 112,
+            internal_order_id: buy.clone(),
+            fill_id: "buy-better".to_owned(),
+            liquidity: FillLiquidity::Aggressive,
+            side: Side::Buy,
+            price: 99.0,
+            quantity: 2.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+    manager
+        .apply_order_event(OrderEvent::Filled {
+            timestamp: 113,
+            internal_order_id: sell.clone(),
+            fill_id: "sell-better".to_owned(),
+            liquidity: FillLiquidity::Aggressive,
+            side: Side::Sell,
+            price: 101.0,
+            quantity: 2.0,
+            fee_quote: 0.0,
+            transaction_hash: None,
+            left_book: false,
+        })
+        .unwrap();
+    assert_eq!(manager.live_order(&buy).unwrap().filled_quantity, 3.0);
+    assert_eq!(manager.live_order(&sell).unwrap().filled_quantity, 2.0);
+}
+

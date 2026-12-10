@@ -1,4 +1,4 @@
-use crate::{LiveOrder, OrderManagerError, OrderStatus, RejectReason};
+use crate::{FillLiquidity, LiveOrder, OrderManagerError, OrderStatus, RejectReason};
 use monte_core::{Side, Timestamp, VenueOrderId};
 
 /// The submit reached the book. A cancel sent before the ack is still in
@@ -117,10 +117,56 @@ fn fill_slack(order_quantity: f64) -> f64 {
     f64::EPSILON.max(order_quantity.abs() * 1e-12)
 }
 
+/// Relative tolerance for passive fill-price validation against the order's
+/// limit price, absorbing venue raw-tick conversion (`1e-6` on KURU2) and
+/// derived average-price rounding (e.g. HelloTrade settle).
+fn passive_price_slack(order_price: f64) -> f64 {
+    f64::EPSILON.max(order_price.abs() * 1e-5)
+}
+
+/// Relative tolerance for aggressive/unknown fill-price validation against the
+/// order's limit price, absorbing venues whose trade events report net-of-fee
+/// effective prices (such as Crystal IOC fills).
+fn aggressive_price_slack(order_price: f64) -> f64 {
+    f64::EPSILON.max(order_price.abs() * 2e-3)
+}
+
+fn validate_fill_price(
+    order: &LiveOrder,
+    liquidity: FillLiquidity,
+    price: f64,
+) -> Result<(), OrderManagerError> {
+    // Both passive (including CLMM LP-range fills that execute strictly better
+    // than order.price) and aggressive fills must not execute worse than the
+    // order's limit price. Untrusted KURU2 market-data passive fills enforce
+    // an additional two-sided match against order.price at the runtime boundary.
+    let slack = match liquidity {
+        FillLiquidity::Passive => passive_price_slack(order.price),
+        FillLiquidity::Aggressive | FillLiquidity::Unknown => aggressive_price_slack(order.price),
+    };
+    let violates_limit = match order.side {
+        Side::Buy => price > order.price + slack,
+        Side::Sell => price < order.price - slack,
+    };
+    if violates_limit {
+        return Err(OrderManagerError::InvalidOrder {
+            field: "price",
+            message: format!(
+                "fill price {price} is worse than {} limit price {}",
+                order.side.as_str(),
+                order.price
+            ),
+        });
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_fill(
     order: &mut LiveOrder,
     timestamp: Timestamp,
     fill_id: &str,
+    liquidity: FillLiquidity,
     side: Side,
     price: f64,
     quantity: f64,
@@ -141,7 +187,9 @@ pub(crate) fn apply_fill(
     }
 
     if matches!(order.status, OrderStatus::Canceled | OrderStatus::Expired) {
-        return apply_fill_after_cancel(order, timestamp, fill_id, side, quantity, fee_quote);
+        return apply_fill_after_cancel(
+            order, timestamp, fill_id, liquidity, side, price, quantity, fee_quote,
+        );
     }
 
     if !matches!(
@@ -160,6 +208,7 @@ pub(crate) fn apply_fill(
             message: "fill side does not match order side".to_owned(),
         });
     }
+    validate_fill_price(order, liquidity, price)?;
     if quantity > order.remaining_quantity + fill_slack(order.quantity) {
         return Err(OrderManagerError::InvalidOrder {
             field: "quantity",
@@ -219,11 +268,14 @@ pub(crate) fn apply_left_book(order: &mut LiveOrder, timestamp: Timestamp) -> bo
 /// The same holds after an expiry: an order waiting in `PendingFill` can see
 /// its remainder expire before the fill its cancel reject promised arrives.
 /// It can be for at most the quantity the order had not filled.
+#[allow(clippy::too_many_arguments)]
 fn apply_fill_after_cancel(
     order: &mut LiveOrder,
     timestamp: Timestamp,
     fill_id: &str,
+    liquidity: FillLiquidity,
     side: Side,
+    price: f64,
     quantity: f64,
     fee_quote: f64,
 ) -> Result<bool, OrderManagerError> {
@@ -233,6 +285,7 @@ fn apply_fill_after_cancel(
             message: "fill side does not match order side".to_owned(),
         });
     }
+    validate_fill_price(order, liquidity, price)?;
     let unfilled = order.quantity - order.filled_quantity;
     if quantity > unfilled + fill_slack(order.quantity) {
         return Err(OrderManagerError::InvalidOrder {

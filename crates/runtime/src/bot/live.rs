@@ -24,23 +24,17 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError>;
 
-    /// Publish strategy positions to venues with background reconciliation.
-    fn sync_positions(&self, _engine: &StrategyEngine) {}
+    /// Publish strategy positions and open orders to venues with background reconciliation.
+    fn sync_positions(&mut self, _engine: &StrategyEngine) {}
     /// Called as graceful shutdown starts, before its cancels.
     fn begin_shutdown(&mut self) {}
-
     /// Added to the shutdown line when shutdown left something undone, such
     /// as a venue that failed while its cancels went out.
-    fn shutdown_summary(&self) -> Option<String> {
-        None
-    }
-
+    fn shutdown_summary(&self) -> Option<String> { None }
     /// The venue's last step of a graceful shutdown, after the strategy's own
     /// cancels: cancel whatever the account still rests that the strategy
     /// does not know of. Returns a summary for the shutdown line, if it ran.
-    fn sweep_after_shutdown(&mut self) -> Result<Option<String>, CliError> {
-        Ok(None)
-    }
+    fn sweep_after_shutdown(&mut self) -> Result<Option<String>, CliError> { Ok(None) }
 }
 
 /// Run a live venue: NATS market data in, venue orders out, until a signal,

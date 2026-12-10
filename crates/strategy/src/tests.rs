@@ -3537,11 +3537,11 @@ fn quote_with_ask_resting(options: RuntimeBuildOptions) -> (StrategyEngine, Inte
 /// them resting until a valuation next moves.
 #[test]
 fn a_fill_past_drawdown_shutdown_cancels_the_rest_at_once() {
-    let (mut engine, buy_order_id, _) =
+    let (mut engine, buy_order_id, buy_price) =
         quote_with_ask_resting(RuntimeBuildOptions::new(0.01).with_strategy_id("Strategy:engine"));
     assert_eq!(engine.strategy.state.mode, StrategyMode::Normal);
 
-    // 1000 bought 2 above a fair value of about 100: drawdown about 2000.
+    // Fill at the order's limit price with a fee that takes drawdown past drawdown_shutdown.
     let fill_cycle = engine
         .on_order_event(OrderEvent::Filled {
             timestamp: 7,
@@ -3549,9 +3549,9 @@ fn a_fill_past_drawdown_shutdown_cancels_the_rest_at_once() {
             fill_id: "fill-1".to_owned(),
             liquidity: FillLiquidity::Unknown,
             side: Side::Buy,
-            price: 102.0,
+            price: buy_price,
             quantity: 1000.0,
-            fee_quote: 0.0,
+            fee_quote: 2000.0,
             transaction_hash: None,
             left_book: true,
         })

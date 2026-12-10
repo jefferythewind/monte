@@ -3776,39 +3776,142 @@ mod tests {
         }
     }
 
-    /// KURU2 frees an order's slot only on an explicit removal: a snapshot
-    /// can predate an order a receipt has already confirmed.
+    /// Unconfirmed market-data removals (and snapshots) do not free a KURU2
+    /// slot; a slot is freed only after the strategy's own RPC confirms the
+    /// order is no longer resting on chain.
     #[test]
-    fn kuru_live_safety_venue_reports_removed_orders_to_the_client_but_not_snapshots() {
+    fn kuru_live_safety_venue_frees_slot_only_after_rpc_confirms_removal() {
+        use monte_venues::kuru::v2::{
+            Kuru2Context, Kuru2Gas, Kuru2SlotConfirmer, Kuru2SlotConfirmerConfig, Kuru2SlotReader,
+            slots::{MAX_SLOTS, SlotBook},
+        };
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicU32, Ordering},
+        };
+
+        struct FakeReader {
+            slots: Arc<Mutex<[u64; MAX_SLOTS as usize]>>,
+            reads: Arc<AtomicU32>,
+        }
+        impl Kuru2SlotReader for FakeReader {
+            fn read_slot_order_id(
+                &self,
+                slot: u8,
+            ) -> Result<u64, monte_venues::kuru::KuruClientError> {
+                self.reads.fetch_add(1, Ordering::Relaxed);
+                Ok(self.slots.lock().unwrap()[usize::from(slot)])
+            }
+        }
+
+        let chain_slots = Arc::new(Mutex::new([0u64; MAX_SLOTS as usize]));
+        let reads = Arc::new(AtomicU32::new(0));
+        chain_slots.lock().unwrap()[0] = 41;
+        let ctx = Arc::new(Kuru2Context::new(
+            54,
+            "0xmarket",
+            1,
+            1,
+            Kuru2Gas::default(),
+            SlotBook::with_occupants(&[(0, 41)]),
+        ));
+        let confirmer = Kuru2SlotConfirmer::spawn(
+            FakeReader {
+                slots: Arc::clone(&chain_slots),
+                reads: Arc::clone(&reads),
+            },
+            Arc::clone(&ctx),
+            Kuru2SlotConfirmerConfig {
+                retry_delay: Duration::from_millis(5),
+                max_attempts: 2,
+                cooldown: Duration::ZERO,
+            },
+        );
         let inner = KuruExecutionVenue::new(
             RecordingKuruClient::default(),
             KuruMarket::new("KURU2.TEST", "0xmarket"),
         );
-        let mut venue = KuruLiveSafetyVenue::new(inner);
-        let update = |order_id: &str, qty_after: f64| {
-            monte_engine::MarketDataUpdate::kuru2_order_update(
-                "KURU2.TEST",
-                monte_engine::Kuru2SourceEventType::OrderRemoved,
-                monte_feed::OrderBookUpdate::new(
-                    monte_feed::BookUpdate::new(11, monte_core::Side::Buy, 1.0, 2.0, 1.0),
-                    order_id,
-                    qty_after,
+        let mut venue = KuruLiveSafetyVenue::with_slot_confirmer(inner, confirmer);
+        venue.live_venue_order_ids.insert("41".into());
+
+        let trade_packet = MarketDataPacket::single(monte_engine::MarketDataUpdate::kuru2_trade_order(
+            "KURU2.TEST",
+            monte_engine::Kuru2TradeOrderUpdate {
+                order_book_update: monte_feed::OrderBookUpdate::new(
+                    monte_feed::BookUpdate::new(11, monte_core::Side::Buy, 1.0, 2.0, 0.0),
+                    "41",
+                    0.0,
                 ),
-            )
-        };
-        venue.apply_market_data_packet(&MarketDataPacket::new(vec![
-            update("41", 0.0),
-            update("42", 1.0),
+                trade_update: monte_feed::TradeUpdate::new(11, monte_core::Side::Sell, 1.0, 2.0),
+                trade_id: 7,
+                order_id: 41,
+                maker_account_id: 54,
+                taker_account_id: 9,
+                maker_side: monte_core::Side::Buy,
+                taker_side: monte_core::Side::Sell,
+                price_raw: 10_000,
+                price: 1.0,
+                filled_size_raw: 2,
+                filled_size: 2.0,
+                remaining_size_raw: 0,
+                remaining_size: 0.0,
+                notional: 2.0,
+                maker_fee_pps: 0,
+                maker_fee_quote: 0.0,
+            },
+        ));
+        let unrelated_packet = MarketDataPacket::single(
             monte_engine::MarketDataUpdate::kuru2_order_book_snapshot(
                 monte_engine::BookSnapshot::new(
-                    11,
+                    12,
                     "KURU2.TEST",
                     Vec::<monte_feed::FeedBookLevel>::new(),
                     Vec::<monte_feed::FeedBookLevel>::new(),
                 ),
             ),
-        ]));
+        );
+
+        // Chain still holds order 41 (forged or unfinalized removal): wait until
+        // both RPC attempts complete, then verify slot is NOT freed.
+        venue.apply_market_data_packet(&trade_packet);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && reads.load(Ordering::Relaxed) < 2 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(reads.load(Ordering::Relaxed) >= 2);
+        venue.poll();
+        assert!(venue.inner.client().gone.is_empty());
+        assert!(venue.live_venue_order_ids.contains(&VenueOrderId::from("41")));
+
+        // An intervening market-data packet must NOT wipe filled_by_packet before RPC confirms.
+        venue.apply_market_data_packet(&unrelated_packet);
+
+        // Once chain clears slot 0 and market data reports removal, RPC confirms and frees it.
+        chain_slots.lock().unwrap()[0] = 0;
+        venue.apply_market_data_packet(&trade_packet);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < deadline && venue.inner.client().gone.is_empty() {
+            venue.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(venue.inner.client().gone, vec![VenueOrderId::from("41")]);
+        assert!(!venue.live_venue_order_ids.contains(&VenueOrderId::from("41")));
+
+        // Canceling the now RPC-confirmed filled order is rejected as OrderAlreadyFilled,
+        // not Expired, even though unrelated_packet arrived in between.
+        let mut cancel = cancel_request("client-41", "41");
+        cancel.instrument = "KURU2.TEST".into();
+        venue.cancel(cancel).unwrap();
+        assert_eq!(
+            venue.poll(),
+            vec![OrderEvent::CancelRejected {
+                timestamp: 10,
+                internal_order_id: "client-41".into(),
+                reason: RejectReason::OrderAlreadyFilled,
+                transaction_hash: None,
+            }]
+        );
+        assert!(venue.check_health().is_ok());
     }
 
     #[test]
@@ -4059,14 +4162,12 @@ mod tests {
         );
     }
 
-    /// A packet whose trades fill two of our orders reaches the strategy one
-    /// fill at a time, so it can cancel the second before that order's own
-    /// fill arrives. The cancel of an order a trade took off the book is
-    /// rejected as already filled, which stays valid once the fill lands; an
-    /// expiry would not. An order removed without a
-    /// trade still expires.
+    /// Unconfirmed market-data removals (whether trade or order-removed) do
+    /// not suppress cancels: cancels are sent to chain anyway, where
+    /// `replaceBySlotPacked` is a no-op on an empty slot and cancels a real
+    /// resting order if the market data was forged.
     #[test]
-    fn kuru_live_safety_venue_rejects_a_cancel_of_an_order_this_packet_filled() {
+    fn kuru_live_safety_venue_sends_cancel_when_market_data_removal_is_unconfirmed() {
         use monte_core::Side;
         use monte_feed::{BookUpdate, OrderBookUpdate, TradeUpdate};
         let inner = KuruExecutionVenue::new(
@@ -4119,23 +4220,9 @@ mod tests {
             venue.cancel(cancel).unwrap();
         }
 
-        assert!(venue.inner.client().cancels.is_empty());
-        assert_eq!(
-            venue.poll(),
-            vec![
-                OrderEvent::CancelRejected {
-                    timestamp: 10,
-                    internal_order_id: "client-41".into(),
-                    reason: RejectReason::OrderAlreadyFilled,
-                    transaction_hash: None,
-                },
-                OrderEvent::Expired {
-                    timestamp: 10,
-                    internal_order_id: "client-42".into(),
-                    transaction_hash: None,
-                },
-            ]
-        );
+        // Both cancels go to chain because neither removal was confirmed via RPC.
+        assert_eq!(venue.inner.client().cancels.len(), 2);
+        assert!(venue.poll().is_empty());
     }
 
     #[test]
@@ -4234,9 +4321,11 @@ mod tests {
             matches!(&events[2], OrderEvent::Accepted { internal_order_id, .. }
             if internal_order_id.as_str() == "client-2")
         );
-        assert_eq!(venue.inner.client().gone, vec![VenueOrderId::from("10")]);
+        // Without RPC confirmation, releasing a held fill does not free the slot
+        // or mark the order absent from live_venue_order_ids.
+        assert!(venue.inner.client().gone.is_empty());
         assert!(
-            !venue
+            venue
                 .live_venue_order_ids
                 .contains(&VenueOrderId::from("10"))
         );
@@ -4261,9 +4350,10 @@ mod tests {
             KuruMarket::new("KURU2.TEST", "0xmarket"),
         );
         let mut venue = KuruLiveSafetyVenue::new(inner);
-        venue.hold_fills(vec![held_fill("10", 1, true)], 1);
+        // Even a forged future packet timestamp (u64::MAX) expires on wall-clock time.
+        venue.hold_fills(vec![held_fill("10", u64::MAX, true)], 1);
         venue.hold_fills(vec![held_fill("11", 25_000_000_000, false)], 25_000_000_000);
-        // 31s after the first fill: it is dropped, the second still held.
+        // 31s after the first fill on the local wall clock: it is dropped, the second still held.
         venue.hold_fills(Vec::new(), 31_000_000_001);
         venue
             .inner
@@ -4282,11 +4372,10 @@ mod tests {
         assert!(venue.inner.client().gone.is_empty());
     }
 
-    /// A released held fill reaches the strategy behind its acceptance, so a
-    /// cancel the strategy sends on that acceptance is refused as already
-    /// filled. An expiry would close the order before its own fill lands.
+    /// Without RPC confirmation, a cancel of an order that a held fill claimed
+    /// emptied is still sent to chain rather than suppressed locally.
     #[test]
-    fn kuru_live_safety_venue_refuses_a_cancel_of_an_order_a_held_fill_emptied() {
+    fn kuru_live_safety_venue_sends_cancel_of_order_unconfirmed_held_fill_emptied() {
         let inner = KuruExecutionVenue::new(
             RecordingKuruClient::default(),
             KuruMarket::new("KURU2.TEST", "0xmarket"),
@@ -4312,8 +4401,6 @@ mod tests {
         // The packet carrying the fill, before any receipt names order 10.
         venue.apply_market_data_packet(&removed("10", 15));
         venue.hold_fills(vec![held_fill("10", 15, true)], 15);
-        // A packet lands before the receipt does, clearing `filled_by_packet`.
-        // Receipts lag their block, so this is the ordinary case.
         venue.apply_market_data_packet(&removed("41", 16));
         venue
             .inner
@@ -4336,17 +4423,9 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(
-            venue.poll(),
-            vec![OrderEvent::CancelRejected {
-                timestamp: 21,
-                internal_order_id: "client-1".into(),
-                reason: RejectReason::OrderAlreadyFilled,
-                transaction_hash: None,
-            }]
-        );
-        // The cancel is answered here, not sent on chain.
-        assert!(venue.inner.client().cancels.is_empty());
+        // Cancel goes on chain because no RPC confirmation freed the order yet.
+        assert_eq!(venue.inner.client().cancels.len(), 1);
+        assert!(venue.poll().is_empty());
     }
 
     /// A GTC limit order that partially takes liquidity on arrival and rests
@@ -4467,17 +4546,14 @@ mod tests {
                     && *liquidity == FillLiquidity::Passive
                     && *left_book
         ));
-        assert_eq!(
-            venue.inner.client().gone,
-            vec![VenueOrderId::from("10"), VenueOrderId::from("11")]
-        );
+        assert!(venue.inner.client().gone.is_empty());
         assert!(
-            !venue
+            venue
                 .live_venue_order_ids
                 .contains(&VenueOrderId::from("10"))
         );
         assert!(
-            !venue
+            venue
                 .live_venue_order_ids
                 .contains(&VenueOrderId::from("11"))
         );

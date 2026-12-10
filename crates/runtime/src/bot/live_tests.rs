@@ -554,7 +554,7 @@ fn the_markout_timer_scores_fills_and_packets_do_not() {
             timestamp: now_timestamp_ns(),
             internal_order_id: order_id.clone(),
             fill_id: "fill-0".to_owned(),
-            liquidity: monte_execution::FillLiquidity::Passive,
+            liquidity: monte_execution::FillLiquidity::Aggressive,
             side: order.side,
             price: fill_price,
             quantity: order.remaining_quantity,
