@@ -10,18 +10,20 @@
 //! key, taken from one queue in the order the strategy sent them. Why that
 //! is safe across keys is in `docs/architecture/kuru-relay.md`.
 //!
-//! As with a direct send, a refusal is fatal but does not stop the worker,
-//! so graceful-shutdown cancels still go out. A send whose reply was lost
-//! (a timeout, a dropped connection) may still have been broadcast: the
-//! worker waits out its intent's deadline and reads from the chain whether it
-//! ran ([`super::lost_intent`]). Only if that fails is it fatal, and the
-//! shutdown sweep ([`super::shutdown`]) cancels whatever it left resting.
+//! A send whose reply was lost (a timeout, a dropped connection) or that
+//! received a non-resent `REJECTED` or `UNKNOWN` reply may still have been
+//! broadcast: the worker waits out its intent's deadline and reads from the
+//! chain whether it ran ([`super::lost_intent`]). Permanent `REJECTED`
+//! refusals (once confirmed never run), pre-send failures, and unreadable
+//! chain checks are fatal but do not stop the worker, so graceful-shutdown
+//! cancels still go out, and the shutdown sweep ([`super::shutdown`]) cancels
+//! whatever was left resting.
 
 use super::intent::{IntentHeader, WalletIntent};
 use super::lost_intent::{LostIntent, intent_ran, ran_in, resolve_lost_intent};
 use super::receipt::relayed_intent_failure;
 use super::relay::{Login, RelayClient, RelayError, Submitted, base_url, now_ms};
-use super::shutdown::{SIGNING_CLOSED, SigningGate};
+use super::shutdown::SigningGate;
 use super::wallet::{AccountCoreReader, Delegation, Deployment};
 use super::*;
 use crate::evm::abi::encode_call;
@@ -33,8 +35,9 @@ use std::sync::{Condvar, Mutex};
 /// Unix seconds an intent stays valid after it is signed. A quote that has not
 /// reached Relay in this long is stale anyway.
 const DEFAULT_DEADLINE: Duration = Duration::from_secs(10);
-/// How many times a refusal Relay calls retryable, or a connect failure, is
-/// retried, and the longest wait honored between tries.
+/// How many times a `Replace` intent is retried on `CONNECT` or an allowlisted
+/// pre-broadcast `REJECTED` code (`RATE_LIMITED`), and the longest wait
+/// honored between tries.
 const MAX_RETRIES: usize = 3;
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(2);
 /// How often an idle sender checks its token and socket, so a renewal or a
@@ -67,6 +70,10 @@ pub(crate) struct Kuru2Relay {
     rpc: JsonRpc,
     /// The header of the intent the last [`Self::submit`] signed, if any.
     signed: Option<IntentHeader>,
+    /// Earlier headers signed during the last [`Self::submit`] that were
+    /// superseded by a resend; each must be checked on chain after its
+    /// deadline so a duplicate execution is fatal.
+    superseded: Vec<IntentHeader>,
 }
 
 impl Kuru2Relay {
@@ -131,6 +138,7 @@ impl Kuru2Relay {
             gate: SigningGate::default(),
             rpc: JsonRpc::new(tx_client.rpc.url(), Some(LOST_INTENT_READ_TIMEOUT))?,
             signed: None,
+            superseded: Vec::new(),
         })
     }
 
@@ -145,6 +153,8 @@ impl Kuru2Relay {
         let mut relay = self.clone();
         relay.gate = SigningGate::default();
         relay.last_nonce = relay.last_nonce.max(after_nonce);
+        relay.signed = None;
+        relay.superseded.clear();
         relay
     }
 
@@ -159,21 +169,27 @@ impl Kuru2Relay {
         self.last_nonce
     }
 
-    /// Sign `intent` and submit it, retrying what Relay calls retryable and a
-    /// socket that never took the message (`CONNECT`). Each try signs the
-    /// intent afresh under a new nonce, since Relay refuses a nonce on a
-    /// connection that is not above the last it saw there: Relay refused the
-    /// earlier one or never saw it, so nothing went out under it. Any failure
-    /// after the message may have reached Relay is returned, since a resend
-    /// could broadcast it twice.
+    /// Sign `intent` and submit it. Only non-`Batch` intents may be re-signed
+    /// and resent, and only on a pre-broadcast failure: `CONNECT`, an HTTP 401
+    /// refusing the `/relay/ws` upgrade (once), or an allowlisted pre-broadcast
+    /// `REJECTED` code (`RATE_LIMITED`). Every `UNKNOWN` reply (except
+    /// `BROADCAST_RESULT_UNKNOWN` with a valid candidate hash) and every
+    /// non-allowlisted `REJECTED` reply (including WebSocket
+    /// `AUTHENTICATION_FAILED`) is returned for lost-reply chain settlement.
+    ///
+    /// Every header signed before a resend is kept in `self.superseded` so the
+    /// caller can verify on chain after its deadline that it never ran.
     pub(crate) fn submit(
         &mut self,
         intent: &WalletIntent,
         client_order_id: [u8; 32],
     ) -> Result<Submitted, RelayError> {
+        self.signed = None;
+        self.superseded.clear();
         let mut renewed = false;
         let mut retries = 0;
         let started = now_ms() / 1000;
+        let may_resend = intent.may_resend();
         loop {
             self.signed = None;
             let header = IntentHeader {
@@ -185,14 +201,7 @@ impl Kuru2Relay {
                 client_order_id,
             };
             if !self.gate.admit(header.nonce, header.deadline) {
-                return Err(RelayError {
-                    code: SIGNING_CLOSED.to_owned(),
-                    message: "the shutdown sweep has stopped signing".to_owned(),
-                    http_status: None,
-                    retryable: false,
-                    retry_after: None,
-                    candidate_tx_hash: None,
-                });
+                return Err(RelayError::signing_closed());
             }
             let payload = intent.signed_payload(self.client.signer(), self.chain_id, &header)?;
             self.signed = Some(header);
@@ -203,15 +212,33 @@ impl Kuru2Relay {
                         eprintln!("{error}; polling candidate {}", submitted.tx_hash());
                         return Ok(submitted);
                     }
-                    if error.is_authentication() && !renewed {
-                        renewed = true;
-                        self.client.drop_session();
-                        continue;
-                    }
                     // A call this old is stale, as its first intent would be.
                     let expired = now_ms() / 1000 >= started + self.deadline.as_secs();
-                    if !error.retryable || retries >= MAX_RETRIES || expired {
+                    if error.is_authentication() {
+                        self.client.drop_session();
+                        // Only an HTTP 401 on the /relay/ws upgrade happened
+                        // before the signed intent was written. A WebSocket
+                        // AUTHENTICATION_FAILED reply may follow a broadcast,
+                        // so never resend it.
+                        if may_resend && error.is_upgrade_authentication() && !renewed && !expired
+                        {
+                            renewed = true;
+                            continue;
+                        }
                         return Err(error);
+                    }
+                    let can_retry =
+                        may_resend && (error.is_connect() || error.is_allowlisted_rejection());
+                    if !can_retry || retries >= MAX_RETRIES || expired {
+                        return Err(error);
+                    }
+                    // Only intents that reached Relay (allowlisted REJECTED)
+                    // could possibly be broadcast later; CONNECT failures never
+                    // wrote bytes on the wire.
+                    if error.is_allowlisted_rejection()
+                        && let Some(previous) = self.signed.take()
+                    {
+                        self.superseded.push(previous);
                     }
                     retries += 1;
                     eprintln!("{error}; resending ({retries}/{MAX_RETRIES})");
@@ -285,14 +312,22 @@ fn unreadable_receipt(nonce: u64, tx_hash: &str, detail: &str) -> KuruClientErro
     ))
 }
 
-/// An intent answered as failed from `named`'s receipt, which does not show
-/// it: a failing intent rolls back its wallet log.
-struct Unverified {
-    intent: SentIntent,
-    named: String,
+/// Why an intent is verified on chain after its deadline.
+enum UnverifiedKind {
+    /// Answered as failed from `named`'s receipt, which does not show it:
+    /// a failing intent rolls back its wallet log.
+    FailedReceipt { named: String },
+    /// Signed on an earlier attempt of a retried call and superseded by a
+    /// newer nonce; Relay may still have broadcast it.
+    Superseded,
 }
 
-/// How many times the check of a failed intent reads the chain before it
+struct Unverified {
+    intent: SentIntent,
+    kind: UnverifiedKind,
+}
+
+/// How many times the check of an unverified intent reads the chain before it
 /// gives up, and how long it waits between tries.
 const VERIFY_TRIES: usize = 3;
 #[cfg(not(test))]
@@ -300,51 +335,74 @@ const VERIFY_RETRY_WAIT: Duration = Duration::from_secs(1);
 #[cfg(test)]
 const VERIFY_RETRY_WAIT: Duration = Duration::from_millis(50);
 
-/// Check each intent answered as failed once it has expired. Until then
-/// Relay could still land the signed intent, so the answer is not final, but
-/// waiting for that would hold the key for the intent's whole deadline. The
-/// key sends on instead: once a later intent of it runs, the wallet refuses
-/// this one's nonce.
+/// Check whether `intent` ran on chain after its deadline, retrying transient
+/// RPC failures up to [`VERIFY_TRIES`] times.
+fn verify_intent_ran(
+    rpc: &JsonRpc,
+    intent: &SentIntent,
+    label: &str,
+) -> Result<Option<String>, KuruClientError> {
+    let nonce = intent.header.nonce;
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match intent_ran(rpc, &intent.wallet, &intent.header) {
+            Err(error) if tries < VERIFY_TRIES => {
+                eprintln!(
+                    "KURU2: checking {label} intent nonce {nonce} ({tries}/{VERIFY_TRIES}): \
+                     {error}"
+                );
+                thread::sleep(VERIFY_RETRY_WAIT);
+            }
+            ran => return ran,
+        }
+    }
+}
+
+/// Check each unverified intent (either answered as failed or superseded by a
+/// retry) once it has expired. Until then Relay could still land the signed
+/// intent, so the answer is not final, but waiting for that would hold the key
+/// for the intent's whole deadline. The key sends on instead: once a later
+/// intent of it runs, the wallet refuses this one's nonce.
 ///
-/// An intent that ran after all is a fatal, since its orders may rest with
-/// nothing tracking them. A check whose reads keep failing logs a warning and
-/// trading goes on: a missed order needs Relay to misreport a failure and the
-/// reads to fail as well, and stopping on every failed read would stop the
-/// strategy far more often than that. Such an order still leaves its slot when
-/// the slot's next placement replaces it, and at the shutdown sweep.
+/// An intent that ran after all is always fatal, since its orders or fills are
+/// untracked. For a failed receipt whose chain reads keep failing, log a
+/// warning and trade on; for a superseded intent whose chain reads keep
+/// failing, treat it as fatal so a duplicate execution cannot go unnoticed.
 fn run_verifier(
     rpc: JsonRpc,
     unverified: mpsc::Receiver<Unverified>,
     fatal_tx: WakingSender<KuruClientError>,
 ) {
-    for Unverified { intent, named } in unverified {
+    for Unverified { intent, kind } in unverified {
         let nonce = intent.header.nonce;
-        let mut tries = 0;
-        let ran = loop {
-            tries += 1;
-            match intent_ran(&rpc, &intent.wallet, &intent.header) {
-                Err(error) if tries < VERIFY_TRIES => {
-                    eprintln!(
-                        "KURU2: checking failed intent nonce {nonce} ({tries}/{VERIFY_TRIES}): \
-                         {error}"
-                    );
-                    thread::sleep(VERIFY_RETRY_WAIT);
-                }
-                ran => break ran,
-            }
+        let label = match &kind {
+            UnverifiedKind::FailedReceipt { .. } => "failed",
+            UnverifiedKind::Superseded => "superseded",
         };
-        match ran {
-            Ok(None) => {}
-            Ok(Some(tx_hash)) => {
+        let ran = verify_intent_ran(&rpc, &intent, label);
+        match (ran, kind) {
+            (Ok(None), _) => {}
+            (Ok(Some(tx_hash)), UnverifiedKind::FailedReceipt { named }) => {
                 let _ = fatal_tx.send(KuruClientError::new(format!(
                     "KURU2 intent nonce {nonce} was answered as failed from {named}, but ran \
                      in {tx_hash}"
                 )));
             }
-            Err(error) => eprintln!(
+            (Ok(Some(tx_hash)), UnverifiedKind::Superseded) => {
+                let _ = fatal_tx.send(KuruClientError::new(format!(
+                    "KURU2 superseded intent nonce {nonce} ran in {tx_hash}"
+                )));
+            }
+            (Err(error), UnverifiedKind::FailedReceipt { named }) => eprintln!(
                 "WARNING: KURU2 intent nonce {nonce} was answered as failed from {named}, and \
                  the chain cannot tell whether it ran ({error}); trading on"
             ),
+            (Err(error), UnverifiedKind::Superseded) => {
+                let _ = fatal_tx.send(KuruClientError::new(format!(
+                    "KURU2 superseded intent nonce {nonce} could not be checked on chain: {error}"
+                )));
+            }
         }
     }
 }
@@ -362,8 +420,10 @@ impl Kuru2Relay {
     /// After a failed [`Self::submit`]: a send whose reply was lost
     /// ([`RelayError::reply_lost`]) once its intent was signed may have been
     /// broadcast, so wait out the intent's deadline and read from the chain
-    /// whether it ran. Any other failure, or a read that cannot tell, is a
-    /// fatal.
+    /// whether it ran. If it ran, its receipt answers the call; if it never
+    /// ran, permanent `REJECTED` refusals stay fatal while transient/ambiguous
+    /// failures reject the order and let trading continue. Any other failure,
+    /// or a read that cannot tell, is fatal.
     fn resolve_failed_send(
         &mut self,
         error: &RelayError,
@@ -389,6 +449,10 @@ impl Kuru2Relay {
                 );
                 Ok(Sent::Transaction(tx_hash))
             }
+            Ok(LostIntent::NeverRan) if error.is_permanent_rejection() => {
+                eprintln!("KURU2 Relay: intent nonce {} never ran", header.nonce);
+                Err(fatal(String::new()))
+            }
             Ok(LostIntent::NeverRan) => {
                 eprintln!("KURU2 Relay: intent nonce {} never ran", header.nonce);
                 Ok(Sent::NeverRan)
@@ -403,6 +467,19 @@ impl Kuru2Relay {
             wallet: self.wallet(),
             header,
         })
+    }
+
+    /// Earlier intents signed during the last [`Self::submit`] that were
+    /// superseded by a resend, drained for post-deadline chain verification.
+    fn take_superseded_intents(&mut self) -> Vec<SentIntent> {
+        let wallet = self.wallet();
+        self.superseded
+            .drain(..)
+            .map(|header| SentIntent {
+                wallet: wallet.clone(),
+                header,
+            })
+            .collect()
     }
 
     /// After the transaction Relay named for `intent`, `named`, answered
@@ -659,6 +736,19 @@ fn run_worker(
         let send_start_ts = now_timestamp_ns();
         let result = relay.submit(intent, *client_order_id);
         let sent_intent = relay.sent_intent();
+        for superseded in relay.take_superseded_intents() {
+            if verify_tx
+                .send(Unverified {
+                    intent: superseded,
+                    kind: UnverifiedKind::Superseded,
+                })
+                .is_err()
+            {
+                let _ = fatal_tx.send(KuruClientError::new(
+                    "KURU2 Relay verifier disconnected before superseded intent could be checked",
+                ));
+            }
+        }
         let action_timing = ActionLifecycleTimestamps {
             send_start_ts: Some(send_start_ts),
             send_done_ts: Some(now_timestamp_ns()),
@@ -667,8 +757,9 @@ fn run_worker(
         let internal_order_id = &request.request.internal_order_id;
         let sent = match result {
             Ok(submitted) => Sent::Transaction(submitted.tx_hash().to_owned()),
-            // Shutting down: the call was never signed, so nothing went out.
-            Err(error) if error.code == SIGNING_CLOSED => {
+            // Shutting down: this attempt was not signed (any earlier
+            // superseded attempt was already queued to verify_tx above).
+            Err(error) if error.is_signing_closed() => {
                 eprintln!(
                     "KURU2 Relay: not sending {internal_order_id} after the shutdown sweep began"
                 );
@@ -740,7 +831,7 @@ fn run_worker(
                 Ok(Settled::FailedUnverified { tx_hash }) => {
                     let _ = verify_tx.send(Unverified {
                         intent: intent.clone(),
-                        named: tx_hash,
+                        kind: UnverifiedKind::FailedReceipt { named: tx_hash },
                     });
                     break;
                 }
@@ -771,8 +862,10 @@ impl KuruRpcTransactionClient {
             .kuru2_relays
             .first_mut()
             .ok_or_else(|| KuruClientError::new("KURU2 Relay is not connected"))?;
-        let tx_hash = relay
-            .submit(intent, client_order_id)
+        let verify_rpc = relay.rpc.clone();
+        let submit_result = relay.submit(intent, client_order_id);
+        let superseded = relay.take_superseded_intents();
+        let tx_hash = submit_result
             .map_err(relay_error)?
             .tx_hash()
             .to_owned();
@@ -781,7 +874,7 @@ impl KuruRpcTransactionClient {
             .ok_or_else(|| KuruClientError::new(format!("{label} was not signed")))?;
         let receipts = self.receipt_client();
         let deadline = Instant::now() + STARTUP_RECEIPT_WAIT;
-        loop {
+        let block_number = loop {
             if let Some(receipt) = receipts.transaction_receipt(&tx_hash, now_timestamp_ns())? {
                 if !receipt.success {
                     return Err(KuruClientError::new(format!("{label} {tx_hash} reverted")));
@@ -790,16 +883,18 @@ impl KuruRpcTransactionClient {
                 // transaction; name the failure rather than read on. A
                 // transaction that shows neither the failure nor the intent
                 // run is not the call's: Relay named the wrong one.
-                return match relayed_intent_failure(&receipt) {
+                match relayed_intent_failure(&receipt) {
                     Some(reason) => {
-                        Err(KuruClientError::new(format!("{label} {tx_hash}: {reason}")))
+                        return Err(KuruClientError::new(format!("{label} {tx_hash}: {reason}")));
                     }
-                    None if !ran_in(&receipt, &sent) => Err(KuruClientError::new(format!(
-                        "{label} {tx_hash} does not show intent nonce {} run",
-                        sent.header.nonce
-                    ))),
-                    None => Ok(receipt.block_number),
-                };
+                    None if !ran_in(&receipt, &sent) => {
+                        return Err(KuruClientError::new(format!(
+                            "{label} {tx_hash} does not show intent nonce {} run",
+                            sent.header.nonce
+                        )));
+                    }
+                    None => break receipt.block_number,
+                }
             }
             if Instant::now() >= deadline {
                 return Err(KuruClientError::new(format!(
@@ -807,7 +902,26 @@ impl KuruRpcTransactionClient {
                 )));
             }
             thread::sleep(KURU_ASYNC_RECEIPT_POLL_INTERVAL);
+        };
+        for prior in superseded {
+            match verify_intent_ran(&verify_rpc, &prior, "superseded") {
+                Ok(None) => {}
+                Ok(Some(ran_tx)) => {
+                    return Err(KuruClientError::new(format!(
+                        "{label}: superseded intent nonce {} ran in {ran_tx}",
+                        prior.header.nonce
+                    )));
+                }
+                Err(error) => {
+                    return Err(KuruClientError::new(format!(
+                        "{label}: superseded intent nonce {} could not be checked on chain: \
+                         {error}",
+                        prior.header.nonce
+                    )));
+                }
+            }
         }
+        Ok(block_number)
     }
 }
 
@@ -847,6 +961,7 @@ impl Kuru2Relay {
             gate: SigningGate::default(),
             rpc,
             signed: None,
+            superseded: Vec::new(),
         }
     }
 }
@@ -876,6 +991,18 @@ mod tests {
     fn intent() -> WalletIntent {
         WalletIntent::Replace {
             ops: vec![[0x11; 32]],
+        }
+    }
+
+    fn batch_intent() -> WalletIntent {
+        WalletIntent::Batch {
+            orders: vec![super::super::intent::NativeOrder {
+                is_buy: true,
+                quantity: 10,
+                price: 100,
+                tif: super::super::intent::NativeTif::Ioc,
+                post_only: false,
+            }],
         }
     }
 
@@ -931,25 +1058,35 @@ mod tests {
         assert_eq!(header["clientOrderId"], format!("0x{}", "ab".repeat(32)));
         let deadline: u64 = header["deadline"].as_str().unwrap().parse().unwrap();
         assert_eq!(deadline, nonce(second) / 1000 + DEFAULT_DEADLINE.as_secs());
-        // The lost-reply check reads the intent that was last sent.
+        // The lost-reply check reads the intent that was last sent, and every
+        // superseded header is retained for post-deadline chain verification.
         assert_eq!(relay.signed.as_ref().unwrap().nonce, nonce(second));
+        let superseded = relay.take_superseded_intents();
+        assert_eq!(superseded.len(), 1);
+        assert_eq!(superseded[0].header.nonce, nonce(first));
     }
 
     #[test]
-    fn a_refused_token_logs_in_again_once() {
+    fn a_ws_authentication_refusal_drops_session_without_resending() {
         let mut script = login_script("2099-01-01T00:00:00Z");
-        script.push(rejected("AUTHENTICATION_FAILED", false));
+        script.push(rejected("AUTHENTICATION_FAILED", true));
         script.extend(login_script("2099-01-01T00:00:00Z"));
-        script.push(rejected("AUTHENTICATION_FAILED", false));
+        script.push(broadcast(&hash("aa")));
         let (url, server) = mock_relay(script);
         let mut relay = Kuru2Relay::for_test(url, 3, 0);
 
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
 
         assert!(error.is_authentication());
+        assert!(error.reply_lost());
+        assert!(relay.take_superseded_intents().is_empty());
+
+        // The session was dropped, so a subsequent call logs in on a fresh socket.
+        let next = relay.submit(&intent(), [0xcd; 32]).unwrap();
+        assert_eq!(next.tx_hash(), hash("aa"));
+
         let received = server.join().unwrap();
         assert_eq!(received.len(), 6);
-        // The new token gets a socket of its own.
         assert_eq!(received[2].socket, Some(0));
         assert_eq!(received[5].socket, Some(1));
     }
@@ -967,28 +1104,212 @@ mod tests {
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
 
         assert!(error.is_authentication());
+        assert!(error.is_upgrade_authentication());
         assert!(!error.reply_lost());
+        // Nothing was written to the socket on an upgrade 401, so no superseded
+        // header needs chain verification.
+        assert!(relay.take_superseded_intents().is_empty());
         assert_eq!(server.join().unwrap().len(), 6);
     }
 
     #[test]
-    fn a_refusal_that_is_not_retryable_is_returned_at_once() {
+    fn non_allowlisted_rejected_and_unknown_replies_are_never_resent_and_go_to_lost_reply() {
         let mut script = login_script("2099-01-01T00:00:00Z");
         script.push(rejected("INVALID_SIGNATURE", false));
+        script.push(rejected("INTERNAL_ERROR", true));
+        script.push(rejected("RATE_LIMITED", false));
+        script.push(rejected("SIGNING_CLOSED", false));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "UNKNOWN", "code": "RATE_LIMITED", "message": "ambiguous", "retryable": true}),
+        ));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "UNKNOWN", "code": "INTERNAL_ERROR", "message": "ambiguous", "retryable": true, "txHash": hash("bb")}),
+        ));
+        let (url, server) = mock_relay(script);
+        let mut relay = Kuru2Relay::for_test(url, 3, 0);
+
+        for expected_code in [
+            "INVALID_SIGNATURE",
+            "INTERNAL_ERROR",
+            "RATE_LIMITED",
+            "SIGNING_CLOSED",
+            "RATE_LIMITED",
+            "INTERNAL_ERROR",
+        ] {
+            let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+            assert_eq!(error.code, expected_code);
+            assert!(!error.is_signing_closed());
+            assert!(error.reply_lost());
+            assert!(relay.signed.is_some());
+            assert!(relay.take_superseded_intents().is_empty());
+        }
+        // Only the 2 login calls + 6 single submissions: zero resends.
+        assert_eq!(server.join().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn rate_limited_retries_exhausted_retains_all_superseded_headers_and_last_signed() {
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        for _ in 0..=MAX_RETRIES {
+            script.push((
+                "/relay",
+                200,
+                json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 1}),
+            ));
+        }
         let (url, server) = mock_relay(script);
         let mut relay = Kuru2Relay::for_test(url, 3, 0);
 
         let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
 
-        assert_eq!(error.code, "INVALID_SIGNATURE");
-        server.join().unwrap();
-        // Relay answered, so nothing went out: fatal at once, no chain reads.
-        let started = Instant::now();
+        assert_eq!(error.code, "RATE_LIMITED");
+        assert!(error.reply_lost());
+        let last = relay.signed.as_ref().unwrap().nonce;
+        let superseded = relay.take_superseded_intents();
+        assert_eq!(superseded.len(), MAX_RETRIES);
+        assert!(superseded.iter().all(|prior| prior.header.nonce < last));
+        assert_eq!(server.join().unwrap().len(), 2 + MAX_RETRIES + 1);
+    }
+
+    #[test]
+    fn signing_gate_closed_mid_retry_preserves_superseded_header() {
+        let (url, server) = mock_relay(vec![(
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 300}),
+        )]);
+        let gate = SigningGate::default();
+        let mut relay = Kuru2Relay::for_test_key(url, 1, 3, 0, true);
+        relay.use_gate(gate.clone());
+
+        let closer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            gate.close();
+        });
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+        closer.join().unwrap();
+
+        assert!(error.is_signing_closed());
+        assert!(relay.signed.is_none());
+        // Attempt 1 was sent to Relay before the gate closed, so it must still
+        // be verified on chain.
+        assert_eq!(relay.take_superseded_intents().len(), 1);
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn permanent_rejected_resolve_failed_send_is_fatal_when_never_ran_and_recovers_when_ran() {
+        use super::super::lost_intent::WALLET_INTENT_RAN_TOPIC0;
+        use crate::mock_rpc::mock_rpc;
+
+        // Case 1: INVALID_SIGNATURE confirmed NeverRan on chain -> fatal.
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push(rejected("INVALID_SIGNATURE", false));
+        let (relay_url, relay_server) = mock_relay(script);
+        let past_ts = (now_ms() / 1000) + 10;
+        let (rpc_url, rpc_server) = mock_rpc(vec![
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"number": "0x100", "timestamp": format!("0x{past_ts:x}")}}),
+            ),
+            ("eth_call", json!({"result": format!("0x{:064x}", 0u128)})),
+        ]);
+        let mut relay = Kuru2Relay::for_test(relay_url, 3, 0)
+            .with_deadline(Duration::ZERO)
+            .with_rpc(rpc_url);
+
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+        assert!(error.is_permanent_rejection());
+        assert!(error.reply_lost());
         let fatal = relay
             .resolve_failed_send(&error, &InternalOrderId::from("order"))
             .unwrap_err();
         assert_eq!(fatal.to_string(), format!("{error} (for order)"));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        relay_server.join().unwrap();
+        rpc_server.join().unwrap();
+
+        // Case 2: Relay lied (replied INVALID_SIGNATURE) but broadcast it -> recovers tx hash.
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push(rejected("INVALID_SIGNATURE", false));
+        let (relay_url, relay_server) = mock_relay(script);
+        let ran_tx = hash("ef");
+        let fixed_nonce = u64::MAX - 10;
+        let log_data = format!(
+            "0x{}{}{:064x}",
+            "00".repeat(12) + "c9de998e272d59a19cea3783c8dd44f87a86405d",
+            hex::encode([0xab; 32]),
+            fixed_nonce + 1,
+        );
+        let (rpc_url, rpc_server) = mock_rpc(vec![
+            (
+                "eth_getBlockByNumber",
+                json!({"result": {"number": "0x100", "timestamp": format!("0x{past_ts:x}")}}),
+            ),
+            (
+                "eth_call",
+                json!({"result": format!("0x{:064x}", u128::from(fixed_nonce + 1))}),
+            ),
+            (
+                "eth_getLogs",
+                json!({"result": [{
+                    "address": "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf",
+                    "topics": [WALLET_INTENT_RAN_TOPIC0],
+                    "data": log_data,
+                    "transactionHash": ran_tx,
+                }]}),
+            ),
+        ]);
+        let mut relay = Kuru2Relay::for_test(relay_url, 3, fixed_nonce)
+            .with_deadline(Duration::ZERO)
+            .with_rpc(rpc_url);
+
+        let error = relay.submit(&intent(), [0xab; 32]).unwrap_err();
+        let sent = relay
+            .resolve_failed_send(&error, &InternalOrderId::from("order"))
+            .unwrap();
+        assert_eq!(sent, Sent::Transaction(ran_tx));
+        relay_server.join().unwrap();
+        rpc_server.join().unwrap();
+    }
+
+    #[test]
+    fn batch_intents_are_never_resent_on_rate_limit_connect_or_upgrade_auth() {
+        // RATE_LIMITED on Batch: no resend, goes to lost-reply settlement.
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10}),
+        ));
+        let (url, server) = mock_relay(script);
+        let mut relay = Kuru2Relay::for_test(url, 3, 0);
+        let error = relay.submit(&batch_intent(), [0xab; 32]).unwrap_err();
+        assert_eq!(error.code, "RATE_LIMITED");
+        assert!(error.reply_lost());
+        assert!(relay.take_superseded_intents().is_empty());
+        assert_eq!(server.join().unwrap().len(), 3);
+
+        // CONNECT on Batch: no resend, returns immediately.
+        let mut relay = Kuru2Relay::for_test_key(UNBOUND_URL.to_owned(), 1, 3, 0, true);
+        let started = Instant::now();
+        let error = relay.submit(&batch_intent(), [0xab; 32]).unwrap_err();
+        assert_eq!(error.code, "CONNECT");
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(relay.take_superseded_intents().is_empty());
+
+        // HTTP 401 upgrade on Batch: drops session, no resend.
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push(("/relay/ws", 401, json!({"code": "AUTHENTICATION_FAILED"})));
+        let (url, server) = mock_relay(script);
+        let mut relay = Kuru2Relay::for_test(url, 3, 0);
+        let error = relay.submit(&batch_intent(), [0xab; 32]).unwrap_err();
+        assert!(error.is_upgrade_authentication());
+        assert!(relay.take_superseded_intents().is_empty());
+        assert_eq!(server.join().unwrap().len(), 3);
     }
 
     #[test]
@@ -1001,6 +1322,8 @@ mod tests {
         assert_eq!(error.code, "CONNECT");
         // MAX_RETRIES resends, 100 ms apart.
         assert!(started.elapsed() >= Duration::from_millis(100) * MAX_RETRIES as u32);
+        // CONNECT never wrote bytes on the wire, so no superseded intents.
+        assert!(relay.take_superseded_intents().is_empty());
     }
 
     #[test]
@@ -1014,7 +1337,109 @@ mod tests {
         let submitted = relay.submit(&intent(), [0xab; 32]).unwrap();
 
         assert_eq!(submitted.tx_hash(), hash("aa"));
+        assert!(relay.take_superseded_intents().is_empty());
         assert_eq!(server.join().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn superseded_intent_verifier_raises_fatal_if_it_ran_or_cannot_be_checked() {
+        use super::super::lost_intent::WALLET_INTENT_RAN_TOPIC0;
+        use crate::mock_rpc::mock_rpc;
+
+        let wallet = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+        let past_deadline = (now_ms() / 1000).saturating_sub(5);
+        let make_intent = |nonce: u64| SentIntent {
+            wallet: wallet.to_owned(),
+            header: IntentHeader {
+                account_id: 7,
+                market: [0x81; 20],
+                auth_nonce: 3,
+                nonce,
+                deadline: past_deadline,
+                client_order_id: [0xab; 32],
+            },
+        };
+        let finalized = (
+            "eth_getBlockByNumber",
+            json!({"result": {"number": "0x100", "timestamp": format!("0x{:x}", past_deadline + 1)}}),
+        );
+
+        // Case 1: superseded intent ran on chain -> fatal.
+        let ran_tx = hash("ee");
+        let log_data = format!(
+            "0x{}{}{:064x}",
+            "00".repeat(12) + &"81".repeat(20),
+            hex::encode([0xab; 32]),
+            100u64,
+        );
+        let (url, server) = mock_rpc(vec![
+            finalized.clone(),
+            ("eth_call", json!({"result": format!("0x{:064x}", 101u128)})),
+            (
+                "eth_getLogs",
+                json!({"result": [{
+                    "address": wallet,
+                    "topics": [WALLET_INTENT_RAN_TOPIC0],
+                    "data": log_data,
+                    "transactionHash": ran_tx,
+                }]}),
+            ),
+        ]);
+        let (tx, rx) = mpsc::channel();
+        let (fatal_tx, fatal_rx) = monte_execution::live_wake::channel();
+        tx.send(Unverified {
+            intent: make_intent(100),
+            kind: UnverifiedKind::Superseded,
+        })
+        .unwrap();
+        drop(tx);
+        run_verifier(JsonRpc::new(url, None).unwrap(), rx, fatal_tx);
+        server.join().unwrap();
+        let fatal = fatal_rx.try_recv().unwrap();
+        assert!(
+            fatal.to_string().contains("superseded intent nonce 100")
+                && fatal.to_string().contains(&ran_tx),
+            "{fatal}"
+        );
+
+        // Case 2: superseded intent never ran (lastSeenOrderNonce < nonce) -> no fatal.
+        let (url, server) = mock_rpc(vec![
+            finalized,
+            ("eth_call", json!({"result": format!("0x{:064x}", 99u128)})),
+        ]);
+        let (tx, rx) = mpsc::channel();
+        let (fatal_tx, fatal_rx) = monte_execution::live_wake::channel();
+        tx.send(Unverified {
+            intent: make_intent(100),
+            kind: UnverifiedKind::Superseded,
+        })
+        .unwrap();
+        drop(tx);
+        run_verifier(JsonRpc::new(url, None).unwrap(), rx, fatal_tx);
+        server.join().unwrap();
+        assert!(fatal_rx.try_recv().is_err());
+
+        // Case 3: superseded intent cannot be checked (RPC error x VERIFY_TRIES) -> fatal.
+        let (tx, rx) = mpsc::channel();
+        let (fatal_tx, fatal_rx) = monte_execution::live_wake::channel();
+        tx.send(Unverified {
+            intent: make_intent(100),
+            kind: UnverifiedKind::Superseded,
+        })
+        .unwrap();
+        drop(tx);
+        run_verifier(
+            JsonRpc::new(UNBOUND_URL.to_owned(), None).unwrap(),
+            rx,
+            fatal_tx,
+        );
+        let fatal = fatal_rx.try_recv().unwrap();
+        assert!(
+            fatal
+                .to_string()
+                .contains("superseded intent nonce 100 could not be checked"),
+            "{fatal}"
+        );
     }
 
     #[test]

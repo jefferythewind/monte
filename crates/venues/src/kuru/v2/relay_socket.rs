@@ -71,7 +71,7 @@ impl RelaySocket {
             .enable_all()
             .build()
             .map_err(|error| {
-                RelayError::transport(format!("cannot start the Relay socket runtime: {error}"))
+                RelayError::ws_upgrade(format!("cannot start the Relay socket runtime: {error}"))
             })?;
         Ok(Self {
             runtime,
@@ -95,7 +95,9 @@ impl RelaySocket {
         runtime.block_on(async {
             prepare(url, token, live).await?;
             let Some(open) = live.as_mut() else {
-                return Err(RelayError::transport("Relay socket is not open".to_owned()));
+                return Err(RelayError::ws_upgrade(
+                    "Relay socket is not open".to_owned(),
+                ));
             };
             if let Err(error) = open.socket.send(Message::text(message.to_string())).await {
                 *live = None;
@@ -288,9 +290,9 @@ async fn read_reply(open: &mut Live, id: &str) -> Result<Value, RelayError> {
 async fn open_socket(url: &str, token: &str) -> Result<Live, RelayError> {
     let mut request = url
         .into_client_request()
-        .map_err(|error| RelayError::transport(format!("bad Relay socket URL {url}: {error}")))?;
+        .map_err(|error| RelayError::ws_upgrade(format!("bad Relay socket URL {url}: {error}")))?;
     let bearer = HeaderValue::from_str(&format!("Bearer {token}"))
-        .map_err(|_| RelayError::transport("Relay token is not a valid header".to_owned()))?;
+        .map_err(|_| RelayError::ws_upgrade("Relay token is not a valid header".to_owned()))?;
     request.headers_mut().insert("Authorization", bearer);
     let socket = match timeout(
         REPLY_TIMEOUT,
@@ -307,6 +309,7 @@ async fn open_socket(url: &str, token: &str) -> Result<Live, RelayError> {
                 .map(|body| String::from_utf8_lossy(body).chars().take(200).collect())
                 .unwrap_or_default();
             let mut error = RelayError::connect(format!("/relay/ws upgrade refused: {body}"));
+            error.origin = super::relay::ErrorOrigin::WsUpgrade;
             error.http_status = Some(status);
             if status == 401 {
                 error.code = "AUTHENTICATION_FAILED".to_owned();

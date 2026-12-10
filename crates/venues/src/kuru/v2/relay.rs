@@ -44,12 +44,41 @@ pub(crate) fn base_url(configured: Option<String>, chain_id: u64) -> Result<Stri
     }
 }
 
+/// Structured status from Relay's submission reply, when Relay answered with
+/// one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReplyStatus {
+    Rejected,
+    Unknown,
+}
+
+/// Where a [`RelayError`] originated, so untrusted server JSON `code` fields
+/// from REST `/auth/*` or WebSocket replies cannot spoof local or transport
+/// control codes (`SIGNING_CLOSED`, `CONNECT`, upgrade 401, `TRANSPORT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ErrorOrigin {
+    /// Produced locally before or after a send (`SIGNING_CLOSED`, `CONNECT`, `TRANSPORT`).
+    Local,
+    /// Returned by REST `/auth/challenge` or `/auth/token` before any intent was sent.
+    RestLogin,
+    /// Returned by the `/relay/ws` HTTP upgrade handshake before any intent was written.
+    WsUpgrade,
+    /// Structured `REJECTED` or `UNKNOWN` reply to a WebSocket submission.
+    WsReply(ReplyStatus),
+}
+
+/// Documented pre-broadcast `REJECTED` codes that may be re-signed and resent
+/// for non-Batch intents. Every other `REJECTED` code and every `UNKNOWN`
+/// reply is settled from the chain rather than resent.
+const RESENDABLE_REJECTION_CODES: &[&str] = &["RATE_LIMITED"];
+
 /// A Relay refusal, by its stable `code`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RelayError {
     pub code: String,
     pub message: String,
     pub http_status: Option<u16>,
+    pub origin: ErrorOrigin,
     pub retryable: bool,
     pub retry_after: Option<Duration>,
     /// For `UNKNOWN`: the transaction Relay may have broadcast.
@@ -62,6 +91,7 @@ impl RelayError {
             code: "TRANSPORT".to_owned(),
             message,
             http_status: None,
+            origin: ErrorOrigin::Local,
             retryable: false,
             retry_after: None,
             candidate_tx_hash: None,
@@ -75,8 +105,9 @@ impl RelayError {
     /// come after Relay received the intent and broadcast it. Relay does not
     /// deduplicate intents, so a resend could broadcast a second copy, and
     /// whichever lands second fails with `NonceTooLow`; if that is the copy
-    /// we poll, an order that rests reads as rejected. Those stay fatal
-    /// `TRANSPORT` errors.
+    /// we poll, an order that rests reads as rejected. Those become `TRANSPORT`
+    /// errors settled from the chain as lost replies (fatal only if the chain
+    /// cannot tell).
     pub(super) fn connect(message: String) -> Self {
         Self {
             code: "CONNECT".to_owned(),
@@ -85,20 +116,90 @@ impl RelayError {
         }
     }
 
+    /// Produced locally when [`super::shutdown::SigningGate`] is closed.
+    pub(super) fn signing_closed() -> Self {
+        Self {
+            code: super::shutdown::SIGNING_CLOSED.to_owned(),
+            message: "the shutdown sweep has stopped signing".to_owned(),
+            http_status: None,
+            origin: ErrorOrigin::Local,
+            retryable: false,
+            retry_after: None,
+            candidate_tx_hash: None,
+        }
+    }
+
+    /// A pre-send failure while logging in over REST (`/auth/*`): no intent
+    /// was written, so it is never a lost reply.
+    pub(super) fn rest_login(message: String) -> Self {
+        Self {
+            origin: ErrorOrigin::RestLogin,
+            ..Self::transport(message)
+        }
+    }
+
+    /// A pre-send failure while constructing or opening `/relay/ws`: no intent
+    /// was written, so it is never a lost reply.
+    pub(super) fn ws_upgrade(message: String) -> Self {
+        Self {
+            origin: ErrorOrigin::WsUpgrade,
+            ..Self::transport(message)
+        }
+    }
+
     /// A failed login `send` to `path`, with the error's whole cause chain.
-    /// A login sends nothing on chain, but only a connection that was never
-    /// set up is retried, as for a submission.
+    /// A login sends nothing on chain, so only a connection that was never
+    /// set up is retried; non-connect login transport failures carry
+    /// [`ErrorOrigin::RestLogin`] so they are never treated as a lost intent.
     fn from_send(path: &str, error: &reqwest::Error) -> Self {
         let message = format!("{path}: {}", error_chain(error));
         if error.is_connect() {
             Self::connect(message)
         } else {
-            Self::transport(message)
+            Self {
+                origin: ErrorOrigin::RestLogin,
+                ..Self::transport(message)
+            }
         }
+    }
+
+    pub(crate) fn is_signing_closed(&self) -> bool {
+        self.origin == ErrorOrigin::Local && self.code == super::shutdown::SIGNING_CLOSED
+    }
+
+    pub(crate) fn is_connect(&self) -> bool {
+        matches!(self.origin, ErrorOrigin::Local | ErrorOrigin::WsUpgrade) && self.code == "CONNECT"
     }
 
     pub(crate) fn is_authentication(&self) -> bool {
         self.code == "AUTHENTICATION_FAILED"
+    }
+
+    /// An HTTP 401 refusing the `/relay/ws` upgrade, before any signed intent
+    /// was written to the socket.
+    pub(crate) fn is_upgrade_authentication(&self) -> bool {
+        self.origin == ErrorOrigin::WsUpgrade
+            && self.code == "AUTHENTICATION_FAILED"
+            && self.http_status == Some(401)
+    }
+
+    /// A `REJECTED` submission reply whose code is on the documented
+    /// pre-broadcast allowlist and marked retryable.
+    pub(crate) fn is_allowlisted_rejection(&self) -> bool {
+        self.origin == ErrorOrigin::WsReply(ReplyStatus::Rejected)
+            && self.retryable
+            && RESENDABLE_REJECTION_CODES.contains(&self.code.as_str())
+    }
+
+    /// A non-transient `REJECTED` submission reply (e.g., `INVALID_SIGNATURE`,
+    /// `UNAUTHORIZED`, `NONCE_TOO_LOW`, or `RATE_LIMITED` with
+    /// `retryable: false`). Still checked on chain in case Relay broadcast it
+    /// anyway, but fatal once the chain confirms it never ran.
+    pub(crate) fn is_permanent_rejection(&self) -> bool {
+        self.origin == ErrorOrigin::WsReply(ReplyStatus::Rejected)
+            && !self.is_allowlisted_rejection()
+            && !self.is_authentication()
+            && !self.retryable
     }
 }
 
@@ -238,12 +339,13 @@ impl RelayClient {
             value[name]
                 .as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| RelayError::transport(format!("Relay login response has no {name}")))
+                .ok_or_else(|| RelayError::rest_login(format!("Relay login response has no {name}")))
         };
         let message = field(&challenge, "message")?;
         let signature = self
             .signer
-            .sign_digest(&personal_message_digest(message.as_bytes()))?;
+            .sign_digest(&personal_message_digest(message.as_bytes()))
+            .map_err(|error| RelayError::rest_login(error.to_string()))?;
         let mut exchange = json!({
             "challengeId": field(&challenge, "challengeId")?,
             "signature": format!("0x{}", hex::encode(signature)),
@@ -253,13 +355,19 @@ impl RelayClient {
         }
         let token = self.post("/auth/token", None, &exchange)?;
         if !field(&token, "wallet")?.eq_ignore_ascii_case(&wallet) {
-            return Err(RelayError::transport(
+            return Err(RelayError::rest_login(
                 "Relay issued a token for a different wallet".to_owned(),
             ));
         }
         let expires_at = parse_timestamp(&field(&token, "expiresAt")?)?;
+        let access_token = field(&token, "accessToken")?;
+        if access_token.bytes().any(|b| b < 0x20 || b == 0x7f) {
+            return Err(RelayError::rest_login(
+                "Relay token is not a valid header".to_owned(),
+            ));
+        }
         self.session = Some(Session {
-            token: field(&token, "accessToken")?,
+            token: access_token,
             expires_at,
         });
         Ok(())
@@ -307,7 +415,7 @@ impl RelayClient {
         self.session
             .as_ref()
             .map(|session| session.token.clone())
-            .ok_or_else(|| RelayError::transport("Relay login left no token".to_owned()))
+            .ok_or_else(|| RelayError::rest_login("Relay login left no token".to_owned()))
     }
 
     fn socket(&mut self) -> Result<&mut RelaySocket, RelayError> {
@@ -336,9 +444,10 @@ impl RelayClient {
             .send()
             .map_err(|error| RelayError::from_send(path, &error))?;
         let status = response.status();
-        let text = response
-            .text()
-            .map_err(|error| RelayError::transport(format!("{path}: {}", error_chain(&error))))?;
+        let text = response.text().map_err(|error| RelayError {
+            origin: ErrorOrigin::RestLogin,
+            ..RelayError::transport(format!("{path}: {}", error_chain(&error)))
+        })?;
         let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let refused = !status.is_success()
             || matches!(value["status"].as_str(), Some("REJECTED" | "UNKNOWN"));
@@ -351,6 +460,7 @@ impl RelayClient {
                 .as_str()
                 .map_or_else(|| truncate(&text, 200), str::to_owned),
             http_status: Some(status.as_u16()),
+            origin: ErrorOrigin::RestLogin,
             retryable: value["retryable"].as_bool().unwrap_or(false),
             retry_after: value["retryAfterMs"].as_u64().map(Duration::from_millis),
             candidate_tx_hash: tx_hash(&value["candidateTxHash"]),
@@ -366,9 +476,10 @@ fn submitted(reply: &Value) -> Result<Submitted, RelayError> {
     if let (Some("BROADCAST"), Some(tx_hash)) = (status, tx_hash(&reply["txHash"])) {
         return Ok(Submitted::Broadcast { tx_hash });
     }
-    let code = match (status, reply["code"].as_str()) {
-        (Some("REJECTED" | "UNKNOWN"), Some(code)) => code,
-        (Some("UNKNOWN"), None) => "BROADCAST_RESULT_UNKNOWN",
+    let (reply_status, code) = match (status, reply["code"].as_str()) {
+        (Some("REJECTED"), Some(code)) => (ReplyStatus::Rejected, code),
+        (Some("UNKNOWN"), Some(code)) => (ReplyStatus::Unknown, code),
+        (Some("UNKNOWN"), None) => (ReplyStatus::Unknown, "BROADCAST_RESULT_UNKNOWN"),
         _ => {
             return Err(RelayError::transport(format!(
                 "unexpected Relay response: {reply}"
@@ -379,6 +490,7 @@ fn submitted(reply: &Value) -> Result<Submitted, RelayError> {
         code: code.to_owned(),
         message: reply["message"].as_str().unwrap_or_default().to_owned(),
         http_status: None,
+        origin: ErrorOrigin::WsReply(reply_status),
         retryable: reply["retryable"].as_bool().unwrap_or(false),
         retry_after: reply["retryAfterMs"].as_u64().map(Duration::from_millis),
         // The REST reply's `candidateTxHash` is the socket reply's `txHash`.
@@ -387,22 +499,24 @@ fn submitted(reply: &Value) -> Result<Submitted, RelayError> {
 }
 
 impl RelayError {
-    /// No usable answer from Relay once the request may have reached it: a
-    /// failure once the message may have been sent (`TRANSPORT`), an error
-    /// without Relay's JSON body (`HTTP_ERROR`, from a login), or a
-    /// `BROADCAST_RESULT_UNKNOWN` with no well-formed candidate hash. Relay
-    /// may have broadcast the intent.
+    /// No trustworthy proof that the signed intent was not broadcast: a
+    /// local failure once the message may have been sent (`TRANSPORT`), or any
+    /// `UNKNOWN` or `REJECTED` submission reply (since Relay already received
+    /// the signed intent and could have broadcast it anyway). REST login and
+    /// pre-send `CONNECT` / upgrade errors never wrote the intent, so they are
+    /// not lost replies.
     pub(crate) fn reply_lost(&self) -> bool {
-        matches!(
-            self.code.as_str(),
-            "TRANSPORT" | "HTTP_ERROR" | "BROADCAST_RESULT_UNKNOWN"
-        )
+        matches!(self.origin, ErrorOrigin::WsReply(_))
+            || (self.origin == ErrorOrigin::Local
+                && matches!(self.code.as_str(), "TRANSPORT" | "BROADCAST_RESULT_UNKNOWN"))
     }
 
-    /// The candidate transaction of an `UNKNOWN` result: it may have been
-    /// broadcast, so it is polled rather than reported failed.
+    /// The candidate transaction of an `UNKNOWN` `BROADCAST_RESULT_UNKNOWN`
+    /// result: it may have been broadcast, so it is polled rather than
+    /// reported failed.
     pub(crate) fn unknown_broadcast(&self) -> Option<Submitted> {
-        (self.code == "BROADCAST_RESULT_UNKNOWN")
+        (self.origin == ErrorOrigin::WsReply(ReplyStatus::Unknown)
+            && self.code == "BROADCAST_RESULT_UNKNOWN")
             .then(|| self.candidate_tx_hash.clone())
             .flatten()
             .map(|tx_hash| Submitted::Unknown { tx_hash })
@@ -437,7 +551,7 @@ fn truncate(text: &str, max: usize) -> String {
 
 fn parse_timestamp(value: &str) -> Result<SystemTime, RelayError> {
     let parsed = chrono::DateTime::parse_from_rfc3339(value)
-        .map_err(|error| RelayError::transport(format!("bad Relay expiresAt {value}: {error}")))?;
+        .map_err(|error| RelayError::rest_login(format!("bad Relay expiresAt {value}: {error}")))?;
     let millis = u64::try_from(parsed.timestamp_millis()).unwrap_or(0);
     Ok(UNIX_EPOCH + Duration::from_millis(millis))
 }
@@ -667,20 +781,184 @@ pub(crate) mod tests {
             .submit("wallet.execute_batch", &json!({}))
             .unwrap_err();
         assert_eq!(limited.code, "RATE_LIMITED");
+        assert_eq!(limited.origin, ErrorOrigin::WsReply(ReplyStatus::Rejected));
         assert!(limited.retryable);
+        assert!(limited.is_allowlisted_rejection());
+        assert!(!limited.is_permanent_rejection());
         assert_eq!(limited.retry_after, Some(Duration::from_millis(250)));
         assert_eq!(limited.unknown_broadcast(), None);
-        assert!(!limited.reply_lost());
+        assert!(limited.reply_lost());
 
         let unknown = client
             .submit("wallet.execute_batch", &json!({}))
             .unwrap_err();
+        assert_eq!(unknown.origin, ErrorOrigin::WsReply(ReplyStatus::Unknown));
+        assert!(!unknown.is_allowlisted_rejection());
+        assert!(!unknown.is_permanent_rejection());
+        assert!(unknown.reply_lost());
         assert_eq!(
             unknown.unknown_broadcast(),
             Some(Submitted::Unknown {
                 tx_hash: hash("cc")
             })
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn unknown_any_code_and_non_allowlisted_rejected_are_reply_lost_and_not_allowlisted() {
+        let mut script = login_script("2099-01-01T00:00:00Z");
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "UNKNOWN", "code": "RATE_LIMITED", "message": "ambiguous", "retryable": true, "txHash": hash("dd")}),
+        ));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "INTERNAL_ERROR", "message": "oops", "retryable": true}),
+        ));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "banned", "retryable": false}),
+        ));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "AUTHENTICATION_FAILED", "message": "expired", "retryable": false}),
+        ));
+        script.push((
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "SIGNING_CLOSED", "message": "spoof", "retryable": false}),
+        ));
+        let (url, server) = mock_relay(script);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
+
+        let unknown_rl = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert_eq!(
+            unknown_rl.origin,
+            ErrorOrigin::WsReply(ReplyStatus::Unknown)
+        );
+        assert!(!unknown_rl.is_allowlisted_rejection());
+        assert!(!unknown_rl.is_permanent_rejection());
+        assert_eq!(unknown_rl.unknown_broadcast(), None);
+        assert!(unknown_rl.reply_lost());
+
+        let internal = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert_eq!(internal.origin, ErrorOrigin::WsReply(ReplyStatus::Rejected));
+        assert!(!internal.is_allowlisted_rejection());
+        assert!(!internal.is_permanent_rejection());
+        assert!(internal.reply_lost());
+
+        let non_retryable_rl = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert_eq!(non_retryable_rl.code, "RATE_LIMITED");
+        assert!(!non_retryable_rl.is_allowlisted_rejection());
+        assert!(non_retryable_rl.is_permanent_rejection());
+        assert!(non_retryable_rl.reply_lost());
+
+        let ws_auth = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert!(ws_auth.is_authentication());
+        assert!(!ws_auth.is_upgrade_authentication());
+        assert!(!ws_auth.is_allowlisted_rejection());
+        assert!(!ws_auth.is_permanent_rejection());
+        assert!(ws_auth.reply_lost());
+
+        let spoofed_closed = client
+            .submit("wallet.execute_batch", &json!({}))
+            .unwrap_err();
+        assert_eq!(spoofed_closed.code, "SIGNING_CLOSED");
+        assert!(!spoofed_closed.is_signing_closed());
+        assert!(spoofed_closed.is_permanent_rejection());
+        assert!(spoofed_closed.reply_lost());
+
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn rest_login_errors_cannot_spoof_connect_upgrade_auth_signing_closed_or_lost_reply() {
+        let (url, server) = mock_relay(vec![
+            (
+                "/auth/challenge",
+                400,
+                json!({"code": "CONNECT", "retryable": true}),
+            ),
+            (
+                "/auth/challenge",
+                401,
+                json!({"code": "AUTHENTICATION_FAILED"}),
+            ),
+            ("/auth/challenge", 400, json!({"code": "SIGNING_CLOSED"})),
+            ("/auth/challenge", 500, json!({"code": "TRANSPORT"})),
+        ]);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
+
+        for expected_code in [
+            "CONNECT",
+            "AUTHENTICATION_FAILED",
+            "SIGNING_CLOSED",
+            "TRANSPORT",
+        ] {
+            let error = client
+                .submit("wallet.execute_batch", &json!({}))
+                .unwrap_err();
+            assert_eq!(error.code, expected_code);
+            assert_eq!(error.origin, ErrorOrigin::RestLogin);
+            assert!(!error.is_connect());
+            assert!(!error.is_upgrade_authentication());
+            assert!(!error.is_signing_closed());
+            assert!(!error.is_allowlisted_rejection());
+            assert!(!error.reply_lost());
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn malformed_login_responses_are_rest_login_and_not_lost_replies() {
+        let challenge = (
+            "/auth/challenge",
+            200,
+            json!({"challengeId": "c1", "message": "sign me", "expiresAt": "2099-01-01T00:00:00Z"}),
+        );
+        let (url, server) = mock_relay(vec![
+            challenge.clone(),
+            (
+                "/auth/token",
+                200,
+                json!({"accessToken": "jwt-1", "expiresAt": "2099-01-01T00:00:00Z", "wallet": "0x0000000000000000000000000000000000000001"}),
+            ),
+            challenge.clone(),
+            (
+                "/auth/token",
+                200,
+                json!({"accessToken": "jwt-1", "expiresAt": "not-a-timestamp", "wallet": WALLET}),
+            ),
+            challenge,
+            (
+                "/auth/token",
+                200,
+                json!({"accessToken": "bad\r\ntoken", "expiresAt": "2099-01-01T00:00:00Z", "wallet": WALLET}),
+            ),
+        ]);
+        let mut client = RelayClient::new(url, signer(), 77, Login::Account).unwrap();
+
+        for _ in 0..3 {
+            let error = client
+                .submit("wallet.execute_batch", &json!({}))
+                .unwrap_err();
+            assert_eq!(error.origin, ErrorOrigin::RestLogin);
+            assert!(!error.reply_lost());
+            assert!(client.session.is_none());
+        }
         server.join().unwrap();
     }
 

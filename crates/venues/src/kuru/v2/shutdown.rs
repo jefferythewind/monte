@@ -62,7 +62,7 @@ impl SigningGate {
     }
 
     /// Refuse every later intent. Returns the latest nonce and deadline signed.
-    fn close(&self) -> (u64, u64) {
+    pub(super) fn close(&self) -> (u64, u64) {
         let mut state = self.0.lock().unwrap_or_else(|error| error.into_inner());
         state.closed = true;
         (state.latest_nonce, state.latest_deadline)

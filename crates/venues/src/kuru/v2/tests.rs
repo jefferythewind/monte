@@ -2746,3 +2746,279 @@ fn a_relay_transaction_the_chain_ran_whose_receipt_cannot_be_read_is_fatal() {
     relay_server.join().unwrap();
     rpc_server.join().unwrap();
 }
+
+/// End-to-end `run_worker` -> `verify_tx` -> `run_verifier` test: a quote
+/// retried after `RATE_LIMITED` is answered from the retry's receipt, while
+/// the superseded first attempt is checked on chain after its deadline and
+/// raises a fatal if it ran.
+#[test]
+fn a_rate_limited_retry_whose_superseded_intent_ran_is_fatal() {
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    let winning_tx = format!("0x{}", "f1".repeat(32));
+    let superseded_tx = format!("0x{}", "f2".repeat(32));
+    let first_nonce = LOST_LAST_NONCE + 1;
+    let second_nonce = LOST_LAST_NONCE + 2;
+
+    let (relay_url, relay_server) = mock_relay(vec![
+        (
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10}),
+        ),
+        broadcast(&winning_tx),
+    ]);
+    let (receipt_rpc_url, receipt_rpc_server) = mock_rpc(
+        receipt_reads(
+            &winning_tx,
+            vec![
+                wallet_log(1, second_nonce, &["quote"]),
+                json_log(&resting_buy_log(1001)),
+            ],
+        )
+        .into(),
+    );
+    let (verify_rpc_url, verify_rpc_server) = mock_rpc(vec![
+        finalized_just_past_deadline(),
+        ("eth_call", last_seen_nonce(second_nonce)),
+        (
+            "eth_getLogs",
+            json!({"result": [{
+                "data": wallet_log(1, first_nonce, &["quote"])["data"],
+                "transactionHash": superseded_tx,
+            }]}),
+        ),
+    ]);
+    let context = context(&[]);
+    let params = params(&context);
+    let mut tx_client = KuruRpcTransactionClient::try_new(
+        KuruRpcTransactionClientConfig::new(receipt_rpc_url, format!("{:064x}", 1))
+            .with_chain_id(143)
+            .with_fees(100, 2),
+    )
+    .unwrap();
+    tx_client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+            .with_deadline(Duration::from_secs(1))
+            .with_rpc(verify_rpc_url),
+    ];
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params);
+
+    client
+        .submit_limit(limit("quote", Side::Buy, 0.0206, 1000.0))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
+    while Instant::now() < deadline && events.is_empty() {
+        events.extend(client.poll_events());
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        matches!(&events[..], [KuruOrderEvent::Accepted { .. }]),
+        "{events:?}"
+    );
+    relay_server.join().unwrap();
+    receipt_rpc_server.join().unwrap();
+    verify_rpc_server.join().unwrap();
+    let error = health_after_checks(&mut client).unwrap_err().to_string();
+    assert!(
+        error.contains(&format!("superseded intent nonce {first_nonce}")),
+        "{error}"
+    );
+    assert!(error.contains(&superseded_tx), "{error}");
+}
+
+/// End-to-end `run_worker` -> `verify_tx` -> `run_verifier` test: a quote
+/// retried after `RATE_LIMITED` stays healthy when the superseded first
+/// attempt never ran on chain (even though `lastSeenOrderNonce` advanced from
+/// the retry).
+#[test]
+fn a_rate_limited_retry_whose_superseded_intent_never_ran_is_healthy() {
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    let winning_tx = format!("0x{}", "f3".repeat(32));
+    let second_nonce = LOST_LAST_NONCE + 2;
+
+    let (relay_url, relay_server) = mock_relay(vec![
+        (
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10}),
+        ),
+        broadcast(&winning_tx),
+    ]);
+    let (receipt_rpc_url, receipt_rpc_server) = mock_rpc(
+        receipt_reads(
+            &winning_tx,
+            vec![
+                wallet_log(1, second_nonce, &["quote"]),
+                json_log(&resting_buy_log(1002)),
+            ],
+        )
+        .into(),
+    );
+    let (verify_rpc_url, verify_rpc_server) = mock_rpc(vec![
+        finalized_just_past_deadline(),
+        ("eth_call", last_seen_nonce(second_nonce)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let context = context(&[]);
+    let params = params(&context);
+    let mut tx_client = KuruRpcTransactionClient::try_new(
+        KuruRpcTransactionClientConfig::new(receipt_rpc_url, format!("{:064x}", 1))
+            .with_chain_id(143)
+            .with_fees(100, 2),
+    )
+    .unwrap();
+    tx_client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+            .with_deadline(Duration::from_secs(1))
+            .with_rpc(verify_rpc_url),
+    ];
+    let mut client = KuruAsyncExecutionClient::new(tx_client, params);
+
+    client
+        .submit_limit(limit("quote", Side::Buy, 0.0206, 1000.0))
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut events = Vec::new();
+    while Instant::now() < deadline && events.is_empty() {
+        events.extend(client.poll_events());
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        matches!(&events[..], [KuruOrderEvent::Accepted { .. }]),
+        "{events:?}"
+    );
+    relay_server.join().unwrap();
+    receipt_rpc_server.join().unwrap();
+    verify_rpc_server.join().unwrap();
+    health_after_checks(&mut client).unwrap();
+}
+
+/// `relay_startup_call` verifies any superseded intent from a `RATE_LIMITED`
+/// retry: succeeds when it never ran, and fails if it ran on chain.
+#[test]
+fn a_relayed_startup_cancel_verifies_superseded_intents() {
+    use super::lost_intent::WALLET_INTENT_RAN_TOPIC0;
+    use super::relay::tests::{broadcast, mock_relay};
+    use crate::mock_rpc::mock_rpc;
+    use serde_json::json;
+
+    let wallet = EvmLocalSigner::from_private_key_hex(&format!("{:064x}", 1))
+        .unwrap()
+        .address_hex();
+    let market_hex = "c9de998e272d59a19cea3783c8dd44f87a86405d";
+    let client_order_id = [0x22; 32];
+    let intent_log = |nonce: u64, tx_hash: &str| {
+        json!({
+            "address": wallet,
+            "topics": [WALLET_INTENT_RAN_TOPIC0],
+            "data": format!(
+                "0x{}{}{nonce:064x}",
+                "00".repeat(12) + market_hex,
+                hex::encode(client_order_id),
+            ),
+            "transactionHash": tx_hash,
+        })
+    };
+
+    // Case 1: superseded attempt never ran -> Ok(block_number).
+    let winning_tx = format!("0x{}", "f4".repeat(32));
+    let first_nonce = LOST_LAST_NONCE + 1;
+    let second_nonce = LOST_LAST_NONCE + 2;
+    let (relay_url, relay_server) = mock_relay(vec![
+        (
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10}),
+        ),
+        broadcast(&winning_tx),
+    ]);
+    let mut rpc: Vec<_> =
+        receipt_reads(&winning_tx, vec![intent_log(second_nonce, &winning_tx)]).into();
+    rpc.extend([
+        finalized_just_past_deadline(),
+        ("eth_call", last_seen_nonce(second_nonce)),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getLogs", json!({"result": []})),
+        ("eth_getLogs", json!({"result": []})),
+    ]);
+    let (rpc_url, rpc_server) = mock_rpc(rpc);
+    let mut client = KuruRpcTransactionClient::try_new(
+        KuruRpcTransactionClientConfig::new(rpc_url.clone(), format!("{:064x}", 1))
+            .with_chain_id(143)
+            .with_fees(100, 2),
+    )
+    .unwrap();
+    client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+            .with_deadline(Duration::from_secs(1))
+            .with_rpc(rpc_url),
+    ];
+    let block = client
+        .relay_startup_call(
+            &WalletIntent::Replace { ops: vec![[0; 32]] },
+            client_order_id,
+            "startup cancel",
+        )
+        .unwrap();
+    assert!(block.is_some());
+    rpc_server.join().unwrap();
+    relay_server.join().unwrap();
+
+    // Case 2: superseded attempt ran on chain -> Err naming superseded nonce & tx.
+    let winning_tx = format!("0x{}", "f5".repeat(32));
+    let superseded_tx = format!("0x{}", "f6".repeat(32));
+    let (relay_url, relay_server) = mock_relay(vec![
+        (
+            "/relay",
+            200,
+            json!({"status": "REJECTED", "code": "RATE_LIMITED", "message": "slow", "retryable": true, "retryAfterMs": 10}),
+        ),
+        broadcast(&winning_tx),
+    ]);
+    let mut rpc: Vec<_> =
+        receipt_reads(&winning_tx, vec![intent_log(second_nonce, &winning_tx)]).into();
+    rpc.extend([
+        finalized_just_past_deadline(),
+        ("eth_call", last_seen_nonce(second_nonce)),
+        (
+            "eth_getLogs",
+            json!({"result": [intent_log(first_nonce, &superseded_tx)]}),
+        ),
+    ]);
+    let (rpc_url, rpc_server) = mock_rpc(rpc);
+    let mut client = KuruRpcTransactionClient::try_new(
+        KuruRpcTransactionClientConfig::new(rpc_url.clone(), format!("{:064x}", 1))
+            .with_chain_id(143)
+            .with_fees(100, 2),
+    )
+    .unwrap();
+    client.kuru2_relays = vec![
+        Kuru2Relay::for_test_key(relay_url, 1, 3, LOST_LAST_NONCE, true)
+            .with_deadline(Duration::from_secs(1))
+            .with_rpc(rpc_url),
+    ];
+    let error = client
+        .relay_startup_call(
+            &WalletIntent::Replace { ops: vec![[0; 32]] },
+            client_order_id,
+            "startup cancel",
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains(&format!("superseded intent nonce {first_nonce}")),
+        "{error}"
+    );
+    assert!(error.contains(&superseded_tx), "{error}");
+    rpc_server.join().unwrap();
+    relay_server.join().unwrap();
+}

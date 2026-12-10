@@ -249,12 +249,13 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 
 | Case | What the venue does |
 | --- | --- |
-| Relay refuses with `RATE_LIMITED` or another retryable code | Signs the intent again under a new nonce (Relay refuses a nonce on a socket that is not above the last) and resends it, up to 3 times, within the first intent's deadline |
-| The socket could not be opened or was found closed before the intent was written (`CONNECT`: TCP, TLS, or the upgrade failed, so Relay saw nothing) | Signs it again and resends after 100 ms, up to 3 times, within the first intent's deadline |
-| Relay says the token is invalid, in a reply or by refusing the upgrade (HTTP 401) | Logs in again once, opens a socket on the new token, and resends |
+| Relay refuses a `Replace` intent with `RATE_LIMITED` (`retryable: true`) | Signs the intent again under a new nonce (Relay refuses a nonce on a socket that is not above the last) and resends it, up to 3 times, within the first intent's deadline. Each superseded header is kept and checked on chain after its deadline; if any ran (or cannot be checked), that is fatal. If retries are exhausted, the last attempt goes to lost-reply settlement. `Batch` (IOC) intents are never resent and go straight to lost-reply settlement |
+| The socket could not be opened or was found closed before the intent was written (`CONNECT`: TCP, TLS, or the upgrade failed, so Relay saw nothing) | For `Replace` intents, signs it again and resends after 100 ms, up to 3 times, within the first intent's deadline (no superseded-header check, since nothing was written). `Batch` (IOC) intents are not resent and fail fatally |
+| Relay refuses the `/relay/ws` upgrade with HTTP 401 (`AUTHENTICATION_FAILED` before anything was written) | Drops the session; for `Replace` intents, logs in again once, opens a socket on the new token, and resends (no superseded-header check, since nothing was written). `Batch` (IOC) intents are not resent and fail fatally |
+| Relay replies `REJECTED` with `AUTHENTICATION_FAILED` on the websocket, any non-allowlisted `REJECTED` code (or `RATE_LIMITED` with `retryable: false`), or any `UNKNOWN` reply other than `BROADCAST_RESULT_UNKNOWN` with a valid candidate hash | Never resends (drops the session on `AUTHENTICATION_FAILED` so later calls log in fresh); settles the signed intent from the chain as a [lost reply](#lost-replies). If it ran, its receipt answers the call; if it never ran, permanent `REJECTED` refusals (`retryable: false`, non-auth) stay fatal while `UNKNOWN`, `AUTHENTICATION_FAILED`, and `retryable: true` replies reject the order |
 | Relay cannot tell whether it broadcast (`BROADCAST_RESULT_UNKNOWN`) | Polls the candidate transaction; as a lost reply without a well-formed candidate |
 | No reply after the intent may have been sent (`TRANSPORT`: no reply within 5 s, or the socket closed or failed first) | The key's worker waits out the intent's deadline and reads from the chain whether it ran ([Lost Replies](#lost-replies)): if so, the call is answered from that transaction's receipt; if not, every leg is rejected. Fatal only if the chain cannot tell |
-| Any other refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
+| Any other failure before signing or an unsettled refusal | Fatal for the strategy; the worker keeps running so shutdown cancels still go out |
 | No receipt within 30 s | Relay scheduled the transaction, but it was dropped or replaced, or has yet to land. The key's worker reads from the chain whether the intent ran, as for a lost reply: if it ran (in that transaction or another), that receipt answers the call; if it never ran, every leg is rejected and trading goes on. Fatal if the chain cannot tell, or if the transaction the chain showed it ran in still has no readable receipt |
 | A failed receipt that does not show the intent | Answered at once; checked on the chain once the intent has expired, fatal if it ran after all, a warning if three reads fail ([Reading Receipts](#reading-receipts)) |
 | A successful receipt that does not show the intent run | Settled from the chain once the intent has expired; fatal if the intent never ran |
@@ -265,10 +266,10 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
 
 ## Lost Replies
 
-- A send with no reply from Relay once the request may have reached it is
-  ambiguous: Relay may have broadcast the intent. Resending could land it
-  twice (see below), so the key's worker settles it from the chain instead
-  (`lost_intent.rs`).
+- A send with no reply from Relay once the request may have reached it — or a
+  non-resent `REJECTED` or `UNKNOWN` submission reply — is ambiguous: Relay
+  may have broadcast the intent. Resending could land it twice (see below), so
+  the key's worker settles it from the chain instead (`lost_intent.rs`).
 - It waits until the intent's deadline plus 2 s for block time has passed on
   this host's clock. The other keys keep sending.
 - That clock is not proof. A node behind the chain may not yet have the block
@@ -279,10 +280,14 @@ Each key has its own nonce sequence, so N keys allow N calls in flight.
   load-balanced node that lacks it errors rather than answering from an
   older view.
 - It reads the trading wallet's `lastSeenOrderNonce` at that block:
-  - Below the intent's nonce: it never ran. Every leg is rejected with
-    `Relay reply lost; the intent expired without running`, and its slots
-    settle as before. An intent that ran and failed rolls its nonce back with
-    it, so it reads the same, which is right: it changed nothing.
+  - Below the intent's nonce: it never ran. For a lost reply, `UNKNOWN`,
+    `AUTHENTICATION_FAILED`, or `retryable: true` refusal, every leg is
+    rejected with `Relay reply lost; the intent expired without running`, and
+    its slots settle as before. For a permanent `REJECTED` refusal
+    (`retryable: false`, non-auth), confirming it never ran stays fatal so the
+    strategy halts instead of retrying a permanent refusal. An intent that ran
+    and failed rolls its nonce back with it, so it reads the same, which is
+    right: it changed nothing.
   - Otherwise: the wallet logs each intent it runs, with
     `(market, clientOrderId, nonce)` as data (topic `0xb297136c…`, read from
     mainnet receipts). The worker finds the log with the intent's nonce and
