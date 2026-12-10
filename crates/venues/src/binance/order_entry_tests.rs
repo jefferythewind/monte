@@ -35,6 +35,13 @@ struct FakeOrder {
     post_only: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum AmbiguousPlaceOutcome {
+    Missing,
+    LandedOpen,
+    LandedFilled,
+}
+
 #[allow(dead_code)]
 #[derive(Default)]
 struct FakeState {
@@ -50,6 +57,10 @@ struct FakeState {
     next_oid: u64,
     next_tid: u64,
     next_place_error: Option<(i64, String)>,
+    /// Next `order.place` returns `(status, code, msg)` after applying the
+    /// specified fake matching-engine outcome (`Missing`, `LandedOpen`, or
+    /// `LandedFilled`).
+    next_place_ambiguous: Option<(u64, i64, String, AmbiguousPlaceOutcome)>,
     next_cancel_error: Option<(i64, String)>,
     next_modify_error: Option<(i64, String)>,
     next_cancel_replace_partial_fail: Option<(i64, String)>,
@@ -485,6 +496,72 @@ fn process_ws_api_request(req: &Value, state: &Arc<Mutex<FakeState>>) -> Value {
             json!({"id": id, "status": 200, "result": {"subscriptionId": 0}})
         }
         "order.place" => {
+            if let Some((status, code, msg, outcome)) = s.next_place_ambiguous.take() {
+                match outcome {
+                    AmbiguousPlaceOutcome::Missing => {}
+                    AmbiguousPlaceOutcome::LandedOpen => {
+                        let oid = s.next_oid;
+                        s.next_oid += 1;
+                        let cloid = params["newClientOrderId"].as_str().unwrap().to_owned();
+                        let order = FakeOrder {
+                            order_id: oid,
+                            client_order_id: cloid.clone(),
+                            symbol: params["symbol"].as_str().unwrap().to_owned(),
+                            side: params["side"].as_str().unwrap().to_owned(),
+                            price: params["price"].as_str().unwrap().to_owned(),
+                            qty: params["quantity"].as_str().unwrap().to_owned(),
+                            executed_qty: "0".into(),
+                            status: "NEW".into(),
+                            post_only: params["type"].as_str() == Some("LIMIT_MAKER")
+                                || params["timeInForce"].as_str() == Some("GTX"),
+                        };
+                        s.open_orders.push(order.clone());
+                        s.all_orders.insert(cloid, order);
+                    }
+                    AmbiguousPlaceOutcome::LandedFilled => {
+                        let oid = s.next_oid;
+                        s.next_oid += 1;
+                        let tid = s.next_tid;
+                        s.next_tid += 1;
+                        let cloid = params["newClientOrderId"].as_str().unwrap().to_owned();
+                        let qty_str = params["quantity"].as_str().unwrap().to_owned();
+                        let price_str = params["price"].as_str().unwrap().to_owned();
+                        let side_str = params["side"].as_str().unwrap().to_owned();
+                        let order = FakeOrder {
+                            order_id: oid,
+                            client_order_id: cloid.clone(),
+                            symbol: params["symbol"].as_str().unwrap().to_owned(),
+                            side: side_str.clone(),
+                            price: price_str.clone(),
+                            qty: qty_str.clone(),
+                            executed_qty: qty_str.clone(),
+                            status: "FILLED".into(),
+                            post_only: params["type"].as_str() == Some("LIMIT_MAKER")
+                                || params["timeInForce"].as_str() == Some("GTX"),
+                        };
+                        s.all_orders.insert(cloid, order);
+                        s.trades.push(json!({
+                            "id": tid,
+                            "orderId": oid,
+                            "price": price_str,
+                            "qty": qty_str,
+                            "commission": "0",
+                            "commissionAsset": "USDT",
+                            "isMaker": true,
+                            "time": 1700000000150u64
+                        }));
+                        let cur_base: f64 = s.spot_base_balance.parse().unwrap_or(0.0);
+                        let qty_f64: f64 = qty_str.parse().unwrap_or(0.0);
+                        let new_base = if side_str == "BUY" {
+                            cur_base + qty_f64
+                        } else {
+                            cur_base - qty_f64
+                        };
+                        s.spot_base_balance = format!("{new_base:.6}");
+                    }
+                }
+                return json!({"id": id, "status": status, "error": {"code": code, "msg": msg}});
+            }
             if let Some((code, msg)) = s.next_place_error.take() {
                 return json!({"id": id, "status": 400, "error": {"code": code, "msg": msg}});
             }
@@ -1872,3 +1949,687 @@ fn recovery_hands_an_order_a_hidden_modify_grew_to_the_child() {
     assert_eq!(summary(&settled), ["Expired p2"]);
     assert!(!orders.has_open_orders());
 }
+
+fn spot_orders_machine() -> super::orders::BinanceOrders {
+    use super::orders::BinanceOrders;
+    use super::signing::BinanceSigner;
+    use super::units::OrderUnits;
+    use super::MarketDefinition;
+
+    let def = MarketDefinition {
+        schema_version: 2,
+        instrument: "BINANCE.BTCUSDT".into(),
+        category: Category::Spot,
+        symbol: "BTCUSDT".into(),
+        base: "BTC".into(),
+        quote: "USDT".into(),
+        tick_size: "0.10".into(),
+        step_size: "0.001".into(),
+        min_qty: Some("0.001".into()),
+        min_notional: Some("100".into()),
+    };
+    let units = OrderUnits::from_definition(&def).unwrap();
+    let signer = BinanceSigner::new("k".into(), "s".into()).unwrap();
+    BinanceOrders::new(
+        InstrumentId::from("BINANCE.BTCUSDT"),
+        Category::Spot,
+        "BTCUSDT".into(),
+        "BTC".into(),
+        "USDT".into(),
+        units,
+        signer,
+        99,
+    )
+}
+
+#[test]
+fn ambiguous_place_reply_keeps_order_open_and_triggers_recovery() {
+    for (idx, reply_body) in [
+        json!({"status": 503, "error": {"code": -1001, "msg": "Internal error"}}),
+        json!({"status": 504, "error": {"code": -1007, "msg": "Timeout waiting for response from backend server"}}),
+        json!({"status": 400, "error": {"code": -1006, "msg": "An unexpected response was received"}}),
+        json!({"status": 400, "error": {"code": -1007, "msg": "Timeout"}}),
+        json!({"error": {"code": -1, "msg": "missing status"}}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut orders = spot_orders_machine();
+        let oid = format!("amb_{idx}");
+        let req = orders
+            .prepare_submit(
+                &submit(&oid, "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+                1_000,
+                1_700_000_000_000,
+            )
+            .unwrap();
+        let req_json: Value = serde_json::from_str(&req.payload).unwrap();
+        let mut reply = reply_body;
+        reply["id"] = req_json["id"].clone();
+
+        let events = orders.on_ws_reply(&reply, 2_000).unwrap();
+        assert!(events.is_empty(), "case {idx} must not emit Rejected");
+        assert!(
+            orders.has_open_orders(),
+            "case {idx} must keep order non-terminal for recovery"
+        );
+        assert_eq!(orders.open_order_client_ids().len(), 1);
+        assert!(
+            orders.take_needs_recovery().is_some(),
+            "case {idx} must request recovery"
+        );
+    }
+
+    // If user-stream NEW arrived before the ambiguous reply, the order is
+    // already accepted and the late ambiguous reply is ignored without recovery.
+    let mut orders = spot_orders_machine();
+    let req = orders
+        .prepare_submit(
+            &submit("accepted_first", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let req_json: Value = serde_json::from_str(&req.payload).unwrap();
+    let cloid = req_json["params"]["newClientOrderId"].as_str().unwrap();
+    let new_ev = orders
+        .on_spot_stream_event(
+            &json!({
+                "e": "executionReport",
+                "s": "BTCUSDT",
+                "c": cloid,
+                "i": 700,
+                "x": "NEW",
+                "X": "NEW",
+                "l": "0",
+                "L": "0",
+                "z": "0",
+                "q": "0.01",
+                "n": "0",
+                "t": -1,
+                "T": 1_700_000_000_010u64
+            }),
+            1_500,
+        )
+        .unwrap();
+    assert_eq!(new_ev.len(), 1);
+
+    let events = orders
+        .on_ws_reply(
+            &json!({"id": req_json["id"], "status": 503, "error": {"code": -1007, "msg": "Timeout"}}),
+            2_000,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(orders.take_needs_recovery().is_none());
+}
+
+#[test]
+fn ambiguous_place_reply_reconciles_live_when_order_landed_or_missing() {
+    let fake = FakeBinance::start(Category::Spot);
+    let (mut venue, _) =
+        spawn_live_venue_with(fake.config(Category::Spot), RecoveryLimits::default()).unwrap();
+
+    // Case A: Binance actually accepted the order onto the book, then returned
+    // an execution-status-unknown 503/-1007 reply. Recovery must cancel and
+    // settle it as Expired (not Rejected), leaving no resting orders on the book.
+    fake.state.lock().unwrap().next_place_ambiguous = Some((
+        503,
+        -1007,
+        "Timeout waiting for backend".into(),
+        AmbiguousPlaceOutcome::LandedOpen,
+    ));
+    venue
+        .submit(submit(
+            "amb_landed",
+            "BINANCE.BTCUSDT",
+            Side::Buy,
+            50_000.0,
+            0.01,
+            false,
+        ))
+        .unwrap();
+    let events = wait_for_events(&mut venue, 1);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [OrderEvent::Expired { internal_order_id, .. }] if internal_order_id.as_str() == "amb_landed"
+        ),
+        "expected Expired after recovery cancelled the landed order, got {events:?}"
+    );
+    assert!(
+        fake.state.lock().unwrap().open_orders.is_empty(),
+        "landed order must be cancelled during recovery"
+    );
+
+    // Case B: Binance did NOT accept the order and returned -1006. Recovery
+    // queries origClientOrderId (-2013) and settles it as Rejected(NotSent).
+    fake.state.lock().unwrap().next_place_ambiguous = Some((
+        400,
+        -1006,
+        "Unexpected response".into(),
+        AmbiguousPlaceOutcome::Missing,
+    ));
+    venue
+        .submit(submit(
+            "amb_missing",
+            "BINANCE.BTCUSDT",
+            Side::Buy,
+            50_000.0,
+            0.01,
+            false,
+        ))
+        .unwrap();
+    let events = wait_for_events(&mut venue, 1);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [OrderEvent::Rejected {
+                internal_order_id,
+                reason: RejectReason::NotSent(_),
+                ..
+            }] if internal_order_id.as_str() == "amb_missing"
+        ),
+        "expected Rejected(NotSent) after recovery found -2013, got {events:?}"
+    );
+
+    // Case C: Binance accepted AND filled the order before returning 503/-1007.
+    // Recovery queries origClientOrderId, binds orderId, settles the fill from
+    // myTrades, confirms spot balance, and emits Filled (left_book=true).
+    fake.state.lock().unwrap().next_place_ambiguous = Some((
+        503,
+        -1007,
+        "Timeout waiting for backend".into(),
+        AmbiguousPlaceOutcome::LandedFilled,
+    ));
+    venue
+        .submit(submit(
+            "amb_filled",
+            "BINANCE.BTCUSDT",
+            Side::Buy,
+            50_000.0,
+            0.01,
+            false,
+        ))
+        .unwrap();
+    let events = wait_for_events(&mut venue, 1);
+    assert!(
+        matches!(
+            events.as_slice(),
+            [OrderEvent::Filled {
+                internal_order_id,
+                quantity,
+                left_book: true,
+                ..
+            }] if internal_order_id.as_str() == "amb_filled" && (*quantity - 0.01).abs() < 1e-9
+        ),
+        "expected Filled(left_book=true) after recovery settled trade, got {events:?}"
+    );
+}
+
+#[test]
+fn ambiguous_cancel_modify_and_cancel_all_replies_trigger_recovery() {
+    // 1. order.cancel 503 -> no CancelRejected, requests recovery.
+    let mut orders = spot_orders_machine();
+    let place = orders
+        .prepare_submit(
+            &submit("c1", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_id = serde_json::from_str::<Value>(&place.payload).unwrap()["id"].clone();
+    orders
+        .on_ws_reply(
+            &json!({"id": place_id, "status": 200, "result": {"orderId": 10, "transactTime": 1_700_000_000_001u64}}),
+            1_500,
+        )
+        .unwrap();
+    let cxl = orders
+        .prepare_cancel(
+            &cancel("c1", "BINANCE.BTCUSDT", Side::Buy),
+            2_000,
+            1_700_000_000_002,
+        )
+        .unwrap();
+    let cxl_id = serde_json::from_str::<Value>(&cxl.payload).unwrap()["id"].clone();
+    let events = orders
+        .on_ws_reply(
+            &json!({"id": cxl_id, "status": 503, "error": {"code": -1007, "msg": "Timeout"}}),
+            2_500,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(orders.take_needs_recovery().is_some());
+
+    // 2. Spot order.cancelReplace with cancel=SUCCESS, new=FAILURE(-1007):
+    // parent is cancelled, child stays non-terminal, recovery is requested.
+    let mut orders = spot_orders_machine();
+    let place = orders
+        .prepare_submit(
+            &submit("p1", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_id = serde_json::from_str::<Value>(&place.payload).unwrap()["id"].clone();
+    orders
+        .on_ws_reply(
+            &json!({"id": place_id, "status": 200, "result": {"orderId": 20, "transactTime": 1_700_000_000_001u64}}),
+            1_500,
+        )
+        .unwrap();
+    let rep = orders
+        .prepare_replace(
+            &ReplaceOrderRequest {
+                cancel: cancel("p1", "BINANCE.BTCUSDT", Side::Buy),
+                submit: submit("p2", "BINANCE.BTCUSDT", Side::Buy, 80_010.0, 0.01, false),
+            },
+            2_000,
+            1_700_000_000_002,
+        )
+        .unwrap();
+    let rep_id = serde_json::from_str::<Value>(&rep.payload).unwrap()["id"].clone();
+    let events = orders
+        .on_ws_reply(
+            &json!({
+                "id": rep_id,
+                "status": 409,
+                "error": {
+                    "code": -2021,
+                    "msg": "Order cancel-replace partially failed.",
+                    "data": {
+                        "cancelResult": "SUCCESS",
+                        "newOrderResult": "FAILURE",
+                        "cancelResponse": {"orderId": 20, "executedQty": "0", "transactTime": 1_700_000_000_003u64},
+                        "newOrderResponse": {"code": -1007, "msg": "Timeout"}
+                    }
+                }
+            }),
+            2_500,
+        )
+        .unwrap();
+    assert_eq!(summary(&events), ["CancelAccepted p1"]);
+    assert!(orders.has_open_orders(), "child p2 must remain non-terminal");
+    assert!(orders.take_needs_recovery().is_some());
+
+    // 2b. Spot order.cancelReplace with cancel=FAILURE(-1006), new=NOT_ATTEMPTED:
+    // no rollback, requests recovery.
+    let mut orders = spot_orders_machine();
+    let place = orders
+        .prepare_submit(
+            &submit("p3", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_id = serde_json::from_str::<Value>(&place.payload).unwrap()["id"].clone();
+    orders
+        .on_ws_reply(
+            &json!({"id": place_id, "status": 200, "result": {"orderId": 21, "transactTime": 1_700_000_000_001u64}}),
+            1_500,
+        )
+        .unwrap();
+    let rep = orders
+        .prepare_replace(
+            &ReplaceOrderRequest {
+                cancel: cancel("p3", "BINANCE.BTCUSDT", Side::Buy),
+                submit: submit("p4", "BINANCE.BTCUSDT", Side::Buy, 80_010.0, 0.01, false),
+            },
+            2_000,
+            1_700_000_000_002,
+        )
+        .unwrap();
+    let rep_id = serde_json::from_str::<Value>(&rep.payload).unwrap()["id"].clone();
+    let events = orders
+        .on_ws_reply(
+            &json!({
+                "id": rep_id,
+                "status": 400,
+                "error": {
+                    "code": -2022,
+                    "msg": "Order cancel-replace failed.",
+                    "data": {
+                        "cancelResult": "FAILURE",
+                        "newOrderResult": "NOT_ATTEMPTED",
+                        "cancelResponse": {"code": -1006, "msg": "Unexpected response"},
+                        "newOrderResponse": null
+                    }
+                }
+            }),
+            2_500,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(orders.take_needs_recovery().is_some());
+
+    // 2c. Spot order.cancelReplace top-level 503 without data: no rollback, requests recovery.
+    let mut orders = spot_orders_machine();
+    let place = orders
+        .prepare_submit(
+            &submit("p5", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_id = serde_json::from_str::<Value>(&place.payload).unwrap()["id"].clone();
+    orders
+        .on_ws_reply(
+            &json!({"id": place_id, "status": 200, "result": {"orderId": 22, "transactTime": 1_700_000_000_001u64}}),
+            1_500,
+        )
+        .unwrap();
+    let rep = orders
+        .prepare_replace(
+            &ReplaceOrderRequest {
+                cancel: cancel("p5", "BINANCE.BTCUSDT", Side::Buy),
+                submit: submit("p6", "BINANCE.BTCUSDT", Side::Buy, 80_010.0, 0.01, false),
+            },
+            2_000,
+            1_700_000_000_002,
+        )
+        .unwrap();
+    let rep_id = serde_json::from_str::<Value>(&rep.payload).unwrap()["id"].clone();
+    let events = orders
+        .on_ws_reply(
+            &json!({"id": rep_id, "status": 503, "error": {"code": -1001, "msg": "Internal error"}}),
+            2_500,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(orders.take_needs_recovery().is_some());
+
+    // 2d. Spot openOrders.cancelAll 503 -> no CancelRejected, requests recovery.
+    let mut orders = spot_orders_machine();
+    let place = orders
+        .prepare_submit(
+            &submit("ca1", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let place_id = serde_json::from_str::<Value>(&place.payload).unwrap()["id"].clone();
+    orders
+        .on_ws_reply(
+            &json!({"id": place_id, "status": 200, "result": {"orderId": 23, "transactTime": 1_700_000_000_001u64}}),
+            1_500,
+        )
+        .unwrap();
+    let super::orders::CancelAllAction::Ws(cxl_all) = orders.prepare_cancel_all(
+        &[cancel("ca1", "BINANCE.BTCUSDT", Side::Buy)],
+        1_700_000_000_002,
+    ) else {
+        panic!("expected Ws cancel-all for Spot");
+    };
+    let cxl_all_id = serde_json::from_str::<Value>(&cxl_all.payload).unwrap()["id"].clone();
+    let events = orders
+        .on_ws_reply(
+            &json!({"id": cxl_all_id, "status": 503, "error": {"code": -1001, "msg": "Internal error"}}),
+            2_500,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(orders.take_needs_recovery().is_some());
+
+    // 3. Perp order.modify with 503 -> no rollback, requests recovery.
+    let (mut perp_orders, _, mod_id) = perp_orders_with_modify_in_flight(0.010, 0.004);
+    let events = perp_orders
+        .on_ws_reply(
+            &json!({"id": mod_id, "status": 503, "error": {"code": -1007, "msg": "Timeout"}}),
+            3_000,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+    assert!(perp_orders.take_needs_recovery().is_some());
+
+    // 4. Perp REST cancel-all: HTTP 503 + negative JSON code (-1001), transport
+    // error (None, -1), and HTTP 400 + -1007 all trigger recovery without
+    // emitting CancelRejected.
+    for err in [
+        (Some(503), -1001, "Internal error".to_owned()),
+        (None, -1, "HTTP error: timed out".to_owned()),
+        (Some(400), -1007, "Timeout".to_owned()),
+    ] {
+        let events = perp_orders.on_rest_cancel_all_result(
+            &[InternalOrderId::from("p1")],
+            Err(err),
+            3_500,
+        );
+        assert!(events.is_empty());
+        assert!(perp_orders.take_needs_recovery().is_some());
+    }
+}
+
+#[test]
+fn stream_new_or_fill_for_rejected_order_is_fatal() {
+    let setup_rejected = || {
+        let mut orders = spot_orders_machine();
+        let req = orders
+            .prepare_submit(
+                &submit("r1", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+                1_000,
+                1_700_000_000_000,
+            )
+            .unwrap();
+        let req_json: Value = serde_json::from_str(&req.payload).unwrap();
+        let cloid = req_json["params"]["newClientOrderId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let rej = orders
+            .on_ws_reply(
+                &json!({"id": req_json["id"], "status": 400, "error": {"code": -2010, "msg": "Insufficient balance"}}),
+                1_500,
+            )
+            .unwrap();
+        assert_eq!(rej.len(), 1);
+        (orders, cloid)
+    };
+
+    // NEW on a rejected order is fatal.
+    let (mut orders, cloid) = setup_rejected();
+    let err = orders
+        .on_spot_stream_event(
+            &json!({
+                "e": "executionReport",
+                "s": "BTCUSDT",
+                "c": cloid,
+                "i": 800,
+                "x": "NEW",
+                "X": "NEW",
+                "l": "0",
+                "L": "0",
+                "z": "0",
+                "q": "0.01",
+                "n": "0",
+                "t": -1,
+                "T": 1_700_000_000_020u64
+            }),
+            2_000,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("rejected order"),
+        "unexpected error: {err}"
+    );
+
+    // TRADE on a rejected order is fatal.
+    let (mut orders, cloid) = setup_rejected();
+    let err = orders
+        .on_spot_stream_event(
+            &json!({
+                "e": "executionReport",
+                "s": "BTCUSDT",
+                "c": cloid,
+                "i": 801,
+                "x": "TRADE",
+                "X": "FILLED",
+                "l": "0.01",
+                "L": "80000.0",
+                "z": "0.01",
+                "q": "0.01",
+                "n": "0",
+                "N": "USDT",
+                "m": true,
+                "t": 9001,
+                "T": 1_700_000_000_020u64
+            }),
+            2_000,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("rejected order"),
+        "unexpected error: {err}"
+    );
+
+    // EXPIRED with zero filled qty on a rejected order is benign (e.g. post-only reject).
+    let (mut orders, cloid) = setup_rejected();
+    let events = orders
+        .on_spot_stream_event(
+            &json!({
+                "e": "executionReport",
+                "s": "BTCUSDT",
+                "c": cloid,
+                "i": 802,
+                "x": "EXPIRED",
+                "X": "EXPIRED",
+                "l": "0",
+                "L": "0",
+                "z": "0",
+                "q": "0.01",
+                "n": "0",
+                "t": -1,
+                "T": 1_700_000_000_020u64
+            }),
+            2_000,
+        )
+        .unwrap();
+    assert!(events.is_empty());
+
+    // CANCELED or EXPIRED with non-zero filled qty on a rejected order is fatal.
+    for exec_type in ["CANCELED", "EXPIRED"] {
+        let (mut orders, cloid) = setup_rejected();
+        let err = orders
+            .on_spot_stream_event(
+                &json!({
+                    "e": "executionReport",
+                    "s": "BTCUSDT",
+                    "c": cloid,
+                    "i": 803,
+                    "x": exec_type,
+                    "X": exec_type,
+                    "l": "0",
+                    "L": "0",
+                    "z": "0.005",
+                    "q": "0.01",
+                    "n": "0",
+                    "t": -1,
+                    "T": 1_700_000_000_020u64
+                }),
+                2_000,
+            )
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("rejected order"),
+            "unexpected error for {exec_type}: {err}"
+        );
+    }
+
+    // Stream REJECTED sets order.rejected = true so a subsequent NEW is fatal.
+    let mut orders = spot_orders_machine();
+    let req = orders
+        .prepare_submit(
+            &submit("sr1", "BINANCE.BTCUSDT", Side::Buy, 80_000.0, 0.01, false),
+            1_000,
+            1_700_000_000_000,
+        )
+        .unwrap();
+    let cloid = serde_json::from_str::<Value>(&req.payload).unwrap()["params"]["newClientOrderId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let rej = orders
+        .on_spot_stream_event(
+            &json!({
+                "e": "executionReport",
+                "s": "BTCUSDT",
+                "c": cloid,
+                "i": 804,
+                "x": "REJECTED",
+                "X": "REJECTED",
+                "l": "0",
+                "L": "0",
+                "z": "0",
+                "q": "0.01",
+                "n": "0",
+                "t": -1,
+                "T": 1_700_000_000_010u64
+            }),
+            1_500,
+        )
+        .unwrap();
+    assert_eq!(rej.len(), 1);
+    let err = orders
+        .on_spot_stream_event(
+            &json!({
+                "e": "executionReport",
+                "s": "BTCUSDT",
+                "c": cloid,
+                "i": 804,
+                "x": "NEW",
+                "X": "NEW",
+                "l": "0",
+                "L": "0",
+                "z": "0",
+                "q": "0.01",
+                "n": "0",
+                "t": -1,
+                "T": 1_700_000_000_020u64
+            }),
+            2_000,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("rejected order"),
+        "unexpected error after stream REJECTED: {err}"
+    );
+
+    // Recovery settle_trades for a rejected order's orderId is also fatal.
+    let err = orders
+        .settle_trades(
+            &[super::orders::RestTrade {
+                trade_id: 9002,
+                order_id: 804,
+                price: 80_000.0,
+                qty_str: "0.01".into(),
+                commission: 0.0,
+                commission_asset: Some("USDT".into()),
+                is_maker: true,
+                time_ms: 1_700_000_000_030,
+            }],
+            2_500,
+        )
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("rejected order"),
+        "unexpected error from settle_trades: {err}"
+    );
+}
+
+#[test]
+fn graceful_shutdown_sweeps_open_orders_even_when_none_tracked() {
+    let fake = FakeBinance::start(Category::Spot);
+    let (venue, _) =
+        spawn_live_venue_with(fake.config(Category::Spot), RecoveryLimits::default()).unwrap();
+    assert_eq!(fake.state.lock().unwrap().cancel_all_calls, 0);
+    drop(venue);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fake.state.lock().unwrap().cancel_all_calls == 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        fake.state.lock().unwrap().cancel_all_calls >= 1,
+        "graceful shutdown must call cancel_all_open_orders unconditionally"
+    );
+}
+

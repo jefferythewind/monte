@@ -181,13 +181,13 @@ impl Rest {
     pub(super) async fn cancel_all_open_orders(&self) -> Result<(), String> {
         match self.cancel_all_open_orders_raw().await {
             Ok(()) => Ok(()),
-            Err((-2011, _)) => Ok(()),
-            Err((code, msg)) => Err(format!("Binance cancel-all failed ({code}): {msg}")),
+            Err((_, -2011, _)) => Ok(()),
+            Err((_, code, msg)) => Err(format!("Binance cancel-all failed ({code}): {msg}")),
         }
     }
 
-    /// Cancel all open orders on `self.symbol`, preserving `(code, msg)` on refusal.
-    pub(super) async fn cancel_all_open_orders_raw(&self) -> Result<(), (i64, String)> {
+    /// Cancel all open orders on `self.symbol`, preserving `(http_status, code, msg)` on refusal.
+    pub(super) async fn cancel_all_open_orders_raw(&self) -> Result<(), (Option<u16>, i64, String)> {
         let path = match self.category {
             Category::Spot => "/api/v3/openOrders",
             Category::Perp => "/fapi/v1/allOpenOrders",
@@ -248,8 +248,8 @@ impl Rest {
                     orig_qty: json["origQty"].as_str().map(str::to_owned),
                 }))
             }
-            Err((-2013, _)) => Ok(None),
-            Err((code, msg)) => Err(format!("Binance order query failed ({code}): {msg}")),
+            Err((_, -2013, _)) => Ok(None),
+            Err((_, code, msg)) => Err(format!("Binance order query failed ({code}): {msg}")),
         }
     }
 
@@ -406,7 +406,7 @@ impl Rest {
     ) -> Result<Value, String> {
         self.signed_request_raw(method, path, params)
             .await
-            .map_err(|(code, msg)| format!("Binance {path} failed ({code}): {msg}"))
+            .map_err(|(_, code, msg)| format!("Binance {path} failed ({code}): {msg}"))
     }
 
     async fn signed_request_raw(
@@ -414,7 +414,7 @@ impl Rest {
         method: reqwest::Method,
         path: &str,
         params: &[(&str, String)],
-    ) -> Result<Value, (i64, String)> {
+    ) -> Result<Value, (Option<u16>, i64, String)> {
         let mut signed_params = Vec::with_capacity(params.len() + 1);
         signed_params.extend_from_slice(params);
         signed_params.push(("recvWindow", DEFAULT_RECV_WINDOW_MS.to_string()));
@@ -428,23 +428,24 @@ impl Rest {
             .header("X-MBX-APIKEY", self.signer.api_key())
             .send()
             .await
-            .map_err(|e| (-1, format!("HTTP error: {}", e.without_url())))?;
+            .map_err(|e| (None, -1, format!("HTTP error: {}", e.without_url())))?;
         let status = resp.status();
         let text = resp
             .text()
             .await
-            .map_err(|e| (-1, format!("HTTP body error: {e}")))?;
+            .map_err(|e| (None, -1, format!("HTTP body error: {e}")))?;
         if !status.is_success() {
+            let status_code = status.as_u16();
             if let Ok(val) = serde_json::from_str::<Value>(&text) {
-                let code = val["code"].as_i64().unwrap_or(status.as_u16() as i64);
+                let code = val["code"].as_i64().unwrap_or(status_code as i64);
                 let msg = val["msg"]
                     .as_str()
                     .map(str::to_owned)
                     .unwrap_or_else(|| text.clone());
-                return Err((code, msg));
+                return Err((Some(status_code), code, msg));
             }
-            return Err((status.as_u16() as i64, text));
+            return Err((Some(status_code), status_code as i64, text));
         }
-        serde_json::from_str(&text).map_err(|e| (-1, format!("JSON parse error: {e}: {text}")))
+        serde_json::from_str(&text).map_err(|e| (None, -1, format!("JSON parse error: {e}: {text}")))
     }
 }

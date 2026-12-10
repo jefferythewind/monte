@@ -151,6 +151,7 @@ impl BinanceOrders {
                 None => {
                     // Never reached Binance.
                     order.terminal = true;
+                    order.rejected = true;
                     order.pending_replace = None;
                     events.push(VenueEvent::local(OrderEvent::Rejected {
                         timestamp: now_ns,
@@ -229,6 +230,7 @@ impl BinanceOrders {
                         }
                         "REJECTED" => {
                             order.terminal = true;
+                            order.rejected = true;
                             order.pending_replace = None;
                             events.push(stamp.event(OrderEvent::Rejected {
                                 timestamp: stamp.timestamp(),
@@ -257,6 +259,7 @@ impl BinanceOrders {
                 && child.client_order_id == parent_cloid
             {
                 child.terminal = true;
+                child.rejected = true;
                 events.push(VenueEvent::local(OrderEvent::Rejected {
                     timestamp: now_ns,
                     internal_order_id: child_id,

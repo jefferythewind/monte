@@ -332,10 +332,8 @@ impl Session {
         }
         match end {
             SessionEnd::Shutdown => {
-                if self.orders.has_open_orders() {
-                    if let Err(error) = self.rest.cancel_all_open_orders().await {
-                        eprintln!("Binance shutdown cancel_all_open_orders failed: {error}");
-                    }
+                if let Err(error) = self.rest.cancel_all_open_orders().await {
+                    eprintln!("Binance shutdown cancel_all_open_orders failed: {error}");
                 }
                 self.untimed.drain(&self.output);
             }
@@ -644,6 +642,9 @@ impl Session {
                         if !events.is_empty() {
                             self.output.emit_all(events);
                         }
+                        if let Some(reason) = self.orders.take_needs_recovery() {
+                            return Some(disconnected(reason));
+                        }
                         None
                     }
                 }
@@ -685,6 +686,9 @@ impl Session {
                 Ok(events) => {
                     if !events.is_empty() {
                         self.output.emit_all(events);
+                    }
+                    if let Some(reason) = self.orders.take_needs_recovery() {
+                        return Some(disconnected(reason));
                     }
                 }
                 Err(error) => return Some(fatal(error)),

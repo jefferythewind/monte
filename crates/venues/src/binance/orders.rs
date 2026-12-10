@@ -79,6 +79,7 @@ pub(crate) struct Order {
     pub(crate) filled_steps: u64,
     pub(crate) ending: Option<Ending>,
     pub(crate) terminal: bool,
+    pub(crate) rejected: bool,
 }
 
 /// An outbound Binance WebSocket API request ready to write to the socket.
@@ -145,6 +146,7 @@ pub(crate) struct BinanceOrders {
     /// sell, minus any base-denominated commissions).
     pub(crate) spot_base_balance_delta: f64,
     pub(crate) warned_foreign_fee_asset: bool,
+    pub(crate) needs_recovery: Option<String>,
 }
 
 impl BinanceOrders {
@@ -181,7 +183,12 @@ impl BinanceOrders {
             spot_starting_base_balance: 0.0,
             spot_base_balance_delta: 0.0,
             warned_foreign_fee_asset: false,
+            needs_recovery: None,
         }
+    }
+
+    pub(crate) fn take_needs_recovery(&mut self) -> Option<String> {
+        self.needs_recovery.take()
     }
 
     pub(crate) fn set_starting_perp_position(&mut self, steps: i128) {
@@ -374,6 +381,7 @@ impl BinanceOrders {
             filled_steps: 0,
             ending: None,
             terminal: false,
+            rejected: false,
         };
         self.by_cloid.insert(cloid, request.internal_order_id.clone());
         self.orders.insert(request.internal_order_id.clone(), order);
@@ -539,6 +547,7 @@ impl BinanceOrders {
                     filled_steps: 0,
                     ending: None,
                     terminal: false,
+                    rejected: false,
                 };
                 self.by_cloid.insert(child_cloid, child_id.clone());
                 self.orders.insert(child_id.clone(), child);
@@ -590,6 +599,7 @@ impl BinanceOrders {
                     filled_steps: 0,
                     ending: None,
                     terminal: false,
+                    rejected: false,
                 };
                 self.orders.insert(child_id.clone(), child);
 
@@ -686,6 +696,16 @@ impl BinanceOrders {
     /// deduplicating by trade ID, updating position and Spot base balance
     /// tracking, and flushing any deferred terminal event once fills catch up.
     pub(crate) fn apply_fill(&mut self, fill: FillInput<'_>) -> EventResult {
+        if self
+            .orders
+            .get(fill.internal_order_id)
+            .is_some_and(|order| order.rejected)
+        {
+            return Err(ExecutionError::new(format!(
+                "Binance reported a fill for rejected order {} (orderId={}, tradeId={})",
+                fill.internal_order_id, fill.order_id, fill.trade_id
+            )));
+        }
         if fill.trade_id > 0 {
             if !self.seen_trades.insert(fill.trade_id) {
                 return Ok(Vec::new());
@@ -829,6 +849,7 @@ impl BinanceOrders {
     /// settled via REST during recovery).
     pub(crate) fn clear_inflight(&mut self) {
         self.inflight.clear();
+        self.needs_recovery = None;
     }
 
     /// Flush a deferred `Ending` on `order_id` once cumulative fills for its

@@ -176,6 +176,16 @@ impl BinanceOrders {
         match update.exec_type {
             "NEW" | "AMENDMENT" => {
                 if let Some(order) = self.orders.get_mut(&internal_order_id) {
+                    if order.rejected {
+                        return Err(ExecutionError::new(format!(
+                            "Binance reported {} for rejected order {} \
+                             (orderId={}, clientOrderId={})",
+                            update.exec_type,
+                            internal_order_id,
+                            update.order_id,
+                            update.client_order_id
+                        )));
+                    }
                     order.placing = false;
                     if !order.accepted && !order.terminal {
                         order.accepted = true;
@@ -218,6 +228,17 @@ impl BinanceOrders {
                 let Some(order) = self.orders.get_mut(&internal_order_id) else {
                     return Ok(events);
                 };
+                if order.rejected && cum_steps > 0 {
+                    return Err(ExecutionError::new(format!(
+                        "Binance reported {} with filled qty {} for rejected order {} \
+                         (orderId={}, clientOrderId={})",
+                        update.exec_type,
+                        update.cum_qty,
+                        internal_order_id,
+                        update.order_id,
+                        update.client_order_id
+                    )));
+                }
                 if order.terminal {
                     return Ok(events);
                 }
@@ -240,11 +261,23 @@ impl BinanceOrders {
                 let Some(order) = self.orders.get_mut(&internal_order_id) else {
                     return Ok(events);
                 };
+                if order.rejected && cum_steps > 0 {
+                    return Err(ExecutionError::new(format!(
+                        "Binance reported {} with filled qty {} for rejected order {} \
+                         (orderId={}, clientOrderId={})",
+                        update.exec_type,
+                        update.cum_qty,
+                        internal_order_id,
+                        update.order_id,
+                        update.client_order_id
+                    )));
+                }
                 if order.terminal {
                     return Ok(events);
                 }
                 if order.post_only && !order.accepted && order.filled_steps == 0 && cum_steps == 0 {
                     order.terminal = true;
+                    order.rejected = true;
                     events.push(stamp.event(OrderEvent::Rejected {
                         timestamp: stamp.timestamp(),
                         internal_order_id: internal_order_id.clone(),
@@ -270,6 +303,7 @@ impl BinanceOrders {
                     && !order.accepted
                 {
                     order.terminal = true;
+                    order.rejected = true;
                     events.push(stamp.event(OrderEvent::Rejected {
                         timestamp: stamp.timestamp(),
                         internal_order_id: internal_order_id.clone(),

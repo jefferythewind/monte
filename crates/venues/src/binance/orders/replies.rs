@@ -46,8 +46,8 @@ impl BinanceOrders {
         let Some(order) = self.orders.get_mut(internal_order_id) else {
             return Vec::new();
         };
-        order.placing = false;
         if status == 200 {
+            order.placing = false;
             let result = &msg["result"];
             let oid = result["orderId"].as_u64();
             let venue_ms = result["transactTime"]
@@ -75,9 +75,19 @@ impl BinanceOrders {
         }
         let (code, err_msg) = parse_error(msg, status);
         if order.terminal || order.accepted {
+            order.placing = false;
             return Vec::new();
         }
+        if is_ambiguous_reply(status, code) {
+            self.needs_recovery = Some(format!(
+                "Binance order.place ambiguous reply for {internal_order_id} \
+                 (status={status}, code={code}): {err_msg}; reconciling"
+            ));
+            return Vec::new();
+        }
+        order.placing = false;
         order.terminal = true;
+        order.rejected = true;
         vec![VenueEvent::local(OrderEvent::Rejected {
             timestamp: now_ns,
             internal_order_id: internal_order_id.clone(),
@@ -130,8 +140,15 @@ impl BinanceOrders {
             });
             return Vec::new();
         }
-        let order = self.orders.get_mut(internal_order_id).expect("checked above");
         let (code, err_msg) = parse_error(msg, status);
+        if is_ambiguous_reply(status, code) {
+            self.needs_recovery = Some(format!(
+                "Binance order.cancel ambiguous reply for {internal_order_id} \
+                 (status={status}, code={code}): {err_msg}; reconciling"
+            ));
+            return Vec::new();
+        }
+        let order = self.orders.get_mut(internal_order_id).expect("checked above");
         // Cancel sent before placement ack raced ahead of the placement: defer
         // until the placement ack arrives.
         if code == -2011 && order.cancel_early && order.placing {
@@ -195,6 +212,19 @@ impl BinanceOrders {
             let new_code = new_resp["code"].as_i64().unwrap_or(code);
             let new_msg = new_resp["msg"].as_str().unwrap_or(&err_msg);
             self.finish_parent_cancel(parent_id, cancel_resp, now_ns, &mut events);
+            if is_ambiguous_reply(status, new_code) {
+                if self
+                    .orders
+                    .get(child_id)
+                    .is_some_and(|child| !child.terminal && !child.accepted)
+                {
+                    self.needs_recovery = Some(format!(
+                        "Binance order.cancelReplace ambiguous new-order leg for {child_id} \
+                         (status={status}, code={new_code}): {new_msg}; reconciling"
+                    ));
+                }
+                return events;
+            }
             self.reject_child_order(
                 child_id,
                 classify_reject(new_code, new_msg, false),
@@ -207,6 +237,13 @@ impl BinanceOrders {
             let cancel_resp = &data["cancelResponse"];
             let cancel_code = cancel_resp["code"].as_i64().unwrap_or(code);
             let cancel_msg = cancel_resp["msg"].as_str().unwrap_or(&err_msg);
+            if is_ambiguous_reply(status, cancel_code) {
+                self.needs_recovery = Some(format!(
+                    "Binance order.cancelReplace ambiguous cancel leg for {parent_id} \
+                     (status={status}, code={cancel_code}): {cancel_msg}; reconciling"
+                ));
+                return events;
+            }
             if cancel_code == -2011 || cancel_code == -2013 {
                 // Parent already left the book; leave parent to its stream
                 // event and reject the child as ReplacedOrderGone.
@@ -218,6 +255,13 @@ impl BinanceOrders {
             }
             let reason = classify_reject(cancel_code, cancel_msg, true);
             self.rollback_modify(parent_id, child_id, reason, now_ns, &mut events);
+            return events;
+        }
+        if is_ambiguous_reply(status, code) {
+            self.needs_recovery = Some(format!(
+                "Binance order.cancelReplace ambiguous reply for {parent_id}->{child_id} \
+                 (status={status}, code={code}): {err_msg}; reconciling"
+            ));
             return events;
         }
         let reason = classify_reject(code, &err_msg, false);
@@ -277,6 +321,13 @@ impl BinanceOrders {
             return events;
         }
         let (code, err_msg) = parse_error(msg, status);
+        if is_ambiguous_reply(status, code) {
+            self.needs_recovery = Some(format!(
+                "Binance order.modify ambiguous reply for {parent_id}->{child_id} \
+                 (status={status}, code={code}): {err_msg}; reconciling"
+            ));
+            return events;
+        }
         if code == -5027 {
             // "No need to modify the order": the requested price and total
             // quantity are what already rests, so the order is unchanged and
@@ -348,6 +399,13 @@ impl BinanceOrders {
         if code == -2011 {
             return events;
         }
+        if is_ambiguous_reply(status, code) {
+            self.needs_recovery = Some(format!(
+                "Binance openOrders.cancelAll ambiguous reply (status={status}, code={code}): \
+                 {err_msg}; reconciling"
+            ));
+            return events;
+        }
         let reason = classify_reject(code, &err_msg, true);
         for id in internal_order_ids {
             if let Some(order) = self.orders.get_mut(id)
@@ -369,14 +427,21 @@ impl BinanceOrders {
     pub(crate) fn on_rest_cancel_all_result(
         &mut self,
         internal_order_ids: &[InternalOrderId],
-        result: Result<(), (i64, String)>,
+        result: Result<(), (Option<u16>, i64, String)>,
         now_ns: Timestamp,
     ) -> Vec<VenueEvent> {
         match result {
             // Each cancelled order receives its own `ORDER_TRADE_UPDATE`
             // (`CANCELED`) on the user data stream.
             Ok(()) => Vec::new(),
-            Err((code, err_msg)) => {
+            Err((status, code, err_msg)) => {
+                if is_ambiguous_rest_error(status, code) {
+                    self.needs_recovery = Some(format!(
+                        "Binance REST cancel-all ambiguous reply (status={status:?}, code={code}): \
+                         {err_msg}; reconciling"
+                    ));
+                    return Vec::new();
+                }
                 let reason = classify_reject(code, &err_msg, true);
                 let mut events = Vec::new();
                 for id in internal_order_ids {
@@ -590,6 +655,7 @@ impl BinanceOrders {
             child.placing = false;
             if !child.terminal && !child.accepted {
                 child.terminal = true;
+                child.rejected = true;
                 events.push(VenueEvent::local(OrderEvent::Rejected {
                     timestamp: now_ns,
                     internal_order_id: child_id.clone(),
@@ -636,4 +702,18 @@ fn parse_error(msg: &Value, status: u64) -> (i64, String) {
         .map(str::to_owned)
         .unwrap_or_else(|| format!("HTTP/WS status {status}"));
     (code, text)
+}
+
+/// Whether a Binance WebSocket API reply leaves execution status unknown:
+/// missing status (`0`), `status >= 500`, `-1006` (`UNEXPECTED_RESP`), or
+/// `-1007` (`TIMEOUT`). The request may have reached the matching engine and
+/// must be reconciled via REST recovery rather than assumed rejected.
+fn is_ambiguous_reply(status: u64, code: i64) -> bool {
+    status == 0 || status >= 500 || matches!(code, -1006 | -1007)
+}
+
+/// Whether a Binance REST error leaves execution status unknown: transport or
+/// parse failure (`status == None`), HTTP `>= 500`, `-1006`, or `-1007`.
+fn is_ambiguous_rest_error(status: Option<u16>, code: i64) -> bool {
+    status.is_none_or(|s| s >= 500) || code == -1 || code >= 500 || matches!(code, -1006 | -1007)
 }
