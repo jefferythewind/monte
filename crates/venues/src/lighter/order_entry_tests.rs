@@ -674,44 +674,53 @@ fn a_refused_signature_is_fatal() {
 
 /// Rejections name their reason, and the local checks (price, size,
 /// minimums) are classified as such.
-/// A send refused over the account's rate limit (HTTP 429) rejects its
+/// A send refused over the account's rate limit (HTTP 429 on REST or error
+/// code 23000 on WebSocket, including exhausted volume quota) rejects its
 /// order as rate limited, which backs the strategy off the venue rather than
 /// stopping it, and gives its nonce back.
 #[test]
 fn a_rate_limited_send_rejects_as_rate_limited() {
-    let mut orders = orders();
-    orders
-        .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
-        .unwrap();
-    let batch = take(&mut orders);
-    let events = plain(
-        orders
-            .on_send_reply(
-                SendReply::Refused {
-                    code: Some(super::orders::RATE_LIMITED),
-                    message: "429 Too Many Requests".to_owned(),
-                },
-                NOW,
-            )
-            .unwrap(),
-    );
-    assert!(
-        matches!(
-            events.as_slice(),
-            [OrderEvent::Rejected {
-                reason: RejectReason::RateLimited(_),
-                ..
-            }]
+    for (code, message) in [
+        (super::orders::RATE_LIMITED, "429 Too Many Requests"),
+        (
+            super::orders::TOO_MANY_REQUESTS,
+            "not enough volume quota",
         ),
-        "{events:?}"
-    );
-    orders
-        .submit(&submit("o2", Side::Buy, 0.0098, 2500.0), NOW)
-        .unwrap();
-    assert_eq!(
-        txs(&take(&mut orders))[0].1["Nonce"],
-        txs(&batch)[0].1["Nonce"]
-    );
+    ] {
+        let mut orders = orders();
+        orders
+            .submit(&submit("o1", Side::Buy, 0.0098, 2500.0), NOW)
+            .unwrap();
+        let batch = take(&mut orders);
+        let events = plain(
+            orders
+                .on_send_reply(
+                    SendReply::Refused {
+                        code: Some(code),
+                        message: message.to_owned(),
+                    },
+                    NOW,
+                )
+                .unwrap(),
+        );
+        assert!(
+            matches!(
+                events.as_slice(),
+                [OrderEvent::Rejected {
+                    reason: RejectReason::RateLimited(_),
+                    ..
+                }]
+            ),
+            "code {code}: {events:?}"
+        );
+        orders
+            .submit(&submit("o2", Side::Buy, 0.0098, 2500.0), NOW)
+            .unwrap();
+        assert_eq!(
+            txs(&take(&mut orders))[0].1["Nonce"],
+            txs(&batch)[0].1["Nonce"]
+        );
+    }
 }
 
 #[test]
