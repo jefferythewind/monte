@@ -7,8 +7,8 @@ use super::super::orders::{CoinbaseOrders, RestOrder};
 use super::rest::Rest;
 use super::{VENUE, open_user_socket, parse_rfc3339_ns};
 use crate::live_session::{
-    Interrupt, RecoveryLimits, Socket, drain_commands_during_recovery, read_frame,
-    reject_command_during_recovery,
+    Interrupt, RecoveryLimits, Socket, balance_confirmed, drain_commands_during_recovery,
+    read_frame, reject_command_during_recovery, retry_until_or_shutdown,
 };
 use crate::worker::{Stamp, WorkerCommand, WorkerOutput, now_timestamp_ns};
 use monte_execution::ExecutionError;
@@ -44,7 +44,7 @@ pub(super) async fn recover(
     let product_id = orders.product_id().to_owned();
 
     loop {
-        let (mut socket, mut expected_seq) = match crate::live_session::retry_until_or_shutdown(
+        let (mut socket, mut expected_seq) = match retry_until_or_shutdown(
             reconnect_deadline,
             "Coinbase user reconnect",
             commands,
@@ -54,13 +54,13 @@ pub(super) async fn recover(
         )
         .await
         {
-            Ok(Ok(pair)) => pair,
-            Ok(Err(e)) => {
+            Some(Ok(pair)) => pair,
+            Some(Err(e)) => {
                 return Err(ExecutionError::new(format!(
                     "{VENUE} recovery reconnect failed: {e}"
                 )));
             }
-            Err(()) => return Ok(None),
+            None => return Ok(None),
         };
 
         match settle_and_confirm(
@@ -241,7 +241,7 @@ async fn settle_and_confirm(
         // 3. Confirm base balance matches initial_base_balance + net_filled_base.
         let read = rest.currency_balance(&base_currency).await;
         let expected = orders.expected_base_balance();
-        if crate::live_session::balance_confirmed(
+        if balance_confirmed(
             VENUE,
             &base_currency,
             read,

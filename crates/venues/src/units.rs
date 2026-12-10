@@ -35,7 +35,7 @@ pub(crate) fn decimal_text(raw: u128, decimals: u32) -> String {
 
 /// Format an arbitrary-precision `BigUint` scaled by `10^-decimals` with no
 /// trailing fractional zeros.
-pub(crate) fn format_biguint_decimal(raw: num_bigint::BigUint, decimals: u32) -> String {
+pub(crate) fn format_biguint_decimal(raw: &num_bigint::BigUint, decimals: u32) -> String {
     let digits = raw.to_string();
     if decimals == 0 {
         return digits;
@@ -102,19 +102,27 @@ impl DecimalStep {
         self.value
     }
 
-    pub(crate) fn decimals(&self) -> u32 {
-        self.decimals
-    }
-
-    pub(crate) fn scaled(&self) -> u128 {
-        self.scaled
+    fn format_unsigned(&self, count: u128) -> String {
+        match count.checked_mul(self.scaled) {
+            Some(raw) => decimal_text(raw, self.decimals),
+            None => {
+                let raw = num_bigint::BigUint::from(count) * num_bigint::BigUint::from(self.scaled);
+                format_biguint_decimal(&raw, self.decimals)
+            }
+        }
     }
 
     /// Format `count` multiples of this step without trailing zeros or
     /// scientific notation.
     pub(crate) fn format_units(&self, count: u64) -> String {
-        let raw = u128::from(count) * self.scaled;
-        decimal_text(raw, self.decimals)
+        self.format_unsigned(u128::from(count))
+    }
+
+    /// Format signed `count` multiples of this step without trailing zeros or
+    /// scientific notation.
+    pub(crate) fn format_signed_units(&self, count: i128) -> String {
+        let sign = if count < 0 { "-" } else { "" };
+        format!("{sign}{}", self.format_unsigned(count.unsigned_abs()))
     }
 
     /// Validate and quantize a positive `f64` onto this grid, returning
@@ -156,6 +164,12 @@ impl DecimalStep {
             Some((i, f)) => (i, f.trim_end_matches('0')),
             None => (trimmed, ""),
         };
+        if (int_part.is_empty() && frac_part.is_empty())
+            || !int_part.bytes().all(|b| b.is_ascii_digit())
+            || !frac_part.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(format!("not a non-negative decimal: {text:?}"));
+        }
         let frac_len = u32::try_from(frac_part.len())
             .map_err(|_| format!("too many decimals in {text:?}"))?;
         let digits = format!("{int_part}{frac_part}");
@@ -184,7 +198,7 @@ impl DecimalStep {
     /// Parse a wire decimal string into an exact count of this step.
     pub(crate) fn parse_units(&self, text: &str) -> Result<u64, String> {
         let (lhs, rhs) = self.parse_ratio(text)?;
-        if lhs % rhs != 0 {
+        if !lhs.is_multiple_of(rhs) {
             return Err(format!("{text:?} is not a multiple of step {}", self.value));
         }
         u64::try_from(lhs / rhs).map_err(|_| format!("{text:?} overflows u64 steps"))
@@ -199,7 +213,7 @@ impl DecimalStep {
             return Ok(0);
         }
         let quot = lhs / rhs;
-        let ceil = if lhs % rhs == 0 {
+        let ceil = if lhs.is_multiple_of(rhs) {
             quot
         } else {
             quot.checked_add(1).ok_or("decimal overflow")?
@@ -217,7 +231,8 @@ impl DecimalStep {
             let mag = self.parse_units(rest)?;
             Ok(-i128::from(mag))
         } else {
-            let mag = self.parse_units(trimmed.trim_start_matches('+'))?;
+            let rest = trimmed.strip_prefix('+').unwrap_or(trimmed);
+            let mag = self.parse_units(rest)?;
             Ok(i128::from(mag))
         }
     }
@@ -226,6 +241,18 @@ impl DecimalStep {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use num_bigint::BigUint;
+
+    #[test]
+    fn format_biguint_decimal_handles_edges_and_large_values() {
+        assert_eq!(format_biguint_decimal(&BigUint::from(0u32), 0), "0");
+        assert_eq!(format_biguint_decimal(&BigUint::from(0u32), 6), "0");
+        assert_eq!(format_biguint_decimal(&BigUint::from(5u32), 6), "0.000005");
+        assert_eq!(format_biguint_decimal(&BigUint::from(1_500_000u32), 6), "1.5");
+        assert_eq!(format_biguint_decimal(&BigUint::from(2_000_000u32), 6), "2");
+        let huge = BigUint::from(u128::MAX) * BigUint::from(100u32);
+        assert_eq!(format_biguint_decimal(&huge, 2), u128::MAX.to_string());
+    }
 
     #[test]
     fn decimal_step_parse_units_ceil_avoids_float_overshoot() {
@@ -233,13 +260,36 @@ mod tests {
         assert_eq!(step.parse_units_ceil("0.00001").unwrap(), 1000);
         assert_eq!(step.parse_units_ceil("0.000010001").unwrap(), 1001);
         assert_eq!(step.parse_units_ceil("0").unwrap(), 0);
+
+        let nickel = DecimalStep::parse("0.05", "test", "step").unwrap();
+        assert_eq!(nickel.parse_units_ceil("0.10").unwrap(), 2);
+        assert_eq!(nickel.parse_units_ceil("0.11").unwrap(), 3);
     }
 
     #[test]
-    fn decimal_step_quantize_and_format() {
+    fn decimal_step_quantize_format_and_signed_parsing() {
         let step = DecimalStep::parse("0.05", "test", "tick").unwrap();
         assert_eq!(step.quantize_positive(1.25, "price").unwrap(), (25, "1.25".to_owned()));
         assert!(step.quantize_positive(1.23, "price").is_err());
         assert_eq!(step.format_units(20), "1");
+        assert_eq!(step.format_signed_units(-25), "-1.25");
+        assert_eq!(step.format_signed_units(0), "0");
+
+        assert_eq!(step.parse_signed_units("-1.25").unwrap(), -25);
+        assert_eq!(step.parse_signed_units("+1.25").unwrap(), 25);
+        assert_eq!(step.parse_signed_units("0").unwrap(), 0);
+        // Reject malformed signs and non-digit inputs.
+        assert!(step.parse_units(".+5").is_err());
+        assert!(step.parse_signed_units("-+1").is_err());
+        assert!(step.parse_signed_units("+++1").is_err());
+        assert!(step.parse_units(".").is_err());
+    }
+
+    #[test]
+    fn decimal_step_format_signed_units_handles_u128_overflow() {
+        let step = DecimalStep::parse("100000000000000000000.00", "test", "step").unwrap();
+        let text = step.format_signed_units(-i128::MAX);
+        assert!(text.starts_with('-'));
+        assert!(text.ends_with("00000000000000000000"));
     }
 }

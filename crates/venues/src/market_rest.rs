@@ -76,3 +76,28 @@ pub(crate) use crate::evm::market_definition::symbol_part;
 
 /// Refuses two markets resolving to one instrument ID.
 pub(crate) use crate::evm::market_definition::DistinctNames;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decimal_step_formats_and_bounds_precision() {
+        assert_eq!(decimal_step("Test", 0).unwrap(), "1");
+        assert_eq!(decimal_step("Test", 2).unwrap(), "0.01");
+        assert_eq!(decimal_step("Test", 18).unwrap(), "0.000000000000000001");
+        assert!(decimal_step("Test", 19).is_err());
+    }
+
+    #[test]
+    fn parse_and_normalize_positive_decimal() {
+        assert_eq!(parse_positive_decimal(" 1.25 "), Some(1.25));
+        assert_eq!(parse_positive_decimal("0"), None);
+        assert_eq!(parse_positive_decimal("-1"), None);
+        assert_eq!(parse_positive_decimal("NaN"), None);
+        assert_eq!(parse_positive_decimal("inf"), None);
+        assert_eq!(normalize_optional_positive(Some(" 0.5 ")).as_deref(), Some("0.5"));
+        assert_eq!(normalize_optional_positive(Some("0")), None);
+        assert_eq!(normalize_optional_positive(None), None);
+    }
+}

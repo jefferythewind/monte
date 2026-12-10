@@ -23,7 +23,9 @@
 //! (`unitSize`) of the base asset, so their quantity multiplier is that value.
 //! Spot sizes are in the base asset.
 
-use crate::market_rest::{DistinctNames, get_json, is_symbol};
+use crate::market_rest::{
+    DistinctNames, get_json, is_symbol, normalize_optional_positive, parse_positive_decimal,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -206,8 +208,6 @@ pub struct FuturesInstrument {
     /// Base units per contract (e.g. `"0.001"` for `XBTUSDTM`).
     pub unit_size: String,
 }
-
-use crate::market_rest::{normalize_optional_positive, parse_positive_decimal};
 
 /// Resolve spot markets from a `GET /api/ua/v1/market/instrument?tradeType=SPOT`
 /// listing.

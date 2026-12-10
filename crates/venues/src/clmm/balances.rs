@@ -104,5 +104,5 @@ fn read_symbol(rpc: &JsonRpc, token: &str) -> Result<String, EvmError> {
 }
 
 fn format_decimal(amount: BigUint, decimals: u32) -> String {
-    crate::units::format_biguint_decimal(amount, decimals)
+    crate::units::format_biguint_decimal(&amount, decimals)
 }

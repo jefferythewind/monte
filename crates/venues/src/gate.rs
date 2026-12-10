@@ -17,7 +17,9 @@
 //! (`quanto_multiplier`) of the base asset, so their quantity multiplier is
 //! that value. Spot sizes are in the base asset.
 
-use crate::market_rest::{DistinctNames, get_json, is_symbol};
+use crate::market_rest::{
+    DistinctNames, get_json, is_symbol, normalize_optional_positive, parse_positive_decimal,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -165,8 +167,6 @@ pub struct FuturesContract {
     #[serde(default)]
     pub order_size_min: Option<u64>,
 }
-
-use crate::market_rest::{normalize_optional_positive, parse_positive_decimal};
 
 fn decimal_step(decimals: u32) -> Result<String, String> {
     crate::market_rest::decimal_step("Gate", decimals)

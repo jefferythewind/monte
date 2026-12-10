@@ -21,7 +21,7 @@
 use super::{Session, VENUE, open_session};
 use crate::live_session::{
     SessionEnd, disconnected, drain_commands_during_recovery, fatal, position_confirmed,
-    read_frame, reject_command_during_recovery,
+    read_frame, reject_command_during_recovery, retry_until_or_shutdown,
 };
 use crate::worker::now_timestamp_ns;
 use monte_execution::ExecutionError;
@@ -49,12 +49,12 @@ impl Session {
         let reconnect_deadline = Instant::now() + self.limits.reconnect;
         let rest = &self.rest;
         let websocket_url = &self.websocket_url;
-        let (token, socket) = crate::live_session::retry_until_or_shutdown(
+        let (token, socket) = retry_until_or_shutdown(
             reconnect_deadline,
             "Kraken reconnect",
             &mut self.commands,
             &self.output,
-            "Kraken",
+            VENUE,
             || async {
                 let token = rest.ws_token().await?;
                 let socket = open_session(websocket_url, &token).await?;
@@ -62,7 +62,7 @@ impl Session {
             },
         )
         .await
-        .map_err(|()| SessionEnd::Shutdown)?
+        .ok_or(SessionEnd::Shutdown)?
         .map_err(|error| {
             fatal(ExecutionError::new(format!(
                 "Kraken reconnect failed: {error}"

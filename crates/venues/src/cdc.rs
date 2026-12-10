@@ -16,7 +16,7 @@
 //! (`contract_size == "1"` on perpetuals; any other contract size or dated
 //! `FUTURE` is refused), so `CDC` is in `BASE_UNIT_VENUES`.
 
-use crate::market_rest::{DistinctNames, get_json, is_symbol};
+use crate::market_rest::{DistinctNames, get_json, is_symbol, parse_positive_decimal};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -144,8 +144,6 @@ pub struct InstrumentInfo {
     #[serde(default)]
     pub contract_size: Option<String>,
 }
-
-use crate::market_rest::parse_positive_decimal;
 
 /// Resolve Crypto.com markets from a `GET /public/get-instruments` listing.
 pub fn resolve_instruments(

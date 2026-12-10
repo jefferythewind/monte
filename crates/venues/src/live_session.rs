@@ -175,7 +175,7 @@ pub(crate) async fn retry_until<T>(
 }
 
 /// Like [`retry_until`], while rejecting incoming strategy commands as
-/// `NotSent` and returning `Err(())` immediately if the strategy drops the
+/// `NotSent` and returning `None` immediately if the strategy drops the
 /// venue (`commands` closes).
 pub(crate) async fn retry_until_or_shutdown<T>(
     deadline: Instant,
@@ -184,14 +184,15 @@ pub(crate) async fn retry_until_or_shutdown<T>(
     output: &WorkerOutput,
     venue: &str,
     attempt: impl AsyncFnMut() -> Result<T, String>,
-) -> Result<Result<T, String>, ()> {
+) -> Option<Result<T, String>> {
     tokio::select! {
-        result = retry_until(deadline, what, attempt) => Ok(result),
+        biased;
         () = async {
             while let Some(command) = commands.recv().await {
                 reject_command_during_recovery(command, output, venue);
             }
-        } => Err(()),
+        } => None,
+        result = retry_until(deadline, what, attempt) => Some(result),
     }
 }
 
@@ -261,7 +262,14 @@ pub(crate) fn balance_confirmed(
     past_deadline: bool,
 ) -> Result<bool, ExecutionError> {
     match read {
-        Ok(actual) if (actual - expected).abs() <= tolerance => Ok(true),
+        Ok(actual)
+            if actual.is_finite()
+                && expected.is_finite()
+                && tolerance.is_finite()
+                && (actual - expected).abs() <= tolerance =>
+        {
+            Ok(true)
+        }
         Ok(actual) if past_deadline => Err(ExecutionError::new(format!(
             "{venue} {asset} balance is {actual}, but fills add up to {expected}"
         ))),
@@ -465,5 +473,104 @@ pub(crate) async fn drain_commands_after_fatal(
 ) {
     while let Some(command) = commands.recv().await {
         output.answered_locally(&command);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worker::WorkerVenue;
+    use monte_execution::{CancelOrderRequest, ExecutionVenue, OrderEvent};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn balance_confirmed_checks_tolerance_deadline_and_finiteness() {
+        assert!(balance_confirmed("V", "BTC", Ok(1.0001), 1.0, 0.001, false).unwrap());
+        assert!(!balance_confirmed("V", "BTC", Ok(1.5), 1.0, 0.001, false).unwrap());
+        assert!(balance_confirmed("V", "BTC", Ok(1.5), 1.0, 0.001, true).is_err());
+        assert!(!balance_confirmed("V", "BTC", Err("boom".into()), 1.0, 0.001, false).unwrap());
+        assert!(balance_confirmed("V", "BTC", Err("boom".into()), 1.0, 0.001, true).is_err());
+        // Non-finite tolerance / expected / actual must never falsely confirm.
+        assert!(
+            !balance_confirmed("V", "BTC", Ok(1.0), f64::INFINITY, f64::INFINITY, false).unwrap()
+        );
+        assert!(balance_confirmed("V", "BTC", Ok(f64::NAN), 1.0, 0.001, true).is_err());
+    }
+
+    #[test]
+    fn retry_until_or_shutdown_exits_immediately_when_closed() {
+        let (tx, mut rx) = mpsc::channel::<WorkerCommand>(4);
+        let (dummy_tx, _dummy_rx) = mpsc::channel::<WorkerCommand>(4);
+        drop(tx);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_worker = Arc::clone(&attempts);
+        let venue = WorkerVenue::spawn("test", "test-w", dummy_tx, move |output| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let outcome = rt.block_on(retry_until_or_shutdown(
+                Instant::now() + Duration::from_secs(10),
+                "test retry",
+                &mut rx,
+                &output,
+                "Test",
+                || {
+                    let attempts_worker = Arc::clone(&attempts_worker);
+                    async move {
+                        attempts_worker.fetch_add(1, Ordering::SeqCst);
+                        Err::<(), String>("fail".into())
+                    }
+                },
+            ));
+            assert!(outcome.is_none());
+        })
+        .unwrap();
+        drop(venue);
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn wait_poll_commands_rejects_commands_and_exits_on_shutdown() {
+        let (tx, mut rx) = mpsc::channel::<WorkerCommand>(4);
+        let mut venue = WorkerVenue::spawn("test", "test-w2", tx, move |output| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let res = rt.block_on(wait_poll_commands(
+                Duration::from_secs(10),
+                &mut rx,
+                &output,
+                "Test",
+            ));
+            assert!(matches!(res, Err(Interrupt::Shutdown)));
+        })
+        .unwrap();
+        venue
+            .cancel(CancelOrderRequest {
+                timestamp: 1,
+                internal_order_id: "o1".into(),
+                venue_order_id: None,
+                actor_id: "actor".into(),
+                instrument: "TEST.BTCUSD".into(),
+                side: monte_core::Side::Buy,
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut rejected = false;
+        while !rejected {
+            for timed in venue.poll_with_timing() {
+                if matches!(timed.event, OrderEvent::CancelRejected { .. }) {
+                    rejected = true;
+                }
+            }
+            if !rejected {
+                assert!(std::time::Instant::now() < deadline, "no rejection");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        drop(venue);
     }
 }

@@ -15,7 +15,7 @@ use crate::bybit::Category;
 use crate::bybit::signing::now_unix_ms;
 use crate::live_session::{
     SessionEnd, disconnected, drain_commands_during_recovery, fatal, position_confirmed,
-    read_frame, reject_command_during_recovery, retry_until,
+    read_frame, reject_command_during_recovery, retry_until_or_shutdown,
 };
 use crate::worker::now_timestamp_ns;
 use monte_execution::ExecutionError;
@@ -44,7 +44,7 @@ impl Session {
         let signer = self.signer.clone();
         let category = self.category;
 
-        let (private_ws, trade_ws) = crate::live_session::retry_until_or_shutdown(
+        let (private_ws, trade_ws) = retry_until_or_shutdown(
             reconnect_deadline,
             "Bybit reconnect",
             &mut self.commands,
@@ -57,7 +57,7 @@ impl Session {
             },
         )
         .await
-        .map_err(|()| SessionEnd::Shutdown)?
+        .ok_or(SessionEnd::Shutdown)?
         .map_err(|error| {
             fatal(ExecutionError::new(format!(
                 "Bybit reconnect failed: {error}"
@@ -75,10 +75,17 @@ impl Session {
         // if no orders are locally tracked, so any untracked order is cleared.
         let symbol = self.orders.units().symbol.clone();
         let cancel_deadline = Instant::now() + self.limits.settle;
-        retry_until(cancel_deadline, "Bybit recovery cancel-all", async || {
-            self.rest.cancel_all(category, &symbol).await
-        })
+        let rest = &self.rest;
+        retry_until_or_shutdown(
+            cancel_deadline,
+            "Bybit recovery cancel-all",
+            &mut self.commands,
+            &self.output,
+            "Bybit",
+            async || rest.cancel_all(category, &symbol).await,
+        )
         .await
+        .ok_or(SessionEnd::Shutdown)?
         .map_err(|error| {
             fatal(ExecutionError::new(format!(
                 "Bybit recovery cancel-all failed: {error}"

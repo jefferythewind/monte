@@ -18,7 +18,9 @@
 //! trade quantities directly in base asset units (not contracts), so Bitget is
 //! a base-unit venue (`BASE_UNIT_VENUES`).
 
-use crate::market_rest::{DistinctNames, get_json, is_symbol};
+use crate::market_rest::{
+    DistinctNames, get_json, is_symbol, normalize_optional_positive, parse_positive_decimal,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -151,8 +153,6 @@ pub struct InstrumentInfo {
     #[serde(rename = "type", default)]
     pub contract_type: Option<String>,
 }
-
-use crate::market_rest::{normalize_optional_positive, parse_positive_decimal};
 
 fn decimal_step(decimals: u32) -> Result<String, String> {
     crate::market_rest::decimal_step("Bitget", decimals)

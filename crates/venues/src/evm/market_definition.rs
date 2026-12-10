@@ -81,12 +81,18 @@ pub fn decode_string(data: &[u8]) -> Result<String, String> {
     } else {
         let offset = usize::try_from(word_u128(data, 0, "string offset")?)
             .map_err(|_| "string offset is too large".to_owned())?;
+        let len_end = offset
+            .checked_add(32)
+            .ok_or_else(|| "string offset is too large".to_owned())?;
         let length = data
-            .get(offset..offset + 32)
+            .get(offset..len_end)
             .and_then(word_to_u128)
             .and_then(|length| usize::try_from(length).ok())
             .ok_or_else(|| "string length is missing".to_owned())?;
-        data.get(offset + 32..offset + 32 + length)
+        let str_end = len_end
+            .checked_add(length)
+            .ok_or_else(|| "string is truncated".to_owned())?;
+        data.get(len_end..str_end)
             .ok_or_else(|| "string is truncated".to_owned())?
     };
     let text: Vec<u8> = text.iter().copied().take_while(|byte| *byte != 0).collect();
@@ -311,5 +317,17 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error, "TEST markets 0xa and 0xb would both be TEST.AUSDC");
+    }
+
+    #[test]
+    fn decode_string_rejects_overflowing_offset_and_length() {
+        let mut bad_offset = vec![0u8; 64];
+        bad_offset[24..32].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(decode_string(&bad_offset).is_err());
+
+        let mut bad_length = vec![0u8; 64];
+        bad_length[31] = 32;
+        bad_length[56..64].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(decode_string(&bad_length).is_err());
     }
 }

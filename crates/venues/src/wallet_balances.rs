@@ -516,7 +516,7 @@ fn decimal_amount(raw: BigUint, decimals: u32) -> Result<String> {
     if decimals > 36 {
         return Err(EvmError::new("Token decimals out of range"));
     }
-    Ok(crate::units::format_biguint_decimal(raw, decimals))
+    Ok(crate::units::format_biguint_decimal(&raw, decimals))
 }
 fn position_ids(account: &[u8]) -> Result<Vec<u64>> {
     let mut ids = Vec::new();

@@ -52,7 +52,7 @@ impl Session {
             || async { open_session(&url, &creds, kind, &inst_id).await },
         )
         .await
-        .map_err(|()| SessionEnd::Shutdown)?
+        .ok_or(SessionEnd::Shutdown)?
         .map_err(|error| {
             session_fatal(ExecutionError::new(format!("OKX reconnect failed: {error}")))
         })?;
@@ -246,7 +246,7 @@ impl Session {
                     self.reject_ready_commands()?;
                     let read = self.rest.base_balance(&base).await;
                     let past_deadline = Instant::now() >= deadline;
-                    match balance_confirmed("OKX", &base, read, expected, tol, past_deadline) {
+                    match balance_confirmed(VENUE, &base, read, expected, tol, past_deadline) {
                         Ok(true) => return Ok(()),
                         Ok(false) => self.wait_poll().await?,
                         Err(error) => {

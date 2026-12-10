@@ -49,7 +49,7 @@ impl Session {
             },
         )
         .await
-        .map_err(|()| Interrupt::Shutdown)?
+        .ok_or(Interrupt::Shutdown)?
         .map_err(|e| {
             Interrupt::Failed(ExecutionError::new(format!("Binance reconnect failed: {e}")))
         })?;
@@ -73,7 +73,7 @@ impl Session {
             || async { rest.cancel_all_open_orders().await },
         )
         .await
-        .map_err(|()| Interrupt::Shutdown)?
+        .ok_or(Interrupt::Shutdown)?
         .map_err(|e| {
             Interrupt::Failed(ExecutionError::new(format!(
                 "Binance recovery cancel-all failed: {e}"

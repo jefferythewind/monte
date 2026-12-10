@@ -4,7 +4,7 @@
 //! formatting.
 
 use super::MarketDefinition;
-use crate::units::{DecimalStep, decimal_text};
+use crate::units::DecimalStep;
 use monte_execution::RejectReason;
 
 /// How Binance quantizes prices and quantities on one symbol.
@@ -146,9 +146,7 @@ impl OrderUnits {
     }
 
     pub(crate) fn signed_qty_to_string(&self, steps: i128) -> String {
-        let sign = if steps < 0 { "-" } else { "" };
-        let raw = steps.unsigned_abs() * self.qty_step.scaled();
-        format!("{sign}{}", decimal_text(raw, self.qty_step.decimals()))
+        self.qty_step.format_signed_units(steps)
     }
 }
 
@@ -222,5 +220,15 @@ mod tests {
         ));
         assert_eq!(units.format_quantity(10.0).unwrap(), (10, "10".to_owned()));
         assert_eq!(units.signed_qty_to_string(-10), "-10");
+    }
+
+    #[test]
+    fn min_qty_exact_ceil_avoids_float_overshoot() {
+        let units =
+            OrderUnits::from_definition(&def("0.01", "0.00000001", Some("0.00001"), None)).unwrap();
+        assert_eq!(
+            units.format_quantity(0.00001).unwrap(),
+            (1000, "0.00001".to_owned())
+        );
     }
 }
