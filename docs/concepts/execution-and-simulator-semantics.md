@@ -97,12 +97,17 @@ Request latencies are nonnegative delays: a submit sent at `t` with
 `submit_latency_to_md_ms = 400` can be accepted, match, or rest from
 `t + 400ms`.
 
-On Lighter, the simulator adds the tier's speed bump on top of the configured
-request latency (`+140 ms` for non-post-only/IOC submits on `"premium"`;
-`+300 ms` for cancels and non-post-only/IOC submits on `"standard"` and
-`"plus"`; `+0 ms` for post-only submits on all tiers) and enforces single-key
-FIFO ordering so faster requests sent behind a slower one wait for it. Default
-fees follow the tier (`0.4 / 2.8 bps` for `"premium"`, `0 / 0 bps` for
+On Lighter, simulations assume a `"premium"` account by default. Configure
+`submit_latency_to_md_ms` and `cancel_latency_to_md_ms` as the base
+transport/sequencer latency without speed bumps (matching `"premium"`'s `0 ms`
+speed bump on post-only orders and cancels); the simulator adds the tier's
+speed bump as an offset on top of those configured latencies (`+140 ms` for
+non-post-only/IOC submits on `"premium"`; `+300 ms` for cancels and
+non-post-only/IOC submits on `"standard"` and `"plus"`; `+0 ms` for post-only
+submits on all tiers) and enforces single-key FIFO ordering so faster requests
+sent behind a slower one wait for it. Do not add the speed bump to
+`submit_latency_to_md_ms` or `cancel_latency_to_md_ms` yourself. Default fees
+also follow the tier (`0.4 / 2.8 bps` for `"premium"`, `0 / 0 bps` for
 `"standard"`, `1.5 / 1.5 bps` for `"plus"`) unless `fees_bps` overrides them.
 
 `fill_delta_vs_md_ms`:

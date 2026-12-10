@@ -107,10 +107,11 @@ Market data: [Lighter Market Data](../market-data/lighter.md).
   reported as an expiry.
 - **Fees** come from each trade's maker or taker rate (in millionths) times
   its notional, so there is no fee config: `maker_fee_bps` or
-  `taker_fee_bps` is refused. A simulation defaults to `account_type: "premium"`
-  (0.4 / 2.8 bps, +140 ms taker speed bump); set `account_type` to `"standard"`
-  (0 / 0 bps, +300 ms cancel/taker) or `"plus"` (1.5 / 1.5 bps, +300 ms
-  cancel/taker) to model those tiers.
+  `taker_fee_bps` is refused. Simulations assume `account_type: "premium"` by
+  default (0.4 / 2.8 bps, with a +140 ms offset on taking orders added on top
+  of configured base latencies); set `account_type` to `"standard"` (0 / 0 bps,
+  +300 ms offset on cancels and taking orders) or `"plus"` (1.5 / 1.5 bps,
+  +300 ms offset on cancels and taking orders) to model those tiers.
 
 ## Position and Margin
 
