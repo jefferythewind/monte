@@ -15,6 +15,15 @@
 
 pub const MAX_SLOTS: u8 = 62;
 
+/// Snapshot of one slot's local state, for in-run reconciliation against chain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotState {
+    /// The order resting here as far as we know.
+    pub order_id: Option<u64>,
+    /// Sent transactions that name this slot and have not settled.
+    pub in_flight: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Slot {
     /// The order resting here as far as we know.
@@ -112,6 +121,16 @@ impl SlotBook {
         self.slots
             .get(usize::from(slot))
             .and_then(|entry| entry.order_id)
+    }
+
+    pub fn snapshot(&self) -> [SlotState; MAX_SLOTS as usize] {
+        std::array::from_fn(|index| {
+            let slot = self.slots[index];
+            SlotState {
+                order_id: slot.order_id,
+                in_flight: slot.in_flight,
+            }
+        })
     }
 }
 

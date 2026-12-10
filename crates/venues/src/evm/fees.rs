@@ -18,22 +18,87 @@ use std::thread;
 use std::time::Duration;
 
 pub const RPC_URL: &str = "RPC_URL";
+pub const RECONCILE_RPC_URL: &str = "RECONCILE_RPC_URL";
 pub const MAX_FEE_PER_GAS_WEI: &str = "MAX_FEE_PER_GAS_WEI";
 pub const MAX_PRIORITY_FEE_PER_GAS_WEI: &str = "MAX_PRIORITY_FEE_PER_GAS_WEI";
 
 const GAS_PRICE_REFRESH: Duration = Duration::from_secs(1);
 
-/// The RPC endpoint from `RPC_URL`.
+/// The RPC endpoint from `RPC_URL`. Refuses non-`https://` URLs so a
+/// plaintext endpoint cannot be MITM'd.
 pub fn rpc_url_from_env() -> Result<String, EvmError> {
     rpc_url(&process_env)
 }
 
+/// An independent second RPC endpoint from `RECONCILE_RPC_URL` for in-run
+/// reconciliation. Must use `https://` and have a different origin from
+/// `primary_rpc_url`.
+pub fn reconcile_rpc_url_from_env(primary_rpc_url: &str) -> Result<String, EvmError> {
+    reconcile_rpc_url(&process_env, primary_rpc_url)
+}
+
+/// Validate that `raw` is a well-formed `https://` URL with a host. Never
+/// quotes the input in errors, since RPC URLs often embed API keys.
+pub fn validate_https_rpc_url(env_name: &str, raw: &str) -> Result<String, EvmError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(EvmError::new(format!("{env_name} is empty")));
+    }
+    let parsed = reqwest::Url::parse(trimmed).map_err(|_| {
+        EvmError::new(format!(
+            "{env_name} is not a valid URL; expected an https:// endpoint"
+        ))
+    })?;
+    if parsed.scheme() != "https" {
+        return Err(EvmError::new(format!(
+            "unsupported {env_name} scheme {}://: use https://",
+            printable_scheme(parsed.scheme())
+        )));
+    }
+    if parsed.host_str().is_none() {
+        return Err(EvmError::new(format!("{env_name} has no host")));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn printable_scheme(scheme: &str) -> String {
+    scheme
+        .chars()
+        .filter(|c| c.is_ascii_graphic())
+        .take(16)
+        .collect()
+}
+
 fn rpc_url(lookup: &Lookup) -> Result<String, EvmError> {
-    lookup(RPC_URL)?.ok_or_else(|| {
+    let value = lookup(RPC_URL)?.ok_or_else(|| {
         EvmError::new(format!(
             "{RPC_URL} is not set; add it to the --secrets-env file"
         ))
-    })
+    })?;
+    validate_https_rpc_url(RPC_URL, &value)
+}
+
+fn reconcile_rpc_url(lookup: &Lookup, primary_rpc_url: &str) -> Result<String, EvmError> {
+    let primary_validated = validate_https_rpc_url(RPC_URL, primary_rpc_url)?;
+    let value = lookup(RECONCILE_RPC_URL)?.ok_or_else(|| {
+        EvmError::new(format!(
+            "{RECONCILE_RPC_URL} is not set; add an independent https:// RPC endpoint to the \
+             --secrets-env file"
+        ))
+    })?;
+    let validated = validate_https_rpc_url(RECONCILE_RPC_URL, &value)?;
+    let primary = reqwest::Url::parse(&primary_validated)
+        .map_err(|_| EvmError::new(format!("{RPC_URL} is not a valid URL")))?;
+    let reconcile = reqwest::Url::parse(&validated)
+        .map_err(|_| EvmError::new(format!("{RECONCILE_RPC_URL} is not a valid URL")))?;
+    if primary.host() == reconcile.host() {
+        return Err(EvmError::new(format!(
+            "{RECONCILE_RPC_URL} must point to an independent host from {RPC_URL} (both use \
+             host {})",
+            reconcile.host_str().unwrap_or("<unknown>")
+        )));
+    }
+    Ok(validated)
 }
 
 /// Fee caps a strategy fixes; an unset cap follows the network gas price.
@@ -257,8 +322,8 @@ mod tests {
 
         assert!(rpc_url(&env(&[])).is_err());
         assert_eq!(
-            rpc_url(&env(&[("RPC_URL", "http://a")])).unwrap(),
-            "http://a"
+            rpc_url(&env(&[("RPC_URL", "https://rpc.example.com/key")])).unwrap(),
+            "https://rpc.example.com/key"
         );
         assert_eq!(FeeCaps::from_lookup(&env(&[])).unwrap(), FeeCaps::default());
         let both = env(&[
@@ -273,5 +338,94 @@ mod tests {
         assert!(FeeCaps::from_lookup(&inverted).is_err());
         let garbled = env(&[("MAX_FEE_PER_GAS_WEI", "lots")]);
         assert!(FeeCaps::from_lookup(&garbled).is_err());
+    }
+
+    #[test]
+    fn refuses_non_https_rpc_urls_without_leaking_secrets() {
+        for bad in [
+            "http://rpc.example.com/secret-api-key",
+            "HTTP://rpc.example.com/secret-api-key",
+            "ws://rpc.example.com/secret-api-key",
+            "wss://rpc.example.com/secret-api-key",
+            "rpc.example.com/secret-api-key",
+            "   ",
+        ] {
+            let lookup = |name: &str| Ok((name == "RPC_URL").then(|| bad.to_owned()));
+            let error = rpc_url(&lookup).unwrap_err().to_string();
+            assert!(
+                !error.contains("secret-api-key"),
+                "error leaked secret: {error}"
+            );
+        }
+        let http_lookup = |name: &str| {
+            Ok((name == "RPC_URL").then(|| "http://rpc.example.com".to_owned()))
+        };
+        let http_err = rpc_url(&http_lookup).unwrap_err().to_string();
+        assert!(http_err.contains("https://"), "unexpected error: {http_err}");
+    }
+
+    #[test]
+    fn reconcile_rpc_url_requires_https_and_independent_origin() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                Ok(pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| (*value).to_owned()))
+            }
+        };
+
+        let primary = "https://primary.example.com/v1/key-a";
+        // Missing.
+        assert!(reconcile_rpc_url(&env(&[]), primary).is_err());
+        // Plain HTTP refused.
+        assert!(
+            reconcile_rpc_url(
+                &env(&[("RECONCILE_RPC_URL", "http://backup.example.com")]),
+                primary
+            )
+            .is_err()
+        );
+        // Same host as primary refused (even with a different path or port).
+        for same_host in [
+            "https://primary.example.com/v2/key-b",
+            "https://PRIMARY.example.com:443/v2/key-b",
+            "https://primary.example.com:8443/v2/key-b",
+        ] {
+            let lookup = |name: &str| {
+                Ok((name == "RECONCILE_RPC_URL").then(|| same_host.to_owned()))
+            };
+            let err = reconcile_rpc_url(&lookup, primary)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("independent") && !err.contains("key-b"),
+                "unexpected error for {same_host}: {err}"
+            );
+        }
+        // Unparseable or non-https primary URL fails closed.
+        assert!(
+            reconcile_rpc_url(
+                &env(&[("RECONCILE_RPC_URL", "https://backup.example.com/rpc")]),
+                "not-a-url"
+            )
+            .is_err()
+        );
+        assert!(
+            reconcile_rpc_url(
+                &env(&[("RECONCILE_RPC_URL", "https://backup.example.com/rpc")]),
+                "http://primary.example.com/rpc"
+            )
+            .is_err()
+        );
+        // Distinct https:// host accepted.
+        assert_eq!(
+            reconcile_rpc_url(
+                &env(&[("RECONCILE_RPC_URL", "https://backup.example.com/rpc")]),
+                primary
+            )
+            .unwrap(),
+            "https://backup.example.com/rpc"
+        );
     }
 }

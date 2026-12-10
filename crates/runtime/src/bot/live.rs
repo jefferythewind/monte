@@ -24,6 +24,8 @@ pub(super) trait LiveVenue: ExecutionVenue + Sized {
         packet: &MarketDataPacket,
     ) -> Result<Vec<StrategyEngineOrderEventCycle>, CliError>;
 
+    /// Publish strategy positions to venues with background reconciliation.
+    fn sync_positions(&self, _engine: &StrategyEngine) {}
     /// Called as graceful shutdown starts, before its cancels.
     fn begin_shutdown(&mut self) {}
 
@@ -587,6 +589,7 @@ fn drain_venue<V: LiveVenue>(
             .poll_venue()
             .map_err(|error| CliError::Live(format!("{error:?}")))?;
         if cycles.is_empty() {
+            runtime.runner.venue.sync_positions(&runtime.runner.engine);
             return Ok(took_events);
         }
         took_events = true;

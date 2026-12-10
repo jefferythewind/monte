@@ -46,7 +46,8 @@ pub(super) use relay_send::SentIntent;
 pub(super) use relay_send::spawn as spawn_relay_sender;
 pub(super) use shutdown::Kuru2Sweep;
 pub use startup::{
-    Kuru2OrderEntry, cancel_kuru2_resting_at_startup, connect_kuru2_order_entry, fetch_kuru2_params,
+    Kuru2OrderEntry, Kuru2ReconcileReader, OccupiedSlot, cancel_kuru2_resting_at_startup,
+    connect_kuru2_order_entry, fetch_kuru2_params,
 };
 
 use super::*;
@@ -231,6 +232,10 @@ impl Kuru2Context {
 
     pub fn free_slots(&self) -> usize {
         self.slots().free_count()
+    }
+
+    pub fn slot_snapshot(&self) -> [slots::SlotState; slots::MAX_SLOTS as usize] {
+        self.slots().snapshot()
     }
 }
 

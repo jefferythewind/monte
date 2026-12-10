@@ -150,6 +150,12 @@ Market data: [KURU2 Market Data](../market-data/kuru2.md).
 - **A call that runs out of gas** (`direct`) reverts, still pays its whole
   limit, and its orders do not happen; every order in it shows
   `transaction reverted: out of gas in a nested call`. See [Gas](#gas).
+- **In-run reconciliation**: a background `kuru2-reconcile` thread periodically
+  reads all 62 order slots (`getOrderId`) and AccountCore's free + reserved
+  base balance pinned to one block from `RECONCILE_RPC_URL` (an independent
+  `https://` host). A mismatch that persists across 5 confirmation reads (20 s),
+  3 consecutive RPC read failures, or unexpected thread exit stops the strategy
+  fatally and triggers graceful shutdown.
 
 ## Configuration
 
@@ -210,6 +216,9 @@ In `secrets.env`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `RPC_URL` | required | Primary `https://` Monad JSON-RPC endpoint for transaction sends and receipt polling. Non-`https://` URLs are refused. |
+| `RECONCILE_RPC_URL` | required | Independent second `https://` Monad JSON-RPC endpoint (distinct host from `RPC_URL`) for periodic in-run reconciliation of all 62 order slots (`getOrderId`) and AccountCore base balance against the strategy's position. Divergence stops the strategy fatally. |
+| `KURU2_RECONCILE_INTERVAL_SECS` | 30 | Interval in seconds (1–300) between KURU2 in-run reconciliation passes. |
 | `KURU2_ADDITIONAL_TRADING_KEYS` | none | `relay` only. Extra trading keys for the same account, comma-separated, each onboarded like the first. Each adds one call in flight; useful up to about the number of order groups the strategy updates independently. |
 | `KURU_RELAY_URL` | By chain | Relay's base URL: mainnet for chain 143, testnet for 10143. The websocket is the same host over `wss`. |
 | `KURU_RELAY_DEADLINE_SECS` | 10 | How long a signed intent stays valid. |
@@ -317,11 +326,13 @@ host:
   transaction, as on Crystal) and `crates/venues/src/kuru/v2/` (the file map
   is in [Code Map](../../architecture/kuru-relay.md#code-map)). The packed
   codec it shares with the recorder is `crates/venues/src/kuru2/packed.rs`;
-  the runtime wiring is `crates/runtime/src/bot/kuru_live.rs`;
+  the runtime wiring is `crates/runtime/src/bot/kuru_live.rs` and
+  `crates/runtime/src/bot/kuru_reconcile.rs`;
   the onboarding command is `kuru2_onboard`
   (`crates/runtime/src/bin/kuru2_onboard.rs`).
 - **Threads**: through Relay, one `kuru2-relay-<n>` worker per trading key,
-  each with one intent in flight; see
+  each with one intent in flight, plus one `kuru2-reconcile` background thread
+  for independent slot and balance reconciliation; see
   [Intent Nonces And Ordering](../../architecture/kuru-relay.md#intent-nonces-and-ordering)
   and [Several Trading Keys](../../architecture/kuru-relay.md#several-trading-keys).
 - **Intent kinds**: `wallet.execute_replace_by_slot_packed` for resting

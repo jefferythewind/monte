@@ -906,6 +906,10 @@ impl KuruAsyncExecutionClient {
         }
     }
 
+    pub fn params(&self) -> &KuruOrderBookParams {
+        &self.params
+    }
+
     fn enqueue(&self, request: PendingKuruTransactionRequest) -> Result<(), KuruClientError> {
         let command = KuruAsyncSendCommand::Send(Box::new(request));
         self.command_tx

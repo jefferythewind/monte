@@ -158,6 +158,11 @@ impl MultiLiveVenue {
     /// drained on their own, so one venue's dead worker does not leave the
     /// other's orders resting. One venue alone fails the shutdown as before.
     pub(super) fn begin_shutdown(&mut self) {
+        for venue in &mut self.venues {
+            if let LiveVenueSlot::Kuru2(kuru) = &mut venue.slot {
+                kuru.stop_reconciler();
+            }
+        }
         self.shutting_down = self.venues.len() > 1;
         if !self.shutting_down {
             return;
@@ -419,6 +424,16 @@ impl LiveVenue for MultiLiveVenue {
             .map_err(|error| CliError::Live(format!("{error:?}")))
     }
 
+    fn sync_positions(&self, engine: &StrategyEngine) {
+        for venue in &self.venues {
+            if let LiveVenueSlot::Kuru2(kuru) = &venue.slot {
+                kuru.update_reconciled_position(
+                    engine.strategy.position_for_instrument(&venue.instrument),
+                );
+            }
+        }
+    }
+
     fn begin_shutdown(&mut self) {
         MultiLiveVenue::begin_shutdown(self);
     }
@@ -467,10 +482,15 @@ pub(super) fn live_runtime(
             .instrument()
             .cloned()
             .ok_or_else(|| CliError::Live("every venue needs its instrument".into()))?;
-        let (slot, rules, grace) = match venue_config {
+        let (mut slot, rules, grace, kuru2_reconcile_meta) = match venue_config {
             VenueConfig::Kuru2(_) => {
-                let (venue, rules, grace) = kuru2_live_venue(venue_config)?;
-                (LiveVenueSlot::Kuru2(Box::new(venue)), rules, grace)
+                let (venue, rules, grace, primary_rpc, chain_id) = kuru2_live_venue(venue_config)?;
+                (
+                    LiveVenueSlot::Kuru2(Box::new(venue)),
+                    rules,
+                    grace,
+                    Some((primary_rpc, chain_id)),
+                )
             }
             VenueConfig::Crystal(_)
             | VenueConfig::Perpl(_)
@@ -485,10 +505,25 @@ pub(super) fn live_runtime(
             | VenueConfig::Univ3(_)
             | VenueConfig::Univ4(_) => {
                 let (venue, grace, rules) = build_worker_live_venue(venue_config)?;
-                (LiveVenueSlot::Worker(Box::new(venue)), rules, grace)
+                (LiveVenueSlot::Worker(Box::new(venue)), rules, grace, None)
             }
         };
-        starting_positions.extend(venue_starting_positions(venue_config).map_err(CliError::Live)?);
+        let venue_positions = venue_starting_positions(venue_config).map_err(CliError::Live)?;
+        if let (LiveVenueSlot::Kuru2(kuru), Some((primary_rpc, chain_id))) =
+            (&mut slot, kuru2_reconcile_meta)
+        {
+            let starting_position = venue_positions.get(&instrument).copied().unwrap_or(0.0);
+            let params = kuru.inner.client().inner().params().clone();
+            let reconciler = super::kuru_live::reconcile::Kuru2Reconciler::start(
+                venue_config,
+                &primary_rpc,
+                chain_id,
+                &params,
+                starting_position,
+            )?;
+            kuru.attach_reconciler(reconciler);
+        }
+        starting_positions.extend(venue_positions);
         order_rules.insert(instrument.clone(), rules);
         shutdown_grace = shutdown_grace.max(grace);
         venues.push((instrument, slot));

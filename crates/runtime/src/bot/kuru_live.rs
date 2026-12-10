@@ -8,6 +8,9 @@ use monte_strategy::OrderSizeRules;
 use monte_venues::evm::fees::FeeCaps;
 use monte_venues::kuru::KuruRpcTransactionClientConfig;
 
+#[path = "kuru_reconcile.rs"]
+pub(super) mod reconcile;
+
 type KuruLiveClient = GuardedKuruExecutionClient<KuruAsyncExecutionClient>;
 pub(super) type KuruLiveVenue = KuruLiveSafetyVenue<KuruLiveClient>;
 
@@ -26,7 +29,7 @@ const KURU2_HELD_FILL_NS: u64 = 30_000_000_000;
 /// shutdown waits for its cancels.
 pub(super) fn kuru2_live_venue(
     venue: &VenueConfig,
-) -> Result<(KuruLiveVenue, OrderSizeRules, Duration), CliError> {
+) -> Result<(KuruLiveVenue, OrderSizeRules, Duration, String, u64), CliError> {
     let account_id = kuru2_account_id(venue)?;
     let tick_size = venue.tick_size();
     let order_entry = Kuru2OrderEntry::from_config(
@@ -45,12 +48,14 @@ pub(super) fn kuru2_live_venue(
     }
     let market = build_kuru_market(venue)?;
     let mut tx_config = KuruRpcTransactionClientConfig::from_env_with_key(venue.private_key_env())?;
+    let primary_rpc_url = tx_config.rpc_url.clone();
     tx_config.fees = kuru2_config_fees(venue, tx_config.fees);
     tx_config
         .fees
         .validate()
         .map_err(|error| CliError::Live(error.to_string()))?;
     let mut tx_client = KuruRpcTransactionClient::try_new(tx_config)?;
+    let chain_id = tx_client.chain_id();
     // Claim the signer's wallet before reading anything from chain.
     crate::wallet_lock::claim(&tx_client.address_hex())?;
     let params = fetch_kuru2_params(
@@ -63,8 +68,7 @@ pub(super) fn kuru2_live_venue(
     // Other keys may trade the same account, so claim it as well as the
     // signer: two strategies on one account would net into one balance.
     crate::wallet_lock::claim_account(&format!(
-        "kuru2-{}-account-{}",
-        tx_client.chain_id(),
+        "kuru2-{chain_id}-account-{}",
         params.kuru2.account_id
     ))?;
     // Each extra trading key is a wallet like the signer: lock it too.
@@ -81,6 +85,8 @@ pub(super) fn kuru2_live_venue(
         KuruLiveSafetyVenue::new(KuruExecutionVenue::new(client, market)),
         order_rules,
         KURU_SHUTDOWN_GRACE,
+        primary_rpc_url,
+        chain_id,
     ))
 }
 
@@ -157,6 +163,8 @@ pub(super) struct KuruLiveSafetyVenue<C> {
     /// KURU2 fills of ours market data reported before the receipt that gives
     /// their order its id: an order placed and filled in one block.
     held_fills: Vec<Kuru2PassiveFill>,
+    /// Periodic in-run reconciliation against an independent second RPC.
+    reconciler: Option<reconcile::Kuru2Reconciler>,
 }
 
 impl<C> KuruLiveSafetyVenue<C> {
@@ -169,6 +177,26 @@ impl<C> KuruLiveSafetyVenue<C> {
             pending_events: VecDeque::new(),
             pending_action_lifecycle_timestamps: VecDeque::new(),
             held_fills: Vec::new(),
+            reconciler: None,
+        }
+    }
+
+    pub(super) fn attach_reconciler(&mut self, reconciler: reconcile::Kuru2Reconciler) {
+        self.reconciler = Some(reconciler);
+    }
+
+    pub(super) fn update_reconciled_position(&self, position: f64) {
+        if let Some(reconciler) = &self.reconciler {
+            reconciler.update_position(position);
+        }
+    }
+
+    /// Stop and detach the reconciler when graceful shutdown begins so its
+    /// latched fatal error does not prevent healthy order-entry cancels from
+    /// going out during shutdown.
+    pub(super) fn stop_reconciler(&mut self) {
+        if let Some(reconciler) = self.reconciler.take() {
+            reconciler.stop();
         }
     }
 
@@ -462,6 +490,9 @@ impl<C: KuruExecutionClient> ExecutionVenue for KuruLiveSafetyVenue<C> {
     }
 
     fn check_health(&mut self) -> Result<(), ExecutionError> {
+        if let Some(reconciler) = self.reconciler.as_mut() {
+            reconciler.check_health()?;
+        }
         self.inner.check_health()
     }
 }
@@ -526,5 +557,47 @@ mod tests {
             kuru2_config_fees(&kuru2_venue(serde_json::json!({})), FeeCaps::default()),
             FeeCaps::default()
         );
+    }
+
+    #[test]
+    fn reconciler_fatal_surfaces_in_check_health_and_detaches_on_shutdown() {
+        struct HealthyClient;
+        impl KuruExecutionClient for HealthyClient {
+            fn submit_limit(
+                &mut self,
+                _request: KuruLimitOrderRequest,
+            ) -> Result<(), KuruClientError> {
+                Ok(())
+            }
+            fn submit_ioc(
+                &mut self,
+                _request: KuruIocOrderRequest,
+            ) -> Result<(), KuruClientError> {
+                Ok(())
+            }
+            fn cancel_order(
+                &mut self,
+                _request: KuruCancelOrderRequest,
+            ) -> Result<(), KuruClientError> {
+                Ok(())
+            }
+            fn poll_events(&mut self) -> Vec<KuruOrderEvent> {
+                Vec::new()
+            }
+        }
+
+        let market = build_kuru_market(&kuru2_venue(serde_json::json!({}))).unwrap();
+        let mut venue = KuruLiveSafetyVenue::new(KuruExecutionVenue::new(HealthyClient, market));
+        let reconciler = reconcile::Kuru2Reconciler::for_test_fatal("balance drifted");
+        venue.attach_reconciler(reconciler);
+
+        // Fatal error from reconciler stops live trading.
+        let err = venue.check_health().unwrap_err();
+        assert!(err.message().contains("balance drifted"), "{}", err.message());
+
+        // Once shutdown begins, stop_reconciler detaches the reconciler so
+        // healthy order-entry cancels are not aborted.
+        venue.stop_reconciler();
+        assert!(venue.check_health().is_ok());
     }
 }

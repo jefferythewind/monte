@@ -192,12 +192,14 @@ are uniform across venues:
 | `BINANCE_API_KEY`, `BINANCE_API_SECRET` | Binance | Yes, or `api_*_env` | |
 | `BYBIT_API_KEY`, `BYBIT_API_SECRET` | Bybit | Yes, or `api_*_env` | |
 | `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
-| `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes | |
+| `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes (`https://` required) | |
+| `RECONCILE_RPC_URL` | Kuru2 | Yes (`https://`, independent host from `RPC_URL`) | |
 | `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | Network gas price |
 | `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | Network gas price |
 
-- On-chain strategies need `STRATEGY_PRIVATE_KEY` and `RPC_URL` (or for Perpl
-  `forwarded`, `PERPL_API_KEY`, `PERPL_API_SECRET`, and `RPC_URL`);
+- On-chain strategies need `STRATEGY_PRIVATE_KEY` and an `https://` `RPC_URL`
+  (Kuru2 also requires an independent `https://` `RECONCILE_RPC_URL`; Perpl
+  `forwarded` uses `PERPL_API_KEY`, `PERPL_API_SECRET`, and `RPC_URL`);
   HelloTrade, Hyperliquid, and Lighter strategies need only the key (on
   Lighter, the API key's private key); Kraken needs `KRAKEN_API_KEY` and
   `STRATEGY_PRIVATE_KEY` (the base64 API secret); Coinbase needs

@@ -123,7 +123,9 @@ const TCP_KEEPALIVE: Duration = Duration::from_secs(30);
 
 impl JsonRpc {
     pub(crate) fn new(url: impl Into<String>, timeout: Option<Duration>) -> Result<Self, EvmError> {
-        let mut builder = reqwest::blocking::Client::builder().tcp_keepalive(TCP_KEEPALIVE);
+        let mut builder = reqwest::blocking::Client::builder()
+            .tcp_keepalive(TCP_KEEPALIVE)
+            .redirect(reqwest::redirect::Policy::none());
         if let Some(timeout) = timeout {
             builder = builder.timeout(timeout);
         }
@@ -206,5 +208,31 @@ impl JsonRpc {
             }) => Ok(Err(decode_hex_data(&revert)?)),
             Err(error) => Err(error.into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn json_rpc_does_not_follow_redirects() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let response = "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+            stream.write_all(response.as_bytes()).unwrap();
+        });
+
+        let rpc = JsonRpc::new(format!("http://{addr}"), Some(Duration::from_secs(2))).unwrap();
+        let err = rpc.hex_u64("eth_blockNumber", json!([])).unwrap_err();
+        assert!(err.to_string().contains("307"), "unexpected error: {err}");
+        server.join().unwrap();
     }
 }
