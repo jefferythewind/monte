@@ -13,7 +13,7 @@ use crate::evm::hex::parse_contract_address;
 use crate::evm::transport::{
     JsonRpc, LogTopics, MONAD_CHAIN_ID, RPC_TIMEOUT, RpcTransport, RpcTransportConfig,
 };
-use crate::resting_at_startup::RestingAtStartup;
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders};
 use monte_core::InstrumentId;
 use std::time::Duration;
 
@@ -298,23 +298,27 @@ pub(super) struct RestingPerplOrder {
     lot: u128,
 }
 
-/// The account's orders at startup, found through its order locks: one per
-/// resting order, on any perpetual, with no walk of the book. A lock's ID is
-/// `perp_id << 16 | order_id`, which the exchange does not document, so each
-/// decoded order is read back and must belong to this account before it is
-/// cancelled. An order on another perpetual stops startup instead.
+/// The account's orders at startup or during a fatal sweep, found through its
+/// order locks: one per resting order, on any perpetual, with no walk of the
+/// book. A lock's ID is `perp_id << 16 | order_id`, which the exchange does not
+/// document, so each decoded order is read back and must belong to this account
+/// before it is cancelled. When `strict_other_markets` is true (at startup), an
+/// order on another perpetual is reported so startup still refuses after
+/// cancelling this perpetual; when false (fatal sweep), locks on other
+/// perpetuals are ignored so the sweep never aborts before cancelling our own.
 pub(super) struct RestingPerplOrders<'a> {
     pub(super) transport: &'a mut RpcTransport,
     pub(super) perp_id: u64,
     pub(super) account_id: u64,
     pub(super) leverage_hdths: u128,
     pub(super) sweep: bool,
+    pub(super) strict_other_markets: bool,
 }
 
 impl RestingAtStartup for RestingPerplOrders<'_> {
     type Order = RestingPerplOrder;
 
-    fn resting_orders(&mut self) -> Result<Vec<RestingPerplOrder>> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<RestingPerplOrder>> {
         let data = self.transport.eth_call(&encode_call(
             "getOrderLocks(uint256)",
             &[uint_word(u128::from(self.account_id))],
@@ -324,6 +328,7 @@ impl RestingAtStartup for RestingPerplOrders<'_> {
             &decode_order_locks(&data)?,
             self.perp_id,
             self.account_id,
+            self.strict_other_markets,
             |perp_id, order_id| {
                 transport.eth_call(&encode_call(
                     "getOrder(uint256,uint256)",
@@ -369,16 +374,21 @@ fn orders_from_locks(
     locks: &[(u64, u128)],
     perp_id: u64,
     account_id: u64,
+    strict_other_markets: bool,
     mut read_order: impl FnMut(u64, u64) -> Result<Vec<u8>>,
-) -> Result<Vec<RestingPerplOrder>> {
-    let mut orders = Vec::new();
+) -> Result<RestingOrders<RestingPerplOrder>> {
+    let mut own = Vec::new();
+    let mut other_market = None;
     for &(lock_id, lot) in locks {
         let (lock_perp, order_id) = (lock_id >> 16, lock_id & 0xffff);
         if lock_perp != perp_id {
-            return Err(error(format!(
-                "Perpl account {account_id} rests order {order_id} on perpetual {lock_perp}, \
-                 not this strategy's {perp_id}; one wallet trades one strategy"
-            )));
+            if strict_other_markets && other_market.is_none() {
+                other_market = Some(error(format!(
+                    "Perpl account {account_id} rests order {order_id} on perpetual {lock_perp}, \
+                     not this strategy's {perp_id}; one wallet trades one strategy"
+                )));
+            }
+            continue;
         }
         let order = read_order(lock_perp, order_id)?;
         let words: Vec<_> = order.chunks_exact(32).collect();
@@ -394,9 +404,9 @@ fn orders_from_locks(
                  on perpetual {perp_id}; the lock ID encoding may have changed"
             )));
         }
-        orders.push(RestingPerplOrder { order_id, lot });
+        own.push(RestingPerplOrder { order_id, lot });
     }
-    Ok(orders)
+    Ok(RestingOrders::with_other_market(own, other_market))
 }
 
 /// `OrderLock[]` as `(orderLockId, lotLNS)` pairs.
@@ -580,14 +590,16 @@ mod tests {
         let locks = decode_order_locks(&order_locks(&[(65_538, 20), (65_548, 30)])).unwrap();
         assert_eq!(locks, [(65_538, 20), (65_548, 30)]);
         let mut read = Vec::new();
-        let orders = orders_from_locks(&locks, 1, 8100, |perp_id, order_id| {
+        let orders = orders_from_locks(&locks, 1, 8100, true, |perp_id, order_id| {
             read.push((perp_id, order_id));
             Ok(order(8100, order_id))
         })
         .unwrap();
+        assert!(orders.other_market.is_none());
         assert_eq!(read, [(1, 2), (1, 12)]);
         assert_eq!(
             orders
+                .own
                 .iter()
                 .map(|order| order.order_id)
                 .collect::<Vec<_>>(),
@@ -597,12 +609,31 @@ mod tests {
     }
 
     #[test]
-    fn an_order_on_another_perpetual_stops_startup() {
-        let error = orders_from_locks(&[((10 << 16) | 4, 1)], 1, 8100, |_, _| {
-            panic!("an order elsewhere is not read")
+    fn an_order_on_another_perpetual_is_reported_in_strict_mode_and_ignored_in_sweep_mode() {
+        let locks = [((10 << 16) | 4, 1), (65_538, 20)];
+        let mut read = Vec::new();
+        let strict = orders_from_locks(&locks, 1, 8100, true, |perp_id, order_id| {
+            assert_eq!(perp_id, 1, "an order elsewhere is not read");
+            read.push((perp_id, order_id));
+            Ok(order(8100, order_id))
         })
-        .unwrap_err();
+        .unwrap();
+        assert_eq!(read, [(1, 2)]);
+        assert_eq!(strict.own.len(), 1);
+        assert_eq!(strict.own[0].order_id, 2);
+        let error = strict
+            .other_market
+            .expect("strict mode reports other perpetual");
         assert!(error.message().contains("on perpetual 10"), "{error:?}");
+
+        let sweep = orders_from_locks(&locks, 1, 8100, false, |perp_id, order_id| {
+            assert_eq!(perp_id, 1, "an order elsewhere is not read");
+            Ok(order(8100, order_id))
+        })
+        .unwrap();
+        assert_eq!(sweep.own.len(), 1);
+        assert_eq!(sweep.own[0].order_id, 2);
+        assert!(sweep.other_market.is_none());
     }
 
     /// A forwarded request lands in the forwarder's transaction, which comes
@@ -636,7 +667,7 @@ mod tests {
     /// own reads back empty; the next round reads the locks again.
     #[test]
     fn a_lock_whose_order_reads_back_empty_is_skipped() {
-        let orders = orders_from_locks(&[(65_538, 1), (65_539, 2)], 1, 8100, |_, order_id| {
+        let orders = orders_from_locks(&[(65_538, 1), (65_539, 2)], 1, 8100, true, |_, order_id| {
             Ok(if order_id == 2 {
                 vec![0; ORDER_WORDS * 32]
             } else {
@@ -646,6 +677,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             orders
+                .own
                 .iter()
                 .map(|order| order.order_id)
                 .collect::<Vec<_>>(),
@@ -657,7 +689,7 @@ mod tests {
     /// undocumented encoding changed: refuse rather than cancel blind.
     #[test]
     fn a_lock_that_reads_back_as_someone_else_order_stops_startup() {
-        let error = orders_from_locks(&[(65_538, 1)], 1, 8100, |_, order_id| {
+        let error = orders_from_locks(&[(65_538, 1)], 1, 8100, true, |_, order_id| {
             Ok(order(8200, order_id))
         })
         .unwrap_err();

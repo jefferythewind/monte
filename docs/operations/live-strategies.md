@@ -273,11 +273,16 @@ Bybit, or Coinbase, startup:
   KURU2: no orders rest after 2 startup cancels
   ```
 
-Startup **refuses without cancelling anything** when it detects:
+Startup **refuses to start** when it detects:
 - **An order in another market:** indicates a shared or misconfigured wallet
-  (KURU2 reads only its own market, so it cannot catch this).
-- **A pending transaction:** an earlier run's in-flight transaction could land
-  after startup cancels and place an untracked order. Reconcile it first.
+  (KURU2 reads only its own market, so it cannot catch this). Startup cancels
+  and confirms its own market's resting orders first so they are not left
+  unmanaged, leaves the foreign-market order untouched, and then refuses to
+  trade. Fatal-error sweeps on Crystal and Perpl filter to their own market so
+  a foreign-market order never blocks cancelling the strategy's own quotes.
+- **A pending transaction:** startup refuses without cancelling anything,
+  because an earlier run's in-flight transaction could land after startup
+  cancels and place an untracked order. Reconcile it first.
 
 **Graceful shutdown** cancels every open order. Venues with cancel-all support
 (`cancel_all` in `crates/core/src/venue_capabilities.rs`, currently HelloTrade,

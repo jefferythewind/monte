@@ -25,7 +25,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, fatal as session_fatal, next_json, read_frame,
     send_json, send_text, spawn_session_with, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
@@ -848,23 +848,27 @@ struct RestingOkxOrders<'a> {
 impl RestingAtStartup for RestingOkxOrders<'_> {
     type Order = String;
 
-    fn resting_orders(&mut self) -> Result<Vec<String>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<String>, ExecutionError> {
         let all = self
             .runtime
             .block_on(self.rest.all_pending_orders())
             .map_err(ExecutionError::new)?;
         let mut own = Vec::new();
+        let mut other_market = None;
         for (inst_id, ord_id) in all {
             if inst_id != self.inst_id {
-                return Err(ExecutionError::new(format!(
-                    "OKX account has resting order {ord_id} on another instrument {inst_id} \
-                     (configured {})",
-                    self.inst_id
-                )));
+                if other_market.is_none() {
+                    other_market = Some(ExecutionError::new(format!(
+                        "OKX account has resting order {ord_id} on another instrument {inst_id} \
+                         (configured {})",
+                        self.inst_id
+                    )));
+                }
+                continue;
             }
             own.push(ord_id);
         }
-        Ok(own)
+        Ok(RestingOrders::with_other_market(own, other_market))
     }
 
     fn cancel(&mut self, orders: &[String]) -> Result<(), ExecutionError> {

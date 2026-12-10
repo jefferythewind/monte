@@ -5,7 +5,7 @@ use crate::evm::abi::{Word, address_word, encode_call, uint_word};
 use crate::evm::hex::{address_hex, parse_address};
 use crate::evm::signer::EvmLocalSigner;
 use crate::kuru2::views::{self, MarketParams};
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting};
 use num_bigint::BigUint;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -497,7 +497,7 @@ struct RestingSlots<'a> {
 impl RestingAtStartup for RestingSlots<'_> {
     type Order = OccupiedSlot;
 
-    fn resting_orders(&mut self) -> Result<Vec<OccupiedSlot>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<OccupiedSlot>, ExecutionError> {
         let block = self
             .read_block
             .map_or_else(|| "latest".to_owned(), |number| format!("0x{number:x}"));
@@ -508,6 +508,7 @@ impl RestingAtStartup for RestingSlots<'_> {
             &block,
             None,
         )
+        .map(RestingOrders::own_only)
     }
 
     fn cancel(&mut self, orders: &[OccupiedSlot]) -> Result<(), ExecutionError> {

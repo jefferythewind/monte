@@ -4,7 +4,7 @@
 use super::signing::{ApiKey, request_nonce};
 use super::{ForwardReport, ForwardedOrder, OrderForwarder, PerplApiConfig};
 use crate::perpl::{PerplCall, Result, error};
-use crate::resting_at_startup::RestingAtStartup;
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders};
 use serde_json::Value;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -83,9 +83,11 @@ pub(crate) fn parse_open_orders(snapshot: &Value, account: u64) -> Result<Vec<Op
         .collect()
 }
 
-/// The account's open orders at startup, cancelled through the forwarder.
-/// An order on another perpetual stops startup: one account trades one
-/// strategy.
+/// The account's open orders at startup or during a fatal sweep, cancelled
+/// through the forwarder. When `strict_other_markets` is true (at startup),
+/// an order on another perpetual is reported so startup still refuses after
+/// cancelling this perpetual; when false (fatal sweep), orders on other
+/// perpetuals are ignored so the sweep never aborts before cancelling our own.
 pub(crate) struct RestingForwardedOrders<'a> {
     pub api: &'a PerplApiConfig,
     pub forwarder: &'a mut dyn OrderForwarder,
@@ -95,21 +97,20 @@ pub(crate) struct RestingForwardedOrders<'a> {
     pub ttl_blocks: u64,
     /// The next request ID, which the venue continues from.
     pub next_rq: &'a mut u64,
+    pub strict_other_markets: bool,
 }
 
 impl RestingAtStartup for RestingForwardedOrders<'_> {
     type Order = OpenOrder;
 
-    fn resting_orders(&mut self) -> Result<Vec<OpenOrder>> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<OpenOrder>> {
         let orders = open_orders(self.api, self.account)?;
-        if let Some(other) = orders.iter().find(|order| order.market != self.perp_id) {
-            return Err(error(format!(
-                "Perpl account {} rests API order {} on perpetual {}, not this strategy's {}; \
-                 one account trades one strategy",
-                self.account, other.oid, other.market, self.perp_id
-            )));
-        }
-        Ok(orders)
+        Ok(partition_open_orders(
+            orders,
+            self.account,
+            self.perp_id,
+            self.strict_other_markets,
+        ))
     }
 
     fn cancel(&mut self, orders: &[OpenOrder]) -> Result<()> {
@@ -147,5 +148,50 @@ impl RestingAtStartup for RestingForwardedOrders<'_> {
         }
         // What is left shows on the next read of the open orders.
         Ok(())
+    }
+}
+
+pub(crate) fn partition_open_orders(
+    orders: Vec<OpenOrder>,
+    account: u64,
+    perp_id: u64,
+    strict_other_markets: bool,
+) -> RestingOrders<OpenOrder> {
+    let mut own = Vec::new();
+    let mut other_market = None;
+    for order in orders {
+        if order.market != perp_id {
+            if strict_other_markets && other_market.is_none() {
+                other_market = Some(error(format!(
+                    "Perpl account {account} rests API order {} on perpetual {}, not this \
+                     strategy's {perp_id}; one account trades one strategy",
+                    order.oid, order.market
+                )));
+            }
+            continue;
+        }
+        own.push(order);
+    }
+    RestingOrders::with_other_market(own, other_market)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partition_open_orders_reports_other_perp_in_strict_mode_and_filters_in_sweep_mode() {
+        let orders = vec![
+            OpenOrder { oid: 11, market: 1 },
+            OpenOrder { oid: 22, market: 10 },
+        ];
+        let strict = partition_open_orders(orders.clone(), 8100, 1, true);
+        assert_eq!(strict.own, [OpenOrder { oid: 11, market: 1 }]);
+        let foreign = strict.other_market.expect("strict mode reports other perp");
+        assert!(foreign.message().contains("on perpetual 10"), "{foreign:?}");
+
+        let sweep = partition_open_orders(orders, 8100, 1, false);
+        assert_eq!(sweep.own, [OpenOrder { oid: 11, market: 1 }]);
+        assert!(sweep.other_market.is_none());
     }
 }

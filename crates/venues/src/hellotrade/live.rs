@@ -30,7 +30,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, send_text,
     spawn_session_with, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
@@ -488,7 +488,7 @@ pub(super) struct RestingHelloTradeOrder(Value);
 /// The account's orders at startup: listed by the REST `open_orders`, and
 /// cancelled with one signed `cancelAll` for the instrument over a session of
 /// their own, before the worker opens its own. An order on another instrument
-/// stops startup instead.
+/// is reported so startup still refuses after cancelling this instrument.
 pub(super) struct RestingHelloTradeOrders<'a> {
     pub(super) config: &'a HelloTradeLiveConfig,
     pub(super) signer: &'a HelloTradeSigner,
@@ -497,7 +497,7 @@ pub(super) struct RestingHelloTradeOrders<'a> {
 impl RestingAtStartup for RestingHelloTradeOrders<'_> {
     type Order = RestingHelloTradeOrder;
 
-    fn resting_orders(&mut self) -> Result<Vec<RestingHelloTradeOrder>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<RestingHelloTradeOrder>, ExecutionError> {
         let account = self.signer.account_hex().to_ascii_lowercase();
         let url = format!(
             "{}/open_orders?wallet={account}",
@@ -516,14 +516,22 @@ impl RestingAtStartup for RestingHelloTradeOrders<'_> {
             ))
         })?;
         let native_id = self.config.native_id.as_str();
-        if let Some(other) = orders.iter().find(|order| order["instrument"] != native_id) {
-            return Err(ExecutionError::new(format!(
-                "account {account} rests a HelloTrade {} order, not this strategy's {native_id}; \
-                 one wallet trades one strategy",
-                other["instrument"]
-            )));
+        let mut own = Vec::new();
+        let mut other_market = None;
+        for order in orders {
+            if order["instrument"] != native_id {
+                if other_market.is_none() {
+                    other_market = Some(ExecutionError::new(format!(
+                        "account {account} rests a HelloTrade {} order, not this strategy's \
+                         {native_id}; one wallet trades one strategy",
+                        order["instrument"]
+                    )));
+                }
+                continue;
+            }
+            own.push(RestingHelloTradeOrder(order.clone()));
         }
-        Ok(orders.iter().cloned().map(RestingHelloTradeOrder).collect())
+        Ok(RestingOrders::with_other_market(own, other_market))
     }
 
     fn cancel(&mut self, _orders: &[RestingHelloTradeOrder]) -> Result<(), ExecutionError> {

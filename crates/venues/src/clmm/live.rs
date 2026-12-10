@@ -11,7 +11,9 @@ use crate::evm::live::{LiveSettings, spawn_live_venue};
 use crate::evm::transport::{
     ChainTransport, LogTopics, MONAD_CHAIN_ID, RpcTransport, RpcTransportConfig,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting, cancel_resting_at_startup};
+use crate::resting_at_startup::{
+    RestingAtStartup, RestingOrders, cancel_resting, cancel_resting_at_startup,
+};
 use crate::worker::WorkerVenue;
 use monte_execution::ExecutionError;
 use std::time::Duration;
@@ -47,10 +49,12 @@ struct ClmmStartupSweep<'a> {
 impl RestingAtStartup for ClmmStartupSweep<'_> {
     type Order = u64;
 
-    fn resting_orders(&mut self) -> Result<Vec<Self::Order>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<Self::Order>, ExecutionError> {
         let data = encode_active_order_ids(self.target.pool_key_hash());
         let raw = self.transport.eth_call(&data)?;
-        decode_active_order_ids(&raw).map_err(ExecutionError::new)
+        decode_active_order_ids(&raw)
+            .map(RestingOrders::own_only)
+            .map_err(ExecutionError::new)
     }
 
     fn cancel(&mut self, orders: &[Self::Order]) -> Result<(), ExecutionError> {

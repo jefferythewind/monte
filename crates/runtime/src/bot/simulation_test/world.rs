@@ -17,7 +17,9 @@ use super::venue::{Key, SimVenue, Venue};
 use super::*;
 use monte_core::clock::SimulatedClock;
 use crate::build_strategy_engine_starting_at;
-use monte_venues::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use monte_venues::resting_at_startup::{
+    RestingAtStartup, RestingOrders, cancel_resting_at_startup,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -268,10 +270,10 @@ fn start_up(venue: &Rc<RefCell<Venue>>) -> Result<f64, String> {
     impl RestingAtStartup for Startup<'_> {
         type Order = Key;
 
-        fn resting_orders(&mut self) -> Result<Vec<Key>, ExecutionError> {
+        fn resting_orders(&mut self) -> Result<RestingOrders<Key>, ExecutionError> {
             let mut venue = self.0.borrow_mut();
             venue.catch_up();
-            Ok(venue.resting_keys())
+            Ok(RestingOrders::own_only(venue.resting_keys()))
         }
 
         fn cancel(&mut self, orders: &[Key]) -> Result<(), ExecutionError> {

@@ -65,6 +65,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                 account_id,
                 leverage_hdths,
                 sweep: false,
+                strict_other_markets: true,
             },
             "Perpl",
         )?;
@@ -84,6 +85,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                                 account_id,
                                 leverage_hdths,
                                 sweep: true,
+                                strict_other_markets: false,
                             },
                             "Perpl",
                             "fatal error",
@@ -135,6 +137,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                 leverage_hdths,
                 ttl_blocks,
                 next_rq: &mut next_rq,
+                strict_other_markets: true,
             },
             "Perpl",
         )?;
@@ -176,6 +179,7 @@ impl PerplExecutionVenue<PerplRpcTransport> {
                             leverage_hdths,
                             ttl_blocks,
                             next_rq,
+                            strict_other_markets: false,
                         },
                         "Perpl",
                         "fatal error",

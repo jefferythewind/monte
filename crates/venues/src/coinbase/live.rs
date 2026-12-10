@@ -27,7 +27,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, drain_commands_after_fatal, fatal, next_json,
     read_frame, send_json, spawn_session, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, Stamp, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue,
     now_timestamp_ns,
@@ -169,24 +169,34 @@ struct StartupSweeper<'a> {
 impl RestingAtStartup for StartupSweeper<'_> {
     type Order = String;
 
-    fn resting_orders(&mut self) -> Result<Vec<String>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<String>, ExecutionError> {
         let orders = self
             .runtime
             .block_on(self.rest.list_open_orders())
             .map_err(ExecutionError::new)?;
         let mut ours = Vec::new();
+        let mut other_market = None;
         for order in orders {
-            if !order.product_id.is_empty() && order.product_id != self.product_id {
-                return Err(ExecutionError::new(format!(
-                    "{VENUE}: account has resting order {} on another product {} (expected {})",
-                    order.order_id, order.product_id, self.product_id
-                )));
+            if order.product_id != self.product_id {
+                if other_market.is_none() {
+                    let product = if order.product_id.is_empty() {
+                        "<empty>"
+                    } else {
+                        &order.product_id
+                    };
+                    other_market = Some(ExecutionError::new(format!(
+                        "{VENUE}: account has resting order {} on another product {product} \
+                         (expected {})",
+                        order.order_id, self.product_id
+                    )));
+                }
+                continue;
             }
             if !order.order_id.is_empty() {
                 ours.push(order.order_id);
             }
         }
-        Ok(ours)
+        Ok(RestingOrders::with_other_market(ours, other_market))
     }
 
     fn cancel(&mut self, orders: &[String]) -> Result<(), ExecutionError> {

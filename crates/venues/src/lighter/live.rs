@@ -46,7 +46,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_json, send_text,
     spawn_session, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
@@ -742,8 +742,8 @@ struct RestingLighterOrder(Value);
 
 /// The account's orders at startup: listed by `accountActiveOrders` across
 /// every market, and cancelled by the venue's order index (orders placed in
-/// the app have no client order index). An order on another market stops
-/// startup instead.
+/// the app have no client order index). An order on another market is reported
+/// so startup still refuses after cancelling this market's orders.
 struct RestingLighterOrders<'a> {
     runtime: &'a tokio::runtime::Runtime,
     rest: &'a Rest,
@@ -754,24 +754,29 @@ struct RestingLighterOrders<'a> {
 impl RestingAtStartup for RestingLighterOrders<'_> {
     type Order = RestingLighterOrder;
 
-    fn resting_orders(&mut self) -> Result<Vec<RestingLighterOrder>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<RestingLighterOrder>, ExecutionError> {
         let token = self.auth.get(self.orders).map_err(ExecutionError::new)?;
         let resting = self
             .runtime
             .block_on(self.rest.active_orders(None, &token))
             .map_err(ExecutionError::new)?;
         let market = self.orders.units().market_index;
-        if let Some(other) = resting
-            .iter()
-            .find(|order| order["market_index"].as_i64() != Some(market))
-        {
-            return Err(ExecutionError::new(format!(
-                "Lighter account {} rests an order on market {}, not this strategy's {market}; \
-                 one account trades one strategy",
-                self.rest.account_index, other["market_index"]
-            )));
+        let mut own = Vec::new();
+        let mut other_market = None;
+        for order in resting {
+            if order["market_index"].as_i64() != Some(market) {
+                if other_market.is_none() {
+                    other_market = Some(ExecutionError::new(format!(
+                        "Lighter account {} rests an order on market {}, not this strategy's \
+                         {market}; one account trades one strategy",
+                        self.rest.account_index, order["market_index"]
+                    )));
+                }
+                continue;
+            }
+            own.push(RestingLighterOrder(order));
         }
-        Ok(resting.into_iter().map(RestingLighterOrder).collect())
+        Ok(RestingOrders::with_other_market(own, other_market))
     }
 
     fn cancel(&mut self, resting: &[RestingLighterOrder]) -> Result<(), ExecutionError> {

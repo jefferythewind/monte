@@ -154,27 +154,43 @@ impl Rest {
             .ok_or_else(|| format!("Kraken GetWebSocketsToken returned no token: {result}"))
     }
 
-    /// List open orders on `units.pair`. When `strict_other_pairs` is true (at
-    /// startup), refuses if any open order rests on another pair; during
-    /// recovery or emergency sweeps, filters to `units.pair` so orders on
-    /// another pair never abort our own cancels.
+    /// List open orders on `units.pair`. When `strict_other_pairs` is true,
+    /// refuses if any open order rests on another pair; during recovery or
+    /// emergency sweeps, pass `false` so orders on another pair never abort our
+    /// own cancels. Startup uses [`Self::open_orders_partitioned`] so it can
+    /// cancel `units.pair` before refusing.
     pub(crate) async fn open_orders(
         &self,
         units: &OrderUnits,
         strict_other_pairs: bool,
     ) -> Result<Vec<OpenOrder>, String> {
+        let (orders, other_pair) = self.open_orders_partitioned(units).await?;
+        if strict_other_pairs && let Some(error) = other_pair {
+            return Err(error);
+        }
+        Ok(orders)
+    }
+
+    /// List open orders on `units.pair` alongside any refusal message for an
+    /// order resting on another pair, so startup can cancel this pair before
+    /// refusing to trade.
+    pub(crate) async fn open_orders_partitioned(
+        &self,
+        units: &OrderUnits,
+    ) -> Result<(Vec<OpenOrder>, Option<String>), String> {
         let result = self
             .post_private("/0/private/OpenOrders", Map::new())
             .await?;
         let Some(open) = result["open"].as_object() else {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         };
         let mut orders = Vec::new();
+        let mut other_pair = None;
         for (txid, entry) in open {
             let pair = entry["descr"]["pair"].as_str().unwrap_or("");
             if !units.matches_rest_pair(pair) {
-                if strict_other_pairs {
-                    return Err(format!(
+                if other_pair.is_none() {
+                    other_pair = Some(format!(
                         "Kraken account rests order {txid} on another pair ({pair}); \
                          each strategy needs its own account"
                     ));
@@ -190,7 +206,7 @@ impl Rest {
                 cl_ord_id,
             });
         }
-        Ok(orders)
+        Ok((orders, other_pair))
     }
 
     /// Cancel an order by Kraken `txid`. Treats `Unknown order` as already gone.

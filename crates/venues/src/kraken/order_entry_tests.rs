@@ -456,14 +456,27 @@ fn startup_cancels_resting_orders_and_refuses_other_pairs() {
     assert!(fake.state.lock().unwrap().verified_rest_signatures >= 4);
     drop(venue);
 
-    // An order resting on another pair stops startup.
+    // An order resting on another pair stops startup, after cancelling our own pair's resting orders.
     let fake2 = FakeKraken::start();
-    fake2.state.lock().unwrap().open_orders.insert(
-        "O-OTHER-1".to_owned(),
-        json!({"descr": {"pair": "ETHUSD"}}),
-    );
+    {
+        let mut st = fake2.state.lock().unwrap();
+        st.open_orders.insert(
+            "O-OWN-1".to_owned(),
+            json!({"descr": {"pair": "XBTUSD"}, "cl_ord_id": "own-1"}),
+        );
+        st.open_orders.insert(
+            "O-OTHER-1".to_owned(),
+            json!({"descr": {"pair": "ETHUSD"}}),
+        );
+    }
     let err = fake2.connect().err().unwrap().to_string();
     assert!(err.contains("another pair"), "{err}");
+    {
+        let st = fake2.state.lock().unwrap();
+        assert_eq!(st.cancelled_txids, vec!["O-OWN-1"]);
+        assert!(!st.open_orders.contains_key("O-OWN-1"));
+        assert!(st.open_orders.contains_key("O-OTHER-1"));
+    }
 
     // Offline pair stops startup.
     let fake3 = FakeKraken::start();

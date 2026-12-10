@@ -19,7 +19,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, drain_commands_after_fatal, fatal, next_json,
     read_frame, send_json, send_text, spawn_session_with, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, VenueEvent, WorkerCommand, WorkerOutput, WorkerVenue,
     now_timestamp_ns,
@@ -757,23 +757,27 @@ struct RestingBybitOrders<'a> {
 impl RestingAtStartup for RestingBybitOrders<'_> {
     type Order = String;
 
-    fn resting_orders(&mut self) -> Result<Vec<String>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<String>, ExecutionError> {
         let extra_linear_settle = (self.category == Category::Linear).then_some(self.quote);
         let orders = self
             .runtime
             .block_on(self.rest.open_orders_all_markets(extra_linear_settle))
             .map_err(ExecutionError::new)?;
         let mut own = Vec::new();
+        let mut other_market = None;
         for (category, symbol, order_id) in orders {
             if category != self.category || symbol != self.symbol {
-                return Err(ExecutionError::new(format!(
-                    "Bybit account has a resting {} order on another market {symbol} ({order_id})",
-                    category.as_str()
-                )));
+                if other_market.is_none() {
+                    other_market = Some(ExecutionError::new(format!(
+                        "Bybit account has a resting {} order on another market {symbol} ({order_id})",
+                        category.as_str()
+                    )));
+                }
+                continue;
             }
             own.push(order_id);
         }
-        Ok(own)
+        Ok(RestingOrders::with_other_market(own, other_market))
     }
 
     fn cancel(&mut self, _orders: &[String]) -> Result<(), ExecutionError> {

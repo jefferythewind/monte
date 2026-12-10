@@ -35,7 +35,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, next_json, post_json, read_frame, send_text,
     spawn_session_with, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, WorkerCommand, WorkerOutput, WorkerVenue, now_timestamp_ns,
 };
@@ -669,7 +669,8 @@ impl Rest {
 struct RestingHyperliquidOrder(Value);
 
 /// The account's orders at startup: listed by `openOrders`, and cancelled by
-/// `oid`. An order on another coin stops startup instead.
+/// `oid`. An order on another coin is reported so startup still refuses after
+/// cancelling this coin's orders.
 struct RestingHyperliquidOrders<'a> {
     runtime: &'a tokio::runtime::Runtime,
     rest: &'a Rest,
@@ -679,20 +680,28 @@ struct RestingHyperliquidOrders<'a> {
 impl RestingAtStartup for RestingHyperliquidOrders<'_> {
     type Order = RestingHyperliquidOrder;
 
-    fn resting_orders(&mut self) -> Result<Vec<RestingHyperliquidOrder>, ExecutionError> {
+    fn resting_orders(&mut self) -> Result<RestingOrders<RestingHyperliquidOrder>, ExecutionError> {
         let resting = self
             .runtime
             .block_on(self.rest.open_orders())
             .map_err(ExecutionError::new)?;
         let coin = self.orders.units().coin.as_str();
-        if let Some(other) = resting.iter().find(|order| order["coin"] != coin) {
-            return Err(ExecutionError::new(format!(
-                "account {} rests a Hyperliquid {} order, not this strategy's {coin}; one \
-                 account trades one strategy",
-                self.rest.account, other["coin"]
-            )));
+        let mut own = Vec::new();
+        let mut other_market = None;
+        for order in resting {
+            if order["coin"] != coin {
+                if other_market.is_none() {
+                    other_market = Some(ExecutionError::new(format!(
+                        "account {} rests a Hyperliquid {} order, not this strategy's {coin}; one \
+                         account trades one strategy",
+                        self.rest.account, order["coin"]
+                    )));
+                }
+                continue;
+            }
+            own.push(RestingHyperliquidOrder(order));
         }
-        Ok(resting.into_iter().map(RestingHyperliquidOrder).collect())
+        Ok(RestingOrders::with_other_market(own, other_market))
     }
 
     fn cancel(&mut self, resting: &[RestingHyperliquidOrder]) -> Result<(), ExecutionError> {

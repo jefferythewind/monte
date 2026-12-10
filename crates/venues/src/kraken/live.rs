@@ -23,7 +23,7 @@ use crate::live_session::{
     SessionEnd, Socket, connect, disconnected, next_json, read_frame, send_text,
     spawn_session_with, within,
 };
-use crate::resting_at_startup::{RestingAtStartup, cancel_resting_at_startup};
+use crate::resting_at_startup::{RestingAtStartup, RestingOrders, cancel_resting_at_startup};
 use crate::worker::{
     COMMAND_CAPACITY, UntimedRequests, VenueEvent, WorkerCommand, WorkerOutput, WorkerVenue,
     now_timestamp_ns,
@@ -462,10 +462,15 @@ struct RestingKrakenOrders<'a> {
 impl RestingAtStartup for RestingKrakenOrders<'_> {
     type Order = OpenOrder;
 
-    fn resting_orders(&mut self) -> Result<Vec<Self::Order>, ExecutionError> {
-        self.runtime
-            .block_on(self.rest.open_orders(self.units, true))
-            .map_err(ExecutionError::new)
+    fn resting_orders(&mut self) -> Result<RestingOrders<Self::Order>, ExecutionError> {
+        let (own, other_pair) = self
+            .runtime
+            .block_on(self.rest.open_orders_partitioned(self.units))
+            .map_err(ExecutionError::new)?;
+        Ok(RestingOrders::with_other_market(
+            own,
+            other_pair.map(ExecutionError::new),
+        ))
     }
 
     fn cancel(&mut self, orders: &[Self::Order]) -> Result<(), ExecutionError> {

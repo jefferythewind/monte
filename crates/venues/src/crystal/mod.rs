@@ -53,6 +53,7 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
                 market: &params.market_address,
                 deposited_balances,
                 sweep: false,
+                strict_other_markets: true,
             },
             "Crystal",
         )?;
@@ -71,6 +72,7 @@ impl CrystalExecutionVenue<CrystalRpcTransport> {
                                 market: &market,
                                 deposited_balances,
                                 sweep: true,
+                                strict_other_markets: false,
                             },
                             "Crystal",
                             "fatal error",

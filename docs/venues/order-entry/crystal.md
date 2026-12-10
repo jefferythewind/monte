@@ -104,8 +104,8 @@ which would count each fill twice.
   grid.
 - **Refuses an account with pending transactions.**
 - **Cancels the account's cloid orders in the market.** The router lists
-  cloid orders across markets, so one in another market stops startup
-  instead.
+  cloid orders across markets; an order in another market is left untouched and
+  still stops startup after this market's cloid orders are cancelled.
 - **Shutdown cancels** each order with its own cancel, within
   `shutdown_grace_secs` (30).
 - **After a fatal error**, shutdown cancels are refused and the worker sweeps
