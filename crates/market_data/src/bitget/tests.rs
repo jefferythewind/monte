@@ -409,12 +409,29 @@ fn three_consecutive_sequence_gaps_exit_the_recorder() {
         &[json!({"category": "spot", "symbol": "BTCUSDT"})],
         &socket.url,
         Some("spot"),
-        |_| {
+        |root| {
             let err = run_until_done(&runtime, run_from_env).expect_err("circuit breaker");
             assert!(
                 err.to_string().contains("3 consecutive sequence gaps"),
                 "{err:#}"
             );
+            let reader = HistoricalMarketDataReader::new(Some(root.join("market_data"))).unwrap();
+            let before_ns = ((now_ms - 60_000) * 1_000_000) as u64;
+            let after_ns = ((now_ms + 60_000) * 1_000_000) as u64;
+            let packets = reader
+                .load_packets(&InstrumentId::new("BITGET.BTCUSDT"), before_ns, after_ns)
+                .unwrap();
+            let snapshots: Vec<(usize, usize)> = packets
+                .iter()
+                .flat_map(|p| p.updates())
+                .filter_map(|u| match &u.payload {
+                    MarketDataUpdatePayload::Snapshot(
+                        monte_engine::SnapshotUpdate::BookSnapshot(s),
+                    ) => Some((s.bids.len(), s.asks.len())),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(snapshots, vec![(1, 1), (0, 0), (1, 1), (0, 0), (1, 1)]);
         },
     );
 }

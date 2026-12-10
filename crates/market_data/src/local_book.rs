@@ -286,8 +286,23 @@ mod tests {
             Some(PrevSequenceCheck::Stale)
         );
         assert_eq!(
+            book.check_prev_sequence(Some(100), 100),
+            Some(PrevSequenceCheck::Stale)
+        );
+        assert_eq!(
+            book.check_prev_sequence(None, 99),
+            Some(PrevSequenceCheck::Stale)
+        );
+        assert_eq!(
             book.check_prev_sequence(Some(100), 105),
             Some(PrevSequenceCheck::Apply)
+        );
+        assert_eq!(
+            book.check_prev_sequence(Some(99), 105),
+            Some(PrevSequenceCheck::Gap {
+                expected_prev: 100,
+                got_prev: Some(99),
+            })
         );
         assert_eq!(
             book.check_prev_sequence(Some(102), 105),

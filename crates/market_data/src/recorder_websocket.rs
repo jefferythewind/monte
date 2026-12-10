@@ -464,4 +464,60 @@ mod tests {
         ws.close(None).await.unwrap();
         server.await.unwrap();
     }
+
+    #[tokio::test]
+    async fn drain_ready_frames_coalesces_text_binary_replies_ping_and_errors_on_close() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            ws.feed(Message::Text("alpha".into())).await.unwrap();
+            ws.feed(Message::Binary(b"beta".to_vec().into()))
+                .await
+                .unwrap();
+            ws.feed(Message::Ping(b"hi".to_vec().into())).await.unwrap();
+            ws.flush().await.unwrap();
+            assert_eq!(
+                ws.next().await.unwrap().unwrap(),
+                Message::Pong(b"hi".to_vec().into())
+            );
+            ws.send(Message::Close(None)).await.unwrap();
+        });
+
+        let (mut ws, clock) = connect_websocket(&format!("ws://{addr}")).await.unwrap();
+        let first = ws.next().await;
+        let mut seen = Vec::new();
+        drain_ready_frames(&mut ws, &clock, first, "TestVenue", |text, ts| {
+            seen.push((text.to_string(), ts));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0].0, "alpha");
+        assert_eq!(seen[1].0, "beta");
+        assert_eq!(seen[0].1, seen[1].1);
+
+        let closed = ws.next().await;
+        let err = drain_ready_frames(&mut ws, &clock, closed, "TestVenue", |_, _| Ok(()))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("TestVenue"), "{err:#}");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn skip_interval_waits_full_period_before_first_tick() {
+        let period = Duration::from_millis(80);
+        let mut timer = skip_interval(period);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), timer.tick())
+                .await
+                .is_err()
+        );
+        tokio::time::timeout(Duration::from_millis(250), timer.tick())
+            .await
+            .unwrap();
+    }
 }

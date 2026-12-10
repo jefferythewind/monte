@@ -11,7 +11,7 @@ use crate::recorder_common::{
     parse_segment_duration_env, rest_client, run_seconds_env, timestamp_ms_to_ns,
 };
 use crate::recorder_websocket::{
-    DEFAULT_SILENCE_LIMIT, connect_websocket, drain_ready_frames,
+    DEFAULT_SILENCE_LIMIT, connect_websocket, drain_ready_frames, skip_interval,
 };
 use crate::replay::hyperliquid::{HyperliquidBookState, HyperliquidLevel};
 use crate::rotating_writer::{RotatingAvroWriter, RotatingWriterSpec};
@@ -129,6 +129,7 @@ impl App {
             .config
             .run_seconds
             .map(|duration| Instant::now() + duration);
+        let mut heartbeat = skip_interval(Duration::from_secs(20));
         let mut rotate_tick = tokio::time::interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_message = Instant::now();
@@ -161,6 +162,11 @@ impl App {
                         std::future::pending::<()>().await;
                     }
                 } => break,
+                _ = heartbeat.tick() => {
+                    ws.send(Message::Text(r#"{"method":"ping"}"#.into()))
+                        .await
+                        .context("failed to send Hyperliquid ping")?;
+                }
                 message = ws.next() => {
                     last_message = Instant::now();
                     drain_ready_frames(

@@ -155,7 +155,7 @@ impl App {
         }
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
-        let mut heartbeat = skip_interval(Duration::from_secs(30));
+        let mut heartbeat = skip_interval(Duration::from_secs(20));
         let mut rotate_tick = interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut last_message = Instant::now();
