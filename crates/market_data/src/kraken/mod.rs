@@ -292,6 +292,7 @@ impl App {
                 synced: false,
                 consecutive_mismatches: 0,
                 next_image_ns: None,
+                last_book_received_ns: None,
                 config: market,
                 writer,
             },
@@ -305,9 +306,17 @@ impl App {
             if !market.synced || market.next_image_ns.is_none_or(|due_ns| now_ns < due_ns) {
                 continue;
             }
+            let Some(last_received_ns) = market.last_book_received_ns else {
+                continue;
+            };
             market.next_image_ns = Some(next_image_ns(now_ns));
             let (bids, asks) = market.book.image();
-            market.append_event(now_ns, now_ns, None, KrakenPayload::Snapshot { bids, asks })?;
+            market.append_minute_image(
+                now_ns,
+                last_received_ns,
+                None,
+                KrakenPayload::Snapshot { bids, asks },
+            )?;
         }
         Ok(())
     }
@@ -388,12 +397,14 @@ impl App {
                     data.symbol, data.checksum
                 );
                 market.synced = false;
+                market.last_book_received_ns = None;
                 self.resubscribe.push(data.symbol);
                 continue;
             }
             if !message.snapshot {
                 market.consecutive_mismatches = 0;
             }
+            market.last_book_received_ns = Some(received_timestamp_ns);
             let timestamp_ns = match data.timestamp.as_deref() {
                 Some(timestamp) => parse_time_ns(timestamp)?,
                 None => received_timestamp_ns,
@@ -468,6 +479,8 @@ struct MarketRuntime {
     consecutive_mismatches: u32,
     /// When the next minute image is due, once the book has a snapshot.
     next_image_ns: Option<i64>,
+    /// Receive time of the last verified venue book message applied to `book`.
+    last_book_received_ns: Option<i64>,
     /// The live envelope the events of the current socket read gather in.
     live: LiveBatcher,
     writer: BackgroundAvroWriter,
@@ -478,6 +491,42 @@ impl MarketRuntime {
         &mut self,
         timestamp_ns: i64,
         received_timestamp_ns: i64,
+        source_sequence: Option<i64>,
+        payload: KrakenPayload,
+    ) -> Result<()> {
+        self.append_event_with_live_time(
+            timestamp_ns,
+            received_timestamp_ns,
+            timestamp_ns,
+            received_timestamp_ns,
+            source_sequence,
+            payload,
+        )
+    }
+
+    fn append_minute_image(
+        &mut self,
+        now_ns: i64,
+        live_received_ns: i64,
+        source_sequence: Option<i64>,
+        payload: KrakenPayload,
+    ) -> Result<()> {
+        self.append_event_with_live_time(
+            now_ns,
+            now_ns,
+            live_received_ns,
+            live_received_ns,
+            source_sequence,
+            payload,
+        )
+    }
+
+    fn append_event_with_live_time(
+        &mut self,
+        timestamp_ns: i64,
+        received_timestamp_ns: i64,
+        live_timestamp_ns: i64,
+        live_received_timestamp_ns: i64,
         source_sequence: Option<i64>,
         payload: KrakenPayload,
     ) -> Result<()> {
@@ -493,8 +542,8 @@ impl MarketRuntime {
         // Batch for the live stream first: it should not wait on the archive
         // row. Every row of one envelope records its sequence number.
         let sequence_number = self.live.add(
-            event.timestamp_ns,
-            event.received_timestamp_ns,
+            live_timestamp_ns,
+            live_received_timestamp_ns,
             event.source_sequence,
             updates,
         );

@@ -46,6 +46,8 @@ pub(super) struct DiffBook {
     retry_delay: Duration,
     /// When the next minute image is due, once the book is in sync.
     next_image_ns: Option<i64>,
+    /// Receive time of the last venue book message applied to `book`.
+    last_book_received_ns: Option<i64>,
 }
 
 impl DiffBook {
@@ -61,6 +63,7 @@ impl DiffBook {
             retry_at: None,
             retry_delay: FIRST_RETRY_DELAY,
             next_image_ns: None,
+            last_book_received_ns: None,
         })
     }
 
@@ -172,6 +175,7 @@ impl CategoryApp {
                 // image reads it, and a large diff takes as long to apply as
                 // to publish.
                 let sequence_number = market.publish(&event);
+                diff_book.last_book_received_ns = Some(event.received_timestamp_ns);
                 apply_changes(&mut diff_book.book, &event);
                 market.archive(event, sequence_number)?;
                 false
@@ -186,6 +190,7 @@ impl CategoryApp {
                 );
                 diff_book.book.clear();
                 diff_book.next_image_ns = None;
+                diff_book.last_book_received_ns = None;
                 market.append_event(snapshot_event(
                     category,
                     &symbol,
@@ -271,6 +276,7 @@ impl CategoryApp {
             apply_changes(&mut diff_book.book, &event);
             market.archive(event, sequence_number)?;
         }
+        diff_book.last_book_received_ns = Some(accepted_ns);
         diff_book.next_image_ns = Some(next_image_ns(accepted_ns));
         eprintln!(
             "{VENUE} {} {symbol} book in sync at lastUpdateId={} ({replayed} buffered diffs \
@@ -305,9 +311,11 @@ impl CategoryApp {
             let Some(market) = self.markets.get_mut(symbol) else {
                 continue;
             };
-            let (Some(due_ns), Some(last_update_id)) =
-                (diff_book.next_image_ns, diff_book.sync.last_update_id())
-            else {
+            let (Some(due_ns), Some(last_update_id), Some(last_received_ns)) = (
+                diff_book.next_image_ns,
+                diff_book.sync.last_update_id(),
+                diff_book.last_book_received_ns,
+            ) else {
                 continue;
             };
             if now_ns < due_ns {
@@ -315,15 +323,18 @@ impl CategoryApp {
             }
             let (bids, asks) = diff_book.book.image();
             diff_book.next_image_ns = Some(next_image_ns(now_ns));
-            market.append_event(snapshot_event(
-                category,
-                symbol,
-                now_ns,
-                Some(last_update_id),
-                None,
-                bids,
-                asks,
-            ))?;
+            market.append_minute_image(
+                snapshot_event(
+                    category,
+                    symbol,
+                    now_ns,
+                    Some(last_update_id),
+                    None,
+                    bids,
+                    asks,
+                ),
+                last_received_ns,
+            )?;
         }
         Ok(())
     }

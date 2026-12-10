@@ -7,7 +7,12 @@
 //!
 //! Any envelope for the instrument counts as hearing from its recorder, with
 //! or without a packet: a recorder publishes every envelope it numbers, even
-//! one that normalizes to no update. What a quiet but healthy feed still sends:
+//! one that normalizes to no update. One exception: an off-chain recorder's
+//! synthetic minute book image carries the receive time of the last venue book
+//! update applied to that book, so an off-chain envelope whose packet
+//! timestamp has not advanced past the last one seen in the current publisher
+//! session does not reset silence (and is skipped by feed-age checks). What a
+//! quiet but healthy feed still sends:
 //!
 //! - An off-chain venue's recorder publishes each stream message it receives,
 //!   and the venue streams a strategy reads keep sending while the market
@@ -39,6 +44,16 @@ pub(super) struct FeedSilence {
 #[derive(Debug)]
 struct HeardFeed {
     last_heard_ns: u64,
+    /// Publisher session of the last envelope seen, so a recorder restart
+    /// onto a host with an earlier clock resets `last_packet_ts_ns`.
+    session: Option<String>,
+    /// Highest `packet.timestamp()` seen on this feed in `session` (off-chain
+    /// only), so a synthetic minute book image repeating the last venue book
+    /// update's receive time does not reset `last_heard_ns` or clear `silent`.
+    last_packet_ts_ns: Option<u64>,
+    /// Whether the most recent envelope for this feed carried new data (false
+    /// for a repeated/older off-chain timestamp in the same session).
+    last_envelope_was_new: bool,
     limit_ns: u64,
     /// Whether the feed has outlasted its limit since it was last heard from,
     /// so it is reported once rather than on every check.
@@ -68,16 +83,50 @@ impl FeedSilence {
         })
     }
 
-    /// An envelope for `instrument` arrived at `now_ns`. Watching a feed
-    /// starts with its first envelope: until then it is unseeded, which holds
-    /// the strategy already.
-    pub(super) fn heard(
+    /// Whether the most recent envelope for `instrument` carried new data
+    /// whose age should be checked by `update_feed_age`. Returns `true` before
+    /// any envelope has been observed via [`Self::heard_envelope`].
+    pub(super) fn last_envelope_was_new(&self, instrument: &InstrumentId) -> bool {
+        self.feeds
+            .get(instrument)
+            .is_none_or(|feed| feed.last_envelope_was_new)
+    }
+
+    /// An envelope for `instrument` arrived at `now_ns`. For an off-chain
+    /// envelope carrying a packet, silence resets only when the packet's own
+    /// timestamp advances past the last one seen in the current publisher
+    /// session: a recorder's minute book image of a frozen book carries the
+    /// receive time of the last venue book update, so it cannot reset silence
+    /// or stretch the initial hold window.
+    ///
+    /// Watching a feed starts with its first envelope: until then it is
+    /// unseeded, which holds the strategy already.
+    pub(super) fn heard_envelope(
         &mut self,
         market_data: &MarketDataEngine,
-        instrument: &InstrumentId,
+        envelope: &ParsedEnvelope,
         now_ns: u64,
     ) {
+        let instrument = &envelope.meta.instrument;
+        let session = envelope.meta.publisher_session_id.as_deref();
+        let packet_ts_ns = envelope
+            .packet
+            .as_ref()
+            .filter(|_| !SourceExchange::from_instrument(instrument).is_onchain())
+            .map(MarketDataPacket::timestamp);
         if let Some(feed) = self.feeds.get_mut(instrument) {
+            if feed.session.as_deref() != session {
+                feed.session = session.map(str::to_owned);
+                feed.last_packet_ts_ns = None;
+            }
+            if let Some(ts) = packet_ts_ns {
+                if feed.last_packet_ts_ns.is_some_and(|prev| ts <= prev) {
+                    feed.last_envelope_was_new = false;
+                    return;
+                }
+                feed.last_packet_ts_ns = Some(ts);
+            }
+            feed.last_envelope_was_new = true;
             feed.last_heard_ns = now_ns;
             feed.silent = false;
             return;
@@ -87,10 +136,14 @@ impl FeedSilence {
             return;
         }
         let limit_ns = self.limit_ns(instrument);
+        let initial_heard_ns = packet_ts_ns.map_or(now_ns, |ts| now_ns.min(ts));
         self.feeds.insert(
             instrument.clone(),
             HeardFeed {
-                last_heard_ns: now_ns,
+                last_heard_ns: initial_heard_ns,
+                session: session.map(str::to_owned),
+                last_packet_ts_ns: packet_ts_ns,
+                last_envelope_was_new: true,
                 limit_ns,
                 silent: false,
             },

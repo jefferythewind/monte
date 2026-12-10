@@ -469,6 +469,93 @@ fn write_due_images_emits_minute_snapshot_without_venue_time() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn write_due_images_stamps_live_envelope_with_last_book_receive_time_and_rotates_cleanly() {
+    let (nats_url, payloads) = crate::test_env::capturing_nats();
+    crate::test_env::with_recorder_env::<serde_json::Value>(
+        "cdc_minute_image_live_ts",
+        &[],
+        &[("MARKET_DATA_NATS_URL", Some(nats_url.as_str()))],
+        |root| {
+            let config = Config {
+                data_dir: root.join("cdc"),
+                ws_url: "ws://127.0.0.1:1".to_string(),
+                book_depth: 50,
+                book_update_frequency_ms: 10,
+                subscribe_delay: Duration::ZERO,
+                run_seconds: None,
+                segment_duration: Some(Duration::from_secs(60)),
+                initial_lookback: Duration::from_secs(5),
+                avro_codec: AvroCodecChoice::Null,
+                markets: vec![test_market("BTC_USD", MarketKind::Spot, "BTCUSD")],
+            };
+            let mut app = App::from_config(config, test_schema()).expect("app");
+            let recv_ns = now_timestamp_ns().expect("now");
+            let snap_t_ms = recv_ns / 1_000_000;
+            let snap_tt_ms = snap_t_ms - 5;
+            let snap = format!(
+                r#"{{"id":-1,"method":"subscribe","code":0,"result":{{"instrument_name":"BTC_USD","subscription":"book.BTC_USD.50","channel":"book","depth":50,"data":[{{"asks":[["50001.00","2.5","1"]],"bids":[["50000.00","1.5","1"]],"t":{snap_t_ms},"tt":{snap_tt_ms},"u":100}}]}}}}"#
+            );
+            app.handle_text(&snap, recv_ns).expect("snap");
+            app.flush_live().expect("flush initial");
+
+            // Cross a 60 s segment boundary and finalize the previous segment before
+            // emitting the minute image for the stalled market.
+            let due_ns = next_image_ns(recv_ns);
+            app.close_expired_writers(due_ns).expect("close expired");
+            app.write_due_images(due_ns).expect("write image");
+            app.flush_live().expect("flush image");
+            app.close_writers().expect("close");
+
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                if payloads.lock().unwrap().len() >= 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+
+            let envelopes: Vec<_> = payloads
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|payload| {
+                    crate::live_consume::parse_market_data_envelope(payload)
+                        .ok()
+                        .flatten()
+                })
+                .collect();
+            assert_eq!(envelopes.len(), 2, "expected initial snapshot + minute image");
+            assert_eq!(
+                envelopes[1].meta.received_ts_ns,
+                Some(recv_ns as u64),
+                "live minute image must carry last venue book receive time, not now_ns"
+            );
+            assert_eq!(
+                envelopes[1].packet.as_ref().unwrap().timestamp(),
+                recv_ns as u64,
+                "live minute image packet timestamp must match last venue book receive time"
+            );
+
+            // Verify segment rotation produced two finalized segments and the
+            // archived minute image still carries `due_ns` for replay ordering.
+            let files = crate::test_env::segment_files(&root.join("cdc/events/BTC_USD"));
+            assert_eq!(files.len(), 2, "expected 2 rotated segments: {files:?}");
+            let reader = HistoricalMarketDataReader::new(Some(root.to_path_buf())).expect("reader");
+            let packets = reader
+                .load_packets(
+                    &InstrumentId::new("CDC.BTCUSD"),
+                    (recv_ns - 1_000_000_000) as u64,
+                    (due_ns + 1_000_000_000) as u64,
+                )
+                .expect("replay");
+            assert_eq!(packets.len(), 2, "expected initial snapshot + minute image in replay");
+            assert_eq!(packets[0].timestamp(), recv_ns as u64);
+            assert_eq!(packets[1].timestamp(), due_ns as u64);
+        },
+    );
+}
+
 #[tokio::test]
 async fn refresh_config_hot_adds_new_market() {
     let dir = temp_test_dir("refresh");

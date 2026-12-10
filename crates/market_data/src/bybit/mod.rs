@@ -42,6 +42,9 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 /// The venue as error messages name it.
 const VENUE: &str = "Bybit";
 const MAX_SUBSCRIBE_ARGS_PER_REQUEST: usize = 10;
+/// Exit if no WebSocket frame arrives within 3x the 20 s ping cadence so the
+/// supervisor restarts a half-open connection.
+const SILENCE_LIMIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 
 pub async fn run_from_env() -> Result<()> {
     dotenv().ok();
@@ -154,7 +157,9 @@ impl CategoryApp {
         .await?;
 
         let stop_at = self.run_seconds.map(|duration| Instant::now() + duration);
+        let mut last_message = Instant::now();
         let mut heartbeat = interval(Duration::from_secs(20));
+        heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut rotate_tick = interval(Duration::from_secs(1));
         rotate_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut image_tick = interval(IMAGE_TICK);
@@ -165,6 +170,13 @@ impl CategoryApp {
         loop {
             tokio::select! {
                 _ = rotate_tick.tick() => {
+                    if last_message.elapsed() > SILENCE_LIMIT {
+                        bail!(
+                            "Bybit {} websocket silent for {:?}",
+                            self.category.as_str(),
+                            last_message.elapsed()
+                        );
+                    }
                     self.close_expired_writers(now_timestamp_ns()?)?;
                 }
                 _ = image_tick.tick(), if periodic_images_enabled() => {
@@ -200,6 +212,7 @@ impl CategoryApp {
                         let Some(message) = message else {
                             bail!("Bybit websocket closed for {}", self.category.as_str());
                         };
+                        last_message = Instant::now();
                         match message.context("Bybit websocket error")? {
                             Message::Text(text) => self.handle_text(&text, received_timestamp_ns)?,
                             Message::Binary(bytes) => {
@@ -347,6 +360,9 @@ impl CategoryApp {
             if market.next_image_ns.is_none_or(|due_ns| now_ns < due_ns) {
                 continue;
             }
+            let Some(last_received_ns) = market.last_book_received_ns else {
+                continue;
+            };
             market.next_image_ns = Some(next_image_ns(now_ns));
             let Some((bids, asks)) = market.book.image() else {
                 continue;
@@ -361,7 +377,7 @@ impl CategoryApp {
                 book_depth: None,
                 payload: BybitPayload::Snapshot { bids, asks },
             };
-            market.append_event(event)?;
+            market.append_minute_image(event, last_received_ns)?;
         }
         Ok(())
     }
@@ -464,15 +480,34 @@ impl CategoryApp {
             );
             self.resubscribe.push(message.topic);
         }
+        let started = market.book.is_started();
         let payload = match applied.update {
             MergedUpdate::Snapshot { bids, asks } => {
-                if market.next_image_ns.is_none() {
-                    market.next_image_ns = Some(next_image_ns(received_timestamp_ns));
+                if started {
+                    market.last_book_received_ns = Some(received_timestamp_ns);
+                    if market.next_image_ns.is_none() {
+                        market.next_image_ns = Some(next_image_ns(received_timestamp_ns));
+                    }
+                } else {
+                    market.last_book_received_ns = None;
+                    market.next_image_ns = None;
                 }
                 BybitPayload::Snapshot { bids, asks }
             }
-            MergedUpdate::Changes(changes) if changes.is_empty() => return Ok(()),
-            MergedUpdate::Changes(changes) => BybitPayload::L2Update { changes },
+            MergedUpdate::Changes(changes) if changes.is_empty() => {
+                if !started {
+                    market.last_book_received_ns = None;
+                } else if applied.accepted {
+                    market.last_book_received_ns = Some(received_timestamp_ns);
+                }
+                return Ok(());
+            }
+            MergedUpdate::Changes(changes) => {
+                if applied.accepted {
+                    market.last_book_received_ns = Some(received_timestamp_ns);
+                }
+                BybitPayload::L2Update { changes }
+            }
         };
         market.append_event(BybitEvent {
             timestamp_ns,
@@ -531,6 +566,8 @@ struct MarketRuntime {
     book: MergedBook,
     /// When the next minute image is due, once the merged book has started.
     next_image_ns: Option<i64>,
+    /// Receive time of the last venue book message applied to `book`.
+    last_book_received_ns: Option<i64>,
 }
 
 impl MarketRuntime {
@@ -563,12 +600,26 @@ impl MarketRuntime {
             config: market,
             book: MergedBook::new(&config.orderbook_depths),
             next_image_ns: None,
+            last_book_received_ns: None,
         })
     }
 
     fn append_event(&mut self, event: BybitEvent) -> Result<()> {
-        // Batch for the live stream first: it should not wait on the archive.
-        let sequence_number = self.publish_live_event(&event);
+        let sequence_number = self.publish_live_event(
+            &event,
+            event.timestamp_ns,
+            event.received_timestamp_ns,
+        );
+        self.archive_event(event, sequence_number)
+    }
+
+    fn append_minute_image(&mut self, event: BybitEvent, live_received_ns: i64) -> Result<()> {
+        let sequence_number =
+            self.publish_live_event(&event, live_received_ns, live_received_ns);
+        self.archive_event(event, sequence_number)
+    }
+
+    fn archive_event(&mut self, event: BybitEvent, sequence_number: i64) -> Result<()> {
         // Files segment on receive time, the clock a live strategy ran on.
         let timestamp_ns = event.received_timestamp_ns;
         // The writer thread builds the row: this thread reads the next
@@ -582,11 +633,16 @@ impl MarketRuntime {
 
     /// Adds `event` to the live envelope of its socket read and returns the
     /// envelope's sequence number, which its archive row records.
-    fn publish_live_event(&mut self, event: &BybitEvent) -> i64 {
+    fn publish_live_event(
+        &mut self,
+        event: &BybitEvent,
+        live_timestamp_ns: i64,
+        live_received_timestamp_ns: i64,
+    ) -> i64 {
         let updates = event.payload.live_updates(ArchivedTradeSide::Aggressor);
         self.live.add(
-            event.timestamp_ns,
-            event.received_timestamp_ns,
+            live_timestamp_ns,
+            live_received_timestamp_ns,
             event.source_sequence,
             updates,
         )

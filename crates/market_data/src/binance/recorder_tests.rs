@@ -338,3 +338,28 @@ fn partial_depth_older_than_lookback_is_not_dropped() {
         },
     );
 }
+
+/// A connection that stops sending frames (including pongs to our pings),
+/// without closing, ends the recorder within `SILENCE_LIMIT`.
+#[test]
+fn a_silent_connection_ends_the_recorder() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let usdm = runtime.block_on(silent_socket());
+    with_binance(
+        &runtime,
+        "binance_silent",
+        &[("perp", "BTCUSDT")],
+        ("ws://unused", &usdm.url),
+        Some("perp"),
+        |_| {
+            let error = run_until_done(&runtime, run_from_env).expect_err("silent");
+            assert!(
+                error
+                    .to_string()
+                    .contains("Binance usdm websocket silent for"),
+                "{error:#}"
+            );
+        },
+    );
+}
+

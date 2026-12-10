@@ -384,3 +384,28 @@ fn live_packets_are_the_packets_replay_builds() {
         },
     );
 }
+
+/// A connection that stops sending frames (including pongs to our pings),
+/// without closing, ends the recorder within `SILENCE_LIMIT`.
+#[test]
+fn a_silent_connection_ends_the_recorder() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let linear = runtime.block_on(silent_socket());
+    with_bybit(
+        &runtime,
+        "bybit_silent",
+        &[("linear", "BTCUSDT")],
+        ("ws://unused", &linear.url),
+        Some("perp"),
+        |_| {
+            let error = run_until_done(&runtime, run_from_env).expect_err("silent");
+            assert!(
+                error
+                    .to_string()
+                    .contains("Bybit linear websocket silent for"),
+                "{error:#}"
+            );
+        },
+    );
+}
+

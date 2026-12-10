@@ -1246,9 +1246,9 @@ impl ShadowRuntime {
             );
             self.record_market_cycles(&cycles);
         }
-        self.feed_silence.heard(
+        self.feed_silence.heard_envelope(
             &self.runner.engine.market_data,
-            &envelope.meta.instrument,
+            &envelope,
             now,
         );
         let Some(packet) = envelope.packet else {
@@ -1274,12 +1274,12 @@ impl ShadowRuntime {
         // The packet's `now_ns`, cycles, feed checks and logs all read this
         // one time, not the recorder's clock the packet carries.
         let now = self.runner.engine.market_data.set_live_now_ns(received_ns);
-        // A snapshot the filter below drops as not from its recorder says
-        // nothing true about the feed's age, so it is left out.
-        let age_change = match is_unexpected_snapshot(&packet, &self.runner.engine.market_data) {
-            true => None,
-            false => update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now),
-        };
+        // Skip age checks on unexpected snapshots or repeated off-chain timestamps (minute images).
+        let skip_age = !self.feed_silence.last_envelope_was_new(packet.instrument())
+            || is_unexpected_snapshot(&packet, &self.runner.engine.market_data);
+        let age_change = (!skip_age)
+            .then(|| update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now))
+            .flatten();
         let fresh_again = age_change.as_ref().is_some_and(|hold| !hold.holds);
         if let Some(hold) = age_change
             && let Some(trigger) = report_feed_hold(

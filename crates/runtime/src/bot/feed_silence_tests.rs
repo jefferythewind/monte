@@ -651,3 +651,227 @@ fn a_fill_racing_a_silence_hold_does_not_requote() {
         "nothing is quoted while held"
     );
 }
+
+/// An off-chain recorder's minute book images of a frozen book carry the
+/// receive time of the last venue book update applied to that book. They must
+/// neither extend the initial silence window (when one arrives before the 30 s
+/// limit) nor re-freshen a stalled feed after the hold fires.
+#[test]
+fn stalled_offchain_minute_images_do_not_re_freshen_a_frozen_book() {
+    let down_ns = MON_START_NS + 5 * 60 * SECOND;
+    let up_ns = down_ns + 3 * 60 * SECOND;
+    let base_stream = mon_stream();
+    let last_book_ts = base_stream
+        .iter()
+        .filter(|a| a.instrument().as_str() == "COINBASE.MONUSD" && a.at_ns < down_ns)
+        .filter_map(|a| a.envelope.packet.as_ref().map(MarketDataPacket::timestamp))
+        .max()
+        .expect("Coinbase packets before outage");
+    let (mut arrivals, last_heard_ns) = cut(base_stream, "COINBASE.MONUSD", down_ns, up_ns);
+
+    // Inject minute images stamped with `last_book_ts`: one 20 s after the
+    // last real message (before the 30 s silence limit), then two more at
+    // +80 s and +140 s (after the silence hold has fired).
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    for offset_s in [20, 80, 140] {
+        let snapshot = MarketDataPacket::new(vec![monte_engine::MarketDataUpdate::book_snapshot(
+            monte_engine::BookSnapshot::new(
+                last_book_ts,
+                instrument.clone(),
+                vec![monte_feed::FeedBookLevel::aggregate(0.05, 100.0)],
+                vec![monte_feed::FeedBookLevel::aggregate(0.051, 100.0)],
+            ),
+        )]);
+        arrivals.push(arrival(last_heard_ns + offset_s * SECOND, snapshot));
+    }
+    arrivals.sort_by_key(|a| a.at_ns);
+
+    let mut runtime = mon_runtime("");
+    let run = deliver(&mut runtime, arrivals, MON_END_NS);
+
+    let coinbase_changes: Vec<_> = run
+        .stale_changes
+        .iter()
+        .filter(|(_, inst, _)| inst.as_str() == "COINBASE.MONUSD")
+        .map(|(when, _, stale)| (*when, *stale))
+        .collect();
+    assert_eq!(
+        coinbase_changes.len(),
+        2,
+        "expected exactly one stale -> fresh cycle across the outage, got {coinbase_changes:?}"
+    );
+    let (held_ns, became_stale) = coinbase_changes[0];
+    let (recovered_ns, became_stale_after) = coinbase_changes[1];
+    assert!(became_stale);
+    assert!(!became_stale_after);
+    // The image at +20 s must not push the 30 s silence hold out to +50 s.
+    assert_eq!(
+        held_ns,
+        last_heard_ns + 30 * SECOND + 1,
+        "silence hold should fire 30 s after last_heard_ns, not delayed by the +20 s minute image"
+    );
+    assert!(
+        recovered_ns >= up_ns,
+        "feed must stay stale until real updates resume at {up_ns}, recovered at {recovered_ns}"
+    );
+    assert!(
+        !run.quoted_between(held_ns + 1, up_ns),
+        "must not quote during the outage across minute images"
+    );
+}
+
+/// A strategy that explicitly allows a longer `max_feed_silence_seconds`
+/// (e.g. 180 s for a thinly traded off-chain market) must not be held stale
+/// at 30–60 s when the recorder emits a minute book image carrying
+/// `last_book_received_ns`.
+#[test]
+fn offchain_minute_images_respect_longer_max_feed_silence_seconds() {
+    let down_ns = MON_START_NS + 5 * 60 * SECOND;
+    let up_ns = down_ns + 120 * SECOND;
+    let base_stream = mon_stream();
+    let last_book_ts = base_stream
+        .iter()
+        .filter(|a| a.instrument().as_str() == "COINBASE.MONUSD" && a.at_ns < down_ns)
+        .filter_map(|a| a.envelope.packet.as_ref().map(MarketDataPacket::timestamp))
+        .max()
+        .expect("Coinbase packets before quiet window");
+    let (mut arrivals, last_heard_ns) = cut(base_stream, "COINBASE.MONUSD", down_ns, up_ns);
+
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    for offset_s in [45, 105] {
+        let snapshot = MarketDataPacket::new(vec![monte_engine::MarketDataUpdate::book_snapshot(
+            monte_engine::BookSnapshot::new(
+                last_book_ts,
+                instrument.clone(),
+                vec![monte_feed::FeedBookLevel::aggregate(0.05, 100.0)],
+                vec![monte_feed::FeedBookLevel::aggregate(0.051, 100.0)],
+            ),
+        )]);
+        arrivals.push(arrival(last_heard_ns + offset_s * SECOND, snapshot));
+    }
+    arrivals.sort_by_key(|a| a.at_ns);
+
+    let mut runtime = mon_runtime(r#", "max_feed_silence_seconds": {"COINBASE.MONUSD": 180}"#);
+    let run = deliver(&mut runtime, arrivals, MON_END_NS);
+    assert_eq!(
+        run.stale_changes,
+        Vec::new(),
+        "minute images must not trigger stale_feed under a 180 s silence override"
+    );
+}
+
+/// When trades keep arriving on an off-chain market whose book has been quiet
+/// for >30 s, the recorder's minute book image (stamped with the older
+/// `last_book_received_ns`) must not falsely flap the feed stale.
+#[test]
+fn offchain_minute_image_does_not_flap_trade_active_book_quiet_feed() {
+    let down_ns = MON_START_NS + 5 * 60 * SECOND;
+    let up_ns = down_ns + 90 * SECOND;
+    let base_stream = mon_stream();
+    let last_book_ts = base_stream
+        .iter()
+        .filter(|a| a.instrument().as_str() == "COINBASE.MONUSD" && a.at_ns < down_ns)
+        .filter_map(|a| a.envelope.packet.as_ref().map(MarketDataPacket::timestamp))
+        .max()
+        .expect("Coinbase packets before book quiet window");
+    let (mut arrivals, last_heard_ns) = cut(base_stream, "COINBASE.MONUSD", down_ns, up_ns);
+
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    // Fresh trades keep the feed alive at +20s, +40s, +65s, +85s.
+    for offset_s in [20, 40, 65, 85] {
+        let trade_ts = last_book_ts + offset_s * SECOND;
+        let trade = MarketDataPacket::new(vec![monte_engine::MarketDataUpdate::trade_update(
+            instrument.clone(),
+            monte_feed::TradeUpdate::new(trade_ts, monte_core::Side::Buy, 0.0505, 10.0),
+        )]);
+        arrivals.push(arrival(trade_ts + DELIVERY_NS, trade));
+    }
+    // Minute image arrives at +60s carrying the older `last_book_ts`.
+    let snapshot = MarketDataPacket::new(vec![monte_engine::MarketDataUpdate::book_snapshot(
+        monte_engine::BookSnapshot::new(
+            last_book_ts,
+            instrument.clone(),
+            vec![monte_feed::FeedBookLevel::aggregate(0.05, 100.0)],
+            vec![monte_feed::FeedBookLevel::aggregate(0.051, 100.0)],
+        ),
+    )]);
+    arrivals.push(arrival(last_heard_ns + 60 * SECOND, snapshot));
+    arrivals.sort_by_key(|a| a.at_ns);
+
+    let mut runtime = mon_runtime("");
+    let run = deliver(&mut runtime, arrivals, MON_END_NS);
+    assert_eq!(
+        run.stale_changes,
+        Vec::new(),
+        "minute image must not flap a trade-active feed stale"
+    );
+}
+
+/// If a recorder restarts onto a new `publisher_session_id` whose clock is
+/// slightly behind the previous session's highest packet timestamp,
+/// `FeedSilence` must reset its per-session watermark so subsequent silence is
+/// still detected.
+#[test]
+fn recorder_session_change_resets_packet_timestamp_watermark() {
+    let down_ns = MON_START_NS + 5 * 60 * SECOND;
+    let up_ns = down_ns + 90 * SECOND;
+    let base_stream = mon_stream();
+    let (mut arrivals, last_heard_ns) = cut(base_stream, "COINBASE.MONUSD", down_ns, up_ns);
+
+    // Tag all pre-outage Coinbase envelopes with session "s1", and push the
+    // last pre-outage packet timestamp 40s ahead (simulating clock skew on s1).
+    for a in &mut arrivals {
+        if a.instrument().as_str() == "COINBASE.MONUSD" {
+            a.envelope.meta.publisher_session_id = Some(if a.at_ns < down_ns {
+                "s1".to_owned()
+            } else {
+                "s2".to_owned()
+            });
+        }
+    }
+    // Inject a skewed s1 packet right before down_ns (+40s ahead of bot clock).
+    let instrument = InstrumentId::from("COINBASE.MONUSD");
+    let skewed_ts = last_heard_ns + 40 * SECOND;
+    let mut skewed = arrival(
+        last_heard_ns + 1,
+        MarketDataPacket::new(vec![monte_engine::MarketDataUpdate::trade_update(
+            instrument.clone(),
+            monte_feed::TradeUpdate::new(skewed_ts, monte_core::Side::Buy, 0.0505, 1.0),
+        )]),
+    );
+    skewed.envelope.meta.publisher_session_id = Some("s1".to_owned());
+    arrivals.push(skewed);
+
+    // At +5s, recorder restarts as session "s2" with normal clock (ts < skewed_ts),
+    // sends one fresh packet, then goes silent until up_ns.
+    let s2_at = last_heard_ns + 5 * SECOND;
+    let mut s2_pkt = arrival(
+        s2_at,
+        MarketDataPacket::new(vec![monte_engine::MarketDataUpdate::trade_update(
+            instrument,
+            monte_feed::TradeUpdate::new(s2_at - DELIVERY_NS, monte_core::Side::Buy, 0.0505, 1.0),
+        )]),
+    );
+    s2_pkt.envelope.meta.publisher_session_id = Some("s2".to_owned());
+    arrivals.push(s2_pkt);
+    arrivals.sort_by_key(|a| a.at_ns);
+
+    let mut runtime = mon_runtime("");
+    let run = deliver(&mut runtime, arrivals, MON_END_NS);
+
+    let coinbase_changes: Vec<_> = run
+        .stale_changes
+        .iter()
+        .filter(|(_, inst, _)| inst.as_str() == "COINBASE.MONUSD")
+        .map(|(when, _, stale)| (*when, *stale))
+        .collect();
+    assert_eq!(coinbase_changes.len(), 2, "{coinbase_changes:?}");
+    assert_eq!(
+        coinbase_changes[0],
+        (s2_at + 30 * SECOND + 1, true),
+        "session s2 packet must reset watermark and still trigger silence 30s later"
+    );
+    assert!(coinbase_changes[1].0 >= up_ns && !coinbase_changes[1].1);
+}
+
+

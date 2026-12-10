@@ -63,6 +63,9 @@ pub(super) struct Applied {
     /// The message's depth skipped a delta, so its book is dropped until a
     /// new venue snapshot; the recorder resubscribes to get one.
     pub lost_delta: bool,
+    /// Whether the message was applied to a synced depth book (false when
+    /// dropped because the depth was unsynced or lost a delta).
+    pub accepted: bool,
 }
 
 /// Aggregate levels by price. Bybit prices are positive, so ordering their
@@ -197,6 +200,7 @@ impl MergedBook {
             return Ok(Applied {
                 update: MergedUpdate::Changes(Vec::new()),
                 lost_delta: false,
+                accepted: false,
             });
         } else if let (Some(previous), Some(update_id)) = (book.update_id, message.update_id)
             && update_id != previous + 1
@@ -208,6 +212,7 @@ impl MergedBook {
             book.synced = false;
             lost_delta = true;
         }
+        let accepted = book.synced;
         if book.synced {
             for level in &message.bids {
                 set_level(&mut book.bids, level.price, level.size);
@@ -224,7 +229,13 @@ impl MergedBook {
         Ok(Applied {
             update: self.merge(restarted, index, [touched_bids, touched_asks]),
             lost_delta,
+            accepted,
         })
+    }
+
+    /// True once the merged book holds a synced book.
+    pub(super) fn is_started(&self) -> bool {
+        self.started
     }
 
     /// The merged book, best first on each side, as a venue snapshot lists

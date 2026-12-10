@@ -176,7 +176,11 @@ coming; the silent-feed tests replay both.
 - **Any envelope counts,** with or without a packet: a recorder publishes
   every envelope it numbers, even one that normalizes to no update (see
   [Gapped](#gapped)). So does an on-chain recorder's minute book snapshot,
-  though the runtime does not apply it to a seeded book.
+  though the runtime does not apply it to a seeded book. One exception: an
+  off-chain recorder's synthetic minute book image carries the receive time of
+  the last venue book update applied to that book, so an off-chain envelope
+  whose packet timestamp has not advanced past the last one seen in the
+  current publisher session does not reset silence or feed age.
 - Recorders send no heartbeat on a market's subject. A `heartbeat` envelope
   names no instrument, so it could not keep a feed alive even if one were
   sent. Each recorder's instrument list, on `md.<venue>.instruments`, is

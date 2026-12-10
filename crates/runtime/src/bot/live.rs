@@ -938,9 +938,9 @@ impl<V: LiveVenue> LiveRuntime<V> {
             );
             self.record_market_cycles(&cycles);
         }
-        self.feed_silence.heard(
+        self.feed_silence.heard_envelope(
             &self.runner.engine.market_data,
-            &envelope.meta.instrument,
+            &envelope,
             now,
         );
         let Some(packet) = envelope.packet else {
@@ -969,9 +969,12 @@ impl<V: LiveVenue> LiveRuntime<V> {
         // Marked before the packet is applied, so data the strategy cannot
         // trust never prices an order, and recovering releases the hold in the
         // same cycle.
-        // A snapshot the filter below drops as not from its recorder says
-        // nothing true about the feed's age, so it is left out.
-        let age_change = match is_unexpected_snapshot(&packet, &self.runner.engine.market_data) {
+        // A snapshot the filter below drops as not from its recorder, or a
+        // repeated/older off-chain timestamp (such as a synthetic minute book
+        // image), says nothing new about feed freshness, so it is left out.
+        let age_change = match !self.feed_silence.last_envelope_was_new(packet.instrument())
+            || is_unexpected_snapshot(&packet, &self.runner.engine.market_data)
+        {
             true => None,
             false => update_feed_age(&mut self.runner.engine.market_data, &packet, envelope, now),
         };

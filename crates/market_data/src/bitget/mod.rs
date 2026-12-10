@@ -373,6 +373,7 @@ impl CategoryApp {
         };
         if update.snapshot {
             market.book.reset(&update.bids, &update.asks, update.seq);
+            market.last_book_received_ns = Some(received_timestamp_ns);
             market.next_image_ns = Some(next_image_ns(received_timestamp_ns));
             market.append_event(
                 update.timestamp_ns,
@@ -417,6 +418,7 @@ impl CategoryApp {
                 );
                 market.book.invalidate();
                 market.next_image_ns = None;
+                market.last_book_received_ns = None;
                 if !self.resubscribe.contains(&update.venue_symbol) {
                     self.resubscribe.push(update.venue_symbol);
                 }
@@ -424,6 +426,7 @@ impl CategoryApp {
             }
             Some(SequenceCheck::Apply) => {
                 market.consecutive_gaps = 0;
+                market.last_book_received_ns = Some(received_timestamp_ns);
             }
         }
         let timestamp_ns = update.timestamp_ns;
@@ -479,14 +482,16 @@ impl CategoryApp {
             {
                 continue;
             }
+            let Some(last_received_ns) = market.last_book_received_ns else {
+                continue;
+            };
             market.next_image_ns = Some(next_image_ns(now_ns));
             let (bids, asks) = market.book.image();
             // Synthetic minute image: timestamp_ns == received_timestamp_ns so
             // replay::venue_time returns None, and event_timestamp_ns is None.
-            market.append_event(
+            market.append_minute_image(
                 now_ns,
-                None,
-                now_ns,
+                last_received_ns,
                 market.book.last_seq(),
                 BitgetPayload::Snapshot { bids, asks },
             )?;
@@ -522,6 +527,7 @@ struct MarketRuntime {
     book: LocalBook,
     consecutive_gaps: u32,
     next_image_ns: Option<i64>,
+    last_book_received_ns: Option<i64>,
     live: LiveBatcher,
     writer: BackgroundAvroWriter,
 }
@@ -577,6 +583,7 @@ impl MarketRuntime {
             book: LocalBook::default(),
             consecutive_gaps: 0,
             next_image_ns: None,
+            last_book_received_ns: None,
             live,
             writer,
         })
@@ -590,10 +597,50 @@ impl MarketRuntime {
         source_sequence: Option<i64>,
         payload: BitgetPayload,
     ) -> Result<()> {
-        let updates = payload.live_updates(ArchivedTradeSide::Aggressor);
-        let sequence_number = self.live.add(
+        self.append_event_with_live_time(
+            timestamp_ns,
+            event_timestamp_ns,
+            received_timestamp_ns,
             timestamp_ns,
             received_timestamp_ns,
+            source_sequence,
+            payload,
+        )
+    }
+
+    fn append_minute_image(
+        &mut self,
+        now_ns: i64,
+        live_received_ns: i64,
+        source_sequence: Option<i64>,
+        payload: BitgetPayload,
+    ) -> Result<()> {
+        self.append_event_with_live_time(
+            now_ns,
+            None,
+            now_ns,
+            live_received_ns,
+            live_received_ns,
+            source_sequence,
+            payload,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn append_event_with_live_time(
+        &mut self,
+        timestamp_ns: i64,
+        event_timestamp_ns: Option<i64>,
+        received_timestamp_ns: i64,
+        live_timestamp_ns: i64,
+        live_received_timestamp_ns: i64,
+        source_sequence: Option<i64>,
+        payload: BitgetPayload,
+    ) -> Result<()> {
+        let updates = payload.live_updates(ArchivedTradeSide::Aggressor);
+        let sequence_number = self.live.add(
+            live_timestamp_ns,
+            live_received_timestamp_ns,
             source_sequence,
             updates,
         );
