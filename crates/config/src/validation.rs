@@ -109,6 +109,7 @@ impl Default for ValidationRegistry {
             "TradePacketAccumulatorImpulse",
             "MarketDataCounter",
             "Now",
+            "TreeEnsemble",
         ])
     }
 }

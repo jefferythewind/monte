@@ -203,7 +203,11 @@ fair value.
   feature signals; `monte.fitting.fitted_delta_signal` turns fitted
   price-change weights into a flattened delta signal that scripts add to a
   baseline price signal.
-- For nonlinear, tree-based, or regime-switching models, express the logic with
+- For XGBoost (`gbtree` or `dart`) models, `monte.fitting.xgboost_to_signal`
+  converts a fitted booster or exported JSON directly into a
+  [`TreeEnsemble`](../signals/tree-ensemble.md) Signal referencing the upstream
+  feature Signals (pruning unused features automatically).
+- For other nonlinear or regime-switching rules, express the logic with
   `Expression` and `Cond`, or write a custom Rust Signal if the model needs
   custom state or logic.
 - Save with `monte.fitting.save_signal`, with metadata recording:

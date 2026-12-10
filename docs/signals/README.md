@@ -103,12 +103,13 @@ Exponential moving averages and dispersion bands over Signal inputs.
 
 ## Math And Control-Flow Signals
 
-Stateless arithmetic, linear models, branching, and literal values.
+Stateless arithmetic, linear and tree models, branching, and literal values.
 
 | Signal | Description |
 | --- | --- |
 | [`Expression`](expression.md) | Formula over positional child Signals (`s0`, `s1`, ...) with arithmetic, comparisons, scalar functions, and lazy `if(...)`. |
 | [`LinearCombination`](linear-combination.md) | Weighted sum `sum(weights[i] * signals[i])`, commonly used for fitted fair-value models. |
+| [`TreeEnsemble`](tree-ensemble.md) | Gradient-boosted decision tree ensemble (for example, exported XGBoost models via `monte.fitting.xgboost_to_signal`). |
 | [`Cond`](cond.md) | Branches between two Signals based on a condition Signal; the unselected branch does not affect validity. |
 | [`Constant`](constant.md) | Fixed numeric value, always valid. |
 | [`Invalid`](invalid.md) | Always-invalid Signal, commonly paired with `Cond` for regime gating. |
@@ -125,6 +126,7 @@ Start with the simplest object that can express the idea:
 | Trade-time impulse or recent trade price | [`TradeAttrImpulse`](trade-attr-impulse.md), [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md), [`Hold`](hold.md), [`EMA`](ema.md), [`WeightedEMA`](weighted-ema.md), or [`VolumeClockedEMA`](volume-clocked-ema.md) |
 | Fixed formula over existing values | [`Expression`](expression.md) |
 | Linear fitted fair value | [`LinearCombination`](linear-combination.md) |
+| Boosted-tree (XGBoost) fitted model | [`TreeEnsemble`](tree-ensemble.md) with `monte.fitting.xgboost_to_signal` |
 | Market-regime gate with validity semantics | [`Cond`](cond.md)`(..., real_signal, `[`Invalid`](invalid.md)`())` |
 | Snapshot latest value when a trigger fires | [`Hold`](hold.md) |
 | Packet-local accumulation | [`Accumulator`](accumulator.md) |
@@ -188,7 +190,8 @@ Signals that read directly from market data explicitly subscribe to a feed:
   [`Expression`](expression.md), [`EMA`](ema.md),
   [`WeightedEMA`](weighted-ema.md), [`VolumeClockedEMA`](volume-clocked-ema.md),
   [`BollingerBand`](bollinger-band.md),
-  [`LinearCombination`](linear-combination.md).
+  [`LinearCombination`](linear-combination.md),
+  [`TreeEnsemble`](tree-ensemble.md).
 - **Impulse Signals:** [`TradeAttrImpulse`](trade-attr-impulse.md) and
   [`TradePacketAccumulatorImpulse`](trade-packet-accumulator-impulse.md). Their
   value lasts only for the packet that produced it and resets during

@@ -330,6 +330,7 @@ const config = withMermaid({
                 items: [
                   { text: "Expression", link: "/signals/expression" },
                   { text: "LinearCombination", link: "/signals/linear-combination" },
+                  { text: "TreeEnsemble", link: "/signals/tree-ensemble" },
                   { text: "Cond", link: "/signals/cond" },
                   { text: "Constant", link: "/signals/constant" },
                   { text: "Invalid", link: "/signals/invalid" },

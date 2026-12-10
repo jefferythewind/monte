@@ -1,0 +1,82 @@
+# TreeEnsemble
+
+Evaluates a gradient-boosted decision tree ensemble — such as an exported
+XGBoost (`gbtree` or `dart`) model — over ordered child Signals:
+
+```text
+link(base_margin + sum(tree_i(signals)))
+```
+
+Each internal node compares its input Signal value (cast to `f32`, matching
+XGBoost) with strict `<` against the node's `split_conditions` threshold. Leaf
+weights are stored in `f32` and summed into `base_margin` in `f64`.
+
+- **Dependencies:** all Signals listed in `signals`
+- **Impulse:** no
+
+## Parameters
+
+| Parameter | Type | Default | Constraints |
+| --- | --- | --- | --- |
+| `signals` | `Sequence[Signal]` | required | Ordered feature Signals matching `split_indices` (`0..len(signals) - 1`). |
+| `trees` | `Sequence[Mapping[str, Any]]` | required | Each tree must be acyclic with equal-length arrays `split_indices`, `split_conditions` (finite in `f32`), `left_children`, `right_children`, `default_left` (`>= 1` node; leaves have `left_children[i] == right_children[i] == -1`, internal children must be in `0..n_nodes - 1`). |
+| `base_margin` | `int \| float` | `0.0` | Finite offset added in raw margin space before `link`. |
+| `link` | `str` | `"identity"` | One of `"identity"`, `"logistic"`, or `"exp"`. |
+| `allow_missing` | `bool` | `False` | When `False`, any invalid or non-finite input makes the output invalid. When `True`, invalid or non-finite inputs are treated as missing and follow `default_left`. |
+
+## Behavior And Validity
+
+- Recomputes whenever any dependency in `signals` updates its value or validity,
+  including during after-packet cleanup.
+- Evaluates splits in `f32` with strict `<` (`x < threshold ? left : right`),
+  matching XGBoost's native split evaluation.
+- Initializes immediately when `signals` is empty or `allow_missing=True`
+  (evaluating the all-missing path).
+- **Invalid when:**
+  - `allow_missing=False` and any dependency in `signals` is invalid or
+    non-finite.
+  - The accumulated margin or final output after `link(...)` is non-finite.
+
+## Python Usage
+
+Convert a fitted XGBoost model directly with `monte.fitting.xgboost_to_signal`:
+
+```python
+from monte.fitting import xgboost_to_signal
+from monte.signals import Microprice, Midpoint
+
+baseline = Midpoint("KURU2.MONUSDC")
+feature_signals = {
+    "kuru_micro_delta": Microprice("KURU2.MONUSDC") - baseline,
+    "cb_mid_delta": Midpoint("COINBASE.MONUSD") - baseline,
+}
+
+# `model` can be an XGBRegressor, Booster, exported .json Path, or JSON dict.
+delta_signal = xgboost_to_signal(model, feature_signals)
+valuation = baseline + delta_signal
+```
+
+`xgboost_to_signal` options and behavior:
+
+- **`prune_unused_features=True`** (default): drops input Signals never split on
+  so the runtime only subscribes to active features.
+- **`allow_missing=False`** (default): forwarded to `TreeEnsemble`.
+- **`output_margin=False`** (default): when `True`, emits raw margin before the
+  objective's link function (matching `booster.predict(..., output_margin=True)`).
+- **`iteration_range=None`** (default): when `None` and the model was fit with
+  early stopping (`learner.attributes.best_iteration`), automatically slices to
+  `(0, best_iteration + 1)` to match `model.predict()`.
+- **Supported objectives:** `reg:squarederror`, `reg:absoluteerror`,
+  `reg:pseudohubererror`, `reg:quantileerror`, `reg:linear`, `binary:logistic`,
+  `reg:logistic`, `binary:logitraw`, `reg:gamma`, `reg:tweedie`,
+  `count:poisson`.
+- **Unsupported:** categorical splits, `gblinear`, multi-class/multi-target
+  models, and vector-leaf trees (`multi_output_tree`).
+
+## Related Signals
+
+- [`LinearCombination`](linear-combination.md): weighted linear sum for fitted
+  linear models.
+- [`Expression`](expression.md): arbitrary formulas and scalar expressions.
+- [`Cond`](cond.md): gate a `TreeEnsemble` with validity semantics (for example,
+  pausing when a spread filter fails).

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+import struct
 from typing import Any, Mapping, Sequence
 
 from .signal import Signal, _find_instruments, _readable_value
@@ -724,6 +726,231 @@ class LinearCombination(Signal):
         return set.union(*[signal.required_instruments for signal in self.signals])
 
 
+_VALID_TREE_ENSEMBLE_LINKS = frozenset({"identity", "logistic", "exp"})
+
+
+def _require_sequence(value: Any, field: str) -> Sequence[Any]:
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
+        raise ValueError(f"{field} must be a sequence")
+    return value
+
+
+def _parse_int_sequence(value: Any, field: str) -> list[int]:
+    seq = _require_sequence(value, field)
+    result: list[int] = []
+    for i, item in enumerate(seq):
+        if isinstance(item, bool) or not isinstance(item, int):
+            raise ValueError(f"{field}[{i}] must be an int")
+        result.append(item)
+    return result
+
+
+def _parse_f32_sequence(value: Any, field: str) -> list[float]:
+    seq = _require_sequence(value, field)
+    result: list[float] = []
+    for i, item in enumerate(seq):
+        if isinstance(item, bool) or not isinstance(item, int | float):
+            raise ValueError(f"{field}[{i}] must be a finite number")
+        val = float(item)
+        if not math.isfinite(val):
+            raise ValueError(f"{field}[{i}] must be finite")
+        try:
+            packed = struct.pack("<f", val)
+        except OverflowError as exc:
+            raise ValueError(f"{field}[{i}] must be finite in f32") from exc
+        if not math.isfinite(struct.unpack("<f", packed)[0]):
+            raise ValueError(f"{field}[{i}] must be finite in f32")
+        result.append(0.0 if val == 0.0 else val)
+    return result
+
+
+def _parse_bool_sequence(value: Any, field: str) -> list[bool]:
+    seq = _require_sequence(value, field)
+    result: list[bool] = []
+    for i, item in enumerate(seq):
+        if isinstance(item, bool):
+            result.append(item)
+        elif isinstance(item, int) and item in (0, 1):
+            result.append(bool(item))
+        else:
+            raise ValueError(f"{field}[{i}] must be a bool or 0/1")
+    return result
+
+
+def _verify_tree_acyclic(
+    left_children: Sequence[int],
+    right_children: Sequence[int],
+    tree_index: int,
+) -> None:
+    n_nodes = len(left_children)
+    state = [0] * n_nodes  # 0 = unvisited, 1 = visiting, 2 = done
+    stack: list[tuple[int, bool]] = []
+    for start in range(n_nodes):
+        if state[start] != 0:
+            continue
+        stack.append((start, False))
+        while stack:
+            node_idx, expanded = stack.pop()
+            if expanded:
+                state[node_idx] = 2
+                continue
+            if state[node_idx] == 2:
+                continue
+            if state[node_idx] == 1:
+                raise ValueError(f"trees[{tree_index}] contains a cycle")
+            state[node_idx] = 1
+            stack.append((node_idx, True))
+            left = left_children[node_idx]
+            right = right_children[node_idx]
+            if left != -1:
+                stack.append((right, False))
+                stack.append((left, False))
+
+
+def _normalize_tree(tree: Mapping[str, Any], num_features: int, tree_index: int) -> dict[str, Any]:
+    if not isinstance(tree, Mapping):
+        raise ValueError(f"trees[{tree_index}] must be a mapping")
+    required_keys = (
+        "split_indices",
+        "split_conditions",
+        "left_children",
+        "right_children",
+        "default_left",
+    )
+    for key in required_keys:
+        if key not in tree:
+            raise ValueError(f"trees[{tree_index}] missing required key '{key}'")
+
+    split_indices = _parse_int_sequence(tree["split_indices"], f"trees[{tree_index}].split_indices")
+    split_conditions = _parse_f32_sequence(
+        tree["split_conditions"], f"trees[{tree_index}].split_conditions"
+    )
+    left_children = _parse_int_sequence(tree["left_children"], f"trees[{tree_index}].left_children")
+    right_children = _parse_int_sequence(
+        tree["right_children"], f"trees[{tree_index}].right_children"
+    )
+    default_left = _parse_bool_sequence(tree["default_left"], f"trees[{tree_index}].default_left")
+
+    n_nodes = len(left_children)
+    if n_nodes == 0:
+        raise ValueError(f"trees[{tree_index}] must contain at least one node")
+    if (
+        len(split_indices) != n_nodes
+        or len(split_conditions) != n_nodes
+        or len(right_children) != n_nodes
+        or len(default_left) != n_nodes
+    ):
+        raise ValueError(f"trees[{tree_index}] node arrays must have equal lengths")
+
+    for i in range(n_nodes):
+        left = left_children[i]
+        right = right_children[i]
+        if left == -1 and right == -1:
+            continue
+        if not (0 <= left < n_nodes and 0 <= right < n_nodes):
+            raise ValueError(
+                f"trees[{tree_index}] node {i} has invalid child indices ({left}, {right})"
+            )
+        feat = split_indices[i]
+        if not (0 <= feat < num_features):
+            raise ValueError(
+                f"trees[{tree_index}] node {i} split_index {feat} out of range for {num_features} signals"
+            )
+
+    _verify_tree_acyclic(left_children, right_children, tree_index)
+
+    return {
+        "split_indices": split_indices,
+        "split_conditions": split_conditions,
+        "left_children": left_children,
+        "right_children": right_children,
+        "default_left": default_left,
+    }
+
+
+@dataclass(frozen=True)
+class TreeEnsemble(Signal):
+    """Gradient-boosted decision tree ensemble over ordered child signals."""
+
+    def __init__(
+        self,
+        signals: Sequence[Signal | Mapping[str, Any]],
+        trees: Sequence[Mapping[str, Any]],
+        base_margin: int | float = 0.0,
+        link: str = "identity",
+        allow_missing: bool = False,
+    ) -> None:
+        if isinstance(base_margin, bool) or not isinstance(base_margin, int | float):
+            raise ValueError("base_margin must be a finite number")
+        base_margin_f = float(base_margin)
+        if not (base_margin_f == base_margin_f and abs(base_margin_f) != float("inf")):
+            raise ValueError("base_margin must be finite")
+        if link not in _VALID_TREE_ENSEMBLE_LINKS:
+            raise ValueError(
+                f"unsupported link '{link}'; expected one of {sorted(_VALID_TREE_ENSEMBLE_LINKS)}"
+            )
+        if not isinstance(allow_missing, bool):
+            raise ValueError("allow_missing must be a bool")
+
+        signal_list = list(signals)
+        normalized_trees = [
+            _normalize_tree(tree, len(signal_list), idx) for idx, tree in enumerate(trees)
+        ]
+        params: dict[str, Any] = {
+            "signals": signal_list,
+            "trees": normalized_trees,
+        }
+        if base_margin_f != 0.0:
+            params["base_margin"] = base_margin_f
+        if link != "identity":
+            params["link"] = link
+        if allow_missing:
+            params["allow_missing"] = True
+        super().__init__(name="TreeEnsemble", params=params)
+
+    @property
+    def signals(self) -> list[Signal]:
+        return self.params["signals"]
+
+    @property
+    def trees(self) -> list[dict[str, Any]]:
+        return self.params["trees"]
+
+    @property
+    def base_margin(self) -> float:
+        return float(self.params.get("base_margin", 0.0))
+
+    @property
+    def link(self) -> str:
+        return str(self.params.get("link", "identity"))
+
+    @property
+    def allow_missing(self) -> bool:
+        return bool(self.params.get("allow_missing", False))
+
+    def _readable_str(self) -> str:
+        extras = []
+        if self.base_margin != 0.0:
+            extras.append(f"base_margin={_readable_value(self.base_margin)}")
+        if self.link != "identity":
+            extras.append(f"link={self.link!r}")
+        if self.allow_missing:
+            extras.append("allow_missing=True")
+        suffix = f", {', '.join(extras)}" if extras else ""
+        return (
+            "TreeEnsemble("
+            f"trees={len(self.trees)}, "
+            f"signals={_readable_ref(self.signals)}{suffix}"
+            ")"
+        )
+
+    @property
+    def required_instruments(self) -> set[str]:
+        if not self.signals:
+            return set()
+        return set.union(*[signal.required_instruments for signal in self.signals])
+
+
 __all__ = [
     "Accumulator",
     "BollingerBand",
@@ -737,6 +964,7 @@ __all__ = [
     "Now",
     "PreviousPacket",
     "TimeClock",
+    "TreeEnsemble",
     "VolumeClockedEMA",
     "WeightedEMA",
 ]

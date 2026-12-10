@@ -23,6 +23,7 @@ from .component import (
     Now,
     PreviousPacket,
     TimeClock,
+    TreeEnsemble,
     VolumeClockedEMA,
     WeightedEMA,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "TimeClock",
     "TradeAttrImpulse",
     "TradePacketAccumulatorImpulse",
+    "TreeEnsemble",
     "VolumeClockedEMA",
     "WeightedEMA",
     "deserialize_signal",

@@ -24,6 +24,7 @@ from .valuation import (
     signal_from_dict,
     signal_to_dict,
 )
+from .xgboost import xgboost_to_signal
 
 __all__ = [
     "RegressionFeatureData",
@@ -44,4 +45,5 @@ __all__ = [
     "signal_sampling_timestamp",
     "signal_from_dict",
     "signal_to_dict",
+    "xgboost_to_signal",
 ]
