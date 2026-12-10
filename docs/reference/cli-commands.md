@@ -309,9 +309,11 @@ Upload pending segments listed in Postgres:
 
 ```sh
 PYTHONPATH=src python3 scripts/market_data/sync.py upload-db \
+  --market-data-root /data/market_data/fal \
   --remote hetzner:your-bucket-name \
   --colo fal \
   --table-name market_data_segments \
+  --verify-local-sha256 \
   --execute
 ```
 

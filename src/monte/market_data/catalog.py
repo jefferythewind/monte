@@ -18,6 +18,10 @@ from monte.market_data.legacy_market import (
     segment_market_dir,
     sidecar_instrument,
 )
+from monte.market_data.segment_paths import (
+    resolve_contained_path,
+    validate_path_component,
+)
 from monte._hashing import file_sha256
 
 JsonObject = dict[str, Any]
@@ -39,7 +43,13 @@ class PartitionKey:
         return f"{self.exchange}.{self.instrument}"
 
     def catalog_dir(self, root: Path) -> Path:
-        return root / self.exchange / self.instrument / self.channel / self.date
+        parts = (
+            validate_path_component(self.exchange, label="partition exchange"),
+            validate_path_component(self.instrument, label="partition instrument"),
+            validate_path_component(self.channel, label="partition channel"),
+            validate_path_component(self.date, label="partition date"),
+        )
+        return resolve_contained_path(root, "/".join(parts))
 
 
 @dataclass(frozen=True)

@@ -116,7 +116,10 @@ class DeploymentServicesTests(unittest.TestCase):
             )
             self.assertIn("scripts/market_data/catalog.py build", upload_script)
             self.assertNotIn("ingest-spool", upload_script)
-            self.assertIn("scripts/market_data/sync.py upload-db", upload_script)
+            upload_db_branch = upload_script.split("\nelse\n", 1)[0]
+            self.assertIn("scripts/market_data/sync.py upload-db", upload_db_branch)
+            self.assertIn('--market-data-root "$MARKET_DATA_ROOT"', upload_db_branch)
+            self.assertIn("--verify-local-sha256", upload_db_branch)
             self.assertIn("scripts/market_data/sync.py upload", upload_script)
             self.assertIn("REMOTE=hetzner:your-bucket-name", upload_script)
             self.assertIn("--closed-only", upload_script)

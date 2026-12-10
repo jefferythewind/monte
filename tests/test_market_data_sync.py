@@ -10,9 +10,11 @@ from tempfile import TemporaryDirectory
 from typing import Callable
 import unittest
 
+from monte.market_data.fetch_batch import segment_batches
 from monte.market_data.sync import (
     DatabaseSegmentRow,
     ObjectStore,
+    SyncAction,
     UploadState,
     build_database_upload_plan,
     build_fetch_partition_plan,
@@ -301,31 +303,35 @@ class MarketDataSyncTests(unittest.TestCase):
     def test_database_upload_plan_uses_object_keys_and_skips_bad_local_files(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            good = self._write_file(root / "100_200.avro", b"closed")
-            wrong_size = self._write_file(root / "200_300.avro", b"bad")
+            rel_good = "coinbase/events/MON-USD/2026/06/20/100_200.avro"
+            rel_wrong_size = "coinbase/events/MON-USD/2026/06/20/200_300.avro"
+            rel_missing = "coinbase/events/MON-USD/2026/06/20/300_400.avro"
+            good = self._write_file(root / rel_good, b"closed")
+            wrong_size = self._write_file(root / rel_wrong_size, b"bad")
 
             plan = build_database_upload_plan(
                 rows=[
                     DatabaseSegmentRow(
                         local_path=str(good),
-                        object_key="fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+                        object_key=f"fal/market-data/v1/{rel_good}",
                         byte_size=6,
                         sha256=hashlib.sha256(b"closed").hexdigest(),
                     ),
                     DatabaseSegmentRow(
                         local_path=str(wrong_size),
-                        object_key="fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/200_300.avro",
+                        object_key=f"fal/market-data/v1/{rel_wrong_size}",
                         byte_size=99,
                         sha256="unused",
                     ),
                     DatabaseSegmentRow(
-                        local_path=str(root / "missing.avro"),
-                        object_key="fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/300_400.avro",
+                        local_path=str(root / rel_missing),
+                        object_key=f"fal/market-data/v1/{rel_missing}",
                         byte_size=1,
                         sha256="unused",
                     ),
                 ],
                 store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
+                market_data_root=root,
             )
 
             self.assertEqual(len(plan.actions), 1)
@@ -333,26 +339,181 @@ class MarketDataSyncTests(unittest.TestCase):
             self.assertEqual(plan.skipped_missing_files, 1)
             self.assertEqual(
                 plan.actions[0].remote_path,
-                "hetzner:team-bucket/fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+                f"hetzner:team-bucket/fal/market-data/v1/{rel_good}",
             )
-            self.assertEqual(
-                plan.actions[0].source_path,
-                "coinbase/events/MON-USD/2026/06/20/100_200.avro",
+            self.assertEqual(plan.actions[0].source_path, rel_good)
+
+    def test_database_upload_plan_verifies_local_sha256_by_default(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rel_good = "coinbase/events/MON-USD/2026/06/20/100_200.avro"
+            rel_wrong_hash = "coinbase/events/MON-USD/2026/06/20/200_300.avro"
+            good = self._write_file(root / rel_good, b"closed")
+            wrong_hash = self._write_file(root / rel_wrong_hash, b"secret")
+
+            plan = build_database_upload_plan(
+                rows=[
+                    DatabaseSegmentRow(
+                        local_path=str(good),
+                        object_key=f"fal/market-data/v1/{rel_good}",
+                        byte_size=6,
+                        sha256=hashlib.sha256(b"closed").hexdigest(),
+                    ),
+                    DatabaseSegmentRow(
+                        local_path=str(wrong_hash),
+                        object_key=f"fal/market-data/v1/{rel_wrong_hash}",
+                        byte_size=6,
+                        sha256=hashlib.sha256(b"closed").hexdigest(),
+                    ),
+                ],
+                store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
+                market_data_root=root,
             )
+
+            self.assertEqual(len(plan.actions), 1)
+            self.assertEqual(plan.actions[0].local_path, str(good))
+            self.assertEqual(plan.skipped_hash_mismatch, 1)
+
+    def test_database_upload_plan_rejects_escaped_symlink_and_mismatched_key(self) -> None:
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            market_data_root = base / "market_data"
+            market_data_root.mkdir()
+            secrets = self._write_file(base / "secrets.env", b"PRIVATE_KEY=1")
+            rel = "coinbase/events/MON-USD/2026/06/20/100_200.avro"
+            good = self._write_file(market_data_root / rel, b"closed")
+            symlink_rel = "coinbase/events/MON-USD/2026/06/20/200_300.avro"
+            symlink_path = market_data_root / symlink_rel
+            symlink_path.symlink_to(secrets)
+            store = ObjectStore.for_colo("hetzner:team-bucket", "fal")
+
+            # Outside market_data_root (e.g., secrets.env).
+            with self.assertRaises(ValueError):
+                build_database_upload_plan(
+                    rows=[
+                        DatabaseSegmentRow(
+                            local_path=str(secrets),
+                            object_key="fal/market-data/v1/anything/exfil.txt",
+                            byte_size=len(b"PRIVATE_KEY=1"),
+                            sha256=hashlib.sha256(b"PRIVATE_KEY=1").hexdigest(),
+                        )
+                    ],
+                    store=store,
+                    market_data_root=market_data_root,
+                )
+
+            # Symlink inside market_data_root pointing outside.
+            with self.assertRaises(ValueError):
+                build_database_upload_plan(
+                    rows=[
+                        DatabaseSegmentRow(
+                            local_path=str(symlink_path),
+                            object_key=f"fal/market-data/v1/{symlink_rel}",
+                            byte_size=len(b"PRIVATE_KEY=1"),
+                            sha256=hashlib.sha256(b"PRIVATE_KEY=1").hexdigest(),
+                        )
+                    ],
+                    store=store,
+                    market_data_root=market_data_root,
+                )
+
+            # Symlink inside market_data_root pointing to another file inside market_data_root.
+            internal_link_rel = "coinbase/events/MON-USD/2026/06/20/300_400.avro"
+            internal_link = market_data_root / internal_link_rel
+            internal_link.symlink_to(good)
+            with self.assertRaises(ValueError):
+                build_database_upload_plan(
+                    rows=[
+                        DatabaseSegmentRow(
+                            local_path=str(internal_link),
+                            object_key=f"fal/market-data/v1/{rel}",
+                            byte_size=6,
+                            sha256=hashlib.sha256(b"closed").hexdigest(),
+                        )
+                    ],
+                    store=store,
+                    market_data_root=market_data_root,
+                )
+
+            # Valid local file under market_data_root, but attacker-chosen object_key.
+            with self.assertRaises(ValueError):
+                build_database_upload_plan(
+                    rows=[
+                        DatabaseSegmentRow(
+                            local_path=str(good),
+                            object_key="other-colo/anything/exfil.txt",
+                            byte_size=6,
+                            sha256=hashlib.sha256(b"closed").hexdigest(),
+                        )
+                    ],
+                    store=store,
+                    market_data_root=market_data_root,
+                )
+
+    def test_fetch_partition_plan_and_batches_reject_path_escape(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            market_data_root = root / "market_data"
+            catalog_root = root / "catalog"
+            manifest = (
+                catalog_root / "COINBASE" / "MONUSD" / "default" / "2026-06-20" / "manifest.json"
+            )
+            store = ObjectStore.for_colo("hetzner:team-bucket", "fal")
+
+            for malicious_path in (
+                "/root/.ssh/x/../authorized_keys",
+                "a/b/c/../../../../../../etc/cron.d/x",
+                "coinbase/events/MON-USD/2026/06/20/../escape.avro",
+            ):
+                self._write_manifest(
+                    manifest,
+                    [
+                        {
+                            "path": malicious_path,
+                            "source_stream": "events",
+                            "closed": True,
+                            "sha256": hashlib.sha256(b"pwn").hexdigest(),
+                        }
+                    ],
+                )
+                with self.assertRaises(ValueError):
+                    build_fetch_partition_plan(
+                        market_data_root=market_data_root,
+                        catalog_root=catalog_root,
+                        store=store,
+                        partition="COINBASE/MONUSD/default/2026-06-20",
+                    )
+
+            with self.assertRaises(ValueError):
+                segment_batches(
+                    [
+                        SyncAction(
+                            kind="download_segment",
+                            local_path=str(market_data_root / "../escape.avro"),
+                            remote_path="hetzner:team-bucket/fal/market-data/v1/../escape.avro",
+                            source_path="../escape.avro",
+                        )
+                    ]
+                )
 
     def _database_upload_plan(self, root: Path, count: int):
         rows = []
         for index in range(count):
-            local_path = self._write_file(root / f"{index}.avro", b"closed")
+            rel = f"coinbase/events/MON-USD/2026/06/20/{index}.avro"
+            local_path = self._write_file(root / rel, b"closed")
             rows.append(
                 DatabaseSegmentRow(
                     local_path=str(local_path),
-                    object_key=f"fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/{index}.avro",
+                    object_key=f"fal/market-data/v1/{rel}",
                     byte_size=6,
                     sha256=hashlib.sha256(b"closed").hexdigest(),
                 )
             )
-        return build_database_upload_plan(rows=rows, store=ObjectStore.for_colo("hetzner:team-bucket", "fal"))
+        return build_database_upload_plan(
+            rows=rows,
+            store=ObjectStore.for_colo("hetzner:team-bucket", "fal"),
+            market_data_root=root,
+        )
 
     def _status_updates(self, db_calls: list[list[str]]) -> list[tuple[str, int]]:
         """(status, row count) of each recorded status-update script."""

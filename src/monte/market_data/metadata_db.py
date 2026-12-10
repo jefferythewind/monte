@@ -33,6 +33,7 @@ from monte.market_data.catalog import (
     write_manifest,
 )
 from monte.market_data import colo as colo_layout
+from monte.market_data.segment_paths import validate_relative_segment_path
 from monte.market_data.spool_retry import (
     acknowledge_event,
     preserve_missing_event,
@@ -874,12 +875,20 @@ def _relative_path_from_row(
     if object_key == prefix:
         raise ValueError("segment object_key cannot equal the data prefix")
     if object_key.startswith(f"{prefix}/"):
-        return object_key[len(prefix) + 1 :]
-    local_path = Path(row["local_path"])
-    try:
-        return local_path.relative_to(market_data_root).as_posix()
-    except ValueError:
-        return object_key
+        return validate_relative_segment_path(object_key[len(prefix) + 1 :])
+    raw_local = row.get("local_path") or ""
+    if not raw_local:
+        raise ValueError(f"segment row missing local_path for object_key={row['object_key']!r}")
+    resolved_root = market_data_root.resolve()
+    resolved_local = Path(raw_local).resolve()
+    if resolved_root not in resolved_local.parents:
+        raise ValueError(
+            f"segment row escapes colo prefix {prefix!r} and market_data_root {resolved_root}: "
+            f"object_key={row['object_key']!r}, local_path={row['local_path']!r}"
+        )
+    return validate_relative_segment_path(
+        resolved_local.relative_to(resolved_root).as_posix()
+    )
 
 
 def _path_matches_date(path: Path, date: str) -> bool:

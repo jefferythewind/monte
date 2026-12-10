@@ -28,6 +28,13 @@ from monte.market_data.metadata_db import (
     DEFAULT_TABLE_NAME,
     SEGMENT_COLUMNS,
 )
+from monte.market_data.segment_paths import (
+    resolve_contained_path,
+    segment_market_dir_relative,
+    validate_local_segment_file,
+    validate_relative_local_segment,
+    validate_relative_segment_path,
+)
 from monte._hashing import file_sha256
 from monte._subprocess import run_checked as _run_checked
 from monte._config import read_json as _read_json
@@ -309,15 +316,16 @@ def build_upload_plan(
             if not closed and not include_active:
                 skipped_active_segments += 1
                 continue
-            relative_path = str(segment["path"])
-            local_path = market_data_root / relative_path
-            if not local_path.exists():
-                raise FileNotFoundError(f"missing segment file {local_path}")
+            local_path, relative_path, byte_size = validate_relative_local_segment(
+                market_data_root=market_data_root,
+                relative_path=str(segment["path"]),
+                data_prefix=store.data_prefix,
+            )
             action = SyncAction(
                 kind="upload_segment",
                 local_path=str(local_path),
                 remote_path=store.data_path(relative_path),
-                byte_size=local_path.stat().st_size,
+                byte_size=byte_size,
                 sha256=str(segment.get("sha256") or file_sha256(local_path)),
                 partition=partition,
                 source_path=relative_path,
@@ -388,7 +396,7 @@ def execute_upload_plan(
             elif action.kind == "upload_manifest":
                 if action.partition is None:
                     raise ValueError("manifest action missing partition")
-                tmp_path = tmp_root / action.partition / "manifest.json"
+                tmp_path = resolve_contained_path(tmp_root, f"{action.partition}/manifest.json")
                 tmp_path.parent.mkdir(parents=True, exist_ok=True)
                 tmp_path.write_bytes(_manifest_bytes(plan.manifest_payloads[action.partition]))
                 results.append(
@@ -405,19 +413,25 @@ def build_database_upload_plan(
     *,
     rows: list[DatabaseSegmentRow],
     store: ObjectStore,
+    market_data_root: str | Path,
     max_segment_uploads: int | None = None,
-    verify_local_sha256: bool = False,
+    verify_local_sha256: bool = True,
 ) -> DatabaseUploadPlan:
     actions: list[SyncAction] = []
     skipped_missing_files = 0
     skipped_size_mismatch = 0
     skipped_hash_mismatch = 0
     for row in rows:
-        local_path = Path(row.local_path)
-        if not local_path.exists():
+        try:
+            local_path, relative_path, actual_size = validate_local_segment_file(
+                local_path=row.local_path,
+                market_data_root=market_data_root,
+                data_prefix=store.data_prefix,
+                object_key=row.object_key,
+            )
+        except FileNotFoundError:
             skipped_missing_files += 1
             continue
-        actual_size = local_path.stat().st_size
         if actual_size != row.byte_size:
             skipped_size_mismatch += 1
             continue
@@ -433,7 +447,7 @@ def build_database_upload_plan(
                 remote_path=store.remote_path(row.object_key),
                 byte_size=row.byte_size,
                 sha256=row.sha256,
-                source_path=_object_key_source_path(row.object_key, store.data_prefix),
+                source_path=relative_path,
                 object_key=row.object_key,
             )
         )
@@ -669,7 +683,7 @@ def build_fetch_partition_plan(
     market_data_root = Path(market_data_root)
     catalog_root = Path(catalog_root)
     partition = _clean_partition(partition)
-    manifest_path = catalog_root / partition / "manifest.json"
+    manifest_path = resolve_contained_path(catalog_root, f"{partition}/manifest.json")
     actions: list[SyncAction] = []
 
     if refresh_manifest or not manifest_path.exists():
@@ -689,23 +703,23 @@ def build_fetch_partition_plan(
     for segment in manifest.get("segments", []):
         if not isinstance(segment, dict):
             continue
-        relative_path = str(segment["path"])
-        local_path = market_data_root / relative_path
+        relative_path = validate_relative_segment_path(str(segment["path"]))
+        local_path = resolve_contained_path(market_data_root, relative_path)
         expected_hash = str(segment.get("sha256") or "")
         if local_path.exists() and (not expected_hash or file_sha256(local_path) == expected_hash):
             continue
-        market_dir = Path(relative_path).parents[3].as_posix()
-        if (
-            market_dir not in sidecar_dirs
-            and not (market_data_root / market_dir / LEGACY_MARKET_FILE).exists()
-        ):
+        market_dir = segment_market_dir_relative(relative_path)
+        sidecar_local_path = resolve_contained_path(
+            market_data_root, f"{market_dir}/{LEGACY_MARKET_FILE}"
+        )
+        if market_dir not in sidecar_dirs and not sidecar_local_path.exists():
             # Older segments name their market only in their market
             # directory's sidecar; replay and the catalog need it beside them.
             sidecar_dirs.append(market_dir)
             actions.append(
                 SyncAction(
                     kind="download_sidecar",
-                    local_path=str(market_data_root / market_dir / LEGACY_MARKET_FILE),
+                    local_path=str(sidecar_local_path),
                     remote_path=store.data_path(market_dir),
                     partition=partition,
                     source_path=f"{market_dir}/{LEGACY_MARKET_FILE}",
@@ -831,6 +845,7 @@ def main(argv: list[str] | None = None) -> int:
         plan = build_database_upload_plan(
             rows=rows,
             store=store,
+            market_data_root=args.market_data_root,
             max_segment_uploads=args.max_segment_uploads,
             verify_local_sha256=args.verify_local_sha256,
         )
@@ -929,6 +944,7 @@ def _arg_parser() -> argparse.ArgumentParser:
         help="upload segment files selected from the segment index",
     )
     _add_common_storage_args(upload_db)
+    upload_db.add_argument("--market-data-root", required=True)
     upload_db.add_argument("--database-url-env", default=DEFAULT_DATABASE_URL_ENV)
     upload_db.add_argument("--table-name", default=DEFAULT_TABLE_NAME)
     upload_db.add_argument(
@@ -945,7 +961,8 @@ def _arg_parser() -> argparse.ArgumentParser:
     upload_db.add_argument(
         "--verify-local-sha256",
         action="store_true",
-        help="hash each local file before upload and skip mismatches",
+        default=True,
+        help="hash each local file before upload and skip mismatches (always enabled)",
     )
     upload_db.add_argument(
         "--upload-batch-size",
@@ -1004,14 +1021,6 @@ def _clean_partition(partition: str) -> str:
     if len(parts) != 4:
         raise ValueError("partition must have shape EXCHANGE/INSTRUMENT/CHANNEL/DATE")
     return "/".join(parts)
-
-
-def _object_key_source_path(object_key: str, data_prefix: str) -> str:
-    key = object_key.strip("/")
-    prefix = data_prefix.strip("/")
-    if key.startswith(f"{prefix}/"):
-        return key[len(prefix) + 1 :]
-    return key
 
 
 if __name__ == "__main__":

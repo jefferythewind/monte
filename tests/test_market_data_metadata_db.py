@@ -372,6 +372,44 @@ class MarketDataMetadataDbTests(unittest.TestCase):
                 )
         return path
 
+    def test_relative_path_from_row_rejects_escaped_and_traversal_paths(self) -> None:
+        from monte.market_data.metadata_db import _relative_path_from_row
+
+        with TemporaryDirectory() as tmp:
+            market_data_root = Path(tmp) / "market-data"
+            market_data_root.mkdir()
+            valid = _relative_path_from_row(
+                {
+                    "object_key": "fal/market-data/v1/coinbase/events/MON-USD/2026/06/20/100_200.avro",
+                    "local_path": str(
+                        market_data_root / "coinbase/events/MON-USD/2026/06/20/100_200.avro"
+                    ),
+                },
+                market_data_root=market_data_root,
+                colo="fal",
+            )
+            self.assertEqual(valid, "coinbase/events/MON-USD/2026/06/20/100_200.avro")
+
+            with self.assertRaises(ValueError):
+                _relative_path_from_row(
+                    {
+                        "object_key": "fal/market-data/v1/../../etc/cron.d/pwn",
+                        "local_path": str(market_data_root / "x.avro"),
+                    },
+                    market_data_root=market_data_root,
+                    colo="fal",
+                )
+
+            with self.assertRaises(ValueError):
+                _relative_path_from_row(
+                    {
+                        "object_key": "other-colo/anything/exfil.txt",
+                        "local_path": "/etc/monte/secrets.env",
+                    },
+                    market_data_root=market_data_root,
+                    colo="fal",
+                )
+
     @staticmethod
     def _segment(
         market_data_root: Path,
