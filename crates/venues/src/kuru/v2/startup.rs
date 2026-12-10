@@ -828,7 +828,7 @@ mod tests {
 
     #[test]
     fn reconcile_reader_errors_on_truncated_slot_word_and_expired_deadline() {
-        let mut script = vec![
+        let script = vec![
             ("eth_chainId", json!({"result": "0x8f"})),
             (
                 "eth_call",
@@ -841,7 +841,7 @@ mod tests {
             ("eth_blockNumber", json!({"result": "0x123"})),
             ("eth_call", json!({"result": "0x1234"})),
         ];
-        let (url, server) = mock_rpc(script.drain(..).collect());
+        let (url, server) = mock_rpc(script);
         let reader = Kuru2ReconcileReader::new(url, MARKET, 7, 143, 6).unwrap();
         let err = reader.read_state().unwrap_err();
         assert!(
