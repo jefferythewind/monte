@@ -122,7 +122,7 @@ class ChainHistoryClient:
 class RpcHistoryClient(ChainHistoryClient):
     def __init__(self, url: str, timeout_secs: int) -> None:
         super().__init__()
-        self._rpc = RpcClient(url, timeout_secs=timeout_secs)
+        self._rpc = RpcClient(url, timeout_secs=timeout_secs, user_agent="curl/8.7.1")
 
     def call(self, method: str, params: list[Any]) -> Any:
         return self._rpc.call(method, params)

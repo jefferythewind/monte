@@ -84,6 +84,27 @@ class BackpopulateMissingKuruDataTests(unittest.TestCase):
                 with self.subTest(contents=contents), self.assertRaises(SystemExit):
                     backpopulate.load_markets(path)
 
+    def test_rpc_history_client_delegates_with_user_agent(self) -> None:
+        import io
+        import json
+        from unittest import mock
+
+        seen_headers: list[dict[str, str]] = []
+
+        def fake_urlopen(request: object, timeout: int = 30) -> object:
+            headers = dict(request.header_items())  # type: ignore[attr-defined]
+            seen_headers.append(headers)
+            payload = json.dumps({"jsonrpc": "2.0", "id": 1, "result": "0x10"}).encode("utf-8")
+            return mock.MagicMock(
+                __enter__=lambda s: io.BytesIO(payload),
+                __exit__=lambda s, *a: False,
+            )
+
+        client = backpopulate.RpcHistoryClient("https://rpc.example.invalid", timeout_secs=5)
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertEqual(client.block_number(), 16)
+        self.assertEqual(seen_headers[0].get("User-agent"), "curl/8.7.1")
+
 
 if __name__ == "__main__":
     unittest.main()

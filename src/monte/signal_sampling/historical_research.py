@@ -46,7 +46,6 @@ from monte._hashing import canonical_json_digest
 from monte._subprocess import (
     DEFAULT_SERVICE_USER,
     as_service_user,
-    join_remote_commands as _join_remote_commands,
     join_remote_commands_in_dir as _join_remote_commands_in_dir,
     run_labelled,
     scp_from_argv,

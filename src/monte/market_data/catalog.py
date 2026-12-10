@@ -19,6 +19,7 @@ from monte.market_data.legacy_market import (
     sidecar_instrument,
 )
 from monte.market_data.segment_paths import (
+    parse_avro_window as parse_avro_window,
     resolve_contained_path,
     validate_path_component,
 )
@@ -338,8 +339,6 @@ def header_symbol(path: Path | None) -> str | None:
     instrument = header_instrument(path)
     return None if instrument is None else instrument.split(".", 1)[1]
 
-
-from monte.market_data.segment_paths import parse_avro_window
 
 
 def normalize_symbol(value: str) -> str:

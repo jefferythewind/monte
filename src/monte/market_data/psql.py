@@ -8,11 +8,13 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from typing import Callable
+import tempfile
+from typing import Callable, TypeVar
 from urllib.parse import parse_qsl
 from urllib.parse import unquote
 from urllib.parse import urlsplit
 
+_T = TypeVar("_T")
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 PsqlRunner = Callable[..., subprocess.CompletedProcess[str]]
 LIBPQ_QUERY_ENV = {
@@ -125,16 +127,14 @@ def psql_copy_to_csv_script(query: str, csv_path: str | Path) -> str:
 def run_psql_copy_to_csv(
     *,
     build_script: Callable[[Path], str],
-    parse_csv: Callable[[Path], object],
+    parse_csv: Callable[[Path], _T],
     database_url: str,
     psql_bin: str = "psql",
     runner: PsqlRunner | None = None,
     prefix: str = "monte-psql-copy-",
     script_name: str = "query.sql",
-) -> object:
+) -> _T:
     """Run a `\\copy (...) TO '<csv>'` psql script in a temp dir and parse the CSV."""
-    import tempfile
-
     active_runner = runner or run_psql_checked
     env = psql_env(database_url)
     with tempfile.TemporaryDirectory(prefix=prefix) as tmp:

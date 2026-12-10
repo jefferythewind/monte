@@ -26,6 +26,7 @@ import sys
 import tempfile
 from tempfile import TemporaryDirectory
 
+from monte._subprocess import with_cleanup as with_cleanup
 from . import cpu_isolation, recorded_instruments, segment_compaction
 from .cpu_weights import DROPIN_FILE_NAME, DROPINS
 from .market_stats_job import (
@@ -146,8 +147,6 @@ def check_commit_command(repo_path: str, commit: str) -> str:
         "exit 1; fi"
     )
 
-
-from monte._subprocess import with_cleanup
 
 
 @dataclass(frozen=True)

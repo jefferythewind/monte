@@ -15,6 +15,8 @@ from monte.signal_sampling.historical_dispatch import (
     split_instrument,
     utc_date,
 )
+from monte._subprocess import run_labelled
+from monte.market_data.segment_paths import parse_avro_window
 from monte.market_data.sync import (
     FetchPlan,
     ObjectStore,
@@ -218,8 +220,6 @@ def object_store_from_env(
 
 
 def runner_with_env(env: dict[str, str], *, error_label: str = "cloud fetch") -> Runner:
-    from monte._subprocess import run_labelled
-
     def run(argv: list[str]) -> subprocess.CompletedProcess[str]:
         return run_labelled(argv, label=error_label, env=env)
 
@@ -255,8 +255,6 @@ def _segment_action_overlaps_window(
     start_ns: int,
     end_ns: int,
 ) -> bool:
-    from monte.market_data.segment_paths import parse_avro_window
-
     window = parse_avro_window(path)
     if window is None:
         return True

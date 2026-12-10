@@ -267,6 +267,17 @@ class SegmentPathContainmentTests(unittest.TestCase):
                     colo="fal",
                 )
 
+    def test_parse_avro_window(self) -> None:
+        from monte.market_data.segment_paths import parse_avro_window
+
+        self.assertEqual(parse_avro_window("100.avro"), (100, None))
+        self.assertEqual(parse_avro_window(Path("dir/100_200.avro")), (100, 200))
+        self.assertIsNone(parse_avro_window("100_200.json"))
+        self.assertIsNone(parse_avro_window("-100.avro"))
+        self.assertIsNone(parse_avro_window("100_200_300.avro"))
+        self.assertIsNone(parse_avro_window("abc.avro"))
+        self.assertIsNone(parse_avro_window("١٢٣.avro"))
+
 
 if __name__ == "__main__":
     unittest.main()

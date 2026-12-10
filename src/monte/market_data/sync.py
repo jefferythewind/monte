@@ -13,7 +13,6 @@ import time
 from typing import Any, Callable
 
 from monte.market_data.psql import (
-    psql_copy_path,
     psql_copy_to_csv_script,
     psql_env,
     quote_table_name,
@@ -584,7 +583,7 @@ def query_database_upload_rows(
         parse_csv=read_database_segment_rows,
         database_url=database_url,
         psql_bin=psql_bin,
-        runner=runner or _run_db_checked,
+        runner=runner,
         prefix="monte-db-upload-",
         script_name="select-upload.sql",
     )

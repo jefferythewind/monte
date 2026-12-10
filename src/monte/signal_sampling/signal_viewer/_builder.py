@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import tempfile
+from typing import Any
 import webbrowser
 
 from monte.market_data.colo import DEFAULT_MARKET_DATA_BASE, colo_root
@@ -165,7 +166,7 @@ def build_signal_viewer(
 
 def build_viewer_trace(
     *,
-    spec_payload: dict[str, object],
+    spec_payload: dict[str, Any],
     signals: Sequence[Signal],
     viewer_instruments: Sequence[str],
     traded_instruments: Sequence[str],

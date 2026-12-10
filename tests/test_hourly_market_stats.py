@@ -483,5 +483,33 @@ class HourlyMarketStatsReplayTests(unittest.TestCase):
             self.assertIsNone(row.avg_bbo_spread_bps)
 
 
+class RunRemoteCommandTest(unittest.TestCase):
+    def test_run_remote_command_handles_output_and_partial_exit(self) -> None:
+        import subprocess
+        from unittest import mock
+
+        from monte.market_stats._common import run_remote_command
+
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.json"
+            partial_result = subprocess.CompletedProcess(
+                ["ssh"], returncode=1, stdout='{"rows": []}\n', stderr="warn\n"
+            )
+            with mock.patch("subprocess.run", return_value=partial_result):
+                self.assertEqual(
+                    run_remote_command(["ssh"], output_path=out, allow_partial=True),
+                    1,
+                )
+            self.assertEqual(out.read_text(encoding="utf-8"), '{"rows": []}\n')
+
+            out_fail = Path(tmp) / "fail.json"
+            with mock.patch("subprocess.run", return_value=partial_result):
+                self.assertEqual(
+                    run_remote_command(["ssh"], output_path=out_fail, allow_partial=False),
+                    1,
+                )
+            self.assertFalse(out_fail.exists())
+
+
 if __name__ == "__main__":
     unittest.main()

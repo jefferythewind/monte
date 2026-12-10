@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from monte.signal_sampling.historical_dispatch import parse_timestamp_ns
 from monte.market_data.catalog import CatalogBuildSummary, build_catalog
+from monte.market_data.segment_paths import parse_avro_window
 from monte.market_data.sync import ObjectStore, build_upload_plan, execute_upload_plan
 from monte._subprocess import run_checked as _run_checked
 
@@ -276,22 +277,32 @@ class BackfillResult:
 
 
 class RpcClient:
-    def __init__(self, url: str, timeout_secs: int = 30) -> None:
+    def __init__(
+        self,
+        url: str,
+        timeout_secs: int = 30,
+        *,
+        user_agent: str | None = None,
+    ) -> None:
         self.url = url
         self.timeout_secs = timeout_secs
+        self._user_agent = user_agent
         self._block_timestamps: dict[int, int] = {}
 
     def call(self, method: str, params: list[Any]) -> Any:
         payload = json.dumps(
             {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         ).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self._user_agent is not None:
+            headers["User-Agent"] = self._user_agent
         request = urllib.request.Request(
             self.url,
             data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers=headers,
             method="POST",
         )
         for attempt in range(6):
@@ -669,8 +680,6 @@ def _default_rpc_client(request: BackfillRequest) -> RpcClient:
 
 
 def _is_closed_segment(path: Path) -> bool:
-    from monte.market_data.segment_paths import parse_avro_window
-
     window = parse_avro_window(path)
     return window is not None and window[1] is not None
 
