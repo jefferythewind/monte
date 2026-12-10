@@ -15,6 +15,15 @@ use crate::{
 };
 use monte_execution::FeeBps;
 
+/// Lighter's default fees by account tier
+/// (`docs.lighter.xyz/developers/reference/account-types`, 2026-12):
+/// - Premium (no LIT staked): 0.4 bps maker / 2.8 bps taker.
+/// - Standard: 0 / 0 bps.
+/// - Plus: 1.5 / 1.5 bps (0.015%).
+pub const LIGHTER_PREMIUM_FEE_BPS: FeeBps = FeeBps::from_const_bps(0.4, 2.8);
+pub const LIGHTER_STANDARD_FEE_BPS: FeeBps = FeeBps::from_const_bps(0.0, 0.0);
+pub const LIGHTER_PLUS_FEE_BPS: FeeBps = FeeBps::from_const_bps(1.5, 1.5);
+
 const fn bps(maker: f64, taker: f64) -> Option<FeeBps> {
     Some(FeeBps::from_const_bps(maker, taker))
 }
@@ -56,11 +65,9 @@ pub fn default_fee_bps(instrument: &str) -> Option<FeeBps> {
         // (blog.kraken.com/product/pro/new-kraken-pro-fee-tiers).
         kraken::VENUE => bps(40.0, 80.0),
         hyperliquid::VENUE => hyperliquid_fees(symbol, perp),
-        // A Premium account with no LIT staked, the tier we trade on: a
-        // Standard account pays nothing but waits 300 ms on every cancel and
-        // takes 60 requests a minute. 2026-11.
-        // https://docs.lighter.xyz/trading/trading-fees
-        lighter::VENUE => bps(0.4, 2.8),
+        // Default to Premium (no LIT staked); Standard and Plus are selected
+        // via simulator `account_type` (see LIGHTER_*_FEE_BPS above).
+        lighter::VENUE => Some(LIGHTER_PREMIUM_FEE_BPS),
         // Tier 0 (docs.kuru.io/matching-engine/fees), 2026-11. A market may
         // cap fees lower; the account's tier sets them under the cap.
         kuru::definition::CURRENT_VENUE | kuru2::definition::VENUE => bps(1.0, 2.0),

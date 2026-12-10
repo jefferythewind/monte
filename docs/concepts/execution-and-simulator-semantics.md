@@ -91,10 +91,19 @@ Each simulator config has one executable instrument and these timing fields:
 | `level_cancel_ahead_exponent` | `2` | On a level venue, the share of a level's cancel taken from ahead of a simulated order is `(ahead / level) ^ exponent`. See [fills](#submit-cancel-modify-and-fill-behavior). |
 | `clock` | `"receive"` | The clock the simulator matches on: `"receive"`, the recorder's receive time, or `"venue"`, the venue's own time. See [Venue Time](#venue-time). |
 | `response_latency_ms` | `0` | Venue time only: delay from the venue stamping a response (an ack, reject, cancel response, or fill) to the Strategy receiving it. |
+| `account_type` | `"premium"` (Lighter only) | Lighter account tier (`"premium"`, `"standard"`, or `"plus"`). Adds Lighter's speed bumps on top of the configured latencies, enforces single-key FIFO ordering, and sets Lighter's default fee tier unless `fees_bps` overrides it. Refused on other venues. |
 
 Request latencies are nonnegative delays: a submit sent at `t` with
 `submit_latency_to_md_ms = 400` can be accepted, match, or rest from
 `t + 400ms`.
+
+On Lighter, the simulator adds the tier's speed bump on top of the configured
+request latency (`+140 ms` for non-post-only/IOC submits on `"premium"`;
+`+300 ms` for cancels and non-post-only/IOC submits on `"standard"` and
+`"plus"`; `+0 ms` for post-only submits on all tiers) and enforces single-key
+FIFO ordering so faster requests sent behind a slower one wait for it. Default
+fees follow the tier (`0.4 / 2.8 bps` for `"premium"`, `0 / 0 bps` for
+`"standard"`, `1.5 / 1.5 bps` for `"plus"`) unless `fees_bps` overrides them.
 
 `fill_delta_vs_md_ms`:
 

@@ -219,6 +219,13 @@ class StrategySimulationTests(unittest.TestCase):
                 "response_latency_ms": 5,
             },
         )
+        self.assertEqual(
+            SimulatorConfig("LIGHTER.BTCUSDCP", account_type="standard").to_dict()[
+                "account_type"
+            ],
+            "standard",
+        )
+        self.assertNotIn("account_type", SimulatorConfig("LIGHTER.BTCUSDCP").to_dict())
 
     def test_simulation_fee_overrides_belong_to_the_spec(self) -> None:
         simulation = self._simulation(SimulationOutput(Path("/tmp")))
@@ -2410,6 +2417,67 @@ class StrategySimulationTests(unittest.TestCase):
         ]
         self.assertEqual(len(swept), 4)
         self.assertAlmostEqual(sum(float(row["quantity"]) for row in swept), 0.00084)
+
+    def test_lighter_account_type_standard_applies_zero_fees_and_cancel_speed_bump(self) -> None:
+        fixture = self.FIXTURES / "simulations" / "lighter_btcusdcp_2026-10-26_023020_023120"
+        spec = json.loads((fixture / "simulation.json").read_text(encoding="utf-8"))
+        with TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            (tmp / "strategy.json").write_text(
+                (fixture / "strategy.json").read_text(encoding="utf-8"), encoding="utf-8"
+            )
+            spec["market_data_root"] = str(self.FIXTURES / "market_data")
+            spec["simulator"]["account_type"] = "standard"
+            spec["output"] = {
+                "actions_csv": str(tmp / "actions.csv"),
+                "responses_csv": str(tmp / "responses.csv"),
+                "fills_csv": str(tmp / "fills.csv"),
+            }
+            spec_path = tmp / "simulation.json"
+            spec_path.write_text(json.dumps(spec), encoding="utf-8")
+            result = run_strategy_simulation_binary(spec_path, self.REPO_ROOT)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            with (tmp / "fills.csv").open(encoding="utf-8") as handle:
+                fills = list(csv.DictReader(handle))
+            self.assertGreater(len(fills), 0)
+            for row in fills:
+                self.assertEqual(float(row["fee_quote"]), 0.0)
+
+            with (tmp / "actions.csv").open(encoding="utf-8") as handle:
+                cancel_times = {
+                    row["internal_order_id"]: int(row["timestamp"])
+                    for row in csv.DictReader(handle)
+                    if row["action_type"] == "cancel"
+                }
+            with (tmp / "responses.csv").open(encoding="utf-8") as handle:
+                cancel_accepts = [
+                    row
+                    for row in csv.DictReader(handle)
+                    if row["response_type"] == "cancel_accepted"
+                ]
+            self.assertGreater(len(cancel_accepts), 0)
+            for row in cancel_accepts:
+                sent_ns = cancel_times[row["internal_order_id"]]
+                self.assertGreaterEqual(int(row["timestamp"]) - sent_ns, 350_000_000)
+
+            # Non-Lighter instrument must reject account_type.
+            bad = self._simulation(SimulationOutput(tmp / "bad"))
+            bad = replace(
+                bad,
+                simulator=replace(bad.simulator, account_type="standard"),
+            )
+            bad_path = tmp / "bad_simulation.json"
+            bad.output.directory.mkdir(parents=True, exist_ok=True)
+            (bad.output.directory / "strategy.json").write_text(
+                json.dumps(bad.strategy.to_dict()), encoding="utf-8"
+            )
+            bad_payload = bad.to_dict()
+            bad_payload["strategy_path"] = str(bad.output.directory / "strategy.json")
+            bad_path.write_text(json.dumps(bad_payload), encoding="utf-8")
+            rejected = run_strategy_simulation_binary(bad_path, self.REPO_ROOT)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertIn("account_type is only supported on Lighter", rejected.stderr)
 
     def test_okx_btcusdt_simulation_matches_fixtures(self) -> None:
         """OKX.BTCUSDT, a level venue that sends changes after its trades.

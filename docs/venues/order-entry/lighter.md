@@ -56,13 +56,21 @@ Market data: [Lighter Market Data](../market-data/lighter.md).
   is accepted at once: neither the order nor its cancel is sent, which saves
   nonces and REST budget. A batch counts as one request against the
   account's REST budget.
-- **Speed bumps**: the whole batch waits for its slowest transaction, and a
-  post-only order sent after a cancel waits for it. On Premium neither waits;
-  on a Standard account a reprice lands 300 ms after it is sent.
+- **Speed bumps**: the whole batch waits for its slowest transaction, and
+  transactions on an API key execute in nonce order. On a Premium account,
+  cancels and post-only orders have a 0 ms speed bump while taking orders
+  (IOC, market, non-post-only GTC) wait 140 ms; on a Standard or Plus account,
+  cancels and taking orders wait 300 ms while post-only orders wait 0 ms, so a
+  reprice lands 300 ms after it is sent.
+- **Single API key**: the adapter uses one API key per venue instance, so a
+  taking order head-of-line blocks any cancel or post-only order sent behind
+  it on the same key. Lighter supports separate API keys for independent
+  workloads (and `setMakerOnlyApiKeys` on Premium to skip the speed-bump queue
+  entirely); multi-key routing is not implemented in this adapter.
 - **No modify.** `price_change_mode: modify` is refused: the adapter sends
   no modify. `ModifyOrder` keeps the order's index rather than giving the
   new order its own, which the order manager's parent and child need, and on
-  a Standard account it waits as long as a cancel.
+  a Standard or Plus account it waits as long as a cancel.
 - **`post_only` Quoters** send post-only orders; resting orders need not be
   post-only. A post-only order that would cross is cancelled by the matching
   engine (`canceled-post-only`): a rejection, counted toward the
@@ -99,8 +107,10 @@ Market data: [Lighter Market Data](../market-data/lighter.md).
   reported as an expiry.
 - **Fees** come from each trade's maker or taker rate (in millionths) times
   its notional, so there is no fee config: `maker_fee_bps` or
-  `taker_fee_bps` is refused. A simulation defaults to a Premium account's
-  0.4 / 2.8 bps; a Standard account pays none.
+  `taker_fee_bps` is refused. A simulation defaults to `account_type: "premium"`
+  (0.4 / 2.8 bps, +140 ms taker speed bump); set `account_type` to `"standard"`
+  (0 / 0 bps, +300 ms cancel/taker) or `"plus"` (1.5 / 1.5 bps, +300 ms
+  cancel/taker) to model those tiers.
 
 ## Position and Margin
 

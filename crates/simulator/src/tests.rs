@@ -2229,10 +2229,29 @@ fn cross_while_canceling(instrument: &str) -> Vec<(String, f64)> {
         &[(Side::Buy, 100.0, 5.0), (Side::Sell, 101.0, 1.0)],
     );
     simulator
-        .submit_order(2 * MS, GenericOrder::new("bid", Side::Buy, 100.0, 2.0))
+        .submit(SubmitOrderRequest {
+            timestamp: 2 * MS,
+            internal_order_id: InternalOrderId::from("bid"),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: InstrumentId::from(instrument),
+            side: Side::Buy,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: 100.0,
+            quantity: 2.0,
+            post_only: true,
+        })
         .unwrap();
     simulator.advance_to(2 * MS);
-    simulator.poll_events();
+    let accepted = simulator.poll_events();
+    assert!(
+        matches!(
+            accepted.as_slice(),
+            [OrderEvent::Accepted { internal_order_id, .. }]
+                if *internal_order_id == InternalOrderId::from("bid")
+        ),
+        "bid must be resting before canceling: {accepted:?}"
+    );
     simulator
         .cancel_order(3 * MS, GenericCancel::new("bid", None))
         .unwrap();
@@ -2876,3 +2895,334 @@ fn clmm_ioc_degrosses_fee_and_resting_limit_fills_without_queue_ahead() {
     );
 }
 
+#[test]
+fn lighter_premium_defaults_apply_140ms_taker_speed_bump_and_fifo_blocking() {
+    const MS: u64 = 1_000_000;
+    let instrument = InstrumentId::from("LIGHTER.BTCUSDCP");
+    let mut simulator = OrderBookExchangeSimulator::new(
+        instrument.clone(),
+        OrderBookExchangeSimulatorConfig::new(50, 50),
+    );
+    simulator.on_book_snapshot(&BookSnapshot {
+        instrument: instrument.clone(),
+        timestamp: 0,
+        bids: vec![monte_core::BookLevel::new(99.0, 10.0).into()],
+        asks: vec![monte_core::BookLevel::new(101.0, 10.0).into()],
+        curves: None,
+    });
+
+    // Post-only submit: base 50 ms + 0 ms speed bump -> visible at 50 ms.
+    let po = InternalOrderId::from("lighter-po-1");
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 0,
+            internal_order_id: po.clone(),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: instrument.clone(),
+            side: Side::Buy,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: 99.0,
+            quantity: 1.0,
+            post_only: true,
+        })
+        .unwrap();
+    simulator.advance_to(49 * MS);
+    assert!(simulator.poll_order_events().is_empty());
+    simulator.advance_to(50 * MS);
+    assert!(matches!(
+        simulator.poll_order_events().as_slice(),
+        [OrderEvent::Accepted { internal_order_id, timestamp, .. }]
+            if *internal_order_id == po && *timestamp == 50 * MS
+    ));
+
+    // IOC submit at t = 100 ms: base 50 ms + 140 ms Premium taker speed bump -> 290 ms.
+    let ioc = InternalOrderId::from("lighter-ioc-1");
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 100 * MS,
+            internal_order_id: ioc.clone(),
+            actor_id: ActorId::from("Aggressor:a1"),
+            instrument: instrument.clone(),
+            side: Side::Buy,
+            order_type: OrderType::Ioc,
+            time_in_force: TimeInForce::Ioc,
+            price: 101.0,
+            quantity: 1.0,
+            post_only: false,
+        })
+        .unwrap();
+
+    // Cancel sent 10 ms after the IOC (t = 110 ms): raw visibility is 160 ms,
+    // but single-key FIFO holds it behind the IOC until 290 ms.
+    simulator
+        .cancel(CancelOrderRequest {
+            timestamp: 110 * MS,
+            internal_order_id: po.clone(),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: instrument.clone(),
+            venue_order_id: None,
+            side: Side::Buy,
+        })
+        .unwrap();
+
+    simulator.advance_to(289 * MS);
+    assert!(simulator.poll_order_events().is_empty());
+
+    simulator.advance_to(290 * MS);
+    let events = simulator.poll_order_events();
+    assert!(
+        matches!(
+            events.as_slice(),
+            [
+                OrderEvent::Accepted { internal_order_id: ioc_acc, timestamp: t1, .. },
+                OrderEvent::Filled { internal_order_id: ioc_fill, timestamp: t2, .. },
+                OrderEvent::CancelAccepted { internal_order_id: po_cxl, timestamp: t3, .. },
+            ] if *ioc_acc == ioc && *ioc_fill == ioc && *po_cxl == po
+                && *t1 == 290 * MS && *t2 == 290 * MS && *t3 == 290 * MS
+        ),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn lighter_standard_and_plus_add_300ms_cancel_and_fifo_delay_subsequent_post_only() {
+    const MS: u64 = 1_000_000;
+    let instrument = InstrumentId::from("LIGHTER.BTCUSDCP");
+    for account_type in [
+        crate::LighterAccountType::Standard,
+        crate::LighterAccountType::Plus,
+    ] {
+        let mut simulator = OrderBookExchangeSimulator::new(
+            instrument.clone(),
+            OrderBookExchangeSimulatorConfig::new(50, 50).with_lighter_account_type(account_type),
+        );
+        simulator.on_book_snapshot(&BookSnapshot {
+            instrument: instrument.clone(),
+            timestamp: 0,
+            bids: vec![monte_core::BookLevel::new(99.0, 10.0).into()],
+            asks: vec![monte_core::BookLevel::new(101.0, 10.0).into()],
+            curves: None,
+        });
+
+        // Initial post-only order lands at 50 ms (no speed bump).
+        let po1 = InternalOrderId::from("lighter-std-po-1");
+        simulator
+            .submit(SubmitOrderRequest {
+                timestamp: 0,
+                internal_order_id: po1.clone(),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                order_type: OrderType::Limit,
+                time_in_force: TimeInForce::Gtc,
+                price: 99.0,
+                quantity: 1.0,
+                post_only: true,
+            })
+            .unwrap();
+        simulator.advance_to(50 * MS);
+        assert!(matches!(
+            simulator.poll_order_events().as_slice(),
+            [OrderEvent::Accepted { internal_order_id, timestamp, .. }]
+                if *internal_order_id == po1 && *timestamp == 50 * MS
+        ));
+
+        // Reprice at t = 100 ms: cancel (base 50 + 300 = 450 ms) followed by
+        // post-only submit (raw 150 ms, clamped by FIFO to 450 ms after cancel).
+        simulator
+            .cancel(CancelOrderRequest {
+                timestamp: 100 * MS,
+                internal_order_id: po1.clone(),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                venue_order_id: None,
+                side: Side::Buy,
+            })
+            .unwrap();
+        let po2 = InternalOrderId::from("lighter-std-po-2");
+        simulator
+            .submit(SubmitOrderRequest {
+                timestamp: 100 * MS,
+                internal_order_id: po2.clone(),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                order_type: OrderType::Limit,
+                time_in_force: TimeInForce::Gtc,
+                price: 98.0,
+                quantity: 1.0,
+                post_only: true,
+            })
+            .unwrap();
+
+        simulator.advance_to(449 * MS);
+        assert!(simulator.poll_order_events().is_empty());
+
+        simulator.advance_to(450 * MS);
+        let events = simulator.poll_order_events();
+        assert!(
+            matches!(
+                events.as_slice(),
+                [
+                    OrderEvent::CancelAccepted { internal_order_id: cxl, timestamp: t1, .. },
+                    OrderEvent::Accepted { internal_order_id: acc, timestamp: t2, .. },
+                ] if *cxl == po1 && *acc == po2 && *t1 == 450 * MS && *t2 == 450 * MS
+            ),
+            "{account_type:?}: {events:?}"
+        );
+    }
+}
+
+#[test]
+fn multi_simulator_rejects_lighter_account_type_on_other_venues() {
+    let error = MultiInstrumentOrderBookExchangeSimulator::new([(
+        InstrumentId::from("HYPERLIQUID.BTCUSDCP"),
+        OrderBookExchangeSimulatorConfig::new(50, 50)
+            .with_lighter_account_type(crate::LighterAccountType::Standard),
+    )])
+    .err()
+    .expect("non-Lighter account_type must be rejected");
+    assert!(
+        error.to_string().contains("account_type"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
+fn lighter_non_post_only_gtc_pays_taker_speed_bump_and_gone_cancel_does_not_block_fifo() {
+    const MS: u64 = 1_000_000;
+    let instrument = InstrumentId::from("LIGHTER.BTCUSDCP");
+    for (account_type, expected_bump_ms) in [
+        (crate::LighterAccountType::Premium, 140),
+        (crate::LighterAccountType::Standard, 300),
+    ] {
+        let mut simulator = OrderBookExchangeSimulator::new(
+            instrument.clone(),
+            OrderBookExchangeSimulatorConfig::new(50, 50).with_lighter_account_type(account_type),
+        );
+        simulator.on_book_snapshot(&BookSnapshot {
+            instrument: instrument.clone(),
+            timestamp: 0,
+            bids: vec![monte_core::BookLevel::new(99.0, 10.0).into()],
+            asks: vec![monte_core::BookLevel::new(101.0, 10.0).into()],
+            curves: None,
+        });
+
+        // Canceling an unknown order must reject immediately without advancing FIFO.
+        simulator
+            .cancel(CancelOrderRequest {
+                timestamp: 0,
+                internal_order_id: InternalOrderId::from("unknown"),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                venue_order_id: None,
+                side: Side::Buy,
+            })
+            .unwrap();
+        assert!(matches!(
+            simulator.poll_order_events().as_slice(),
+            [OrderEvent::CancelRejected { .. }]
+        ));
+
+        // Post-only submit right after the gone-order cancel still lands at 50 ms.
+        let po = InternalOrderId::from("po-after-gone");
+        simulator
+            .submit(SubmitOrderRequest {
+                timestamp: 0,
+                internal_order_id: po.clone(),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                order_type: OrderType::Limit,
+                time_in_force: TimeInForce::Gtc,
+                price: 99.0,
+                quantity: 1.0,
+                post_only: true,
+            })
+            .unwrap();
+        simulator.advance_to(50 * MS);
+        assert!(matches!(
+            simulator.poll_order_events().as_slice(),
+            [OrderEvent::Accepted { internal_order_id, timestamp, .. }]
+                if *internal_order_id == po && *timestamp == 50 * MS
+        ));
+
+        // Non-post-only GTC at t = 100 ms pays base 50 ms + taker speed bump.
+        let gtc = InternalOrderId::from("non-po-gtc");
+        simulator
+            .submit(SubmitOrderRequest {
+                timestamp: 100 * MS,
+                internal_order_id: gtc.clone(),
+                actor_id: ActorId::from("Quoter:q1"),
+                instrument: instrument.clone(),
+                side: Side::Buy,
+                order_type: OrderType::Limit,
+                time_in_force: TimeInForce::Gtc,
+                price: 99.0,
+                quantity: 1.0,
+                post_only: false,
+            })
+            .unwrap();
+        let expected_ts = (150 + expected_bump_ms) * MS;
+        simulator.advance_to(expected_ts - MS);
+        assert!(simulator.poll_order_events().is_empty());
+        simulator.advance_to(expected_ts);
+        assert!(matches!(
+            simulator.poll_order_events().as_slice(),
+            [OrderEvent::Accepted { internal_order_id, timestamp, .. }]
+                if *internal_order_id == gtc && *timestamp == expected_ts
+        ));
+    }
+}
+
+#[test]
+fn non_lighter_venue_does_not_fifo_clamp_faster_cancel_behind_slower_submit() {
+    const MS: u64 = 1_000_000;
+    let instrument = InstrumentId::from(BYBIT);
+    let mut simulator = OrderBookExchangeSimulator::new(
+        instrument.clone(),
+        OrderBookExchangeSimulatorConfig::new(200, 50),
+    );
+    simulator.on_book_snapshot(&BookSnapshot {
+        instrument: instrument.clone(),
+        timestamp: 0,
+        bids: vec![monte_core::BookLevel::new(99.0, 10.0).into()],
+        asks: vec![monte_core::BookLevel::new(101.0, 10.0).into()],
+        curves: None,
+    });
+
+    let slow_submit = InternalOrderId::from("bybit-slow");
+    simulator
+        .submit(SubmitOrderRequest {
+            timestamp: 0,
+            internal_order_id: slow_submit.clone(),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: instrument.clone(),
+            side: Side::Buy,
+            order_type: OrderType::Limit,
+            time_in_force: TimeInForce::Gtc,
+            price: 99.0,
+            quantity: 1.0,
+            post_only: true,
+        })
+        .unwrap();
+    simulator
+        .cancel(CancelOrderRequest {
+            timestamp: 10 * MS,
+            internal_order_id: slow_submit.clone(),
+            actor_id: ActorId::from("Quoter:q1"),
+            instrument: instrument.clone(),
+            venue_order_id: None,
+            side: Side::Buy,
+        })
+        .unwrap();
+
+    // Cancel arrives at 60 ms (not clamped to 200 ms) and cancels the pending submit.
+    simulator.advance_to(60 * MS);
+    assert!(matches!(
+        simulator.poll_order_events().as_slice(),
+        [OrderEvent::CancelAccepted { internal_order_id, timestamp, .. }]
+            if *internal_order_id == slow_submit && *timestamp == 60 * MS
+    ));
+}

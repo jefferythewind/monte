@@ -656,6 +656,7 @@ fn simulator_configs(
         let config = OrderBookExchangeSimulatorConfig {
             clock: simulator.clock.into(),
             response_latency_ms: simulator.response_latency_ms,
+            lighter_account_type: simulator.account_type.map(Into::into),
             ..config
         };
         (simulator.instrument.clone(), config)

@@ -1,33 +1,30 @@
 mod level_queue;
 mod level_venue;
+mod traits;
 
 use crate::{
-    config::OrderBookExchangeSimulatorConfig,
+    config::{LighterAccountType, OrderBookExchangeSimulatorConfig},
     orders::{
         SimulatedCancelRequest, SimulatedExchangeOrder, SimulatedOrder, SimulatedReplaceRequest,
     },
     records::{SimulatedFillLogRecord, SimulatedOrderLogRecord},
     reject_reason::RejectReason,
     util::{
-        QTY_EPSILON, ensure_instrument, limit_price_crosses_resting, opposite_side, side_rank,
+        QTY_EPSILON, limit_price_crosses_resting, opposite_side, side_rank,
         trade_price_crosses_order, validate_positive_finite,
     },
 };
 use monte_core::venue_capabilities::{VenueCapabilities, venue_capabilities_for_instrument};
-use monte_core::{
-    InstrumentId, InternalOrderId, OrderId, OrderType, Side, TimeInForce, Timestamp, VenueOrderId,
-};
+use monte_core::{InstrumentId, InternalOrderId, OrderId, Side, Timestamp, VenueOrderId};
 use monte_engine::{
     BookSnapshot, LevelUpdate, MarketDataPacket, MarketDataUpdate, MarketDataUpdatePayload,
     SourceExchange, TradeOrderUpdate,
 };
 use monte_execution::{
-    CancelOrderRequest, ExecutionError, ExecutionVenue, FillLiquidity, Gateway, GenericCancel,
-    GenericOrder, GenericReplace, OrderEvent, ReplaceOrderRequest, SubmitOrderRequest,
+    ExecutionError, FillLiquidity, GenericCancel, GenericOrder, GenericReplace, OrderEvent,
 };
 use monte_feed::{
-    BookOrder, CrossingEvidence, FeedBookLevel, OrderBookUpdate, OrderKeyedBook, TradeUpdate,
-    remove_orders_crossed_by,
+    BookOrder, FeedBookLevel, OrderBookUpdate, TradeUpdate, remove_orders_crossed_by,
 };
 pub(crate) use level_queue::LevelQueuePosition;
 use level_queue::{LevelBook, LevelFeed, QueueModel};
@@ -166,6 +163,12 @@ pub struct OrderBookExchangeSimulator {
     /// Whether the venue is order-by-order, so updates remove the real orders
     /// they prove stale, as the strategy's feed does.
     removes_stale_orders: bool,
+    /// Lighter's account tier when simulating a Lighter instrument, which adds
+    /// matching-engine speed bumps and enforces single-key FIFO ordering.
+    lighter_account_type: Option<LighterAccountType>,
+    /// Latest scheduled visibility timestamp on a single-key FIFO venue
+    /// (Lighter), so faster transactions wait behind slower ones sent earlier.
+    last_fifo_visible_timestamp: Timestamp,
     next_request_sequence: u64,
     next_exchange_order_sequence: u64,
     next_order_sequence: u64,
@@ -198,11 +201,21 @@ impl OrderBookExchangeSimulator {
     ) -> Self {
         config.assert_valid();
         let instrument = instrument.into();
+        let exchange = SourceExchange::from_instrument(&instrument);
+        let is_lighter = exchange == SourceExchange::Lighter;
+        assert!(
+            is_lighter || config.lighter_account_type.is_none(),
+            "lighter_account_type is only supported on Lighter instruments; got {instrument}"
+        );
+        let lighter_account_type =
+            is_lighter.then(|| config.lighter_account_type.unwrap_or(LighterAccountType::Premium));
         let queue_model =
             QueueModel::for_instrument(&instrument).unwrap_or(QueueModel::OrderByOrder);
         Self {
             capabilities: venue_capabilities_for_instrument(&instrument),
-            removes_stale_orders: SourceExchange::from_instrument(&instrument).is_order_by_order(),
+            removes_stale_orders: exchange.is_order_by_order(),
+            lighter_account_type,
+            last_fifo_visible_timestamp: 0,
             queue_model,
             level_book: LevelBook::new(match queue_model {
                 QueueModel::Levels(feed) => feed,
@@ -301,6 +314,21 @@ impl OrderBookExchangeSimulator {
         self.submit_with_mode(timestamp, order, true, false)
     }
 
+    fn schedule_visible_timestamp(
+        &mut self,
+        timestamp: Timestamp,
+        latency_ns: Timestamp,
+    ) -> Timestamp {
+        let raw = timestamp.saturating_add(latency_ns);
+        if self.lighter_account_type.is_some() {
+            let visible = raw.max(self.last_fifo_visible_timestamp);
+            self.last_fifo_visible_timestamp = visible;
+            visible
+        } else {
+            raw
+        }
+    }
+
     fn submit_with_mode(
         &mut self,
         timestamp: Timestamp,
@@ -310,7 +338,14 @@ impl OrderBookExchangeSimulator {
     ) -> Result<SimulatedExchangeOrder, ExecutionError> {
         validate_positive_finite("price", order.price)?;
         validate_positive_finite("size", order.size)?;
-        let visible_timestamp = timestamp.saturating_add(self.config.submit_latency_ns());
+        let speed_bump_ns = match self.lighter_account_type {
+            Some(account_type) if !post_only => account_type.taker_speed_bump_ns(),
+            _ => 0,
+        };
+        let visible_timestamp = self.schedule_visible_timestamp(
+            timestamp,
+            self.config.submit_latency_ns().saturating_add(speed_bump_ns),
+        );
         let exchange_order = SimulatedExchangeOrder {
             timestamp,
             visible_timestamp,
@@ -344,7 +379,19 @@ impl OrderBookExchangeSimulator {
         timestamp: Timestamp,
         cancel: GenericCancel,
     ) -> Result<SimulatedCancelRequest, ExecutionError> {
-        let visible_timestamp = timestamp.saturating_add(self.config.cancel_latency_ns());
+        let speed_bump_ns = self
+            .lighter_account_type
+            .map_or(0, LighterAccountType::cancel_speed_bump_ns);
+        let latency_ns = self
+            .config
+            .cancel_latency_ns()
+            .saturating_add(speed_bump_ns);
+        let can_cancel = self.can_cancel(&cancel.local_order_id);
+        let visible_timestamp = if can_cancel {
+            self.schedule_visible_timestamp(timestamp, latency_ns)
+        } else {
+            timestamp.saturating_add(latency_ns)
+        };
         let request = SimulatedCancelRequest {
             timestamp,
             visible_timestamp,
@@ -359,7 +406,7 @@ impl OrderBookExchangeSimulator {
                     &cancel,
                 ));
         }
-        if self.can_cancel(&cancel.local_order_id) {
+        if can_cancel {
             let sequence = self.next_sequence();
             self.pending_cancels.push(PendingCancel {
                 visible_timestamp,
@@ -402,7 +449,35 @@ impl OrderBookExchangeSimulator {
         validate_positive_finite("size", replace.order.size)?;
         // A replace submits a new order, so it counts like any other submit.
         self.submitted_order_count += 1;
-        let visible_timestamp = timestamp.saturating_add(self.config.modify_latency_ns());
+        let speed_bump_ns = self.lighter_account_type.map_or(0, |account_type| {
+            if post_only {
+                account_type.cancel_speed_bump_ns()
+            } else {
+                account_type
+                    .cancel_speed_bump_ns()
+                    .max(account_type.taker_speed_bump_ns())
+            }
+        });
+        let latency_ns = self
+            .config
+            .modify_latency_ns()
+            .saturating_add(speed_bump_ns);
+        // On a venue that pipelines modifies, the parent can be the new order
+        // of a modify that has not reached the book yet: it is there by the
+        // time this one arrives, sent after it at the same latency.
+        let parent_pending = self.capabilities.pipelines_modifies()
+            && self.pending_replaces.iter().any(|pending| {
+                pending.replace.order.local_order_id == replace.parent.local_order_id
+            });
+        let can_replace = parent_pending
+            || self
+                .live_orders
+                .contains_key(&replace.parent.local_order_id);
+        let visible_timestamp = if can_replace {
+            self.schedule_visible_timestamp(timestamp, latency_ns)
+        } else {
+            timestamp.saturating_add(latency_ns)
+        };
         let request = SimulatedReplaceRequest {
             timestamp,
             visible_timestamp,
@@ -421,18 +496,7 @@ impl OrderBookExchangeSimulator {
                     &replace,
                 ));
         }
-        // On a venue that pipelines modifies, the parent can be the new order
-        // of a modify that has not reached the book yet: it is there by the
-        // time this one arrives, sent after it at the same latency.
-        let parent_pending = self.capabilities.pipelines_modifies()
-            && self.pending_replaces.iter().any(|pending| {
-                pending.replace.order.local_order_id == replace.parent.local_order_id
-            });
-        if parent_pending
-            || self
-                .live_orders
-                .contains_key(&replace.parent.local_order_id)
-        {
+        if can_replace {
             let sequence = self.next_sequence();
             self.pending_replaces.push(PendingReplace {
                 visible_timestamp,
@@ -1796,131 +1860,6 @@ impl OrderBookExchangeSimulator {
         let sequence = self.next_fill_sequence;
         self.next_fill_sequence += 1;
         format!("sim-fill-{sequence}")
-    }
-}
-
-/// The simulator's real orders, so updates remove the ones they prove stale
-/// as the strategy's feed does. Simulated orders queued behind a removed
-/// order move up, as on a cancel.
-impl OrderKeyedBook for OrderBookExchangeSimulator {
-    type OrderKey = OrderId;
-
-    fn resting_orders(&self) -> impl Iterator<Item = (&OrderId, Side, f64)> {
-        self.real_queues.iter().flat_map(|(key, queue)| {
-            queue
-                .iter()
-                .map(move |order_id| (order_id, key.side(), key.price()))
-        })
-    }
-
-    /// Level keys sort by side, then price, so each side's crossed prices
-    /// are one range of keys. Each level found is still checked with
-    /// `crosses`, so the range only narrows the search: a level the rule
-    /// does not cross, such as one priced NaN, is never removed.
-    fn orders_crossed_by(&self, evidence: CrossingEvidence) -> Vec<OrderId> {
-        [Side::Buy, Side::Sell]
-            .into_iter()
-            .filter_map(|side| Some((side, evidence.crossed_prices(side)?)))
-            .flat_map(|(side, prices)| self.real_queues.range(LevelKey::range(side, prices)))
-            .filter(|(key, _)| evidence.crosses(key.side(), key.price()))
-            .flat_map(|(_, queue)| queue.iter().cloned())
-            .collect()
-    }
-
-    fn remove_stale_order(&mut self, order_id: &OrderId) {
-        if let Some(key) = self.real_order_locations.get(order_id).copied() {
-            self.remove_real_order_from_key(order_id, key);
-        }
-    }
-}
-
-impl Gateway for OrderBookExchangeSimulator {
-    type ExchangeOrder = SimulatedExchangeOrder;
-    type ExchangeReplace = SimulatedReplaceRequest;
-    type ExchangeCancel = SimulatedCancelRequest;
-
-    fn submit_order(
-        &mut self,
-        timestamp: Timestamp,
-        order: GenericOrder,
-    ) -> Result<Self::ExchangeOrder, ExecutionError> {
-        self.submit_generic(timestamp, order)
-    }
-
-    fn replace_order(
-        &mut self,
-        timestamp: Timestamp,
-        replace: GenericReplace,
-    ) -> Result<Self::ExchangeReplace, ExecutionError> {
-        self.replace_generic(timestamp, replace, false)
-    }
-
-    fn cancel_order(
-        &mut self,
-        timestamp: Timestamp,
-        cancel: GenericCancel,
-    ) -> Result<Self::ExchangeCancel, ExecutionError> {
-        self.cancel_generic(timestamp, cancel)
-    }
-
-    fn poll_order_events(&mut self) -> Vec<OrderEvent> {
-        self.poll_events()
-    }
-}
-
-impl ExecutionVenue for OrderBookExchangeSimulator {
-    fn submit(&mut self, request: SubmitOrderRequest) -> Result<(), ExecutionError> {
-        ensure_instrument(&self.instrument, &request.instrument)?;
-        match (request.order_type, request.time_in_force) {
-            (OrderType::Limit, TimeInForce::Gtc) => {
-                self.submit_with_mode(
-                    request.timestamp,
-                    GenericOrder::from(&request),
-                    false,
-                    request.post_only,
-                )?;
-            }
-            (OrderType::Ioc, TimeInForce::Ioc) => {
-                self.submit_ioc_generic(request.timestamp, GenericOrder::from(&request))?;
-            }
-            _ => {
-                return Err(ExecutionError::new(
-                    "simulator only supports GTC limit orders and IOC orders",
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn cancel(&mut self, request: CancelOrderRequest) -> Result<(), ExecutionError> {
-        ensure_instrument(&self.instrument, &request.instrument)?;
-        self.cancel_generic(request.timestamp, GenericCancel::from(&request))?;
-        Ok(())
-    }
-
-    fn replace(&mut self, request: ReplaceOrderRequest) -> Result<(), ExecutionError> {
-        ensure_instrument(&self.instrument, &request.submit.instrument)?;
-        if (request.submit.order_type, request.submit.time_in_force)
-            != (OrderType::Limit, TimeInForce::Gtc)
-        {
-            return Err(ExecutionError::new(
-                "simulator only replaces orders with GTC limit orders",
-            ));
-        }
-        self.replace_generic(
-            request.submit.timestamp,
-            GenericReplace::from(&request),
-            request.submit.post_only,
-        )?;
-        Ok(())
-    }
-
-    fn poll(&mut self) -> Vec<OrderEvent> {
-        self.poll_events()
-    }
-
-    fn events_seen_at_their_timestamp(&self) -> bool {
-        true
     }
 }
 

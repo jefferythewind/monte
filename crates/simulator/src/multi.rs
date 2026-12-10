@@ -3,7 +3,7 @@ use crate::{
     SimulatedOrderLogRecord, SimulatorClock, SimulatorTimeline, supports_venue_time,
 };
 use monte_core::{InstrumentId, Timestamp};
-use monte_engine::MarketDataPacket;
+use monte_engine::{MarketDataPacket, SourceExchange};
 use monte_execution::{
     BatchSendError, CancelOrderRequest, ExecutionError, ExecutionVenue, OrderEvent, OrderRequest,
     ReplaceOrderRequest, SubmitOrderRequest,
@@ -42,6 +42,14 @@ impl MultiInstrumentOrderBookExchangeSimulator {
                 return Err(ExecutionError::new(format!(
                     "simulator for instrument {instrument} cannot run on venue time, which \
                      only Hyperliquid, Binance perps, Bitget, Bybit, and OKX support"
+                )));
+            }
+            if config.lighter_account_type.is_some()
+                && SourceExchange::from_instrument(&instrument) != SourceExchange::Lighter
+            {
+                return Err(ExecutionError::new(format!(
+                    "simulator for instrument {instrument} cannot set account_type, which \
+                     is only supported on Lighter"
                 )));
             }
             if simulators

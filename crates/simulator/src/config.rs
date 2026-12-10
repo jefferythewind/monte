@@ -37,6 +37,45 @@ pub enum SimulatorTimeline {
     Venue,
 }
 
+/// A Lighter account tier, which sets Lighter's matching-engine speed bumps
+/// (added on top of the configured request latencies).
+///
+/// - `Premium` (default): `0 ms` post-only and cancel; `+140 ms` non-post-only
+///   or IOC.
+/// - `Standard` and `Plus`: `0 ms` post-only; `+300 ms` cancel and
+///   non-post-only or IOC.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LighterAccountType {
+    #[default]
+    Premium,
+    Standard,
+    Plus,
+}
+
+impl LighterAccountType {
+    pub const fn taker_speed_bump_ms(self) -> u64 {
+        match self {
+            Self::Premium => 140,
+            Self::Standard | Self::Plus => 300,
+        }
+    }
+
+    pub const fn cancel_speed_bump_ms(self) -> u64 {
+        match self {
+            Self::Premium => 0,
+            Self::Standard | Self::Plus => 300,
+        }
+    }
+
+    pub(crate) const fn taker_speed_bump_ns(self) -> Timestamp {
+        self.taker_speed_bump_ms().saturating_mul(NS_PER_MS)
+    }
+
+    pub(crate) const fn cancel_speed_bump_ns(self) -> Timestamp {
+        self.cancel_speed_bump_ms().saturating_mul(NS_PER_MS)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrderBookExchangeSimulatorConfig {
     pub submit_latency_to_md_ms: u64,
@@ -54,6 +93,10 @@ pub struct OrderBookExchangeSimulatorConfig {
     /// On venue time, from the venue stamping a response to the strategy
     /// receiving it. Must be 0 on receive time.
     pub response_latency_ms: u64,
+    /// Lighter only: the account tier whose speed bumps are added to request
+    /// latencies. `None` defaults to `Premium` on Lighter; setting `Some(_)`
+    /// on any other venue is rejected.
+    pub lighter_account_type: Option<LighterAccountType>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -125,6 +168,7 @@ impl OrderBookExchangeSimulatorConfig {
             fees: FeeBps::ZERO,
             clock: SimulatorClock::Receive,
             response_latency_ms: 0,
+            lighter_account_type: None,
         }
     }
 
@@ -153,6 +197,11 @@ impl OrderBookExchangeSimulatorConfig {
 
     pub fn with_modify_latency_to_md_ms(mut self, modify_latency_to_md_ms: u64) -> Self {
         self.modify_latency_to_md_ms = modify_latency_to_md_ms;
+        self
+    }
+
+    pub fn with_lighter_account_type(mut self, account_type: LighterAccountType) -> Self {
+        self.lighter_account_type = Some(account_type);
         self
     }
 

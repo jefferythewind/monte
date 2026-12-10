@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
-from typing import Any, Collection, Mapping, Sequence
+from typing import Any, Collection, Literal, Mapping, Sequence
 
 from monte._cargo import (
     STRATEGY_SIMULATION_BINARY_ENV,
@@ -37,6 +37,9 @@ class SimulatorConfig:
     # docs/concepts/execution-and-simulator-semantics.md.
     clock: str = "receive"
     response_latency_ms: int = 0
+    # Lighter only: "premium" (default), "standard", or "plus". Adds Lighter's
+    # speed bumps (and defaults Lighter's fee tier unless fees_bps overrides it).
+    account_type: Literal["premium", "standard", "plus"] | None = None
 
     def to_dict(self) -> JsonObject:
         payload: JsonObject = {
@@ -53,6 +56,8 @@ class SimulatorConfig:
             payload["clock"] = self.clock
         if self.response_latency_ms:
             payload["response_latency_ms"] = self.response_latency_ms
+        if self.account_type is not None:
+            payload["account_type"] = self.account_type
         return payload
 
 
