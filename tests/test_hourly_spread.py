@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 import json
 from pathlib import Path
+import shlex
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -180,7 +181,10 @@ class HourlySpreadTests(unittest.TestCase):
         command = remote_hourly_spread_command(args, date(2026, 6, 21))
 
         self.assertEqual(command[:2], ["ssh", "hetzner"])
-        remote = command[-1]
+        wrapped = shlex.split(command[-1])
+        self.assertEqual(wrapped[:6], ["sudo", "-u", "monte", "-H", "sh", "-c"])
+        self.assertEqual(len(wrapped), 7)
+        remote = wrapped[6]
         self.assertIn("cd /srv/monte", remote)
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_spread.py", remote)
         self.assertIn("--market-data-root /data/market_data/fal", remote)
@@ -192,6 +196,41 @@ class HourlySpreadTests(unittest.TestCase):
         self.assertIn("--lot-size 10000", remote)
         self.assertIn("--sample-interval-ms 60000", remote)
         self.assertIn("--spread-decimals 8", remote)
+
+    def test_remote_command_validates_service_user_and_sets_rclone_config_on_fetch(self) -> None:
+        for bad_user in ("root", "", "#0"):
+            with self.subTest(bad_user=bad_user):
+                args = arg_parser().parse_args(
+                    [
+                        "--remote-host",
+                        "hetzner",
+                        "--remote-service-user",
+                        bad_user,
+                        "--colo",
+                        "fal",
+                        "--date",
+                        "2026-06-21",
+                    ]
+                )
+                with self.assertRaises(ValueError):
+                    remote_hourly_spread_command(args, date(2026, 6, 21))
+
+        args = arg_parser().parse_args(
+            [
+                "--remote-host",
+                "hetzner",
+                "--remote-service-user",
+                "trading",
+                "--fetch",
+                "--colo",
+                "fal",
+                "--date",
+                "2026-06-21",
+            ]
+        )
+        wrapped = shlex.split(remote_hourly_spread_command(args, date(2026, 6, 21))[-1])
+        self.assertEqual(wrapped[:6], ["sudo", "-u", "trading", "-H", "sh", "-c"])
+        self.assertIn("RCLONE_CONFIG=/etc/monte/rclone.conf PYTHONPATH=src", wrapped[6])
 
 
 if __name__ == "__main__":

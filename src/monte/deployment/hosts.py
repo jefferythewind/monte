@@ -18,13 +18,14 @@ from monte.deployment import control_repo
 from monte.deployment import cpu_isolation
 from monte.deployment.services import DeploymentConfig, colo_errors
 from monte.deployment.staging import Staging
-from monte._subprocess import run_checked as _run_checked
+from monte._subprocess import as_service_user, run_checked as _run_checked
 from monte._config import optional_str as _optional_str
 
 JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], subprocess.CompletedProcess[str]]
 DEFAULT_REMOTE_SERVICES_CONFIG = "/etc/monte/production-services.json"
 DEFAULT_REMOTE_RCLONE_CONFIG = "/etc/monte/rclone.conf"
+DEFAULT_HISTORICAL_OUTPUT_ROOT = "/data/historical_outputs"
 DEFAULT_RUST_TOOLCHAIN = "1.95.0"
 # Builds the release binaries services run; see the script for why it refuses root.
 BUILD_RELEASE_SCRIPT = "scripts/deployment/build-release.sh"
@@ -599,10 +600,7 @@ def _as_service_user(services_config: DeploymentConfig, command: str) -> str:
     and the deploy key, so a pull or build by whoever SSHed in, root
     included, never leaves files only root can replace.
     """
-    return (
-        f"sudo -u {shlex.quote(services_config.user)} -H "
-        f"sh -c {shlex.quote(command)}"
-    )
+    return as_service_user(command, user=services_config.user)
 
 
 def _service_user_home_command(become: str, services_config: DeploymentConfig) -> str:
@@ -700,6 +698,7 @@ def _bootstrap_dirs(
         services_config.catalog_root,
         services_config.segment_spool_root,
         services_config.diagnostic_spool_root,
+        DEFAULT_HISTORICAL_OUTPUT_ROOT,
         repo_path,
     }
     if services_config.market_stats_job.enabled:
@@ -713,6 +712,7 @@ def _service_writable_dirs(services_config: DeploymentConfig) -> set[str]:
         services_config.catalog_root,
         services_config.segment_spool_root,
         services_config.diagnostic_spool_root,
+        DEFAULT_HISTORICAL_OUTPUT_ROOT,
     }
     if services_config.market_stats_job.enabled:
         dirs.add(services_config.market_stats_job.output_root)

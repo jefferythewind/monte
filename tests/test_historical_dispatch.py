@@ -93,12 +93,51 @@ class HistoricalDispatchTests(unittest.TestCase):
                 plan.shards[1].stdin_spec["init_ts"],
                 parse_timestamp_ns("2026-06-01T23:00:00Z"),
             )
-            self.assertIn("ssh", plan.shards[0].argv[0])
-            self.assertIn("--market-data-root /data/market_data/fal", plan.shards[0].argv[-1])
+            import shlex
+
+            self.assertEqual(plan.shards[0].argv[0], "ssh")
+            wrapped = shlex.split(plan.shards[0].argv[-1])
+            self.assertEqual(wrapped[:6], ["sudo", "-u", "monte", "-H", "sh", "-c"])
+            self.assertEqual(len(wrapped), 7)
+            self.assertIn('export PATH="$HOME/.cargo/bin:$PATH"', wrapped[6])
+            self.assertIn("--market-data-root /data/market_data/fal", wrapped[6])
             self.assertIn(
                 "--output-path /data/outputs/job-a/KURU1.MONUSDC.default.2026-06-01",
-                plan.shards[0].argv[-1],
+                wrapped[6],
             )
+
+    def test_dispatch_config_reads_and_validates_server_service_user(self) -> None:
+        config = DispatchConfig.from_dict(
+            {
+                "colo": "fal",
+                "servers": [
+                    {
+                        "name": "s1",
+                        "host": "hist.example",
+                        "service_user": "trading",
+                        "market_data_root": "/data/market_data",
+                    }
+                ],
+            }
+        )
+        self.assertEqual(config.servers[0].service_user, "trading")
+
+        for bad_user in ("root", "", "#0"):
+            with self.subTest(bad_user=bad_user):
+                with self.assertRaises(ValueError):
+                    DispatchConfig.from_dict(
+                        {
+                            "colo": "fal",
+                            "servers": [
+                                {
+                                    "name": "s1",
+                                    "host": "hist.example",
+                                    "service_user": bad_user,
+                                    "market_data_root": "/data/market_data",
+                                }
+                            ],
+                        }
+                    )
 
     def test_cached_partitions_keep_a_dotted_symbol_under_its_venue(self) -> None:
         from monte.signal_sampling.historical_dispatch import _partition_from_value

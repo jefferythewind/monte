@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -354,7 +355,10 @@ class HourlyMarketStatsTests(unittest.TestCase):
         command = remote_hourly_market_stats_command(args, DAY)
 
         self.assertEqual(command[:2], ["ssh", "hetzner"])
-        remote = command[-1]
+        wrapped = shlex.split(command[-1])
+        self.assertEqual(wrapped[:6], ["sudo", "-u", "monte", "-H", "sh", "-c"])
+        self.assertEqual(len(wrapped), 7)
+        remote = wrapped[6]
         self.assertIn("cd /srv/monte", remote)
         self.assertIn("PYTHONPATH=src python3 scripts/market_data/hourly_market_stats.py", remote)
         # Defaults to the colo's trees, and the remote run replays the same colo.
@@ -385,11 +389,48 @@ class HourlyMarketStatsTests(unittest.TestCase):
             ]
         )
 
-        remote = remote_hourly_market_stats_command(args, DAY)[-1]
+        wrapped = shlex.split(remote_hourly_market_stats_command(args, DAY)[-1])
+        self.assertEqual(wrapped[:6], ["sudo", "-u", "monte", "-H", "sh", "-c"])
+        remote = wrapped[6]
 
         self.assertIn("--keep-going", remote)
         self.assertIn("--jobs 2", remote)
         self.assertIn("--warmup-seconds 60", remote)
+
+    def test_remote_command_validates_service_user_and_sets_rclone_config_on_fetch(self) -> None:
+        for bad_user in ("root", "", "#0"):
+            with self.subTest(bad_user=bad_user):
+                args = arg_parser().parse_args(
+                    [
+                        "--remote-host",
+                        "hetzner",
+                        "--remote-service-user",
+                        bad_user,
+                        "--colo",
+                        "fal",
+                        "--date",
+                        "2026-06-21",
+                    ]
+                )
+                with self.assertRaises(ValueError):
+                    remote_hourly_market_stats_command(args, DAY)
+
+        args = arg_parser().parse_args(
+            [
+                "--remote-host",
+                "hetzner",
+                "--remote-service-user",
+                "trading",
+                "--fetch",
+                "--colo",
+                "fal",
+                "--date",
+                "2026-06-21",
+            ]
+        )
+        wrapped = shlex.split(remote_hourly_market_stats_command(args, DAY)[-1])
+        self.assertEqual(wrapped[:6], ["sudo", "-u", "trading", "-H", "sh", "-c"])
+        self.assertIn("RCLONE_CONFIG=/etc/monte/rclone.conf PYTHONPATH=src", wrapped[6])
 
 
 class HourlyMarketStatsReplayTests(unittest.TestCase):

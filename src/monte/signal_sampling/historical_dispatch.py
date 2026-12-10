@@ -13,6 +13,7 @@ from typing import Any
 from monte.market_data.colo import colo_root, require_colo
 from monte.market_data.venue_names import canonical_instrument_id, persisted_venue
 from monte._config import optional_str as _optional_str
+from monte._subprocess import DEFAULT_SERVICE_USER, as_service_user, validate_service_user
 
 JsonObject = dict[str, Any]
 NS_PER_SECOND = 1_000_000_000
@@ -51,11 +52,15 @@ class HistoricalServer:
     name: str
     host: str | None = None
     user: str | None = None
+    service_user: str = DEFAULT_SERVICE_USER
     repo_path: str | None = None
     market_data_root: str | None = None
     output_root: str | None = None
     signal_sampling_command: str | None = None
     cached_partitions: frozenset[PartitionKey] = field(default_factory=frozenset)
+
+    def __post_init__(self) -> None:
+        validate_service_user(self.service_user)
 
     @property
     def ssh_target(self) -> str | None:
@@ -470,10 +475,15 @@ def _server_from_dict(data: JsonObject, *, base_dir: Path, colo: str) -> Histori
         _partition_from_value(value)
         for value in data.get("cached_partitions", [])
     )
+    raw_service_user = data.get("service_user")
+    service_user = (
+        DEFAULT_SERVICE_USER if raw_service_user is None else str(raw_service_user)
+    )
     return HistoricalServer(
         name=name,
         host=_optional_str(data.get("host")),
         user=_optional_str(data.get("user")),
+        service_user=service_user,
         repo_path=_optional_str(data.get("repo_path")),
         market_data_root=_colo_tree(_optional_str(data.get("market_data_root")), colo),
         output_root=_optional_str(data.get("output_root")),
@@ -634,7 +644,13 @@ def _signal_sampling_argv(
     target = server.ssh_target
     if target is None:
         return ["/bin/sh", "-lc", inner]
-    return ["ssh", *config.ssh_args, target, inner]
+    remote_inner = f'export PATH="$HOME/.cargo/bin:$PATH" && {inner}'
+    return [
+        "ssh",
+        *config.ssh_args,
+        target,
+        as_service_user(remote_inner, user=server.service_user),
+    ]
 
 
 def _default_job_id(kind: str, instrument: str, start_ns: int, end_ns: int) -> str:

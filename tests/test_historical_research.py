@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import shlex
 import subprocess
 import tarfile
 from tempfile import TemporaryDirectory
@@ -30,6 +31,14 @@ from monte.strategy import (
     StrategySimulation,
     StrategySimulationBatch,
 )
+
+
+def _as_service_user(command: str, user: str = "monte") -> str:
+    """Return the inner command from a `sudo -u <user> -H sh -c` wrapper."""
+    argv = shlex.split(command)
+    if argv[:6] != ["sudo", "-u", user, "-H", "sh", "-c"] or len(argv) != 7:
+        raise AssertionError(f"not run as {user}: {command}")
+    return argv[6]
 
 
 class HistoricalResearchTests(unittest.TestCase):
@@ -253,8 +262,29 @@ class HistoricalResearchTests(unittest.TestCase):
                 "/data/historical_outputs/coinbase_demo/samples.csv",
             )
 
-            ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
-            self.assertTrue(any("mkdir -p /data/historical_outputs/coinbase_demo" in command for command in ssh_commands))
+            raw_ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
+            self.assertTrue(
+                any(command.startswith("mkdir -m 0700 /tmp/monte-research-") for command in raw_ssh_commands)
+            )
+            install_cmd = next(
+                command for command in raw_ssh_commands if "mkdir -p /data/historical_outputs/coinbase_demo" in command
+            )
+            self.assertIn("sudo -u monte -H sh -c 'mkdir -p /data/historical_outputs/coinbase_demo'", install_cmd)
+            self.assertIn("sudo -u monte -H sh -c 'cat > /data/historical_outputs/coinbase_demo/spec.json'", install_cmd)
+            self.assertIn("rm -rf /tmp/monte-research-", install_cmd)
+            # scp uploads go only to the private staging dir, never directly into /data/historical_outputs.
+            scp_uploads = [command[-1] for command in commands if command[0] == "scp" and str(command[-1]).startswith("monte@")]
+            self.assertTrue(scp_uploads)
+            for dest in scp_uploads:
+                self.assertIn(":/tmp/monte-research-", dest)
+
+            ssh_commands = [
+                _as_service_user(command[-1])
+                for command in commands
+                if command[0] == "ssh"
+                and not command[-1].startswith("mkdir -m 0700 /tmp/monte-research-")
+                and "; rm -rf /tmp/monte-research-" not in command[-1]
+            ]
             prefetch_run = next(
                 command
                 for command in ssh_commands
@@ -318,7 +348,13 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0)
             self.assertIn("remote sampling completed at ", stdout.getvalue())
             self.assertIn("remote sampling copied back to ", stdout.getvalue())
-            ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
+            ssh_commands = [
+                _as_service_user(command[-1])
+                for command in commands
+                if command[0] == "ssh"
+                and not command[-1].startswith("mkdir -m 0700 /tmp/monte-research-")
+                and "; rm -rf /tmp/monte-research-" not in command[-1]
+            ]
             self.assertFalse(
                 any("scripts/signal_sampling/historical_research.py prefetch" in c for c in ssh_commands),
                 "no prefetch runs on the host",
@@ -504,9 +540,9 @@ class HistoricalResearchTests(unittest.TestCase):
                 if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     write_result_archive(Path(argv[-1]))
                 if argv[0] == "scp" and str(argv[-1]).startswith("monte@"):
-                    remote_path = str(argv[-1]).split(":", 1)[1]
-                    uploaded_files[Path(remote_path).name] = json.loads(
-                        Path(argv[-2]).read_text(encoding="utf-8")
+                    local_path = Path(argv[-2])
+                    uploaded_files[local_path.name] = json.loads(
+                        local_path.read_text(encoding="utf-8")
                     )
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -589,7 +625,13 @@ class HistoricalResearchTests(unittest.TestCase):
                 },
             )
 
-            ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
+            ssh_commands = [
+                _as_service_user(command[-1])
+                for command in commands
+                if command[0] == "ssh"
+                and not command[-1].startswith("mkdir -m 0700 /tmp/monte-research-")
+                and "; rm -rf /tmp/monte-research-" not in command[-1]
+            ]
             prefetch_run = next(
                 command
                 for command in ssh_commands
@@ -743,9 +785,9 @@ class HistoricalResearchTests(unittest.TestCase):
                 if argv[0] == "scp" and not str(argv[-1]).startswith("monte@"):
                     write_result_archive(Path(argv[-1]))
                 if argv[0] == "scp" and str(argv[-1]).startswith("monte@"):
-                    remote_path = str(argv[-1]).split(":", 1)[1]
-                    uploaded_files[remote_path] = json.loads(
-                        Path(argv[-2]).read_text(encoding="utf-8")
+                    local_path = Path(argv[-2])
+                    uploaded_files[local_path.name] = json.loads(
+                        local_path.read_text(encoding="utf-8")
                     )
                 return subprocess.CompletedProcess(argv, 0, "", "")
 
@@ -780,10 +822,7 @@ class HistoricalResearchTests(unittest.TestCase):
             self.assertIn("remote simulation batch completed at ", progress)
             self.assertIn("remote simulation batch copied back to ", progress)
 
-            uploaded_spec_path = next(
-                path for path in uploaded_files if path.endswith("/simulation.json")
-            )
-            uploaded_spec = uploaded_files[uploaded_spec_path]
+            uploaded_spec = uploaded_files["simulation.json"]
             self.assertNotIn("output", uploaded_spec)
             self.assertEqual(
                 [case["name"] for case in uploaded_spec["strategy_cases"]],
@@ -801,10 +840,16 @@ class HistoricalResearchTests(unittest.TestCase):
             )
             self.assertEqual(uploaded_spec["strategy_cases"][1]["output"], {})
             strategy_uploads = [
-                path for path in uploaded_files if path.endswith("/strategy.json")
+                name for name in uploaded_files if name.endswith("-strategy.json")
             ]
             self.assertEqual(len(strategy_uploads), 2)
-            ssh_commands = [command[-1] for command in commands if command[0] == "ssh"]
+            ssh_commands = [
+                _as_service_user(command[-1])
+                for command in commands
+                if command[0] == "ssh"
+                and not command[-1].startswith("mkdir -m 0700 /tmp/monte-research-")
+                and "; rm -rf /tmp/monte-research-" not in command[-1]
+            ]
             remote_run = next(
                 command
                 for command in ssh_commands
@@ -850,8 +895,55 @@ class ColoResearchConfigTests(unittest.TestCase):
                 root / "host.json", root / "services.json", colo="tok"
             )
         self.assertEqual(config.colo, "tok")
+        self.assertIsNone(config.user)
+        self.assertEqual(config.ssh_target, "fal.example")
+        self.assertEqual(config.service_user, "monte")
         self.assertEqual(str(config.market_data_root), "/mnt/md/tok")
         self.assertEqual(str(config.catalog_root), "/data/monte-catalog/tok")
+
+    def test_remote_config_defaults_away_from_root_and_rejects_invalid_service_users(self) -> None:
+        config = RemoteHistoricalResearchConfig(host="hetzner", colo="fal")
+        self.assertIsNone(config.user)
+        self.assertEqual(config.ssh_target, "hetzner")
+        self.assertEqual(config.service_user, "monte")
+
+        for bad_user in ("root", " root ", "#0", "#00", "0", "-u", "", "   ", "monte;id"):
+            with self.subTest(bad_user=bad_user):
+                with self.assertRaises(ValueError):
+                    RemoteHistoricalResearchConfig(
+                        host="hetzner", colo="fal", service_user=bad_user
+                    )
+
+    def test_remote_config_from_deployment_files_reads_ssh_user_and_service_user(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "host.json").write_text(
+                json.dumps({"host": "fal.example", "ssh_user": "deployer"})
+            )
+            (root / "services.json").write_text(
+                json.dumps({"colo": "fal", "user": "trading"})
+            )
+            config = RemoteHistoricalResearchConfig.from_deployment_files(
+                root / "host.json", root / "services.json", colo="fal"
+            )
+        self.assertEqual(config.user, "deployer")
+        self.assertEqual(config.ssh_target, "deployer@fal.example")
+        self.assertEqual(config.service_user, "trading")
+        client = RemoteHistoricalResearchClient(config)
+        wrapped = client._ssh_argv("echo ok")[-1]
+        self.assertEqual(_as_service_user(wrapped, user="trading"), "echo ok")
+
+    def test_remote_config_from_deployment_files_rejects_empty_service_user(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "host.json").write_text(json.dumps({"host": "fal.example"}))
+            (root / "services.json").write_text(json.dumps({"colo": "fal", "user": ""}))
+            with self.assertRaises(ValueError):
+                RemoteHistoricalResearchConfig.from_deployment_files(
+                    root / "host.json", root / "services.json", colo="fal"
+                )
 
 
 if __name__ == "__main__":

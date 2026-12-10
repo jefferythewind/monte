@@ -136,6 +136,7 @@ class DeploymentHostsTests(unittest.TestCase):
         self.assertIn("apt-get install -y", bootstrap)
         self.assertIn("postgresql-client", bootstrap)
         self.assertIn("/data/hourly-market-stats", bootstrap)
+        self.assertIn("/data/historical_outputs", bootstrap)
         self.assertIn("chown -R monte:monte", bootstrap)
         # The service user owns the checkout, even when root deploys, and the
         # toolchain lives in that user's home, which older users may lack.

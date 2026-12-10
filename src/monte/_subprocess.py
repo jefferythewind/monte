@@ -2,8 +2,128 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import posixpath
+import re
+import secrets
 import shlex
 import subprocess
+from typing import Callable, Sequence
+
+
+DEFAULT_SERVICE_USER = "monte"
+_SERVICE_USER_RE = re.compile(r"^[a-z_][a-z0-9_-]*$")
+
+
+def validate_service_user(user: str) -> str:
+    """Validate that `user` is a safe non-root Unix account name."""
+    if not isinstance(user, str) or not user or not user.strip():
+        raise ValueError("service user must be non-empty")
+    if user == "root":
+        raise ValueError("service user must not be root")
+    if not _SERVICE_USER_RE.fullmatch(user):
+        raise ValueError(f"invalid service user: {user!r}")
+    return user
+
+
+def as_service_user(command: str, *, user: str = DEFAULT_SERVICE_USER) -> str:
+    """Run `command` as `user`, with that user's HOME.
+
+    The service user owns the checkout, its `target/`, and the data trees, so
+    remote commands must never run checkout code or binaries as root even when
+    an SSH session or host alias logs in as root.
+    """
+    validate_service_user(user)
+    return f"sudo -u {shlex.quote(user)} -H sh -c {shlex.quote(command)}"
+
+
+def ssh_argv(
+    target: str,
+    command: str,
+    *,
+    ssh_args: Sequence[str] = (),
+    ssh_port: int = 22,
+) -> list[str]:
+    argv = ["ssh", *ssh_args]
+    if ssh_port != 22:
+        argv.extend(["-p", str(ssh_port)])
+    argv.extend([target, command])
+    return argv
+
+
+def scp_to_argv(
+    local_path: str | Path,
+    target: str,
+    remote_path: str,
+    *,
+    ssh_args: Sequence[str] = (),
+    ssh_port: int = 22,
+) -> list[str]:
+    argv = ["scp", "-C", *ssh_args]
+    if ssh_port != 22:
+        argv.extend(["-P", str(ssh_port)])
+    argv.extend([str(local_path), f"{target}:{remote_path}"])
+    return argv
+
+
+def scp_from_argv(
+    target: str,
+    remote_path: str,
+    local_path: str | Path,
+    *,
+    ssh_args: Sequence[str] = (),
+    ssh_port: int = 22,
+) -> list[str]:
+    argv = ["scp", "-C", *ssh_args]
+    if ssh_port != 22:
+        argv.extend(["-P", str(ssh_port)])
+    argv.extend([f"{target}:{remote_path}", str(local_path)])
+    return argv
+
+
+def staged_remote_upload(
+    *,
+    runner: Callable[[list[str]], subprocess.CompletedProcess[str]],
+    raw_ssh_argv: Callable[[str], list[str]],
+    scp_to_argv: Callable[[Path, str], list[str]],
+    service_user: str,
+    remote_dirs: Sequence[str],
+    uploads: Sequence[tuple[Path, str]],
+) -> None:
+    """Stage uploads in an owner-only (0700) directory and install as `service_user`.
+
+    The SSH user (root or non-root sudo admin) never writes directly into
+    service-user-writable directories; each staged file is piped over stdin
+    into `sudo -u <service_user> -H sh -c 'cat > <dest>'`.
+    """
+    stage_dir = f"/tmp/monte-research-{secrets.token_hex(16)}"
+    runner(raw_ssh_argv(f"mkdir -m 0700 {shlex.quote(stage_dir)}"))
+    install_parts = [
+        as_service_user(
+            "mkdir -p " + " ".join(shlex.quote(path) for path in remote_dirs),
+            user=service_user,
+        )
+    ]
+    try:
+        for index, (local_path, remote_path) in enumerate(uploads):
+            staged_path = posixpath.join(stage_dir, f"upload-{index}")
+            runner(scp_to_argv(local_path, staged_path))
+            install_parts.append(
+                as_service_user(
+                    f"cat > {shlex.quote(remote_path)}",
+                    user=service_user,
+                )
+                + f" < {shlex.quote(staged_path)}"
+            )
+    except Exception:
+        try:
+            runner(raw_ssh_argv(f"rm -rf {shlex.quote(stage_dir)}"))
+        except Exception:
+            pass
+        raise
+    install = " && ".join(f"({part})" for part in install_parts)
+    cleanup = f"rm -rf {shlex.quote(stage_dir)}"
+    runner(raw_ssh_argv(f"({install}); status=$?; {cleanup}; exit $status"))
 
 
 def run_checked(argv: list[str]) -> subprocess.CompletedProcess[str]:

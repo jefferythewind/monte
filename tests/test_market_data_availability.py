@@ -140,5 +140,32 @@ class MarketDataAvailabilityTests(unittest.TestCase):
         )
 
 
+    def test_remote_ssh_argv_runs_as_service_user(self) -> None:
+        import shlex
+        from types import SimpleNamespace
+        from monte.market_data.availability import _remote_ssh_argv
+        from monte.signal_sampling.historical_research import RemoteHistoricalResearchConfig
+
+        config = RemoteHistoricalResearchConfig(
+            host="hetzner",
+            colo="fal",
+            user="root",
+            service_user="trading",
+        )
+        argv = _remote_ssh_argv(config, "echo hi")
+        self.assertEqual(argv[:4], ["ssh", "-o", "BatchMode=yes", "root@hetzner"])
+        wrapped = shlex.split(argv[-1])
+        self.assertEqual(wrapped, ["sudo", "-u", "trading", "-H", "sh", "-c", "echo hi"])
+
+        for duck in (
+            SimpleNamespace(ssh_args=(), ssh_port=22, ssh_target="hetzner"),
+            SimpleNamespace(ssh_args=(), ssh_port=22, ssh_target="hetzner", service_user=None),
+        ):
+            wrapped_default = shlex.split(_remote_ssh_argv(duck, "echo hi")[-1])
+            self.assertEqual(
+                wrapped_default, ["sudo", "-u", "monte", "-H", "sh", "-c", "echo hi"]
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ from monte.market_data.colo import (
 from monte.signal_sampling import SignalSamplingSpec, TradeSampler
 from monte.signal_sampling.historical_research import HistoricalResearchClient, HistoricalResearchConfig
 from monte.signals import TradeAttrImpulse
+from monte._subprocess import DEFAULT_SERVICE_USER, as_service_user
 
 JsonObject = dict[str, Any]
 Runner = Callable[[list[str]], object]
@@ -389,6 +390,16 @@ def arg_parser() -> argparse.ArgumentParser:
         help="optional SSH user. Omit this when --remote-host is an SSH alias.",
     )
     parser.add_argument(
+        "--remote-service-user",
+        default=DEFAULT_SERVICE_USER,
+        help="service user to run the remote command as via sudo -u (default: monte)",
+    )
+    parser.add_argument(
+        "--remote-rclone-config",
+        default="/etc/monte/rclone.conf",
+        help="rclone config path on the remote host when --fetch is set",
+    )
+    parser.add_argument(
         "--remote-repo-path",
         default="/srv/monte",
         help="repo path on the remote host",
@@ -469,16 +480,24 @@ def remote_hourly_volume_command(args: argparse.Namespace, day: date) -> list[st
     if args.refresh_manifest:
         remote_args.append("--refresh-manifest")
 
+    env_parts = []
+    if args.fetch or args.refresh_manifest:
+        rclone_config = getattr(args, "remote_rclone_config", "/etc/monte/rclone.conf")
+        if rclone_config:
+            env_parts.append(f"RCLONE_CONFIG={shlex.quote(str(rclone_config))}")
+    env_parts.append("PYTHONPATH=src")
     remote_command = " ".join(
         [
             "cd",
             shlex.quote(str(args.remote_repo_path)),
             "&&",
-            "PYTHONPATH=src",
+            *env_parts,
             *[shlex.quote(str(part)) for part in remote_args],
         ]
     )
-    return ["ssh", *args.ssh_arg, target, remote_command]
+    raw_service_user = getattr(args, "remote_service_user", None)
+    service_user = DEFAULT_SERVICE_USER if raw_service_user is None else raw_service_user
+    return ["ssh", *args.ssh_arg, target, as_service_user(remote_command, user=service_user)]
 
 
 def parse_date_arg(value: str | None) -> date:

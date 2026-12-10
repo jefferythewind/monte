@@ -318,10 +318,14 @@ The usual path. The host replays with whatever its `target/release` holds.
    client.sample_signals(spec, output_path="target/samples/fit.csv")
    ```
 
-   The client SSHes in as the host config's `ssh_user`, fetches the
-   partitions the spec needs, runs the binary, and copies the output back.
+   The client SSHes in as the host config's `ssh_user` (or SSH's default user
+   when omitted), stages uploaded specs in an owner-only temporary directory,
+   runs every remote command as the service user (`sudo -u monte -H`) so root
+   never executes code or binaries from `/srv/monte`, fetches the partitions
+   the spec needs, runs the binary, and copies the output back.
    `run_simulation` and `run_simulation_batch` do the same for strategy
-   simulations.
+   simulations. Existing hosts that ran research jobs as root before this
+   change need a one-time `chown -R monte:monte /data/historical_outputs`.
 
 ### In your own checkout
 
