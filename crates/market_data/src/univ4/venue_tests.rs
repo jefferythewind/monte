@@ -210,3 +210,105 @@ fn a_listed_key_must_hash_to_its_pool_id() {
     let error = recorded_entry(3000).key().unwrap_err().to_string();
     assert!(error.contains("hashes to"), "{error}");
 }
+
+fn other_market() -> Univ4Market {
+    Univ4Market {
+        instrument: "UNIV4.143.OTHER_500".to_owned(),
+        symbol: "143.OTHER_500".to_owned(),
+        pool_id: OTHER_POOL.to_owned(),
+        pool: monte_venues::evm::hex::parse_hash32(OTHER_POOL).unwrap(),
+        ..mon_usdc()
+    }
+}
+
+fn swap_on(pool: &str, tick: i32, amount0: i128, amount1: i128, index: u64) -> RpcLog {
+    let mut rpc_log = swap(tick, amount0, amount1, index);
+    rpc_log.topics[1] = pool.to_owned();
+    rpc_log
+}
+
+/// An error applying a log to one pool holds that pool without failing the
+/// block or interrupting other pools in the same recorder.
+#[test]
+fn a_failing_pool_is_held_while_other_pools_keep_recording() {
+    let rpc = EvmRpcClient::new("http://127.0.0.1:1".to_owned(), None, 1).unwrap();
+    let mut venue = PoolVenue::<Univ4>::new(
+        vec![mon_usdc(), other_market()],
+        vec!["{}".to_owned(), "{}".to_owned()],
+        rpc,
+    );
+    let mut pool0 = PoolState::empty();
+    pool0.sqrt_price_x96 = sqrt_price_x96_at_tick(TICK);
+    pool0.tick = TICK;
+    pool0.modify(TICK - 1_000, TICK + 1_000, L).unwrap();
+    let pool1 = pool0.clone();
+    let mut state = PoolStates::new(vec![
+        PoolBook::new(mon_usdc().clmm(), pool0).unwrap(),
+        PoolBook::new(other_market().clmm(), pool1).unwrap(),
+    ]);
+
+    // Pool 0 receives a liquidity removal larger than active liquidity, then a
+    // valid swap in the same block; pool 1 receives two valid swaps.
+    let block_logs = vec![
+        swap_on(OTHER_POOL, TICK + 1, 1_000, -1_000, 1),
+        modify(TICK - 10, TICK + 10, -(L + 1), 2),
+        swap_on(POOL, TICK + 1, 1_000, -1_000, 3),
+        swap_on(OTHER_POOL, TICK + 2, 1_000, -1_000, 4),
+    ];
+    let output = venue
+        .apply_block(&mut state, &block(), &block_logs, &HeldMarkets::default())
+        .unwrap();
+
+    assert!(state.is_held(0));
+    assert!(!state.is_held(1));
+    // Only pool 1's two swaps are archived and published.
+    assert_eq!(output.rows.len(), 2);
+    assert!(output.rows.iter().all(|(index, _)| *index == 1));
+    assert!(!output.live.is_empty());
+    assert!(output.live.iter().all(|(index, _)| *index == 1));
+    // Held pool declines snapshots; healthy pool still snapshots normally.
+    assert!(venue.snapshot(&state, 0, &block(), 9).unwrap().is_none());
+    assert!(venue.live_snapshot(&state, 0, 9).is_none());
+    assert!(venue.snapshot(&state, 1, &block(), 9).unwrap().is_some());
+    assert!(venue.live_snapshot(&state, 1, 9).is_some());
+
+    // Subsequent blocks continue skipping pool 0 while recording pool 1.
+    let next_logs = vec![
+        swap_on(POOL, TICK + 2, 1_000, -1_000, 1),
+        swap_on(OTHER_POOL, TICK + 3, 1_000, -1_000, 2),
+    ];
+    let next = venue
+        .apply_block(&mut state, &block(), &next_logs, &HeldMarkets::default())
+        .unwrap();
+    assert_eq!(next.rows.len(), 1);
+    assert_eq!(next.rows[0].0, 1);
+    assert!(next.live.iter().all(|(index, _)| *index == 1));
+}
+
+#[test]
+fn reconcile_pool_recovers_held_pool_and_holds_on_reset_error() {
+    let market = mon_usdc();
+    let mut book = seeded().books()[0].clone();
+
+    // A held pool recovers when chain state resets cleanly.
+    let mut chain = PoolState::empty();
+    chain.sqrt_price_x96 = sqrt_price_x96_at_tick(TICK + 5);
+    chain.tick = TICK + 5;
+    chain.modify(TICK - 1_000, TICK + 1_000, L).unwrap();
+    assert!(!PoolVenue::<Univ4>::reconcile_pool(
+        &market,
+        &mut book,
+        chain.clone(),
+        true,
+        17
+    ));
+    assert_eq!(*book.pool(), chain);
+
+    // An inconsistent chain state whose reset fails keeps the pool held instead
+    // of propagating an error.
+    let mut bad_chain = chain;
+    bad_chain.tick = monte_venues::univ4::MAX_TICK;
+    assert!(PoolVenue::<Univ4>::reconcile_pool(
+        &market, &mut book, bad_chain, false, 18
+    ));
+}

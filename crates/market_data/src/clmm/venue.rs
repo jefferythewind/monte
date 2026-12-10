@@ -20,10 +20,10 @@ use crate::onchain::{
     BlockOutput, BlockRef, DatasetSpec, Datasets, HeldMarkets, MarketKey, OnchainVenue, Seed,
     SeedBlock,
 };
-use monte_engine::MarketDataUpdate;
 use anyhow::{Context, Result};
 use apache_avro::Schema;
 use apache_avro::types::Value as AvroValue;
+use monte_engine::MarketDataUpdate;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value as JsonValue, json};
@@ -141,12 +141,32 @@ pub(crate) struct PoolVenue<P: ClmmProtocol> {
 #[derive(Clone)]
 pub(crate) struct PoolStates {
     books: Vec<PoolBook>,
+    /// Pools held after an error applying a log or resetting from the chain.
+    /// Held pools emit no rows, live updates, or snapshots until `verify`
+    /// successfully reloads them from the chain.
+    held: Vec<bool>,
 }
 
 impl PoolStates {
+    fn from_books(books: Vec<PoolBook>, held: Vec<bool>) -> Self {
+        debug_assert_eq!(books.len(), held.len());
+        Self { books, held }
+    }
+
+    pub(crate) fn is_held(&self, index: usize) -> bool {
+        self.held.get(index).copied().unwrap_or(false)
+    }
+
+    fn hold(&mut self, index: usize) {
+        if let Some(slot) = self.held.get_mut(index) {
+            *slot = true;
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn new(books: Vec<PoolBook>) -> Self {
-        Self { books }
+        let held = vec![false; books.len()];
+        Self::from_books(books, held)
     }
 
     #[cfg(test)]
@@ -208,6 +228,77 @@ impl<P: ClmmProtocol> PoolVenue<P> {
         }
         Ok(frontiers)
     }
+
+    fn apply_log(
+        &self,
+        state: &mut PoolStates,
+        index: usize,
+        block: &BlockRef,
+        timestamp_ns: u64,
+        log: &RpcLog,
+        output: &mut BlockOutput,
+    ) -> Result<()> {
+        let Some(event) = P::decode(log)? else {
+            return Ok(());
+        };
+        let ctx = EventContext {
+            timestamp_ns,
+            block_number: block.number,
+            transaction_index: parse_hex_u64(&log.transaction_index)?,
+            log_index: parse_hex_u64(&log.log_index)?,
+            transaction_hash: log.transaction_hash.to_ascii_lowercase(),
+        };
+        let row = apache_avro::to_value(P::to_row(&event, &ctx))?;
+        let change = P::change(&event)?;
+        let updates = state.books[index].apply(&change, &ctx)?;
+        output.rows.push((index, row));
+        output
+            .live
+            .extend(updates.into_iter().map(|update| (index, update)));
+        Ok(())
+    }
+
+    pub(crate) fn reconcile_pool(
+        pool: &P::Market,
+        book: &mut PoolBook,
+        chain: PoolState,
+        was_held: bool,
+        block: u64,
+    ) -> bool {
+        if !was_held && *book.pool() == chain {
+            return false;
+        }
+        if !was_held {
+            eprintln!(
+                "{} {}: pool state differs from the chain after block {}; taking the chain's",
+                P::VENUE,
+                pool.instrument(),
+                block
+            );
+        }
+        match book.reset(chain) {
+            Ok(()) => {
+                if was_held {
+                    eprintln!(
+                        "{} {}: recovered held pool from the chain after block {}",
+                        P::VENUE,
+                        pool.instrument(),
+                        block
+                    );
+                }
+                false
+            }
+            Err(err) => {
+                eprintln!(
+                    "{} {}: holding pool after error resetting from the chain at block {}: {err:#}",
+                    P::VENUE,
+                    pool.instrument(),
+                    block
+                );
+                true
+            }
+        }
+    }
 }
 
 impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
@@ -251,7 +342,7 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
                 PoolBook::new(pool.clmm(), PoolState::empty()).expect("an empty pool draws")
             })
             .collect();
-        PoolStates { books }
+        PoolStates::from_books(books, vec![false; self.pools.len()])
     }
 
     /// A pool's state is on chain, so recovery reads it there. A bounded
@@ -277,6 +368,7 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
             return Ok(None);
         };
         let mut books = Vec::with_capacity(self.pools.len());
+        let mut held = vec![false; self.pools.len()];
         let mut ahead = Vec::new();
         for (index, (pool, frontier)) in self.pools.iter().zip(frontiers).enumerate() {
             let number = frontier.unwrap_or(oldest);
@@ -284,11 +376,25 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
                 ahead.push((index, number));
             }
             let state = self.read_one(pool, number).await?;
-            books.push(PoolBook::new(pool.clmm(), state)?);
+            match PoolBook::new(pool.clmm(), state) {
+                Ok(book) => books.push(book),
+                Err(err) => {
+                    eprintln!(
+                        "{} {}: holding pool after error seeding at block {number}: {err:#}",
+                        P::VENUE,
+                        pool.instrument(),
+                    );
+                    books.push(
+                        PoolBook::new(pool.clmm(), PoolState::empty())
+                            .expect("an empty pool draws"),
+                    );
+                    held[index] = true;
+                }
+            }
         }
         Ok(Some(Seed {
             at: SeedBlock::At(oldest),
-            state: PoolStates { books },
+            state: PoolStates::from_books(books, held),
             ahead,
         }))
     }
@@ -300,38 +406,24 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
         logs: &[RpcLog],
         held: &HeldMarkets,
     ) -> Result<BlockOutput> {
+        let timestamp_ns = u64::try_from(block.timestamp_ns)?;
         let mut output = BlockOutput::default();
         for log in logs {
-            let Some(index) = P::pool_of(&self.pools, log).filter(|index| !held.contains(*index))
+            let Some(index) = P::pool_of(&self.pools, log)
+                .filter(|index| !held.contains(*index) && !state.is_held(*index))
             else {
                 continue;
             };
-            let Some(event) = P::decode(log)? else {
-                continue;
-            };
-            let ctx = EventContext {
-                timestamp_ns: u64::try_from(block.timestamp_ns)?,
-                block_number: block.number,
-                transaction_index: parse_hex_u64(&log.transaction_index)?,
-                log_index: parse_hex_u64(&log.log_index)?,
-                transaction_hash: log.transaction_hash.to_ascii_lowercase(),
-            };
-            let row = apache_avro::to_value(P::to_row(&event, &ctx))?;
-            output.rows.push((index, row));
-            let updates = P::change(&event)
-                .and_then(|change| state.books[index].apply(&change, &ctx))
-                .with_context(|| {
-                    format!(
-                        "{} {} block {} log {}",
-                        P::VENUE,
-                        self.pools[index].instrument(),
-                        ctx.block_number,
-                        ctx.log_index
-                    )
-                })?;
-            output
-                .live
-                .extend(updates.into_iter().map(|update| (index, update)));
+            if let Err(err) = self.apply_log(state, index, block, timestamp_ns, log, &mut output) {
+                eprintln!(
+                    "{} {}: holding pool after error in block {} log {}: {err:#}",
+                    P::VENUE,
+                    self.pools[index].instrument(),
+                    block.number,
+                    log.log_index,
+                );
+                state.hold(index);
+            }
         }
         Ok(output)
     }
@@ -343,6 +435,9 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
         at: &BlockRef,
         timestamp_ns: i64,
     ) -> Result<Option<AvroValue>> {
+        if state.is_held(market) {
+            return Ok(None);
+        }
         let snapshot = P::to_snapshot(
             state.books[market].pool(),
             timestamp_ns,
@@ -360,23 +455,18 @@ impl<P: ClmmProtocol> OnchainVenue for PoolVenue<P> {
         market: usize,
         timestamp_ns: i64,
     ) -> Option<MarketDataUpdate> {
+        if state.is_held(market) {
+            return None;
+        }
         let snapshot = state.books[market].book_snapshot(u64::try_from(timestamp_ns).ok()?);
         Some(MarketDataUpdate::recorder_book_snapshot(snapshot))
     }
 
     async fn verify(&self, state: &mut PoolStates, at: &BlockRef) -> Result<()> {
-        for (pool, book) in self.pools.iter().zip(&mut state.books) {
+        let PoolStates { books, held } = state;
+        for ((pool, book), is_held) in self.pools.iter().zip(books).zip(held) {
             let chain = self.read_one(pool, at.number).await?;
-            if *book.pool() != chain {
-                eprintln!(
-                    "{} {}: pool state differs from the chain after block {}; taking the \
-                     chain's",
-                    P::VENUE,
-                    pool.instrument(),
-                    at.number
-                );
-                book.reset(chain)?;
-            }
+            *is_held = Self::reconcile_pool(pool, book, chain, *is_held, at.number);
         }
         Ok(())
     }
