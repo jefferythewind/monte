@@ -1894,20 +1894,20 @@ fn validate_kuru2_gas(venue: &KuruVenueConfig, direct: bool, errors: &mut Vec<Va
             "must be a number of gwei, 0 or more",
         ));
     }
-    if let (Some(Some(max_fee)), Some(Some(priority_fee))) = (max_fee, priority_fee)
-        && priority_fee > max_fee
-    {
-        errors.push(ValidationError::new(
+    // Keep in sync with `monte_venues::evm::fees::DEFAULT_MAX_FEE_PER_GAS_WEI` (500 gwei).
+    match (max_fee, priority_fee) {
+        (Some(Some(max)), Some(Some(prio))) if prio > max => errors.push(ValidationError::new(
             "venue.max_priority_fee_per_gas_gwei",
             "is above venue.max_fee_per_gas_gwei",
-        ));
+        )),
+        (None, Some(Some(prio))) if prio > 500.0 => errors.push(ValidationError::new(
+            "venue.max_priority_fee_per_gas_gwei",
+            "is above the default max fee ceiling (500 gwei); set venue.max_fee_per_gas_gwei explicitly",
+        )),
+        _ => {}
     }
     if !direct {
-        for key in [
-            "gas",
-            "max_fee_per_gas_gwei",
-            "max_priority_fee_per_gas_gwei",
-        ] {
+        for key in ["gas", "max_fee_per_gas_gwei", "max_priority_fee_per_gas_gwei"] {
             if venue.params.contains_key(key) {
                 errors.push(ValidationError::new(
                     format!("venue.{key}"),

@@ -54,13 +54,11 @@ pub(super) fn kuru2_live_venue(
         ));
     }
     let market = build_kuru_market(venue)?;
-    let mut tx_config = KuruRpcTransactionClientConfig::from_env_with_key(venue.private_key_env())?;
+    let tx_config = KuruRpcTransactionClientConfig::from_env_with_key_over_fees(
+        venue.private_key_env(),
+        kuru2_config_fees(venue, FeeCaps::default()),
+    )?;
     let primary_rpc_url = tx_config.rpc_url.clone();
-    tx_config.fees = kuru2_config_fees(venue, tx_config.fees);
-    tx_config
-        .fees
-        .validate()
-        .map_err(|error| CliError::Live(error.to_string()))?;
     let mut tx_client = KuruRpcTransactionClient::try_new(tx_config)?;
     let chain_id = tx_client.chain_id();
     // Claim the signer's wallet before reading anything from chain.
@@ -126,7 +124,8 @@ fn kuru2_config_gas(venue: &VenueConfig) -> Kuru2Gas {
 
 /// Fee caps from the environment, with each one it leaves unset taken from
 /// `venue.max_fee_per_gas_gwei` / `venue.max_priority_fee_per_gas_gwei`. An
-/// unset cap still follows the network gas price.
+/// unset max-fee cap follows `eth_gasPrice` up to `DEFAULT_MAX_FEE_PER_GAS_WEI`,
+/// and an unset priority fee defaults to `DEFAULT_MAX_PRIORITY_FEE_PER_GAS_WEI`.
 fn kuru2_config_fees(venue: &VenueConfig, env: FeeCaps) -> FeeCaps {
     let wei = |key: &str| {
         venue
@@ -672,6 +671,24 @@ mod tests {
         assert_eq!(
             kuru2_config_fees(&kuru2_venue(serde_json::json!({})), FeeCaps::default()),
             FeeCaps::default()
+        );
+        // Priority fee above the 500 gwei default ceiling requires a matching max_fee.
+        let high_prio_only = kuru2_venue(serde_json::json!({
+            "max_priority_fee_per_gas_gwei": 600,
+        }));
+        assert!(
+            kuru2_config_fees(&high_prio_only, FeeCaps::default())
+                .validate()
+                .is_err()
+        );
+        let high_both = kuru2_venue(serde_json::json!({
+            "max_fee_per_gas_gwei": 800,
+            "max_priority_fee_per_gas_gwei": 600,
+        }));
+        assert!(
+            kuru2_config_fees(&high_both, FeeCaps::default())
+                .validate()
+                .is_ok()
         );
     }
 

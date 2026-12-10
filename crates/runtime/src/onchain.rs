@@ -7,7 +7,8 @@
 //!   account's nonce moves under it, and startup refuses a wallet another live
 //!   strategy holds.
 //! - Optional `MAX_FEE_PER_GAS_WEI` and `MAX_PRIORITY_FEE_PER_GAS_WEI`; an unset
-//!   one follows the network gas price (see `monte_venues::evm::fees`).
+//!   max-fee cap follows `eth_gasPrice` up to the default 500 gwei ceiling, and
+//!   an unset priority fee defaults to 2 gwei (see `monte_venues::evm::fees`).
 
 use crate::RuntimeBuildError;
 use monte_venues::evm::fees::{self, FeeCaps};

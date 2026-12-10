@@ -211,9 +211,14 @@ impl RpcTransport {
         };
         let to = parse_contract_address(&self.address)?;
         let (cur_max, cur_prio) = self.fees.current();
-        let max_fee_per_gas = bump_fee(tx.max_fee_per_gas).max(cur_max);
+        let replacement_ceiling = bump_fee(self.fees.max_fee_ceiling());
+        let replacement_priority_ceiling = bump_fee(self.fees.priority_fee_ceiling());
+        let max_fee_per_gas = bump_fee(tx.max_fee_per_gas)
+            .max(cur_max)
+            .min(replacement_ceiling);
         let max_priority_fee_per_gas = bump_fee(tx.max_priority_fee_per_gas)
             .max(cur_prio)
+            .min(replacement_priority_ceiling)
             .min(max_fee_per_gas);
         let replacement = Eip1559Transaction {
             chain_id: self.chain_id,
@@ -304,8 +309,8 @@ impl RpcTransport {
 }
 
 /// Bump a fee by 20% (at least 1 wei) so mempools accept the replacement
-/// transaction at the same nonce. Intentionally allowed to exceed a fixed
-/// `FeeCaps` ceiling by 20% because mempools reject same-price replacements
+/// transaction at the same nonce. Intentionally allowed to exceed the `FeeCaps`
+/// max-fee ceiling by 20% because mempools reject same-price replacements
 /// and a `21,000`-gas self-transfer is ~17x cheaper than an order transaction.
 fn bump_fee(fee: u128) -> u128 {
     fee.saturating_add((fee / 5).max(1))
@@ -635,5 +640,121 @@ mod tests {
         assert_eq!(cancels, 0);
         assert!(client.pending.is_empty());
         assert_eq!(server.join().unwrap().len(), 5);
+    }
+
+    /// Replacement fees never exceed `bump_fee(max_fee_ceiling)` or
+    /// `bump_fee(priority_fee_ceiling)` even if the pending transaction carried
+    /// an inflated fee.
+    #[test]
+    fn sweep_clamps_replacement_fee_to_bumped_ceiling() {
+        let receipt = json!({
+            "transactionHash": "0xrepl",
+            "blockNumber": "0xc",
+            "blockHash": "0x000000000000000000000000000000000000000000000000000000000000b00c",
+            "transactionIndex": "0x0",
+            "status": "0x1",
+            "logs": [],
+            "effectiveGasPrice": "0x78"
+        });
+        let (url, server) = mock_rpc(vec![
+            ("eth_getTransactionReceipt", json!({"result": null})),
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            ("eth_sendRawTransactionSync", json!({"result": receipt})),
+        ]);
+        // Transport has fixed (max_fee = 100, prio = 10) -> bumped ceilings (120, 12).
+        let mut client = transport(url);
+        client
+            .pending
+            .insert("0xorig".into(), unconfirmed(5, 1_000_000, 1_000_000));
+
+        let cancels = client.sweep_after_fatal(|_| Ok(0)).unwrap();
+        assert_eq!(cancels, 0);
+        let calls = server.join().unwrap();
+        let expected_signer = EvmLocalSigner::from_private_key_hex(&format!("{:064x}", 1)).unwrap();
+        let expected_raw = expected_signer
+            .sign_eip1559(&Eip1559Transaction {
+                chain_id: MONAD_CHAIN_ID,
+                nonce: 5,
+                max_priority_fee_per_gas: 12,
+                max_fee_per_gas: 120,
+                gas_limit: REPLACEMENT_NOOP_GAS,
+                to: parse_contract_address(&expected_signer.address_hex()).unwrap(),
+                value: 0,
+                data: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(calls[2][0].as_str().unwrap(), hex_data(&expected_raw));
+    }
+
+    /// With unset `FeeCaps::default()`, replacement fees are bounded by
+    /// `bump_fee(DEFAULT_MAX_FEE_PER_GAS_WEI)` and
+    /// `bump_fee(DEFAULT_MAX_PRIORITY_FEE_PER_GAS_WEI)` even when `eth_gasPrice`
+    /// is inflated.
+    #[test]
+    fn sweep_clamps_replacement_fee_under_default_caps() {
+        use crate::evm::fees::{
+            DEFAULT_MAX_FEE_PER_GAS_WEI, DEFAULT_MAX_PRIORITY_FEE_PER_GAS_WEI,
+        };
+        let receipt = json!({
+            "transactionHash": "0xrepl",
+            "blockNumber": "0xc",
+            "blockHash": "0x000000000000000000000000000000000000000000000000000000000000b00c",
+            "transactionIndex": "0x0",
+            "status": "0x1",
+            "logs": [],
+            "effectiveGasPrice": "0x174876e800"
+        });
+        let (url, server) = mock_rpc(vec![
+            ("eth_gasPrice", json!({"result": "0xffffffffffffffffffffffff"})),
+            ("eth_getTransactionReceipt", json!({"result": null})),
+            ("eth_getTransactionCount", json!({"result": "0x5"})),
+            ("eth_sendRawTransactionSync", json!({"result": receipt})),
+        ]);
+        let key = format!("{:064x}", 1);
+        let config = RpcTransportConfig {
+            rpc_url: url,
+            private_key_hex: String::new(),
+            fees: FeeCaps::default(),
+            pending_timeout: Duration::from_secs(60),
+        };
+        let signer = EvmLocalSigner::from_private_key_hex(&key).unwrap();
+        let owner = address_topic(&signer.address_hex()).unwrap();
+        let topics = LogTopics(vec![vec![EVENT_A.into()], vec![MARKET.into()], vec![owner]]);
+        let mut client = RpcTransport::unchecked(
+            "Crystal",
+            MONAD_CHAIN_ID,
+            config,
+            Some(signer),
+            CONTRACT.into(),
+            topics,
+        )
+        .unwrap();
+        client.sender.start_nonces_at(5);
+        client.pending.insert(
+            "0xorig".into(),
+            unconfirmed(
+                5,
+                DEFAULT_MAX_FEE_PER_GAS_WEI,
+                DEFAULT_MAX_PRIORITY_FEE_PER_GAS_WEI,
+            ),
+        );
+
+        let cancels = client.sweep_after_fatal(|_| Ok(0)).unwrap();
+        assert_eq!(cancels, 0);
+        let calls = server.join().unwrap();
+        let expected_signer = EvmLocalSigner::from_private_key_hex(&key).unwrap();
+        let expected_raw = expected_signer
+            .sign_eip1559(&Eip1559Transaction {
+                chain_id: MONAD_CHAIN_ID,
+                nonce: 5,
+                max_priority_fee_per_gas: bump_fee(DEFAULT_MAX_PRIORITY_FEE_PER_GAS_WEI),
+                max_fee_per_gas: bump_fee(DEFAULT_MAX_FEE_PER_GAS_WEI),
+                gas_limit: REPLACEMENT_NOOP_GAS,
+                to: parse_contract_address(&expected_signer.address_hex()).unwrap(),
+                value: 0,
+                data: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(calls[3][0].as_str().unwrap(), hex_data(&expected_raw));
     }
 }

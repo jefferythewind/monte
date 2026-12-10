@@ -194,8 +194,8 @@ are uniform across venues:
 | `PERPL_API_KEY`, `PERPL_API_SECRET` | Perpl (`forwarded`) | Yes, or `api_*_env` | |
 | `RPC_URL` | Kuru2, Crystal, Perpl, Univ3, Univ4 | Yes (`https://` required) | |
 | `RECONCILE_RPC_URL` | Kuru2 | Yes (`https://`, independent host from `RPC_URL`) | |
-| `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | Network gas price |
-| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | Network gas price |
+| `MAX_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | `eth_gasPrice`, capped at 500 gwei |
+| `MAX_PRIORITY_FEE_PER_GAS_WEI` | Kuru2, Crystal, Perpl, Univ3, Univ4 | No | 2 gwei (capped at `max_fee_per_gas`) |
 
 - On-chain strategies need `STRATEGY_PRIVATE_KEY` and an `https://` `RPC_URL`
   (Kuru2 also requires an independent `https://` `RECONCILE_RPC_URL`; Perpl
@@ -207,9 +207,14 @@ are uniform across venues:
   OKX, Binance, and Bybit use their own API credential variables instead of
   `STRATEGY_PRIVATE_KEY`.
 - **Monad gas fees** (`gas_limit * min(max_fee, base_fee + priority_fee)`):
-  - Neither gas variable set: pay network gas price (`eth_gasPrice`, refreshed
-    every second).
-  - `MAX_FEE_PER_GAS_WEI` alone: pay network price, capped.
+  - Neither gas variable set: `max_fee` follows `eth_gasPrice` (refreshed every
+    second), capped at a 500 gwei default ceiling, and `priority_fee` defaults
+    to 2 gwei (never above `max_fee`).
+  - `MAX_FEE_PER_GAS_WEI` alone: `max_fee` follows `eth_gasPrice` up to the
+    configured cap, with the 2 gwei default priority fee (never above `max_fee`).
+  - `MAX_PRIORITY_FEE_PER_GAS_WEI` alone: `max_fee` follows `eth_gasPrice`
+    between the configured tip and the 500 gwei default ceiling (startup
+    rejects a tip above 500 gwei unless `MAX_FEE_PER_GAS_WEI` is also set).
   - Both set: fixed fees (startup rejects priority fee above max fee).
 - Optional venue-specific tuning variables are listed in
   [Order Entry](../venues/order-entry/README.md).

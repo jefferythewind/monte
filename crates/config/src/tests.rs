@@ -2132,6 +2132,10 @@ fn kuru2_direct_venue_takes_gas_limits_and_fee_caps() {
     "max_priority_fee_per_gas_gwei": 150"#,
             "venue.max_priority_fee_per_gas_gwei: is above venue.max_fee_per_gas_gwei",
         ),
+        (
+            r#"    "max_priority_fee_per_gas_gwei": 600"#,
+            "venue.max_priority_fee_per_gas_gwei: is above the default max fee ceiling",
+        ),
     ] {
         assert_validation_message_contains(RuntimeConfig::from_json(&direct(extra)), message);
     }

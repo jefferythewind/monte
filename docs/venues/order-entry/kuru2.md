@@ -227,7 +227,7 @@ In `secrets.env`:
 | `KURU2_PACKED_BASE_GAS` | 420,000 | `direct` only. Overrides `venue.gas.packed_base`. |
 | `KURU2_PACKED_OP_GAS` | 100,000 | `direct` only. Overrides `venue.gas.packed_per_op`. |
 | `KURU2_IOC_GAS` | 600,000 | `direct` only. Overrides `venue.gas.ioc`. |
-| `MAX_FEE_PER_GAS_WEI`, `MAX_PRIORITY_FEE_PER_GAS_WEI` | network gas price | `direct` only. Override `venue.max_fee_per_gas_gwei` / `venue.max_priority_fee_per_gas_gwei`. |
+| `MAX_FEE_PER_GAS_WEI`, `MAX_PRIORITY_FEE_PER_GAS_WEI` | 500 gwei cap / 2 gwei tip | `direct` only. Override `venue.max_fee_per_gas_gwei` / `venue.max_priority_fee_per_gas_gwei`. |
 
 ### Gas
 
@@ -249,8 +249,8 @@ when set, still wins.
 | `gas.packed_base` | 420,000 | Gas limit of a packed call (`replaceBySlotPacked`) before its orders. |
 | `gas.packed_per_op` | 100,000 | Added per order in a packed call. A reprice of a post-only order replaces it in place: one call, two orders (cancel and place). |
 | `gas.ioc` | 600,000 | Gas limit of an IOC. |
-| `max_fee_per_gas_gwei` | network gas price | Cap on the total gas price. |
-| `max_priority_fee_per_gas_gwei` | network gas price | The tip: where in the block the transaction lands. |
+| `max_fee_per_gas_gwei` | `eth_gasPrice`, capped at 500 gwei | Cap on the total gas price. |
+| `max_priority_fee_per_gas_gwei` | 2 gwei (capped at `max_fee_per_gas`) | The tip: where in the block the transaction lands. Cannot exceed `max_fee_per_gas_gwei` (or the 500 gwei default ceiling when unset). |
 
 - **Running out costs the whole limit.** A call that runs out of gas reverts
   and still pays its whole limit, and its orders do not happen.
