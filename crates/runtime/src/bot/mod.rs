@@ -16,8 +16,8 @@ use monte_market_data::live_consume::{
     DEFAULT_CHANNEL, EnvelopeMeta, NatsClient, NatsMessage, ParsedEnvelope, live_channels,
     market_data_subject_for_instrument, parse_market_data_envelope, subject_matches,
 };
-use monte_market_data::live_publish::nats_addr_from_url;
-use monte_market_data::nats_auth::redact_nats_url;
+#[cfg(test)]
+use monte_market_data::nats_auth::{parse_nats_url, redact_nats_url};
 use monte_post_trade::{ActionRecord, ActionTriggerType, ActionType};
 use crate::{
     DEFAULT_OUTPUT_ROOT, RunOutput, RuntimeBuildError, RuntimePostTradeSink,
@@ -242,266 +242,8 @@ fn inject_runtime_strategy(input: &str, strategy_path: &PathBuf) -> Result<Strin
         .map_err(Into::into)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct CliArgs {
-    config_path: PathBuf,
-    strategy_path: PathBuf,
-    secrets_env_path: Option<PathBuf>,
-    /// `--output-dir`: where a live or shadow run writes its files. Unset means
-    /// `/data/post_trade/<strategy name>`.
-    output_dir: Option<PathBuf>,
-    mode: CliMode,
-    prod_strategy_id: u64,
-}
-
-impl CliArgs {
-    fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, CliError> {
-        let mut config_path = None;
-        let mut strategy_path = None;
-        let mut secrets_env_path = None;
-        let mut output_dir = None;
-        let mut mode = None;
-        let mut prod_strategy_id = 0;
-        let mut nats_label = env::var("NATS_URL")
-            .or_else(|_| env::var("NATS_ADDR"))
-            .unwrap_or_else(|_| "nats://127.0.0.1:4222".to_owned());
-        let mut subjects = Vec::new();
-        let mut max_messages = None;
-        let mut status_every_messages = 1_000;
-        let mut strategy_status_subject = None;
-        let mut strategy_control_subject = None;
-        let mut initial_strategy_mode = Some(StrategyMode::Stopped);
-        let mut busy_poll = false;
-        let mut pin_cpu = None;
-        let mut args = args.into_iter();
-
-        while let Some(arg) = args.next() {
-            match arg.as_str() {
-                "--config" => {
-                    let Some(path) = args.next() else {
-                        return Err(CliError::Usage("--config requires a path".to_owned()));
-                    };
-                    config_path = Some(PathBuf::from(path));
-                }
-                "--strategy" | "--strategy-json" => {
-                    strategy_path = Some(PathBuf::from(next_cli_value(&mut args, arg.as_str())?));
-                }
-                "--secrets-env" | "--env-file" => {
-                    let Some(path) = args.next() else {
-                        return Err(CliError::Usage(format!("{arg} requires a path")));
-                    };
-                    secrets_env_path = Some(PathBuf::from(path));
-                }
-                "--prod-strategy-id" => {
-                    let Some(value) = args.next() else {
-                        return Err(CliError::Usage(
-                            "--prod-strategy-id requires an unsigned integer".to_owned(),
-                        ));
-                    };
-                    prod_strategy_id = value.parse::<u64>().map_err(|_| {
-                        CliError::Usage(
-                            "--prod-strategy-id requires an unsigned integer".to_owned(),
-                        )
-                    })?;
-                }
-                "--nats-url" | "--nats-addr" => {
-                    let Some(value) = args.next() else {
-                        return Err(CliError::Usage(format!(
-                            "{arg} requires a URL or host:port"
-                        )));
-                    };
-                    nats_label = value;
-                }
-                "--subject" => {
-                    let Some(value) = args.next() else {
-                        return Err(CliError::Usage("--subject requires a subject".to_owned()));
-                    };
-                    subjects.push(value);
-                }
-                "--clear-subjects" => subjects.clear(),
-                "--max-messages" => {
-                    let Some(value) = args.next() else {
-                        return Err(CliError::Usage(
-                            "--max-messages requires an unsigned integer".to_owned(),
-                        ));
-                    };
-                    max_messages = Some(value.parse::<u64>().map_err(|_| {
-                        CliError::Usage("--max-messages requires an unsigned integer".to_owned())
-                    })?);
-                }
-                "--status-every-messages" => {
-                    let Some(value) = args.next() else {
-                        return Err(CliError::Usage(
-                            "--status-every-messages requires an unsigned integer".to_owned(),
-                        ));
-                    };
-                    status_every_messages = value.parse::<u64>().map_err(|_| {
-                        CliError::Usage(
-                            "--status-every-messages requires an unsigned integer".to_owned(),
-                        )
-                    })?;
-                }
-                "--strategy-status-subject" => {
-                    strategy_status_subject =
-                        Some(next_cli_value(&mut args, "--strategy-status-subject")?);
-                }
-                "--strategy-control-subject" => {
-                    strategy_control_subject =
-                        Some(next_cli_value(&mut args, "--strategy-control-subject")?);
-                }
-                "--output-dir" => {
-                    output_dir = Some(PathBuf::from(next_cli_value(&mut args, "--output-dir")?));
-                }
-                "--initial-strategy-mode" => {
-                    let value = next_cli_value(&mut args, "--initial-strategy-mode")?;
-                    initial_strategy_mode = Some(parse_initial_strategy_mode(&value)?);
-                }
-                "--busy-poll" => busy_poll = true,
-                "--pin-cpu" => {
-                    let value = next_cli_value(&mut args, "--pin-cpu")?;
-                    pin_cpu = Some(value.parse::<usize>().map_err(|_| {
-                        CliError::Usage("--pin-cpu requires a CPU number".to_owned())
-                    })?);
-                }
-                "--validate-only" => set_mode(&mut mode, CliMode::ValidateOnly)?,
-                "--dry-run" => set_mode(&mut mode, CliMode::DryRun)?,
-                "--shadow-live" => set_mode(
-                    &mut mode,
-                    CliMode::ShadowLive(ShadowLiveSettings::default()),
-                )?,
-                "--live" => set_mode(&mut mode, CliMode::Live(ShadowLiveSettings::default()))?,
-                "--help" | "-h" => return Err(CliError::Usage(usage().to_owned())),
-                unknown => {
-                    return Err(CliError::Usage(format!(
-                        "unknown argument {unknown}\n{}",
-                        usage()
-                    )));
-                }
-            }
-        }
-
-        if matches!(mode, Some(CliMode::ShadowLive(_) | CliMode::Live(_))) {
-            // The label is printed; the address keeps the credentials.
-            let nats_addr = nats_addr_from_url(&nats_label).map_err(|error| {
-                CliError::Usage(format!(
-                    "invalid NATS address {}: {error}",
-                    redact_nats_url(&nats_label)
-                ))
-            })?;
-            let nats_label = redact_nats_url(&nats_label);
-            let settings = ShadowLiveSettings {
-                nats_label,
-                nats_addr,
-                subjects,
-                max_messages,
-                status_every_messages,
-                strategy_status_subject,
-                strategy_control_subject,
-                initial_strategy_mode,
-                busy_poll,
-                pin_cpu,
-            };
-            mode = Some(match mode {
-                Some(CliMode::ShadowLive(_)) => CliMode::ShadowLive(settings),
-                Some(CliMode::Live(_)) => CliMode::Live(settings),
-                other => other.expect("live mode checked above"),
-            });
-        }
-
-        Ok(Self {
-            config_path: config_path
-                .ok_or_else(|| CliError::Usage(format!("missing --config <PATH>\n{}", usage())))?,
-            strategy_path: strategy_path.ok_or_else(|| {
-                CliError::Usage(format!("missing --strategy <PATH>\n{}", usage()))
-            })?,
-            secrets_env_path,
-            output_dir,
-            mode: mode.ok_or_else(|| {
-                CliError::Usage(format!(
-                    "choose exactly one mode: --validate-only, --dry-run, --shadow-live, or --live\n{}",
-                    usage()
-                ))
-            })?,
-            prod_strategy_id,
-        })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum CliMode {
-    ValidateOnly,
-    DryRun,
-    ShadowLive(ShadowLiveSettings),
-    Live(ShadowLiveSettings),
-}
-
-/// `Debug` is written out to redact `nats_addr`, which carries the NATS
-/// credentials.
-#[derive(Clone, Default, PartialEq, Eq)]
-struct ShadowLiveSettings {
-    nats_label: String,
-    nats_addr: String,
-    subjects: Vec<String>,
-    max_messages: Option<u64>,
-    status_every_messages: u64,
-    strategy_status_subject: Option<String>,
-    strategy_control_subject: Option<String>,
-    initial_strategy_mode: Option<StrategyMode>,
-    /// `--busy-poll`: wait for market data by spinning on the socket instead
-    /// of sleeping in the kernel. Costs a whole core.
-    busy_poll: bool,
-    /// `--pin-cpu`: the CPU the loop's thread runs on.
-    pin_cpu: Option<usize>,
-}
-
-impl fmt::Debug for ShadowLiveSettings {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ShadowLiveSettings")
-            .field("nats_label", &self.nats_label)
-            .field("nats_addr", &redact_nats_url(&self.nats_addr))
-            .field("subjects", &self.subjects)
-            .field("max_messages", &self.max_messages)
-            .field("status_every_messages", &self.status_every_messages)
-            .field("strategy_status_subject", &self.strategy_status_subject)
-            .field("strategy_control_subject", &self.strategy_control_subject)
-            .field("initial_strategy_mode", &self.initial_strategy_mode)
-            .field("busy_poll", &self.busy_poll)
-            .field("pin_cpu", &self.pin_cpu)
-            .finish()
-    }
-}
-
-fn set_mode(mode: &mut Option<CliMode>, next: CliMode) -> Result<(), CliError> {
-    if mode.replace(next).is_some() {
-        return Err(CliError::Usage(
-            "choose only one mode: --validate-only, --dry-run, --shadow-live, or --live".to_owned(),
-        ));
-    }
-    Ok(())
-}
-
-fn next_cli_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, CliError> {
-    args.next()
-        .ok_or_else(|| CliError::Usage(format!("{flag} requires a value")))
-}
-
-fn parse_initial_strategy_mode(value: &str) -> Result<StrategyMode, CliError> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "normal" => Ok(StrategyMode::Normal),
-        "reduceposition" | "reduce_position" | "reduce-position" => {
-            Ok(StrategyMode::ReducePosition)
-        }
-        "stopped" => Ok(StrategyMode::Stopped),
-        _ => Err(CliError::Usage(format!(
-            "--initial-strategy-mode must be Normal, ReducePosition, or Stopped; got {value}"
-        ))),
-    }
-}
-
-fn usage() -> &'static str {
-    "usage: monte_bot --config <RUNTIME_JSON> --strategy <STRATEGY_JSON> [--secrets-env PATH] [--prod-strategy-id ID] (--validate-only | --dry-run | --shadow-live | --live [--nats-url URL] [--subject SUBJECT]... [--max-messages N] [--initial-strategy-mode MODE] [--strategy-status-subject SUBJECT] [--strategy-control-subject SUBJECT] [--output-dir DIR] [--busy-poll] [--pin-cpu CPU])"
-}
+mod cli;
+use cli::{CliArgs, CliMode, ShadowLiveSettings};
 
 #[derive(Debug)]
 enum CliError {
@@ -2505,14 +2247,14 @@ mod tests {
                 cli_args(&[
                     "--live",
                     "--nats-url",
-                    "nats://localhost:4223",
+                    "nats://strategy-example:s3cret@localhost:4223",
                     "--max-messages",
                     "10",
                 ]),
                 CliArgs {
                     mode: CliMode::Live(ShadowLiveSettings {
-                        nats_label: "nats://localhost:4223".to_owned(),
-                        nats_addr: "localhost:4223".to_owned(),
+                        nats_label: "nats://strategy-example:***@localhost:4223".to_owned(),
+                        nats_addr: "strategy-example:s3cret@localhost:4223".to_owned(),
                         max_messages: Some(10),
                         ..default_live_settings()
                     }),
@@ -2521,7 +2263,12 @@ mod tests {
             ),
             (
                 "live initial strategy mode",
-                cli_args(&["--live", "--initial-strategy-mode", "normal"]),
+                cli_args(&[
+                    "--live",
+                    "--allow-unauthenticated-nats",
+                    "--initial-strategy-mode",
+                    "normal",
+                ]),
                 CliArgs {
                     mode: CliMode::Live(ShadowLiveSettings {
                         initial_strategy_mode: Some(StrategyMode::Normal),
@@ -2547,6 +2294,7 @@ mod tests {
                     "--secrets-env",
                     "/data/runtime/example/secrets.env",
                     "--live",
+                    "--allow-unauthenticated-nats",
                 ]),
                 CliArgs {
                     secrets_env_path: Some(PathBuf::from("/data/runtime/example/secrets.env")),
@@ -2556,7 +2304,12 @@ mod tests {
             ),
             (
                 "output dir",
-                cli_args(&["--live", "--output-dir", "/data/post_trade/kuru"]),
+                cli_args(&[
+                    "--live",
+                    "--allow-unauthenticated-nats",
+                    "--output-dir",
+                    "/data/post_trade/kuru",
+                ]),
                 CliArgs {
                     output_dir: Some(PathBuf::from("/data/post_trade/kuru")),
                     mode: CliMode::Live(default_live_settings()),
@@ -2575,6 +2328,32 @@ mod tests {
             }
         }
         assert_no_failed_rows(&failures);
+
+        let unauth_err = CliArgs::parse(cli_args(&[
+            "--live",
+            "--nats-url",
+            "nats://127.0.0.1:4222",
+        ]))
+        .expect_err("--live without NATS credentials should fail");
+        assert!(
+            unauth_err.to_string().contains("--allow-unauthenticated-nats"),
+            "unexpected error: {unauth_err}"
+        );
+
+        let token_live = CliArgs::parse(cli_args(&[
+            "--live",
+            "--nats-url",
+            "nats://tok123@127.0.0.1:4222",
+        ]))
+        .expect("--live with token auth should succeed");
+        assert_eq!(
+            token_live.mode,
+            CliMode::Live(ShadowLiveSettings {
+                nats_label: "nats://***@127.0.0.1:4222".to_owned(),
+                nats_addr: "tok123@127.0.0.1:4222".to_owned(),
+                ..default_live_settings()
+            })
+        );
     }
 
     /// Fails once for a whole table, listing every row that failed, so one
@@ -2639,7 +2418,9 @@ mod tests {
     fn nats_credentials_never_show_in_the_settings_label_or_debug() {
         let settings = ShadowLiveSettings {
             nats_label: redact_nats_url("nats://bot:s3cret@127.0.0.1:4222"),
-            nats_addr: nats_addr_from_url("nats://bot:s3cret@127.0.0.1:4222").unwrap(),
+            nats_addr: parse_nats_url("nats://bot:s3cret@127.0.0.1:4222")
+                .unwrap()
+                .address(),
             ..ShadowLiveSettings::default()
         };
         assert_eq!(settings.nats_addr, "bot:s3cret@127.0.0.1:4222");

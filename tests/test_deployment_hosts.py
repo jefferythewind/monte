@@ -174,6 +174,8 @@ class DeploymentHostsTests(unittest.TestCase):
         # where there is none, and its config only while it is the package's
         # stock file, so a re-run never restarts a running server.
         self.assertIn("nats-server", bootstrap.split("apt-get install -y", 1)[1].split(")", 1)[0])
+        from monte.deployment.nats_server import NATS_SERVER_CONF
+
         self.assertIn(
             "dpkg -s nats-server >/dev/null && "
             "if [ ! -e /etc/systemd/system/nats-server.service.d/gomaxprocs.conf ]; then "
@@ -182,8 +184,10 @@ class DeploymentHostsTests(unittest.TestCase):
             "tee /etc/systemd/system/nats-server.service.d/gomaxprocs.conf >/dev/null && "
             "systemctl daemon-reload; fi && "
             "if ! dpkg -V nats-server | grep -q ' /etc/nats-server.conf$'; then "
-            "printf %s 'host: 127.0.0.1\nport: 4222\nmax_payload: 8MB\nhttp: 127.0.0.1:8222\n' | "
+            f"printf %s {shlex.quote(NATS_SERVER_CONF)} | "
             "tee /etc/nats-server.conf >/dev/null && "
+            "chown root:nats /etc/nats-server.conf && "
+            "chmod 0640 /etc/nats-server.conf && "
             "systemctl restart nats-server; fi && systemctl enable --now nats-server",
             bootstrap,
         )

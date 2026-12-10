@@ -176,10 +176,13 @@ Two Binance recorders publishing 200-trade bursts simultaneously through
 
 ## Authentication
 
-*Optional — not yet required in production.* Without authentication, any local
-process can publish on `md.>` or send strategy controls. With it, each client
-authenticates once in `CONNECT` (zero per-message cost) and is restricted to
-its own subjects.
+**Required on production services hosts.** Without authentication, any local
+process (including read-only `monte`-group operator accounts) can publish on
+`md.>` or send strategy controls. With it, each client authenticates once in
+`CONNECT` (zero per-message cost) and is restricted to its own subjects. Fresh
+hosts bootstrapped by `hosts.py` start deny-by-default (`bootstrap-locked`
+placeholder user in `/etc/nats-server.conf`); populate per-unit users with
+`scripts/deployment/nats-auth.py`.
 
 - **Supported by every client** in this repo (recorders, live/shadow
   strategies, status publishers, LiveViewer) via credentials in the NATS URL.
@@ -188,15 +191,16 @@ its own subjects.
 
 ### Server config
 
-Add an `authorization` block to `/etc/nats-server.conf` with bcrypt-hashed
-passwords (`nats-server passwd`):
+Add an `authorization` block to `/etc/nats-server.conf` (`0640 root:nats`) with
+bcrypt-hashed passwords (`python3-bcrypt` or `scripts/deployment/nats-auth.py`;
+Ubuntu's `nats-server` v2.10 package does not include a `passwd` subcommand):
 
 ```text
 authorization {
   users = [
     {
       user: recorder-binance
-      password: "$2a$11$..."
+      password: "$2b$11$..."
       permissions: {
         publish: ["md.binance.>"]
         subscribe: { deny: ">" }
@@ -204,7 +208,7 @@ authorization {
     }
     {
       user: strategy-example
-      password: "$2a$11$..."
+      password: "$2b$11$..."
       permissions: {
         publish: ["strategy.example.status", "strategy.example.log"]
         subscribe: ["md.>", "strategy.example.control"]
@@ -213,7 +217,7 @@ authorization {
     }
     {
       user: live-viewer
-      password: "$2a$11$..."
+      password: "$2b$11$..."
       permissions: {
         publish: ["strategy.*.control"]
         subscribe: ["md.>", "strategy.*.status", "strategy.*.log",
@@ -229,14 +233,44 @@ authorization {
   or `--strategy-control-subject` flags must be listed explicitly (including on
   `live-viewer`'s `publish` list).
 - **Zero-downtime rollout (credentials first, enforcement last):**
-  1. Add `authorization` with a temporary `no_auth_user` keeping open
-     permissions, then `sudo systemctl reload nats-server`.
-  2. Configure credentials on every unit, restart strategies safely
-     ([Restarting](#restarting)), and restart recorders and LiveViewer.
-  3. Verify every client is authenticated:
-     `curl -s '127.0.0.1:8222/connz?auth=1'` (no connection should show
+  `nats-server` v2.10+ accepts client credentials in `CONNECT` and records
+  `authorized_user` in `/connz?auth=1` even before `authorization` is enabled
+  (and `systemctl reload nats-server` cannot add `no_auth_user` from an empty
+  value, whereas it *can* add `authorization { users = [...] }` without
+  dropping credentialed connections). Use `scripts/deployment/nats-auth.py` on
+  the host (dry-run by default; pass `--execute` to apply):
+  1. **Install per-unit credentials while NATS stays open:**
+     ```sh
+     sudo python3 /srv/monte/scripts/deployment/nats-auth.py prepare \
+       --services-config /etc/monte/production-services.json \
+       --discover-strategies --restart-non-strategies --execute
+     ```
+     This writes `/etc/monte/nats-<unit>.env` (`0600 root:root`, read by
+     systemd PID 1 before dropping privileges to `monte`) and
+     `/etc/systemd/system/<unit>.d/nats.conf`, validates the target
+     `nats-server.conf` with `nats-server -t`, reloads systemd, and restarts
+     active recorders and LiveViewer. Live strategies are never restarted
+     automatically: remove any `--nats-url` flag from each strategy unit's
+     `ExecStart=` (CLI flags override `NATS_URL` from `EnvironmentFile`), then
+     restart each strategy safely ([Restarting](#restarting)).
+  2. **Verify every active client is authenticated:**
+     ```sh
+     python3 /srv/monte/scripts/deployment/nats-auth.py verify
+     ```
+     (wraps `curl -s '127.0.0.1:8222/connz?auth=1'` and exits non-zero if any
+     connection has no `authorized_user` or still uses a temporary
      `no_auth_user`).
-  4. Remove `no_auth_user` and `sudo systemctl reload nats-server`.
+  3. **Enforce authorization without restarting NATS:**
+     ```sh
+     sudo python3 /srv/monte/scripts/deployment/nats-auth.py enforce \
+       --services-config /etc/monte/production-services.json \
+       --discover-strategies --execute
+     ```
+     This re-verifies `/connz?auth=1`, writes `/etc/nats-server.conf` (`0640
+     root:nats`), validates with `nats-server -t`, runs
+     `systemctl reload nats-server` (keeping all credentialed clients connected
+     and enforcing their subject permissions immediately), and probes that an
+     unauthenticated connection is rejected with `Authorization Violation`.
 
 ### Client credentials
 
@@ -252,13 +286,23 @@ authorization {
 - Every client redacts passwords/tokens to `***` in logs and LiveViewer status
   (`monte_market_data::nats_auth::parse_nats_url`).
 - Put `MARKET_DATA_NATS_URL` (recorders) and `NATS_URL` (strategies,
-  LiveViewer) in an `EnvironmentFile`, never `--nats-url` (which leaks in `ps`).
+  LiveViewer) in a `0600 root:root` `EnvironmentFile`, never `--nats-url` (which
+  leaks in `ps`).
 - **Per-unit identities:** because generated units share one `EnvironmentFile`,
   override a unit's URL via a drop-in adding a second `EnvironmentFile=` after
   the shared one (e.g. `/etc/systemd/system/<unit>.service.d/nats.conf` →
-  `EnvironmentFile=/etc/monte/nats-<unit>.env`). Note that units share the
-  `monte` OS user, so per-identity auth constrains NATS subject access rather
-  than OS-level file isolation.
+  `EnvironmentFile=/etc/monte/nats-<unit>.env`, owned `0600 root:root`).
+  Systemd loads `EnvironmentFile=` as `root` before dropping privileges to
+  `monte`, so `monte`-group operator accounts and other `monte` processes cannot
+  read the credential files on disk.
+- **`monte_bot --live` requires credentials:** `--live` refuses an
+  unauthenticated `NATS_URL` by default; pass `--allow-unauthenticated-nats`
+  only when intentionally connecting to an unauthenticated local test server.
+- **Read-only developer tunnels:** pass `--include-dev-readonly` to
+  `scripts/deployment/nats-auth.py prepare` and `enforce` to provision a
+  subscribe-only `dev-readonly` user (`publish: { deny: ">" }`,
+  `subscribe: ["md.>", "strategy.*.status", "strategy.*.log"]`) with
+  credentials stored in `/etc/monte/nats-dev-readonly.env` (`0600 root:root`).
 
 ### Failures
 

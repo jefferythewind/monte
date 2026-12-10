@@ -39,6 +39,7 @@ DEFAULT_PACKAGES = (
     "pkg-config",
     "postgresql-client",
     "python3",
+    "python3-bcrypt",
     "rclone",
     "sudo",
 )
@@ -551,7 +552,8 @@ def _bootstrap_command(
     packages = [
         package
         for package in host_config.package_names
-        if host_config.install_services or package != "nats-server"
+        if host_config.install_services
+        or package not in ("nats-server", "python3-bcrypt")
     ]
     package_list = " ".join(shlex.quote(package) for package in packages)
     dirs = " ".join(

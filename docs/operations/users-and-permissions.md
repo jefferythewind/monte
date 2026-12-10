@@ -85,7 +85,7 @@ ExecStart=/srv/monte/target/release/monte_bot \
   --config /data/runtime/<strategy>/<id>/runtime.json \
   --strategy /data/runtime/<strategy>/<id>/strategy.json \
   --secrets-env /data/runtime/<strategy>/<id>/secrets.env \
-  --prod-strategy-id <id> --live --nats-url nats://127.0.0.1:4222
+  --prod-strategy-id <id> --live
 Restart=no
 KillSignal=SIGINT
 TimeoutStopSec=60
@@ -93,6 +93,11 @@ TimeoutStopSec=60
 [Install]
 WantedBy=multi-user.target
 ```
+
+- Pass `NATS_URL` via an `EnvironmentFile` drop-in (see
+  [NATS authentication](nats-server.md#client-credentials)), not `--nats-url` on
+  `ExecStart=` (a CLI flag leaks credentials in `ps` and overrides
+  `EnvironmentFile`).
 
 - `User` and `Group` are the service user, so the strategy reads its
   `0600` secrets and writes its records as `monte`.
