@@ -84,6 +84,7 @@ class DeploymentServicesTests(unittest.TestCase):
                 encoding="utf-8"
             )
             self.assertIn("ExecStart=/srv/monte/target/release/coinbase_recorder", unit)
+            self.assertIn("\nUMask=0077\n", unit)
             self.assertNotIn("MARKET_DATA_CONFIG", unit)
             self.assertIn("Environment=MARKET_DATA_SEGMENT_SPOOL=/data/monte-segment-spool", unit)
             self.assertIn("Environment=RUN_SECONDS=60", unit)
@@ -110,6 +111,24 @@ class DeploymentServicesTests(unittest.TestCase):
                 path = root / "systemd" / dropin / "cpu-weight.conf"
                 self.assertIn(path, written)
                 self.assertEqual(path.read_text(encoding="utf-8"), contents)
+
+            tmpfiles = root / "etc" / "tmpfiles.d" / "monte-wallets.conf"
+            self.assertIn(tmpfiles, written)
+            self.assertEqual(
+                tmpfiles.read_text(encoding="utf-8"),
+                "d /run/monte-wallets 0700 monte monte -\n",
+            )
+            for bad_field, bad_val in (
+                ("user", ""),
+                ("user", "-"),
+                ("user", "monte\nL /etc/shadow"),
+                ("group", "monte wheel"),
+            ):
+                bad_config = DeploymentConfig.from_dict(
+                    {"repo_path": "/srv/monte", "colo": "fal", bad_field: bad_val}
+                )
+                with self.assertRaises(ValueError):
+                    generate_deployment(bad_config, Path(tmp) / f"bad-{bad_field}")
 
             upload_script = (root / "bin" / "monte-catalog-upload.sh").read_text(
                 encoding="utf-8"

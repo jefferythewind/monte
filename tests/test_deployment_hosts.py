@@ -233,6 +233,18 @@ class DeploymentHostsTests(unittest.TestCase):
                 install.index(command),
                 install.index("systemctl daemon-reload", install.index(command)),
             )
+        tmpfiles_install = (
+            f"install -D -m 0644 {BUNDLE}/etc/tmpfiles.d/monte-wallets.conf "
+            "/etc/tmpfiles.d/monte-wallets.conf"
+        )
+        tmpfiles_create = "systemd-tmpfiles --create /etc/tmpfiles.d/monte-wallets.conf"
+        self.assertIn(tmpfiles_install, install)
+        self.assertIn(tmpfiles_create, install)
+        self.assertLess(install.index(tmpfiles_install), install.index(tmpfiles_create))
+        self.assertLess(
+            install.index(tmpfiles_create),
+            install.index("systemctl daemon-reload", install.index(tmpfiles_create)),
+        )
         self.assertIn("systemctl enable --now monte-spool-ingest.timer", install)
         self.assertIn(f"install -m 0755 {BUNDLE}/bin/monte-spool-ingest.sh /opt/monte/bin/monte-spool-ingest.sh", install)
         self.assertIn("systemctl enable --now monte-catalog-upload.timer", install)

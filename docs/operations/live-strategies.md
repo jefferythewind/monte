@@ -340,7 +340,8 @@ KURU2.WETHUSDC: starting from the account's position 0.006
   shared fallback). Two strategies on one wallet race on nonces and net their
   positions into one balance.
 - Live startup takes an exclusive lock on the signer address under
-  `/run/lock/monte-wallets` (override with `MONTE_WALLET_LOCK_DIR`). A
+  `/run/monte-wallets` (provisioned `0700` for `monte` via
+  `/etc/tmpfiles.d/monte-wallets.conf`; override with `MONTE_WALLET_LOCK_DIR`). A
   second strategy or `--live --max-messages 0` check using the same key refuses
   to start and names the lock holder.
 - KURU2 also locks its AccountCore `account_id` because multiple keys can be

@@ -20,7 +20,7 @@ use monte_market_data::process_lock::{self, LockError};
 use std::{
     collections::BTreeSet,
     env, fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -31,7 +31,7 @@ static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// Overrides where wallet locks live.
 pub const WALLET_LOCK_DIR_ENV: &str = "MONTE_WALLET_LOCK_DIR";
-const DEFAULT_WALLET_LOCK_DIR: &str = "/run/lock/monte-wallets";
+const DEFAULT_WALLET_LOCK_DIR: &str = "/run/monte-wallets";
 
 /// Claim `address` for this process until it exits. A second claim from this
 /// process succeeds: config and startup checks decide which of a strategy's
@@ -170,7 +170,7 @@ pub fn claim_binance_account(category: &str, uid: u64) -> Result<(), RuntimeBuil
 }
 
 /// Claim a Bybit API key for this process until it exits. Uses a SHA-256
-/// fingerprint so the raw API key is never written to `/run/lock`.
+/// fingerprint so the raw API key is never written to the lock directory.
 pub fn claim_bybit_api_key(api_key: &str) -> Result<(), RuntimeBuildError> {
     let fp = monte_venues::strategy_key::api_key_fingerprint(api_key);
     claim_api_key("Bybit", "bybit-key", &fp)
@@ -199,7 +199,7 @@ pub fn claim_bybit_account(uid: &str) -> Result<(), RuntimeBuildError> {
 
 /// Claim Coinbase CDP API key `api_key_name` for this process until it exits.
 /// Uses a SHA-256 fingerprint for the lock filename so raw key names are not
-/// written to world-readable lock dirs.
+/// written to the lock directory.
 pub fn claim_coinbase_api_key(api_key_name: &str) -> Result<(), RuntimeBuildError> {
     let fp = monte_venues::strategy_key::api_key_fingerprint(api_key_name);
     claim_api_key("Coinbase", "coinbase-key", &fp)
@@ -221,11 +221,13 @@ pub fn claim_coinbase_portfolio(portfolio_id: &str) -> Result<(), RuntimeBuildEr
 }
 
 fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeBuildError> {
+    validate_lock_name(name)?;
     let mut held_here = HELD.lock().unwrap_or_else(|error| error.into_inner());
     if held_here.contains(name) {
         return Ok(());
     }
     let dir = env::var_os(WALLET_LOCK_DIR_ENV)
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_WALLET_LOCK_DIR));
     let file = acquire(&dir, name, held)?;
@@ -235,22 +237,34 @@ fn claim_named(name: &str, held: impl Fn(&str) -> String) -> Result<(), RuntimeB
     Ok(())
 }
 
+fn validate_lock_name(name: &str) -> Result<(), RuntimeBuildError> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\0')
+    {
+        return Err(RuntimeBuildError::Venue(format!(
+            "wallet lock: invalid lock name {name:?}"
+        )));
+    }
+    Ok(())
+}
+
 fn acquire(
     dir: &Path,
     name: &str,
     held: impl Fn(&str) -> String,
 ) -> Result<fs::File, RuntimeBuildError> {
-    if !dir.exists() {
-        fs::create_dir_all(dir).map_err(|error| {
-            RuntimeBuildError::Venue(format!(
-                "wallet lock: failed to create {}: {error}",
-                dir.display()
-            ))
-        })?;
-        // Strategy services run as different users; let each create its own
-        // lock files, as /run/lock itself does.
-        let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o1777));
-    }
+    validate_lock_name(name)?;
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true).mode(0o700);
+    builder.create(dir).map_err(|error| {
+        RuntimeBuildError::Venue(format!(
+            "wallet lock: failed to create {}: {error}",
+            dir.display()
+        ))
+    })?;
     match process_lock::try_exclusive(&dir.join(format!("{name}.lock"))) {
         Ok(file) => Ok(file),
         Err(LockError::Other(error)) => {
@@ -266,8 +280,13 @@ mod tests {
 
     #[test]
     fn an_account_held_by_another_claim_is_refused_with_its_holder() {
+        use std::os::unix::fs::PermissionsExt;
+
         let dir = std::env::temp_dir().join(format!("monte-lock-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         let _first = acquire(&dir, "kuru2-143-account-12", |_| unreachable!()).unwrap();
+        let mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700, "newly created wallet lock dir must be 0700");
         let error = acquire(&dir, "kuru2-143-account-12", |holder| {
             format!("held by {holder}")
         })
@@ -279,10 +298,38 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn refuses_world_writable_wallet_lock_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("monte-unsafe-lock-dir-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o1777)).unwrap();
+        let error = acquire(&dir, "0xwallet", |_| unreachable!())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("unsafe mode"), "{error}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_invalid_lock_names() {
+        let dir = std::env::temp_dir().join(format!("monte-invalid-name-{}", std::process::id()));
+        for bad in ["", ".", "..", "../escape", "a/b", "bad\0name"] {
+            let error = acquire(&dir, bad, |_| unreachable!())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("invalid lock name"), "name={bad:?}: {error}");
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     /// Two venues of one strategy signing with one key both claim it.
     #[test]
     fn a_process_claims_a_name_it_already_holds() {
         let dir = std::env::temp_dir().join(format!("monte-reclaim-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         // SAFETY: only this test sets the variable.
         unsafe { env::set_var(WALLET_LOCK_DIR_ENV, &dir) };
         let name = "0xreclaim-test-wallet";

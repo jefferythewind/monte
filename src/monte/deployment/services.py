@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 from pathlib import PurePosixPath
+import re
 import shlex
 from typing import Any
 
@@ -59,6 +60,8 @@ DEFAULT_AVRO_CODEC = "zstandard"
 DEFAULT_VIEWER_BIND = "127.0.0.1:8787"
 DEFAULT_VIEWER_NATS_URL = "nats://127.0.0.1:4222"
 DEFAULT_VIEWER_SUBJECTS = ("md.*.*.*",)
+WALLET_LOCK_DIR = "/run/monte-wallets"
+WALLET_LOCK_TMPFILES_NAME = "monte-wallets.conf"
 
 
 @dataclass(frozen=True)
@@ -279,6 +282,12 @@ def generate_deployment(config: DeploymentConfig, output_dir: str | Path) -> lis
     env_path.write_text(env_example(config), encoding="utf-8")
     written.append(env_path)
 
+    tmpfiles_dir = env_dir / "tmpfiles.d"
+    tmpfiles_dir.mkdir(parents=True, exist_ok=True)
+    tmpfiles_path = tmpfiles_dir / WALLET_LOCK_TMPFILES_NAME
+    tmpfiles_path.write_text(wallet_lock_tmpfiles(config), encoding="utf-8")
+    written.append(tmpfiles_path)
+
     readme_path = output_dir / "README.md"
     readme_path.write_text(bundle_readme(config), encoding="utf-8")
     written.append(readme_path)
@@ -378,6 +387,20 @@ def validate_deployment(
     return errors
 
 
+_ACCOUNT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+
+
+def wallet_lock_tmpfiles(config: DeploymentConfig) -> str:
+    """systemd-tmpfiles.d entry provisioning the wallet lock directory at boot."""
+    for field, value in (("user", config.user), ("group", config.group)):
+        if not _ACCOUNT_NAME.fullmatch(value):
+            raise ValueError(
+                f"invalid {field} {value!r} for {WALLET_LOCK_TMPFILES_NAME}: "
+                f"must match {_ACCOUNT_NAME.pattern}"
+            )
+    return f"d {WALLET_LOCK_DIR} 0700 {config.user} {config.group} -\n"
+
+
 def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
     lines = [
         "[Unit]",
@@ -388,6 +411,7 @@ def recorder_unit(config: DeploymentConfig, service: RecorderService) -> str:
         "[Service]",
         f"User={config.user}",
         f"Group={config.group}",
+        "UMask=0077",
         f"WorkingDirectory={config.repo_path}",
         f"EnvironmentFile={config.env_file}",
         f"Environment=MARKET_DATA_ROOT={config.market_data_root}",
@@ -713,6 +737,8 @@ sudo cp etc/monte.env.example {config.env_file}
 sudo cp systemd/*.service systemd/*.timer /etc/systemd/system/
 sudo install -d {config.recorded_instruments_dir}
 sudo cp etc/recorded-instruments/*.json {config.recorded_instruments_dir}/  # if any unit lists its instruments
+sudo install -D -m 0644 etc/tmpfiles.d/{WALLET_LOCK_TMPFILES_NAME} /etc/tmpfiles.d/{WALLET_LOCK_TMPFILES_NAME}
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/{WALLET_LOCK_TMPFILES_NAME}
 sudo systemctl daemon-reload
 sudo systemctl enable --now monte-spool-ingest.timer
 sudo systemctl enable --now monte-catalog-upload.timer

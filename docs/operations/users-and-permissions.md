@@ -55,6 +55,7 @@ files).
 | `/data/post_trade/<strategy name>/` | `monte:monte` | `0750` | The strategy process adds group read and traverse when it opens a run. |
 | Post-trade and strategy log files in it | `monte:monte` | `0640` | The strategy process adds group read when it creates each file. |
 | `/etc/systemd/system/monte-*.service` | `root:root` | `0644` | Units hold no secrets; operators read them to see how a strategy runs. |
+| `/run/monte-wallets` | `monte:monte` | `0700` | Wallet and account locks, provisioned at boot by `/etc/tmpfiles.d/monte-wallets.conf`. |
 
 - A `runtime.json` must not hold secrets, which is what lets it be `0640`.
   Keys and RPC credentials go in `secrets.env` only; see
@@ -142,7 +143,7 @@ install -o monte -g monte -m 0600 secrets.env "$dir/secrets.env"   # secrets onl
 
 ```sh
 id <operator>                                  # lists the monte group
-stat -c '%A %U:%G %n' /data/runtime/*/ /data/runtime/*/*/* /data/post_trade/*/*
+stat -c '%A %U:%G %n' /run/monte-wallets /data/runtime/*/ /data/runtime/*/*/* /data/post_trade/*/*
 grep -L '^UMask=0077' /etc/systemd/system/monte-strategy-*.service
 ```
 

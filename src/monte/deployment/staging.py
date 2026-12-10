@@ -33,7 +33,7 @@ from .market_stats_job import (
     retire_market_stats_job_command,
     with_market_stats_job_mode,
 )
-from .services import DeploymentConfig, generate_deployment
+from .services import DeploymentConfig, WALLET_LOCK_TMPFILES_NAME, generate_deployment
 
 REMOTE_STAGING_PARENT = "/tmp"
 STAGING_PREFIX = "monte-deploy-"
@@ -298,6 +298,9 @@ def install_services_commands(
         ),
         # Which CPUs the slices and any busy-polling strategies run on.
         *cpu_isolation.install_commands(services_config, become, bundle_dir),
+        f"{become}install -D -m 0644 {bundle_dir}/etc/tmpfiles.d/{WALLET_LOCK_TMPFILES_NAME} "
+        f"/etc/tmpfiles.d/{WALLET_LOCK_TMPFILES_NAME}",
+        f"{become}systemd-tmpfiles --create /etc/tmpfiles.d/{WALLET_LOCK_TMPFILES_NAME}",
         f"{become}systemctl daemon-reload",
         f"{become}systemctl enable --now monte-spool-ingest.timer",
         f"{become}systemctl enable --now monte-catalog-upload.timer",

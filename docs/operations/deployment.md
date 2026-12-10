@@ -491,6 +491,7 @@ Defined by `NATIVE_ID_RECORDERS` in
 | `monte-hourly-market-stats.timer` | Hourly stats on Data Dashboard | When `market_stats_job.enabled` and host `market_stats_job` is unset/true |
 | `monte-live-viewer.service` | LiveViewer | When `viewer_service.enabled` |
 | `/etc/needrestart/conf.d/monte.conf` | Prevent OS upgrades from restarting `monte-*` | Yes, where `needrestart` is installed |
+| `/etc/tmpfiles.d/monte-wallets.conf` | Provision `/run/monte-wallets` (`0700 monte:monte`) at boot | Yes, and applied immediately via `systemd-tmpfiles --create` |
 
 - The minimum needed to record is the env file, recorders, and spool ingestion.
   The Data Dashboard reads locally finalized segments from Postgres without
@@ -553,9 +554,9 @@ never executes code from the checkout or installs from `monte`-writable paths
   (`/tmp/monte-deploy-<random>`) on the target host. Uploaded configs are
   deleted immediately after install whether or not the step succeeds.
 - Before installing, `root` takes ownership (`chown -R root:root`), installs
-  each unit, script, and recorded-instruments file by exact name (never by
-  glob), and deletes the staging directory. Non-plain recorder unit names fail
-  before anything runs.
+  each unit, script, `tmpfiles.d` config, and recorded-instruments file by exact
+  name (never by glob), and deletes the staging directory. Non-plain recorder
+  unit names fail before anything runs.
 - `ship-release.py` stages release bundles the same way and feeds them to `monte`
   over stdin.
 
